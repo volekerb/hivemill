@@ -487,6 +487,14 @@ func TestPRCloseStaleRecordAndHeldRun(t *testing.T) {
 	run := endedRun("T-0001", Cancelled, stale.URL, 0)
 	putRuns(t, s, run)
 	cancelTask(t, s, "T-0001")
+	// a person closed the recorded PR: the branch's other PR may be theirs
+	if _, closed, err := r.closePR(run, "why", ""); closed != "" || err != nil || f.prs[open.URL].State != "OPEN" {
+		t.Fatalf("closed by a person: %q %v %v", closed, err, f.calls)
+	}
+	f.prs[stale.URL].State = "MERGED"
+	if err := s.SetMeta(prTriedKey+"T-0001", ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
 		t.Fatalf("stale record: %q %v %v", closed, err, f.calls)
 	}

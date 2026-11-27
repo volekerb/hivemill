@@ -474,7 +474,9 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 			return
 		}
 		other := strings.TrimSpace(out)
-		if other == "" || other == url || other == landedPR {
+		// when a person closed the recorded PR, another open one on the branch may be theirs: leave it
+		byPerson := pr.State == "CLOSED" && !r.closedByUs(url, pr)
+		if other == "" || other == url || other == landedPR || byPerson {
 			// a held PR closed before the cancel: end the run, or the next pass would block the cancelled task
 			if t, terr := r.Store.Task(run.Task); terr == nil && t.Status == "cancelled" && pr.State == "CLOSED" && heldForOwner(run) {
 				r.endHeld(run)
