@@ -290,6 +290,21 @@ type obsPage struct {
 	path      string
 }
 
+// ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
+// page's own selection (task, goal, session, grouping).
+func (p *obsPage) ResetQ() string {
+	v := url.Values{}
+	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by"} {
+		if x := p.Sel.Get(k); x != "" {
+			v.Set(k, x)
+		}
+	}
+	if len(v) == 0 {
+		return p.path
+	}
+	return p.path + "?" + v.Encode()
+}
+
 // Q is a link that keeps the filters: {{$.Q "/goal" "g" .Goal}}.
 func (p *obsPage) Q(path string, kv ...string) string {
 	v := url.Values{}
