@@ -785,7 +785,11 @@ class CasePatternTests(unittest.TestCase):
                         "bash " + self.script(CASE_LOOP + run + "\n"), "case a in ; " + run + " ;; esac",
                         '"case" x in; ' + run, 'c""ase x in; ' + run, '"case" x in\n(' + run + ')\n',
                         "bash -c '\"case\" x in; " + run + "'", 'echo $("case" x in; ' + run + ")",
-                        "( >/dev/null case x in a | " + run + " )", "( <<<x case x in a | " + run + " )"):
+                        "( >/dev/null case x in a | " + run + " )", "( <<<x case x in a | " + run + " )",
+                        "case x in x) ( echo ';;' ; " + run + " ) ;; esac",
+                        'case x in x) ( echo ";;" ; ' + run + " | cat ) ;; esac",
+                        "case x in x) ( echo \\;\\& ; ( (" + run + ") ) ) ;; esac",
+                        "find . -name x; case x in x) ( echo ';;&' ; " + run + " ) ;; esac"):
                 with self.subTest(cmd=cmd):
                     p = case_hook(cmd)
                     self.assertEqual(p.returncode, 2, p.stderr)

@@ -5526,7 +5526,8 @@ PUNCT_CHARS = "();<>|&"
 def quotes_case_word(text):
     """T-2223: shlex drops quote state, so `"case" x in` or `c""ase x in` reads like a case statement although bash
     runs it as a command. True when a word (words end at whitespace outside quotes) that holds a quote or a backslash
-    has case, in or esac between its punctuation: Analyzer.script's case tracking then stays off."""
+    has case, in or esac between its punctuation, or holds a `;` (a quoted `';;'` would read as an arm end):
+    Analyzer.script's case tracking then stays off."""
     i, n = 0, len(text)
     while i < n:
         if text[i] in " \t\r\n":
@@ -5557,7 +5558,8 @@ def quotes_case_word(text):
             else:
                 val.append(c)
             j += 1
-        if quoted and {"case", "in", "esac"} & set(re.split(r"[();<>|&]", "".join(val))):
+        word = "".join(val)
+        if quoted and (";" in word or {"case", "in", "esac"} & set(re.split(r"[();<>|&]", word))):
             return True
         i = j
     return False

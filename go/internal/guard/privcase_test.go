@@ -92,6 +92,11 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			"( >/dev/null case x in a | "+run+" )",
 			"( 2>&1 case x in a | "+run+" )",
 			"( <<<x case x in a | "+run+" )",
+			// a quoted or escaped `;;` inside an arm is data, not an arm end
+			"case x in x) ( echo ';;' ; "+run+" ) ;; esac",
+			"case x in x) ( echo \";;\" ; "+run+" | cat ) ;; esac",
+			"case x in x) ( echo \\;\\& ; ( ("+run+") ) ) ;; esac",
+			"find . -name x; case x in x) ( echo ';;&' ; "+run+" ) ;; esac",
 		)
 		// hq allows a substitution as the command word; it is no case start either
 		if err := Check("( $(true) case x in a | "+run+" )", "", "", true); !IsPrivBlock(err) {

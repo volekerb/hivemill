@@ -899,7 +899,8 @@ func MarkPunctWords(text string) (string, map[string]string) {
 
 // QuotesCaseWord is worker-guard.py:quotes_case_word (T-2223): the lexer drops quote state, so `"case" x in` or
 // `c""ase x in` reads like a case statement although bash runs it as a command. True when a word that holds a quote
-// or a backslash has case, in or esac between its punctuation: the analyzer's case tracking then stays off.
+// or a backslash has case, in or esac between its punctuation, or holds a `;` (a quoted `';;'` would read as an arm
+// end): the analyzer's case tracking then stays off.
 func QuotesCaseWord(text string) bool {
 	r := []rune(text)
 	isSpace := func(c rune) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
@@ -940,6 +941,9 @@ func QuotesCaseWord(text string) bool {
 			j++
 		}
 		if quoted {
+			if strings.ContainsRune(string(val), ';') {
+				return true
+			}
 			for _, p := range strings.FieldsFunc(string(val), func(c rune) bool { return strings.ContainsRune(punctChars, c) }) {
 				if p == "case" || p == "in" || p == "esac" {
 					return true
