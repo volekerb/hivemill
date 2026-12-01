@@ -70,12 +70,14 @@ func TestAnsweredHeldAskResumes(t *testing.T) {
 		live                       bool
 		state                      string
 		sent, spawns               int
+		director                   bool // answered from inside a Claude Code session
 	}{
-		{"warm session", "HOLD", "split the change", "held:T-0001:1", true, Working, 1, 0},
-		{"closed session", "HOLD", "split the change", "held:T-0001", false, Working, 1, 1},
-		{"merge a judged MERGE", VerdictMerge, " Merge it", "held:T-0001:1", false, Merging, 0, 0},
-		{"merge without a MERGE verdict", "HOLD", "merge it", "held:T-0001:1", true, Working, 1, 0},
-		{"answer of an older round", "HOLD", "split the change", "held:T-0001:7", true, Held, 0, 0},
+		{"warm session", "HOLD", "split the change", "held:T-0001:1", true, Working, 1, 0, false},
+		{"closed session", "HOLD", "split the change", "held:T-0001", false, Working, 1, 1, false},
+		{"merge a judged MERGE", VerdictMerge, " Merge it", "held:T-0001:1", false, Merging, 0, 0, false},
+		{"merge without a MERGE verdict", "HOLD", "merge it", "held:T-0001:1", true, Working, 1, 0, false},
+		{"answer of an older round", "HOLD", "split the change", "held:T-0001:7", true, Held, 0, 0, false},
+		{"merge answered by the director", VerdictMerge, "merge it", "held:T-0001:1", true, Held, 0, 0, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r, s, f := resumeRunner(t)
@@ -103,6 +105,7 @@ func TestAnsweredHeldAskResumes(t *testing.T) {
 			if c.ref == "held:T-0001:1" {
 				_ = r.AskClose(older, true, "an older answer")
 			}
+			r.Env.AgentSession = c.director
 			if err := r.AskClose(id, true, c.answer); err != nil {
 				t.Fatal(err)
 			}

@@ -57,11 +57,16 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			return fmt.Errorf("%w: an empty answer", ErrRefused)
 		}
 	}
-	if err := s.CloseAsk(id, status, strings.TrimSpace(text), r.actor()); err != nil {
+	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
+	by := r.actor()
+	if r.Env.Actor == "" && r.Env.AgentSession {
+		by = "director"
+	}
+	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
 		return err
 	}
 	a, _ := s.Ask(id)
-	e := Event{Data: map[string]any{"id": id, "by": r.actor()}}
+	e := Event{Data: map[string]any{"id": id, "by": by}}
 	if a != nil {
 		e.Project, e.Data["task"], e.Data["goal"] = a.Project, a.Task, a.Goal
 	}
@@ -69,9 +74,9 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return nil
 }
 
-// answeredHeld acts on the owner's answer to the question about a held run (ref held:T-x[:round]): an answer starting
-// with "merge" merges a run the judge passed, the normal way (tier rules unchanged); any other answer goes to the task
-// session as a new round. A merged PR is recorded by checkHeld before this. Called with the task lock held.
+// answeredHeld acts on the answer to the question about a held run (ref held:T-x[:round]): an owner's answer starting
+// with "merge" merges a run the judge passed, the normal way (tier rules unchanged; anyone else's such answer leaves
+// the run held); any other answer goes to the task session as a new round. A merged PR is recorded by checkHeld before this. Called with the task lock held.
 func (r *Runner) answeredHeld(run *Run, list []Terminal, listed bool) {
 	s, err := r.sq()
 	if err != nil {
@@ -101,6 +106,9 @@ func (r *Runner) answeredHeld(run *Run, list []Terminal, listed bool) {
 	}
 	merge := strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Answer)), "merge") &&
 		len(run.Verdicts) > 0 && run.Verdicts[len(run.Verdicts)-1].Verdict == VerdictMerge
+	if merge && a.AnsweredBy != "owner" {
+		return // only the owner approves a held merge: the run stays held
+	}
 	if !merge && (!listed || (run.Machine != "" && machineDown(r.Tools, run.Machine))) {
 		return // cannot tell whether the session is there: next pass
 	}
@@ -163,6 +171,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	}
 	var out []OwnerAlert
 	if a := r.idleCheck(s, now); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.diskCheck(); a != nil {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
@@ -289,8 +300,12 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks":
-			opened, err := s.ReplaceAlert(a.Kind, a.Ref, "hivemill ask list")
+		case "hivemill-asks", "hivemill-disk":
+			next := "hivemill ask list"
+			if a.Kind == "hivemill-disk" {
+				next = "hivemill clean --dry-run"
+			}
+			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
 			if err != nil {
 				return sent, err
 			}
@@ -303,7 +318,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {
