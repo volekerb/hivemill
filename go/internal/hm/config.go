@@ -30,7 +30,7 @@ var Defaults = map[string]string{
 	"gate_wait_s":      "900",  // wait for a test slot before leaving the affected tests to CI
 	"judge_rounds_max": "2",    // judge REJECT rounds before FAIL
 	"ci_rounds_max":    "3",    // red-CI rounds sent back to the session before FAIL
-	"local_ci_jobs":    "2",    // ci_gate none: gate_cmd background jobs running at once per machine; the rest queue
+	"local_ci_jobs":    "1",    // ci_gate none: gate_cmd background jobs running at once per machine; the rest queue
 	"ci_poll_s":        "60",   // a gated run reads its PR at most this often (and once per pass)
 	"ci_timeout_s":     "2700", // checks still pending after this: one owner alert, the run stays
 	"auto_revert":      "off",  // on: a runner merge that turns main red is reverted through a PR
@@ -62,6 +62,7 @@ var Defaults = map[string]string{
 	"planner_model":      "claude-opus-5-5", // the planner session's model (never Fable)
 	"planner_effort":     "medium",          // its --effort
 	"planner_wake_gap_s": "600",             // at most one wake per this many seconds; reasons in between are coalesced
+	"planner_ack_s":      "900",             // a delivered work item still open after this many seconds is delivered again
 	"idle_alert_min":     "20",              // `health --alert`: no dispatch for this many minutes while an active goal exists
 	"idle_alert_h":       "2",               // used in hours instead when idle_alert_min is 0
 	"ask_alert_h":        "1",               // `health --alert`: open owner questions older than this go out in one digest
