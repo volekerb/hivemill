@@ -776,7 +776,9 @@ class CasePatternTests(unittest.TestCase):
                     'function f { case "$1" in\n  *) echo x ;;\nesac; }',
                     'f() {\n  case "$1" in\n    -*) echo x ;;\n  esac\n}',
                     "cat <<'EOF'\nusage: (a|b) [--x]; y\nEOF\n" + CASE_LOOP,
-                    'x=$(case "$1" in *) echo y ;; esac)'):
+                    'x=$(case "$1" in *) echo y ;; esac)',
+                    'while [ $# -gt 0 ]; do\n  case "$1" in\n    *) ncases=$((ncases + 1)); echo ${lowercase}; shift ;;\n'
+                    '  esac\ndone'):
             with self.subTest(cmd=cmd):
                 p = case_hook(cmd)
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -802,7 +804,9 @@ class CasePatternTests(unittest.TestCase):
                     "( /usr/bin/s?do )", "( * )", "cat <<EOF\ncase x in\nEOF\n( /usr/bin/s?do )",
                     "echo 'case x in'\n( /usr/bin/s?do )", 'echo "case x in" ;; /usr/bin/s?do )',
                     "case x in $(/usr/bin/s?do id)) : ;; esac", "case x in a) : ;; esac\n( /usr/bin/s?do )",
-                    "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*"):
+                    "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*",
+                    "cat <<EOF\na\\\nEOF\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
+                    "((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'"):
             with self.subTest(cmd=cmd):
                 p = case_hook(cmd)
                 self.assertEqual(p.returncode, 2, p.stderr)

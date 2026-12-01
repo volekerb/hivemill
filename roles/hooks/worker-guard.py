@@ -1699,6 +1699,7 @@ def heredoc_delim(cmd, i):
 # place, extglob, a case inside an opaque region) leaves the text as it was, so the guard never sees less than before.
 # A pattern list holding $ or a backquote is never masked: its expansions run. Go: guard.MaskCasePatterns.
 CASE_META = " \t\n;&|()<>"
+CASE_WORD = re.compile(r"(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)")
 
 
 class _CaseScanFail(Exception):
@@ -1738,6 +1739,7 @@ class _CaseScan:
                 e = self.r.find("\n", self.i)
                 e = len(self.r) if e < 0 else e
                 line = self.r[self.i:e]
+                self.need(not line.endswith("\\"))  # bash may join it with the next line: not modelled
                 if strip:
                     line = line.lstrip("\t")
                 self.i = min(e + 1, len(self.r))
@@ -1821,6 +1823,8 @@ class _CaseScan:
                     self.i += 2
                     self.list(")")
                     self.i += 1
+                    if self.i < len(self.r) and self.at() not in CASE_META:  # <(x)#y is one word: no comment
+                        self.word()
                 else:
                     self.redirect()
                 start = False
@@ -1944,8 +1948,9 @@ class _CaseScan:
             else:
                 self.word()
 
-    def no_case(self, frm):
-        self.need("case" not in self.r[frm:self.i])
+    def no_case(self, frm):  # a region bash reads as one piece holds no case word and no <<
+        t = self.r[frm:self.i]
+        self.need(not CASE_WORD.search(t) and "<<" not in t)
 
     def opaque(self, op, cl, frm):  # a region bash reads as one piece, to its matching close; it may hold no case
         depth = 1
@@ -1978,9 +1983,9 @@ class _CaseScan:
                 depth += 1
             elif c == ")":
                 depth -= 1
+                self.need(not (depth == 1 and self.at(1) != ")"))  # bash reads ( ( ... ) ... ) as subshells
                 if depth == 0:
                     self.i += 1
-                    self.need(self.r[self.i - 2] == ")")
                     self.no_case(frm)
                     return
             self.i += 1
@@ -2052,6 +2057,7 @@ class _CaseScan:
             self.i += 1
         elif self.has("${"):
             frm, depth = self.i, 1
+            self.need(self.at(2) not in (" ", "\t", "\n", "|"))  # ${ cmd; } runs commands: not modelled
             self.i += 2
             while self.i < len(self.r):
                 c = self.r[self.i]

@@ -1,6 +1,9 @@
 package guard
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // T-2223: the pattern list of a `case W in` arm (`*)`, `--a|--b)`) is data to bash, yet the analyzer's lexer reads
 // a pattern on its own line as a command word, and in worker mode the glob `*` matched doas. MaskCasePatterns blanks
@@ -57,6 +60,14 @@ func (s *caseScan) has(p string) bool {
 
 func caseMeta(c rune) bool { return strings.ContainsRune(" \t\n;&|()<>", c) }
 
+var caseWordRe = regexp.MustCompile(`(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)`)
+
+// opaqueOK reports whether the region r[from:s.i], which bash reads as one piece, holds no case word and no <<.
+func (s *caseScan) opaqueOK(from int) bool {
+	t := string(s.r[from:s.i])
+	return !caseWordRe.MatchString(t) && !strings.Contains(t, "<<")
+}
+
 func (s *caseScan) blanks() {
 	for s.i < len(s.r) {
 		if c := s.r[s.i]; c == ' ' || c == '\t' {
@@ -82,6 +93,9 @@ func (s *caseScan) newline() bool {
 				e++
 			}
 			line := string(s.r[s.i:e])
+			if strings.HasSuffix(line, "\\") { // bash may join it with the next line: not modelled
+				return false
+			}
 			if h.strip {
 				line = strings.TrimLeft(line, "\t")
 			}
@@ -178,6 +192,11 @@ func (s *caseScan) list(term rune) bool {
 					return false
 				}
 				s.i++
+				if s.i < len(s.r) && !caseMeta(s.at(0)) { // <(x)#y is one word: the rest is no comment
+					if _, ok := s.word(); !ok {
+						return false
+					}
+				}
 				start = false
 				continue
 			}
@@ -416,7 +435,7 @@ func (s *caseScan) opaque(open, close rune, from int) bool {
 		case c == close:
 			if depth--; depth == 0 {
 				s.i++
-				return !strings.Contains(string(s.r[from:s.i]), "case")
+				return s.opaqueOK(from)
 			}
 		}
 		s.i++
@@ -437,9 +456,11 @@ func (s *caseScan) arith() bool {
 		case c == '(':
 			depth++
 		case c == ')':
-			if depth--; depth == 0 {
+			if depth--; depth == 1 && s.at(1) != ')' { // bash reads ( ( ... ) ... ) as subshells: not modelled
+				return false
+			} else if depth == 0 {
 				s.i++
-				return s.r[s.i-2] == ')' && !strings.Contains(string(s.r[from:s.i]), "case")
+				return s.opaqueOK(from)
 			}
 		}
 		s.i++
@@ -514,7 +535,7 @@ func (s *caseScan) backquote() bool {
 			}
 		case '`':
 			s.i++
-			return !strings.Contains(string(s.r[from:s.i]), "case")
+			return s.opaqueOK(from)
 		}
 	}
 	return false
@@ -535,6 +556,9 @@ func (s *caseScan) dollar() bool {
 		return true
 	case s.has("${"):
 		from := s.i
+		if c := s.at(2); c == ' ' || c == '\t' || c == '\n' || c == '|' { // ${ cmd; } runs commands: not modelled
+			return false
+		}
 		s.i += 2
 		depth := 1
 		for s.i < len(s.r) {
@@ -561,7 +585,7 @@ func (s *caseScan) dollar() bool {
 			case c == '}':
 				s.i++
 				if depth--; depth == 0 {
-					return !strings.Contains(string(s.r[from:s.i]), "case")
+					return s.opaqueOK(from)
 				}
 			default:
 				s.i++

@@ -53,6 +53,8 @@ func TestPrivInCodeWhileCaseLoopAllowed(t *testing.T) {
 		"f() {\n  case \"$1\" in\n    -*) echo x ;;\n  esac\n}",
 		"cat <<'EOF'\nusage: (a|b) [--x]; y\nEOF\n" + argLoop,
 		"x=$(case \"$1\" in *) echo y ;; esac)",
+		// a word holding "case" inside $(( )) or ${ } is no case statement
+		"while [ $# -gt 0 ]; do\n  case \"$1\" in\n    *) ncases=$((ncases + 1)); echo ${lowercase}; shift ;;\n  esac\ndone",
 	}
 	if rel, err := filepath.Abs("../../../plugins/hivemill/scripts/ios-release/release.sh"); err == nil {
 		if b, err := os.ReadFile(rel); err == nil {
@@ -142,7 +144,10 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 		"echo \"case x in\" ;; /usr/bin/s?do )",
 		"case x in $(/usr/bin/s?do id)) : ;; esac",
 		"case x in a) : ;; esac\n( /usr/bin/s?do )",
-		"case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*")
+		"case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*",
+		// review round 6: a backslash line in a heredoc body and (( that bash reads as subshells end no heredoc early
+		"cat <<EOF\na\\\nEOF\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
+		"((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'")
 	for _, cmd := range blocked {
 		if err := checkRole(cmd, "coder"); err == nil {
 			t.Errorf("%q allowed", cmd)
