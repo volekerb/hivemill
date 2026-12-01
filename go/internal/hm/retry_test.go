@@ -158,8 +158,10 @@ func TestRetryRestartsStoppedRun(t *testing.T) {
 		t.Fatalf("blocked: %+v %v", blocked, err)
 	}
 	tk, _ := s.Task(id)
+	prState := "OPEN\n"
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, prState, "" }
 	out, err := r.Retry(id, "zz-test slots are free")
-	if err != nil || !strings.Contains(out, id+" restarted: the stopped run starts on the next pass, on "+taskBranch(tk)) {
+	if err != nil || !strings.Contains(out, id+" restarted: the stopped run starts on the next pass, on "+taskBranch(tk)+" and its open PR") {
 		t.Fatalf("restart: %q %v", out, err)
 	}
 	if m := r.retryMark(id); m.N != 0 || m.Note != "zz-test slots are free" {
@@ -186,6 +188,22 @@ func TestRetryRestartsStoppedRun(t *testing.T) {
 	if readyIDs(t, r)[id] {
 		t.Fatal("a stop revokes the pending restart")
 	}
+	for _, state := range []string{"CLOSED", "MERGED"} {
+		prState = state
+		if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "ask the owner") {
+			t.Fatalf("PR %s: %v", state, err)
+		}
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 1, "", "zz-test down" }
+	if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) {
+		t.Fatalf("PR unreadable: %v", err)
+	}
+	prState = ""
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, prState, "" }
+	out, err = r.Retry(id, "")
+	if err != nil || strings.Contains(out, "PR") || r.retryMark(id).Note != "zz-test slots are free" {
+		t.Fatalf("no PR, kept note: %q %v %+v", out, err, r.retryMark(id))
+	}
 }
 
 func TestRetryStopKeepsHoldAndFailure(t *testing.T) {
@@ -195,6 +213,24 @@ func TestRetryStopKeepsHoldAndFailure(t *testing.T) {
 	if _, err := r.Retry(held, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "held") {
 		t.Fatalf("held then stopped: %v", err)
 	}
+	eval := refileAdd(t, s, "zz-test eval", "todo", "[]")
+	stopRun(t, r, s, eval, Run{State: Working, Eval: true})
+	if _, err := r.Retry(eval, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "eval") {
+		t.Fatalf("eval: %v", err)
+	}
+	// a stop that revokes a retry gives it back
+	revoked := refileAdd(t, s, "zz-test revoked", "todo", "[]")
+	failRun(t, r, s, revoked, "2026-11-27T01:00:00Z", "budget")
+	if _, err := r.Retry(revoked, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.retryMark(revoked); m.N != 0 || m.Of != "" {
+		t.Fatalf("revoked mark %+v", m)
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" } // no PR
 	// a failed run that was stopped still counts as a failure
 	failed := refileAdd(t, s, "zz-test failed", "todo", "[]")
 	stopRun(t, r, s, failed, Run{State: Failed, FailReason: "budget", Dispatched: "2026-11-27T01:00:00Z"})

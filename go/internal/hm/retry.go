@@ -77,7 +77,11 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return "", fmt.Errorf("%w: %s has never run: a todo task starts on its own", ErrRefused, id)
 	case Active(old.State):
 		return "", fmt.Errorf("%w: %s has an active run (%s)", ErrRefused, id, old.State)
-	case heldForOwner(old) || old.HeldStop:
+	case old.HeldStop:
+		return "", fmt.Errorf("%w: %s was held for the owner when run stop ended it: ask the owner", ErrRefused, id)
+	case old.State == Cancelled && old.Eval:
+		return "", fmt.Errorf("%w: %s's stopped run is an eval run, which is never merged: start the eval again", ErrRefused, id)
+	case heldForOwner(old):
 		return "", fmt.Errorf("%w: %s is held for the owner: the owner merges or closes its PR", ErrRefused, id)
 	case old.State != Failed && old.State != Cancelled:
 		return "", fmt.Errorf("%w: %s's run is %s; only a failed or stopped run is retried", ErrRefused, id, old.State)
@@ -91,6 +95,17 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`): fix it with `hivemill task update` first",
 			ErrRefused, id, id)
+	}
+	pr := ""
+	if old.State == Cancelled { // no pass watches a stopped run, so its PR may have been closed or merged since
+		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", taskBranch(t), "--state", "all", "--json", "state",
+			"-q", ".[0].state")
+		if rc != 0 {
+			return "", fmt.Errorf("%w: cannot read %s's PR (gh exited %d: %s): try again", ErrRefused, id, rc, strings.TrimSpace(errs))
+		}
+		if pr = strings.TrimSpace(out); pr == "CLOSED" || pr == "MERGED" {
+			return "", fmt.Errorf("%w: %s's PR is %s: ask the owner before working on it again", ErrRefused, id, strings.ToLower(pr))
+		}
 	}
 	m := r.retryMark(id)
 	if m.Of == old.Dispatched {
@@ -111,7 +126,11 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return "", fmt.Errorf("%w: %s was retried %d times (retry_max %d): ask the owner (`hivemill ask add --task %s ...`)",
 			ErrRefused, id, m.N, max, id)
 	}
-	m = retryMark{N: m.N, Of: old.Dispatched, Note: strings.TrimSpace(note)}
+	note = strings.TrimSpace(note)
+	if stopped && note == "" { // the stopped session's note still holds
+		note = m.Note
+	}
+	m = retryMark{N: m.N, Of: old.Dispatched, Note: note}
 	if !stopped {
 		m.N++
 	}
@@ -124,7 +143,11 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	_ = r.Log.Emit("task.retried", old, Event{Data: map[string]any{"attempt": m.N + 1, "failed": truncate(old.FailReason, 300),
 		"note": truncate(m.Note, 300), "stopped": stopped}})
 	if stopped {
-		return fmt.Sprintf("%s restarted: the stopped run starts on the next pass, on %s and its open PR\n", id, taskBranch(t)), nil
+		on := taskBranch(t)
+		if pr == "OPEN" {
+			on += " and its open PR"
+		}
+		return fmt.Sprintf("%s restarted: the stopped run starts on the next pass, on %s\n", id, on), nil
 	}
 	return fmt.Sprintf("%s retried: attempt %d of %d starts on the next pass, on %s and its open PR\n", id, m.N+1, max+1,
 		taskBranch(t)), nil

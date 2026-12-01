@@ -37,7 +37,12 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 		skip := func(kind, reason string) { blocked = append(blocked, BlockedTask{t, kind, reason}) }
 		if old, _ := r.Store.Run(t.ID); old != nil && !r.retryPending(t.ID, old) {
 			why := "has a run (`hivemill task retry` starts a failed one again)"
-			if stoppedRun(old) && !old.HeldStop {
+			switch {
+			case old.HeldStop:
+				why = "stopped by run stop while held for the owner: ask the owner"
+			case old.State == Cancelled && old.Eval:
+				why = "has a stopped eval run"
+			case old.State == Cancelled:
 				why = "stopped by run stop (`hivemill task retry` starts it again)"
 			}
 			skip(BlockedRun, why)
