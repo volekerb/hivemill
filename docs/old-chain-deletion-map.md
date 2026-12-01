@@ -483,3 +483,24 @@ Those mechanisms are not recreated. Current native role authorization applies
 before command dispatch, including refusals of old spawn/judge/verdict commands.
 No kept tests import this file's helpers. Retained role/settings/skill files and
 production code are unchanged; native guard and CLI suites validate this change.
+
+### Scout/evaluator native assets and guard contracts
+
+Native `guard/scout_evaluator_role_test.go` preserves prompt existence/budgets,
+common role-table entries, settings deny/allow baselines, role identity, socket
+isolation and hook binding. The four original asset tests passed before their
+replacement. The native hook cases preserve all five old guard-test groups:
+agent-control refusal, scout command permissions, evaluator temporary-home
+requirements, all 22 environment-token denial spellings and allowed temporary
+home overrides, plus other-role isolation. These test guard decisions only;
+allowing a historical command does not claim that its old runtime still exists.
+No production guard rule, role, setting or skill changes.
+
+Eleven methods are removed from `test_roles_scout_evaluator.py`: four asset and
+five guard methods have native coverage; two old role/model-table and persistent
+classification methods are retired with the old dispatcher. The eight remaining
+spawn, command-refusal and evaluator runtime-home tests are deliberately retained
+for a separate audit. In particular, guard coverage does not replace the runtime's
+pre-database-access evaluator-home restriction. The Python helper's direct hook
+invocation is no longer needed; native cases invoke HookMain with isolated
+account/home fixtures and restore the environment after each call.
