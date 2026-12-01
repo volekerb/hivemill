@@ -427,6 +427,7 @@ jobs:
           # guard_diff keeps fixtures at fixed names under TMPDIR: a private one per pass, so parallel passes and
           # other runners (same user) cannot overwrite each other's. --timeout: hook calls are slow on a busy host.
           tmp_both=$(mktemp -d /tmp/gd.XXXXXX); tmp_eval=$(mktemp -d /tmp/gd.XXXXXX)
+          chmod 711 "$tmp_both" "$tmp_eval"
           trap 'rm -rf "$tmp_both" "$tmp_eval" || true' EXIT
           allow_both=(); allow_eval=()
           if [ -n "$files" ]; then
