@@ -591,9 +591,11 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	}
 	add("public-text", ok, note)
 	none, modeErr := r.ciMode(t.Project)
-	cmd, limit := r.projectGate(t.Project)
+	cmd, limit, gateErr := r.readProjectGate(t.Project)
 	if modeErr != nil {
 		add("affected", false, modeErr.Error())
+	} else if gateErr != nil {
+		add("affected", false, "gate_cmd: "+gateErr.Error())
 	} else if none && strings.TrimSpace(cmd) == "" {
 		add("affected", false, "ci_gate none and the project has no gate_cmd: never merged untested")
 	} else if none {

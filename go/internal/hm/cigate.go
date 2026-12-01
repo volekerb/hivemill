@@ -72,7 +72,10 @@ func (r *Runner) localCI(run *Run, head string) error {
 	if run.LocalCI != nil && run.LocalCI.Head == head {
 		return nil
 	}
-	cmd, limit := r.projectGate(run.Project)
+	cmd, limit, err := r.readProjectGate(run.Project)
+	if err != nil {
+		return fmt.Errorf("gate_cmd: %w", err)
+	}
 	if strings.TrimSpace(cmd) == "" {
 		return errors.New("ci_gate none and the project has no gate_cmd: never merged untested")
 	}
