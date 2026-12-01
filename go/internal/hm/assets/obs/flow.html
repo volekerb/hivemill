@@ -16,7 +16,7 @@
 {{end -}}
 </table></div>
 {{- else -}}
-<p class="muted">nothing is stuck: no running task has spent more than {{.StuckAfter}} in one stage. <a href="{{$.Q "/"}}">See what is running on Now</a>.</p>
+<p class="muted">nothing is stuck: no running task has spent more than {{.StuckAfter}} in one stage. <a href="{{$.Q "/"}}">See what is running on Overview</a>.</p>
 {{- end}}
 <h2>Time per stage</h2>
 <p class="muted">dispatched: the agent builds. gate: it fixes what the gate blocked. ci: gate passed, the PR waits for or repairs CI. judge: the judge session runs. merge: judged MERGE, waiting for the merge. Times come from events.jsonl.</p>
