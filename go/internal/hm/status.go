@@ -5,8 +5,10 @@ package hm
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const statusFile = ".hivemill/status.json"
@@ -30,17 +32,39 @@ type sessionStatus struct {
 }
 
 // writeStatus writes the file into the run's worktree and returns statusNote, or "" when the PR cannot be read or the
-// write fails: the message then says nothing about the file. A PR not read in this pass is read once here.
+// write fails: the message then says nothing about the file, and an older file is removed. A PR not read in this pass
+// is read once here. It reports to stderr only: on the gate hook path stdout is the decision JSON.
 func (r *Runner) writeStatus(run *Run, prURL string, problems []string) string {
+	if run.Worktree == "" {
+		return ""
+	}
+	file := filepath.Join(run.Worktree, statusFile)
+	if !run.cloned() {
+		// the session owns the folder: never write or remove through a link it left there
+		if fi, err := os.Lstat(filepath.Dir(file)); err == nil && !fi.IsDir() {
+			fmt.Fprintf(os.Stderr, "%s: %s not written: .hivemill is not a directory\n", run.Task, statusFile)
+			return ""
+		}
+		_ = os.Remove(file + ".tmp")
+	}
+	drop := func() { // a file from an earlier message would pass for the current state
+		if run.cloned() {
+			r.at(run).sh(run.Worktree, 60*time.Second, nil, "rm", "-f", statusFile)
+		} else {
+			_ = os.Remove(file)
+		}
+	}
 	prURL = or(prURL, run.PRURL)
-	if run.Worktree == "" || prURL == "" {
+	if prURL == "" {
+		drop()
 		return ""
 	}
 	pr := run.pr
 	if pr == nil {
 		read, err := PRView(r.Tools, prURL)
 		if err != nil {
-			r.printf("%s: %s not written: %v\n", run.Task, statusFile, err)
+			fmt.Fprintf(os.Stderr, "%s: %s not written: %v\n", run.Task, statusFile, err)
+			drop()
 			return ""
 		}
 		read.Checks = maskRows(run.Rerun, read)
@@ -52,6 +76,9 @@ func (r *Runner) writeStatus(run *Run, prURL string, problems []string) string {
 		s.CI, s.FailedChecks = run.LocalCI.verdict(pr.HeadRefOid)
 	} else {
 		verdict, failed := ciRows(pr.Checks)
+		if _, missing := r.missingChecks(run.Task, pr.Checks); verdict == "green" && len(missing) > 0 {
+			verdict = "pending" // a required check is not registered yet
+		}
 		s.CI = verdict
 		for _, c := range failed {
 			s.FailedChecks = append(s.FailedChecks, checkName(c))
@@ -59,14 +86,11 @@ func (r *Runner) writeStatus(run *Run, prURL string, problems []string) string {
 	}
 	b, err := json.MarshalIndent(s, "", " ")
 	if err == nil {
-		file := filepath.Join(run.Worktree, statusFile)
-		if run.Machine == "" {
-			_ = os.Remove(file + ".tmp") // the session owns the folder: never write through a link it left there
-		}
 		err = r.at(run).write(file, append(b, '\n'), 0o644)
 	}
 	if err != nil {
-		r.printf("%s: %s not written: %v\n", run.Task, statusFile, err)
+		fmt.Fprintf(os.Stderr, "%s: %s not written: %v\n", run.Task, statusFile, err)
+		drop()
 		return ""
 	}
 	return statusNote

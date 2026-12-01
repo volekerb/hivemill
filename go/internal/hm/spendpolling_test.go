@@ -113,14 +113,16 @@ func TestPollingAttributionByTool(t *testing.T) {
 		t.Errorf("another project = %+v %v", none, err)
 	}
 	for cmd, want := range map[string]string{
-		"hivemill affected --quick":       "Bash hivemill",
-		"set -e; cat a.txt":               "Bash cat",
-		"export A=1 && /opt/x/go test .":  "Bash go",
-		"X=$(date) echo hi":               "Bash",
-		`H="$(git rev-parse HEAD)"; gh x`: "Bash",
-		`MSG="fix the bug" git commit`:    "Bash",
-		`D="$HOME/a" gh pr view`:          "Bash gh",
-		"":                                "Bash",
+		"hivemill affected --quick":        "Bash hivemill",
+		"set -e; cat a.txt":                "Bash cat",
+		"export A=1 && /opt/x/go test .":   "Bash go",
+		"X=$(date) echo hi":                "Bash",
+		`H="$(git rev-parse HEAD)"; gh x`:  "Bash",
+		`MSG="fix the bug" git commit`:     "Bash",
+		`D="$HOME/a" gh pr view`:           "Bash gh",
+		"":                                 "Bash",
+		"until gh pr checks 1; do :; done": "Bash gh",
+		"timeout -k 5 600 gh run watch":    "Bash gh",
 	} {
 		if got := spend.ToolLabel("Bash", cmd); got != want {
 			t.Errorf("label of %q = %q, want %q", cmd, got, want)
@@ -212,5 +214,10 @@ func TestWriteStatusUnreadablePR(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(wt, statusFile)); !os.IsNotExist(err) {
 		t.Errorf("unreadable PR: %s written (%v)", statusFile, err)
+	}
+	_ = os.WriteFile(filepath.Join(wt, statusFile), []byte(`{"ci":"green"}`), 0o644)
+	r.writeStatus(&Run{Task: "T-0001", Worktree: wt}, "https://example.test/pr/1", nil)
+	if _, err := os.Stat(filepath.Join(wt, statusFile)); !os.IsNotExist(err) {
+		t.Errorf("unreadable PR: the earlier %s stays (%v)", statusFile, err)
 	}
 }

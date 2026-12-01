@@ -155,11 +155,11 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 		p = &pollRead{}
 		s.polls[key] = p
 	}
-	if p.done == nil && time.Since(p.at) > pollingTTL {
+	// One scan at a time and none queued: query values pick the key, so a queue could grow without bound.
+	if p.done == nil && time.Since(p.at) > pollingTTL && s.pollScan.TryLock() {
 		done := make(chan struct{})
 		p.done = done
 		go func() {
-			s.pollScan.Lock()
 			rep, err := s.r.SpendPolling(since, project, pollingTools)
 			s.pollScan.Unlock()
 			s.pollMu.Lock()
@@ -185,6 +185,8 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 	switch {
+	case p.rep != nil && p.err != nil:
+		return p.rep, "Could not refresh: this is an earlier read. The server log has the error."
 	case p.rep != nil:
 		return p.rep, ""
 	case p.err != nil:

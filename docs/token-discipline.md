@@ -84,7 +84,7 @@ Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.
 
 ### Which tool calls the polling comes from
 
-`hivemill spend polling [--since D] [--top N] [--json]` takes the sessions of the runs that ended in the window (default 24h) and labels every polling request with the first tool call of its response: the tool name, and for Bash the program (`Bash gh`, `Bash git`), or `(no tool)` for a text-only answer. It prints count, $, share and the 3 most expensive sessions per label (`--top` rows, default 10, 0 = all). The obs Spend page has the same table; it reads transcripts of this machine only.
+`hivemill spend polling [--since D] [--top N] [--json]` takes the sessions of the runs that ended in the window (default 24h) and labels every polling request with the first tool call of its response: the tool name, and for Bash the program (`Bash gh`, `Bash git`), or `(no tool)` for a text-only answer. Sessions are those of the whole task, also from earlier runs of it. It prints count, $, share and the 3 most expensive sessions per label (`--top` rows, default 10, 0 = all). The obs Spend page has the same table; it reads transcripts of this machine only.
 
 A first read of every task transcript on one machine (3691 sessions) showed that waiting is a small part: `sleep` and `Monitor` are under 1% each, while short work calls lead (`git` 21%, the factory CLI 13%, `sed` and `grep` 11% each, `gh` 9%).
 

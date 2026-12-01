@@ -289,7 +289,7 @@ func (r *Runner) Start(id string) error {
 	}
 	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
 	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
-	for _, f := range []string{"findings.json", "evidence.json", "blocked.md"} {
+	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
 		if mirror == "" { // remoteWorktree removed them in a remote worktree
 			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
 		}
