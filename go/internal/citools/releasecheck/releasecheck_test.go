@@ -166,6 +166,8 @@ func (f *fake) run(argv []string, cwd string, env []string, timeout time.Duratio
 		return 0, "bin/factory\n", ""
 	case strings.Contains(key, "show "+sha+":VERSION"):
 		return 0, version + "\n", ""
+	case strings.Contains(key, "obs --json"):
+		return 0, `{}`, ""
 	case strings.Contains(key, "--version"):
 		return 0, "hivemill " + version + "\n", ""
 	}
@@ -230,8 +232,8 @@ func TestEachCheckCanFail(t *testing.T) {
 		"on-main":  {"rev-list --first-parent", func() (int, string, string) { return 0, "ffff\n", "" }, "FAIL on-main: "},
 		"ci-green": {"gh run list", func() (int, string, string) { return 0, "[]", "" }, "FAIL ci-green: no tests.yml push run"},
 		"tag-free": {"ls-remote", func() (int, string, string) { return 0, "abc\trefs/tags/v0.6.0\n", "" }, "FAIL tag-free: tag v0.6.0 already exists on origin"},
-		"smoke":    {"--version", func() (int, string, string) { return 0, "hivemill 0.5.0\n", "" }, "FAIL fresh-install-smoke: "},
-		"public":   {"public_text_guard.py", func() (int, string, string) { return 2, "", "no terms" }, "FAIL public-text: public_text_guard.py exit 2 (owner terms not loaded"},
+		"smoke":    {"obs --json", func() (int, string, string) { return 0, "not-json", "" }, "FAIL fresh-install-smoke: "},
+		"public":   {"ci-public-text-guard text", func() (int, string, string) { return 2, "", "no terms" }, "FAIL public-text: ci-public-text-guard exit 2 (owner terms not loaded"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -273,7 +275,7 @@ func TestSmokeIsIsolatedAndTempRemoved(t *testing.T) {
 	}
 	var smoke []string
 	for i, c := range f.calls {
-		if j := strings.Join(c, " "); strings.Contains(j, "--version") || strings.Contains(j, "demo_seed.py") {
+		if j := strings.Join(c, " "); strings.Contains(j, "init --home") || strings.Contains(j, "obs --json") {
 			smoke = f.envs[i]
 		}
 	}
@@ -325,4 +327,54 @@ func FuzzParseArgs(f *testing.F) {
 			t.Fatalf("parseArgs(%q, %q, %q) took a flag as the sha: %q", a, b, c, got.sha)
 		}
 	})
+}
+
+func TestSmokeUsesCandidateGoAndNeverStartsServices(t *testing.T) {
+	f := newFake(t)
+	var calls [][]string
+	var dirs []string
+	probeCalled := false
+	g := &Gate{tmp: t.TempDir(), Env: []string{"HOME=/original", "FACTORY_HOME=/live", "FACTORY_AGENT=coder-t-1", "FACTORY_ROLE=coder", "GOFLAGS=-bad", "GOWORK=/bad"}}
+	g.Run = func(args []string, cwd string, env []string, timeout time.Duration) (int, string, string) {
+		calls = append(calls, args)
+		dirs = append(dirs, cwd)
+		if args[0] == "go" {
+			if !strings.Contains(strings.Join(env, "\n"), "GOWORK=off") || strings.Contains(strings.Join(env, "\n"), "GOFLAGS=-bad") {
+				t.Errorf("build environment: %v", env)
+			}
+		} else {
+			for _, v := range env {
+				if v == "HOME=/original" || v == "FACTORY_HOME=/live" || strings.HasPrefix(v, "FACTORY_AGENT=") {
+					t.Errorf("unsafe smoke environment: %v", env)
+				}
+			}
+		}
+		return f.run(args, cwd, env, timeout)
+	}
+	g.Probe = func(args []string, env []string, port int) (bool, string) {
+		probeCalled = true
+		if len(args) != 6 || args[1] != "obs" || args[2] != "--listen" || args[3] != "127.0.0.1" {
+			t.Errorf("unexpected probe: %v", args)
+		}
+		return true, "HTTP 200 on /"
+	}
+	if ok, detail := g.smoke(); !ok {
+		t.Fatal(detail)
+	}
+	if len(calls) != 3 || !probeCalled {
+		t.Fatalf("calls %v, probe %v", calls, probeCalled)
+	}
+	if dirs[0] != filepath.Join(g.tmp, "src", "go") || calls[0][len(calls[0])-1] != "./cmd/hivemill" {
+		t.Fatalf("not candidate source build: %v %v", dirs, calls[0])
+	}
+	if strings.Join(calls[1][1:], " ") != "init --home "+filepath.Join(g.tmp, "fh")+" --no-service" {
+		t.Fatalf("unsafe init: %v", calls[1])
+	}
+}
+
+func TestSmokeBuildFailureStops(t *testing.T) {
+	g := &Gate{tmp: t.TempDir(), Run: func([]string, string, []string, time.Duration) (int, string, string) { return 1, "", "build failed" }, Probe: func([]string, []string, int) (bool, string) { t.Fatal("probe after failed build"); return false, "" }}
+	if ok, detail := g.smoke(); ok || !strings.Contains(detail, "build hivemill exit 1") {
+		t.Fatalf("%v %s", ok, detail)
+	}
 }
