@@ -334,8 +334,8 @@
   {
    "key": "guard_impl",
    "kind": "setting",
-   "default": "go",
-   "summary": "worker-guard implementation: go only (G-048 removed python and shadow); mirrored to run/guard_impl (director only)",
+   "default": "python",
+   "summary": "worker-guard implementation: python, go or shadow; mirrored to run/guard_impl (director only)",
    "goal": "G-016",
    "doc": "docs/worker-guard-go.md"
   },

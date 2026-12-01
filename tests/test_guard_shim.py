@@ -1,7 +1,6 @@
-"""T-0353, Go only since G-048 T-2222: the sh shim roles/hooks/worker-guard (stamp check, missing or stale binary blocks,
-fail closed, no other implementation) and the two protected trees it relies on (<live>/run/guard_impl,
-~/.local/lib/factory). The shim runs as a subprocess in a temp live home with a temp HOME, a stub binary and a PATH
-whose python3 only records being run; the protected-tree cases go through the real hook (GUARD_IMPL=diff compares Go)."""
+"""T-0353: the sh shim roles/hooks/worker-guard (flag, stale-binary fallback, fail closed, shadow mode) and the two
+protected trees it relies on (<live>/run/guard_impl, ~/.local/lib/factory). The shim runs as a subprocess in a temp live
+home with a temp HOME and stub hooks; the protected-tree cases go through the real hook (GUARD_IMPL=diff compares Go)."""
 import json
 import os
 import pwd
@@ -17,9 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIM = os.path.join(ROOT, "roles", "hooks", "worker-guard")
 PW = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
 HASH = "a1b2c3d4"
-PAYLOAD = json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo hi"}})
-TOOLS = ("cat", "dirname", "sed", "tr", "sh", "grep", "wc", "kill", "touch")
-STALE = "the Go guard binary is missing or stale; blocking. Build it with `factory up`"
+SECRET = "echo SUPERSECRET-command-text-42"
+PAYLOAD = json.dumps({"tool_name": "Bash", "tool_input": {"command": SECRET}})
+TOOLS = ("cat", "dirname", "sed", "tr", "date", "mkdir", "mktemp", "rm", "cut", "sha256sum", "timeout", "sh", "grep", "sleep", "wc", "kill")
 
 
 def write(path, text, mode=0o644):
@@ -42,18 +41,19 @@ class Env:
             with open(SHIM) as f:
                 shim_text = f.read()
         write(os.path.join(hooks, "worker-guard"), shim_text, 0o755)
+        # the stub "python hook": exit code from STUB_PY_RC, echoes its args and stdin length so passthrough is visible
+        write(os.path.join(hooks, "worker-guard.py"),
+              "import os, sys\nsys.stdout.write('py-args=' + ' '.join(sys.argv[1:]) + '\\n')\n"
+              "sys.stdout.write('py-stdin=' + str(len(sys.stdin.read())) + '\\n')\n"
+              "sys.exit(int(os.environ.get('STUB_PY_RC', '0')))\n")
+        os.makedirs(self.lib)
         self.bindir = os.path.join(self.tmp, "bin")
         os.makedirs(self.bindir)
         for t in TOOLS:
             p = shutil.which(t)
             if p:
                 os.symlink(p, os.path.join(self.bindir, t))
-        # the hook file and a python3 on PATH record being run: the shim must only pass the hook's path to the binary
-        self.ran = os.path.join(self.tmp, "hook-ran")
-        recorder = f"#!/bin/sh\ntouch {self.ran}\nexit 0\n"
-        write(os.path.join(hooks, "worker-guard.py"), recorder, 0o755)
-        write(os.path.join(self.bindir, "python3"), recorder, 0o755)
-        os.makedirs(self.lib)
+        self.py3 = shutil.which("python3")
 
     def close(self):
         for dirpath, dirs, _ in os.walk(self.tmp):
@@ -69,26 +69,25 @@ class Env:
         if stamp is not None:
             write(os.path.join(self.lib, "worker-guard.stamp"), stamp + "\n")
 
-    def run(self, args=("--role", "coder"), payload=PAYLOAD, extra=None):
-        env = {"PATH": self.bindir, "HOME": self.home, "WORKER_GUARD_SHIM_TRACE": "1"}
+    def run(self, args=("--role", "coder"), payload=PAYLOAD, with_python=True, extra=None, shim=None):
+        path = self.bindir + (os.pathsep + os.path.dirname(self.py3) if with_python else "")
+        env = {"PATH": path, "HOME": self.home, "WORKER_GUARD_SHIM_TRACE": "1", "FACTORY_NOW": "2026-01-02T03:04:05Z"}
         env.update(extra or {})
-        return subprocess.run(["sh", os.path.join(self.live, "roles", "hooks", "worker-guard"), *args],
+        return subprocess.run(["sh", shim or os.path.join(self.live, "roles", "hooks", "worker-guard"), *args],
                               input=payload, capture_output=True, text=True, env=env, timeout=30)
 
-    def python_ran(self):
-        return os.path.exists(self.ran)
+    def shadow_log(self):
+        p = os.path.join(self.live, "logs", "guard-shadow.log")
+        if not os.path.exists(p):
+            return ""
+        with open(p) as f:
+            return f.read()
 
 
 class ShimBase(unittest.TestCase):
     def setUp(self):
         self.env = Env()
         self.addCleanup(self.env.close)
-
-    def assert_blocked_stale(self, r, msg=None):
-        self.assertEqual(r.returncode, 2, f"{msg}: {r.stderr}")
-        self.assertIn(STALE, r.stderr, msg)
-        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)  # one line, no impl= trace
-        self.assertFalse(self.env.python_ran(), msg)
 
 
 class PosixTest(ShimBase):
@@ -107,19 +106,20 @@ class PosixTest(ShimBase):
         with open(SHIM) as f:
             self.assertEqual(f.read().count("git "), 0)
 
-    def test_shim_never_names_python_or_shadow(self):  # T-2222: no python fallback, no shadow mode
-        with open(SHIM) as f:
-            text = f.read()
-        self.assertNotIn("python", text)
-        self.assertNotIn("shadow", text)
 
+class FlagTest(ShimBase):
+    def impl(self, **kw):
+        r = self.env.run(**kw)
+        for line in r.stderr.splitlines():
+            if line.startswith("impl="):
+                return line[5:], r
+        self.fail(f"no impl= trace: rc={r.returncode} stderr={r.stderr!r}")
 
-class StampTest(ShimBase):
-    def test_bad_hash_line_blocks(self):
+    def test_falls_back_to_python(self):
         self.env.binary()
         cases = {"missing": None, "garbage": "garbage\n", "empty": "", "go without hash": "go\n",
-                 "no go tree": "go -\n", "extra field": f"go {HASH} x\n", "two lines": f"go {HASH}\ngo x\n",
-                 "other hash": "go deadbeef\n"}
+                 "unknown impl": "rust a1b2c3d4\n", "extra field": "go a1b2c3d4 x\n",
+                 "two lines": "go a1b2c3d4\npython x\n", "python": "python\n"}
         for name, text in cases.items():
             with self.subTest(name):
                 flag = os.path.join(self.env.live, "run", "guard_impl")
@@ -127,87 +127,164 @@ class StampTest(ShimBase):
                     os.remove(flag)
                 if text is not None:
                     self.env.flag(text)
-                self.assert_blocked_stale(self.env.run(), name)
+                self.assertEqual(self.impl()[0], "python")
 
-    def test_unreadable_flag_blocks(self):
+    def test_unreadable_flag_is_python(self):
         self.env.binary()
         self.env.flag(f"go {HASH}\n")
         flag = os.path.join(self.env.live, "run", "guard_impl")
         os.chmod(flag, 0)
         if os.access(flag, os.R_OK):
             self.skipTest("running as a user that can read mode 000 files")
-        self.assert_blocked_stale(self.env.run())
+        self.assertEqual(self.impl()[0], "python")
 
-    def test_runs_go_whatever_mode_word_the_line_holds(self):  # the shim reads only the hash, never the mode
+    def test_go_and_shadow_when_binary_and_stamp_match(self):
         self.env.binary()
-        for word in ("go", "python", "shadow"):
-            with self.subTest(word):
-                self.env.flag(f"{word} {HASH}\n")
-                r = self.env.run()
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("impl=go", r.stderr)
-                self.assertFalse(self.env.python_ran())
+        for mode in ("go", "shadow"):
+            with self.subTest(mode):
+                self.env.flag(f"{mode} {HASH}\n")
+                self.assertEqual(self.impl()[0], mode)
 
-    def test_stale_or_missing_binary_blocks(self):
+    def test_stale_or_missing_binary_is_python(self):
         self.env.flag(f"go {HASH}\n")
         self.env.binary(stamp="deadbeef")
-        self.assert_blocked_stale(self.env.run(), "stamp != srchash")
+        self.assertEqual(self.impl()[0], "python", "stamp != srchash")
+        self.env.binary(stamp=None)
         os.remove(os.path.join(self.env.lib, "worker-guard.stamp"))
-        self.assert_blocked_stale(self.env.run(), "no stamp")
-        self.env.binary(stamp="")
-        self.assert_blocked_stale(self.env.run(), "empty stamp")
+        self.assertEqual(self.impl()[0], "python", "no stamp")
         self.env.binary()
         os.chmod(os.path.join(self.env.lib, "worker-guard"), 0o644)
-        self.assert_blocked_stale(self.env.run(), "binary not executable")
+        self.assertEqual(self.impl()[0], "python", "binary not executable")
         os.remove(os.path.join(self.env.lib, "worker-guard"))
-        self.assert_blocked_stale(self.env.run(), "binary absent")
+        self.assertEqual(self.impl()[0], "python", "binary absent")
 
-    def test_runs_binary_with_hook_path_args_and_stdin(self):
+    def test_python_mode_passes_args_and_stdin(self):
+        r = self.env.run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("py-args=--role coder", r.stdout)
+        self.assertIn(f"py-stdin={len(PAYLOAD)}", r.stdout)
+
+    def test_go_mode_runs_binary_with_py_hook_and_stdin(self):
         self.env.flag(f"go {HASH}\n")
         self.env.binary('echo "go-args=$*"; wc -c | tr -d " " | sed s/^/go-stdin=/; exit 0')
         r = self.env.run()
         self.assertEqual(r.returncode, 0, r.stderr)
         hook = os.path.join(self.env.live, "roles", "hooks", "worker-guard.py")
         self.assertIn(f"go-args=--py-hook {hook} --role coder", r.stdout)
-        self.assertIn(f"go-stdin={len(PAYLOAD)}", r.stdout)
-        self.assertFalse(self.env.python_ran(), "the shim must not run the hook file or python3")
+        self.assertNotIn("py-args", r.stdout, "go mode must not run python")
 
 
 class FailClosedTest(ShimBase):
-    def setUp(self):
-        super().setUp()
-        self.env.flag(f"go {HASH}\n")
+    def test_python_missing_blocks(self):
+        r = self.env.run(with_python=False)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("worker-guard shim:", r.stderr)
 
-    def test_go_binary_nonzero_statuses_block(self):
+    def test_python_nonzero_statuses_block(self):
         for rc in (1, 3, 126, 127):
             with self.subTest(rc):
-                self.env.binary(f"exit {rc}")
-                r = self.env.run()
+                r = self.env.run(extra={"STUB_PY_RC": str(rc)})
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn(f"worker-guard shim: go failed ({rc}); blocking", r.stderr)
+                self.assertIn(f"python failed ({rc}); blocking", r.stderr)
+
+    def test_python_deny_and_allow_pass_through(self):
+        self.assertEqual(self.env.run(extra={"STUB_PY_RC": "2"}).returncode, 2)
+        self.assertEqual(self.env.run(extra={"STUB_PY_RC": "0"}).returncode, 0)
+
+    def test_go_binary_exit_1_blocks(self):
+        self.env.flag(f"go {HASH}\n")
+        self.env.binary("exit 1")
+        r = self.env.run()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("worker-guard shim: go failed (1); blocking", r.stderr)
 
     def test_go_binary_killed_by_sigkill_blocks(self):
+        self.env.flag(f"go {HASH}\n")
         self.env.binary("kill -9 $$")
         r = self.env.run()
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("failed (137); blocking", r.stderr)
 
     def test_go_binary_exit_0_and_2_pass_through(self):
+        self.env.flag(f"go {HASH}\n")
         for rc in (0, 2):
             self.env.binary(f"exit {rc}")
             self.assertEqual(self.env.run().returncode, rc)
 
     def test_c4_without_the_mapping_the_check_would_fail(self):
-        """C4: a shim that returns the raw status (what exec gives) leaks exit 1: the checks above fail on it."""
+        """C4: a shim whose `finish` returns the raw status (what exec gives) leaks exit 1: the checks above fail on it."""
         with open(SHIM) as f:
             text = f.read()
-        mapping = "case $rc in\n    0 | 2) exit \"$rc\" ;;\nesac\n"
+        mapping = "    case $2 in\n        0 | 2) exit \"$2\" ;;\n    esac\n"
         self.assertIn(mapping, text)
-        bad = Env(text.replace(mapping, "exit \"$rc\"\n"))
+        bad = Env(text.replace(mapping, "    exit \"$2\"\n"))
         self.addCleanup(bad.close)
         bad.flag(f"go {HASH}\n")
         bad.binary("exit 1")
-        self.assertEqual(bad.run().returncode, 1, "the unmapped shim fails open; the nonzero-status test catches it")
+        self.assertEqual(bad.run().returncode, 1, "the unmapped shim fails open; test_go_binary_exit_1_blocks catches it")
+
+
+class ShadowTest(ShimBase):
+    def setUp(self):
+        super().setUp()
+        self.env.flag(f"shadow {HASH}\n")
+
+    def test_disagreement_returns_python_and_logs_hash_only(self):
+        self.env.binary("exit 2")  # python says allow (0), go says block (2)
+        r = self.env.run(extra={"STUB_PY_RC": "0"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("py-args=--role coder", r.stdout)
+        log = self.env.shadow_log()
+        self.assertEqual(len(log.splitlines()), 1, log)
+        row = json.loads(log)
+        self.assertEqual(sorted(row), ["go", "py", "role_args", "sha256", "ts"])
+        self.assertEqual((row["py"], row["go"]), (0, 2))
+        self.assertEqual(row["role_args"], "--role coder")
+        self.assertEqual(row["ts"], "2026-01-02T03:04:05Z")
+        self.assertRegex(row["sha256"], r"^[0-9a-f]{64}$")
+        self.assertNotIn(SECRET, log)
+        self.assertNotIn("SUPERSECRET", log)
+
+    def test_python_block_is_authoritative_when_go_allows(self):
+        self.env.binary("exit 0")
+        r = self.env.run(extra={"STUB_PY_RC": "2"})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(self.env.shadow_log())["go"], 0)
+
+    def test_agreement_logs_nothing(self):
+        self.env.binary("exit 0")
+        self.assertEqual(self.env.run().returncode, 0)
+        self.assertEqual(self.env.shadow_log(), "")
+
+    def test_go_reads_the_same_payload(self):
+        self.env.binary("grep -q SUPERSECRET && exit 0; exit 2")
+        self.env.run()
+        self.assertEqual(self.env.shadow_log(), "", "go saw the payload, so it agreed with python")
+
+    def test_go_hang_is_bounded_and_logged(self):
+        self.env.binary("sleep 30")
+        r = self.env.run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(self.env.shadow_log())["go"], 124)
+
+    def test_factory_home_picks_the_log_dir(self):
+        self.env.binary("exit 2")
+        other = os.path.join(self.env.tmp, "fh")
+        self.env.run(extra={"FACTORY_HOME": other})
+        self.assertTrue(os.path.exists(os.path.join(other, "logs", "guard-shadow.log")))
+
+    def test_python_failure_in_shadow_still_blocks(self):
+        self.env.binary("exit 0")
+        r = self.env.run(extra={"STUB_PY_RC": "1"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("failed (1); blocking", r.stderr)
+
+    def test_temp_payload_file_is_removed(self):
+        self.env.binary("exit 2")
+        tdir = os.path.join(self.env.tmp, "t")
+        os.makedirs(tdir)
+        self.env.run(extra={"TMPDIR": tdir})
+        self.assertEqual(os.listdir(tdir), [])
 
 
 def hook(cmd, role="coder"):

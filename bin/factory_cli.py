@@ -140,7 +140,7 @@ TASK_ID_RE = re.compile(r"^T-\d+$", re.I)
 GOAL_STATUSES = ["proposed", "planning", "active", "blocked", "done", "cancelled"]
 
 DEFAULT_CONFIG = {
-    "guard_impl": "go",          # G-048: go only (python and shadow were removed); run/guard_impl is rewritten from this (docs/worker-guard-go.md); director-only
+    "guard_impl": "python",      # G-016: python | go | shadow; run/guard_impl is rewritten from this (docs/worker-guard-go.md); director-only
     "model_boss": "",         # G-064 SC3: model_<role>, "" = the MODELS table; else opus/sonnet/haiku 5.5 (docs/model-routing.md)
     "model_director": "",
     "model_lead": "",
@@ -3704,8 +3704,7 @@ def check_gh_roles(key, value):
     return ",".join(dict.fromkeys(names))
 
 
-GUARD_IMPLS = ("go",)  # G-048 T-2222: the Go guard is the only guard
-GUARD_IMPLS_REMOVED = ("python", "shadow")
+GUARD_IMPLS = ("python", "go", "shadow")
 CLI_IMPLS = ("python", "go", "shadow")
 CLI_GO_CMDS_KNOWN = (  # the command words `config cli_go_cmds` accepts (the old Go CLI's registry, now deleted)
     "whoami", "flags", "agents", "config",
@@ -3801,11 +3800,11 @@ def build_guard_go(src=None, lib=None, tick=False, go=None, name="worker-guard",
     <name>.stamp and <name>.failed.
 
     No-op when the stamp already equals HEAD:go and the binary exists. A failed build deletes the stamp (the shim then
-    blocks) and leaves an old binary alone. The stamp is written last, after the rename. Returns
+    runs Python) and leaves an old binary alone. The stamp is written last, after the rename. Returns
     built | current | skipped | failed. tick=True (the tick path): 120 s budget, quiet when go is missing, and a
     failed build for this srchash is not retried for 30 min (worker-guard.failed). A lib=None build outside a live
     home is skipped: it would write the real ~/.local/lib/factory. go= is for tests; the default is ~/.local/go/bin/go
-    only. The caller decides whether to build at all (guard_tick always builds it).
+    only. The caller decides whether to build at all (guard_tick builds only when guard_impl != python).
     See docs/worker-guard-go.md."""
     if lib is None and not home_is_live():
         return "skipped"
@@ -3858,7 +3857,7 @@ def build_guard_go(src=None, lib=None, tick=False, go=None, name="worker-guard",
             new.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 _write_atomic(failed, srchash + "\n")
-            print(f"guard go build: failed ({err}); {_build_failed_tail(name)}", file=sys.stderr)
+            print(f"guard go build: failed ({err}); the guard stays on Python", file=sys.stderr)
             return "failed"
         try:
             os.chmod(new, 0o755)
@@ -3870,33 +3869,18 @@ def build_guard_go(src=None, lib=None, tick=False, go=None, name="worker-guard",
             new.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 _write_atomic(failed, srchash + "\n")
-            print(f"guard go build: failed ({e}); {_build_failed_tail(name)}", file=sys.stderr)
+            print(f"guard go build: failed ({e}); the guard stays on Python", file=sys.stderr)
             return "failed"
     return "built"
 
 
-def _build_failed_tail(name):
-    """What a failed build leaves running: the shim blocks without a current worker-guard; factory-go falls back."""
-    if name == "worker-guard":
-        return "the guard shim blocks until a build succeeds"
-    if name == CLI_GO_BIN:
-        return "bin/factory stays on Python"
-    return "it is retried after the backoff"
-
-
 def write_guard_impl(con, src=None):
-    """Rewrite $FACTORY_HOME/run/guard_impl: "go <srchash>", or "go -" when go/ has no tree (the shim then blocks).
-    The shim reads only the srchash. guard_impl can only be go (G-048), so the DB value is not consulted; a row
-    left at python or shadow by a factory set up before G-048 is moved to go here (the tick and `factory up`)."""
+    """Rewrite $FACTORY_HOME/run/guard_impl from the DB: "<impl> <srchash>", or "python -" when go/ has no tree."""
+    impl = cfg(con, "guard_impl")
     srchash = guard_srchash(src)
-    line = f"go {srchash or '-'}"
+    line = f"{impl} {srchash}" if srchash and impl in GUARD_IMPLS else "python -"
     RUN.mkdir(parents=True, exist_ok=True)
     _write_atomic(RUN / "guard_impl", line + "\n")
-    try:  # after the file, so a busy DB never leaves the flag stale
-        if con.execute("UPDATE config SET value='go' WHERE key='guard_impl' AND value IN ('python','shadow')").rowcount:
-            con.commit()
-    except sqlite3.Error as e:
-        print(f"guard_impl: could not move the old value to go ({e})", file=sys.stderr)
     return line
 
 
@@ -4030,7 +4014,7 @@ def write_cli_impl(con, src=None):
 def guard_tick(con, build=True, tick=True, src=None, lib=None, go=None):
     """`factory up` (tick=False) and the tick: refresh run/guard_impl, build (factory-go and the guard binary, whatever
     guard_impl/cli_impl say, T-1804; cheap no-op when stamped; skipped under load or without a go/ tree or toolchain), refresh it again. The flag is written first so a pull that changes go/ makes srchash differ from the stamp
-    (the shim blocks) before a slow or killed build. Never raises."""
+    (the shim uses Python) before a slow or killed build. Never raises: the guard falls back to Python on its own."""
     cap = None
     try:
         write_guard_impl(con, src)
@@ -4077,11 +4061,9 @@ def _config_value_rules(key, value):
         a.value = a.value.strip()
     if a.key == "guard_impl":
         a.value = a.value.strip()
-        if a.value in GUARD_IMPLS_REMOVED:
-            die(f"guard_impl {a.value} was removed (G-048): the worker-guard is Go only; "
-                f"fix it with `factory config guard_impl go`", 2)
         if a.value not in GUARD_IMPLS:
-            die(f"guard_impl must be go, not {a.value!r}: fix it with `factory config guard_impl go`", 2)
+            die(f"guard_impl must be one of {', '.join(GUARD_IMPLS)}, not {a.value!r}: "
+                f"fix it with `factory config guard_impl python`", 2)
     if a.key == "cli_impl":
         a.value = a.value.strip()
         if a.value not in CLI_IMPLS:
@@ -4201,8 +4183,8 @@ def cmd_config(a):
         if a.key == "guard_impl":
             write_guard_impl(con)
             state = guard_binary_state()
-            if state != "ok":
-                print(f"warning: guard binary is {state}; the shim blocks until `factory up` or the tick builds it",
+            if a.value != "python" and state != "ok":
+                print(f"warning: guard binary is {state}; the shim uses python until `factory up` or the tick builds it",
                       file=sys.stderr)
         if a.key == "tick_impl" and a.value == "go" and cfg(con, "cli_impl") == "shadow":
             print("warning: cli_impl is shadow; the tick stays python", file=sys.stderr)

@@ -111,6 +111,28 @@ func TestCfg(t *testing.T) {
 	}
 }
 
+// G-048 T-2222: guard_impl accepts only go; python, shadow or any other row is refused with a message naming go.
+func TestCfgGuardImplOnlyGo(t *testing.T) {
+	db, r := storeTestDB(t)
+	if v, err := r.Cfg("guard_impl"); err != nil || v != "go" {
+		t.Fatalf("default guard_impl: %q %v, want go", v, err)
+	}
+	mustExec(t, db, "INSERT INTO config(key,value) VALUES('guard_impl','go')")
+	if v, err := r.Cfg("guard_impl"); err != nil || v != "go" {
+		t.Fatalf("guard_impl=go row: %q %v", v, err)
+	}
+	for _, bad := range []string{"python", "shadow", ""} {
+		mustExec(t, db, "UPDATE config SET value=? WHERE key='guard_impl'", bad)
+		_, err := r.Cfg("guard_impl")
+		if err == nil || !strings.Contains(err.Error(), "only \"go\" is valid") {
+			t.Fatalf("guard_impl=%q must be refused naming go, got %v", bad, err)
+		}
+	}
+	if err := ValidateConfig("blocked_alert_s", "python"); err != nil {
+		t.Fatalf("other keys are not checked: %v", err)
+	}
+}
+
 func TestPyDumpsParity(t *testing.T) {
 	var want map[string]string
 	b, err := os.ReadFile("testdata/dumps.json")

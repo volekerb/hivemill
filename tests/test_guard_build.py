@@ -176,8 +176,7 @@ class GuardBuildTests(FactoryTestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.flag().read_text(), f"go {h}\n")
         self.assertEqual(oct(self.flag().stat().st_mode & 0o777), "0o644")
-        self.assertIn("warning: guard binary is missing", p.stderr)  # still set; the shim blocks until it is built
-        self.assertIn("the shim blocks until", p.stderr)
+        self.assertIn("warning: guard binary is missing", p.stderr)  # still set; the shim uses python
         out = self.env.run("config", agent="dir-1").stdout.splitlines()
         self.assertIn("guard_impl = go", out)
         self.assertTrue(out[-1].startswith("guard binary: "), out[-1])
@@ -185,59 +184,39 @@ class GuardBuildTests(FactoryTestCase):
     def test_coder_is_refused_and_file_unchanged(self):
         h = self.commit_go()
         self.env.seed_agent("dir-1", "director")
-        self.env.run("config", "guard_impl", "go", agent="dir-1")
+        self.env.run("config", "guard_impl", "shadow", agent="dir-1")
         self.env.seed_agent("cod-1", "coder")
-        p = self.env.run("config", "guard_impl", "go", agent="cod-1")
+        p = self.env.run("config", "guard_impl", "python", agent="cod-1")
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("may not do this", p.stderr)
-        self.assertEqual(self.flag().read_text(), f"go {h}\n")
-        self.assertEqual(self.env.run("config", "guard_impl", agent="cod-1").stdout.strip(), "go")
+        self.assertEqual(self.flag().read_text(), f"shadow {h}\n")
+        self.assertEqual(self.env.run("config", "guard_impl", agent="cod-1").stdout.strip(), "shadow")
 
     def test_unknown_impl_is_exit_2(self):
         self.commit_go()
         self.env.seed_agent("dir-1", "director")
         p = self.env.run("config", "guard_impl", "rust", agent="dir-1")
         self.assertEqual(p.returncode, 2, p.stderr)
-        self.assertIn("guard_impl must be go, not 'rust'", p.stderr)
+        self.assertIn("python, go, shadow", p.stderr)
         self.assertFalse(self.flag().exists())
 
-    def test_python_and_shadow_are_refused(self):  # T-2222: the Go guard is the only guard
-        self.commit_go()
-        self.env.seed_agent("dir-1", "director")
-        for impl in ("python", "shadow"):
-            with self.subTest(impl):
-                p = self.env.run("config", "guard_impl", impl, agent="dir-1")
-                self.assertEqual(p.returncode, 2, p.stderr)
-                self.assertIn(f"guard_impl {impl} was removed (G-048): the worker-guard is Go only", p.stderr)
-                self.assertIn("`factory config guard_impl go`", p.stderr)
-        self.assertFalse(self.flag().exists())
-        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "go")
+    def test_default_is_python(self):
+        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "python")
 
-    def test_default_is_go(self):
-        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "go")
-
-    def test_no_go_tree_writes_go_dash(self):
+    def test_no_go_tree_writes_python_dash(self):
         self.env.seed_agent("dir-1", "director")
         self.assertEqual(self.env.run("config", "guard_impl", "go", agent="dir-1").returncode, 0)
-        self.assertEqual(self.flag().read_text(), "go -\n")  # the shim finds no srchash and blocks
+        self.assertEqual(self.flag().read_text(), "python -\n")
 
-    def test_write_guard_impl_restores_file(self):  # acceptance 8: the tick step
+    def test_write_guard_impl_restores_file_from_db(self):  # acceptance 8: the tick step
         h = self.commit_go()
-        self.flag().parent.mkdir(exist_ok=True)
-        self.flag().write_text("python x\n")
+        self.env.seed_agent("dir-1", "director")
+        self.env.run("config", "guard_impl", "shadow", agent="dir-1")
+        self.flag().write_text("go x\n")
         with self.factory() as f:
             line = f.write_guard_impl(f.db())
-        self.assertEqual(line, f"go {h}")
-        self.assertEqual(self.flag().read_text(), f"go {h}\n")
-
-    def test_old_python_value_in_the_db_still_writes_go(self):  # a DB from before G-048 keeps guard_impl=python
-        h = self.commit_go()
-        self.env.sql("INSERT OR REPLACE INTO config(key,value) VALUES('guard_impl','python')")
-        with self.factory() as f:
-            self.assertEqual(f.write_guard_impl(f.db()), f"go {h}")
-        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "go")  # the old row is moved to go
-        p = self.env.run("config", "--check")
-        self.assertNotIn("guard_impl", p.stdout + p.stderr)
+        self.assertEqual(line, f"shadow {h}")
+        self.assertEqual(self.flag().read_text(), f"shadow {h}\n")
 
     def test_tick_rewrites_the_file(self):
         h = self.commit_go()
@@ -245,7 +224,7 @@ class GuardBuildTests(FactoryTestCase):
         self.flag().write_text("go x\n")
         p = self.env.run("tick", extra_env={"FACTORY_LOADAVG": "999"})  # a loaded box skips the build
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.flag().read_text(), f"go {h}\n")
+        self.assertEqual(self.flag().read_text(), f"python {h}\n")
 
 
 class GuardBuildHardeningTests(FactoryTestCase):
@@ -346,7 +325,7 @@ class GuardBuildHardeningTests(FactoryTestCase):
         self.assertEqual((sentinel.read_text(), oct(sentinel.stat().st_mode & 0o777)), ("keep", "0o600"))
         flag = run / "guard_impl"
         self.assertFalse(flag.is_symlink())
-        self.assertEqual((flag.read_text(), oct(flag.stat().st_mode & 0o777)), (f"go {h}\n", "0o644"))
+        self.assertEqual((flag.read_text(), oct(flag.stat().st_mode & 0o777)), (f"python {h}\n", "0o644"))
         self.assertEqual(sorted(p.name for p in run.iterdir() if p.name.startswith("guard_impl")), ["guard_impl", "guard_impl.new"])
 
     # B3 budget / acceptance 11
@@ -442,8 +421,8 @@ class GuardBuildHardeningTests(FactoryTestCase):
         self.assertFalse((self.lib / "worker-guard.stamp").exists())
         self.assertFalse((self.lib / "worker-guard").exists())
 
-    # E1 / acceptance 16, G-048: at the default (go) both binaries build once and the flag says go
-    def test_default_builds_once_and_writes_a_go_flag(self):
+    # E1 / acceptance 16: at guard_impl=python no Go toolchain runs, on the tick path and on `factory up`
+    def test_gate_python_never_runs_go_and_still_writes_the_flag(self):
         h = write_go(self.env.home_dir)
         self.fake_go(self.OK_BUILD)
         self.hold_expiry_min("0")
@@ -451,9 +430,9 @@ class GuardBuildHardeningTests(FactoryTestCase):
             for tick in (True, False):
                 f.guard_tick(f.db(), tick=tick, src=self.env.home_dir, lib=self.lib, go=self.go)
         # T-1804: since then both binaries are built at python/python (one call each, the second tick finds the stamps),
-        # the flag says go (T-2222: the Go guard is the only guard)
+        # but the flag stays python: nothing routes to Go
         self.assertEqual(self.ncalls(), 2)
-        self.assertEqual((self.env.home_dir / "run" / "guard_impl").read_text(), f"go {h}\n")
+        self.assertEqual((self.env.home_dir / "run" / "guard_impl").read_text(), f"python {h}\n")
         self.assertEqual((self.env.home_dir / "run" / "cli_impl").read_text(), "python -\n")
 
     def test_python_python_with_hold_expiry_on_builds_factory_go_only(self):  # T-1631, widened by T-1804
@@ -486,7 +465,7 @@ class GuardBuildHardeningTests(FactoryTestCase):
     def test_dispatch_flags_unchanged_by_the_build(self):  # T-1804 acceptance 2
         h = write_go(self.env.home_dir)
         self.hold_expiry_min("0")
-        self.set_impl("go")
+        self.set_impl("python")
         for cli_impl, guard_impl in (("python", "python"), ("python", "go"), ("shadow", "python"), ("go", "go")):
             self.fake_go(self.OK_BUILD)
             self.env.sql("INSERT OR REPLACE INTO config(key,value) VALUES('cli_impl',?)", (cli_impl,))
@@ -497,7 +476,7 @@ class GuardBuildHardeningTests(FactoryTestCase):
                 f.guard_tick(f.db(), tick=True, src=self.env.home_dir, lib=lib, go=self.go)
             want_cli = "python -" if cli_impl == "python" else f"{cli_impl} {h} {csv}"
             self.assertEqual((self.env.home_dir / "run" / "cli_impl").read_text(), want_cli + "\n", cli_impl)
-            self.assertEqual((self.env.home_dir / "run" / "guard_impl").read_text(), f"go {h}\n", guard_impl)
+            self.assertEqual((self.env.home_dir / "run" / "guard_impl").read_text(), f"{guard_impl} {h}\n", guard_impl)
             self.assertTrue((lib / "factory-go.stamp").exists() and (lib / "worker-guard.stamp").exists())
 
     def test_load_over_cap_builds_nothing(self):  # T-1804 acceptance 3
@@ -519,12 +498,12 @@ class GuardBuildHardeningTests(FactoryTestCase):
         self.assertEqual(len(lines), 2, self.err.getvalue())  # guard + factory-go, one line each
         self.assertFalse((self.lib / "factory-go.stamp").exists())
 
-    def test_gate_open_for_go_on_both_paths(self):
+    def test_gate_open_for_go_and_shadow_on_both_paths(self):
         write_go(self.env.home_dir)
         self.hold_expiry_min("0")  # about guard_impl only
-        for impl, tick in (("go", True), ("go", False)):
+        for impl, tick in (("go", True), ("shadow", False)):
             self.fake_go(self.OK_BUILD)
-            lib = self.tmp / f"lib-{impl}-{tick}"
+            lib = self.tmp / f"lib-{impl}"
             self.set_impl(impl)
             before = self.ncalls()
             with self.factory() as f:
