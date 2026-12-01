@@ -1721,13 +1721,16 @@ def case_heredoc_word(raw):
     return "".join(out)
 
 
+_CASE_MAX_DEPTH = 64  # nested lists; past it the scan gives up
+
+
 class _CaseScanFail(Exception):
     pass
 
 
 class _CaseScan:
     def __init__(self, text):
-        self.r, self.i, self.spans, self.pending = text, 0, [], []
+        self.r, self.i, self.spans, self.pending, self.depth = text, 0, [], [], 0
 
     def at(self, k=0):
         j = self.i + k
@@ -1796,6 +1799,14 @@ class _CaseScan:
     def list(self, term):
         # term: "" the end of the text, ")" a closing paren (left unconsumed), "a" a case arm, which ends before
         # ;; ;& ;;& (True) or an esac at a command start (True, left unconsumed)
+        self.depth += 1
+        try:
+            return self._list(term)
+        finally:
+            self.depth -= 1
+
+    def _list(self, term):
+        self.need(self.depth <= _CASE_MAX_DEPTH)  # the Go guard gives up at the same depth
         start = True
         while True:
             self.blanks()
@@ -1930,11 +1941,10 @@ class _CaseScan:
         while True:
             self.gaps()
             self.need(self.i < len(self.r))
-            ws = self.i
-            if self.at() not in CASE_META:
-                if not self.word() and self.r[ws:self.i] == "esac":
-                    return
-                self.i = ws
+            # look for esac without scanning the word: a scan and a rewind here would redo every nested case twice
+            if self.has("esac") and (self.i + 4 == len(self.r) or self.r[self.i + 4] in CASE_META):
+                self.i += 4
+                return
             ps = self.i
             if self.at() == "(":
                 self.i += 1

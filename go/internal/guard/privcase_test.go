@@ -3,7 +3,9 @@ package guard
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // argLoop is the argument-parsing loop that opens the ios-release script (T-2223): on its own line the case
@@ -89,6 +91,26 @@ func TestMaskCaseScanOrder(t *testing.T) {
 	arr := "case x in a=( w1 w2 ) ) : ;; esac"
 	if got := MaskCasePatterns(arr); got != arr {
 		t.Errorf("array pattern masked: %q", got)
+	}
+}
+
+// TestMaskCaseNestedBounded: nested cases in pattern lists scan in linear time, and nesting past caseMaxDepth
+// leaves the text unmasked, as worker-guard.py does.
+func TestMaskCaseNestedBounded(t *testing.T) {
+	s := "case x in y) : ;; esac"
+	for range 40 {
+		s = `case x in "$(` + s + `)") : ;; esac`
+	}
+	start := time.Now()
+	if got := MaskCasePatterns(s); got == s {
+		t.Errorf("40 nested cases not masked")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("40 nested cases took %v", d)
+	}
+	deep := strings.Repeat("( ", 200) + "case x in\n *) : ;;\nesac\n" + strings.Repeat(") ", 200)
+	if got := MaskCasePatterns(deep); got != deep {
+		t.Errorf("200 nested subshells masked")
 	}
 }
 

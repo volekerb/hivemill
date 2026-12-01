@@ -797,6 +797,12 @@ class CasePatternTests(unittest.TestCase):
         self.assertNotEqual(wg.mask_case_patterns(nested), nested)  # the inner heredoc is read first, as in bash
         arr = "case x in a=( w1 w2 ) ) : ;; esac"
         self.assertEqual(wg.mask_case_patterns(arr), arr)  # bash rejects =( in a pattern list: not modelled
+        s = "case x in y) : ;; esac"
+        for _ in range(40):  # nested cases in pattern lists scan in linear time
+            s = 'case x in "$(' + s + ')") : ;; esac'
+        self.assertNotEqual(wg.mask_case_patterns(s), s)
+        deep = "( " * 200 + "case x in\n *) : ;;\nesac\n" + ") " * 200
+        self.assertEqual(wg.mask_case_patterns(deep), deep)  # past the depth cap, as in the Go guard
         for cmd in ("bash " + rel + " --dry-run", "bash " + rel + " --help"):
             with self.subTest(cmd=cmd):
                 self.assertNotIn("privilege escalation", case_hook(cmd).stderr)

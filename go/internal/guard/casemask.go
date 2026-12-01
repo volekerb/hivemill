@@ -20,7 +20,11 @@ type caseScan struct {
 	i       int
 	spans   [][2]int
 	pending []caseHeredoc
+	depth   int
 }
+
+// caseMaxDepth caps nested lists; past it the scan gives up, as worker-guard.py does at the same depth.
+const caseMaxDepth = 64
 
 type caseHeredoc struct {
 	delim string
@@ -142,6 +146,10 @@ func (s *caseScan) gaps() bool {
 // list scans commands up to term: 0 the end of the text, ')' a closing paren (left unconsumed), 'a' a case arm,
 // which ends before ;; ;& ;;& or an esac at a command start.
 func (s *caseScan) list(term rune) bool {
+	if s.depth++; s.depth > caseMaxDepth {
+		return false
+	}
+	defer func() { s.depth-- }()
 	start := true
 	for {
 		s.blanks()
@@ -394,16 +402,10 @@ func (s *caseScan) caseStmt() bool {
 		if !s.gaps() || s.i >= len(s.r) {
 			return false
 		}
-		ws := s.i
-		if !caseMeta(s.at(0)) {
-			q, ok := s.word()
-			if !ok {
-				return false
-			}
-			if !q && string(s.r[ws:s.i]) == "esac" {
-				return true
-			}
-			s.i = ws
+		// look for esac without scanning the word: a scan and a rewind here would redo every nested case twice
+		if s.has("esac") && (s.i+4 == len(s.r) || caseMeta(s.r[s.i+4])) {
+			s.i += 4
+			return true
 		}
 		ps := s.i
 		if s.at(0) == '(' {
