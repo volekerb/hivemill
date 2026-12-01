@@ -151,3 +151,15 @@ runtime dependency: `tests/harness.py`, `tests/gate_shards.py`, `ci/affected.py`
 and the legacy CLI still call the helper. Remove it only with those consumers.
 Native runner controls remain independent: `local_ci_jobs` bounds jobs per machine;
 placement and proof fallback use native load readings and have their own Go tests.
+
+## Native config coverage
+
+The 15 legacy `test_flags.py` methods are retired with the old `factory flags`
+command and its duplicated `DEFAULT_CONFIG` / `bin/flags.json` registry. Native
+`config_contract_test.go` checks current override/default values, read-only config
+listing and reads, unknown-setting rejection without mutation, and the existing
+worker/planner/lead versus owner/director/boss mutation boundary. Existing config
+model-validation and factory-key tests remain. This is not parity with legacy
+flags JSON, promotion metadata, or the old any-role flags-read permission; those
+interfaces are not part of `hivemill config`. This retirement does not remove or
+change role, settings, skill, or legacy registry assets.
