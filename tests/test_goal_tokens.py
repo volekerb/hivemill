@@ -15,12 +15,28 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from test_util_alerts import AlertCase  # noqa: E402
-from test_web_tokens import line, usage_row  # noqa: E402
-from web import tokens  # noqa: E402
 
 NOW = {"FACTORY_NOW": "2026-11-05T12:00:00"}
 TS = "2026-11-05T10:00:00Z"
-REAL_INDEX = tokens.TokenIndex
+
+
+def web_tokens():
+    """bin/factory's tally reads logs through web/tokens.py. Imported late: this file tests the bin/factory tick."""
+    from web import tokens
+    return tokens
+
+
+def usage_row(sid, mid, rid, ts, inp=1, out=1, cr=0, w5=0, w1=0):
+    u = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+         "cache_creation_input_tokens": w5 + w1,
+         "cache_creation": {"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1}}
+    u["iterations"] = [dict(u)]
+    return {"type": "assistant", "uuid": "u-" + mid, "requestId": rid, "sessionId": sid, "timestamp": ts, "cwd": "/tmp/x",
+            "message": {"id": mid, "model": "claude-sonnet-5-5", "usage": u}}
+
+
+def line(row):
+    return json.dumps(row, separators=(",", ":")) + "\n"
 
 
 class TallyCase(AlertCase):
@@ -42,8 +58,9 @@ class TallyCase(AlertCase):
         self.con.execute("INSERT OR REPLACE INTO config(key,value) VALUES('goal_token_tally_s',?)", (v,))
 
     def tick(self, now=NOW["FACTORY_NOW"]):
+        real = web_tokens().TokenIndex
         with mock.patch.dict(os.environ, {"FACTORY_NOW": now}), \
-                mock.patch("web.tokens.TokenIndex", lambda: REAL_INDEX(self.root)):
+                mock.patch("web.tokens.TokenIndex", lambda: real(self.root)):
             self.mod.goal_token_tally_tick(self.con)
 
     def rows(self):
@@ -64,7 +81,8 @@ class Tally(TallyCase):
                      usage_row("s1", "m2", "r2", TS, 1, 2, 3, 4, 5))
         self.set_every()
         self.tick()
-        idx = REAL_INDEX(self.root)
+        tokens = web_tokens()
+        idx = tokens.TokenIndex(self.root)
         idx.refresh()
         snap = idx.snapshot()
         want = tokens.rollup(snap, tokens.attribute(snap, self.con))["by_goal"]["G-1"]
@@ -111,7 +129,7 @@ class Tally(TallyCase):
             if str(path).endswith(".jsonl"):
                 raise AssertionError(f"opened {path}")
             return real_open(path, *a, **k)
-        with mock.patch.object(builtins, "open", guard), mock.patch.object(tokens, "TokenIndex", side_effect=AssertionError):
+        with mock.patch.object(builtins, "open", guard), mock.patch("web.tokens.TokenIndex", side_effect=AssertionError):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.mod.goal_tokens(self.con, "G-1")  # raises if a log is touched
         self.assertIn("G-1 tally: 10 tokens", self.cli("goal", "tokens", "G-1"))
@@ -130,7 +148,7 @@ class Tally(TallyCase):
         self.session("s1", *rs)
         self.set_every()
         size = (self.root / "p" / "s1.jsonl").stat().st_size
-        with mock.patch.object(tokens, "MAX_READ_BYTES", size // 4):
+        with mock.patch("web.tokens.MAX_READ_BYTES", size // 4):
             self.tick()
         self.assertEqual((self.rows()["G-1"]["input"], self.rows()["G-1"]["output"]), (40, 40))
 
@@ -142,7 +160,7 @@ class Tally(TallyCase):
         self.assertEqual(old["G-1"]["input"], 5)
         self.session("s1", *[usage_row("s1", f"m{i}", f"r{i}", TS, 5, 5) for i in range(30)])
         size = (self.root / "p" / "s1.jsonl").stat().st_size
-        with mock.patch.object(self.mod, "GOAL_TOKEN_DEADLINE_S", -1), mock.patch.object(tokens, "MAX_READ_BYTES", size // 3):
+        with mock.patch.object(self.mod, "GOAL_TOKEN_DEADLINE_S", -1), mock.patch("web.tokens.MAX_READ_BYTES", size // 3):
             self.tick("2026-11-05T13:00:00")
             self.tick("2026-11-05T13:00:05")
         self.assertEqual(self.rows(), old)

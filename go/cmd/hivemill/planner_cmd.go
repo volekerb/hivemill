@@ -27,6 +27,8 @@ func plannerMay(args []string) bool {
 		return true
 	case "run":
 		return sub == "status"
+	case "planner":
+		return sub == "done"
 	case "ask":
 		return sub == "add" || sub == "list" || sub == "withdraw"
 	}

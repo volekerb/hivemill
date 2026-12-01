@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// Pinned tools. machine -> (url, size, sha256), kept equal to the Python reference, to the fresh-box test and to
+// Pinned tools. machine -> (url, size, sha256), kept equal to the fresh-box test and to
 // docs/SETUP.md.
 const (
 	claudeInstallerURL = "https://claude.ai/install.sh"

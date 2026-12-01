@@ -10,7 +10,7 @@
 //	ci-changelog --check-version VERSION exit 1 unless VERSION file, release notes and CHANGELOG match VERSION
 //
 // Exit codes: 0 ok, 1 --check or --check-version fails, 2 usage, git error or missing release notes.
-// Until the Go scrub scanner exists (G-048 P5b) the scrub filter runs ci/scrub_scan.py through python3.
+// The scrub filter uses the Go scanner in-process.
 package changelog
 
 import (
