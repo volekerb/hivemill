@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver (read-only config read of the pre-push hook)
 
@@ -120,8 +121,12 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // prePushConfig is pre_push_public_text.read_config: public_text_repos and scrub_terms_file of the home's factory
-// DB, read-only.
+// DB, read-only. A directory in the DB's place marks a clone-mode session machine (docs/machines.md): the two keys come
+// from the guard export the coordinator writes there.
 func prePushConfig(home string) (map[string]string, error) {
+	if fi, err := os.Stat(filepath.Join(home, "db", "factory.db")); err == nil && fi.IsDir() {
+		return exportConfig(home)
+	}
 	con, err := openHomeDB(home)
 	if err != nil {
 		return nil, err
@@ -163,6 +168,58 @@ func openHomeDB(home string) (*sql.DB, error) {
 		return nil, fmt.Errorf("open factory db: %w", err)
 	}
 	return con, nil
+}
+
+// exportConfig reads the config of <home>/run/guard-export.json; a missing, unreadable or stale one (older than the
+// guard accepts) is an error (the push is refused).
+func exportConfig(home string) (map[string]string, error) {
+	b, err := os.ReadFile(filepath.Join(home, "run", "guard-export.json"))
+	if err != nil {
+		return nil, fmt.Errorf("guard export: %w", err)
+	}
+	var doc struct {
+		GeneratedAt string            `json:"generated_at"`
+		Config      map[string]string `json:"config"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("guard export: %w", err)
+	}
+	if at, err := time.Parse(time.RFC3339, doc.GeneratedAt); err != nil || time.Since(at) > guard.GuardExportMaxAge {
+		return nil, fmt.Errorf("guard export: stale or undated (generated_at %q, limit %s)", doc.GeneratedAt, guard.GuardExportMaxAge)
+	}
+	if doc.Config == nil {
+		return nil, errors.New("guard export: no config")
+	}
+	return map[string]string{"public_text_repos": doc.Config["public_text_repos"], "scrub_terms_file": doc.Config["scrub_terms_file"]}, nil
+}
+
+// cmdMachine is `hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]` (docs/machines.md).
+func cmdMachine(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
+	usage := "usage: hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]"
+	if len(args) < 2 || args[0] != "add" || strings.HasPrefix(args[1], "-") {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	fs := newFlags("machine add", stderr)
+	mode := fs.String("mode", "", "clone (a shared-home machine needs no setup here: docs/hivemill-machines.md)")
+	coord := fs.String("coordinator", "", "the ssh name under which the machine reaches this coordinator")
+	binary := fs.String("binary", "", "a hivemill binary built for the machine")
+	if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *mode != "clone" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	err := r.MachineAdd(hm.MachineOpts{Name: args[1], Coordinator: *coord, Binary: *binary})
+	switch {
+	case errors.Is(err, hm.ErrUsage):
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 2
+	case errors.Is(err, hm.ErrRefused):
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 3
+	case err != nil:
+		return fail(stderr, err)
+	}
+	return 0
 }
 
 // cmdAffected is `hivemill affected --base REF [--head REF] [--list|--run] [--quick] [--budget S] [--root DIR]`, the Go
