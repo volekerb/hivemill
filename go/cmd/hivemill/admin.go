@@ -380,12 +380,11 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
 		return 2
 	}
-	line := fmt.Sprintf("%s %s round %d blocks %d judge %d ci %d %s", run.Task, run.State, run.Round, run.GateBlocksTotal,
-		len(run.Verdicts), run.CIRounds, or(run.PRURL, "no PR"))
-	if run.Machine != "" {
-		line += " on " + run.Machine
-	}
-	if run.Flow != nil && hm.Active(run.State) {
+	line := fmt.Sprintf("%s %s round %d blocks %d judge %d ci %d on %s %s", run.Task, run.State, run.Round, run.GateBlocksTotal,
+		len(run.Verdicts), run.CIRounds, or(run.Machine, "local"), or(run.PRURL, "no PR"))
+	// the listing's rule: a run held for the owner (or failed that way by an older binary) still shows its flow state
+	held := run.State == hm.Held || (run.State == hm.Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && hm.OwnerMerges(run.FailReason))
+	if run.Flow != nil && (hm.Active(run.State) || held) {
 		line += " " + run.Flow.String()
 	}
 	fmt.Fprintln(stdout, line)
@@ -413,7 +412,8 @@ func gateProblems(problems []string) string {
 	return strings.Join(out, "; ")
 }
 
-var ansiSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+// ansiSeq matches CSI sequences and OSC ones (hyperlinks, window titles).
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
 
 // oneLine folds a reason onto one line of at most n bytes, then "..." when cut. Reasons carry command output, so terminal
 // escapes and other control characters are dropped.
