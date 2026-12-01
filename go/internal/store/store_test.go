@@ -139,6 +139,9 @@ func TestCfgGuardImplOnlyGo(t *testing.T) {
 			t.Fatalf("guard_impl=%q must be refused naming go, got %v", bad, err)
 		}
 	}
+	if err := ValidateConfig("guard_impl", " go\n"); err != nil {
+		t.Fatalf("guard_impl with surrounding whitespace is go: %v", err)
+	}
 	if err := ValidateConfig("blocked_alert_s", "python"); err != nil {
 		t.Fatalf("other keys are not checked: %v", err)
 	}
