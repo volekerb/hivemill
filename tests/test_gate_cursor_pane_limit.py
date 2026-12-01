@@ -3,7 +3,8 @@ import json
 import unittest
 
 from harness import FactoryTestCase
-from web import cursor_limits
+
+CONFIG_KEY = "cursor_model_limits"
 
 
 class GateCursorPaneLimitTests(FactoryTestCase):
@@ -24,7 +25,7 @@ class GateCursorPaneLimitTests(FactoryTestCase):
     def _limits(self, state):
         self.env.sql(
             "INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (cursor_limits.CONFIG_KEY, json.dumps(state)),
+            (CONFIG_KEY, json.dumps(state)),
         )
 
     def _no_agent_start(self, name):

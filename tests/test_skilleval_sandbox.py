@@ -23,7 +23,6 @@ from harness import FactoryTestCase, FACTORY, FACTORY_SRC, REPO  # noqa: E402
 
 sys.path.insert(0, str(REPO))
 from scout import nsbox, sandbox  # noqa: E402
-from web import dbpath  # noqa: E402
 
 TOKEN = "sk-ant-" + "oat01-DUMMYTRIALTOKEN"  # split so the repo secret scan does not flag the dummy
 SHA = "c" * 40
@@ -154,7 +153,7 @@ class LayoutTests(SandboxBase):
         self.assertIn(sandbox.DEAD_SOCKET, cfgs)
         self.assertIn("git_push = 0", subprocess.run([sys.executable, str(d / "bin" / "factory"), "config"], env=env,
                                                      capture_output=True, text=True, cwd=work).stdout)
-        con = __import__("sqlite3").connect(dbpath.resolve(d / "fh"))
+        con = __import__("sqlite3").connect(d / "fh" / "db" / "factory.db")
         self.assertEqual(con.execute("SELECT count(*) FROM messages WHERE recipient=? AND read_at IS NULL",
                                      (info["agent"],)).fetchone()[0], 1)
         self.assertEqual(con.execute("SELECT role,status FROM agents WHERE name=?", (info["agent"],)).fetchone(),
