@@ -3,6 +3,7 @@
 # Runs on macOS stock bash 3.2 and on Linux bash. JSON, credentials, redaction and the ASC calls live in the Node
 # helpers next to this file (config.mjs, creds.mjs, redact.mjs, summary.mjs, asc.mjs, what-to-test.mjs); this file
 # only sequences them. Project values come from .hivemill/ios-release.json, credentials from the user's own setup.
+set +x # a trace (bash -x) would print the keychain password
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -110,7 +111,7 @@ emit_summary() {
   [ "$rc" -ne 0 ] || ok=true
   if [ -n "$TMP" ] && command -v node >/dev/null 2>&1; then
     printf '%s' "$ERR_MSG" > "$TMP/error"
-    if HIVEMILL_REDACT_VALUES="$REDACT_VALUES" node "$HERE/summary.mjs" --ok "$ok" --exit-code "$rc" --mode "$MODE_NAME" \
+    if HIVEMILL_REDACT_VALUES="$REDACT_VALUES" HIVEMILL_REDACT_LITERALS="$KC_PASS" node "$HERE/summary.mjs" --ok "$ok" --exit-code "$rc" --mode "$MODE_NAME" \
       --signing "$SIGNING" --marketing-version "$VERSION" --build "$BUILD" --build-id "$BUILD_ID" --commit "$COMMIT" \
       --error-file "$TMP/error" --groups-file "$TMP/groups"; then
       return 0

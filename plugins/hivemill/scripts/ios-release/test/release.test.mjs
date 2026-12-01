@@ -481,6 +481,13 @@ describe("release.sh", { concurrency: 4 }, () => {
       assert.equal(r.code, 0, r.out);
     });
 
+    it("bash -x does not trace the password", async (t) => {
+      const ctx = await keychainSetup(t);
+      const r = await run(ctx, [], { ...ctx.env, SHELLOPTS: "xtrace" });
+      assert.equal(r.code, 0, r.out);
+      assert.ok(!r.out.includes(PASS), "the password is in the output");
+    });
+
     it("restores the search list after a failed archive", async (t) => {
       const ctx = await keychainSetup(t);
       const r = await run(ctx, [], { ...ctx.env, STUB_XCODEBUILD_EXIT: "65" });
