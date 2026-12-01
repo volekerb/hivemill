@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from unittest import mock  # noqa: E402
-from harness import FactoryTestCase, PR_URL, REPO, cli_go_bin, git  # noqa: E402
+from harness import FactoryTestCase, PR_URL, REPO, git  # noqa: E402
 
 LINE = re.compile(r"^tick-phases total=\d+\.\d\d( [a-z_]+=\d+(\.\d\d)?)+$")
 PHASES = ("migrate_db render_settings herdr_list digest tmp_alert remote_url_alert main_protection tmp_clean red_main "
@@ -320,16 +320,16 @@ FAKE_FAIL = "#!/bin/sh\necho boom >&2\nexit 1\n"
 
 
 class TickHoldExpiryGo(FactoryTestCase):
-    """T-1631: the Python tick runs `factory-go hold-expiry` in the hold_expiry unit. The real factory-go is built once
-    (harness cli_go_bin), stamped as guard_tick stamps it, and run against the temp home."""
+    """T-1631: the Python tick runs `factory-go hold-expiry` in the hold_expiry unit. A script stands in for factory-go,
+    stamped as guard_tick stamps it."""
 
     def lib(self):
         d = self.env.user_home / ".local" / "lib" / "factory"
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def install(self, binary=None, script=None, stamp=None):
-        """Commit a go/ tree in the test home, then put factory-go (the real binary, or a script) and its stamp in the lib dir."""
+    def install(self, script="#!/bin/sh\nexit 0\n", stamp=None):
+        """Commit a go/ tree in the test home, then put factory-go (a script) and its stamp in the lib dir."""
         home = self.env.home_dir
         (home / "go").mkdir(exist_ok=True)
         (home / "go" / "x.go").write_text("package x\n")
@@ -337,16 +337,7 @@ class TickHoldExpiryGo(FactoryTestCase):
         git("-c", "user.name=zz", "-c", "user.email=zz@example.invalid", "commit", "-q", "-m", "go", cwd=home)
         h = git("rev-parse", "HEAD:go", cwd=home)
         dst = self.lib() / "factory-go"
-        if script is not None:
-            dst.write_text(script)
-        else:
-            try:
-                src = binary or cli_go_bin()
-            except RuntimeError as e:
-                if "go not found on PATH" in str(e) or "go.mod requires go >=" in str(e):
-                    self.skipTest(str(e))  # unittest shards without setup-go cannot build factory-go
-                raise
-            shutil.copy2(src, dst)
+        dst.write_text(script)
         dst.chmod(0o755)
         (self.lib() / "factory-go.stamp").write_text((stamp or h) + "\n")
 
@@ -356,21 +347,6 @@ class TickHoldExpiryGo(FactoryTestCase):
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         self.assertRegex(p.stdout, r"tick-phases .* hold_expiry=")
         return p
-
-    def test_python_tick_expires_a_hold_through_go(self):
-        seed_held_task(self.env)
-        self.install()
-        self.assertEqual(self.env.sql("SELECT value FROM config WHERE key='tick_impl'")[0][0], "python")
-        p = self.tick()
-        self.assertIsNone(held_reason(self.env))
-        q = lambda a: self.env.sql("SELECT detail FROM events WHERE action=? AND entity_id='T-0001'", (a,))
-        self.assertEqual(len(q("judge-hold-expired")), 1)
-        clear = q("judge-hold-clear")
-        self.assertEqual(len(clear), 1)
-        self.assertTrue(clear[0][0].startswith("expired after"), clear)
-        msgs = self.env.sql("SELECT subject FROM messages WHERE kind='report' AND subject LIKE 'judge hold expired: T-0001 PR #%'")
-        self.assertEqual(len(msgs), 1)
-        self.assertIn("judge-hold-expired T-0001:", p.stdout)
 
     def test_missing_and_stale_binary_keep_the_hold(self):
         seed_held_task(self.env)

@@ -86,6 +86,11 @@ type obsServer struct {
 	sumMu sync.Mutex
 	sumAt time.Time
 	sum   *Summary // the last /api/obs/v1/summary, served for summaryTTL
+	// boards are the last boards per project filter, served for summaryTTL like the summary
+	boardMu sync.Mutex
+	boards  map[string]*Board
+	capsWhy string // why dispatch is held, read at capsAt
+	capsAt  time.Time
 
 	hub *Hub // set when config obs_peers lists other factories
 }
@@ -249,6 +254,7 @@ type obsPage struct {
 	SpendPg   *SpendPage
 	FlowPg    *FlowPage
 	MachPg    *MachinesPage
+	BoardPg   *Board
 	HubPg     *HubPage
 	HubOnly   bool   // a hub with no factory behind it: no factory pages to link
 	HasHub    bool   // this server has the All factories page
@@ -271,6 +277,8 @@ type obsPage struct {
 	Tasks     []*ObsTask
 	Task      *ObsTask
 	TaskTitle string
+	Run       *RunView
+	Head      *NowTop // the Now page's top, from the summary
 	Sessions  []*ObsSession
 	Session   *ObsSession
 	Events    []Event
@@ -364,7 +372,23 @@ var obsFuncs = template.FuncMap{
 		}
 		return time.Unix(t.Unix(), 0).Format("2006-01-02 15:04") // local time
 	},
-	"summary": eventSummary,
+	"summary":    eventSummary,
+	"sub":        func(a, b int) int { return a - b },
+	"boardLine":  boardLine,
+	"needWord":   needWord,
+	"boardShown": func() int { return boardShown },
+	"doneLine":   doneLine,
+	"emptyCol":   func(id string) string { return boardEmpty[id] },
+	"causeName":  causeName,
+	"prNum":      func(u string) string { return u[strings.LastIndex(u, "/")+1:] },
+	"cardParts":  cardParts,
+	"clock": func(ts string) string {
+		t := parseTS(ts)
+		if t.IsZero() {
+			return ts
+		}
+		return time.Unix(t.Unix(), 0).Format("15:04") // local time
+	},
 	"traceID": TraceID,
 	"outcomeClass": func(o string) string {
 		switch {
@@ -518,7 +542,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if req.URL.Path == "/api/obs/v1/board" {
-			jsonOut(s.buildBoard(o, req.URL.Query().Get("project")))
+			jsonOut(s.board(o, req.URL.Query().Get("project")))
 			return
 		}
 		t := o.Tasks[req.URL.Query().Get("k")]
@@ -605,6 +629,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
 			return
 		}
+	case "/board":
+		p.Kind, p.Section, p.Title = "board", "board", "Board"
+		p.BoardPg = s.board(o, p.PFilter)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)
@@ -618,6 +645,18 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
 		p.Portfolio = p.NowPg.Portfolio
+		for i, x := range p.NowPg.Running {
+			if t := o.Tasks[x.Key]; t != nil && t.Origin == p.Me {
+				if row, err := s.r.Store.Task(x.Task); err == nil && row != nil {
+					p.NowPg.Running[i].Title = row.Title
+				}
+			}
+		}
+		if (req.URL.Path == "/" || req.URL.Path == "/now") && f == (ObsFilter{}) {
+			if sum, err := s.summary(); err == nil { // without it the page still shows its tables
+				p.Head = nowTop(sum, p.PFilter)
+			}
+		}
 		for _, src := range srcs {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})
 		}
@@ -673,6 +712,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
+		p.Run = runView(s.traceV1(o, t), o.Now)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
