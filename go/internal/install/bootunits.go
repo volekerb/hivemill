@@ -67,7 +67,7 @@ func (c *Ctx) agentsDir() string { return filepath.Join(c.home, "Library", "Laun
 // bootJobs are the launchd jobs an install writes, in bootstrap order.
 var bootJobs = []string{"hivemill.daemon", "hivemill.obs", "hivemill.digest", "hivemill.health"}
 
-// The renderer accepts, and uninstall removes, every label in ldLabels: add the installed jobs to the older ones,
+// The renderer accepts, and uninstall removes, every label in ldLabels: add the installed jobs to the old ones,
 // so that --uninstall-boot-units still cleans a machine an earlier installer set up.
 func init() { ldLabels = append(append([]string(nil), bootJobs...), ldLabels...) }
 
@@ -77,8 +77,6 @@ func (c *Ctx) launchdVars() ldVars {
 	return ldVars{
 		FactoryHome: c.fh,
 		Path:        strings.Join(pathParts, ":"),
-		HerdrBin:    filepath.Join(c.bindir, "herdr"),
-		FactoryBin:  filepath.Join(c.bindir, "hivemill"),
 	}
 }
 
