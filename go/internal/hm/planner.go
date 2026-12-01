@@ -231,6 +231,9 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 // redeliverOpenWork marks every open row as not delivered, for a new planner session: it is typed them again, and they
 // count as stuck only planner_ack_s after that.
 func (r *Runner) redeliverOpenWork() {
+	// A replacement session has not heard the old session's levels.
+	_ = r.Store.SetMeta("planner_heard", "")
+	_ = r.Store.SetMeta("planner_gone", "")
 	s, err := r.sq()
 	if err != nil {
 		r.printf("planner: work queue: %v\n", err)
