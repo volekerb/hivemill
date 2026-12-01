@@ -720,11 +720,29 @@ func (r *Runner) syncHeldAsks() {
 	}
 }
 
-func heldRef(x *Run) string { return fmt.Sprintf("held:%s:%d", x.Task, x.Round) }
+func heldRef(x *Run) string {
+	ref := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
+	if x.LocalCI != nil && x.LocalCI.blocked(x.LocalCI.Head) { // its own question: an earlier hold of the round may have had one
+		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
+	}
+	return ref
+}
 
 // fileHeldAsk files the one owner question of a held round; a second call for the round adds nothing.
 func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. After a judge HOLD, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
+		tail := c.Tail
+		if len(tail) > 1500 {
+			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
+		}
+		pr := "PR " + x.PRURL
+		if x.PRURL == "" {
+			pr = "It has no open PR: push that head if needed and open one from " + x.Branch + " first"
+		}
+		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. Repair the gate infrastructure, then run hivemill gate retry for this task to test the same head without a coding session. The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
+			x.Task, why, pr, tail)
+	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}

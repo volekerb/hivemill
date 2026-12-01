@@ -75,13 +75,16 @@ func (r *Store) Now() string {
 }
 
 // Cfg is cfg(con, key): the config row, else the DEFAULT_CONFIG default. A key with neither is an error (Python
-// KeyError).
+// KeyError), and so is a row ValidateConfig refuses (guard_impl other than go).
 func (r *Store) Cfg(key string) (string, error) {
 	v, ok, err := r.CfgRow(key)
 	if err != nil {
 		return "", err
 	}
 	if ok {
+		if err := ValidateConfig(key, v); err != nil {
+			return "", err
+		}
 		return v, nil
 	}
 	if d, found := DefaultMap()[key]; found {
