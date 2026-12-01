@@ -170,6 +170,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
 	}
+	if err := addGoalTokenLimit(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
+	}
 	if err := closeSentPlannerWork(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot close the sent planner work in %s: %w", path, err)
