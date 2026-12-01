@@ -36,6 +36,7 @@ Use the criterion numbers from the kickoff. A `manual:` criterion gets `"command
 
 - Never poll `gh` in a loop. One blocking wait per CI round. The API limit is shared across the whole factory.
 - Logs go to files. Show yourself the exit code and the failing lines only.
+- Do not use the Workflow tool or start parallel agents unless the task spec asks for them: one session does the task. (2026-12-01: one task session ran three workflows and cost as much as five normal sessions.)
 - Never wait in a loop on processes you did not start (`pgrep`, `ps`): other tasks run the same commands on this machine, so the loop may never end. Wait on your own background job, or run the command in the foreground with a timeout.
 - Removing tests fails the check unless the PR body has a `Tests removed: <what and why>` line.
 - The repo is public. Write no hostnames, IP addresses, personal names or private terms in code, commits or the PR.
