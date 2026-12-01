@@ -5,11 +5,11 @@
 //	                [--history-allowlist FILE] [--public-repo OWNER/NAME] [--repo DIR]
 //
 // `git archive <ref>` (tracked files only) is extracted into --out, committed as the only commit of a new `main`
-// branch under --author with a fixed UTC date, checked structurally, and gated by `ci/scrub_scan.py --history`.
+// branch under --author with a fixed UTC date, checked structurally, and gated by the Go scrub scanner.
 // It never adds a remote, never pushes and never touches the source repository. Exit 0 = gate clean, 1 = hits,
 // 2 = usage error or refusal (--out left empty).
 //
-// Until the Go scrub scanner exists (G-048 P5b) the gate runs ci/scrub_scan.py through python3; see FindCIDir.
+// Scanning runs in-process in Go; only the committed allowlists are read from ci/.
 package freshexport
 
 import (
@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"factory/go/internal/guard"
 )
 
 // Slug tokens of the tree, substituted by --public-repo (built at runtime so this file is not rewritten by its own export).
@@ -61,12 +63,12 @@ func (r Refused) Error() string { return r.Msg }
 // Now is the clock; tests replace it.
 var Now = time.Now
 
-// FindCIDir returns the ci/ directory holding scrub_scan.py: the nearest one walking up from the working
+// FindCIDir returns the ci/ directory holding scrub_allowlist.txt: the nearest one walking up from the working
 // directory, else <repo>/ci.
 func FindCIDir(repo string) (string, error) {
 	if wd, err := os.Getwd(); err == nil {
 		for d := wd; ; d = filepath.Dir(d) {
-			if fileExists(filepath.Join(d, "ci", "scrub_scan.py")) {
+			if fileExists(filepath.Join(d, "ci", "scrub_allowlist.txt")) {
 				return filepath.Join(d, "ci"), nil
 			}
 			if filepath.Dir(d) == d {
@@ -74,10 +76,10 @@ func FindCIDir(repo string) (string, error) {
 			}
 		}
 	}
-	if fileExists(filepath.Join(repo, "ci", "scrub_scan.py")) {
+	if fileExists(filepath.Join(repo, "ci", "scrub_allowlist.txt")) {
 		return filepath.Join(repo, "ci"), nil
 	}
-	return "", errors.New("cannot find ci/scrub_scan.py: run from a factory checkout or pass --ci-dir")
+	return "", errors.New("cannot find ci/scrub_allowlist.txt: run from a factory checkout or pass --ci-dir")
 }
 
 func fileExists(p string) bool {
@@ -780,35 +782,17 @@ func checkSubstituted(target, private string) error {
 	return nil
 }
 
-// ScanPython runs `python3 <ciDir>/scrub_scan.py args...` with the hardened git environment and returns its
-// output and exit code. It exists until the Go scanner replaces it (G-048 P5b).
-func ScanPython(ciDir string, dropTerms bool, args ...string) (stdout, stderr string, rc int, err error) {
-	py, lerr := exec.LookPath("python3")
-	if lerr != nil {
-		return "", "", 0, errors.New("python3 not found: ci/scrub_scan.py needs it until the Go scanner lands (G-048 P5b). Install python3 or run on a box that has it")
+// ScanGo calls the Go scanner directly, preserving owner-term selection without
+// changing process-global environment variables or launching a Python interpreter.
+func ScanGo(ciDir string, dropTerms bool, args ...string) (stdout, stderr string, rc int, err error) {
+	terms := os.Getenv("SCRUB_" + "TERMS_FILE")
+	if dropTerms {
+		terms = ""
 	}
-	cmd := exec.Command(py, append([]string{filepath.Join(ciDir, "scrub_scan.py")}, args...)...)
-	cmd.Env = GitEnv()
-	if dropTerms { // generic patterns only, like ci/changelog.py's Scanner([])
-		var env []string
-		for _, kv := range cmd.Env {
-			if !strings.HasPrefix(kv, "SCRUB_"+"TERMS_FILE=") {
-				env = append(env, kv)
-			}
-		}
-		cmd.Env = env
-	}
-	var o, e bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &e
-	runErr := cmd.Run()
-	var ee *exec.ExitError
-	if errors.As(runErr, &ee) {
-		return o.String(), e.String(), ee.ExitCode(), nil
-	}
-	if runErr != nil {
-		return "", "", 0, fmt.Errorf("cannot run %s: %v", py, runErr)
-	}
-	return o.String(), e.String(), 0, nil
+	var out, errs bytes.Buffer
+	args = append(append([]string(nil), args...), "--allowlist", filepath.Join(ciDir, "scrub_allowlist.txt"))
+	rc = guard.CIScrubScanWithTerms(args, terms, &out, &errs)
+	return out.String(), errs.String(), rc, nil
 }
 
 // ScanLines scans text lines with the scanner and returns the 1-based numbers of the lines that have a hit. Line
@@ -826,12 +810,12 @@ func ScanLines(ciDir string, withTerms bool, lines []string) (map[int]bool, erro
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	out, stderr, rc, err := ScanPython(ciDir, !withTerms, "--path", f.Name())
+	out, stderr, rc, err := ScanGo(ciDir, !withTerms, "--path", f.Name())
 	if err != nil {
 		return nil, err
 	}
 	if rc != 0 && rc != 1 {
-		return nil, fmt.Errorf("ci/scrub_scan.py failed (exit %d): %s. Fix the scanner error and rerun", rc, tail(strings.TrimSpace(stderr), 300))
+		return nil, fmt.Errorf("Go scrub scanner failed (exit %d): %s. Fix the scanner error and rerun", rc, tail(strings.TrimSpace(stderr), 300))
 	}
 	hits := map[int]bool{}
 	prefix := f.Name() + ":"
@@ -873,7 +857,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.allowlist, "history-allowlist", "", "reviewed fixture lines for the gate (default ci/scrub_history_allowlist.txt)")
 	fs.StringVar(&o.publicRepo, "public-repo", "", "slug of the new public repository, substituted for the slug tokens of the tree")
 	fs.StringVar(&o.repo, "repo", ".", "source repository")
-	fs.StringVar(&o.ciDir, "ci-dir", "", "directory holding scrub_scan.py (default: found from the working directory)")
+	fs.StringVar(&o.ciDir, "ci-dir", "", "directory holding scrub_allowlist.txt (default: found from the working directory)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1001,7 +985,7 @@ func export(o options, repo, target, name, email string, stdout io.Writer) (int,
 	}
 	files := len(strings.Split(lsOut, "\x00")) - 1
 	fmt.Fprintf(stdout, "== gate: scrub_scan --history %s (blobs as committed, path names, author, committer, message, refs, tags)\n", target)
-	gOut, gErr, grc, err := ScanPython(ciDir, false, "--history", target, "--history-allowlist", allowlist)
+	gOut, gErr, grc, err := ScanGo(ciDir, false, "--history", target, "--history-allowlist", allowlist)
 	if err != nil {
 		return 0, err
 	}
