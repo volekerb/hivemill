@@ -995,6 +995,10 @@ func heldRef(x *Run) string {
 
 // fileHeldAsk files the one owner question of a held round; a second call for the round adds nothing.
 func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
+	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
+		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
+		return
+	}
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. After a judge HOLD, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
