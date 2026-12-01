@@ -3,7 +3,6 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
-import json
 import os
 import subprocess
 import sys
@@ -16,8 +15,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from harness import REPO, FactoryTestCase
-
-HOOKS = REPO / "roles" / "hooks"
 
 
 def fake_proc(env, pid, ppid, argv):
@@ -41,25 +38,6 @@ def fake_cursor(env, pid, workspace, ppid=1, binary="cursor-agent"):
 
 def cursor_workspace(env, name):
     return env.user_home / ".local" / "state" / "factory" / "cursor" / name
-
-
-def write_cursor_hooks(workspace, role="coder", ok=True):
-    import scout.cursor_harness as ch
-
-    ch.materialize_cursor_policy(
-        workspace,
-        role,
-        hooks_dir=HOOKS,
-        claude_settings={"permissions": {"deny": [], "allow": []}},
-        system_prompt="# test\n",
-    )
-    if not ok:
-        hooks = workspace / ".cursor" / "hooks.json"
-        data = json.loads(hooks.read_text())
-        for entries in data.get("hooks", {}).values():
-            if entries:
-                entries[0]["failClosed"] = False
-        hooks.write_text(json.dumps(data, indent=2) + "\n")
 
 
 @contextmanager
@@ -196,72 +174,6 @@ class CursorProcGateTests(FactoryTestCase):
             _, _, stats = mod.gate(con)
             self.assertEqual(stats["other"], 2)
             con.close()
-
-    def test_flagless_cursor_ok(self):
-        name = "zz-cur-ok"
-        ws = cursor_workspace(self.env, name)
-        write_cursor_hooks(ws)
-        fake_cursor(self.env, 500, ws)
-        spawn_args = json.dumps({"runtime": "cursor", "cursor_workspace": str(ws)})
-        self.env.sql("INSERT INTO agents(name,role,goal_id,status,spawn_args,pane_id) VALUES(?,?,?,?,?,?)",
-                     (name, "coder", "G-001", "live", spawn_args, "p-ok"))
-        with self.env.load_factory() as mod:
-            row = mod.db().execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
-            state, pid = mod.flagless_state(row)
-            self.assertEqual(state, "ok")
-            self.assertEqual(pid, 500)
-            mod.db().close()
-
-    def test_flagless_cursor_flagged_scan_no_kill(self):
-        name = "zz-cur-bad"
-        ws = cursor_workspace(self.env, name)
-        write_cursor_hooks(ws, ok=False)
-        fake_cursor(self.env, 501, ws)
-        spawn_args = json.dumps({"runtime": "cursor", "cursor_workspace": str(ws)})
-        self.env.sql("INSERT INTO agents(name,role,goal_id,status,spawn_args,pane_id,flagless) VALUES(?,?,?,?,?,?,0)",
-                     (name, "coder", "G-001", "live", spawn_args, "p-bad",))
-        with self.env.load_factory() as mod:
-            con = mod.db()
-            row = con.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
-            state, pid = mod.flagless_state(row)
-            self.assertEqual(state, "flagless")
-            self.assertEqual(pid, 501)
-            found = mod.flagless_scan(con, [row])
-            self.assertEqual(len(found), 1)
-            self.assertEqual(row["status"], "live")
-            ev = con.execute("SELECT action FROM events WHERE entity_id=? ORDER BY id DESC", (name,)).fetchone()
-            self.assertEqual(ev["action"], "flagless")
-            con.close()
-        closes = [c for c in self.env.calls("herdr") if c["argv"][:2] == ("pane", "close")]
-        self.assertEqual(closes, [])
-
-    def test_git_nested_workspace_flags_but_never_stops_or_relaunches(self):
-        """T-1252: a pane still on a workspace under a git tree turns flagless; the pane is left alone."""
-        name = "zz-cur-nested"
-        repo = self.env.user_home / "repo"
-        (repo / ".git").mkdir(parents=True)
-        ws = repo / "run" / "cursor" / name
-        import scout.cursor_harness as ch
-        ch.write_atomic(ws / ".cursor" / "hooks.json",
-                        json.dumps(ch.cursor_hooks_json(REPO / "roles" / "hooks", "coder")))
-        fake_cursor(self.env, 502, ws)
-        spawn_args = json.dumps({"runtime": "cursor", "cursor_workspace": str(ws)})
-        self.env.sql("INSERT INTO agents(name,role,goal_id,status,spawn_args,pane_id,flagless) VALUES(?,?,?,?,?,?,0)",
-                     (name, "coder", "G-001", "live", spawn_args, "p-nested",))
-        before = len(self.env.calls("herdr"))
-        with self.env.load_factory() as mod:
-            con = mod.db()
-            row = con.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
-            self.assertFalse(mod.cursor_hooks_ok(ws))
-            self.assertEqual(mod.flagless_state(row)[0], "flagless")
-            self.assertEqual(len(mod.flagless_scan(con, [row])), 1)
-            after = con.execute("SELECT status, pane_id FROM agents WHERE name=?", (name,)).fetchone()
-            self.assertEqual((after["status"], after["pane_id"]), ("live", "p-nested"))
-            actions = [e["action"] for e in con.execute("SELECT action FROM events WHERE entity_id=?", (name,))]
-            self.assertEqual(actions, ["flagless"])
-            con.close()
-        new = [c["argv"][:2] for c in self.env.calls("herdr")[before:]]
-        self.assertEqual([a for a in new if a[0] in ("pane", "agent", "tab", "workspace")], [])
 
     def test_unreadable_proc_skips_cap(self):
         self.env.proc_dir.chmod(0)

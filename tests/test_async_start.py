@@ -5,7 +5,7 @@ import time
 import unittest
 
 from harness import FactoryTestCase
-from test_sandbox_spawn import prep, spawn_args
+from sandbox_prep import prep, spawn_args
 
 NAME = "zz-pm-async"
 
@@ -74,7 +74,7 @@ class FastPath(AsyncStartBase):
     def test_sandbox_spawn_stays_synchronous(self):
         self.env.sql("DELETE FROM teams")  # prep() seeds its own goal and team
         self.env.sql("DELETE FROM goals")
-        prep(self.env)  # sandbox stubs and token files from test_sandbox_spawn; the flag on must not change this path
+        prep(self.env)  # sandbox stubs and token files; the flag on must not change this path
         self.go_async()
         self.ok("config", "sandbox_roles", "reviewer")
         p = self.env.run(*spawn_args(self.env, "reviewer", NAME))

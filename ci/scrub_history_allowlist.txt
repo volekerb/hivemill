@@ -39,9 +39,6 @@ tests/test_goal_audit.py:home-path:df0b2788e333d580b7e40174b253ba160a866f6fc6173
 tests/test_lessons.py:home-path:6403483140f42c6fdbedede7c107646ff48bf83d2934f6deb4d8b3a50492d65d  # synthetic argv path for fake claude process
 tests/test_live_home.py:home-path:092e1c356d836cb1a0dae2a21ba35ce6a874fba6e0b29de34cabf75c29671e21  # command text the guard must refuse; the path shape is the test
 tests/test_live_home.py:home-path:cb988dfd4e1afeb44a4dac375e190be755f5c0e8aeab19edda17dcb08d5b93b8  # command text the guard must refuse; the path shape is the test
-tests/test_skilleval_vendor.py:email:13eb57c938b96455126c12934406e18afc2cef4cdb6fc12d3abe232241bada66  # userinfo-spoof URL fixture the exfil pre-screen must flag
-tests/test_skilleval_vendor.py:email:86281782c9984a92301f829cc50eab58ae8de27a834f5e1deeb69f40ad846deb  # userinfo-spoof URL fixture the exfil pre-screen must flag
-tests/test_skilleval_vendor.py:email:fc4cd35a69ffa6b0bfbaf06327b9799359431283a9c21b18904aa74099a7ad90  # userinfo-spoof URL fixture the exfil pre-screen must flag
 tests/test_web_tokens.py:home-path:e526dcfe2f666f96de0830f6a23d044ecb54521f090b92fb13822f217880870a  # synthetic cwd the project-name derivation test needs
 tests/test_worker_escapes.py:home-path:df0b2788e333d580b7e40174b253ba160a866f6fc6173a4b4da936705847bf0e  # synthetic argv path the worker-detection test must classify
 tests/test_worker_gate.py:home-path:c99b66da211b264cef797f211fbfeb404e058fbaf6a955c566bc30886ad95ea0  # synthetic argv path for fake claude process
@@ -62,10 +59,8 @@ tests/test_project_remote.py:email:39e0e1d4fabacb7afdb51e4b67389e6d0d6f926aab7c4
 tests/test_public_repo_safety.py:home-path:3ee1450024631d6fd5d106195267eb18de8a2dec1550b8f9f4d4feb7aa8df6aa  # fake fixture values (example mail, home path, remote URLs) the guard must catch
 tests/test_public_repo_safety.py:email:91f221afc6b1bfae7beb92830dec077fbb778ad9cf6cfa8c3b948b373ed4ed0b  # fake fixture values (example mail, home path, remote URLs) the guard must catch
 tests/test_public_repo_safety.py:email:7103eb332b8237dfe5591a0a36b2e239583f6d55fb55e79433b6270f275b95f5  # fake fixture values (example mail, home path, remote URLs) the guard must catch
-tests/test_skilleval_vendor.py:rfc1918:13eb57c938b96455126c12934406e18afc2cef4cdb6fc12d3abe232241bada66  # fake documentation address the vendor filter must reject
 tests/test_web_server.py:rfc1918:b5018d51f49c03d48db9e0b5d8c0c6b8548ad94c380056f90a0368ee7556393f  # fake private-range addresses the host allowlist test must classify
 tests/test_web_server.py:rfc1918:12b6485ce678dd7ab2d662ae0bcb32ac4cdeb470d2fcf8fb069a6c48f3f19553  # fake private-range addresses the host allowlist test must classify
 tests/test_web_server.py:rfc1918:9c06457a3996ba5b10fc9b4458abc8d8804495c5fdb5dc4f927489f09e3cd7aa  # fake private-range addresses the host allowlist test must classify
 tests/test_worker_guard_public_text.py:email:b1338c50fc82f7b904ef81878848e0b4e65ec991bb1b0081c88a75808f312211  # fake author and remote the public-text guard must catch
 tests/test_worker_guard_public_text.py:email:37587aaa1a5699484e98d9a0ba5804bb35c45b5608a1e8b639f376a76f60450c  # fake author and remote the public-text guard must catch
-tests/test_workerbox.py:generic-secret:6813fa5e0ebf37122580d51deb4442689fd21c7bfb2fe02f584d7416f72fd410  # fake sentinel secret fixture asserted not to leak

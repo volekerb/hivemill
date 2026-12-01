@@ -7,7 +7,6 @@ import unittest
 from unittest import mock
 
 from harness import FactoryTestCase
-from scout import cursor_harness
 
 NAME = "zz-test-coder"
 SESS = "sess-zz-coder"
@@ -29,7 +28,7 @@ class PaneFallbackTests(FactoryTestCase):
         self.env.seed_goal()
         self.env.seed_team(lead="zz-test-lead")
         self.env.seed_agent(NAME, "coder", goal="G-001", team="g-001-a", pane_id=PANE)
-        self.policy_ws = str(cursor_harness.policy_workspace(self.env.home, NAME, self.env.home))
+        self.policy_ws = str((self.env.home / "cursor-policy-ws").resolve())
         spawn_args = json.dumps({"runtime": "cursor", "cursor_workspace": self.policy_ws})
         self.env.sql("UPDATE agents SET session_id=?, cwd=?, spawn_args=? WHERE name=?",
                      (SESS, str(self.env.home), spawn_args, NAME))
