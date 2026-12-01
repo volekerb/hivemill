@@ -18,7 +18,7 @@ import (
 // the completion notification. backgroundBusy sees such a job in the transcript.
 
 // bgMarks are the substrings of the transcript lines that launch, stop or complete a background job.
-var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"status":"forked"`,`"task_type"`, `"timeoutMs"`, "<task-notification>"}
+var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"status":"forked"`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
 
 var bgTaskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 
