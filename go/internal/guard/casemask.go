@@ -188,10 +188,9 @@ func (s *caseScan) list(term rune) bool {
 		case c == '<' || c == '>':
 			if s.at(1) == '(' { // a process substitution: a word
 				s.i += 2
-				if !s.list(')') {
+				if !s.sub() {
 					return false
 				}
-				s.i++
 				if s.i < len(s.r) && !caseMeta(s.at(0)) { // <(x)#y is one word: the rest is no comment
 					if _, ok := s.word(); !ok {
 						return false
@@ -281,6 +280,19 @@ func (s *caseScan) list(term rune) bool {
 			}
 		}
 	}
+}
+
+// sub scans a $( ) or <( ) body from after its open paren to after its close. Bash reads a heredoc started inside
+// at the substitution's own newlines, before those of the outer line, so the outer pending list waits.
+func (s *caseScan) sub() bool {
+	outer := s.pending
+	s.pending = nil
+	if !s.list(')') || len(s.pending) > 0 {
+		return false
+	}
+	s.pending = outer
+	s.i++
+	return true
 }
 
 // target reads the word after a redirect operator.
@@ -377,6 +389,9 @@ func (s *caseScan) caseStmt() bool {
 				return false
 			}
 			break
+		}
+		if strings.Contains(string(s.r[ps:s.i]), "=(") { // bash rejects it here: not modelled
+			return false
 		}
 		if !strings.ContainsAny(string(s.r[ps:s.i]), "$`") {
 			s.spans = append(s.spans, [2]int{ps, s.i})
@@ -549,11 +564,7 @@ func (s *caseScan) dollar() bool {
 		return s.arith()
 	case s.has("$("):
 		s.i += 2
-		if !s.list(')') {
-			return false
-		}
-		s.i++
-		return true
+		return s.sub()
 	case s.has("${"):
 		from := s.i
 		if c := s.at(2); c == ' ' || c == '\t' || c == '\n' || c == '|' { // ${ cmd; } runs commands: not modelled

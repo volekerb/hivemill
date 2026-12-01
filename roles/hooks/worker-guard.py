@@ -1821,8 +1821,7 @@ class _CaseScan:
             elif c in "<>":
                 if self.at(1) == "(":  # a process substitution: a word
                     self.i += 2
-                    self.list(")")
-                    self.i += 1
+                    self.sub()
                     if self.i < len(self.r) and self.at() not in CASE_META:  # <(x)#y is one word: no comment
                         self.word()
                 else:
@@ -1862,6 +1861,13 @@ class _CaseScan:
                     self.fn_parens()
                 elif not self.fn_parens():
                     start = False
+
+    def sub(self):  # a $( ) or <( ) body; bash reads its heredocs at its own newlines, before the outer line's
+        outer, self.pending = self.pending, []
+        self.list(")")
+        self.need(not self.pending)
+        self.pending = outer
+        self.i += 1
 
     def target(self):  # the word after a redirect operator
         self.blanks()
@@ -1922,6 +1928,7 @@ class _CaseScan:
                     continue
                 self.need(self.at() == ")")
                 break
+            self.need("=(" not in self.r[ps:self.i])  # bash rejects an array assignment here: not modelled
             if "$" not in self.r[ps:self.i] and "`" not in self.r[ps:self.i]:
                 self.spans.append((ps, self.i))
             self.i += 1
@@ -2053,8 +2060,7 @@ class _CaseScan:
             self.arith()
         elif self.has("$("):
             self.i += 2
-            self.list(")")
-            self.i += 1
+            self.sub()
         elif self.has("${"):
             frm, depth = self.i, 1
             self.need(self.at(2) not in (" ", "\t", "\n", "|"))  # ${ cmd; } runs commands: not modelled

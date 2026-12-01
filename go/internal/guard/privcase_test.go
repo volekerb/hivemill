@@ -76,6 +76,22 @@ func TestPrivInCodeWhileCaseLoopAllowed(t *testing.T) {
 	}
 }
 
+// TestMaskCaseScanOrder: a heredoc inside $( ) is read before the outer line's heredoc, as bash does; an array
+// assignment in a pattern list (a bash syntax error) is not modelled.
+func TestMaskCaseScanOrder(t *testing.T) {
+	nested := "cat <<A $(cat <<B\nb\nB\n)\na\nA\ncase x in\n *) : ;;\nesac\n"
+	if got := MaskCasePatterns(nested); got == nested {
+		t.Errorf("nested heredocs not scanned: %q", got)
+	}
+	if err := checkRole(nested, "coder"); err != nil && !IsDelegate(err) {
+		t.Errorf("%q blocked: %v", nested, err)
+	}
+	arr := "case x in a=( w1 w2 ) ) : ;; esac"
+	if got := MaskCasePatterns(arr); got != arr {
+		t.Errorf("array pattern masked: %q", got)
+	}
+}
+
 func TestPrivWordsStillBlocked(t *testing.T) {
 	clearTermsEnv(t)
 	var blocked []string

@@ -793,6 +793,10 @@ class CasePatternTests(unittest.TestCase):
         wg = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(wg)
         self.assertNotEqual(wg.mask_case_patterns(body), body)
+        nested = "cat <<A $(cat <<B\nb\nB\n)\na\nA\ncase x in\n *) : ;;\nesac\n"
+        self.assertNotEqual(wg.mask_case_patterns(nested), nested)  # the inner heredoc is read first, as in bash
+        arr = "case x in a=( w1 w2 ) ) : ;; esac"
+        self.assertEqual(wg.mask_case_patterns(arr), arr)  # bash rejects =( in a pattern list: not modelled
         for cmd in ("bash " + rel + " --dry-run", "bash " + rel + " --help"):
             with self.subTest(cmd=cmd):
                 self.assertNotIn("privilege escalation", case_hook(cmd).stderr)
