@@ -2293,9 +2293,36 @@ class Analyzer:
         reds = []  # (index of the command it belongs to, redirect target word)
         hds = {}  # command index -> heredoc bodies (T-0882: they join the here-string stdin channel)
         stack, dollar = [], False  # saved (cur, piped, hs) of the commands that open a $( )
+        # T-2223: the patterns of a `case W in` arm (`*)`, `a|b)`) are data, not commands; as a command word the
+        # glob `*` would match a PRIV word. case_pat: the tokens from pat_start on are a pattern list up to its `)`.
+        # Anything a pattern list cannot hold rewinds to pat_start with case_off set: the old segmenting, never less.
+        case_pat, case_off, case_depth, pat_start, pat_words = False, False, 0, 0, 0
         while i < len(toks):
             tok = toks[i]
             nxt = toks[i + 1] if i + 1 < len(toks) else None
+            if case_pat:
+                quoted = tok in pwords
+                if not quoted and tok == "esac" and pat_words == 0:  # the case ends
+                    case_pat = False
+                    case_depth -= 1
+                    cur.append(tok)
+                    i += 1
+                    continue
+                if quoted or not is_punct(tok) and not tok.endswith("$") and not tok.startswith("$("):
+                    pat_words += 1
+                    i += 1
+                    continue
+                if tok in (";", "(") and pat_words == 0 or tok == "|" and pat_words > 0:
+                    i += 1
+                    continue
+                if tok == ")" and pat_words > 0:  # the arm's commands start: segment like any `)`
+                    case_pat = False
+                    cmds.append((cur, piped, hs))
+                    cur, piped, hs = [], False, []
+                    i += 1
+                    continue
+                case_pat, case_off, i = False, True, pat_start
+                continue
             if tok in pwords:  # a quoted or escaped word made only of punctuation: data to find, as before for the rest
                 tok = pwords[tok]
                 if any(os.path.basename(w) == "find" for w in cur):
@@ -2324,6 +2351,13 @@ class Analyzer:
                 if not tok:
                     i += 1
                     continue
+            if is_punct(tok) and not case_off and case_depth > 0 and tok in (";;", ";&", ";;&"):
+                cmds.append((cur, piped, hs))  # the arm ends; the next pattern list starts
+                cur, piped, hs = [], False, []
+                case_pat, pat_start, pat_words = True, i + 1, 0
+                dollar = False
+                i += 1
+                continue
             if is_punct(tok):
                 if ("<" in tok or ">" in tok) and "(" not in tok:
                     if nxt is not None and not is_punct(nxt):
@@ -2361,6 +2395,11 @@ class Analyzer:
                         dollar = False
             else:
                 cur.append(tok)
+                if not case_off and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
+                        all(w in RESERVED for w in cur[:-3]):
+                    case_pat, case_depth, pat_start, pat_words = True, case_depth + 1, i + 1, 0
+                elif not case_off and case_depth > 0 and tok == "esac" and all(w in RESERVED for w in cur[:-1]):
+                    case_depth -= 1
             i += 1
         while stack:  # unclosed $( ): analyse what we have
             cmds.append((cur, piped, hs))
