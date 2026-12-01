@@ -364,7 +364,7 @@ func (p *obsPage) Path() string { return p.path }
 func (p *obsPage) SessionsOf(t *ObsTask) []*ObsSession { return p.obs.TaskSessions(t) }
 
 var obsFuncs = template.FuncMap{
-	"usd":         func(f float64) string { return fmt.Sprintf("$%.2f", f) },
+	"usd":         usd,
 	"dur":         dur,
 	"spendGroups": func() []string { return SpendGroups },
 	"fp":          fp,
@@ -376,6 +376,8 @@ var obsFuncs = template.FuncMap{
 	},
 	"tokens": func(n int64) string {
 		switch {
+		case n >= 1_000_000_000:
+			return fmt.Sprintf("%.1fB", float64(n)/1e9)
 		case n >= 1_000_000:
 			return fmt.Sprintf("%.1fM", float64(n)/1e6)
 		case n >= 1000:
@@ -648,6 +650,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		s.spendTitles(p.SpendPg)
 		if req.URL.Path == "/api/obs/spend" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
 			return
@@ -820,4 +823,30 @@ func (s *obsServer) goalTitle(id string) string {
 		return g.Title
 	}
 	return ""
+}
+
+// spendTitles gives the Spend rows their goal or task titles with one query. Goal and task ids are per factory DB, so
+// only a row whose tasks this machine logged gets a title.
+func (s *obsServer) spendTitles(p *SpendPage) {
+	sq, err := s.r.sq()
+	if err != nil || p.By != "goal" && p.By != "task" {
+		return
+	}
+	titles, me := map[string]string{}, s.r.Machine()
+	if p.By == "goal" {
+		goals, _ := sq.Goals("")
+		for _, g := range goals {
+			titles[g.ID] = g.Title
+		}
+	} else {
+		tasks, _ := sq.Tasks("", "")
+		for _, t := range tasks {
+			titles[t.ID] = t.Title
+		}
+	}
+	for i, r := range p.Rows {
+		if r.origins[me] {
+			p.Rows[i].Title = titles[or(r.GoalID, r.taskID)]
+		}
+	}
 }
