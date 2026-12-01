@@ -122,6 +122,7 @@ class SchemaVersionTests(FactoryTestCase):
                          f"SCHEMA or migrate() changed (sha256 {got}) but SCHEMA_VERSION is still {version}: bump SCHEMA_VERSION "
                          "in bin/factory_cli.py, then add the new pair to SCHEMA_PINS")
 
+
 SCHEDULES_COLS = (
     "id", "hour", "days", "job", "goal_id", "token_cap", "created_by", "created",
     "removed_at", "last_fired_date", "last_outcome", "last_outcome_at",
