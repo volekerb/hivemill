@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -32,7 +33,10 @@ func (r *Runner) readProjectGate(project string) (string, time.Duration, error) 
 		return "", 0, err
 	}
 	if secs <= 0 {
-		secs = 3600
+		secs = cfgInt(r.Store, "local_ci_timeout_s")
+	}
+	if secs <= 0 { // a job never runs without a limit
+		secs, _ = strconv.Atoi(Defaults["local_ci_timeout_s"])
 	}
 	return cmd, time.Duration(secs) * time.Second, nil
 }

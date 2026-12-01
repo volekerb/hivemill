@@ -82,6 +82,7 @@ None of these guards changes a config key.
 | `gate_wait_s` | `900` | wait for a test slot before leaving affected tests to CI |
 | `judge_rounds_max` | `2` | judge REJECT rounds before FAIL |
 | `ci_rounds_max` | `3` | red-CI rounds before FAIL |
+| `local_ci_timeout_s` | `3600` | `ci_gate` `none`: a local `gate_cmd` job of a project without a positive `gate_timeout_s` is killed after this long (exit 124; [judge-ci-gate.md](judge-ci-gate.md)) |
 | `auto_revert` | `off` | `on` turns on the mechanical revert |
 | `t3_auto_merge` | `on` | a T3 PR with a judge MERGE merges unless a hard limit holds it (step 7); `off` holds every T3 PR for the owner, and so does a config read that fails |
 | `pass_interval_s` | `60` | daemon: seconds between passes |

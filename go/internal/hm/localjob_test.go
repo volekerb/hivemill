@@ -534,3 +534,59 @@ func TestLocalCIJobOrphansOfReusedPID(t *testing.T) {
 		t.Fatalf("waited %s; killed %v", time.Since(from), zombie(pid))
 	}
 }
+
+func TestLocalCIJobDefaultLimit(t *testing.T) {
+	f, _ := jobFake(t)
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=0 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, limit := f.r.projectGate("www"); limit != time.Hour {
+		t.Fatalf("without the key: %s", limit)
+	}
+	f.s.SetCfg("local_ci_timeout_s", "1234")
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, f.r, "T-0001"); j.LimitS != 1234 {
+		t.Fatalf("limit %d", j.LimitS)
+	}
+}
+
+// A job killed at its limit is the head's result: neither the gate, which asks for the job without looking at the
+// recorded result, nor a changed limit runs that head again.
+func TestLocalCIJobOverLimitNotRestarted(t *testing.T) {
+	f, dir := jobFake(t)
+	f.run.State = Gated
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "gate_cmd", func() bool { return started(dir) == "T-0001" })
+	j := theJob(t, f.r, "T-0001")
+	j.Started = time.Now().Add(-2 * time.Hour)
+	if err := f.r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	f.r.scheduleCIJobs()
+	waitFor(t, "the kill", ended(f.r, j))
+	// the limit changes before anyone read the result
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=7200 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	f.r.sweepLocalCI()
+	run, err := f.s.Run("T-0001")
+	if err != nil || run.LocalCI == nil || run.LocalCI.RC != 124 || len(f.r.ciJobs()) != 0 {
+		t.Fatalf("%+v %v, jobs %v", run.LocalCI, err, f.r.ciJobs())
+	}
+	for _, r := range []*Runner{f.r, restarted(f.r)} {
+		ok, note, err := r.waitLocalCI(run, headA, j.Cmd, 2*time.Hour, r.logDir(run))
+		if ok || err != nil || !strings.Contains(note, "timed out after 1h0m0s") || len(r.ciJobs()) != 0 {
+			t.Fatalf("%v %q %v, jobs %v", ok, note, err, r.ciJobs())
+		}
+	}
+	if got := started(dir); got != "T-0001" {
+		t.Fatalf("started %q", got)
+	}
+}
