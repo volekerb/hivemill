@@ -34,7 +34,8 @@ def make_tree(fail=False):
 
 def run(tree, shards, report=None):
     env = {**os.environ, "FACTORY_TEST_SLOT_HELD": "1", "GATE_SHARDS": str(shards), "GATE_REPORT_DIR": str(report)}
-    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True, timeout=120)
+    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True,
+                          timeout=harness.scaled(120))
 
 
 class GateShards(unittest.TestCase):
@@ -141,7 +142,7 @@ class RemoteGate(unittest.TestCase):
 
     def gate(self, *args, **kw):
         return subprocess.run(["bash", str(GATE_SH), *args], cwd=self.tree, env=self.env, capture_output=True,
-                              text=True, timeout=kw.get("timeout", 180))
+                              text=True, timeout=harness.scaled(kw.get("timeout", 180)))
 
     def ssh_calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -461,7 +462,7 @@ class RemoteGate(unittest.TestCase):
         p = subprocess.Popen(["bash", str(GATE_SH)], cwd=self.tree, env=self.env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
         self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9))
-        for _ in range(600):
+        for _ in range(int(harness.scaled(600))):
             if self.mark.exists():
                 break
             time.sleep(0.1)
@@ -470,7 +471,7 @@ class RemoteGate(unittest.TestCase):
         self.addCleanup(shutil.rmtree, run_dir, True)
         self.assertTrue(os.path.isdir(run_dir), run_dir)
         os.killpg(p.pid, signal.SIGTERM)
-        out, _ = p.communicate(timeout=60)
+        out, _ = p.communicate(timeout=harness.scaled(60))
         self.assertNotEqual(p.returncode, 0, out)
         self.assertEqual(self.run_dirs(out), [], out)
         self.assertFalse(os.path.exists(run_dir), out)
@@ -491,7 +492,7 @@ class RemoteGate(unittest.TestCase):
             time.sleep(1)
             self.assertFalse(self.mark.exists(), "a step ran while the lock was held")
             fcntl.flock(lock, fcntl.LOCK_UN)
-        out, _ = p.communicate(timeout=180)
+        out, _ = p.communicate(timeout=harness.scaled(180))
         self.assertNotEqual(p.returncode, 0)
         self.assertTrue(self.mark.exists(), "the run did not continue after the lock was released")
         self.assertEqual(self.run_dirs("".join(seen) + out), [], out)

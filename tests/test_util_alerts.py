@@ -36,8 +36,16 @@ class AlertCase(FactoryTestCase):
         self.con = mod.db()
         self.addCleanup(self.con.close)
 
+    # the CLI runs in this process, so the harness's fake host (/tmp usage, load, /proc) has to be in os.environ:
+    # other modules running at the same time must not decide what the alerts see
+    HOST_PINS = ("FACTORY_TMP_STATVFS", "FACTORY_TMP_DIR", "FACTORY_LOADAVG", "FACTORY_PROC_DIR", "XDG_STATE_HOME")
+
     def setUp(self):
         super().setUp()
+        env = self.env.env()
+        pins = mock.patch.dict(os.environ, {k: env[k] for k in self.HOST_PINS})
+        pins.start()
+        self.addCleanup(pins.stop)
         self.load()
 
     def samples(self, first, last, workers=5, target=10, demand=1, p1=(), p2=()):

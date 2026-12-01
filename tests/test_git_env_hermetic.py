@@ -108,8 +108,9 @@ class RemoteGuardTest(unittest.TestCase):
     def test_network_and_foreign_remotes_are_refused(self):
         for url in ("https://github.com/volekerb/hivemill.git", "git" + AT + "github.com:volekerb/hivemill.git",
                     "ssh://git" + AT + "github.com/volekerb/hivemill", "/srv/someone/factory", "relative/path", str(REPO)):
-            with self.assertRaises(_gitenv.RemoteRefused, msg=url):
-                _gitenv.assert_local_remote(url, root=tempfile.gettempdir())
+            # an empty root of its own: a checkout under the shared temp dir must still be foreign
+            with tempfile.TemporaryDirectory() as root, self.assertRaises(_gitenv.RemoteRefused, msg=url):
+                _gitenv.assert_local_remote(url, root=root)
 
     def test_local_path_under_tmp_is_accepted(self):
         with tempfile.TemporaryDirectory() as d:

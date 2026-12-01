@@ -412,6 +412,70 @@ class ScopeAndJobsTest(unittest.TestCase):
             self.assertIn("failed modules: test_p2.py", r.stderr)
 
 
+class ParallelIsolationTest(unittest.TestCase):
+    """T-2225: modules running at the same time share no temp or state dir; SERIAL_MODULES run alone, last."""
+
+    def test_child_env_has_its_own_dirs_and_a_longer_timeout(self):
+        env = shard.child_env("/x/m1", env={"HOME": "/h", "TMPDIR": "/t"})
+        self.assertEqual((env["TMPDIR"], env["XDG_STATE_HOME"], env["HOME"]), ("/x/m1", "/x/m1/state", "/h"))
+        self.assertEqual(env["FACTORY_TEST_TIMEOUT_SCALE"], shard.PARALLEL_TIMEOUT_SCALE)
+        self.assertEqual(shard.child_env("/x", env={"FACTORY_TEST_TIMEOUT_SCALE": "7"})["FACTORY_TEST_TIMEOUT_SCALE"], "7")
+
+    def test_long_or_closed_temp_dir_is_not_used(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:
+            long_dir, closed = os.path.join(d, "x" * shard.MAX_TMP_BASE), os.path.join(d, "c")
+            os.mkdir(long_dir)
+            os.mkdir(closed, 0o700)
+            for bad in (long_dir, closed):
+                with unittest.mock.patch.object(tempfile, "tempdir", bad):
+                    self.assertIn(shard.tmp_base(), ("/var/tmp", "/tmp"), bad)
+        with unittest.mock.patch.object(tempfile, "tempdir", "/tmp"):
+            self.assertEqual(shard.tmp_base(), "/tmp")
+
+    def _run(self, d, modules, serial=()):
+        """Run `modules` ({name: test body}) with jobs=3 in a child interpreter; return (result, log lines)."""
+        tests, log = os.path.join(d, "tests"), os.path.join(d, "log")
+        os.mkdir(tests)
+        for name, body in modules.items():
+            Path(tests, name).write_text(
+                "import os, stat, tempfile, time, unittest\nLOG = %r\ndef log(*a):\n"
+                "    with open(LOG, 'a') as f: f.write(' '.join(a) + '\\n')\n"
+                "class T(unittest.TestCase):\n    def test_x(self):\n        %s\n" % (log, body))
+        code = ("import sys; sys.path.insert(0, %r); import shard; shard.SERIAL_MODULES = frozenset(%r); "
+                "sys.exit(shard.run_shard(1, 1, %r, tests_dir=%r, jobs=3))"
+                % (os.path.dirname(shard.__file__), sorted(serial), os.path.join(d, "r.json"), tests))
+        r = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, SHARD_DEEP="true"),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r, Path(log).read_text().splitlines()
+
+    def test_each_module_gets_a_temp_dir_that_is_removed_after_it(self):
+        body = ("log(tempfile.gettempdir(), oct(os.stat(tempfile.gettempdir()).st_mode & 0o777), "
+                "os.environ['XDG_STATE_HOME'])")
+        with tempfile.TemporaryDirectory() as d:
+            _, lines = self._run(d, {"test_p1.py": body, "test_p2.py": body})
+        seen = [l.split() for l in lines]
+        self.assertEqual(len({tmp for tmp, _, _ in seen}), 2, lines)
+        for tmp, mode, state in seen:
+            self.assertEqual((mode, state), ("0o711", tmp + "/state"))
+            self.assertFalse(os.path.exists(tmp), tmp)
+
+    def test_serial_module_runs_after_the_parallel_ones(self):
+        slow = "log('start', __name__); time.sleep(1); log('end', __name__)"
+        mods = {"test_a.py": slow, "test_b.py": slow, "test_c.py": slow}
+        with tempfile.TemporaryDirectory() as d:
+            r, lines = self._run(d, mods, serial=("test_a.py",))
+            with open(os.path.join(d, "r.json")) as f:
+                report = json.load(f)
+        self.assertEqual(lines[-2:], ["start test_a", "end test_a"], lines)
+        self.assertEqual(report["modules"], sorted(mods))
+        self.assertEqual(report["tests"], 3)
+        self.assertLess(r.stdout.index("module test_c.py:"), r.stdout.index("module test_a.py:"))
+
+    def test_serial_modules_exist(self):
+        self.assertEqual(shard.SERIAL_MODULES - set(shard.all_modules()), set())
+
+
 class WorkflowTest(unittest.TestCase):
     wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
 

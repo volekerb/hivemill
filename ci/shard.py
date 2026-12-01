@@ -4,6 +4,7 @@
   shard.py list [--shard I --total N]     module file names, one per line (I is 1-based)
   shard.py run --shard I --total N --out F [--only L] [--jobs J]   run that slice (just the modules listed in file L), write its report (JSON) to F;
                                           J modules at a time, each in its own child process (default: one per CPU, at most 4; SHARD_JOBS overrides)
+                                          with its own TMPDIR and XDG_STATE_HOME; SERIAL_MODULES run afterwards, alone
   shard.py verify --total N --dir D [--only L]   check the shard reports in D cover every module (of L) once
   shard.py timings --dir D [--out F]      merge the reports' per-module seconds into a timing file
 
@@ -17,6 +18,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -33,6 +36,14 @@ TIMINGS = os.path.join(ROOT, "ci", "shard_timings.json")
 # (30 min). Its unittest ids are then split across all shards (T-1168); keep the file name in sync with
 # ci/shard_timings.json and the real tests/ tree.
 SPLIT_TEST_IDS_MODULES = frozenset({"test_guard_diff.py"})
+
+# `run --jobs` above 1 (T-2225). A module that cannot be made safe next to other modules is listed here: it runs after
+# the parallel ones, alone.
+SERIAL_MODULES = frozenset()
+# FACTORY_TEST_TIMEOUT_SCALE of a parallel child unless the caller set one: the machine is shared by J modules.
+PARALLEL_TIMEOUT_SCALE = "3"
+# Longest directory the per-module TMPDIRs are made in: a unix socket path holds 107 bytes and tests add their own names.
+MAX_TMP_BASE = 24
 
 
 # Scoping (owner 2026-11-17: a PR run must stay near 10 minutes). The deep run (workflow_dispatch, SHARD_DEEP=true)
@@ -210,6 +221,37 @@ def _child(module, tests_dir, json_path, ids_path=None):
     return 0 if ok else 1
 
 
+def _traversable(path):
+    """True when other users can pass through `path` and every parent (the sandbox tests run as a subordinate uid)."""
+    path = os.path.realpath(path)
+    while True:
+        try:
+            if not os.stat(path).st_mode & stat.S_IXOTH:
+                return False
+        except OSError:
+            return False
+        parent = os.path.dirname(path)
+        if parent == path:
+            return True
+        path = parent
+
+
+def tmp_base():
+    """Where the per-module temp dirs go: the current temp dir when it is short and traversable, else /var/tmp, else /tmp."""
+    current = tempfile.gettempdir()
+    for d in (current, "/var/tmp", "/tmp"):
+        if len(d) <= MAX_TMP_BASE and os.access(d, os.W_OK) and _traversable(d):
+            return d
+    return current
+
+
+def child_env(tmpdir, env=None):
+    """The environment of a parallel module's child: its own temp and state dirs, longer test timeouts."""
+    out = dict(os.environ if env is None else env, TMPDIR=tmpdir, XDG_STATE_HOME=os.path.join(tmpdir, "state"))
+    out.setdefault("FACTORY_TEST_TIMEOUT_SCALE", PARALLEL_TIMEOUT_SCALE)
+    return out
+
+
 def _spawn_module(module, i, tmp, tests_dir, ids):
     """Run one module in its own child process; return (output text, tests, ok, seconds)."""
     jpath = os.path.join(tmp, "%d.json" % i)
@@ -219,9 +261,15 @@ def _spawn_module(module, i, tmp, tests_dir, ids):
         with open(ipath, "w") as f:
             json.dump(ids, f)
         cmd.append(ipath)
-    t0 = time.monotonic()
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    secs = round(time.monotonic() - t0, 1)
+    own = tempfile.mkdtemp(prefix="m", dir=tmp_base())
+    try:
+        os.chmod(own, 0o711)
+        t0 = time.monotonic()
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                           env=child_env(own))
+        secs = round(time.monotonic() - t0, 1)
+    finally:
+        shutil.rmtree(own, ignore_errors=True)
     tests, ok = 0, False
     try:
         with open(jpath) as f:
@@ -232,11 +280,27 @@ def _spawn_module(module, i, tmp, tests_dir, ids):
     return r.stdout or "", tests, ok, secs
 
 
+def _spawn_all(mods, order, jobs, tmp, tests_dir, id_subsets):
+    """Yield (index, _spawn_module result): the indexes in `order`, `jobs` at a time, yielded in list order; then every
+    other module (SERIAL_MODULES), one at a time."""
+    def spawn(i):
+        return _spawn_module(mods[i], i, tmp, tests_dir, id_subsets.get(mods[i]))
+
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        futs = {i: ex.submit(spawn, i) for i in order}
+        for i in sorted(futs):
+            yield i, futs[i].result()
+    for i in range(len(mods)):
+        if i not in futs:
+            yield i, spawn(i)
+
+
 def run_shard(shard, total, out, tests_dir=TESTS, only=None, jobs=None):
     """Run the shard's modules (only those in `only`, if given); write {shard,total,modules,tests} to `out`; return the exit code.
 
     jobs > 1: every module is its own child process, `jobs` at a time, slowest first; a module's output is printed whole
-    when it finishes, in list order (never interleaved). A child with no report or a non-zero exit fails the shard.
+    when it finishes, in list order (never interleaved); SERIAL_MODULES follow, one at a time. A child with no report or
+    a non-zero exit fails the shard.
     """
     mods = select(all_modules(tests_dir), shard, total)
     if only is not None:
@@ -272,11 +336,11 @@ def run_shard(shard, total, out, tests_dir=TESTS, only=None, jobs=None):
                 failed.append(m)
     else:
         w = weights(mods, timings)
-        order = sorted(range(len(mods)), key=lambda i: (-w[mods[i]], mods[i]))
-        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=jobs) as ex:
-            futs = {i: ex.submit(_spawn_module, mods[i], i, tmp, tests_dir, id_subsets.get(mods[i])) for i in order}
-            for i, m in enumerate(mods):
-                text, n, good, secs = futs[i].result()
+        order = sorted((i for i, m in enumerate(mods) if m not in SERIAL_MODULES),
+                       key=lambda i: (-w[mods[i]], mods[i]))
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (text, n, good, secs) in _spawn_all(mods, order, jobs, tmp, tests_dir, id_subsets):
+                m = mods[i]
                 sys.stdout.write(text if text.endswith("\n") or not text else text + "\n")
                 print("module %s: tests=%d ok=%s secs=%.1f" % (m, n, good, secs), flush=True)
                 seconds[m] = secs

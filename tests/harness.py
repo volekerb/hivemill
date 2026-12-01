@@ -60,6 +60,11 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 
 
+def scaled(seconds):
+    """A test timeout times $FACTORY_TEST_TIMEOUT_SCALE (default 1): ci/shard.py raises it for parallel runs (T-2225)."""
+    return seconds * float(os.environ.get("FACTORY_TEST_TIMEOUT_SCALE") or 1)
+
+
 def gates_summary(text="ok"):
     """A QA PASS summary carrying a valid `## Gates` section (factory verdict refuses a QA PASS without one)."""
     return f"{text}\n\n## Gates\n- unittest exit=0 cmd=python3 -m unittest discover -s tests -v\n"
@@ -466,18 +471,18 @@ class FactoryEnv:
         if mode == "diff":
             return self._run_diff(args, stdin, agent, extra_env)
         return subprocess.run([sys.executable, str(FACTORY), *args], input=stdin, capture_output=True,
-                              text=True, env=self.env(agent, extra_env), cwd=self.home, timeout=60)
+                              text=True, env=self.env(agent, extra_env), cwd=self.home, timeout=scaled(60))
 
     @staticmethod
     def _run_go(cwd, args, stdin, env):
         return subprocess.run([cli_go_bin(), *args], input=stdin, capture_output=True, text=True, env=env, cwd=cwd,
-                              timeout=60)
+                              timeout=scaled(60))
 
     @staticmethod
     def _copy_tree(src, dst):
         """cp -a in a child process: closing a file this process reads would drop its sqlite locks on the same inode
         (tests/test_db_layout.py keeps a late writer connection open across the call)."""
-        p = subprocess.run(["cp", "-a", "--", str(src), str(dst)], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["cp", "-a", "--", str(src), str(dst)], capture_output=True, text=True, timeout=scaled(60))
         if p.returncode != 0:
             raise RuntimeError(f"cp -a {src} {dst} failed: {p.stderr.strip()}; fix the temp dir before using FACTORY_IMPL=diff")
 
@@ -492,7 +497,7 @@ class FactoryEnv:
         try:
             self._copy_tree(self.home, snaps / "pre")
             py = subprocess.run([sys.executable, str(FACTORY), *args], input=stdin, capture_output=True, text=True,
-                                env=env, cwd=self.home, timeout=60)
+                                env=env, cwd=self.home, timeout=scaled(60))
             db_py, calls_py = self._state()
             # Python's end state is moved aside (renamed, so open files and inodes survive) while Go runs on a fresh
             # copy of the pre-state at the same path; then Python's state moves back.
@@ -580,7 +585,7 @@ class FactoryEnv:
     def pr_head_args(self, agent, extra_env):
         """`--sha <PR head>` read through whatever gh the test put on PATH (some tests bring their own stub)."""
         p = subprocess.run(["gh", "pr", "view", PR_URL, "--json", "headRefOid"], capture_output=True, text=True,
-                           env=self.env(agent, extra_env), cwd=self.home, timeout=60)
+                           env=self.env(agent, extra_env), cwd=self.home, timeout=scaled(60))
         try:
             return ("--sha", json.loads(p.stdout)["headRefOid"])
         except (ValueError, KeyError):
