@@ -30,7 +30,7 @@ const (
 	xcodeHint          = "xcode-select --install"
 	darwinBootNote     = "boot units: launchd user agents (hivemill.*) in ~/Library/LaunchAgents"
 	darwinLingerNote   = "--linger: not applicable on macOS (launchd user agents run while you are logged in)"
-	aptHint            = "sudo apt-get install -y git python3"
+	aptHint            = "sudo apt-get install -y git"
 	goHint             = "install Go from https://go.dev/dl"
 )
 
@@ -215,20 +215,7 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	darwin := h.GOOS() == "darwin"
 	var items []checkItem
 	add := func(status, name, detail string) { items = append(items, checkItem{status, name, detail}) }
-	rc, out := h.Run([]string{"python3", "--version"}, "", 0, false)
-	found, ok := false, false
-	if rc == 0 {
-		found, ok = pyAtLeast(out, 3, 11)
-	}
-	switch {
-	case !found:
-		add("missing", "python3>=3.11", "python3 not found")
-	case ok:
-		add("ok", "python3>=3.11", pyStrip(out))
-	default:
-		add("missing", "python3>=3.11", pyStrip(out)+" is too old; 3.11 or newer needed")
-	}
-	rc, out = h.Run([]string{"git", "--version"}, "", 0, false)
+	rc, out := h.Run([]string{"git", "--version"}, "", 0, false)
 	if rc == 0 {
 		add("ok", "git", pyStrip(out))
 	} else {
@@ -398,22 +385,14 @@ func resolveRef(c *Ctx) (string, error) {
 
 func checkPrereqs(c *Ctx) error {
 	var missing []string
-	rc, out := c.read([]string{"python3", "--version"}, 60*time.Second)
-	found, ok := false, false
-	if rc == 0 {
-		found, ok = pyAtLeast(out, 3, 11)
-	}
-	if !found || !ok {
-		missing = append(missing, "python3 3.11 or newer")
-	}
-	if rc, _ = c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "git")
 	}
 	var hints []string
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if rc, _ = c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "go")
 		hints = append(hints, goHint)
 	}
@@ -427,7 +406,7 @@ func stepPrereqs(c *Ctx) (string, error) {
 	if err := checkPrereqs(c); err != nil {
 		return "", err
 	}
-	return "python3>=3.11, git and go present (the installer itself needs no Python)", nil
+	return "git and go present (native installer and runner need no Python)", nil
 }
 
 func sha256File(path string) (string, error) {
@@ -504,7 +483,7 @@ func pinRefusal(h Host) error {
 	return stopf(2, "hivemill-install: no pinned release for %s/%s (Apple silicon only on macOS)", h.GOOS(), arch)
 }
 
-// hint is the command that installs git and python3 on this host.
+// hint is the command that installs git on this host.
 func (c *Ctx) hint() string {
 	if c.host.GOOS() == "darwin" {
 		return xcodeHint
