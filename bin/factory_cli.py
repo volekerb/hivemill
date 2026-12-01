@@ -9256,6 +9256,8 @@ def red_main_check(con):
         slugs = [s for s in dict.fromkeys(_repo_slug(r["gh_repo"]) for r in
                                            con.execute("SELECT gh_repo FROM projects WHERE gh_repo IS NOT NULL AND gh_repo!=''")) if s]
         for slug in slugs:
+            if (red_main_state(con, slug) or {}).get("by") == "main_ci":
+                continue  # the runner's own gate on main set it and clears it: an old push run says nothing about it
             try:
                 run = _red_main_latest(slug)
             except (OSError, ValueError, subprocess.TimeoutExpired) as e:

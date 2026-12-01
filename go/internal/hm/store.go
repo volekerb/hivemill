@@ -118,6 +118,7 @@ type Store interface {
 	AddSession(s Session) error
 	Sessions(task string) ([]Session, error)
 	RedMain(slug string) (map[string]any, bool)
+	SetRedMain(slug string, st map[string]any) error
 	SetRedMainFix(slug, task string) error
 	Close() error
 }
@@ -521,6 +522,21 @@ func (s *SQLite) RedMain(slug string) (map[string]any, bool) {
 		return map[string]any{"run": "?"}, true // unreadable keeps the freeze (fail closed)
 	}
 	return m, true
+}
+
+// SetRedMain stores the repo's red-main record; nil clears it.
+func (s *SQLite) SetRedMain(slug string, st map[string]any) error {
+	if st == nil {
+		_, err := s.db.Exec(`DELETE FROM config WHERE key=?`, "red_main:"+slug)
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"red_main:"+slug, string(b))
+	return err
 }
 
 // SetRedMainFix names the task that may merge while the repo's main is red (what `factory redmain fix` does).

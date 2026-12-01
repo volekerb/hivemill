@@ -624,6 +624,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		r.reportUnasked(run, pr.HeadRefOid)
 	}
 	r.checkMergeCommit(run)
+	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
 	r.GoalCheck(run)
