@@ -249,6 +249,7 @@ type obsPage struct {
 	SpendPg   *SpendPage
 	FlowPg    *FlowPage
 	MachPg    *MachinesPage
+	BoardPg   *Board
 	HubPg     *HubPage
 	HubOnly   bool   // a hub with no factory behind it: no factory pages to link
 	HasHub    bool   // this server has the All factories page
@@ -364,7 +365,22 @@ var obsFuncs = template.FuncMap{
 		}
 		return time.Unix(t.Unix(), 0).Format("2006-01-02 15:04") // local time
 	},
-	"summary": eventSummary,
+	"summary":    eventSummary,
+	"sub":        func(a, b int) int { return a - b },
+	"boardLine":  boardLine,
+	"boardShown": func() int { return boardShown },
+	"doneLine":   doneLine,
+	"emptyCol":   func(id string) string { return boardEmpty[id] },
+	"causeName":  causeName,
+	"prNum":      func(u string) string { return u[strings.LastIndex(u, "/")+1:] },
+	"cardParts":  cardParts,
+	"clock": func(ts string) string {
+		t := parseTS(ts)
+		if t.IsZero() {
+			return ts
+		}
+		return time.Unix(t.Unix(), 0).Format("15:04") // local time
+	},
 	"traceID": TraceID,
 	"outcomeClass": func(o string) string {
 		switch {
@@ -605,6 +621,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
 			return
 		}
+	case "/board":
+		p.Kind, p.Section, p.Title = "board", "board", "Board"
+		p.BoardPg = s.buildBoard(o, p.PFilter)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)
