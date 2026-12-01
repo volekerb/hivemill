@@ -271,6 +271,14 @@ describe("release.sh", { concurrency: 4 }, () => {
     assert.equal(summaryOf(r).groups[2].status, "added");
   });
 
+  it("HIVEMILL_NO_SUBMIT overrides submitExternal true: no external group is POSTed", async (t) => {
+    const ctx = await setup(t, { config: fourConfig({ submitExternal: true }), groups: fourGroups() });
+    const r = await run(ctx, [], { HIVEMILL_NO_SUBMIT: "1" });
+    assert.equal(r.code, 0, r.out);
+    assert.equal(postsTo(ctx, "GC").length, 0);
+    assert.equal(summaryOf(r).groups[2].status, "skipped-external");
+  });
+
   describe("tester group selectors on two groups with the same name", () => {
     it("dry run with the plain name: exit 6, summary ok false, the error lists both ids", async (t) => {
       const ctx = await setup(t, { config: withTesters("Beta Testers"), groups: twinGroups() });

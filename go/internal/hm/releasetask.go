@@ -431,10 +431,14 @@ func (r *Runner) release(t *Task) releaseResult {
 			if build == "" {
 				return failed("refused: %s and the dry run names no build number", what)
 			}
-			return failed("refused: %s; a submit of build %s needs the owner's answer \"release build %s\"", what, build, build)
+			return failed("refused: %s; a submit of build %s needs the owner's answer \"release build %s\", "+
+				"then `hivemill task update %s --status todo`", what, build, build, t.ID)
 		}
 		approved = build
 		env = append(env, "HIVEMILL_RELEASE_BUILD="+approved)
+	} else {
+		// a wrapper script can name a config the runner cannot see: release.sh must not submit then
+		env = append(env, "HIVEMILL_NO_SUBMIT=1")
 	}
 	rc, sum := step()
 	if rc != 0 || sum["ok"] != true || sum["build"] == nil {

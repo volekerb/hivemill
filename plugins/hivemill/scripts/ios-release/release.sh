@@ -215,6 +215,8 @@ $CRED_PATH"
 unset ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH
 
 SUBMIT_EXT="$(cfg submitExternal)"
+# the factory sets this for a run the owner approved no submit for
+if [ -n "${HIVEMILL_NO_SUBMIT:-}" ]; then SUBMIT_EXT=false; fi
 cfg_list testerGroup.selectors
 SEL=("${LIST[@]}")
 cfg_list heavySlotCommand

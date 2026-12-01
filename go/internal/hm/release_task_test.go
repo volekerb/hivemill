@@ -271,8 +271,16 @@ func TestReleaseTaskRefusesSubmit(t *testing.T) {
 		t.Fatalf("calls: %q", lines)
 	}
 
+	// without an approval the real run is told not to submit, whatever config a wrapper names
+	g = newReleaseRig(t, "", `echo "step=$1 nosubmit=$HIVEMILL_NO_SUBMIT" >&2`+"\n"+releaseOK)
+	g.start(t)
+	g.want(t, "done", releaseDone)
+	if log := g.log(); !strings.Contains(log, "step= nosubmit=1") {
+		t.Fatalf("log:\n%s", log)
+	}
+
 	// submitExternal true in the config: the dry run only, until the owner names the build
-	g = newReleaseRig(t, `{"submitExternal": true}`, releaseOK)
+	g =newReleaseRig(t, `{"submitExternal": true}`, releaseOK)
 	g.start(t)
 	g.want(t, "blocked", releaseFailed)
 	q = g.openAsk(t)
