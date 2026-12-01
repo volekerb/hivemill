@@ -62,6 +62,7 @@ var Defaults = map[string]string{
 	"planner_model":      "claude-opus-5-5", // the planner session's model (never Fable)
 	"planner_effort":     "medium",          // its --effort
 	"planner_wake_gap_s": "600",             // at most one wake per this many seconds; reasons in between are coalesced
+	"planner_ack_s":      "900",             // a delivered work item still open after this many seconds is delivered again
 	// a level (queue_low, none_startable, ...) in a wake this recently does not wake again when it flaps away and back; 0 = off
 	"planner_level_quiet_s": "3600",
 	"idle_alert_min":        "20", // `health --alert`: no dispatch for this many minutes while an active goal exists
