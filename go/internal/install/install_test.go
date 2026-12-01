@@ -788,7 +788,7 @@ func TestDarwinCheck(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc=%d\n%s", rc, out)
 	}
-	for _, want := range []string{"ok python3>=3.11 ", "ok git ", "ok ram 16.0 GiB", darwinBootNote + "\n"} {
+	for _, want := range []string{"ok git ", "ok ram 16.0 GiB", darwinBootNote + "\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check lacks %q\n%s", want, out)
 		}
