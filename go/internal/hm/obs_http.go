@@ -535,6 +535,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		jsonOut(sum)
 		return
+	case "/api/obs/v1/limits":
+		sum, _ := s.summary() // without it the limits still list; only the "now" readings are missing
+		jsonOut(s.limits(sum))
+		return
 	case "/api/obs/v1/board", "/api/obs/v1/task":
 		o, _, err := s.load(ObsFilter{})
 		if err != nil {

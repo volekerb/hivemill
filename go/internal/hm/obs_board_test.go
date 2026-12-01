@@ -237,3 +237,42 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitsListSettingsWithDefaultsReadingsAndCommands(t *testing.T) {
+	r, s := summaryRunner(t)
+	_ = s.SetCfg("task_budget_usd", "18")
+	_ = s.SetCfg("obs_stuck_ci_min", "60")
+	_ = s.SetCfg("alert_cmd", "notify --token SECRET")
+	body := pageBody(t, r, "/api/obs/v1/limits")
+	var l Limits
+	if err := json.Unmarshal([]byte(body), &l); err != nil {
+		t.Fatal(err)
+	}
+	find := func(key string) (Setting, LimitGroup) {
+		for _, g := range l.Groups {
+			for _, x := range g.Limits {
+				if x.Key == key {
+					return x, g
+				}
+			}
+		}
+		t.Fatalf("no limit %s", key)
+		return Setting{}, LimitGroup{}
+	}
+	cap, money := find("task_budget_usd")
+	if cap.Value != "$18" || cap.Default != "$5" || !cap.Changed || cap.Cmd != "hivemill config task_budget_usd 18" || money.Changed != 1 {
+		t.Errorf("task cap: %+v, group changed %d", cap, money.Changed)
+	}
+	if w, _ := find("weekly_budget_usd"); w.Value != "off" || w.Changed || !strings.Contains(w.Now, "in the last 7 days") {
+		t.Errorf("weekly cap: %+v", w)
+	}
+	if c, _ := find("obs_stuck_ci_min"); c.Value != "60 min" || c.Default != "45 min" || !c.Changed {
+		t.Errorf("ci stuck limit: %+v", c)
+	}
+	if m, _ := find("max_concurrent"); m.Pct == nil || !strings.Contains(m.Now, "working now") {
+		t.Errorf("sessions: %+v", m)
+	}
+	if strings.Contains(body, "SECRET") || strings.Contains(body, "alert_cmd") {
+		t.Error("a key that can hold a command or a secret is never served")
+	}
+}
