@@ -55,12 +55,19 @@ type Run struct {
 	LocalCI  *LocalCI `json:",omitempty"`
 	CIPosted string   `json:",omitempty"`
 	CI       *CIWait  `json:",omitempty"` // the wait for the gated head's checks (ciwait.go)
+	// the PR flow controller (prflow.go): the flow state, what it re-ran, and a merge that rode the train
+	Flow       *FlowState  `json:",omitempty"`
+	Rerun      *RerunState `json:",omitempty"`
+	Rode       bool        `json:",omitempty"`
+	Car        *trainCar   `json:",omitempty"` // a merge asked of gh and not yet on the train
+	mergeStage string      // set by Merge for the flow state of this step
 	// T3 auto-merge (merge.go)
 	Guarded    string `json:",omitempty"` // head and limits of the last merge.guarded event
 	Unattended bool   `json:",omitempty"` // the runner merges this T3 run without the owner
 	// clone mode (clonemachine.go): Worktree is then a path on Machine, and Mirror this machine's clone of the task
 	Mirror, RemoteHome string `json:",omitempty"`
-	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for good
+	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
+	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
 	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
 	LongPct        int    `json:",omitempty"`
 	LongResumed    string `json:",omitempty"`
@@ -80,6 +87,7 @@ type Store interface {
 	Task(id string) (*Task, error)
 	ReadyTasks(projects []string) ([]Task, error)
 	TaskStatus(id, status, waits string) error
+	TaskState(id string) (status, updated string, err error)
 	TaskPR(id, prURL, tier string) error
 	TaskClone(id, worktree, branch string) error
 	NewTask(goal, title, spec, acceptance string) (string, error)
@@ -252,6 +260,12 @@ func (s *SQLite) TaskStatus(id, status, waits string) error {
 	}
 	_, err := s.db.Exec(`UPDATE tasks SET status=?, updated=? WHERE id=?`, status, s.now(), id)
 	return err
+}
+
+// TaskState is a task's status and the time of its last change.
+func (s *SQLite) TaskState(id string) (status, updated string, err error) {
+	err = s.db.QueryRow(`SELECT status, updated FROM tasks WHERE id=?`, id).Scan(&status, &updated)
+	return status, updated, err
 }
 
 func (s *SQLite) TaskPR(id, prURL, tier string) error {
