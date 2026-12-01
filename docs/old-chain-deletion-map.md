@@ -187,3 +187,19 @@ Neither live factory project configuration nor repository runtime/workflow code
 called it. Native validation tests include a dependency change whose consumer
 test fails; full-package execution replaces the old selective algorithm. The
 local-gate guide now points to native validation and the owner-installed gate.
+
+### Legacy gate-run test retirement
+
+The retained `test_gate_run.py` suite has been removed. Its 38 cases exercised
+`factory gate run/show/list`, director-role project updates, `gate_runs`, legacy
+slot acquisition and Python fast-gate selection. These are legacy command and
+storage contracts, not the current `hivemill gate` interface. No other test
+imported its `GateBase` helper.
+
+Current gate behavior remains covered by Go runner tests in `localjob_test.go`
+and `cigate_test.go`: background execution, restart adoption, concurrency limits,
+command/head changes, exit codes, bounded timeout retries, infrastructure holds
+and owner escalation. The native affected-runner and baseline-helper suites
+cover the current validation commands. This retirement does not claim one-to-one
+compatibility with the old gate database or CLI. The remaining Python harness
+and its callers still need retirement before deleting the legacy runtime.
