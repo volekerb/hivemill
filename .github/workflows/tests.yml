@@ -184,6 +184,8 @@ jobs:
           # setup-go put its go on PATH only to build ci-tier and ci-shard: take that one directory off so the shards see the PATH they saw before.
           d=$(dirname "$(command -v go)")
           PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF -e "$d" -e "$d/" | paste -sd: -)
+          # Say which go the shards see: with none left, the Go-dependent tests skip, and that must show in the run.
+          command -v go || echo "::warning::no go on the shard PATH: Go-dependent tests will skip"
           # Private TMPDIR, as in guard-diff: shards on the shared hm-ci host must not share fixed-name test fixtures.
           # 711 as in the local gate: the subuid sandbox tests run as another uid that must traverse it.
           TMPDIR=$(mktemp -d /tmp/hm-shard.XXXXXX); export TMPDIR
