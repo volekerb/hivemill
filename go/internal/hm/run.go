@@ -625,6 +625,9 @@ func (r *Runner) Pass(startNew bool) error {
 	if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
 		r.printf("goal token tally incomplete; cached totals retained\n")
 	}
+	if err := r.WarnGoalTokens(time.Now()); err != nil {
+		r.printf("goal token warning delivery incomplete; retry pending\n")
+	}
 	if err := r.RevertCheck(); err != nil {
 		r.printf("revert check: %v\n", err)
 	}

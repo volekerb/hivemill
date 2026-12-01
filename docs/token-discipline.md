@@ -105,4 +105,23 @@ local transcripts are outside this available-log scope. Scans check a two-minute
 context deadline between file reads and transcript lines; this is not an OS-level
 interrupt for a blocked filesystem read. Failed attempts also consume the interval,
 and failure events are emitted at most hourly. Tallying is advisory and does not
-stop dispatch. Automatic limit warnings are not enabled by this tally change.
+stop dispatch. `hivemill goal edit G-001 --token-limit 1000000` sets an advisory limit (owner,
+boss, or director only; `0` clears it). After tallying, runner passes warn through
+the owner alert feed and configured notification channel when cached usage reaches
+80%. Cache reads do not count toward this threshold. Each goal/limit pair is
+warned once; a different limit enables a new warning. Cursor and completed goals
+are excluded. Delivery errors leave the warning retryable and emit at most one
+failure event per hour. A crash after delivery but before recording success may
+repeat a notification. Messages include the cache timestamp, never the goal title.
+Warnings also read an existing snapshot when scanning is disabled; disabling the
+limit suppresses them. Existing native USD caps still govern dispatch and run
+budgets; this advisory setting does not recreate the legacy coder/pm spawn gate.
+
+The 19 tests formerly in `tests/test_goal_tokens.py` are replaced by native goal
+limit, tally, warning, and CLI tests. Coverage retains the tally definition,
+unattributed usage, default-off behavior, cached reads, complete large-file reads,
+failure retention and throttling, attempt clock, missing/unknown/Cursor goals,
+limit authorization, threshold/deduplication, fixed warning text, and delivery
+retry. The old lead/director recipient topology, Python flag registry, and
+`web.tokens` rollup implementation assertions retire with that pipeline; native
+owner delivery and native config/counter assertions replace them.

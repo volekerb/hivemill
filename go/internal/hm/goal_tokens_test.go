@@ -3,6 +3,7 @@ package hm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -204,5 +205,38 @@ func TestGoalTokensCursorAndAmbiguousLegacyAttribution(t *testing.T) {
 	}
 	if _, err := s.GoalTokenOrg("G-999"); err == nil {
 		t.Fatal("unknown goal accepted")
+	}
+}
+
+func TestGoalTokensDrainsLargeTranscript(t *testing.T) {
+	r, s := testRunner(t, "")
+	tallyEnable(t, s)
+	tallyNative(t, s, "native")
+	path := tallyTranscript(t, r, "native", 1)
+	line, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	const count = 10000
+	for i := 0; i < count; i++ {
+		log.WriteString(strings.ReplaceAll(string(line), "native", fmt.Sprintf("request-%d", i)))
+	}
+	if log.Len() <= 1<<20 {
+		t.Fatal("fixture did not exceed the reader buffer")
+	}
+	if err := os.WriteFile(path, []byte(log.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.CachedGoalTokens()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.Goals["G-001"]
+	if got.Input != count || got.Output != 20*count || got.Tally() != 31*count || got.CacheRead != 5000*count {
+		t.Fatalf("partial transcript tally: %+v", got)
 	}
 }
