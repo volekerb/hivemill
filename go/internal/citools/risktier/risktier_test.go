@@ -233,3 +233,37 @@ func TestLoadRulesFailsClosed(t *testing.T) {
 		t.Errorf("ClassifyRange accepted a ref starting with '-'")
 	}
 }
+
+func TestNativeSensitivePaths(t *testing.T) {
+	rules, err := LoadRules(rulesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		"go/internal/guard/check.go", "go/internal/hm/gate.go", "go/internal/hm/cigate.go",
+		"go/internal/hm/merge.go", "go/internal/hm/merguard.go", "go/internal/hm/judge.go",
+		"go/internal/hm/config.go", "go/internal/hm/store.go", "go/internal/hm/tierrules.go",
+		"go/internal/hm/assets/tier_rules.json", "go/internal/citools/tier/tier.go",
+		"go/internal/install/install.go", "go/cmd/hivemill-install/main.go",
+	} {
+		got, err := Tier(nil, []string{p}, 1, rules)
+		if err != nil || got != "T3" {
+			t.Errorf("%s: %s %v", p, got, err)
+		}
+	}
+	for _, p := range []string{"go/internal/hm/assets/prompt.md", "plugins/example/SKILL.md"} {
+		got, err := Tier(nil, []string{p}, 1, rules)
+		if err != nil || got == "T0" {
+			t.Errorf("runtime prompt treated as docs: %s %s %v", p, got, err)
+		}
+	}
+}
+
+func TestEmbeddedRulesMatchFixture(t *testing.T) {
+	// This path remains available when the merge gate extracts only go/.
+	p := filepath.Join("..", "..", "hm", "assets", "tier_rules.json")
+	embedded, err := os.ReadFile(p)
+	if err != nil || string(embedded) != readRules(t) {
+		t.Fatalf("embedded rules differ: %v", err)
+	}
+}

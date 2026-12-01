@@ -174,3 +174,10 @@ module selector and its obsolete tests. The CI classifier uses native Go plans
 and expected-outcome tests, including its trusted-base build. Shared Python
 source parsing remains only for the separate risk classifier and must still be
 addressed before declaring the migration complete.
+
+T-2249 continuation: default risk rules now explicitly protect native gate,
+merge, judge, configuration, state, installer, and CI-tool paths. Go and plugin
+Markdown cannot take the docs-only tier. All existing sensitive paths,
+definitions, thresholds, and test rules remain intact; removing obsolete
+source-level rules is still a separate migration step. Repository, embedded,
+and test-fixture rule copies are checked together.
