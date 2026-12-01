@@ -59,7 +59,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	}
 	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
 	by := r.actor()
-	if r.Env.Actor == "" && r.Env.AgentSession {
+	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
 	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
@@ -306,4 +306,43 @@ func (s *SQLite) onlyWaitingGoals(runs []Run) (bool, error) {
 		return false, nil
 	}
 	return seen, rows.Err()
+}
+
+// retireOldHoldQuestion frees a reused ref without deleting the prior run's history.
+func (s *SQLite) retireOldHoldQuestion(ref, dispatched string) error {
+	since, err := time.Parse(time.RFC3339, dispatched)
+	if err != nil {
+		return nil
+	}
+	var id int64
+	var asked string
+	rows, err := s.db.Query("SELECT id,asked FROM hm_asks WHERE ref=?", ref)
+	if err != nil {
+		return err
+	}
+	var old []int64
+	for rows.Next() {
+		if err = rows.Scan(&id, &asked); err != nil {
+			rows.Close()
+			return err
+		}
+		at, e := time.Parse(time.RFC3339, asked)
+		if e != nil || at.Before(since) {
+			old = append(old, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range old {
+		_, err = s.db.Exec(`UPDATE hm_asks SET ref='used:' || id || ':' || ref,
+   status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END
+   WHERE id=? AND ref=?`, id, ref)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

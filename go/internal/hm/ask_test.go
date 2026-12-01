@@ -35,10 +35,11 @@ func TestIdleAlertMinutes(t *testing.T) {
 func TestAskAnswerAgentSessionIsDirector(t *testing.T) {
 	for _, c := range []struct {
 		agentSession bool
+		actor        string
 		by           string
 		allowed      bool
-	}{{true, "director", false}, {false, "owner", true}} {
-		r, s := testRunner(t, "")
+	}{{true, "", "director", false}, {true, "owner", "director", false}, {true, "named-director", "named-director", false}, {false, "", "owner", true}, {false, "owner", "owner", true}} {
+		r, s := testRunner(t, c.actor)
 		r.Env.AgentSession = c.agentSession
 		id, err := r.AskAdd(Ask{Project: "www", Question: "zz-test release?"})
 		if err != nil {

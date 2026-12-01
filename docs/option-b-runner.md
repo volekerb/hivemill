@@ -310,3 +310,5 @@ The Python-era test sandbox (unshare, cgroup, subuid) is off and not ported. Cla
 `local_ci_timeout_s` defaults to `3600` seconds and supplies the local gate limit
 only when the project has no positive `gate_timeout_s`. Settings changes preserve
 retry counters for the same head; see [judge-ci-gate.md](judge-ci-gate.md).
+
+Owner answers used to approve a held head must belong to questions created during that run, not merely answered during it. A known agent session cannot approve a hold or release by explicitly selecting the actor name `owner`; its answer is attributed to the director instead. Missing or malformed approval timestamps leave the hold intact.
