@@ -100,7 +100,7 @@ func TestExportHistoryAllowlistIsExactAndCannotHideOwnerTerms(t *testing.T) {
 			}
 			commitFixture(t, e)
 			allow := filepath.Join(e.root, "allow.txt")
-			write(t, allow, fmt.Sprintf("net.txt:%s:%x\n", pid, sha256.Sum256([]byte(reviewed))), 0600)
+			write(t, allow, fmt.Sprintf("net.txt:%s:%x  # reviewed synthetic fixture\n", pid, sha256.Sum256([]byte(reviewed))), 0600)
 			terms := filepath.Join(e.root, "terms.txt")
 			write(t, terms, term+"\n", 0600)
 			t.Setenv(termsEnv, terms)
