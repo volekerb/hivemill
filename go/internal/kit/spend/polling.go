@@ -135,27 +135,30 @@ func ToolLabel(name, command string) string {
 }
 
 // commandWord is the first word of a shell command that does something: comments, leading `cd` steps, variable
-// assignments, `if`/`while`/`until` and `timeout N` are skipped, and a path is cut to its base name. A word that is no plain program name gives "", and so
+// assignments, `if`/`while`/`until` (with a bare `true` or test condition) and `timeout N` are skipped, and a path is cut to its base name. A word that is no plain program name gives "", and so
 // does an assignment whose quoted or substituted value runs over several words.
 func commandWord(command string) string {
 	for _, line := range strings.Split(command, "\n") {
 		words := strings.Fields(line)
+		cond := false // the next word is the condition of an if or a loop
 		for i := 0; i < len(words); i++ {
 			w := words[i]
+			test := cond && slices.Contains([]string{"true", ":", "[", "[[", "test"}, strings.TrimRight(w, ";"))
+			cond = w == "if" || w == "while" || w == "until" || cond && w == "!"
 			switch {
 			case strings.HasPrefix(w, "#"):
 				i = len(words)
-			case w == "cd" || w == "set" || w == "export":
+			case test || w == "cd" || w == "set" || w == "export":
 				// skip to the end of this step
 				for i < len(words) && !endsStep(words[i]) {
 					i++
 				}
-			case w == "&&" || w == ";" || w == "if" || w == "while" || w == "until" || w == "!":
+			case cond || w == "&&" || w == ";" || w == "!" || w == "do" || w == "then":
 			case w == "timeout":
 				// the program follows the options and the duration
 				for i+1 < len(words) && strings.HasPrefix(words[i+1], "-") {
 					i++
-					if words[i] == "-k" || words[i] == "-s" { // these take the next word
+					if slices.Contains([]string{"-k", "-s", "--kill-after", "--signal"}, words[i]) { // these take the next word
 						i++
 					}
 				}

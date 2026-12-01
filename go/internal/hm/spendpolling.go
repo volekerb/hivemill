@@ -138,7 +138,8 @@ type pollRead struct {
 }
 
 // pollingByTool is SpendPolling for the page: reading a month of transcripts can take minutes, so it runs in the
-// background, one at a time, and a request that cannot wait gets the previous table. With no table the note says why.
+// background, one at a time, and a request that cannot wait gets the previous table. The note says why there is no
+// table, or why the table is an earlier read.
 func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingReport, string) {
 	key := since.UTC().Format(time.RFC3339) + " " + project
 	s.pollMu.Lock()
@@ -156,7 +157,9 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 		s.polls[key] = p
 	}
 	// One scan at a time and none queued: query values pick the key, so a queue could grow without bound.
-	if p.done == nil && time.Since(p.at) > pollingTTL && s.pollScan.TryLock() {
+	stale := p.done == nil && time.Since(p.at) > pollingTTL
+	busy := stale && !s.pollScan.TryLock() // another window or project is being read
+	if stale && !busy {
 		done := make(chan struct{})
 		p.done = done
 		go func() {
@@ -185,6 +188,10 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 	switch {
+	case busy && p.rep != nil:
+		return p.rep, "This is an earlier read: another read of the transcripts is running. Reload in a minute."
+	case busy:
+		return nil, "Another read of the transcripts is running. Reload in a minute."
 	case p.rep != nil && p.err != nil:
 		return p.rep, "Could not refresh: this is an earlier read. The server log has the error."
 	case p.rep != nil:

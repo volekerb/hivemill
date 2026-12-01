@@ -294,7 +294,8 @@ type SpendPage struct {
 	Daily               []SpendDay    `json:"daily"`
 	Rows                []SpendRow    `json:"rows"`
 	Chart               template.HTML `json:"-"`
-	// Polling is the polling $ by tool call (spendpolling.go); when nil, PollingNote says why.
+	// Polling is the polling $ by tool call (spendpolling.go). PollingNote says why it is nil, or why it is an earlier
+	// read.
 	Polling     *PollingReport `json:"polling"`
 	PollingNote string         `json:"polling_note,omitempty"`
 }

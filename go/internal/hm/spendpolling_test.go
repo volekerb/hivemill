@@ -123,6 +123,11 @@ func TestPollingAttributionByTool(t *testing.T) {
 		"":                                 "Bash",
 		"until gh pr checks 1; do :; done": "Bash gh",
 		"timeout -k 5 600 gh run watch":    "Bash gh",
+		"timeout --signal KILL 60 gh x":    "Bash gh",
+		"while true; do gh x; done":        "Bash gh",
+		"until [ -f done ]; do sleep 5":    "Bash sleep",
+		"if ! cd x; then gh y; fi":         "Bash gh",
+		"test -f a && cat a":               "Bash test",
 	} {
 		if got := spend.ToolLabel("Bash", cmd); got != want {
 			t.Errorf("label of %q = %q, want %q", cmd, got, want)
