@@ -3,7 +3,7 @@
 # Runs on macOS stock bash 3.2 and on Linux bash. JSON, credentials, redaction and the ASC calls live in the Node
 # helpers next to this file (config.mjs, creds.mjs, redact.mjs, summary.mjs, asc.mjs, what-to-test.mjs); this file
 # only sequences them. Project values come from .hivemill/ios-release.json, credentials from the user's own setup.
-set +x # a trace (bash -x) would print the keychain password
+set +ax # a trace (bash -x) would print the keychain password; allexport would hand it to child processes
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

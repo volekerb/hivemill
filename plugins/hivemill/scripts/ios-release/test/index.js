@@ -16,7 +16,13 @@ const files = readdirSync(__dirname)
 const env = { ...process.env };
 delete env.NODE_TEST_CONTEXT;
 
-if (files.length === 0) {
+// A bare `node --test` also discovers this file, next to the *.test.mjs files it
+// would start again. For a directory argument argv[1] is the directory instead.
+const discovered = Boolean(process.env.NODE_TEST_CONTEXT) && process.argv[1] === __filename;
+
+if (discovered) {
+  // Nothing to do: the runner already has every test file.
+} else if (files.length === 0) {
   console.error("no *.test.mjs files found");
   process.exitCode = 1;
 } else {
