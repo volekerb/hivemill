@@ -1,5 +1,7 @@
 # Worker guard
 
+The active worker guard is Go-only. The Python implementation and comparison tools are retired; see [the Go corpus checks](guard-diff.md).
+
 Prefix-matched deny rules such as `Bash(herdr server stop:*)` are defeated by an env prefix (`HOME=x herdr server stop`, incident M86). Every worker role (pm, coder, qa, reviewer, judge, cleaner) therefore also has a `PreToolUse` hook on the Bash tool in `roles/settings/<role>.json.in`: `python3 <live home>/roles/hooks/worker-guard.py`. Boss, director and lead run the hook in HQ mode (`--hq`, see PRIV below). The hook reads the tool-call JSON on stdin and exits 2 with a reason on stderr to block. Settings apply only to newly spawned workers.
 
 Rule (Python stdlib, `shlex`, fail closed: an unparseable command, bad JSON or an internal error blocks):

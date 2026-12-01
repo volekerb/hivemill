@@ -14,20 +14,27 @@ hivemill planner stop           # turn it off and close the terminal
 - One interactive Claude Code session in an hc terminal named `planner`, pinned to the local hc core like task sessions (`StartSession`). Model `planner_model` (default `claude-opus-5-5`), effort `planner_effort` (`medium`). Fable is refused. The session runs in `state/hivemill/planner`, with workspace trust pre-registered.
 - Prompt: `roles/hivemill/planner.md`. Settings: `roles/hivemill/planner.json.in`. Both are built into the binary like the task roles (`go generate ./internal/hm`).
 - Its agents row has role `planner`, and its session ids go to `hm_sessions` with task `planner`. They never count toward a run's budget or the scoreboard.
-- The planner owns the active goals. It keeps each project's ready queue at `planner_queue_min` (default 3) lint-passing tasks, sized for one session under `task_budget_usd`, and splits oversized ones. A failed run is retried in place: `hivemill task retry T-x --note TEXT` (after `hivemill task update` when the spec or a proof was wrong) starts a fresh session on the same branch, which updates the same PR, up to `retry_max` (default 2) times; after that it becomes an owner question. A re-file (`task add --refile-of`) is refused while the old task's PR is open, and `hivemill task cancel` closes the task's open PR (the branch stays), so a split cannot leave an orphan PR.
-- **What it may run.** The CLI lets the `planner` role run `goal`, `task`, `run status`, `report`, `health` and `ask add|list|withdraw`. It refuses `task update` on a task with an active run, and a status of `done`, `in_progress` or `in_review`. Its PreToolUse hook (`hivemill planner hook`, fail closed) allows in Bash only those hivemill commands, read-only `git` (`-C DIR` allowed, no `-c`, no `--output`) and `gh pr|issue|run list|view`, optionally piped into `head`, `tail`, `wc`, `grep`, `cut`, `sort` or `jq`, which read stdin only (no file operands, no file-reading flags; `git --no-index` is refused). It refuses `;`, `&&`, `||`, redirects and command substitution. One quoted heredoc (`<<'EOF'`) may feed stdin. Edit, Write and NotebookEdit are refused. Read, Grep and Glob are refused under hidden directories of the home directory (a relative path is resolved against the session's cwd first).
+- The planner owns the active goals. It keeps each project's ready queue at `planner_queue_min` (default 3) lint-passing tasks, sized for one session under `task_budget_usd`, and splits oversized ones. A failed run is retried in place: `hivemill task retry T-x --note TEXT` (after `hivemill task update` when the spec or a proof was wrong) starts a fresh session on the same branch, which updates the same PR, up to `retry_max` (default 2) times; after that it becomes an owner question. The same command restarts a run that `hivemill run stop` ended (task `todo`) once the cause of the stop is gone, on its branch and PR and without using a retry. A re-file (`task add --refile-of`) is refused while the old task's PR is open, and `hivemill task cancel` closes the task's open PR (the branch stays), so a split cannot leave an orphan PR.
+- **What it may run.** The CLI lets the `planner` role run `goal`, `task`, `run status`, `report`, `health` and `ask add|list|withdraw` and `planner done ID... [--note TEXT]`. Acknowledgement closes handled work items; starting, stopping and waking the planner remain owner-only. It refuses `task update` on a task with an active run, and a status of `done`, `in_progress` or `in_review`. Its PreToolUse hook (`hivemill planner hook`, fail closed) allows in Bash only those hivemill commands, read-only `git` (`-C DIR` allowed, no `-c`, no `--output`) and `gh pr|issue|run list|view`, optionally piped into `head`, `tail`, `wc`, `grep`, `cut`, `sort` or `jq`, which read stdin only (no file operands, no file-reading flags; `git --no-index` is refused). It refuses `;`, `&&`, `||`, redirects and command substitution. One quoted heredoc (`<<'EOF'`) may feed stdin. Edit, Write and NotebookEdit are refused. Read, Grep and Glob are refused under hidden directories of the home directory (a relative path is resolved against the session's cwd first).
 
 ## Wakes
 
 The daemon runs `PlannerPass` after every pass:
-1. Each held run gets one owner question (ref `held:<task>:<round>`). It is withdrawn once the run is no longer held.
+1. Each held run gets one owner question (ref `held:<task>:<round>`; a gate that timed out twice adds `:gate:<head>`). It is withdrawn once the run is no longer held.
 2. With the planner on and its terminal gone, the planner is resumed with `claude --resume <last session id>` (the SessionStart hook keeps the id current), at most `resume_max` times in 24 h. After that: one owner alert `hivemill-planner` and no more tries until `planner start`.
 3. Otherwise `DecideWake` decides. It is a pure function, and its state is kept in `hm_config` meta.
    - **Event reasons** come from `events.jsonl` after a byte cursor: `task.failed`, `run.held`, `budget.reached`, `goal.checked`, `ask.answered`.
    - **Level reasons** come from the DB: `queue_low:<project>=<startable>/<min>` for a project with an active goal, `unstartable:<task>` for each todo task of `projects` that fails the spec gate (one work item per task; the pass also logs `task.unstartable` once), `none_startable:todo=N,blocked_by_deps=N,blocked_by_lint=N[,have_a_run=N]` (new only when it appears, not when its counts change) when a run slot is free and todo tasks exist but none can start, `not_dispatched:<project>` for an active goal outside `projects`, and `goal_done:<goal>` when all its tasks are done. `dead_dep:<task>=<dep>(cancelled|failed)` is a todo task of an active goal whose `depends_on` names a task that can never be done: the planner's work item is to re-point or drop the dependency. `hivemill task list --blocked` shows such a dependency as `deps: T-x cancelled` or `deps: T-x failed` (other open dependencies as `T-x (<status>)`); the command covers `projects` only, and a task skipped for a run or the spec gate shows that reason first.
    - It wakes when an event happened, or a level appeared that the planner has not heard about. A level that went away (a refilled queue) is not news.
+   - A level that was in a delivered wake within `planner_level_quiet_s` (3600; 0 = off) is not news when it comes back, so one that flaps (`none_startable` while `max_waiting`, drain or full slots hold dispatch) does not wake again. Meta `planner_heard` keeps `key=unix` for each level and `planner_gone` the keys whose project or task dropped out since. A level that held all along is not quieted: its work item is still delivered again after `planner_ack_s`, or after the planner closes it. If it still holds once the window is over, it wakes once. A level with a new key (another project, or another count when `queue_low` returns) is news, and so is every event; both go before quieted levels in `items=`. A count that changes while a delivered work item stays open is told with its next redelivery.
    - At most one wake per `planner_wake_gap_s` (600). It never types into a working planner. A deferred reason stays pending: the cursor moves only after a delivered wake, so the next wake coalesces everything (`task.failed:T-1,T-2`).
 4. The wake is one line: `hivemill-wake v1 at=<utc> asks_open=<n> reasons=<reason> ...`.
+
+## Stuck-session recovery
+
+A work item still open after three deliveries and another `planner_ack_s` (default 900 seconds) triggers a planner restart. A continuously busy planner also restarts when work is due after `planner_busy_max_s` (default 1800 seconds; 0 disables this busy limit). An idle observation or a gap longer than ten minutes resets the busy timer.
+
+The old terminal must be confirmed stopped before a replacement is launched. A failed kill or unavailable terminal listing preserves the restart budget and delivery history for the next pass. Successful termination resumes the planner session and marks open work for redelivery. These recoveries share the `resume_max` rolling 24-hour budget with crash recovery. At the limit the live planner stays running and the owner is alerted once per stuck work item. `planner.restarted` records the cause. The planner acknowledges handled items with `hivemill planner done`; reopening work without resolving its cause can exhaust this budget.
 
 ## Owner queue
 
@@ -46,6 +53,20 @@ These run whether or not the dead-man check passes. They write owner alert feed 
 
 - `hivemill-idle`: no task was dispatched for `idle_alert_min` (20 minutes; when `idle_alert_min` is 0, `idle_alert_h` hours is the fallback) while an active goal exists and a run slot is free (drain off). The text names the likely causes: `projects` is empty, the goal's project is not in `projects`, dispatch is held by a cap, there are 0 startable tasks (with how many todo ones wait on deps, fail the spec gate or have a run; `hivemill task list --blocked` lists them), or the planner is off or lost. It is raised at most once per `alert_every_s`, and closed when the condition clears.
 - `hivemill-asks`: open owner questions older than `ask_alert_h` (1), in one digest row. A new row replaces the open one only when the list changes.
+
+### `hivemill-blocked` (every runner pass)
+
+Each pass raises this one itself, not `health --alert`: no task could start for `blocker_alert_s` (30 minutes) while todo tasks wait. Drain or a full `max_waiting` restarts the delay. Full working slots restart it too, unless the planner has already heard `none_startable` (the same level as its [wake](#wakes)). It goes out at most once per `alert_every_s`, and its feed row closes once a task is startable or no todo task is left.
+
+The text comes from the store alone, with no model call. The first line counts the todo tasks by what holds them. Then come at most 5 blocking tasks (direct dependencies that are not done), most dependents first: id, todo tasks waiting on it, run state and for how long, PR url. A run in local CI (`ci_gate` `none`) adds the line `hivemill run stop T-x` when its job has run longer than the project's `gate_timeout_s`, or its whole wait (queue included) is longer than `ci_timeout_s`. After inspecting and resolving the cause, `hivemill task retry T-x` can restart stopped work while preserving owner holds and failure budgets. The runner already retries its own timeout once before asking the owner; inspect the run before stopping it.
+
+```
+no task can start for 45m: 4 todo (4 blocked by deps, 0 by lint, 0 have a run)
+T-0001: 2 todo waiting; judging for 12m https://github.com/o/r/pull/7
+T-0004: 1 todo waiting; local CI running for 50m
+hivemill run stop T-0004
+after resolving the cause: hivemill task retry T-0004
+```
 
 ## Morning digest
 
@@ -71,9 +92,11 @@ Schedules at 07:30:
 | `planner_model` | `claude-opus-5-5` | the planner's model (never Fable) |
 | `planner_effort` | `medium` | its `--effort` |
 | `planner_wake_gap_s` | `600` | at most one wake per this many seconds |
+| `planner_level_quiet_s` | `3600` | a level that comes back within this long of the last wake that carried it does not wake again; 0 = off |
 | `idle_alert_min` | `20` | starvation alert after this many minutes without a dispatch (20 minutes) |
 | `idle_alert_h` | `2` | fallback in hours when `idle_alert_min` is 0 |
 | `ask_alert_h` | `1` | owner questions older than this go out in the digest alert |
+| `blocker_alert_s` | `1800` | no task could start for this long: the `hivemill-blocked` alert |
 
 ## Rollback
 

@@ -90,7 +90,7 @@ All three files are owner-created, regular files, mode 0600, owned by the owner,
 
 Because the rw PAT has no Workflows permission, a push that changes `.github/workflows` is rejected. Tasks that edit CI files run unsandboxed or are done by the owner.
 
-**Known limit.** `main` is protected on `volekerb/hivemill` (`enforce_admins` on, a pull request required with 0 required approvals, required checks `unittest-shard (1)` to `(10)`, `go` and `unittest`), so a direct push or force-push to `main` is refused even with the rw PAT. But the rw PAT can **merge a green PR through the API, bypassing `factory judge`**. The owner's own token can do that and far more, so this is not a regression. The real fix is required approvals plus a separate judge identity (a machine user or GitHub App); that is a later step, outside G-010.
+**Known limit.** `main` is protected on `volekerb/hivemill` (`enforce_admins` on, a pull request required with 0 required approvals, required checks `go` and `unittest`; the `unittest-shard (N)` checks ended with T-2255), so a direct push or force-push to `main` is refused even with the rw PAT. But the rw PAT can **merge a green PR through the API, bypassing `factory judge`**. The owner's own token can do that and far more, so this is not a regression. The real fix is required approvals plus a separate judge identity (a machine user or GitHub App); that is a later step, outside G-010.
 
 The `judge` role is not sandboxed: it merges by design and would need the rw PAT or the owner token inside, which isolates nothing.
 
@@ -162,7 +162,7 @@ Every step: before it, the event log shows no `sandbox-refused` or `start-uncert
 - Status: done 2026-11-11 (hold passed).
 
 ### Step 3: coder (T-0171)
-- Preconditions: step 2 held; O4 done; `main` protection still as in section 2 (`enforce_admins` on, PR required, checks `unittest-shard (1)` to `(10)`, `go`, `unittest`). Protection must be in place before O4; if it is off, do not create the rw token.
+- Preconditions: step 2 held; O4 done; `main` protection still as in section 2 (`enforce_admins` on, PR required, checks `go`, `unittest`; the `unittest-shard (N)` checks ended with T-2255). Protection must be in place before O4; if it is off, do not create the rw token.
 - Command: `factory config sandbox_roles reviewer,qa,coder`.
 - Checks: a small real task: commit, `git push` of `factory/<task>`, `gh pr create`, CI green, judge merges. The lead confirms the main protection with `gh api repos/volekerb/hivemill/branches/main/protection`; the rw PAT has no admin and no Workflows; the done guard works (`factory done` refuses uncommitted or unpushed work). Never test by pushing to `main`.
 - Hold: 3 tasks merged with no refused or escape events before more coders are sandboxed.

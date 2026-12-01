@@ -405,9 +405,9 @@ class FactoryEnv:
         self.run("config", "min_mem_available_mb", "1")
         # the morning digest must not depend on the wall clock in unrelated tick tests
         self.run("config", "digest_hour", "24")
-        # nor may the tick start a scout in unrelated tests (tests/test_scout_schedule.py turns it on)
+        # nor may the tick start a scout in unrelated tests
         self.run("config", "scout_enabled", "0")
-        # nor the daily retro (starts once the local hour >= retro_hour): tests/test_retro_schedule.py turns it on
+        # nor the daily retro (starts once the local hour >= retro_hour)
         self.run("config", "retro_enabled", "0")
         # the tick PR-probe cache and the GraphQL quota read are off in unrelated tests: they count gh calls per tick (tests/test_gh_quota.py turns them on)
         self.run("config", "pr_view_ttl_s", "0")

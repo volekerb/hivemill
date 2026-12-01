@@ -81,3 +81,47 @@ Every request falls in exactly one cost bucket, and the three add up to the tota
 Prices come from `go/internal/tokens/prices.go`, the same table as the factory's token view, `web/prices.py`. Fable 5.2 was missing from both until 2026-11-17, so the factory view showed its cost as "n/a".
 
 Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.local/share/hivemill/bin/hm-spend ./cmd/hm-spend` with Go 1.27, or cross-build with `GOOS=darwin GOARCH=arm64`. The command reads only transcripts and settings files: no factory DB, no network.
+
+## Native cached goal totals
+
+`hivemill config goal_token_tally_s 600` enables a local-transcript scan at most
+once per interval during runner passes; the default `0` disables scanning.
+`hivemill goal tokens G-001` reads the last successful SQLite snapshot without
+opening transcripts. The timestamp is part of the output: a cached value is not
+necessarily current. A new goal or an uncomputed snapshot says `no tally yet`.
+
+The advisory tally is input + output + 5-minute and 1-hour cache writes. Cache
+reads are shown separately and excluded. Dollar figures are **model-priced
+estimates**, not actual billed spend; unpriced requests are reported separately.
+Native session-to-task ownership takes precedence over historical agent rows.
+Unambiguous historical session/goal links remain usable; conflicting links and
+unknown sessions are unattributed. Cursor goals retain their agent-hours notice.
+
+The scan includes locally available parent, subagent, and workflow transcripts.
+It does not prove that remote transcripts have synchronized. Missing registered
+native sessions, unreadable files, malformed records, cancellation, or ownership
+changes prevent replacement of the previous snapshot. Historical agents without
+local transcripts are outside this available-log scope. Scans check a two-minute
+context deadline between file reads and transcript lines; this is not an OS-level
+interrupt for a blocked filesystem read. Failed attempts also consume the interval,
+and failure events are emitted at most hourly. Tallying is advisory and does not
+stop dispatch. `hivemill goal edit G-001 --token-limit 1000000` sets an advisory limit (owner,
+boss, or director only; `0` clears it). After tallying, runner passes warn through
+the owner alert feed and configured notification channel when cached usage reaches
+80%. Cache reads do not count toward this threshold. Each goal/limit pair is
+warned once; a different limit enables a new warning. Cursor and completed goals
+are excluded. Delivery errors leave the warning retryable and emit at most one
+failure event per hour. A crash after delivery but before recording success may
+repeat a notification. Messages include the cache timestamp, never the goal title.
+Warnings also read an existing snapshot when scanning is disabled; disabling the
+limit suppresses them. Existing native USD caps still govern dispatch and run
+budgets; this advisory setting does not recreate the legacy coder/pm spawn gate.
+
+The 19 tests formerly in `tests/test_goal_tokens.py` are replaced by native goal
+limit, tally, warning, and CLI tests. Coverage retains the tally definition,
+unattributed usage, default-off behavior, cached reads, complete large-file reads,
+failure retention and throttling, attempt clock, missing/unknown/Cursor goals,
+limit authorization, threshold/deduplication, fixed warning text, and delivery
+retry. The old lead/director recipient topology, Python flag registry, and
+`web.tokens` rollup implementation assertions retire with that pipeline; native
+owner delivery and native config/counter assertions replace them.

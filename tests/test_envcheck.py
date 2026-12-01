@@ -7,7 +7,6 @@ import _gitenv  # noqa: F401
 import envcheck
 
 sys.path.insert(0, str(envcheck.REPO / "ci"))
-import demo_record  # noqa: E402
 
 
 class HasGit(unittest.TestCase):
@@ -49,8 +48,6 @@ class OnRam(unittest.TestCase):
             self.assertTrue(envcheck.on_ram(ram, ram_dirs))
             self.assertFalse(envcheck.on_ram(Path(disk) / "a", ram_dirs))
 
-    def test_ram_dirs_match_what_demo_record_refuses(self):
-        self.assertEqual(envcheck.RAM_DIRS, demo_record.RAM_DIRS)
 
     def test_symlink_into_ram_is_resolved(self):
         with tempfile.TemporaryDirectory() as ram, tempfile.TemporaryDirectory() as disk:

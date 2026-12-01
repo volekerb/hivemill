@@ -322,3 +322,57 @@ func TestApprovedHoldMergeNotFromAnEarlierRun(t *testing.T) {
 		t.Errorf("run %s", run.State)
 	}
 }
+
+func TestApprovedHoldOldQuestionAnsweredDuringNewRun(t *testing.T) {
+	r, s, run := held(t, landHead, "approved")
+	if _, err := s.db.Exec("UPDATE hm_asks SET asked=?", time.Now().Add(-2*time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	r.checkHeld(run)
+	if run.State != Held {
+		t.Fatal("answer to an older run approved the current one")
+	}
+}
+
+func TestApprovedHoldAgentCannotClaimOwner(t *testing.T) {
+	r, s, run := held(t, landHead, "not yet")
+	if _, err := s.db.Exec("UPDATE hm_asks SET status='open',answer='',answered_by='',answered='' "); err != nil {
+		t.Fatal(err)
+	}
+	asks, err := s.Asks("open")
+	if err != nil || len(asks) != 1 {
+		t.Fatal(asks, err)
+	}
+	r.Env.Actor = "owner"
+	r.Env.AgentSession = true
+	if err := r.AskClose(asks[0].ID, true, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	r.checkHeld(run)
+	if run.State != Held {
+		t.Fatal("agent session claimed owner approval")
+	}
+}
+
+func TestHeldQuestionReissuedForNewRun(t *testing.T) {
+	r, s, run := held(t, landHead, "approved")
+	if _, err := s.db.Exec("UPDATE hm_asks SET asked=?", time.Now().Add(-2*time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	r.fileHeldAsk(s, run, "new hold")
+	r.fileHeldAsk(s, run, "same hold")
+	asks, err := s.Asks("")
+	if err != nil || len(asks) != 2 {
+		t.Fatal(asks, err)
+	}
+	if !strings.HasPrefix(asks[0].Ref, "used:") || asks[0].Answer != "approved" || asks[1].Status != "open" {
+		t.Fatal(asks)
+	}
+	if err := r.AskClose(asks[1].ID, true, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	r.checkHeld(run)
+	if run.State != Merging {
+		t.Fatal("fresh question cannot recover hold", run.State)
+	}
+}

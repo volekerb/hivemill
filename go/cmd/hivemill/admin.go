@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
 
 	"factory/go/internal/hm"
 )
@@ -230,7 +232,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 // cmdGoal is `hivemill goal new|list|show|close`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
-		"goal list [--status S] | goal show G-001 | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
+		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -275,6 +277,47 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		for _, g := range gs {
 			fmt.Fprintf(stdout, "%s %-9s p%d %s %s\n", g.ID, g.Status, g.Priority, g.Project, g.Title)
 		}
+	case "edit":
+		fs := newFlags("goal edit", stderr)
+		limit := fs.Int64("token-limit", -1, "advisory token limit; zero clears it")
+		if len(args) < 2 || !goalRe.MatchString(args[1]) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *limit < 0 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		id := strings.ToUpper(args[1])
+		if err := r.SetGoalTokenLimit(id, *limit); err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "%s token limit: %d tokens (0 = disabled; advisory)\n", id, *limit)
+	case "tokens":
+		if len(args) != 2 || !goalRe.MatchString(args[1]) {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		id := strings.ToUpper(args[1])
+		org, err := s.GoalTokenOrg(id)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if org == "cursor" {
+			fmt.Fprintln(stdout, id+" uses agent-hours, not a Claude token tally")
+			return 0
+		}
+		snap, err := s.CachedGoalTokens()
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if snap == nil {
+			fmt.Fprintln(stdout, id+": no tally yet")
+			return 0
+		}
+		t, ok := snap.Goals[id]
+		if !ok {
+			fmt.Fprintln(stdout, id+": no tally yet")
+			return 0
+		}
+		fmt.Fprintf(stdout, "%s tally: %d tokens (local transcripts; cached %s)\n  input: %d\n  output: %d\n  cache_write_5m: %d\n  cache_write_1h: %d\n  cache_read: %d (printed apart; excluded from tally)\n  model-priced estimate: $%.6f (%d unpriced requests)\nunattributed: %d tokens (not counted in any goal)\n", id, t.Tally(), snap.ComputedAt.Format(time.RFC3339), t.Input, t.Output, t.CacheWrite5m, t.CacheWrite1h, t.CacheRead, t.Cost, t.Unpriced, snap.Unattributed.Tally())
+
 	case "show":
 		if len(args) != 2 || !goalRe.MatchString(args[1]) {
 			fmt.Fprintln(stderr, usage)
@@ -285,6 +328,13 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "%s %s (project %s, priority %d)\n%s\n", g.ID, g.Status, g.Project, g.Priority, g.Title)
+		limit, err := s.GoalTokenLimit(g.ID)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if limit > 0 {
+			fmt.Fprintf(stdout, "token limit: %d tokens (advisory)\n", limit)
+		}
 		if g.Intent != "" {
 			fmt.Fprintf(stdout, "\nIntent:\n%s\n", g.Intent)
 		}
@@ -367,7 +417,77 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
-	"task retry T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
+
+// runStatus prints one run, for `run status T-1234`.
+func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
+	run, err := r.Store.Run(id)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if run == nil {
+		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
+		return 2
+	}
+	line := fmt.Sprintf("%s %s round %d blocks %d judge %d ci %d on %s %s", run.Task, run.State, run.Round, run.GateBlocksTotal,
+		len(run.Verdicts), run.CIRounds, or(run.Machine, "local"), or(run.PRURL, "no PR"))
+	// the listing's rule: a run held for the owner (or failed that way by an older binary) still shows its flow state
+	held := run.State == hm.Held || (run.State == hm.Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && hm.OwnerMerges(run.FailReason))
+	if run.Flow != nil && (hm.Active(run.State) || held) {
+		line += " " + run.Flow.String()
+	}
+	fmt.Fprintln(stdout, line)
+	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
+		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
+	}
+	printFail(stdout, run)
+	return 0
+}
+
+// printFail prints why the run failed, when it recorded a reason.
+func printFail(w io.Writer, run *hm.Run) {
+	if run.FailReason != "" {
+		fmt.Fprintf(w, "fail: %s\n", oneLine(run.FailReason, 600))
+	}
+}
+
+// gateProblems bounds the whole summary, sharing space between the first six problems.
+func gateProblems(problems []string) string {
+	shown := problems
+	suffix := ""
+	if len(shown) > 6 {
+		shown = shown[:6]
+		suffix = fmt.Sprintf("; ... (%d more)", len(problems)-len(shown))
+	}
+	if len(shown) == 0 {
+		return ""
+	}
+	budget := (600 - len(suffix) - 2*(len(shown)-1)) / len(shown)
+	out := make([]string, len(shown))
+	for i, p := range shown {
+		out[i] = oneLine(p, budget-3)
+	}
+	return strings.Join(out, "; ") + suffix
+}
+
+// ansiSeq matches CSI sequences and OSC ones (hyperlinks, window titles).
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
+
+// oneLine folds a reason onto one line of at most n bytes, then "..." when cut. Reasons carry command output, so terminal
+// escapes and other control characters are dropped.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(ansiSeq.ReplaceAllString(s, "")), " ")
+	s = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, s)
+	if len(s) > n {
+		return strings.ToValidUTF8(trunc(s, n), "") + "..."
+	}
+	return s
+}
 
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
 func lintReport(w io.Writer, id, acceptance string) []string {
@@ -590,6 +710,15 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		lintReport(stdout, t.ID, t.Acceptance)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
+			printFail(stdout, run)
+			if b, err := r.LastGateBlock(run); err != nil {
+				fmt.Fprintf(stdout, "last gate block: unavailable (%v)\n", err)
+			} else if b != nil {
+				fmt.Fprintf(stdout, "last gate block: %s %s\n", oneLine(b.TS, 40), or(gateProblems(b.Problems), "(no reason recorded)"))
+			}
+		}
+		if err := r.PrintRunHistory(id, stdout); err != nil {
+			return fail(stderr, err)
 		}
 	case "update":
 		id, ok := idArg()
@@ -716,14 +845,20 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 		}
 		repoint(r, stderr)
-	case "retry":
-		fs := newFlags("task retry", stderr)
+	case "retry", "requeue":
+		fs := newFlags("task "+args[0], stderr)
 		note := fs.String("note", "", "what the next attempt must fix; goes into its kickoff")
 		if len(args) < 2 || !taskRe.MatchString(strings.ToUpper(args[1])) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
 		}
-		out, err := r.Retry(strings.ToUpper(args[1]), *note)
+		var out string
+		var err error
+		if args[0] == "requeue" {
+			out, err = r.Requeue(strings.ToUpper(args[1]), *note)
+		} else {
+			out, err = r.Retry(strings.ToUpper(args[1]), *note)
+		}
 		if err != nil {
 			return fail(stderr, err)
 		}

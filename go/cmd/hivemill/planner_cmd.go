@@ -25,8 +25,12 @@ func plannerMay(args []string) bool {
 	switch args[0] {
 	case "goal", "task", "report", "health":
 		return true
+	case "lesson":
+		return sub == "list" || sub == "show"
 	case "run":
 		return sub == "status"
+	case "planner":
+		return sub == "done"
 	case "ask":
 		return sub == "add" || sub == "list" || sub == "withdraw"
 	}

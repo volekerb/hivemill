@@ -19,7 +19,9 @@ Do these once; the factory cannot change GitHub settings.
 
 This is the kill switch. If CI costs money or misbehaves: remove the required checks in Settings > Branches (branch protection rule for `main`), then disable Actions (Settings > Actions > General > "Disable actions"). The factory keeps merging on the local gate; nothing else changes.
 
-## What `tests/test_ci_policy.py` enforces
+## What `go/internal/citools/cipolicy` enforces
+
+`ci-hygiene` runs this Go checker alongside repository hygiene. The ordinary Go test suite also checks the repository and 54 frozen fixtures from all 32 legacy fixture tests. No Python interpreter is needed.
 
 It scans `.github/workflows/*.yml|*.yaml`, `ci/public-overlay/.github/workflows/` if present, and `.github/dependabot.yml`. Each failure names `file:line`.
 
@@ -32,3 +34,5 @@ It scans `.github/workflows/*.yml|*.yaml`, `ci/public-overlay/.github/workflows/
 | e | no `github.event.pull_request.*`, `github.event.issue.*` or `github.head_ref` expression inside a `run:` block (use `env:`), in dot or bracket notation (`github['head_ref']`) and inside `format()` |
 | f | `dependabot.yml` has only the `github-actions` ecosystem on a `weekly` interval |
 | g | every step and job-level (reusable workflow) `uses:` is `OWNER/REPO[/path]@ref`, owner `actions`, `github` or `volekerb`, ref a version tag (`v4`) or a 40-char sha; `./` local paths are fine |
+
+The parser intentionally preserves the existing line-based rules; it is not a full YAML validator. This migration does not authorize or change runner routing. The proposed self-hosted CI designs need a separate trust-boundary review before activation. Missing primary workflows or Dependabot input fails the check; an absent public overlay is optional.

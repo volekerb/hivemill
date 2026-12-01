@@ -519,9 +519,8 @@ func (a *Analyzer) unittestFull(name string, rest []string) error {
 	return nil
 }
 
-const fullSuiteAdvice = "; CI runs the full suite (sharded). Locally run `" + py3 + " ci/affected.py --base origin/main --quick --run`, " +
-	"or one module: `" + py3 + " -m unittest tests.test_X` or `" + py3 + " -m unittest discover -s tests -p test_X.py`" +
-	" (T-0642). QA that needs a merged-tree full run asks its lead (T-0435)"
+const fullSuiteAdvice = "; use the project's gate_cmd or `hivemill affected --base origin/main --run` for native Go validation; " +
+	"for a Python project, select a specific test file or module"
 
 var pytestValued = map[string]bool{"-m": true, "-c": true, "-p": true, "-o": true, "-W": true, "-n": true, "--rootdir": true,
 	"--maxfail": true, "--deselect": true, "--ignore": true, "--ignore-glob": true, "--confcutdir": true, "--basetemp": true,

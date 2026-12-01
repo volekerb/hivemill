@@ -198,18 +198,30 @@ func TestFindingsAndEvidence(t *testing.T) {
 	}
 }
 
-func TestAffectedFullNeededLeavesItToCI(t *testing.T) {
+func TestAffectedRequiresCompletedTests(t *testing.T) {
 	r, _ := testRunner(t, "")
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) {
-		return 0, "FULL needed: rely on CI (no test module mentions go/x.go; run the full suite)\n"
-	}
-	if ok, note := r.affected(t.TempDir(), "main"); !ok || !strings.Contains(note, "CI runs the full suite") {
-		t.Errorf("FULL needed must pass to CI: %v %q", ok, note)
-	}
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 0, "nothing\n" }
-	if ok, _ := r.affected(t.TempDir(), "main"); ok {
-		t.Error("exit 0 with no tests run must fail")
+	for _, c := range []struct {
+		rc     int
+		output string
+		ok     bool
+	}{
+		{0, "FULL needed: rely on CI", false},
+		{4, "Ran 2 tests in 1 packages: OK", false},
+		{5, "test slot busy", false},
+		{0, "nothing", false},
+		{0, "Ran 2 tests in 1 packages: OK", true},
+		{0, "no tests: unchanged tree", true},
+	} {
+		r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+			if len(argv) < 2 || argv[1] != "affected" || strings.Contains(strings.Join(argv, " "), "python") {
+				t.Fatalf("non-native command: %v", argv)
+			}
+			return c.rc, c.output
+		}
+		if ok, note := r.affected(t.TempDir(), "main"); ok != c.ok {
+			t.Errorf("rc=%d output=%q: %v %s", c.rc, c.output, ok, note)
+		}
 	}
 }
 

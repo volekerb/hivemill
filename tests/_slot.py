@@ -2,6 +2,7 @@
 a handful of worktrees cannot saturate the CPU at once. Targeted runs (few modules) and CI take none. The local merge
 gate (`factory gate run`) takes one with acquire(require=True) and sets FACTORY_TEST_SLOT_HELD for its child.
 `factory res` counts the held slots with the same files (bin/factory test_slot_usage)."""
+import ast
 import fcntl
 import os
 import sqlite3
@@ -9,7 +10,25 @@ import sys
 import time
 from pathlib import Path
 
-FULL_RUN_MODULES = 50  # more test modules than this loaded in one process is a full-suite run
+
+def full_run_threshold(directory):
+    """Keep a complete remaining harness run gated as modules retire.
+
+    Inspect syntax only, never import test modules. Unreadable/invalid inventory
+    takes a slot from the first module rather than risking a slotless full run.
+    """
+    try:
+        count = sum(
+            any(isinstance(node, ast.ClassDef) and any(
+                isinstance(base, ast.Name) and base.id == "FactoryTestCase"
+                for base in node.bases) for node in ast.parse(path.read_text()).body)
+            for path in directory.glob("test_*.py"))
+    except (OSError, UnicodeError, SyntaxError):
+        return 0
+    return max(0, min(50, count - 1))
+
+
+FULL_RUN_MODULES = full_run_threshold(Path(__file__).parent)
 DEFAULT_SLOTS = 2
 WAIT_MAX_S = 30 * 60
 WAIT_NOTICE_S = 30

@@ -1,0 +1,313 @@
+package hm
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var headD = strings.Repeat("d", 40)
+
+// mergeRun merges PR n at head: the project's origin/main is then head.
+func (f *localCIFake) mergeRun(n, head string) {
+	run := *f.run
+	run.PRURL, run.MergeSHA, f.clone = "https://github.com/zz-test/www/pull/"+n, head, head
+	f.r.startMainCI(&run)
+}
+
+func (f *localCIFake) mainJobs() (out []string) {
+	for _, j := range f.r.ciJobs() {
+		state := "queued"
+		if !j.Started.IsZero() {
+			state = "started"
+		}
+		out = append(out, j.Head[:1]+" "+state)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (f *localCIFake) redSHA() string {
+	st, red := f.s.RedMain("zz-test/www")
+	if !red {
+		return ""
+	}
+	sha, _ := st["sha"].(string)
+	return sha
+}
+
+func mainEvents(t *testing.T, r *Runner, kind string) (out []Event) {
+	t.Helper()
+	all, err := r.Log.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range all {
+		if e.Event == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestMainCIStartsAfterMerge(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	f.clone = headC
+	f.r.finish(f.run, &PR{MergedAt: "2026-01-01T00:00:00Z"})
+	if strings.Join(f.gateAt, ",") != headC {
+		t.Fatalf("gate_cmd runs on the new main head: %v", f.gateAt)
+	}
+	j := theJob(t, f.r, "main-www")
+	if j.Main != "www" || j.Head != headC || j.Rank != 1 || j.Clone != "/nonexistent" {
+		t.Fatalf("job %+v", j)
+	}
+	if b, err := os.ReadFile(filepath.Join(j.Dir, "result")); err != nil || string(b) != "0" {
+		t.Fatalf("exit code file %q %v", b, err)
+	}
+	f.r.sweepLocalCI()
+	if len(f.r.ciJobs()) != 0 || f.gateDir != "" {
+		t.Fatalf("jobs %v, worktree %q", f.mainJobs(), f.gateDir)
+	}
+	if b, err := os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log")); err != nil || !strings.Contains(string(b), "zz-gate") {
+		t.Errorf("log %q %v", b, err)
+	}
+
+	// never without ci_gate none and a gate_cmd
+	for _, c := range []struct{ ciGate, cmd string }{{"pr", "make test"}, {"", "make test"}, {"none", " "}} {
+		f := newLocalCIFake(t, c.ciGate, c.cmd)
+		f.r.finish(f.run, &PR{})
+		f.r.sweepLocalCI()
+		if _, err := os.Stat(f.r.mainCIDir()); len(f.gateAt) != 0 || len(f.r.ciJobs()) != 0 || err == nil {
+			t.Errorf("ci_gate %q gate_cmd %q: runs %v", c.ciGate, c.cmd, f.gateAt)
+		}
+	}
+}
+
+func TestMainCIRedSetsRedMain(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	if _, err := f.s.db.Exec(`CREATE TABLE owner_alert_feed (org TEXT, kind TEXT, ref TEXT, since TEXT, link TEXT, first_seen TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	f.mergeRun("7", headA)
+	f.r.sweepLocalCI() // green: PR 7 is not blamed later
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		rank := map[string]int{headA: 1, headC: 2, headD: 3}
+		if args[0] == "merge-base" && rank[args[2]] > rank[args[3]] {
+			return 1, "", ""
+		}
+		return git(dir, args...)
+	}
+	f.gateRC = 2
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	st, red := f.s.RedMain("zz-test/www")
+	if !red || st["sha"] != headC || st["run"] != "main-ci:"+headC[:12] || st["since"] == "" || st["by"] != "main_ci" {
+		t.Fatalf("record %v", st)
+	}
+	ev := mainEvents(t, f.r, "main_ci.red")
+	if len(ev) != 1 || ev[0].Project != "www" {
+		t.Fatalf("events %+v", ev)
+	}
+	b, _ := json.Marshal(ev[0].Data)
+	if !strings.Contains(string(b), `"exit":2`) || !strings.Contains(string(b), `"head":"`+headC+`"`) || !strings.Contains(string(b), `"prs":[8]`) {
+		t.Errorf("event data %s", b)
+	}
+	var ref string
+	if err := f.s.db.QueryRow(`SELECT ref FROM owner_alert_feed WHERE kind='red-main'`).Scan(&ref); err != nil || ref != "zz-test/www@"+headC[:12] {
+		t.Errorf("alert feed %q %v", ref, err)
+	}
+
+	// a stale result of an older head changes nothing once a newer one passed
+	m, err := f.r.readMainCI("www")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Green = headD
+	f.r.saveMainCI(m)
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if n := len(mainEvents(t, f.r, "main_ci.red")); n != 1 || len(f.r.ciJobs()) != 0 {
+		t.Fatalf("stale head: %d red events, jobs %v", n, f.mainJobs())
+	}
+	m.Green = headA
+	f.r.saveMainCI(m)
+
+	// the named fix task stays, and the PRs add up until main is green again
+	if err := f.s.SetRedMainFix("zz-test/www", "T-0009"); err != nil {
+		t.Fatal(err)
+	}
+	f.mergeRun("9", headD)
+	f.r.sweepLocalCI()
+	st, _ = f.s.RedMain("zz-test/www")
+	b, _ = json.Marshal(mainEvents(t, f.r, "main_ci.red")[1].Data)
+	if st["sha"] != headD || st["task"] != "T-0009" || !strings.Contains(string(b), `"prs":[8,9]`) {
+		t.Errorf("record %v, event %s", st, b)
+	}
+
+	// Main jobs use the same persistent single-retry budget as PR jobs.
+	if err := f.s.SetRedMain("zz-test/www", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.gateRC = 124
+	f.mergeRun("10", headC)
+	j := theJob(t, f.r, "main-www")
+	j.TimedOut = true
+	if !f.r.requeueTimedOut(j, 124) || j.Timeouts != 1 {
+		t.Fatal("first timeout not requeued", j)
+	}
+	if err := f.r.startCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	j.TimedOut = true
+	if f.r.requeueTimedOut(j, 124) {
+		t.Fatal("second timeout requeued")
+	}
+	if err := f.r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	f.r.adoptMainCI(m, j)
+	if f.redSHA() != headC {
+		t.Fatal("second timeout did not freeze", f.redSHA())
+	}
+
+}
+
+func TestMainCIGreenClearsRedMain(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if args[0] == "merge-base" && args[2] == headD { // headD is not in this history
+			return 1, "", ""
+		}
+		return git(dir, args...)
+	}
+	for _, c := range []struct{ record, head, want string }{
+		{headA, headC, ""},    // an older head
+		{headC, headC, ""},    // the same head
+		{headD, headC, headD}, // not an ancestor: newer, or another history
+	} {
+		if err := f.s.SetRedMain("zz-test/www", map[string]any{"run": "1", "sha": c.record, "by": mainCIBy, "main_failures": map[string]any{"www": c.record}}); err != nil {
+			t.Fatal(err)
+		}
+		f.mergeRun("1", c.head)
+		f.r.sweepLocalCI()
+		if got := f.redSHA(); got != c.want {
+			t.Errorf("record %.1s, green %.1s: red %.1s, want %.1s", c.record, c.head, got, c.want)
+		}
+	}
+	m, err := f.r.readMainCI("www")
+	if err != nil || m.Green != headC || len(m.Merged) != 0 {
+		t.Errorf("state %+v %v", m, err)
+	}
+}
+
+func TestMainCINewerHeadReplacesQueued(t *testing.T) {
+	f, dir := jobFake(t)
+	f.factoryCfg(t, "local_ci_jobs", "3")
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		rank := map[string]int{headA: 1, headC: 2, headD: 3}
+		if args[0] == "merge-base" && rank[args[2]] > rank[args[3]] {
+			return 1, "", ""
+		}
+		return git(dir, args...)
+	}
+	f.mergeRun("1", headA)
+	waitFor(t, "gate_cmd", func() bool { return started(dir) == "main-www" })
+	f.mergeRun("2", headC)
+	f.mergeRun("3", headD)
+	f.r.sweepLocalCI() // the running job has no run and stays
+	if got := strings.Join(f.mainJobs(), ", "); got != "a started, d queued" {
+		t.Fatalf("jobs: %s", got)
+	}
+	release(t, dir, "main-www", 0)
+	waitFor(t, "both results", func() bool {
+		f.r.sweepLocalCI()
+		return len(f.r.ciJobs()) == 0
+	})
+	if m, err := f.r.readMainCI("www"); err != nil || m.Green != headD {
+		t.Errorf("state %+v %v", m, err)
+	}
+	if started(dir) != "main-www main-www" {
+		t.Errorf("the replaced head never ran: %q", started(dir))
+	}
+}
+
+func TestMainCIProjectFailuresRemainIndependent(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	a := &mainCI{Project: "www", Slug: "zz-test/www", Repo: "/nonexistent"}
+	b := &mainCI{Project: "other", Slug: a.Slug, Repo: a.Repo}
+	j := &ciJob{Head: headC, Dir: t.TempDir()}
+	if err := f.r.mainRed(a, j, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.mainRed(b, j, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.mainGreen(a, headC); err != nil {
+		t.Fatal(err)
+	}
+	st, red := f.s.RedMain(a.Slug)
+	if !red {
+		t.Fatal("one project's green cleared another project's failure")
+	}
+	failures := st["main_failures"].(map[string]any)
+	if len(failures) != 1 || failures["other"] != headC {
+		t.Fatal(failures)
+	}
+	if err := f.r.mainGreen(b, headC); err != nil {
+		t.Fatal(err)
+	}
+	if _, red = f.s.RedMain(a.Slug); red {
+		t.Fatal("all green still frozen")
+	}
+	// An unrelated monitor's record survives even after this gate passes.
+	if err := f.s.SetRedMain(a.Slug, map[string]any{"sha": headC, "run": "external"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.mainRed(a, j, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.mainGreen(a, headC); err != nil {
+		t.Fatal(err)
+	}
+	if st, red = f.s.RedMain(a.Slug); !red || st["run"] != "external" {
+		t.Fatal(st)
+	}
+}
+
+func TestMainCIKeepsResultWhenStateCannotBeSaved(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	f.mergeRun("1", headC)
+	j := theJob(t, f.r, "main-www")
+	m, err := f.r.readMainCI("www")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.r.mainCIDir(), "www.json")
+	if err = os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.r.adoptMainCI(m, j)
+	if len(f.r.ciJobs()) != 1 {
+		t.Fatal("forgot result before persisting main state")
+	}
+	if err = os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	f.r.adoptMainCI(m, j)
+	if len(f.r.ciJobs()) != 0 {
+		t.Fatal("result not collected after storage recovered")
+	}
+	saved, err := f.r.readMainCI("www")
+	if err != nil || saved.Green != headC {
+		t.Fatal(saved, err)
+	}
+}

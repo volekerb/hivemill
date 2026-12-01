@@ -13,8 +13,12 @@ import (
 
 // TestShimPinsMatchReproducibleBuild rebuilds hivemill-install for every release target with exactly the flags
 // of .github/workflows/release.yml and compares the sha256 with the pins in plugins/hivemill/scripts/install.
-// release.yml fails closed on a mismatch, so this catches a Go change without a pin bump before the tag does.
+// Opt in when preparing a release. Development source can differ from the last published binary;
+// release.yml independently enforces the same comparison before uploading assets.
 func TestShimPinsMatchReproducibleBuild(t *testing.T) {
+	if os.Getenv("HIVEMILL_VERIFY_RELEASE_PINS") != "1" {
+		t.Skip("release preparation only: set HIVEMILL_VERIFY_RELEASE_PINS=1; release.yml also enforces pins")
+	}
 	if testing.Short() {
 		t.Skip("cross-builds three targets")
 	}
