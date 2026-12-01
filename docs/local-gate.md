@@ -46,7 +46,8 @@ A head that does not contain the verified main still runs; the row's note says t
 verifies that every module ran once, sums the test count and prints wall and CPU seconds (also in `$GATE_REPORT_DIR/summary.json`,
 which the runner copies into the row's note and into `test_count` when there is no `gate_count_cmd`). Use it in the gate command
 from the main checkout, so a PR cannot edit it: `python3 $FACTORY_MAIN/tests/gate_shards.py`. N is `gate_shards` (default 4)
-capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. Example for factory:
+capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. `slowest` in `summary.json` lists the 20
+slowest modules of the readable shard reports, slowest first, also printed as `gate slowest: <seconds> s <module>`. Example for factory:
 `python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py && <go vet/test/build>`.
 
 Known limit: the shards run the PR tree's own `ci/shard.py` (only the wrapper and the command are fixed), so the gate trusts the
