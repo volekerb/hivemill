@@ -23,8 +23,17 @@ type caseScan struct {
 	depth   int
 }
 
-// caseMaxDepth caps nested lists; past it the scan gives up, as worker-guard.py does at the same depth.
+// caseMaxDepth caps the nesting of lists, double quotes and $ expansions, the scan's recursive paths; past it the
+// scan gives up, as worker-guard.py does at the same depth. It also bounds the work per char.
 const caseMaxDepth = 64
+
+// enter counts one nesting level and reports whether it is within caseMaxDepth; leave undoes it.
+func (s *caseScan) enter() bool {
+	s.depth++
+	return s.depth <= caseMaxDepth
+}
+
+func (s *caseScan) leave() { s.depth-- }
 
 type caseHeredoc struct {
 	delim string
@@ -146,10 +155,10 @@ func (s *caseScan) gaps() bool {
 // list scans commands up to term: 0 the end of the text, ')' a closing paren (left unconsumed), 'a' a case arm,
 // which ends before ;; ;& ;;& or an esac at a command start.
 func (s *caseScan) list(term rune) bool {
-	if s.depth++; s.depth > caseMaxDepth {
+	if !s.enter() {
 		return false
 	}
-	defer func() { s.depth-- }()
+	defer s.leave()
 	start := true
 	for {
 		s.blanks()
@@ -551,6 +560,10 @@ func (s *caseScan) ansi() bool { // $'...': a backslash escapes the next char, \
 }
 
 func (s *caseScan) dquote() bool {
+	if !s.enter() {
+		return false
+	}
+	defer s.leave()
 	for s.i++; s.i < len(s.r); {
 		switch c := s.r[s.i]; {
 		case c == '"':
@@ -595,6 +608,10 @@ func (s *caseScan) backquote() bool {
 
 // dollar scans a $ expansion at s.i.
 func (s *caseScan) dollar() bool {
+	if !s.enter() {
+		return false
+	}
+	defer s.leave()
 	switch {
 	case s.has("$(("):
 		s.i++

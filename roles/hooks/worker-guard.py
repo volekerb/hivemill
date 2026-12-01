@@ -1721,7 +1721,20 @@ def case_heredoc_word(raw):
     return "".join(out)
 
 
-_CASE_MAX_DEPTH = 64  # nested lists; past it the scan gives up
+# nesting of lists, double quotes and $ expansions, the scan's recursive paths; past it the scan gives up, as the Go
+# guard does at the same depth
+_CASE_MAX_DEPTH = 64
+
+
+def _case_nested(fn):
+    def wrapped(self, *a):
+        self.depth += 1
+        try:
+            self.need(self.depth <= _CASE_MAX_DEPTH)
+            return fn(self, *a)
+        finally:
+            self.depth -= 1
+    return wrapped
 
 
 class _CaseScanFail(Exception):
@@ -1796,17 +1809,10 @@ class _CaseScan:
         self.i += 1
         return True
 
+    @_case_nested
     def list(self, term):
         # term: "" the end of the text, ")" a closing paren (left unconsumed), "a" a case arm, which ends before
         # ;; ;& ;;& (True) or an esac at a command start (True, left unconsumed)
-        self.depth += 1
-        try:
-            return self._list(term)
-        finally:
-            self.depth -= 1
-
-    def _list(self, term):
-        self.need(self.depth <= _CASE_MAX_DEPTH)  # the Go guard gives up at the same depth
         start = True
         while True:
             self.blanks()
@@ -2051,6 +2057,7 @@ class _CaseScan:
             self.i += 1
         self.need(False)
 
+    @_case_nested
     def dquote(self):
         self.i += 1
         while self.i < len(self.r):
@@ -2084,6 +2091,7 @@ class _CaseScan:
             self.i += 1
         self.need(False)
 
+    @_case_nested
     def dollar(self):  # a $ expansion at i
         if self.has("$(("):
             self.i += 1

@@ -798,11 +798,18 @@ class CasePatternTests(unittest.TestCase):
         arr = "case x in a=( w1 w2 ) ) : ;; esac"
         self.assertEqual(wg.mask_case_patterns(arr), arr)  # bash rejects =( in a pattern list: not modelled
         s = "case x in y) : ;; esac"
-        for _ in range(40):  # nested cases in pattern lists scan in linear time
+        for _ in range(20):  # nested cases in pattern lists scan in linear time
             s = 'case x in "$(' + s + ')") : ;; esac'
         self.assertNotEqual(wg.mask_case_patterns(s), s)
-        deep = "( " * 200 + "case x in\n *) : ;;\nesac\n" + ") " * 200
-        self.assertEqual(wg.mask_case_patterns(deep), deep)  # past the depth cap, as in the Go guard
+        # the same boundaries as the Go guard: subshells and quoted ${ } nest up to _CASE_MAX_DEPTH
+        def sub(n):
+            return "( " * n + "case x in\n *) : ;;\nesac\n" + ") " * n
+
+        def quo(n):
+            return 'case x in y) echo "' + '${a:-"' * n + "z" + '"}' * n + '" ;; esac'
+        for text, masked in ((sub(62), True), (sub(63), False), (sub(200), False), (quo(30), True),
+                             (quo(31), False), (quo(20000), False)):
+            self.assertEqual(wg.mask_case_patterns(text) != text, masked, text[:60])
         for cmd in ("bash " + rel + " --dry-run", "bash " + rel + " --help"):
             with self.subTest(cmd=cmd):
                 self.assertNotIn("privilege escalation", case_hook(cmd).stderr)

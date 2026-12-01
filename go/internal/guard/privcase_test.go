@@ -98,19 +98,37 @@ func TestMaskCaseScanOrder(t *testing.T) {
 // leaves the text unmasked, as worker-guard.py does.
 func TestMaskCaseNestedBounded(t *testing.T) {
 	s := "case x in y) : ;; esac"
-	for range 40 {
+	for range 20 {
 		s = `case x in "$(` + s + `)") : ;; esac`
 	}
 	start := time.Now()
 	if got := MaskCasePatterns(s); got == s {
-		t.Errorf("40 nested cases not masked")
+		t.Errorf("20 nested cases not masked")
 	}
 	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("40 nested cases took %v", d)
+		t.Errorf("20 nested cases took %v", d)
 	}
-	deep := strings.Repeat("( ", 200) + "case x in\n *) : ;;\nesac\n" + strings.Repeat(") ", 200)
-	if got := MaskCasePatterns(deep); got != deep {
-		t.Errorf("200 nested subshells masked")
+	// the same boundaries as worker-guard.py: subshells and quoted ${ } nest up to caseMaxDepth
+	sub := func(n int) string {
+		return strings.Repeat("( ", n) + "case x in\n *) : ;;\nesac\n" + strings.Repeat(") ", n)
+	}
+	quo := func(n int) string {
+		return `case x in y) echo "` + strings.Repeat(`${a:-"`, n) + "z" + strings.Repeat(`"}`, n) + `" ;; esac`
+	}
+	for _, c := range []struct {
+		text   string
+		masked bool
+	}{{sub(62), true}, {sub(63), false}, {sub(200), false}, {quo(30), true}, {quo(31), false}} {
+		if got := MaskCasePatterns(c.text); (got != c.text) != c.masked {
+			t.Errorf("masked=%v, want %v: %.60q", got != c.text, c.masked, c.text)
+		}
+	}
+	start = time.Now()
+	if big := quo(20000); MaskCasePatterns(big) != big {
+		t.Errorf("20000 nested ${ } masked")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("20000 nested ${ } took %v", d)
 	}
 }
 
