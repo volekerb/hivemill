@@ -545,3 +545,19 @@ org suffixes remain historical context, not native runtime promises. The updated
 Cursor document labels the old workflow historical and gives native checks for
 intentional asset edits. Removing these tests eliminates one `AlertCase` consumer;
 `test_goal_tokens.py` still imports that helper and needs its own budget audit.
+
+### Native goal token-limit administration
+
+`hivemill goal edit G-001 --token-limit N` edits the existing advisory token limit;
+zero stores NULL and clears it. `goal show` displays a positive limit as advisory.
+Owner outside an agent session, boss and director identities may edit; leads,
+workers, planner and unknown agent sessions may not. Limit changes and their
+audit event commit together. Negative/missing/malformed values are refused.
+Older databases without `goals.token_limit` gain that nullable column; existing
+limits are preserved. Native tests cover permissions, migration idempotence,
+validation, display/clear and rollback on audit failure.
+
+This completes administration only: per-goal token accounting and the 80% warning
+still require native integration. No legacy goal-token tests are removed yet.
+Task, project-day and weekly USD caps are separate existing controls; a displayed
+token limit is not a new hard stop or a claim that its warning is already active.

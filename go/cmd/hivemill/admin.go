@@ -231,7 +231,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 // cmdGoal is `hivemill goal new|list|show|close`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
-		"goal list [--status S] | goal show G-001 | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
+		"goal list [--status S] | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -276,6 +276,18 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		for _, g := range gs {
 			fmt.Fprintf(stdout, "%s %-9s p%d %s %s\n", g.ID, g.Status, g.Priority, g.Project, g.Title)
 		}
+	case "edit":
+		fs := newFlags("goal edit", stderr)
+		limit := fs.Int64("token-limit", -1, "advisory token limit; zero clears it")
+		if len(args) < 2 || !goalRe.MatchString(args[1]) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *limit < 0 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		id := strings.ToUpper(args[1])
+		if err := r.SetGoalTokenLimit(id, *limit); err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "%s token limit: %d tokens (0 = disabled; advisory)\n", id, *limit)
 	case "show":
 		if len(args) != 2 || !goalRe.MatchString(args[1]) {
 			fmt.Fprintln(stderr, usage)
@@ -286,6 +298,13 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "%s %s (project %s, priority %d)\n%s\n", g.ID, g.Status, g.Project, g.Priority, g.Title)
+		limit, err := s.GoalTokenLimit(g.ID)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if limit > 0 {
+			fmt.Fprintf(stdout, "token limit: %d tokens (advisory)\n", limit)
+		}
 		if g.Intent != "" {
 			fmt.Fprintf(stdout, "\nIntent:\n%s\n", g.Intent)
 		}
