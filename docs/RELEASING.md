@@ -144,7 +144,7 @@ Users install and upgrade from the latest tag (`docs/SETUP.md`, T-0795). The G-0
 
 The other release-side scripts have Go ports; the Python scripts stay until stage P5e. Run them from `go/`; the flags, output and exit codes are the same.
 
-- Apply the public-repository metadata: `python3 ci/publish_repo.py --repo OWNER/NAME [--apply]`, or, from G-048 P5c: `go run ./cmd/ci-publish-repo --repo OWNER/NAME [--apply]`. The default is a dry run that prints the `gh api` calls.
+- Apply the public-repository metadata: from `go/`, `go run ./cmd/ci-publish-repo --repo OWNER/NAME [--apply]`. The default is a dry run that prints the `gh api` calls.
 - Export a ref as one commit and scan it: `python3 ci/fresh_export.py --out DIR --author "Name <email>"`, or, from G-048 P5c: `go run ./cmd/ci-fresh-export --out DIR --author "Name <email>"`.
 - Load a `state/` directory into a temp DB: from `go/`, `FACTORY_HOME=<tmp> go run ./cmd/ci-state-load <absolute state-dir>`.
 

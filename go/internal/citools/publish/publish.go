@@ -451,7 +451,7 @@ func run(o options, stdout, stderr io.Writer) (int, error) {
 
 // Main runs the tool and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
-	fl := flag.NewFlagSet("publish_repo.py", flag.ContinueOnError)
+	fl := flag.NewFlagSet("ci-publish-repo", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	var o options
 	fl.StringVar(&o.repo, "repo", "", "the PUBLIC repository, OWNER/NAME")
@@ -467,7 +467,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if o.repo == "" || fl.NArg() > 0 {
-		fmt.Fprintln(stderr, "publish_repo.py: error: the following arguments are required: --repo")
+		fmt.Fprintln(stderr, "ci-publish-repo: error: the following arguments are required: --repo")
 		return 2
 	}
 	rc, err := run(o, stdout, stderr)

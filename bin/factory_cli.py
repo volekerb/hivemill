@@ -9444,7 +9444,7 @@ def main_protection_problem(slug):
 
 def main_protection_alert(con):
     """Tick hook (R-a): once an hour check main protection of every public_text_repos repo; alert the boss for each one that
-    lacks enforce_admins or the PR requirement. Fix: `python3 ci/publish_repo.py --repo OWNER/NAME --apply` by the owner."""
+    lacks enforce_admins or the PR requirement. Fix: `(cd go && go run ./cmd/ci-publish-repo --repo OWNER/NAME --apply)` by the owner."""
     slugs = sorted(_cfg_slugs(con, "public_text_repos") - _cfg_slugs(con, "frozen_repos"))
     if not slugs:
         return
@@ -9465,7 +9465,7 @@ def main_protection_alert(con):
         if why:
             send(con, "boss", f"public repo {slug}: main protection is too weak",
                  f"{slug} main: {why}. Owner rule R-a: PR required (0 approvals), enforce_admins on, no force push, no deletion. "
-                 f"The owner fixes it with `python3 ci/publish_repo.py --repo {slug} --apply`; agents may not change protection. "
+                 f"The owner fixes it with `(cd go && go run ./cmd/ci-publish-repo --repo {slug} --apply)`; agents may not change protection. "
                  "Next reminder in one hour while it stays wrong.", "alert", sender="tick")
 
 
