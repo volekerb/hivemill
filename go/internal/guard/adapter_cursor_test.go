@@ -215,55 +215,65 @@ func TestCursorAdapterNaNInfinityDeniedDeliberateTightening(t *testing.T) {
 	}
 }
 
-// Boss inbox: a fake `factory` on PATH, the Python hook and the Go mode on the same inputs.
-func TestBossInboxParity(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed: the parity test needs the Python reference")
-	}
-	py, err := filepath.Abs("../../../roles/hooks/boss-inbox.py")
-	if err != nil {
-		t.Fatal(err)
-	}
+// Exercise the real Go hook with explicit message, failure and truncation outcomes.
+func TestBossInboxOutcomes(t *testing.T) {
 	bin := guardBinary(t)
 	long := strings.Repeat("é✓ line of mail\n", 700)
-	cases := []struct{ name, script string }{
-		{"empty output", "exit 0"},
-		{"inbox empty", "echo 'inbox empty'"},
-		{"one message", "echo 'M1 from director: hi'"},
-		{"padded message", "printf '\\n\\n  M1 hi  \\n\\n'"},
-		{"crlf", "printf 'a\\r\\nb\\r\\n'"},
-		{"long output truncated", "printf '%s' '" + long + "'"},
-		{"exactly at the limit", "head -c 7871 /dev/zero | tr '\\0' x"},
-		{"one over the limit", "head -c 7872 /dev/zero | tr '\\0' x"},
-		{"unicode", "echo 'привет ✓ 𝄞'"},
-		{"factory fails with output", "echo 'M1 hi'; exit 3"},
-		{"factory fails silently", "exit 1"},
-		{"invalid utf-8", "printf '\\377\\376'"},
-		{"hangs-free stderr only", "echo oops >&2"},
+	cases := []struct{ name, script, want string }{
+		{"empty output", "exit 0", ""},
+		{"inbox empty", "echo 'inbox empty'", ""},
+		{"one message", "echo 'M1 from director: hi'", "M1 from director: hi"},
+		{"padded message", "printf '\\n\\n  M1 hi  \\n\\n'", "M1 hi"},
+		{"crlf", "printf 'a\\r\\nb\\r\\n'", "a\nb"},
+		{"long output truncated", "printf '%s' '" + long + "'", strings.TrimSpace(long)},
+		{"exactly at the limit", "head -c 7871 /dev/zero | tr '\\0' x", strings.Repeat("x", 7871)},
+		{"one over the limit", "head -c 7872 /dev/zero | tr '\\0' x", strings.Repeat("x", 7872)},
+		{"unicode", "echo 'привет ✓ 𝄞'", "привет ✓ 𝄞"},
+		{"factory fails with output", "echo 'M1 hi'; exit 3", ""},
+		{"factory fails silently", "exit 1", ""},
+		{"invalid utf-8", "printf '\\377\\376'", ""},
+		{"stderr only", "echo oops >&2", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "factory"), []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "factory"), []byte("#!/bin/sh\n"+c.script+"\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
 			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
 			for _, stdin := range []string{"", `{"prompt":"hi"}`, "not json \xff"} {
-				want := runCmd(t, env, stdin, "python3", py)
 				got := runCmd(t, env, stdin, bin, "--boss-inbox")
-				if got.stdout != want.stdout || got.code != want.code || got.code != 0 {
-					t.Errorf("stdin %q: go exit %d %q\npython exit %d %q", stdin, got.code, got.stdout, want.code, want.stdout)
+				if got.code != 0 {
+					t.Fatalf("exit %d: %s", got.code, got.stderr)
+				}
+				if c.want == "" {
+					if got.stdout != "" {
+						t.Errorf("expected silence: %s", got.stdout)
+					}
+					continue
+				}
+				var body struct {
+					Hook struct {
+						Event   string `json:"hookEventName"`
+						Context string `json:"additionalContext"`
+					} `json:"hookSpecificOutput"`
+				}
+				if err := json.Unmarshal([]byte(got.stdout), &body); err != nil {
+					t.Fatal(err)
+				}
+				expected := "Factory inbox (read automatically with this owner message; act on it and report in this same reply):\n" + c.want
+				if chars := []rune(expected); len(chars) > 8000 {
+					expected = string(chars[:8000]) + "\n(truncated; run factory inbox --all)"
+				}
+				if body.Hook.Event != "UserPromptSubmit" || body.Hook.Context != expected {
+					t.Errorf("unexpected context for %q: %s", stdin, got.stdout)
 				}
 			}
 		})
 	}
-	// factory missing and an unreadable inbox: silent exit 0 on both sides
-	empty := []string{"PATH=" + t.TempDir()}
-	pyBin, _ := exec.LookPath("python3")
-	want := runCmd(t, empty, "", pyBin, py)
-	got := runCmd(t, empty, "", bin, "--boss-inbox")
-	if want.code != 0 || got.code != 0 || got.stdout != want.stdout || got.stdout != "" {
-		t.Errorf("missing factory: go %d %q, python %d %q", got.code, got.stdout, want.code, want.stdout)
+	got := runCmd(t, []string{"PATH=" + t.TempDir()}, "", bin, "--boss-inbox")
+	if got.code != 0 || got.stdout != "" {
+		t.Errorf("missing factory: exit %d %q", got.code, got.stdout)
 	}
 }
 
