@@ -384,3 +384,24 @@ links wait for the final confirmed merge; mismatched PRs and evaluation runs
 cannot provide automatic proof. Existing completed links are not processed again.
 Fresh databases without lessons remain untouched. Remaining legacy lesson tests
 still cover old orchestration and should be audited before retirement.
+
+### Native lesson digest
+
+The native daily digest now includes new, applied and verified lessons, linked
+PRs, verification evidence and current open/awaiting-verification counts. Both
+Markdown and JSON expose this section. Unlike the old rolling-window digest,
+changes use the native digest's selected local calendar day (inclusive start,
+exclusive next midnight); backlog counts describe current state. Application
+and verification dates are retained record fields, not a reconstruction of every
+historical recurrence. Missing or empty lesson storage omits the section without
+creating tables; malformed storage returns an error rather than hiding lessons.
+Native tests cover date boundaries with timezone conversion, evidence formatting,
+PR links, JSON counts, read-only behavior, empty storage and schema errors.
+Legacy role-relaunch notifications are separate old-orchestration behavior; this
+change does not recreate persistent-role dispatch or remove role templates.
+
+The two old `DigestTests` methods and their date helper are removed in favor of
+`TestDigestLessonsDayAndBacklog` and `TestDigestLessonsAbsentEmptyAndMalformed`.
+The old `--goal` digest exclusion is not recreated: native digest has no goal
+filter. The lifecycle, merge-hook and role-notification tests remain for their
+separate coverage audit.

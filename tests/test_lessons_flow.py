@@ -1,4 +1,3 @@
-import datetime as dt
 import json
 import unittest
 
@@ -7,12 +6,6 @@ from harness import PR_URL, FactoryTestCase, gates_summary
 GREEN = [{"name": "unittest", "status": "COMPLETED", "conclusion": "SUCCESS"}]
 WORKERS = ["pm", "coder", "qa", "reviewer", "judge", "cleaner", "staff-engineer"]
 OLD_PR = "https://github.com/zz-test/zz-test/pull/11"
-FROZEN = dt.datetime(2026, 10, 24, 12, 0).astimezone()
-NOW_ENV = {"FACTORY_NOW": FROZEN.isoformat()}
-
-
-def iso(delta):
-    return (FROZEN + delta).isoformat(timespec="seconds")
 
 
 class FlowBase(FactoryTestCase):
@@ -383,36 +376,6 @@ class CollapseTests(FlowBase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.env.sql("SELECT status FROM tasks WHERE id='T-0001'")[0]["status"], "done")
         self.assertEqual(len(self.env.sql("SELECT * FROM events WHERE action='post-merge-hook-failed'")), 1)
-
-
-class DigestTests(FlowBase):
-    def digest(self, *args):
-        return self.ok("digest", *args, extra_env=NOW_ENV, agent="zz-test-director").stdout
-
-    def test_no_lessons_no_section(self):
-        self.assertNotIn("## Lessons", self.digest())
-
-    def test_lessons_section(self):
-        e = self.env
-        for i, title in enumerate(("new one", "applied one", "verified one", "old one"), 1):
-            self.new(title)
-        e.sql("UPDATE lessons SET created=?", (iso(dt.timedelta(hours=-2)),))
-        e.sql("UPDATE lessons SET created=? WHERE id='L-004'", (iso(dt.timedelta(days=-9)),))
-        e.sql("UPDATE lessons SET status='applied', applied_at=? WHERE id='L-002'", (iso(dt.timedelta(hours=-1)),))
-        e.sql("UPDATE lessons SET status='verified', verified_at=?, evidence='saw it\nwork' WHERE id='L-003'",
-              (iso(dt.timedelta(hours=-1)),))
-        e.sql("INSERT INTO lesson_links(lesson_id,pr_url,created) VALUES('L-002',?,'t')", (OLD_PR,))
-        out = self.digest()
-        sec = out.split("## Lessons")[1]
-        new = sec.split("### New")[1].split("### Applied")[0]
-        app = sec.split("### Applied")[1].split("### Verified")[0]
-        ver = sec.split("### Verified")[1]
-        self.assertIn("- L-001 [lead,director] new one (open)", new)
-        self.assertNotIn("L-004", new)
-        self.assertIn(f"- L-002 applied one — {OLD_PR}", app)
-        self.assertIn("- L-003 verified one — saw it work", ver)
-        self.assertIn("Open: 2 · applied, awaiting verification: 1", ver)
-        self.assertNotIn("## Lessons", self.digest("--goal", "G-001"))
 
 
 if __name__ == "__main__":
