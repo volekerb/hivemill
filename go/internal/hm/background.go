@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 // the completion notification. backgroundBusy sees such a job in the transcript.
 
 // bgMarks are the substrings of the transcript lines that launch, stop or complete a background job.
-var bgMarks = []string{`"backgroundTaskId"`, `"isAsync"`, `"status"`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
+var bgMarks = []string{`"backgroundTaskId"`, `"isAsync"`, `"status"`, `"task_type"`, `"timeoutMs"`, "<task-notification>", `"retrieval_status"`}
 
 var bgTaskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 var bgStatus = regexp.MustCompile(`<status>([^<]+)</status>`)
@@ -31,36 +32,78 @@ func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 	if limit <= 0 {
 		limit = time.Hour
 	}
-	oldest := time.Now().Add(-limit)
+	busy, observed := r.backgroundObserved(run, t, time.Now().Add(-limit))
+	if observed {
+		run.BackgroundUnknown = ""
+		return busy
+	}
+	// Never turn a truncated or failed observation into a false stalled failure.
+	since, err := time.Parse(time.RFC3339, run.BackgroundUnknown)
+	if err != nil {
+		run.BackgroundUnknown = nowISO()
+	} else if time.Since(since) >= limit {
+		r.hold(run, "background activity could not be inspected within the gate timeout; inspect the session transcript")
+	}
+	return true
+}
+
+const backgroundReadLimit = 8 << 20
+
+func (r *Runner) backgroundObserved(run *Run, t, oldest time.Time) (busy, observed bool) {
 	var grep strings.Builder
 	for _, m := range bgMarks {
 		grep.WriteString(" -e " + shlex.Quote(m))
 	}
-	sess, _ := r.Store.Sessions(run.Task)
-	for _, s := range slices.Backward(sess) { // the store lists the oldest first
+	sess, err := r.Store.Sessions(run.Task)
+	if err != nil {
+		return false, false
+	}
+	for _, s := range slices.Backward(sess) {
 		if s.Role != "task" {
 			continue
 		}
-		if run.cloned() { // the transcripts are on the session's machine
+		if run.cloned() {
 			rc, out, _ := r.rsh(run.Machine, "", 30*time.Second, fmt.Sprintf(
-				`sid=%s; for f in "$HOME"/.claude/projects/*/"$sid".jsonl; do [ -f "$f" ] || continue; `+
-					`[ -n "$(find "$f" -mmin -%d)" ] && echo fresh; grep -F%s "$f"; done; true`,
-				shlex.Quote(s.SID), max(int(time.Since(t).Minutes()+0.5), 1), grep.String()))
-			// "fresh" comes first: it counts even when the lines after it timed out
-			return strings.HasPrefix(out, "fresh\n") || rc == 0 && openBackground([]byte(out), oldest)
-		}
-		files, _ := filepath.Glob(filepath.Join(r.Env.UserHome, ".claude", "projects", "*", s.SID+".jsonl"))
-		for _, f := range files {
-			if fi, err := os.Stat(f); err == nil && fi.ModTime().After(t) {
-				return true
+				`{ sid=%s; for f in "$HOME"/.claude/projects/*/"$sid".jsonl; do [ -f "$f" ] || continue; `+
+					`[ -n "$(find "$f" -mmin -%d)" ] && { echo fresh; break; }; `+
+					`grep -F%s "$f"; rc=$?; [ "$rc" -le 1 ] || echo observation-error; done; echo observation-end; } | head -c %d`,
+				shlex.Quote(s.SID), max(int(time.Since(t).Minutes()+0.5), 1), grep.String(), backgroundReadLimit+1))
+			if strings.HasPrefix(out, "fresh\n") {
+				return true, true
 			}
-			if b, err := os.ReadFile(f); err == nil && openBackground(b, oldest) {
-				return true
+			if rc != 0 || len(out) > backgroundReadLimit || !strings.HasSuffix(out, "observation-end\n") || strings.Contains(out, "\nobservation-error\n") || strings.HasPrefix(out, "observation-error\n") {
+				return false, false
+			}
+			return openBackground([]byte(out), oldest), true
+		}
+		files, err := filepath.Glob(filepath.Join(r.Env.UserHome, ".claude", "projects", "*", s.SID+".jsonl"))
+		if err != nil {
+			return false, false
+		}
+		for _, path := range files {
+			fi, err := os.Stat(path)
+			if err != nil {
+				return false, false
+			}
+			if fi.ModTime().After(t) {
+				return true, true
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return false, false
+			}
+			b, err := io.ReadAll(io.LimitReader(f, backgroundReadLimit+1))
+			f.Close()
+			if err != nil || len(b) > backgroundReadLimit {
+				return false, false
+			}
+			if openBackground(b, oldest) {
+				return true, true
 			}
 		}
-		return false
+		return false, true
 	}
-	return false
+	return false, true
 }
 
 // openBackground reports whether the transcript shows a background job started after oldest with no completion. A
@@ -107,6 +150,11 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 			}
 		}
 		var res struct {
+			RetrievalStatus string `json:"retrieval_status"`
+			Task            struct {
+				ID     string `json:"task_id"`
+				Status string `json:"status"`
+			} `json:"task"`
 			BackgroundTaskID string `json:"backgroundTaskId"`
 			AgentID          string `json:"agentId"`
 			IsAsync          bool   `json:"isAsync"`
@@ -119,6 +167,12 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 		}
 		if l.Type != "user" || json.Unmarshal(l.ToolUseResult, &res) != nil {
 			continue
+		}
+		if res.RetrievalStatus == "success" {
+			switch res.Task.Status {
+			case "completed", "failed", "stopped", "cancelled", "killed":
+				delete(started, res.Task.ID)
+			}
 		}
 		if res.StoppedType != "" {
 			delete(started, res.StoppedID)

@@ -137,8 +137,9 @@ func TestStallSkipsRunningBackgroundTask(t *testing.T) {
 func TestStallFailsAfterBackgroundTaskCompleted(t *testing.T) {
 	at := time.Now().Add(-20 * time.Minute)
 	for name, lines := range map[string][]string{
-		"shell":  {bgLaunch("b1", at), bgDone("b1", "completed")},
-		"failed": {agentLaunch("a1", at), bgDone("a1", "failed")},
+		"task output": {bgLaunch("b1", at), `{"type":"user","toolUseResult":{"retrieval_status":"success","task":{"task_id":"b1","status":"completed"}}}`},
+		"shell":       {bgLaunch("b1", at), bgDone("b1", "completed")},
+		"failed":      {agentLaunch("a1", at), bgDone("a1", "failed")},
 		"attachment": {bgLaunch("b1", at), fmt.Sprintf(
 			`{"type":"attachment","attachment":{"type":"queued_command","prompt":"%s"}}`, bgNotice("b1", "completed"))},
 		"user message": {bgLaunch("b1", at), fmt.Sprintf(
@@ -179,5 +180,37 @@ func TestStallBackgroundCapAtGateTimeout(t *testing.T) {
 	}
 	if run := stalledOn(t, 0, bgLaunch("b1", time.Now().Add(-2*time.Hour))); run.State != Failed {
 		t.Errorf("a job older than the default gate timeout: run %s, want failed", run.State)
+	}
+}
+
+func TestBackgroundObservationIsBounded(t *testing.T) {
+	r, _, run := transcriptRun(t, time.Now().Add(-time.Hour), strings.Repeat("x", backgroundReadLimit+1))
+	if !r.backgroundBusy(run, time.Now().Add(-15*time.Minute)) || run.BackgroundUnknown == "" {
+		t.Fatal("oversized transcript was treated as idle")
+	}
+	run.BackgroundUnknown = time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
+	r.backgroundBusy(run, time.Now().Add(-15*time.Minute))
+	if run.State != Held {
+		t.Fatalf("unobservable run remained %s", run.State)
+	}
+}
+
+func TestBackgroundRemoteObservationFailure(t *testing.T) {
+	for _, out := range []string{"", bgLaunch("b1", time.Now()), strings.Repeat("x", backgroundReadLimit+1)} {
+		r, _, run := transcriptRun(t, time.Now().Add(-time.Hour), "{}")
+		run.Machine, run.Mirror = "box", "m"
+		r.SSH = func(_, _ string, _ time.Duration, cmd string) (int, string, string) {
+			if !strings.Contains(cmd, "head -c 8388609") {
+				t.Fatal("remote output is not bounded")
+			}
+			return 0, out, ""
+		}
+		if !r.backgroundBusy(run, time.Now().Add(-15*time.Minute)) || run.BackgroundUnknown == "" {
+			t.Fatal("partial remote output was treated as idle")
+		}
+		r.SSH = func(_, _ string, _ time.Duration, _ string) (int, string, string) { return 0, "observation-end\n", "" }
+		if r.backgroundBusy(run, time.Now().Add(-15*time.Minute)) || run.BackgroundUnknown != "" {
+			t.Fatal("complete observation did not clear uncertainty")
+		}
 	}
 }
