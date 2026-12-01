@@ -99,29 +99,6 @@ func PrivWord(w string, globs bool) (string, bool) {
 	return "", false
 }
 
-// isPrivName is worker-guard.py:is_priv_name (T-2223): w names a PRIV word without globbing.
-func isPrivName(w string) bool {
-	_, ok := PrivWord(w, false)
-	return ok
-}
-
-// caseStart is worker-guard.py:case_start (T-2223): bash reads toks[at] as the case keyword. From the command start
-// seg only reserved words come before it, none that makes case a name (for case in, select case in), and no `((`
-// opens arithmetic around it (`(( (case x in y) ))` is a runtime error to bash, never a case statement).
-func caseStart(toks []string, seg, at int) bool {
-	for _, w := range toks[seg:at] {
-		if !in(Reserved, w) || w == "for" || w == "select" || w == "function" || w == "case" || w == "in" {
-			return false
-		}
-	}
-	for j := seg - 1; j >= 0 && IsPunct(toks[j]) && strings.HasSuffix(toks[j], "("); j-- {
-		if strings.Contains(toks[j], "((") {
-			return false
-		}
-	}
-	return true
-}
-
 // PrivSubst is a port of worker-guard.py:priv_subst.
 func PrivSubst(w string) (string, bool) {
 	if !strings.HasPrefix(w, "$(") && !strings.HasPrefix(w, "`") {
@@ -321,6 +298,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	}
 	seen := len(*nbodies)
 	var slots []HeredocSlot
+	text = MaskCasePatterns(text) // T-2223: case pattern lists are data, not command words
 	text, extras, err := Preprocess(text, a.HQ, nbodies, &slots)
 	if err != nil {
 		return err
@@ -377,60 +355,11 @@ func (a *Analyzer) script(text string, depth int) error {
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
-	// T-2223: the patterns of a `case W in` arm (`*)`, `a|b)`) are data, not commands; as a command word the
-	// glob `*` would match a PRIV word. casePat: the tokens from patStart on are a pattern list up to its `)`.
-	// Anything a pattern list cannot hold, or the end of the text inside one, rewinds to patStart with caseOff set:
-	// the old segmenting, never less. A quoted case/in/esac (a plain word to bash) keeps the tracking off.
-	// segStart: the token the current command starts at; a case word only after reserved words from there (not after
-	// a redirect, here-string or $( ), where bash reads case as a plain word).
-	casePat, caseOff, caseDepth, patStart, patWords, segStart := false, QuotesCaseWord(text), 0, 0, 0, 0
-	patLast := false // the last pattern token was a word: a `|` or `)` comes next, never a second word
-	for i := 0; i < len(toks) || casePat; {
-		if i >= len(toks) {
-			casePat, caseOff, i = false, true, patStart
-			continue
-		}
+	for i := 0; i < len(toks); {
 		tok := toks[i]
 		nxt, hasNxt := "", false
 		if i+1 < len(toks) {
 			nxt, hasNxt = toks[i+1], true
-		}
-		if casePat {
-			_, quoted := pwords[tok]
-			switch {
-			case !quoted && tok == "esac" && patWords == 0: // the case ends
-				casePat = false
-				caseDepth--
-				cur = append(cur, tok)
-				i++
-				continue
-			case (quoted || !IsPunct(tok) && !strings.HasSuffix(tok, "$") && !strings.HasPrefix(tok, "$(")) && !patLast &&
-				!isPrivName(tok): // pattern words are `w | w )`; a PRIV word there means the list is commands
-				patWords++
-				patLast = true
-				i++
-				continue
-			case tok == ";" && patWords == 0, tok == "(" && patWords == 0, tok == "|" && patLast:
-				patLast = false
-				i++
-				continue
-			case tok == ")" && patLast: // the arm's commands start: segment like any `)`
-				casePat = false
-				cmds = append(cmds, pcmd{cur, piped, hs})
-				cur, piped, hs = nil, false, nil
-				segStart = i + 1
-				i++
-				continue
-			case (tok == ");;" || tok == ");&" || tok == ");;&") && patLast: // `*);;`: an empty arm
-				cmds = append(cmds, pcmd{cur, piped, hs})
-				cur, piped, hs = nil, false, nil
-				patStart, patWords, patLast, segStart = i+1, 0, false, i+1
-				i++
-				continue
-			default:
-				casePat, caseOff, i = false, true, patStart
-				continue
-			}
 		}
 		if v, ok := pwords[tok]; ok { // a quoted or escaped word made only of punctuation: data to find, as before for the rest
 			tok = v
@@ -472,20 +401,6 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		if !IsPunct(tok) {
 			cur = append(cur, tok)
-			if n := len(cur); !caseOff && len(stack) == 0 && tok == "in" && n >= 3 && cur[n-3] == "case" && i-2 >= segStart &&
-				toks[i-2] == "case" && caseStart(toks, segStart, i-2) {
-				casePat, caseDepth, patStart, patWords, patLast = true, caseDepth+1, i+1, 0, false
-			} else if !caseOff && caseDepth > 0 && tok == "esac" && allOf(cur[:n-1], func(w string) bool { return in(Reserved, w) }) {
-				caseDepth--
-			}
-			i++
-			continue
-		}
-		if !caseOff && len(stack) == 0 && caseDepth > 0 && (tok == ";;" || tok == ";&" || tok == ";;&") {
-			cmds = append(cmds, pcmd{cur, piped, hs}) // the arm ends; the next pattern list starts
-			cur, piped, hs = nil, false, nil
-			casePat, patStart, patWords, patLast, segStart = true, i+1, 0, false, i+1
-			dollar = false
 			i++
 			continue
 		}
@@ -534,7 +449,6 @@ func (a *Analyzer) script(text string, depth int) error {
 				default:
 					cmds = append(cmds, pcmd{cur, piped, hs})
 					cur, piped, hs = nil, strings.Contains(piece, "|"), nil
-					segStart = i + 1
 				}
 				dollar = false
 			}

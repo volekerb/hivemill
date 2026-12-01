@@ -1201,25 +1201,6 @@ def priv_word(w, globs=False):
     return None
 
 
-def is_priv_name(w):
-    """T-2223: w names a PRIV word without globbing."""
-    return priv_word(w) is not None
-
-
-def case_start(toks, seg, at):
-    """T-2223: bash reads toks[at] as the case keyword. From the command start seg only reserved words come before
-    it, none that makes case a name (`for case in`, `select case in`), and no `((` opens arithmetic around it
-    (`(( (case x in y) ))` is a runtime error to bash, never a case statement)."""
-    if any(w not in RESERVED or w in ("for", "select", "function", "case", "in") for w in toks[seg:at]):
-        return False
-    j = seg - 1
-    while j >= 0 and is_punct(toks[j]) and toks[j].endswith("("):
-        if "((" in toks[j]:
-            return False
-        j -= 1
-    return True
-
-
 def priv_subst(w):
     """The PRIV word named literally inside a $( ) / backtick command word, else None."""
     if not (w.startswith("$(") or w.startswith("`")):
@@ -1708,6 +1689,463 @@ def heredoc_delim(cmd, i):
     if j == start or not word or "\n" in word:
         return None
     return strip, word, j, quoted
+
+
+# T-2223: the pattern list of a `case W in` arm (`*)`, `--a|--b)`) is data to bash, yet the lexer reads a pattern on
+# its own line as a command word, and in worker mode the glob `*` matched doas. mask_case_patterns blanks those
+# pattern lists before the lexer runs. It is a small bash scanner that follows quotes, escapes, comments, heredocs,
+# $( ), ${ }, $(( )), $[ ], backquotes and [[ ]] the way bash does. It masks a pattern list only when the whole text
+# scans cleanly; anything it does not model (an unbalanced paren, ;; outside an arm, an esac bash might read in an odd
+# place, extglob, a case inside an opaque region) leaves the text as it was, so the guard never sees less than before.
+# A pattern list holding $ or a backquote is never masked: its expansions run. Go: guard.MaskCasePatterns.
+CASE_META = " \t\n;&|()<>"
+
+
+class _CaseScanFail(Exception):
+    pass
+
+
+class _CaseScan:
+    def __init__(self, text):
+        self.r, self.i, self.spans, self.pending = text, 0, [], []
+
+    def at(self, k=0):
+        j = self.i + k
+        return self.r[j] if j < len(self.r) else ""
+
+    def has(self, p):
+        return self.r.startswith(p, self.i)
+
+    def need(self, ok):
+        if not ok:
+            raise _CaseScanFail()
+
+    def blanks(self):
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            if c in " \t":
+                self.i += 1
+            elif c == "\\" and self.at(1) == "\n":
+                self.i += 2
+            else:
+                return
+
+    def newline(self):  # a newline and the bodies of the heredocs started on its line
+        self.i += 1
+        for delim, strip in self.pending:
+            while True:
+                self.need(self.i < len(self.r))
+                e = self.r.find("\n", self.i)
+                e = len(self.r) if e < 0 else e
+                line = self.r[self.i:e]
+                if strip:
+                    line = line.lstrip("\t")
+                self.i = min(e + 1, len(self.r))
+                if line == delim:
+                    break
+        self.pending = []
+
+    def comment(self):
+        while self.i < len(self.r) and self.r[self.i] != "\n":
+            self.i += 1
+
+    def gaps(self):  # blanks, newlines and comments
+        while True:
+            self.blanks()
+            if self.at() == "\n":
+                self.newline()
+            elif self.at() == "#":
+                self.comment()
+            else:
+                return
+
+    def nl_ok(self, c):
+        self.need(not (c == "\n" and self.pending))
+
+    def fn_parens(self):  # name() or function name(): the () of a definition
+        self.blanks()
+        if self.at() != "(":
+            return False
+        self.i += 1
+        self.blanks()
+        self.need(self.at() == ")")
+        self.i += 1
+        return True
+
+    def list(self, term):
+        # term: "" the end of the text, ")" a closing paren (left unconsumed), "a" a case arm, which ends before
+        # ;; ;& ;;& (True) or an esac at a command start (True, left unconsumed)
+        start = True
+        while True:
+            self.blanks()
+            if self.i >= len(self.r):
+                self.need(term == "")
+                return
+            c = self.at()
+            if c == "#":
+                self.comment()
+            elif c == "\n":
+                self.newline()
+                start = True
+            elif c == ";":
+                if self.at(1) in (";", "&"):
+                    self.need(term == "a")
+                    return
+                self.i += 1
+                start = True
+            elif c == "&" and self.at(1) == ">":
+                self.i += 2
+                if self.at() == ">":
+                    self.i += 1
+                self.target()
+                start = False
+            elif c in "&|":
+                self.i += 1
+                if self.at() == c or (c == "|" and self.at() == "&"):
+                    self.i += 1
+                start = True
+            elif c == "(":
+                self.need(start)
+                if self.at(1) == "(":
+                    self.arith()
+                else:
+                    self.i += 1
+                    self.list(")")
+                    self.i += 1
+                start = False
+            elif c == ")":
+                self.need(term == ")")
+                return
+            elif c in "<>":
+                if self.at(1) == "(":  # a process substitution: a word
+                    self.i += 2
+                    self.list(")")
+                    self.i += 1
+                else:
+                    self.redirect()
+                start = False
+            else:
+                ws = self.i
+                quoted = self.word()
+                w = self.r[ws:self.i]
+                if quoted:
+                    start = False
+                elif not start:
+                    self.need(not (w == "esac" and term == "a"))  # bash may close the case here (`[[ a ]] esac`)
+                    if self.fn_parens():
+                        start = True
+                elif w == "case":
+                    self.case_stmt()
+                    start = False
+                elif w == "esac":
+                    self.need(term == "a")
+                    self.i = ws
+                    return
+                elif w == "[[":
+                    self.dbracket()
+                    start = False
+                elif w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "time"):
+                    pass
+                elif w in ("for", "select"):
+                    self.blanks()
+                    if self.has("(("):
+                        self.arith()
+                    start = False
+                elif w == "function":
+                    self.blanks()
+                    self.need(self.i < len(self.r) and self.at() not in CASE_META)
+                    self.word()
+                    self.fn_parens()
+                elif not self.fn_parens():
+                    start = False
+
+    def target(self):  # the word after a redirect operator
+        self.blanks()
+        self.need(self.i < len(self.r) and self.at() not in CASE_META)
+        self.word()
+
+    def redirect(self):
+        if self.has("<<<"):
+            self.i += 3
+            self.target()
+            return
+        if self.has("<<"):
+            self.i += 2
+            strip = self.at() == "-"
+            if strip:
+                self.i += 1
+            self.blanks()
+            self.need(self.i < len(self.r) and self.at() not in CASE_META)
+            ws = self.i
+            self.word()
+            raw = self.r[ws:self.i]
+            self.need("$" not in raw and "`" not in raw)
+            d = raw.replace("'", "").replace('"', "").replace("\\", "")
+            self.need(d != "")
+            self.pending.append((d, strip))
+            return
+        self.i += 1
+        c = self.at()
+        if c in (">", "&", "|") or (self.r[self.i - 1] == "<" and c == ">"):
+            self.i += 1
+        self.target()
+
+    def case_stmt(self):  # from after the case keyword to after its esac
+        self.blanks()
+        self.need(self.i < len(self.r) and self.at() not in CASE_META)
+        self.word()
+        self.gaps()
+        ws = self.i
+        self.need(not self.word() and self.r[ws:self.i] == "in")
+        while True:
+            self.gaps()
+            self.need(self.i < len(self.r))
+            ws = self.i
+            if self.at() not in CASE_META:
+                if not self.word() and self.r[ws:self.i] == "esac":
+                    return
+                self.i = ws
+            ps = self.i
+            if self.at() == "(":
+                self.i += 1
+            while True:
+                self.blanks()
+                self.need(self.i < len(self.r) and self.at() not in CASE_META)
+                self.word()
+                self.blanks()
+                if self.at() == "|":
+                    self.i += 1
+                    continue
+                self.need(self.at() == ")")
+                break
+            if "$" not in self.r[ps:self.i] and "`" not in self.r[ps:self.i]:
+                self.spans.append((ps, self.i))
+            self.i += 1
+            self.list("a")
+            if self.has(";;&"):
+                self.i += 3
+            elif self.has(";;") or self.has(";&"):
+                self.i += 2
+            else:  # the esac at a command start
+                self.i += 4
+                return
+
+    def dbracket(self):  # from after [[ to after its ]]: ( ) < > | are plain inside
+        while True:
+            self.gaps()
+            self.need(self.i < len(self.r))
+            if self.has("]]") and (self.i + 2 == len(self.r) or self.r[self.i + 2] in CASE_META):
+                self.i += 2
+                return
+            c = self.at()
+            self.need(c != ";")
+            if c in CASE_META:
+                self.i += 1
+            else:
+                self.word()
+
+    def no_case(self, frm):
+        self.need("case" not in self.r[frm:self.i])
+
+    def opaque(self, op, cl, frm):  # a region bash reads as one piece, to its matching close; it may hold no case
+        depth = 1
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            self.need(c not in "'\"`")
+            self.nl_ok(c)
+            if c == "\\":
+                self.i += 1
+            elif c == op:
+                depth += 1
+            elif c == cl:
+                depth -= 1
+                if depth == 0:
+                    self.i += 1
+                    self.no_case(frm)
+                    return
+            self.i += 1
+        self.need(False)
+
+    def arith(self):  # (( ... )) or $(( ... )) from its first paren; it must close with ))
+        frm, depth = self.i, 0
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            self.need(c not in "'\"`")
+            self.nl_ok(c)
+            if c == "\\":
+                self.i += 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    self.i += 1
+                    self.need(self.r[self.i - 2] == ")")
+                    self.no_case(frm)
+                    return
+            self.i += 1
+        self.need(False)
+
+    def squote(self):
+        self.i += 1
+        while self.i < len(self.r):
+            self.nl_ok(self.r[self.i])
+            if self.r[self.i] == "'":
+                self.i += 1
+                return
+            self.i += 1
+        self.need(False)
+
+    def ansi(self):  # $'...': a backslash escapes the next char, \' too
+        self.i += 1
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            self.nl_ok(c)
+            if c == "\\":
+                self.i += 1
+            elif c == "'":
+                self.i += 1
+                return
+            self.i += 1
+        self.need(False)
+
+    def dquote(self):
+        self.i += 1
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            self.nl_ok(c)
+            if c == '"':
+                self.i += 1
+                return
+            if c == "\\":
+                self.i += 2
+            elif c == "`":
+                self.backquote()
+            elif c == "$" and self.at(1) in ("(", "{", "["):
+                self.dollar()
+            else:
+                self.i += 1
+        self.need(False)
+
+    def backquote(self):
+        frm = self.i
+        self.i += 1
+        while self.i < len(self.r):
+            c = self.r[self.i]
+            self.nl_ok(c)
+            if c == "\\":
+                self.i += 1
+            elif c == "`":
+                self.i += 1
+                self.no_case(frm)
+                return
+            self.i += 1
+        self.need(False)
+
+    def dollar(self):  # a $ expansion at i
+        if self.has("$(("):
+            self.i += 1
+            self.arith()
+        elif self.has("$("):
+            self.i += 2
+            self.list(")")
+            self.i += 1
+        elif self.has("${"):
+            frm, depth = self.i, 1
+            self.i += 2
+            while self.i < len(self.r):
+                c = self.r[self.i]
+                self.need(c != "'")
+                self.nl_ok(c)
+                if c == "\\":
+                    self.i += 2
+                elif c == '"':
+                    self.dquote()
+                elif c == "`":
+                    self.backquote()
+                elif c == "$" and self.at(1) in ("(", "{", "["):
+                    if self.at(1) == "{":
+                        depth += 1
+                        self.i += 2
+                    else:
+                        self.dollar()
+                elif c == "}":
+                    self.i += 1
+                    depth -= 1
+                    if depth == 0:
+                        self.no_case(frm)
+                        return
+                else:
+                    self.i += 1
+            self.need(False)
+        elif self.has("$["):
+            frm = self.i
+            self.i += 2
+            self.opaque("[", "]", frm)
+        elif self.has("$'"):
+            self.i += 1
+            self.ansi()
+        elif self.has('$"'):
+            self.i += 1
+            self.dquote()
+        else:
+            self.i += 1
+
+    def word(self):  # one shell word; True when it holds a quote, an escape or an expansion
+        ws, quoted = self.i, False
+        while self.i < len(self.r) and self.r[self.i] not in CASE_META:
+            c = self.r[self.i]
+            if c == "\\":
+                quoted = True
+                self.need(not (self.at(1) == "\n" and self.pending))
+                self.i += 2
+            elif c == "'":
+                quoted = True
+                self.squote()
+            elif c == '"':
+                quoted = True
+                self.dquote()
+            elif c == "`":
+                quoted = True
+                self.backquote()
+            elif c == "$":
+                quoted = True
+                self.dollar()
+            elif c == "=" and self.at(1) == "(":  # name=( ... ): an array assignment
+                self.i += 2
+                while True:
+                    self.gaps()
+                    self.need(self.i < len(self.r))
+                    if self.at() == ")":
+                        self.i += 1
+                        break
+                    self.need(self.at() not in CASE_META)
+                    self.word()
+            else:
+                self.need(not (c in "@!?*+" and self.at(1) == "("))  # extglob
+                self.i += 1
+        self.need(self.i <= len(self.r) and self.i > ws)
+        return quoted
+
+
+def mask_case_patterns(text):
+    """text with every case pattern list replaced by spaces (newlines kept), or text unchanged when the scan does
+    not complete."""
+    if "case" not in text or "esac" not in text:
+        return text
+    s = _CaseScan(text)
+    try:
+        s.list("")
+    except (_CaseScanFail, RecursionError):
+        return text
+    if s.i != len(text) or s.pending or not s.spans:
+        return text
+    out = list(text)
+    for a, b in s.spans:
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+    return "".join(out)
 
 
 def preprocess(cmd, fold_ticks=False, bodies=None, slots=None):
@@ -2283,6 +2721,7 @@ class Analyzer:
         nbodies = self.pt.bodies if self.pt else []
         seen = len(nbodies)
         slots = []
+        text = mask_case_patterns(text)  # T-2223: case pattern lists are data, not command words
         text, extras = preprocess(text, self.hq, nbodies, slots)
         if self.role in NO_PUSH_ROLES and not self.hq:
             self.call_assign(text, [b for _, b in nbodies[seen:]])
@@ -2312,53 +2751,9 @@ class Analyzer:
         reds = []  # (index of the command it belongs to, redirect target word)
         hds = {}  # command index -> heredoc bodies (T-0882: they join the here-string stdin channel)
         stack, dollar = [], False  # saved (cur, piped, hs) of the commands that open a $( )
-        # T-2223: the patterns of a `case W in` arm (`*)`, `a|b)`) are data, not commands; as a command word the
-        # glob `*` would match a PRIV word. case_pat: the tokens from pat_start on are a pattern list up to its `)`.
-        # Anything a pattern list cannot hold, or the end of the text inside one, rewinds to pat_start with case_off
-        # set: the old segmenting, never less. A quoted case/in/esac (a plain word to bash) keeps the tracking off.
-        # seg_start: the token the current command starts at; a case word only after reserved words from there (not
-        # after a redirect, here-string or $( ), where bash reads case as a plain word).
-        case_pat, case_off, case_depth, pat_start, pat_words, seg_start = False, quotes_case_word(text), 0, 0, 0, 0
-        pat_last = False  # the last pattern token was a word: a `|` or `)` comes next, never a second word
-        while i < len(toks) or case_pat:
-            if i >= len(toks):
-                case_pat, case_off, i = False, True, pat_start
-                continue
+        while i < len(toks):
             tok = toks[i]
             nxt = toks[i + 1] if i + 1 < len(toks) else None
-            if case_pat:
-                quoted = tok in pwords
-                if not quoted and tok == "esac" and pat_words == 0:  # the case ends
-                    case_pat = False
-                    case_depth -= 1
-                    cur.append(tok)
-                    i += 1
-                    continue
-                if ((quoted or not is_punct(tok) and not tok.endswith("$") and not tok.startswith("$("))
-                        and not pat_last and not is_priv_name(tok)):  # `w | w )`; a PRIV word: the list is commands
-                    pat_words += 1
-                    pat_last = True
-                    i += 1
-                    continue
-                if tok in (";", "(") and pat_words == 0 or tok == "|" and pat_last:
-                    pat_last = False
-                    i += 1
-                    continue
-                if tok == ")" and pat_last:  # the arm's commands start: segment like any `)`
-                    case_pat = False
-                    cmds.append((cur, piped, hs))
-                    cur, piped, hs = [], False, []
-                    seg_start = i + 1
-                    i += 1
-                    continue
-                if tok in (");;", ");&", ");;&") and pat_last:  # `*);;`: an empty arm
-                    cmds.append((cur, piped, hs))
-                    cur, piped, hs = [], False, []
-                    pat_start, pat_words, pat_last, seg_start = i + 1, 0, False, i + 1
-                    i += 1
-                    continue
-                case_pat, case_off, i = False, True, pat_start
-                continue
             if tok in pwords:  # a quoted or escaped word made only of punctuation: data to find, as before for the rest
                 tok = pwords[tok]
                 if any(os.path.basename(w) == "find" for w in cur):
@@ -2387,13 +2782,6 @@ class Analyzer:
                 if not tok:
                     i += 1
                     continue
-            if is_punct(tok) and not case_off and not stack and case_depth > 0 and tok in (";;", ";&", ";;&"):
-                cmds.append((cur, piped, hs))  # the arm ends; the next pattern list starts
-                cur, piped, hs = [], False, []
-                case_pat, pat_start, pat_words, pat_last, seg_start = True, i + 1, 0, False, i + 1
-                dollar = False
-                i += 1
-                continue
             if is_punct(tok):
                 if ("<" in tok or ">" in tok) and "(" not in tok:
                     if nxt is not None and not is_punct(nxt):
@@ -2428,15 +2816,9 @@ class Analyzer:
                         else:
                             cmds.append((cur, piped, hs))
                             cur, piped, hs = [], "|" in piece, []
-                            seg_start = i + 1
                         dollar = False
             else:
                 cur.append(tok)
-                if not case_off and not stack and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
-                        i - 2 >= seg_start and toks[i - 2] == "case" and case_start(toks, seg_start, i - 2):
-                    case_pat, case_depth, pat_start, pat_words, pat_last = True, case_depth + 1, i + 1, 0, False
-                elif not case_off and case_depth > 0 and tok == "esac" and all(w in RESERVED for w in cur[:-1]):
-                    case_depth -= 1
             i += 1
         while stack:  # unclosed $( ): analyse what we have
             cmds.append((cur, piped, hs))
@@ -5544,70 +5926,6 @@ FULL_SUITE_ADVICE = ("; CI runs the full suite (sharded). Locally run `python3 c
 
 
 PUNCT_CHARS = "();<>|&"
-
-
-def quotes_case_word(text):
-    """T-2223: shlex drops quote state, so `"case" x in` or `c""ase x in` reads like a case statement although bash
-    runs it as a command. True when a word (words end at whitespace outside quotes) that holds a quote or a backslash
-    has case, in or esac between its punctuation, or holds a `;` (a quoted `';;'` would read as an arm end):
-    Analyzer.script's case tracking then stays off. So does a `;` inside ${...} or backquotes: no operator to bash,
-    yet the lexer cuts there."""
-    i, n = 0, len(text)
-    while i < n:
-        if text[i] == "`":
-            i += 1
-            while i < n and text[i] != "`":
-                if text[i] == ";":
-                    return True
-                i += 1
-        elif text.startswith("${", i):
-            depth = 0
-            while i + 1 < n:
-                i += 1
-                if text[i] == ";":
-                    return True
-                if text[i] == "{":
-                    depth += 1
-                elif text[i] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-        i += 1
-    i = 0
-    while i < n:
-        if text[i] in " \t\r\n":
-            i += 1
-            continue
-        j, q, val, quoted = i, None, [], False
-        while j < n and (q or text[j] not in " \t\r\n"):
-            c = text[j]
-            if q == "'":
-                if c == "'":
-                    q = None
-                else:
-                    val.append(c)
-            elif q == '"':
-                if c == '"':
-                    q = None
-                elif c == "\\" and j + 1 < n and text[j + 1] in '"\\$`':
-                    val.append(text[j + 1])
-                    j += 1
-                else:
-                    val.append(c)
-            elif c in "'\"":
-                q, quoted = c, True
-            elif c == "\\" and j + 1 < n:
-                quoted = True
-                val.append(text[j + 1])
-                j += 1
-            else:
-                val.append(c)
-            j += 1
-        word = "".join(val)
-        if quoted and (";" in word or {"case", "in", "esac"} & set(re.split(r"[();<>|&]", word))):
-            return True
-        i = j
-    return False
 
 
 def mark_punct_words(text):

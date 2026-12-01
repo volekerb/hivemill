@@ -47,6 +47,25 @@ func TestPrivInCodeWhileCaseLoopAllowed(t *testing.T) {
 		"case $x in\n  s*|d?as) echo glob ;;\n  (p*) echo paren ;;&\n  *) : ;&\nesac",
 		"case a in *) echo x ;; esac; case b in\n *) echo y\nesac",
 		"case $x in\n  *);;\n  y) echo y ;;\nesac",
+		// a quoted ; elsewhere in the text, a function body, a heredoc with parens
+		"HINT=\"in the team; see README\"\nfind . -exec ls {} \\;\n" + argLoop,
+		"function f { case \"$1\" in\n  *) echo x ;;\nesac; }",
+		"f() {\n  case \"$1\" in\n    -*) echo x ;;\n  esac\n}",
+		"cat <<'EOF'\nusage: (a|b) [--x]; y\nEOF\n" + argLoop,
+		"x=$(case \"$1\" in *) echo y ;; esac)",
+	}
+	if rel, err := filepath.Abs("../../../plugins/hivemill/scripts/ios-release/release.sh"); err == nil {
+		if b, err := os.ReadFile(rel); err == nil {
+			if MaskCasePatterns(string(b)) == string(b) {
+				t.Errorf("the case scan does not complete on %s", rel)
+			}
+			// the script runs git worktree commands another rule judges; the PRIV rule must not fire
+			for _, cmd := range []string{"bash " + rel + " --dry-run", "bash " + rel + " --help"} {
+				if err := checkRole(cmd, "coder"); IsPrivBlock(err) {
+					t.Errorf("%q blocked by the PRIV rule: %v", cmd, err)
+				}
+			}
+		}
 	}
 	for _, cmd := range allowed {
 		if err := checkRole(cmd, "coder"); err != nil && !IsDelegate(err) {
@@ -110,7 +129,20 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			t.Errorf("hq %q: %v, want the PRIV rule", w, err)
 		}
 	}
-	blocked = append(blocked, "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*")
+	blocked = append(blocked,
+		// review round 5: $[ ], arithmetic and an esac after ]] never turn commands into patterns
+		"case y in y) ( echo $[1;;W] | /usr/bin/s?do id ) ;; esac",
+		"(( 1 + (case x in y) )); ( echo $[1;;W] | /usr/bin/pkexe? )",
+		"case x in y) [[ a ]] esac\n( echo ;;\n/usr/bin/s?do )",
+		// a subshell, a heredoc or a quoted case never opens a pattern list
+		"( /usr/bin/s?do )",
+		"( * )",
+		"cat <<EOF\ncase x in\nEOF\n( /usr/bin/s?do )",
+		"echo 'case x in'\n( /usr/bin/s?do )",
+		"echo \"case x in\" ;; /usr/bin/s?do )",
+		"case x in $(/usr/bin/s?do id)) : ;; esac",
+		"case x in a) : ;; esac\n( /usr/bin/s?do )",
+		"case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*")
 	for _, cmd := range blocked {
 		if err := checkRole(cmd, "coder"); err == nil {
 			t.Errorf("%q allowed", cmd)

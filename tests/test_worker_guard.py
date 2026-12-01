@@ -771,10 +771,42 @@ class CasePatternTests(unittest.TestCase):
     def test_case_loop_allowed(self):
         for cmd in (CASE_LOOP, "bash " + self.script(CASE_LOOP) + " --dry-run", 'echo "$in"\n' + CASE_LOOP,
                     "case $x in\n  s*|d?as) echo glob ;;\n  (p*) echo paren ;;&\n  *) : ;&\nesac",
-                    "case $x in\n  *);;\n  y) echo y ;;\nesac"):
+                    "case $x in\n  *);;\n  y) echo y ;;\nesac",
+                    'HINT="in the team; see README"\nfind . -exec ls {} \\;\n' + CASE_LOOP,
+                    'function f { case "$1" in\n  *) echo x ;;\nesac; }',
+                    'f() {\n  case "$1" in\n    -*) echo x ;;\n  esac\n}',
+                    "cat <<'EOF'\nusage: (a|b) [--x]; y\nEOF\n" + CASE_LOOP,
+                    'x=$(case "$1" in *) echo y ;; esac)'):
             with self.subTest(cmd=cmd):
                 p = case_hook(cmd)
                 self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_release_script_scans(self):
+        rel = os.path.join(ROOT, "plugins", "hivemill", "scripts", "ios-release", "release.sh")
+        if not os.path.exists(rel):
+            self.skipTest("no release script")
+        with open(rel) as f:
+            body = f.read()
+        spec = importlib.util.spec_from_file_location("worker_guard", HOOK)
+        wg = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wg)
+        self.assertNotEqual(wg.mask_case_patterns(body), body)
+        for cmd in ("bash " + rel + " --dry-run", "bash " + rel + " --help"):
+            with self.subTest(cmd=cmd):
+                self.assertNotIn("privilege escalation", case_hook(cmd).stderr)
+
+    def test_unmodelled_text_stays_blocked(self):
+        for cmd in ("case y in y) ( echo $[1;;W] | /usr/bin/s?do id ) ;; esac",
+                    "(( 1 + (case x in y) )); ( echo $[1;;W] | /usr/bin/pkexe? )",
+                    "case x in y) [[ a ]] esac\n( echo ;;\n/usr/bin/s?do )",
+                    "( /usr/bin/s?do )", "( * )", "cat <<EOF\ncase x in\nEOF\n( /usr/bin/s?do )",
+                    "echo 'case x in'\n( /usr/bin/s?do )", 'echo "case x in" ;; /usr/bin/s?do )',
+                    "case x in $(/usr/bin/s?do id)) : ;; esac", "case x in a) : ;; esac\n( /usr/bin/s?do )",
+                    "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*"):
+            with self.subTest(cmd=cmd):
+                p = case_hook(cmd)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("privilege escalation", p.stderr)
 
     def test_priv_words_still_blocked(self):
         for w in ("sudo", "doas", "pkexec", "docker", "su"):
