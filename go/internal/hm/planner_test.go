@@ -183,6 +183,34 @@ func TestPlannerHeard(t *testing.T) {
 	}
 }
 
+// Quiet rows go behind the news, so a long list of them cannot cut a new event off the wake line.
+func TestPlannerQuietRowsDoNotCutNews(t *testing.T) {
+	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	var due []PlannerWork
+	live, heard := map[string]string{}, map[string]time.Time{}
+	for i := 1; i <= 60; i++ {
+		ref := fmt.Sprintf("T-%04d", i)
+		x := "unstartable:" + ref
+		due = append(due, PlannerWork{ID: int64(i), Kind: "unstartable", Ref: ref})
+		live[x], heard[x] = x, now.Add(-time.Minute)
+	}
+	due = append(due, PlannerWork{ID: 61, Kind: "task.failed", Ref: "T-9999"})
+	quietLast(due, live, heard, now, time.Hour)
+	if _, items := wakeBatch(due); !strings.HasPrefix(items, "61:task.failed:T-9999,") {
+		t.Errorf("the event is not first: %s", items)
+	}
+}
+
+// A count that moves keeps the row, so the key is not marked gone; a row that no level has is.
+func TestPlannerGoneByRow(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	_ = s.SetMeta("planner_heard", "queue_low:www=0/3=100 queue_low:api=0/3=100")
+	r.flappedHeard([]string{"queue_low:www=1/3"}, nil)
+	if got := r.Store.Meta("planner_gone"); got != "queue_low:api=0/3" {
+		t.Errorf("planner_gone %q", got)
+	}
+}
+
 // A none_startable that flaps through drain does not wake again, holds while every slot is busy, and wakes once more
 // when it still holds after the quiet window.
 func TestPlannerPassFlappingLevel(t *testing.T) {

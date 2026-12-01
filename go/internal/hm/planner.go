@@ -231,19 +231,26 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: work queue: %v\n", err)
 		return false
 	}
-	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current))
+	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current)
 	live := map[string]string{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
 		live[kind+":"+ref] = x
 	}
-	var dueEvents, dueLevels, newLevels []string // newLevels: due levels whose row was never delivered
+	var newLevels []string // due levels whose row was never delivered
+	for _, w := range due {
+		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] && w.Delivered == "" {
+			newLevels = append(newLevels, x)
+		}
+	}
+	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
+	heard := r.flappedHeard(levels, newLevels)
+	quietLast(due, live, parseHeard(heard), now, quiet)
+	batch, items := wakeBatch(due)
+	var dueEvents, dueLevels []string
 	for _, w := range batch {
 		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] {
 			dueLevels = append(dueLevels, x)
-			if w.Delivered == "" {
-				newLevels = append(newLevels, x)
-			}
 		} else if w.Ref == "" {
 			dueEvents = append(dueEvents, w.Kind)
 		} else {
@@ -254,9 +261,8 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if ts, err := strconv.ParseInt(r.Store.Meta("planner_last_wake"), 10, 64); err == nil {
 		last = time.Unix(ts, 0)
 	}
-	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
-		LastHeard: r.flappedHeard(levels, newLevels), Quiet: quiet,
+		LastHeard: heard, Quiet: quiet,
 		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
@@ -301,13 +307,25 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	return true
 }
 
-// flappedHeard marks in meta planner_gone each heard key that no level has now. It returns planner_heard cut to the marked
+// quietLast moves the rows of quiet levels (never delivered, key heard within quiet) behind the others, so they cannot
+// push news past the cut of the wake line.
+func quietLast(due []PlannerWork, live map[string]string, heard map[string]time.Time, now time.Time, quiet time.Duration) {
+	isQuiet := func(w PlannerWork) bool {
+		x, ok := live[w.Kind+":"+w.Ref]
+		at, told := heard[levelKey(x)]
+		return ok && told && w.Delivered == "" && now.Sub(at) < quiet
+	}
+	sort.SliceStable(due, func(i, j int) bool { return !isQuiet(due[i]) && isQuiet(due[j]) })
+}
+
+// flappedHeard marks in meta planner_gone each heard key whose work row (kind and ref) no level has now. It returns planner_heard cut to the marked
 // keys of newLevels: those went away and came back. A row the planner closed while its level held is not marked, nor is
 // the redelivery of an unclosed row, so both are told again.
 func (r *Runner) flappedHeard(levels, newLevels []string) string {
 	present := map[string]bool{}
 	for _, x := range levels {
-		present[levelKey(x)] = true
+		kind, ref := levelRow(x)
+		present[kind+":"+ref] = true
 	}
 	was := map[string]bool{}
 	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
@@ -316,7 +334,8 @@ func (r *Runner) flappedHeard(levels, newLevels []string) string {
 	heard := parseHeard(r.Store.Meta("planner_heard"))
 	var gone []string
 	for k := range heard {
-		if was[k] || !present[k] {
+		kind, ref := levelRow(k)
+		if was[k] || !present[kind+":"+ref] {
 			was[k] = true
 			gone = append(gone, k)
 		}
