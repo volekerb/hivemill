@@ -187,3 +187,53 @@ func TestBoardPageWording(t *testing.T) {
 		t.Errorf("nine cards: %d shown, %d behind", len(p[0]), len(p[1]))
 	}
 }
+
+func TestRunViewGroupsStepsIntoPhasesAndFoldsRepeats(t *testing.T) {
+	usd := 0.5
+	tr := &TraceV1{Outcome: "merged", Prompts: map[int]*TracePrompt{1: {Kind: "first", Chars: 5, Text: "hello"}}}
+	tr.Steps = []TraceStep{
+		{TS: "2026-11-27T09:00:00Z", Kind: "task.dispatched", Summary: "dispatched"},
+		{TS: "2026-11-27T09:00:10Z", Kind: "prompt.sent", Role: "task", Summary: "prompt sent: first prompts/a.md"},
+		{TS: "2026-11-27T09:01:00Z", Kind: "session.started", Role: "task", Summary: "task session started", CostUSD: &usd},
+		{TS: "2026-11-27T09:30:00Z", Kind: "gate.deferred", Summary: "gate deferred: no PR yet"},
+		{TS: "2026-11-27T09:31:00Z", Kind: "gate.deferred", Summary: "gate deferred: no PR yet"},
+		{TS: "2026-11-27T09:40:00Z", Kind: "gate.blocked", Summary: "gate blocked: 1 cmd exit 1"},
+		{TS: "2026-11-27T10:00:00Z", Kind: "gate.passed", Summary: "gate passed"},
+		{TS: "2026-11-27T10:30:00Z", Kind: "pr.merged", Summary: "merged"},
+	}
+	v := runView(tr, time.Now())
+	var names []string
+	for _, p := range v.Phases {
+		names = append(names, p.Name)
+	}
+	if strings.Join(names, ",") != "Build,Gate,Merge" {
+		t.Fatalf("phases: %v", names)
+	}
+	b, g := v.Phases[0], v.Phases[1]
+	if b.Sec != 1800 || b.USD != 0.5 || b.Rows[1].Text != "First prompt to the task session" || b.Rows[1].Prompt == nil {
+		t.Errorf("build: %+v", b)
+	}
+	if len(g.Rows) != 3 || g.Rows[0].Times != 2 || g.Rows[0].Bad || !g.Rows[1].Bad || g.Sec != 3600 {
+		t.Errorf("gate: %+v", g)
+	}
+	if v.Lede != "Merged after 1h 30m: 1 session, 2 gate rounds, 1 prompt." {
+		t.Errorf("lede: %q", v.Lede)
+	}
+}
+
+func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
+	r, _ := summaryRunner(t)
+	dir := filepath.Join(r.Env.StateDir(), "prompts", "T-4")
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "001-first.txt"), []byte("Build the <thing> first."), 0o600)
+	at := time.Now().UTC().Add(-80 * time.Minute).Format(time.RFC3339)
+	writeEvents(t, r.Log.Path,
+		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
+	body := pageBody(t, r, "/task?k=box-a%2FT-4")
+	for _, want := range []string{"<h2>Run</h2>", `<tr class="phase">`, "First prompt to the task session",
+		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("task page lacks %q", want)
+		}
+	}
+}

@@ -1,1 +1,0 @@
-factory: status must be one of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']

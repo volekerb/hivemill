@@ -33,6 +33,15 @@
 <dt>trace id</dt><dd><code>{{traceID .Key}}</code></dd>
 </dl>
 {{end}}
+{{with .Run}}{{if .Phases}}<h2>Run</h2>
+<p class="summary">{{.Lede}}</p>
+<div class="scroll" tabindex="0" role="region" aria-label="run by phase"><table class="run">
+<tr><th scope="col">time</th><th scope="col">step</th><th scope="col" class="num">took</th><th scope="col" class="num">$</th></tr>
+{{range .Phases}}<tr class="phase"><td class="muted">{{.Day}}</td><th scope="row">{{.Name}}</th><td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td></tr>
+{{range .Rows}}<tr><td>{{clock .TS}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{.Text}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{with .Prompt}}
+<details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td><td></td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td></tr>
+{{end}}{{end}}</table></div>
+{{end}}{{end}}
 <h2>Sessions</h2>
 <div class="scroll"><table>
 <tr><th>session</th><th>role</th><th>model</th><th>effort</th><th>harness</th><th>machine</th><th>start</th><th>end</th><th class="num">$</th><th class="num">tokens in</th><th class="num">out</th><th class="num">cache read</th><th class="num">cache write</th></tr>

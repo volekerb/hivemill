@@ -151,8 +151,37 @@ func TestLocalCISurvivesDaemonRestart(t *testing.T) {
 	}
 }
 
+// With the default config one job runs per machine: a second one queues, and starts after the first ends.
+func TestLocalCIJobsDefaultOne(t *testing.T) {
+	f, dir := jobFake(t)
+	second := *f.run
+	second.Task, second.State = "T-0002", Gated
+	if err := f.s.PutRun(&second); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI running since ") {
+		t.Fatalf("first: %v", err)
+	}
+	if err := f.r.localCI(&second, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI queued since ") {
+		t.Fatalf("second: %v", err)
+	}
+	waitFor(t, "the first job", func() bool { return started(dir) == "T-0001" })
+	f.r.sweepLocalCI()
+	if j := theJob(t, f.r, "T-0002"); !j.Started.IsZero() {
+		t.Fatalf("the second job must wait: %+v", j)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	waitFor(t, "the second job", func() bool { return started(dir) == "T-0001 T-0002" })
+}
+
 func TestLocalCIJobCap(t *testing.T) {
 	f, dir := jobFake(t)
+	if err := f.s.SetCfg("local_ci_jobs", "2"); err != nil {
+		t.Fatal(err)
+	}
 	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
 	add := func(task, state, gated, judged string) *Run {
 		run := *f.run

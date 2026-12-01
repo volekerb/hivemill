@@ -238,6 +238,80 @@ func TestCloneMachineGateReadsRemote(t *testing.T) {
 	}
 }
 
+func TestMachineAddRefusesWithoutGuard(t *testing.T) {
+	const guardOK = `case "$*" in guard*) grep -q 'push --force' && exit 2; exit 0;; esac; exit 0`
+	r, s := testRunner(t, "owner")
+	m := newFakeRemote(t, r)
+	r.Tools.HC = func(...string) (int, string, string) { return 0, `{"core": {"name": "coord-core"}}`, "" }
+	for _, tool := range []string{"claude", "git", "gh", "go", "ssh"} {
+		m.stub(tool, "exit 0")
+	}
+	m.put(".claude.json", "{}", 0o600)
+	add := func(body string) error {
+		bin := filepath.Join(t.TempDir(), "hivemill")
+		if err := writeFile(bin, "#!/bin/sh\n"+body+"\n", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return r.MachineAdd(MachineOpts{Name: "w1", Binary: bin})
+	}
+	for name, body := range map[string]string{
+		"a guard that allows everything": "exit 0",
+		"a guard that does not run":      `case "$1" in guard) exit 1;; esac; exit 0`,
+	} {
+		err := add(body)
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "guard cannot be installed") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := s.Cfg("machine_w1_mode"); got == "clone" {
+			t.Fatalf("%s: the machine was recorded", name)
+		}
+	}
+	if err := add(guardOK); err != nil {
+		t.Fatalf("a working guard: %v", err)
+	}
+	if s.Cfg("machine_w1_mode") != "clone" {
+		t.Error("the mode is not recorded")
+	}
+	// the database marker is a directory: it is not a database, and a second add goes through
+	if err := add(guardOK); err != nil {
+		t.Fatalf("add again: %v", err)
+	}
+	coord, _ := os.ReadFile(filepath.Join(m.home, ".config", "hivemill", "coordinator"))
+	if string(coord) != "coord-core\nclone\n"+r.Env.Home+"\n" {
+		t.Errorf("coordinator file %q", coord)
+	}
+	for _, f := range []string{"hivemill/state/hivemill/settings/task.json", "hivemill/state/hivemill/settings/task-judge.json",
+		"hivemill/run/guard-export.json", ".local/bin/hivemill"} {
+		if _, err := os.Stat(filepath.Join(m.home, f)); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// a real factory database on the machine is never touched, and a missing tool refuses
+	_ = s.SetCfg("machine_w1_mode", "shared")
+	if err := os.Remove(filepath.Join(m.home, "hivemill", "db", "factory.db")); err != nil {
+		t.Fatal(err)
+	}
+	m.put("hivemill/db/factory.db", "data", 0o600)
+	installed := m.put(".local/bin/hivemill", "its own", 0o755)
+	if err := add(guardOK); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "own factory database") {
+		t.Errorf("own database: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(m.home, "hivemill", "db", "factory.db")); string(b) != "data" {
+		t.Error("the database was changed")
+	}
+	if b, _ := os.ReadFile(installed); string(b) != "its own" {
+		t.Error("the binary of a refused machine was replaced")
+	}
+	if err := os.Remove(filepath.Join(m.home, ".local", "bin", "gh")); err != nil {
+		t.Fatal(err)
+	}
+	m.stub("gh", "exit 1")
+	if err := add(guardOK); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "gh is not logged in") {
+		t.Errorf("gh: %v", err)
+	}
+}
+
 func TestCloneMachineProofEnv(t *testing.T) {
 	r, s, m, _ := cloneRunner(t)
 	if err := r.Start("T-0001"); err != nil {
