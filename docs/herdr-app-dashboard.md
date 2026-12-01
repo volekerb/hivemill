@@ -21,13 +21,11 @@ This is a Herdr app mod: JavaScript the app runs natively, not a web view. It on
 
 Run this on the machine where you use the Herdr app. That can be your laptop rather than a factory's box. Open the app once first.
 
-In a released copy of the plugin, `plugins/hivemill/scripts/install.sh` downloads that release's installer and takes the flags below: `plugins/hivemill/scripts/install.sh --herdr-app --dry-run`. In a checkout between releases the published binary may not match the pinned sha256, and the script then stops before it runs anything. There, build the installer from the checkout's source (Go, the version `go/go.mod` names) and run that, from the repository root:
+In a source checkout, `install.sh` builds and runs the current Go installer (Go must be on PATH). In a packaged plugin, it downloads and verifies the pinned release installer. Both forms accept the same flags:
 
 ```sh
-go -C go build -o /tmp/hivemill-install ./cmd/hivemill-install
-export HIVEMILL_PLUGIN_ROOT="$PWD/plugins/hivemill"
-/tmp/hivemill-install --herdr-app --dry-run   # show the plan
-/tmp/hivemill-install --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
+plugins/hivemill/scripts/install.sh --herdr-app --dry-run
+plugins/hivemill/scripts/install.sh --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
 ```
 
 It changes three things and nothing else:

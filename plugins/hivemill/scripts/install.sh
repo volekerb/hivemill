@@ -1,6 +1,18 @@
 #!/bin/sh
-# The Hivemill installer under its documented name. It runs the verifier shim next to it, which downloads the
-# hivemill-install release build, checks its pinned sha256 and passes it every argument. The flags, the output and
-# the exit codes are that build's; the shim itself exits 1 when it cannot verify or run it.
+# In a source checkout, build the current Go installer. Packaged plugins use the
+# adjacent release verifier, which checks the published binary before running it.
 set -eu
-exec /bin/sh "$(dirname "$0")/install" "$@"
+scripts=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$scripts/../../.." && pwd)
+if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; then
+    command -v go >/dev/null 2>&1 || { echo "install: a source checkout needs Go on PATH" >&2; exit 1; }
+    umask 077
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/hivemill-install.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    (cd "$root/go" && GOWORK=off GOFLAGS= go build -buildvcs=false -o "$tmp/installer" ./cmd/hivemill-install)
+    HIVEMILL_PLUGIN_ROOT="$scripts/.." "$tmp/installer" "$@"
+else
+    exec /bin/sh "$scripts/install" "$@"
+fi
