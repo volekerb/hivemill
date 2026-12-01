@@ -1331,10 +1331,7 @@ var tmpKeep = []string{"claude-", "factorytest-cache-", "systemd-", "tmux-", "ss
 func (r *Runner) tmpRoots() (out []string) {
 	dirs := r.TmpRoots
 	if dirs == nil {
-		dirs = []string{"/tmp", "/var/tmp"}
-		if GOOS == "darwin" {
-			dirs = append(dirs, "/private/tmp")
-		}
+		dirs = slices.Clone(r.sysTmp())
 		if d := filepath.Clean(os.TempDir()); filepath.IsAbs(d) && !r.holdsHome(d) {
 			dirs = append(dirs, d)
 		}
@@ -1372,11 +1369,25 @@ func (r *Runner) holdsHome(dir string) bool {
 // systemTmp are the directories that are temporary by definition.
 var systemTmp = []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}
 
-// pressureRoots are the temp directories whose every entry may go: the system ones and what lies in them. A TMPDIR
-// anywhere else may hold work or the state of system services, and one inside a home is the user's or the factory's own.
+func (r *Runner) sysTmp() []string {
+	if r.SysTmp != nil {
+		return r.SysTmp
+	}
+	return systemTmp
+}
+
+// pressureRoots are the temp directories whose every entry may go: the system temp directories themselves, never one
+// below them. Inside a protected entry (a TMPDIR under claude-*, say) the tmpKeep names no longer guard anything, and a
+// TMPDIR elsewhere may hold work or the state of system services. A directory that holds a home is none either.
 func (r *Runner) pressureRoots() []string {
+	var system []string
+	for _, d := range r.sysTmp() {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			system = append(system, real)
+		}
+	}
 	return slices.DeleteFunc(r.tmpRoots(), func(dir string) bool {
-		if r.TmpRoots == nil && !slices.ContainsFunc(systemTmp, func(s string) bool { return inside([]string{dir}, s) }) {
+		if r.TmpRoots == nil && !slices.Contains(system, dir) {
 			return true
 		}
 		return slices.ContainsFunc(r.homes(), func(h string) bool { return inside([]string{dir}, h) })

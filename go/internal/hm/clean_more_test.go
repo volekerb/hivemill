@@ -660,6 +660,29 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	}
 }
 
+// The real root selection: a TMPDIR below a protected entry is no pressure root, so nothing under it goes by age alone.
+func TestCleanTmpPressureLeavesNestedTMPDIR(t *testing.T) {
+	f := newCleanFix(t)
+	sys := zzTmp(t, f, map[string]time.Duration{"other": 4 * time.Hour})
+	nested := filepath.Join(sys, "claude-1000")
+	session, leftover := filepath.Join(nested, "session"), filepath.Join(nested, "hm-old")
+	for _, dir := range []string{session, leftover} {
+		zzWrite(t, filepath.Join(dir, "f"), "x")
+	}
+	zzOld(t, 4*time.Hour, nested)
+	f.r.TmpRoots, f.r.SysTmp = nil, []string{sys}
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 5, nil }
+	t.Setenv("TMPDIR", nested)
+	want := []string{leftover, filepath.Join(sys, "other")}
+	slices.Sort(want)
+	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
+		t.Fatalf("removed %v, want %v", got, want)
+	}
+	if !exists(filepath.Join(session, "f")) {
+		t.Error("an entry under the protected directory removed")
+	}
+}
+
 func TestCleanTmpPressureSkipsWhenCwdsUnknown(t *testing.T) {
 	f := newCleanFix(t)
 	tmp := zzTmp(t, f, map[string]time.Duration{"other": 4 * time.Hour})
