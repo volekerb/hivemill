@@ -9,13 +9,15 @@ tree, and the sections below that describe them apply to a run by hand.
 | job | what it does |
 |---|---|
 | `ci-tier` | classifies the diff (`ci-tier classify`, built from the base commit) |
-| `docs-check` | on a docs pull request: `ci-tier docs-check` (links and fences of the changed markdown) |
+| `docs-check` | on a docs-tier pull request: `ci-tier docs-check` (links and fences of the changed markdown) |
 | `go` | gofmt, `go vet`, `go test` (`-race` in the deep run), `go build`; skipped steps on a docs pull request |
 | `unittest` | fan-in: `go` succeeded (docs lane: `docs-check` succeeded), then the test-count gate |
 | `guard-unittest`, `guard-equiv` | succeed without running anything; kept because branch protection may name them |
 
-The `unittest-shard (N)` jobs are gone. A branch protection rule that still requires them waits forever: the owner removes
-them from the required checks.
+These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` to `(3)`, `guard-equiv-shard (1)` to `(4)`,
+`guard-diff`, `guard-self-compare`, `guard-evaluator-home-loosen` and `guard-equiv-rest`. A branch protection rule that
+still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
+`required_checks` still lists them; do not publish with it until it is updated.
 
 The Python suite is offline: it runs `bin/factory` as a subprocess against a throwaway `FACTORY_HOME` with `herdr` and `gh` stubbed (`tests/stubs/`), and never touches the live DB.
 
@@ -81,7 +83,7 @@ On a pull request, job `ci-tier` classifies the diff once with `ci-tier classify
 
 | tier | when | what runs |
 |---|---|---|
-| docs | only `*.md` outside `roles/`, or files under `docs/` (if a test module mentions a changed file, e.g. `CHANGELOG.md`, those modules run as the affected set instead) | `ci-tier` classifies once; `docs-check` runs `ci-tier docs-check`; `go` uses a step-level skip and reports success; `unittest` is the fan-in (same required check name; passes when `docs-check` succeeds) |
+| docs | only `*.md` outside `roles/`, or files under `docs/` (if a test module mentions a changed file, e.g. `CHANGELOG.md`, the mode is `affected`; no Python module runs in CI) | `ci-tier` classifies once; `docs-check` runs `ci-tier docs-check`; `go` skips its steps (in `affected` mode it runs them only for a `go/**` change); `unittest` is the fan-in (same required check name; needs `docs-check` to succeed) |
 | normal | anything else | `go` runs only if `go/**` changed or the affected selection is `FULL` |
 | risky | `.github/**`, `roles/hooks/**`, `roles/**/settings*`, `ci/public_text_guard.py`, `ci/publish_repo.py`, `ci/scrub_*`, `ci/guard_*`, the CI gates (`ci_tier.py`, `affected.py`, `shard.py`, `test_count_gate.py`), `scout/nsbox.py`, `gatebox.py`, `ghcred.py`, `egress.py`, `sandbox.py`, `workerbox.py`, `systemd/*`; a change to `cmd_judge`, `judge_*`, `gate*`, `verdict_carries`, `head_has_main`, `refresh_branch`, `git_config_guard`, `noreply_email`, `_push_policy`, `OWNER_CAP_KEYS`, `DEFAULT_CONFIG`, `SCHEMA`, `sandbox_*`, or a refusal/guard def (see `RISKY_DEFS`) in `bin/factory`; more than 600 changed lines; a changed file whose `git diff --numstat` line count is not numeric (e.g. binary under `docs/`) — see module docstring in `ci/ci_tier.py` (T-1166) | `go` |
 

@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      tier: ${{ steps.tier.outputs.tier }}
       mode: ${{ steps.tier.outputs.mode }}
       go: ${{ steps.tier.outputs.go }}
     steps:
@@ -67,7 +68,8 @@ jobs:
   docs-check:
     name: docs-check
     needs: ci-tier
-    if: ${{ github.event_name == 'pull_request' && needs.ci-tier.outputs.mode == 'docs' }}
+    # T-2255: also on a docs-tier diff in affected mode: the Python modules that covered it no longer run.
+    if: ${{ github.event_name == 'pull_request' && (needs.ci-tier.outputs.mode == 'docs' || needs.ci-tier.outputs.tier == 'docs') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -192,6 +194,7 @@ jobs:
     steps:
       - name: Docs lane or the go job succeeded
         env:
+          TIER: ${{ needs.ci-tier.outputs.tier }}
           MODE: ${{ needs.ci-tier.outputs.mode }}
           EVENT: ${{ github.event_name }}
           DOCS_CHECK_RESULT: ${{ needs.docs-check.result }}
@@ -205,6 +208,10 @@ jobs:
             fi
             echo "docs fast lane: docs-check passed"
             exit 0
+          fi
+          if [ "$TIER" = "docs" ] && [ "$EVENT" = "pull_request" ] && [ "$DOCS_CHECK_RESULT" != "success" ]; then
+            echo "docs-check result: $DOCS_CHECK_RESULT (docs-tier diff)" >&2
+            exit 1
           fi
           if [ "$GO_RESULT" != "success" ]; then
             echo "go result: $GO_RESULT (the go job must succeed)" >&2
