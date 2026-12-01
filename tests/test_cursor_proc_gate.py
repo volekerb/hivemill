@@ -178,7 +178,8 @@ class CursorProcGateTests(FactoryTestCase):
 
     def test_fresh_cursor_spawn_refused_on_load(self):
         self.ok("config", "agent_runtimes", "*=cursor", agent="zz-test-director")
-        cap = 10.0  # load_cap with FACTORY_LOADAVG=0 in env; use high load
+        self.ok("config", "gate_max_load_ratio", "1.25", agent="zz-test-director")
+        cap = 1.25 * (os.cpu_count() or 1)  # the cap grows with the host's CPUs: pin the load just above it
         p = self.ok("spawn", "coder", "--name", "zz-load-coder", "--goal", "G-001",
                     "--team", "g-001-a", "--task", "T-0001", agent="zz-test-director",
                     extra_env={"FACTORY_LOADAVG": str(cap + 5)})
