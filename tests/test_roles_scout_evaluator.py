@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from harness import REPO, FactoryTestCase, MODELS, ROLES, rendered_settings
-from test_worker_guard import HOOK, run_hook
+from go_guard import HOOK, run_hook
 
 HOME_DIR = pwd.getpwuid(os.getuid()).pw_dir
 LIVE_HOME = os.path.join(HOME_DIR, "factory")  # what the hook and bin/factory derive (T-0212)

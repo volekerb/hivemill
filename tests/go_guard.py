@@ -1,13 +1,6 @@
-"""Shared runner for the worker-guard tests (G-016 T-0352): one place decides which implementation of the hook runs.
+"""Temporary harness for retained legacy tests: always runs the Go guard.
 
-GUARD_IMPL unset or "python": roles/hooks/worker-guard.py, exactly as before.
-GUARD_IMPL=go: the Go binary (GUARD_GO_BIN, else built once per process from go/cmd/worker-guard). A build failure
-raises, so a Go run never silently skips.
-GUARD_IMPL=diff: both run; differing exit codes or stderr raise AssertionError naming the command; the Python result is
-returned. Stderr must be identical except that Go's internal-error lines start "worker-guard(go):" where Python's start
-"worker-guard:"; nothing else is normalized.
-
-Not a test module (no test_ prefix). tests/test_guard_impl_coverage.py fails any module that runs the hook without it.
+No Python guard or comparison mode remains. Remove this harness with its callers.
 """
 import atexit
 import datetime as dt
@@ -21,15 +14,12 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HOOK = os.path.join(ROOT, "roles", "hooks", "worker-guard.py")
+HOOK = os.path.join(ROOT, "roles", "hooks", "worker-guard")
 _go_bin = []
 
 
 def impl():
-    mode = os.environ.get("GUARD_IMPL", "") or "python"
-    if mode not in ("python", "go", "diff"):
-        raise ValueError(f"GUARD_IMPL={mode!r} is not python, go or diff; fix the environment")
-    return mode
+    return "go"
 
 
 def go_bin():
@@ -164,20 +154,12 @@ def _run(argv, payload, env, cwd, timeout):
 
 
 def hook_run(payload, argv_tail, env=None, cwd=None, timeout=30):
-    """Run the hook with `payload` on stdin and `argv_tail` (e.g. ["--role", "coder"]) as its arguments."""
-    mode = impl()
-    py = [sys.executable, HOOK, *argv_tail]
-    if mode == "python":
-        return _run(py, payload, env, cwd, timeout)
-    go = [go_bin(), *argv_tail, "--py-hook", HOOK]
+    """Analyze payload using the Go guard; build failures never skip validation."""
     seed_guard_export(env)
-    if mode == "go":
-        return _run(go, payload, env, cwd, timeout)
-    a = _run(py, payload, env, cwd, timeout)
-    b = _run(go, payload, env, cwd, timeout)
-    what = f"{' '.join(argv_tail)} payload={payload!r}"
-    if a.returncode != b.returncode:
-        raise AssertionError(f"guard diff: exit python={a.returncode} go={b.returncode} for {what}")
-    if a.stderr != normalize_go_stderr(b.stderr):
-        raise AssertionError(f"guard diff: stderr differs for {what}\n  python: {a.stderr!r}\n  go:     {b.stderr!r}")
-    return a
+    return _run([go_bin(), *argv_tail, "--py-hook", HOOK], payload, env, cwd, timeout)
+
+
+def run_hook(command, tool="Bash", raw=None, cwd=None, role=None):
+    payload = raw if raw is not None else json.dumps(
+        {"tool_name": tool, "tool_input": {"command": command}, **({"cwd": cwd} if cwd else {})})
+    return hook_run(payload, ["--role", role] if role else [])

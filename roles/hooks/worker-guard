@@ -15,7 +15,7 @@ if [ -z "$self_dir" ]; then
     exit 2
 fi
 live_home=$(dirname "$(dirname "$self_dir")")
-hook_path="$self_dir/worker-guard.py" # tells the binary which checkout it belongs to; it is never run
+hook_path="$self_dir/worker-guard" # tells the binary which checkout it belongs to; it is never run
 hash_file="$live_home/run/guard_impl"
 lib_dir="${HOME:-/nonexistent}/.local/lib/factory"
 bin="$lib_dir/worker-guard"

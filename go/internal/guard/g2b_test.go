@@ -684,20 +684,12 @@ func (s *g2bScratchInit) blocked(cmds []string, roles ...string) {
 	}
 }
 
-// noPushRoles is NO_PUSH_ROLES as the Python hook defines it, so a role added there is covered by default.
+// Use the production Go role table so every non-pushing role is exercised.
 func g2bNoPushRoles(t testing.TB) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(g2RepoRoot(t), "roles", "hooks", "worker-guard.py"))
-	if err != nil {
-		t.Fatalf("read hook: %v", err)
-	}
-	m := regexp.MustCompile(`(?m)^NO_PUSH_ROLES = \{([^}]*)\}`).FindSubmatch(b)
-	if m == nil {
-		t.Fatal("NO_PUSH_ROLES not found in roles/hooks/worker-guard.py")
-	}
 	var roles []string
-	for _, r := range regexp.MustCompile(`"([a-z-]+)"`).FindAllSubmatch(m[1], -1) {
-		roles = append(roles, string(r[1]))
+	for role := range noPushRoles {
+		roles = append(roles, role)
 	}
 	sort.Strings(roles)
 	return roles

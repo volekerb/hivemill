@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from harness import REPO
-from guard_impl import hook_run
+from go_guard import hook_run
 
 HOOKS = REPO / "roles" / "hooks"
 ADAPTER = HOOKS / "cursor-guard-adapter.py"

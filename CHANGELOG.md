@@ -9,6 +9,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- Retire the Python worker guard and comparison tooling; retain complete Go corpus coverage and fail-closed shim routing.
+
 ### Changed
 
 - **The `hivemill obs` charts and the Spend page are redrawn.** The cost-per-day and merged-per-day charts are thin bars with no frame, round axis labels that are never clipped (`$500`, `$1,000`), dates as `26 Nov`, a label on the highest day, and each day's values on hover. The empty days before the first value are left out, with a note. The series colours are new and checked for colour-blind readers in both themes. Spend opens with the total, the cost per merged PR and today's cost; one sentence above the chart says what it shows; "Group by" is a segmented choice; goal and task rows show their titles; the unattributed share is a note under the table. `/api/obs/spend` adds `title` on rows and `today_usd`, `merged_prs`, `per_merged_pr_usd` and `sessions`; nothing was removed. See the Charts section of [docs/design/obs-ui.md](docs/design/obs-ui.md).
