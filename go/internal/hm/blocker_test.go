@@ -146,6 +146,12 @@ func TestBlockerAlertText(t *testing.T) {
 			t.Fatalf("running %s: %s", c.running, text)
 		}
 	}
+	// a finished job whose hold is not yet cleared is not "running"
+	put(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Gated, Head: "abc", LocalCI: &LocalCI{Head: "abc"},
+		MergeHold: "local CI running since " + ago(50*time.Minute)})
+	if text := r.blockerText(now, now, blocked); strings.Contains(text, "local CI") || strings.Contains(text, "run stop") {
+		t.Fatalf("finished job: %s", text)
+	}
 	// GitHub CI and a held run name their state; neither gets the stop line
 	put(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Gated, Flow: &FlowState{State: FlowCIQueued, Since: ago(3 * time.Hour)}})
 	put(&Run{Task: "T-0001", Goal: "G-001", Project: "www", State: Held, Flow: &FlowState{State: FlowHeldOwner, Since: ago(125 * time.Minute)}})

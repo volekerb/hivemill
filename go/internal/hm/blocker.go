@@ -142,7 +142,9 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 			}
 		}
 		// localjob.go writes the hold as "local CI queued since <t>" or "local CI running since <t>"
-		if hold, ok := strings.CutPrefix(run.MergeHold, errLocalCIRunning.Error()+" "); ok {
+		// a finished job (LocalCI on this head) leaves the hold in place until the next poll
+		done := run.LocalCI != nil && run.LocalCI.Head == run.Head
+		if hold, ok := strings.CutPrefix(run.MergeHold, errLocalCIRunning.Error()+" "); ok && !done {
 			if what, at, ok := strings.Cut(hold, " since "); ok {
 				state, since, local = "local CI "+what, at, what
 			}
