@@ -109,3 +109,26 @@ Cost and fork-safety policy for these workflows (free runners only, `tests/test_
 ### Run budget: deep run (owner 2026-11-17, T-2255)
 
 `gh workflow run tests` (`workflow_dispatch`, at most weekly; no `schedule` trigger, `ci/ci_policy` forbids it) is the deep run: `go test -race`. Pull requests and pushes run `go test` without `-race`. Before T-2255 the deep run also ran the Python suite and the Python-vs-Go guard comparisons.
+
+## Retired utilization harness
+
+The 18 methods in the former `tests/test_util_alerts.py` exercised the old tick,
+`util_samples`, worker targets, lead/director/boss escalation, and
+`max_live_agents` / `max_total_claude` breach notifications. Those mechanisms and
+their sample-age/gap rules are retired, not reproduced in the native runner.
+The shared fixture has no remaining test consumers.
+
+Native idle alerts use active goals, available run slots, and time since dispatch
+(`idle_alert_min`), with owner delivery, rate limiting, recovery closure, and
+rearming. `TestStarvationAlert`, `TestIdleAlertMinutes`, and the blocker tests cover
+these controls. This is not parity with the old per-priority escalation schedule.
+Native resource/usage caps and session-idle recovery have their own Go tests; the
+old cap-breach tests do not establish native config permission policy.
+
+The retained behavior from the three old waiting-goal tests is covered by
+`idle_wait_test.go`: an entirely waiting workload (review, owner decision, CI,
+merge, or held runs) does not produce a generic idle alert. Native run state takes
+precedence over a stale task status. Ready work or an active goal needing planning
+still makes starvation observable. Specific CI, held-question, and queue-blocker
+alerts remain responsible for why waiting work has not progressed; their timing
+and delivery are unchanged. No roles, settings, skills, or resource caps change.
