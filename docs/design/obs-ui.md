@@ -36,16 +36,17 @@ Both themes use the same names, so components never hold a raw colour. The theme
 | `--line` | `#dcdcd7` | `#343439` | hairlines under headings and table heads |
 | `--line2` | `#e9e9e5` | `#2a2a2e` | hairlines between rows |
 | `--edge` | `#85857d` | `#6e6e76` | input and button edges |
-| `--honey` | `#b7791f` | `#f0b23a` | accent marks: the waits dot, the current screen's outline, first series |
+| `--honey` | `#b7791f` | `#f0b23a` | accent marks: the waits dot, the current screen's outline |
 | `--honey-fg` | `#85560c` | `#f0b23a` | accent text and the focus ring |
 | `--honey-bg` | `#f6ead2` | `#3a2e14` | text selection |
 | `--ok` | `#256b39` | `#6cc686` | success |
 | `--warn` | `#7a5000` | `#e8b64a` | held, pending |
 | `--bad` | `#a8221b` | `#ff8a80` | failure |
-| `--s1` | `#4d6a8a` | `#7fa6d1` | second chart series |
-| `--s2` | `#7d7a6e` | `#9a9788` | third chart series |
+| `--s0` | `#b7791f` | `#c98500` | first chart series (task, merged): honey |
+| `--s1` | `#2a78d6` | `#3987e5` | second chart series (judge): blue |
+| `--s2` | `#199e70` | `#199e70` | third chart series (planner): green |
 
-`--s0` stays equal to `--honey`. Status colours mean state only and always come with a word. Measured contrast: every text colour (`--fg`, `--muted`, `--honey-fg`, `--ok`, `--warn`, `--bad`) is at least 4.9:1 on every background above in both themes, and `--edge` is at least 3.2:1 on the page, the bar and the rail. `obs_design_test.go` holds the 4.5:1 and 3:1 floors.
+The series colours are chosen per theme and validated as a set (see Charts). In light `--s0` is `--honey`; in dark the accent is too light for a filled bar, so the series takes a deeper step of the same hue. Status colours mean state only and always come with a word. Measured contrast: every text colour (`--fg`, `--muted`, `--honey-fg`, `--ok`, `--warn`, `--bad`) is at least 4.9:1 on every background above in both themes, and `--edge` is at least 3.2:1 on the page, the bar and the rail. `obs_design_test.go` holds the 4.5:1 and 3:1 floors.
 
 ### Type scale
 
@@ -78,8 +79,9 @@ Nothing renders below 11px. Chart text stays 12px. Weights are 400, 500 for labe
 - Below 900px the rail is a block above the content and the bar is not sticky. Wide tables and the board scroll inside their own box, never the whole page.
 - Tables: hairline row separators, small muted heads, row hover, no zebra, no vertical rules.
 - `<details>` has a drawn chevron that turns when it opens.
-- Charts: server-built SVG with a legend beside it, hairline gridlines and a one-line text summary. A `<details>` block under each chart holds its values as a table.
-- Banners use a full hairline border in place of the left bar.
+- Charts follow the Charts section below.
+- A banner is a recommendation, so it is one calm line of text behind a honey dot. Only real trouble (on Spend: polling above half of the money) gets a full hairline border and the `--warn` colour. Never a bar down one side.
+- A choice between views of one table (Spend's "Group by") is a segmented row of links, built like the theme links; the current one has `aria-current` and the `--sel` background.
 
 ### Now
 
@@ -94,9 +96,10 @@ Question: what needs me, and what is running?
 
 Question: where did the money go?
 
-- The total for the range moves above the chart, at title size, as text rather than a tile.
-- Then the "Cost per day, by role" chart, the "group by" links as one row with the active one marked, and the table.
-- Unattributed and total rows stay, set apart by a stronger rule and weight.
+- The page opens with the total for the range as one bold line of text, not a tile, and under it the cost per merged PR, today's cost and the sessions with no cost yet.
+- Then "Cost per day, by role": the takeaway sentence, the legend with each role's cost, the chart, and its values behind "Values per day".
+- Then "Cost by goal" (or task, model, machine): the "Group by" choice and the table. A goal or task row shows its title next to its id, for the goals and tasks of this factory's own DB. The total row is set apart by a stronger rule and weight.
+- The cost of sessions that belong to no task is a quiet note under the table.
 
 ### Flow
 
@@ -119,11 +122,37 @@ The real route is `/task?k=<key>`, and it does not change.
 
 Question: what happened to this task, and what did it cost?
 
-- Title, then a summary line with outcome, cost, hours to merge and the PR link.
-- The other `dl.kv` fields follow in a two-column list, one column below 760px.
-- Timeline moves above Sessions, since it is the trace. Events read top to bottom in time order, with time, event, role, session and detail.
-- Sessions keeps its columns in a scrolling wrapper with the first column kept visible.
+The page is a flow of four answers, built (`obs_trace_page.go`, the `task` template in `drill.html`):
+
+1. **What is it, what state is it in, does it need me.** The id in mono and the title; one state sentence whose first part carries the colour and a word (held is `--warn`, failed or past a limit is `--bad`, merged is `--ok`), then the reason, clamped to three lines; "Open PR N" as the one button; project, goal with its title, machine and harness on one quiet line. Under it at most five facts as label and sentence (cost, attempts, gate, judge and CI, criteria), and one line of links down the page.
+2. **Where did the time and money go.** Phases: one row each for build, gate, CI, judge and merge (and held when it happened), with the time, a 3px `<progress>` bar relative to the longest phase, the cost and a sentence. A phase the task never reached says "not reached". The bar of the phase the task is in is honey. Time between attempts is not counted.
+3. **What happened.** Steps under their attempt. A new attempt starts at each dispatch or resume; attempts are `<details>`, newest first, only the latest open, and a closed one says when, how long, how many steps and how it ended. A step is one line: time, phase (shown where it changes), sentence. Equal steps in a row are one line with a count. Trouble is red. A step longer than two lines is clamped and opens in place. A prompt opens its text in an 80ch mono block that scrolls after 420px.
+4. **Reference.** Sessions as one table (role, model, machine, started, took, cost, tokens as one number), then the trace id, a link to the JSON and the raw events closed under "All events (N)".
+
+Patterns this page adds:
+
+- **State sentence.** A page about one thing starts with its state as a sentence, not a list of fields. Colour sits on the first part only and always with the word.
+- **Attempt disclosure.** A long history is cut where the work restarted; the summary line of a closed part must say how it ended.
+- **Clamp with the full text in reach.** Text is clamped only when the whole text opens in place (`details.long`). A text cut on the server ends in "…".
+- **What the skills changed here.** ui-ux-pro-max: clamp only with an expand path, long tokens wrap with `overflow-wrap`, a wide table scrolls in its own named box, colour never without a word. impeccable (Operate mode): the flow was written down before the code, state and step wording went through its clarify pass, and its critique rubric scored the first render 25 of 36 and the final one 31 of 36. The 44px touch target and the 16px body size were not adopted, to keep the density.
+- **Jumps.** A link in the head goes to a row's anchor when the row is in the open attempt, and to the attempt when it is closed, so it works in every browser. The target row is tinted with `--sel`. Jumps scroll smoothly for those who have not asked for less motion.
 - Breadcrumbs keep project, goal, task. The project, goal and session drill pages follow the same table and list rules.
+
+## Charts
+
+The per-day charts of Spend and Flow are one builder, `barChart` in `go/internal/hm/obs_chart.go`. Its rules, in the order they were decided (form first, colour last):
+
+- **Form.** Days on one shared axis, so thin bars: stacked by role on Spend, one series on Flow. One y axis, never two.
+- **Words first.** One sentence above the chart says what it shows: the role with the largest share and the highest day.
+- **Marks.** A bar is at most 24px wide, grows from the baseline, and has 4px rounded corners at the data end only. Stacked segments are separated by a 2px gap of the page's colour, never by a stroke. No frame, no panel, no shadow.
+- **Axes.** Hairline gridlines in `--line2`, a baseline in `--line`, no vertical axis line and no tick marks. The y axis has at most five labels on round numbers in one style: whole dollars in full below $10,000 (`$500`, `$1,000`), `k` on an axis that reaches it (`$20k`), cents only when the steps need them, whole numbers for counts. The left margin is sized to the widest label, so none is clipped. Dates read `26 Nov`, about one every 56px, and the newest day is always labelled.
+- **Labels.** One direct label, on the highest day. The axis, the hover text and the table carry every other value. Text is `--fg` or `--muted`, never a series colour, 12px with tabular figures.
+- **Legend.** Two or more series get a legend above the chart: a 10px mark beside the role's name and its cost in the range. The order is fixed (task, judge, planner), so a role keeps its colour when another has no cost. One series gets no legend: the heading names it.
+- **Empty days.** The days before the first value are not drawn, though never fewer than 14 days, and a note under the chart says so. A short run keeps 44px per day instead of spreading over the full width. The table keeps every day. With no value at all there is no chart, only a sentence and a link to a wider range.
+- **Hover.** There is no script, so each day is a group with an SVG `<title>` ("27 Nov 2026: $728.69 (task $623.40, judge $66.21, planner $39.08)") and a transparent hit area as wide as the day's slot and taller than the plot, which tints on hover. Hover only repeats what the table says.
+- **Table.** Each chart has its values in a table behind a `<details>` block right under it.
+- **Size.** The SVG is drawn at its own pixel size, at most 760px wide, so its text never scales. It does not scroll at 1100px; in a narrower window it scrolls inside its own named, focusable box.
+- **Colour.** The series are a categorical set in a fixed order, chosen per theme and checked with the dataviz skill's `validate_palette.js` against the page background, all pairs: light `#b7791f`, `#2a78d6`, `#199e70` on `#f7f7f5` and dark `#c98500`, `#3987e5`, `#199e70` on `#161618`. Both pass the lightness band, the chroma floor, colour-blind separation (worst pair 9.4 light, 8.4 dark, target 8), the normal-vision floor (18.3 and 19.8, floor 15) and 3:1 against the page. Run it again before changing a series colour. Red, `--ok` and `--warn` are never series colours.
 
 ## States
 
@@ -148,7 +177,7 @@ Pages are rendered whole on the server, so the browser's own loading indicator i
 ## Accessibility
 
 - Targets are WCAG AA: 4.5:1 for body text, 3:1 for large text and for control edges.
-- The token colours are measured (see Colour). Chart series aim for 3:1 against their background, unmeasured.
+- The token colours are measured (see Colour). Chart series are at least 3:1 against the page in both themes, measured by the palette validator (see Charts).
 - Colour is never the only signal: outcomes, warnings and series also carry a word or a legend label.
 - A 2px `--honey-fg` `:focus-visible` outline on every link, input and button.
 - A "skip to content" link, one `main`, the rail's blocks as named `nav` landmarks, headings in order, `th` with `scope`, labelled filters, and SVG charts with `role="img"` and a label.
@@ -171,3 +200,5 @@ The three skills registered in `kit/skills.json`. Only taste-skill was installed
 - **ui-ux-pro-max** (read, not run): the 12px floor, the data table behind each chart, colour never alone, focus outlines, the skip link, empty states with a next step, and 24px targets. Its 16px body size was not adopted, to keep table density.
 - **taste-skill** (loaded; it says dashboards are outside its scope, so only general rules were used): the design read and dials, one accent, one radius rule, no cards at high density, the neutral light page instead of cream, and keeping navigation, URLs and brand.
 - **impeccable** (read, not run): the fixed rem type scale with a small step ratio, no uppercase eyebrow headings, no side-bar banners, no hero-metric tiles, more space above headings than below, and 150ms state-only motion.
+
+The charts and the Spend page were then redone with the dataviz skill (its procedure, mark specs and palette validator, see Charts), ui-ux-pro-max (its chart and number rules: a table behind each chart, a legend near the chart, quiet gridlines, grouped digits) and impeccable in its Operate mode (familiar controls, one vocabulary for the same control, no tile for the total).

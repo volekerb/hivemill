@@ -49,25 +49,20 @@
   </div>
   {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
   <span class="rendered">rendered {{.Now}}</span>
-  {{if eq .Kind "board"}}<details class="filters"><summary>Filters</summary>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "machines") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
-    {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
-    <label>project <select name="project"><option value="">all</option>{{range .Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <button type="submit">apply</button>
-  </form></details>
-  {{else if not (or (eq .Kind "hub") (eq .Kind "machines") .HubOnly)}}<details class="filters"><summary>Filters <span class="n">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
-  <form method="get" action="{{.Path}}">
+    {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
     {{if eq .Kind "goal"}}<input type="hidden" name="g" value="{{.Goal}}">{{end}}
     {{if and (eq .Kind "task") .Task}}<input type="hidden" name="k" value="{{.Task.Key}}">{{end}}
     {{if and (eq .Kind "session") .Session}}<input type="hidden" name="s" value="{{.Session.ID}}">{{end}}
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
-    <label>project <select name="project"><option value="">all</option>{{range .Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <label>range <select name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>{{.}} days</option>{{end}}</select></label>
-    <label>machine <select name="machine"><option value="">all</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <label>harness <select name="harness"><option value="">all</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <button type="submit">apply</button>
+    <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
+    <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <label for="f-harness">Harness</label><select id="f-harness" name="harness"><option value="">All harnesses</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <p class="act">{{if or .F.Machine .F.Harness (ne .Days 30)}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
+    <p class="hint">The project is picked in the left rail.</p>
   </form></details>
   {{end}}<span class="theme"><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
