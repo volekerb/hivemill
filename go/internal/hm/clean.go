@@ -1378,7 +1378,7 @@ func (r *Runner) sysTmp() []string {
 
 // pressureRoots are the temp directories whose every entry may go: the system temp directories themselves, never one
 // below them. Inside a protected entry (a TMPDIR under claude-*, say) the tmpKeep names no longer guard anything, and a
-// TMPDIR elsewhere may hold work or the state of system services. A directory that holds a home is none either.
+// TMPDIR elsewhere may hold work or the state of system services. A directory inside a home is none either.
 func (r *Runner) pressureRoots() []string {
 	var system []string
 	for _, d := range r.sysTmp() {

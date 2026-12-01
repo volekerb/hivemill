@@ -65,8 +65,8 @@ type Runner struct {
 	// DiskFree is (total, available) bytes of a path's filesystem; nil = statfs. Tests replace it.
 	DiskFree func(path string) (uint64, uint64, error)
 	// TmpRoots are the temp directories clean looks into; nil = os.TempDir, /tmp and /var/tmp (and /private/tmp on darwin). Tests replace them.
-	SysTmp   []string // the system temp directories, used when TmpRoots is nil; nil = systemTmp. Tests replace them.
 	TmpRoots []string
+	SysTmp   []string // the system temp directories, used when TmpRoots is nil; nil = systemTmp. Tests replace them.
 }
 
 // NewRunner opens the factory DB of the environment.
