@@ -939,6 +939,22 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		}
 	})
 
+	t.Run("a new session starts with no row delivered or alerted", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		deliver(t, s, 3, t0)
+		_ = s.SetMeta("planner_alerted", "1")
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered != "" || s.Meta("planner_alerted") != "" {
+			t.Fatalf("after start: %+v alerted %q", work, s.Meta("planner_alerted"))
+		}
+		r.PlannerPass(t0.Add(time.Hour + time.Minute))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("killed the new session: %v", got)
+		}
+	})
+
 	t.Run("alert once past the restart limit", func(t *testing.T) {
 		r, s, f := setup(t, "idle")
 		_ = s.SetMeta("planner_resumes", fmt.Sprintf("%d,%d,%d", t0.Unix(), t0.Unix(), t0.Unix()))

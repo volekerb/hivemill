@@ -57,6 +57,8 @@ func (r *Runner) PlannerStart(now time.Time) error {
 		_ = r.Store.SetMeta("planner_lost", "")
 		_ = r.Store.SetMeta("planner_resumes", "")
 		_ = r.Store.SetMeta("planner_busy_since", "")
+		_ = r.Store.SetMeta("planner_alerted", "")
+		r.redeliverOpenWork()
 		// a started planner reads the state itself (its kickoff): the event log's history is not news
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(fileSize(r.Log.Path), 10))
 		_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the kickoff is a wake
@@ -210,16 +212,29 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 		r.alertStuckRows(s, work, stuck, why)
 		return false
 	}
-	// the restarted planner is typed these rows again; they count as stuck only planner_ack_s after that
-	for _, w := range stuck {
-		if err := s.RedeliverPlannerWork(w.Kind, w.Ref); err != nil {
-			r.printf("planner: work queue: %v\n", err)
-			return false
-		}
-	}
 	r.Close(PlannerName) // a launch adopts a terminal that still runs
 	r.plannerRevive(now, why)
 	return true
+}
+
+// redeliverOpenWork marks every open row as not delivered, for a new planner session: it is typed them again, and they
+// count as stuck only planner_ack_s after that.
+func (r *Runner) redeliverOpenWork() {
+	s, err := r.sq()
+	if err != nil {
+		r.printf("planner: work queue: %v\n", err)
+		return
+	}
+	work, err := s.OpenPlannerWork()
+	if err != nil {
+		r.printf("planner: work queue: %v\n", err)
+		return
+	}
+	for _, w := range work {
+		if err := s.RedeliverPlannerWork(w.Kind, w.Ref); err != nil {
+			r.printf("planner: work queue: %v\n", err)
+		}
+	}
 }
 
 // alertStuckRows tells the owner about each stuck row once: one hivemill-planner alert for all the rows that are new to
@@ -281,6 +296,7 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 	recent = append(recent, strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_resumes", strings.Join(recent, ","))
 	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
+	r.redeliverOpenWork()
 	sid := r.Store.Meta("planner_sid")
 	cause := "it was lost"
 	if why != "session lost" {
