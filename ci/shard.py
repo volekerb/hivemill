@@ -38,12 +38,15 @@ TIMINGS = os.path.join(ROOT, "ci", "shard_timings.json")
 SPLIT_TEST_IDS_MODULES = frozenset({"test_guard_diff.py"})
 
 # `run --jobs` above 1 (T-2225). A module that cannot be made safe next to other modules is listed here: it runs after
-# the parallel ones, alone.
+# the parallel ones, one at a time (alone within this shard.py process; other shard processes are not held back).
 SERIAL_MODULES = frozenset()
 # FACTORY_TEST_TIMEOUT_SCALE of a parallel child unless the caller set one: the machine is shared by J modules.
 PARALLEL_TIMEOUT_SCALE = "3"
 # Longest directory the per-module TMPDIRs are made in: a unix socket path holds 107 bytes and tests add their own names.
+# A module dir adds 12 characters, so TMPDIR is at most 36; the sandbox tests pass at that length.
 MAX_TMP_BASE = 24
+# Free bytes another temp filesystem needs to replace the caller's: the sandboxes mount tiny tmpfs on /tmp and /var/tmp.
+MIN_TMP_FREE = 1 << 30
 
 
 # Scoping (owner 2026-11-17: a PR run must stay near 10 minutes). The deep run (workflow_dispatch, SHARD_DEEP=true)
@@ -237,10 +240,12 @@ def _traversable(path):
 
 
 def tmp_base():
-    """Where the per-module temp dirs go: the current temp dir when it is short and traversable, else /var/tmp, else /tmp."""
+    """Where the per-module temp dirs go: the caller's temp dir when it is short and traversable, else a roomy /var/tmp
+    or /tmp with the same two properties, else the caller's temp dir after all."""
     current = tempfile.gettempdir()
     for d in (current, "/var/tmp", "/tmp"):
-        if len(d) <= MAX_TMP_BASE and os.access(d, os.W_OK) and _traversable(d):
+        if len(d) <= MAX_TMP_BASE and os.access(d, os.W_OK) and _traversable(d) \
+                and (d == current or shutil.disk_usage(d).free >= MIN_TMP_FREE):
             return d
     return current
 
@@ -261,7 +266,7 @@ def _spawn_module(module, i, tmp, tests_dir, ids):
         with open(ipath, "w") as f:
             json.dump(ids, f)
         cmd.append(ipath)
-    own = tempfile.mkdtemp(prefix="m", dir=tmp_base())
+    own = tempfile.mkdtemp(prefix="sm-", dir=tmp_base())
     try:
         os.chmod(own, 0o711)
         t0 = time.monotonic()

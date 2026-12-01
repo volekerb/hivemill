@@ -427,8 +427,13 @@ class ParallelIsolationTest(unittest.TestCase):
             os.mkdir(long_dir)
             os.mkdir(closed, 0o700)
             for bad in (long_dir, closed):
-                with unittest.mock.patch.object(tempfile, "tempdir", bad):
+                with unittest.mock.patch.object(tempfile, "tempdir", bad), \
+                        unittest.mock.patch.object(shard, "MIN_TMP_FREE", 0):
                     self.assertIn(shard.tmp_base(), ("/var/tmp", "/tmp"), bad)
+                # a sandbox's tiny tmpfs never replaces the caller's disk-backed temp dir
+                with unittest.mock.patch.object(tempfile, "tempdir", bad), \
+                        unittest.mock.patch.object(shard, "MIN_TMP_FREE", 1 << 60):
+                    self.assertEqual(shard.tmp_base(), bad)
         with unittest.mock.patch.object(tempfile, "tempdir", "/tmp"):
             self.assertEqual(shard.tmp_base(), "/tmp")
 

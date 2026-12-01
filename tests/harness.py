@@ -311,7 +311,7 @@ def cli_go_bin():
             raise RuntimeError("go not found on PATH; install Go or set FACTORY_GO_BIN (a Go run never skips)")
         env = dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="-mod=readonly", GOPROXY="off")
         p = subprocess.run([go, "build", "-o", out, "./cmd/factory"], cwd=str(REPO / "go"), capture_output=True,
-                           text=True, timeout=600, env=env)
+                           text=True, timeout=scaled(600), env=env)
         if p.returncode != 0:
             raise RuntimeError(f"go build ./go/cmd/factory failed: {p.stderr.strip()}; fix the Go build first")
     os.symlink(FACTORY, os.path.join(tmp, "factory"))
