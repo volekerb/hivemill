@@ -552,6 +552,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		run.RescuedHead = run.Head
 	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
+	text += r.writeStatus(run, "", nil)
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)
 	relaunch := listed && !alive(list, true, run.Agent) && !(run.Machine != "" && machineDown(r.Tools, run.Machine)) &&
@@ -734,6 +735,7 @@ func (r *Runner) gated(run *Run) {
 	if r.poll != nil && pr.HeadRefOid != run.Head && run.Gated >= r.poll.at {
 		return // pushed and gated after the poll: the next pass reads the new head
 	}
+	run.pr = pr
 	run.MergeHold = "" // set again below by what still holds the run
 	switch {
 	case pr.State == "MERGED" && run.Eval:

@@ -1,0 +1,178 @@
+package spend
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"factory/go/internal/tokens"
+)
+
+// NoTool labels a tiny-output request that called no tool (a short text answer, usually "still waiting").
+const NoTool = "(no tool)"
+
+// PollingCall is one tiny-output request: the session that paid for it, the tool call it made and its price.
+type PollingCall struct {
+	Session, Tool string
+	USD           float64
+}
+
+var toolUseKey = []byte(`"tool_use"`)
+
+// PollingCalls returns every tiny-output request of the given sessions (subagent files included), labelled with the
+// tool call in its response. The requests and their prices are the ones Bucket.PollingCost sums.
+func PollingCalls(root string, sessions []string) []PollingCall {
+	want := map[string]bool{}
+	for _, s := range sessions {
+		want[s] = true
+	}
+	var out []PollingCall
+	seen := map[string]bool{}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !isTranscript(path) || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		owner := transcriptStem(parts[len(parts)-1])
+		if session, _, sub := subagentOf(parts); sub {
+			owner = session
+		}
+		if !want[owner] {
+			return nil
+		}
+		var tiny []Request
+		_ = readFile(path, nil, func(r Request) {
+			if !r.First && r.Usage.Output < TinyOutput {
+				tiny = append(tiny, r)
+			}
+		}, nil, seen)
+		if len(tiny) == 0 {
+			return nil
+		}
+		tools := toolCalls(path)
+		for _, r := range tiny {
+			tool := tools[r.Key]
+			if tool == "" {
+				tool = NoTool
+			}
+			usd, _ := tokens.Cost(r.Model, r.Usage, r.Speed) // an unknown model costs 0, as in Bucket.add
+			out = append(out, PollingCall{Session: owner, Tool: tool, USD: usd})
+		}
+		return nil
+	})
+	return out
+}
+
+// toolCalls maps each message of a transcript to the label of its first tool call. One message spans several lines,
+// one per content block, so the call is usually not on the line that first reports the usage.
+func toolCalls(path string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	var in io.Reader = f
+	if strings.HasSuffix(path, ".gz") {
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			return out
+		}
+		defer z.Close()
+		in = z
+	}
+	br := bufio.NewReaderSize(in, 1<<20)
+	for {
+		raw, err := br.ReadBytes('\n')
+		if len(raw) <= maxLineBytes && bytes.Contains(raw, toolUseKey) {
+			var l struct {
+				RequestID string `json:"requestId"`
+				Message   struct {
+					ID      string          `json:"id"`
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			}
+			var blocks []struct {
+				Type  string `json:"type"`
+				Name  string `json:"name"`
+				Input struct {
+					Command any `json:"command"`
+				} `json:"input"`
+			}
+			if json.Unmarshal(raw, &l) == nil && l.Message.ID != "" && json.Unmarshal(l.Message.Content, &blocks) == nil {
+				key := l.Message.ID + "\x00" + l.RequestID
+				for _, b := range blocks {
+					if b.Type == "tool_use" && out[key] == "" {
+						command, _ := b.Input.Command.(string)
+						out[key] = ToolLabel(b.Name, command)
+					}
+				}
+			}
+		}
+		if err != nil {
+			return out
+		}
+	}
+}
+
+// ToolLabel names a tool call: the tool, and for Bash the program of its command ("Bash gh").
+func ToolLabel(name, command string) string {
+	if name != "Bash" {
+		return name
+	}
+	if w := commandWord(command); w != "" {
+		return name + " " + w
+	}
+	return name
+}
+
+// commandWord is the first word of a shell command that does something: comments, leading `cd` steps and variable
+// assignments are skipped, and a path is cut to its base name. A word that is no plain program name gives "".
+func commandWord(command string) string {
+	for _, line := range strings.Split(command, "\n") {
+		words := strings.Fields(line)
+		for i := 0; i < len(words); i++ {
+			w := words[i]
+			switch {
+			case strings.HasPrefix(w, "#"):
+				i = len(words)
+			case w == "cd" || w == "set" || w == "export":
+				// skip to the end of this step
+				for i < len(words) && !endsStep(words[i]) {
+					i++
+				}
+			case w == "&&" || w == ";" || isAssignment(w):
+			default:
+				return programName(w)
+			}
+		}
+	}
+	return ""
+}
+
+func endsStep(w string) bool { return w == "&&" || strings.HasSuffix(w, ";") }
+
+func isAssignment(w string) bool {
+	name, value, ok := strings.Cut(w, "=")
+	// a substitution runs over several words: not an assignment to skip, so the command gets no word
+	return ok && name != "" && !strings.ContainsAny(name, `/$("'-`) && !strings.HasPrefix(value, "$(")
+}
+
+func programName(w string) string {
+	w = strings.TrimRight(w[strings.LastIndex(w, "/")+1:], ";")
+	notPlain := func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || slices.Contains([]rune("._-[+"), r))
+	}
+	if w == "" || len(w) > 32 || strings.IndexFunc(w, notPlain) >= 0 {
+		return ""
+	}
+	return w
+}

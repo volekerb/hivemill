@@ -42,7 +42,8 @@ type Request struct {
 	Speed   string
 	Usage   tokens.Usage
 	At      time.Time
-	First   bool // the first request of its transcript file: the session's start-up
+	First   bool   // the first request of its transcript file: the session's start-up
+	Key     string // message id and request id: one per request
 }
 
 // Context is the prompt size of the request: everything the model read.
@@ -468,7 +469,7 @@ func readFile(path string, user func(string) bool, emit func(Request), tool func
 							w5 = 0
 						}
 					}
-					emit(Request{Model: l.Message.Model, Speed: u.Speed, At: l.Timestamp.UTC(), First: isFirst, Usage: tokens.Usage{
+					emit(Request{Key: key, Model: l.Message.Model, Speed: u.Speed, At: l.Timestamp.UTC(), First: isFirst, Usage: tokens.Usage{
 						Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite5m: w5, CacheWrite1h: w1}})
 				}
 			}

@@ -81,3 +81,11 @@ Every request falls in exactly one cost bucket, and the three add up to the tota
 Prices come from `go/internal/tokens/prices.go`, the same table as the factory's token view, `web/prices.py`. Fable 5.2 was missing from both until 2026-11-17, so the factory view showed its cost as "n/a".
 
 Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.local/share/hivemill/bin/hm-spend ./cmd/hm-spend` with Go 1.27, or cross-build with `GOOS=darwin GOARCH=arm64`. The command reads only transcripts and settings files: no factory DB, no network.
+
+### Which tool calls the polling comes from
+
+`hivemill spend polling [--since D] [--top N] [--json]` takes the sessions of the runs that ended in the window (default 24h) and labels every polling request with the first tool call of its response: the tool name, and for Bash the program (`Bash gh`, `Bash git`), or `(no tool)` for a text-only answer. It prints count, $, share and the 3 most expensive sessions per label (`--top` rows, default 10, 0 = all). The obs Spend page has the same table; it reads transcripts of this machine only.
+
+A first read of every task transcript on one machine (3691 sessions) showed that waiting is a small part: `sleep` and `Monitor` are under 1% each, while short work calls lead (`git` 21%, the factory CLI 13%, `sed` and `grep` 11% each, `gh` 9%).
+
+For the `gh` part the runner writes `.hivemill/status.json` in the worktree when it blocks a stop or sends a session back: PR URL and state, head, mergeable, CI verdict, failed checks and gate problems. The message names the file, so one read replaces asking `gh` again. It is a snapshot of that moment.
