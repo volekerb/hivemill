@@ -45,7 +45,7 @@ Rewriting this history (filter-repo, BFG) is not done: it would leave old object
 
    ```
    export SCRUB_TERMS_FILE=<path to the owner terms file>
-   python3 ci/fresh_export.py --out <new empty dir outside ~/factory> \
+   go -C go run ./cmd/ci-fresh-export --repo .. --out <new empty dir outside ~/factory> \
      --author "volekerb <11260070+volekerb@users.noreply.github.com>" --ref origin/main \
      --public-repo volekerb/hivemill
    ```
@@ -67,7 +67,7 @@ Rewriting this history (filter-repo, BFG) is not done: it would leave old object
 
 For the owner, in order, once the director has given the go. Replace `volekerb/hivemill` if the name changes. Never run ci-publish-repo against the private repository; its main must stay unprotected.
 
-1. **Export** with the public slug (procedure step 1): `python3 ci/fresh_export.py --out <new empty dir> --author "<Name <email>>" --ref origin/main --public-repo volekerb/hivemill`. Keep the output; it must report 0 hits.
+1. **Export** with the public slug (procedure step 1): `go -C go run ./cmd/ci-fresh-export --repo .. --out <new empty dir> --author "<Name <email>>" --ref origin/main --public-repo volekerb/hivemill`. Keep the output; it must report 0 hits.
 2. **Create the empty repository and push** from the export directory only (procedure step 5): create `volekerb/hivemill` empty on github.com (no README, no license), then `git -C <export> remote add origin https://github.com/volekerb/hivemill.git && git -C <export> push origin main`.
    Disable Actions on the repository before the first push (docs/ci-cost.md).
 3. **Flip to public**, on the director's explicit go: github.com/volekerb/hivemill > Settings > General > Danger Zone > Change visibility > Make public.
@@ -109,4 +109,4 @@ The author identity is decided (owner decision Q1, M3357/M3360): the GitHub hand
 
 - Tree: `python3 ci/scrub_scan.py --tree <dir>`; the export (with the reviewed lines): `python3 ci/scrub_scan.py --history <out> --history-allowlist ci/scrub_history_allowlist.txt`; history of the private repo: `python3 ci/scrub_scan.py --history <dir>`; single files: `python3 ci/scrub_scan.py --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
 - The history counts above: `python3 ci/scrub_scan.py --history .`, `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
-- The export: the command in the procedure, into a new `--out` each time. Tests: `python3 -m unittest tests.test_fresh_export`.
+- The export: the command in the procedure, into a new `--out` each time. Tests: `go -C go test ./internal/citools/freshexport`.

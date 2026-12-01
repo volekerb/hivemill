@@ -851,7 +851,7 @@ type options struct {
 
 // Main runs the tool and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("fresh_export.py", flag.ContinueOnError)
+	fs := flag.NewFlagSet("ci-fresh-export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var o options
 	fs.StringVar(&o.out, "out", "", "new or empty directory for the export (not inside the live home)")
@@ -866,11 +866,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if o.out == "" || o.author == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "fresh_export.py: error: --out and --author are required")
+		fmt.Fprintln(stderr, "ci-fresh-export: error: --out and --author are required")
 		return 2
 	}
 	if o.date != "" && !dateRe.MatchString(o.date) {
-		fmt.Fprintf(stderr, "fresh_export.py: error: argument --date: %q is not YYYY-MM-DDTHH:MM:SS+0000 (the timezone is fixed to UTC on purpose)\n", o.date)
+		fmt.Fprintf(stderr, "ci-fresh-export: error: argument --date: %q is not YYYY-MM-DDTHH:MM:SS+0000 (the timezone is fixed to UTC on purpose)\n", o.date)
 		return 2
 	}
 	rc, err := run(o, stdout)

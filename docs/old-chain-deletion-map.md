@@ -254,3 +254,21 @@ dry-run isolation and required-context names matching actual workflow jobs.
 The optional docs-only check is not required protection metadata; a renamed
 required Go job is detected. No metadata or live branch protection is changed.
 Owner publishing instructions and the guard's diagnostic name the native tool.
+
+### Fresh exporter retirement
+
+`ci/fresh_export.py` and its 61-test Python suite are retired. Native coverage
+now includes recorded output/commit/tree contracts; committed-ref/source
+isolation; structure checks; published leak surfaces; unsafe names/gitlinks;
+symlink containment; overlay collision; private-origin parsing and masking;
+slug boundaries; exact history allowlists and owner-term precedence; identity
+masking; Git working-tree encoding; usage and post-extraction cleanup.
+Python-specific monkeypatch tests are replaced by actual refusal/cleanup cases
+and direct structure mutations, not claimed as one-to-one implementation parity.
+The full-source export check is an integration acceptance command: clone HEAD
+locally, give that clone a synthetic private origin, then run `ci-fresh-export`
+with a synthetic public slug and the committed history allowlist. It must report
+zero unallowlisted hits; never publish the temporary result. This runs separately
+from package tests so source-only release archives do not silently skip coverage.
+Historical scanner allowlist entries remain for historical commits; no scanner
+rule or protection is relaxed. Owner docs now use the native command.
