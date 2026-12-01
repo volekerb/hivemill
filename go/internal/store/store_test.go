@@ -79,6 +79,17 @@ func TestDefaultsMatchPython(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The known disagreements are named here: GoOverrides keys must exist in the literal, and Go holds their Go value.
+	for k, v := range pydefaults.GoOverrides {
+		found := false
+		for _, e := range lit {
+			found = found || e.Key == k
+		}
+		if !found || DefaultMap()[k] != v {
+			t.Fatalf("GoOverrides %s=%q: key in DEFAULT_CONFIG %v, Go default %q", k, v, found, DefaultMap()[k])
+		}
+	}
+	lit = pydefaults.ApplyGoOverrides(lit)
 	if len(lit) != len(DefaultConfig) || len(lit) < 100 {
 		t.Fatalf("defaults_gen.go has %d keys, DEFAULT_CONFIG has %d: run `go generate ./internal/store`", len(DefaultConfig), len(lit))
 	}

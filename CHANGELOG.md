@@ -11,7 +11,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
-- The worker-guard shim runs only the Go binary and blocks when it is missing or stale; `guard_impl` accepts only `go` (python and shadow were removed).
+- The worker-guard shim runs only the Go binary and blocks every call (exit 2) when it is missing or stale; there is no Python fallback or shadow mode. Go config reads refuse a `guard_impl` other than `go` and default it to `go`; the Python CLI keeps its old values until it is removed (T-2250).
 
 - **Failed tasks are retried in place, not filed again.** `hivemill task retry T-x [--note TEXT]` sets a failed task back to todo; the next pass starts a fresh session on its own branch, which updates its open PR, and the kickoff carries the failure reason and the note. `retry_max` (default 2) bounds the retries. `task add --refile-of T-x` is refused while T-x's PR is open, and `task cancel` closes the cancelled task's open PR (branch kept). `hivemill pr create` on a branch whose PR is already open answers with that PR. The planner retries by default; a split is the rare exception.
 

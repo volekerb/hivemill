@@ -11,8 +11,21 @@ import (
 )
 
 // GoOverrides are defaults the Go side holds whatever bin/factory_cli.py says: G-048 made the Go guard the only
-// guard, and the Python CLI is being removed rather than edited. Parse applies them to the keys it finds.
+// guard, and the Python CLI is being removed rather than edited. Parse returns the literal as written; the generator
+// and the drift test call ApplyGoOverrides explicitly, so the one known disagreement stays visible.
 var GoOverrides = map[string]string{"guard_impl": "go"}
+
+// ApplyGoOverrides returns entries with each GoOverrides key set to its Go value (a copy; entries is unchanged).
+func ApplyGoOverrides(entries []Entry) []Entry {
+	out := make([]Entry, len(entries))
+	for i, e := range entries {
+		if o, ok := GoOverrides[e.Key]; ok {
+			e.Value = o
+		}
+		out[i] = e
+	}
+	return out
+}
 
 // Entry is one DEFAULT_CONFIG item in source order.
 type Entry struct{ Key, Value string }
@@ -58,9 +71,6 @@ func Parse(src []byte) ([]Entry, error) {
 			return nil, fmt.Errorf("line %d: duplicate key %s", n, m[1])
 		}
 		seen[m[1]] = true
-		if o, ok := GoOverrides[m[1]]; ok {
-			v = o
-		}
 		out = append(out, Entry{m[1], v})
 	}
 	if err := sc.Err(); err != nil {
