@@ -18,17 +18,30 @@ import (
 func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 	var fixed []string
 	if run.Worktree != "" && Active(run.State) {
-		if _, err := os.Stat(filepath.Join(run.Worktree, ".git")); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(run.coordWT(), ".git")); os.IsNotExist(err) {
 			if t, err := r.Store.Task(run.Task); err == nil {
 				if wt, err := r.Clone(t, run.Branch); err == nil {
-					run.Worktree = wt
+					if run.cloned() {
+						run.Mirror = wt
+					} else {
+						run.Worktree = wt
+					}
 					fixed = append(fixed, "clone recreated from "+run.Branch)
 				}
 			}
 		}
 	}
+	if run.cloned() && Active(run.State) && run.State != Merging && r.worktreeLost(run) {
+		if t, err := r.Store.Task(run.Task); err == nil {
+			if _, err := r.remoteWorktree(run.Machine, run.RemoteHome, t, run.Branch); err != nil {
+				r.printf("%s: cannot recreate %s on %s: %v\n", run.Task, run.Worktree, run.Machine, err)
+			} else {
+				fixed = append(fixed, "worktree on "+run.Machine+" recreated from "+run.Branch)
+			}
+		}
+	}
 	if (run.State == Working || run.State == Judging) && run.PRURL != "" {
-		if pr, err := PRView(r.Tools, run.PRURL); err == nil && pr.State != "OPEN" {
+		if pr, err := r.prView(run); err == nil && pr.State != "OPEN" {
 			if pr.State == "MERGED" && !run.Eval {
 				r.finish(run, pr)
 				fixed = append(fixed, "PR merged by hand")
@@ -45,8 +58,9 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 	case Judging:
 		name = last(run.Judges)
 	}
-	// a task session on a worker that hc lists as disconnected is not lost: hc keeps it and lists it again on reconnect
-	down := name == run.Agent && run.Machine != "" && machineDown(r.Tools, run.Machine)
+	// a session on a worker that hc lists as disconnected is not lost: hc keeps it and lists it again on reconnect. The
+	// judge runs on the local core, except for a clone-mode run
+	down := run.Machine != "" && (name == run.Agent || run.cloned()) && machineDown(r.Tools, run.Machine)
 	if name != "" && listed && !down && !alive(list, true, name) {
 		if run.Resumes >= cfgInt(r.Store, "resume_max") {
 			r.fail(run, fmt.Sprintf("session lost: %s is gone after %d resumes", name, run.Resumes))
@@ -56,7 +70,7 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 		} else {
 			run.Resumes++
 			if name == run.Agent { // the time the session was gone is not its fault: a new message and a new grace
-				run.LongResumed, run.LongSendFailed = "", ""
+				run.LongResumed, run.LongSendFailed, run.HookStarted = "", "", ""
 			}
 			fixed = append(fixed, "session "+name+" resumed")
 		}
@@ -98,6 +112,9 @@ func (r *Runner) resumeSession(run *Run, name, text string) error {
 	var env map[string]string
 	if strings.Contains(name, "judge") {
 		role, prompt, machine = "task-judge", "task-judge.md", "" // the judge stays on the local core
+		if run.cloned() {
+			machine = run.Machine // except for a clone-mode run: its worktree is only there
+		}
 		kick = "The factory restarted your session after it was lost. Finish your verdict with the JSON block."
 	} else {
 		env = r.taskEnv()
@@ -165,6 +182,63 @@ func (r *Runner) HealthAlert(now time.Time, age time.Duration) (bool, error) {
 	return true, r.Store.SetMeta("alerted", strconv.FormatInt(now.Unix(), 10))
 }
 
+// ObsDown says why the dashboard does not answer on obs_listen:obs_port ("" = it answers). A wildcard obs_listen is
+// dialled on loopback.
+func (r *Runner) ObsDown() string {
+	host := strings.TrimSpace(r.Store.Cfg("obs_listen"))
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	addr := ObsAddr(host, cfgInt(r.Store, "obs_port"))
+	dial := r.ObsDial
+	if dial == nil {
+		dial = func(a string) error {
+			c, err := net.DialTimeout("tcp", a, 2*time.Second)
+			if err == nil {
+				_ = c.Close()
+			}
+			return err
+		}
+	}
+	if err := dial(addr); err != nil {
+		return fmt.Sprintf("hivemill obs does not answer on %s: %v", addr, err)
+	}
+	return ""
+}
+
+// ObsAlert follows ObsDown: while the dashboard is down it keeps the owner alert feed row open and raises the owner
+// alert at most once per alert_every_s (also across a recovery: a flapping obs alerts no more often); it closes the
+// row when why is "".
+func (r *Runner) ObsAlert(now time.Time, why string) (bool, error) {
+	s, err := r.sq()
+	if err != nil {
+		return false, err
+	}
+	if why == "" {
+		return false, s.CloseAlertKind("hivemill-obs-down")
+	}
+	link, check := "journalctl --user -u hivemill-obs.service", "Check `systemctl --user status hivemill-obs.service`."
+	if GOOS == "darwin" {
+		log := filepath.Join(r.Env.Home, "logs", "hivemill.obs.log")
+		link, check = log, "Check `launchctl print gui/$(id -u)/hivemill.obs` and "+log+"."
+	}
+	if err := r.Store.AlertFeed("hivemill-obs-down", "hivemill", link); err != nil {
+		return false, err
+	}
+	if last, err := strconv.ParseInt(r.Store.Meta("obs_alerted"), 10, 64); err == nil &&
+		now.Sub(time.Unix(last, 0)) < time.Duration(cfgInt(r.Store, "alert_every_s"))*time.Second {
+		return false, nil
+	}
+	if _, err := r.Alert("hivemill obs is down", why+". "+check); err != nil {
+		fmt.Fprintf(os.Stderr, "hivemill: alert: %v\n", err)
+	}
+	_ = r.Log.Emit("health.alert", nil, Event{Data: map[string]any{"why": why}})
+	return true, r.Store.SetMeta("obs_alerted", strconv.FormatInt(now.Unix(), 10))
+}
+
 // sdNotify sends one state line to systemd (Type=notify); a no-op outside systemd.
 func sdNotify(state string) {
 	sock := os.Getenv("NOTIFY_SOCKET")
@@ -205,6 +279,10 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		r.printf("guard export: %v\n", err)
 	}
 	go r.keepGuardExport(ctx) // a pass can take longer than the export's 15-minute age limit
+	cleaned := make(chan struct{})
+	cleanCtx, stopClean := context.WithCancel(ctx) // a take-over returns with ctx still live
+	go func() { defer close(cleaned); r.keepClean(cleanCtx) }()
+	defer func() { stopClean(); <-cleaned }() // the daemon lock is held until a running clean has stopped
 	sdNotify("READY=1")
 	for {
 		if err := r.refreshDaemonLock(host, time.Now()); errors.Is(err, ErrRefused) { // another host took over
@@ -248,4 +326,43 @@ func (r *Runner) DaemonRunning() bool {
 	}
 	l.Close()
 	return false
+}
+
+// judgeStartMax bounds the passes on which the judge of a clone-mode run may fail to start in one round.
+const judgeStartMax = 10
+
+// judgeStartFails counts the passes of this round on which the judge did not start. It is read from the run's history,
+// which is stored with the run.
+func (run *Run) judgeStartFails() (n int) {
+	for _, h := range run.History {
+		if strings.HasPrefix(h, fmt.Sprintf("round %d: the judge did not start", run.Round)) {
+			n++
+		}
+	}
+	return n
+}
+
+// startJudge starts the judge or fails the run. A clone-mode run's judge starts over ssh: while its machine is away the
+// run waits, and an error is retried on later passes.
+func (r *Runner) startJudge(run *Run) {
+	if run.cloned() && machineDown(r.Tools, run.Machine) {
+		run.MergeHold = "the judge waits for " + run.Machine + " to reconnect"
+		return
+	}
+	state, n := run.State, len(run.Judges)
+	err := r.StartJudge(run)
+	if err == nil {
+		return
+	}
+	if !run.cloned() || run.judgeStartFails()+1 >= judgeStartMax {
+		r.fail(run, "the judge did not start: "+err.Error())
+		return
+	}
+	if len(run.Judges) > n {
+		r.Close(run.Judges[n])
+		run.Judges = run.Judges[:n]
+	}
+	run.State, run.MergeHold = state, "the judge did not start (retried next pass): "+firstLine(err.Error())
+	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, run.MergeHold))
+	r.printf("%s: %s\n", run.Task, run.MergeHold)
 }
