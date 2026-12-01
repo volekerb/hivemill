@@ -25,6 +25,7 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
+	HeldAnswer                                                int64 `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Judges                                                    []string
 	State                                                     string // working | gated | judging | judged | merging | merged | failed | reverted | cancelled

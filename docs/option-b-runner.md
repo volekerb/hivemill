@@ -314,3 +314,11 @@ retry counters for the same head; see [judge-ci-gate.md](judge-ci-gate.md).
 Owner answers used to approve a held head must belong to questions created during that run, not merely answered during it. A known agent session cannot approve a hold or release by explicitly selecting the actor name `owner`; its answer is attributed to the director instead. Missing or malformed approval timestamps leave the hold intact.
 
 `task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. Admission checks this estimate before launching another session, and active-run checks use the same total. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
+
+### Answers requesting changes to held work
+
+A corrective answer to the current held-run question resumes the existing task session on the next pass, or relaunches its recorded session when its terminal is closed. It keeps the branch, PR, task identity and cumulative budget. Approval answers remain on the existing judged-head approval path; text such as "merge main first" is a work instruction, never permission to merge.
+
+Drain, active-run capacity, usage/memory/spend caps, cancelled tasks, unreadable PR state and unreachable session machines leave the answer pending. Local gate infrastructure holds still require `hivemill gate retry`; answering their question does not launch a coding session. An ended clone worktree is restored before delivery.
+
+The answer claim and its run marker commit together before sending. If the runner stops at the delivery boundary, it keeps an explicit interrupted-delivery hold and files a new question: inspect the session before answering again. It does not automatically replay the instruction. A send failure is recorded as a failed run using the normal resume path. This adds corrective-answer handling; it does not add the old proposal's unbounded `task requeue` path.
