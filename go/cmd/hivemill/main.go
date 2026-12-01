@@ -76,7 +76,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return 3
 	}
 	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
@@ -163,6 +163,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	switch args[0] {
+	case "redmain":
+		if len(args) != 4 || arg(1) != "fix" || !taskRe.MatchString(arg(3)) {
+			fmt.Fprintln(stderr, "usage: hivemill redmain fix OWNER/NAME T-id")
+			return 2
+		}
+		err = r.NameRedMainFix(arg(2), strings.ToUpper(arg(3)))
+		if err == nil {
+			fmt.Fprintf(stdout, "%s: fix task %s may merge during the red-main freeze\n", strings.ToLower(arg(2)), strings.ToUpper(arg(3)))
+		}
 	case "lesson":
 		return cmdLesson(r, args[1:], stdin, stdout, stderr)
 	case "run":
