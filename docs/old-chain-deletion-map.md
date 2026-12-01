@@ -446,3 +446,21 @@ worktrees, unsaved commits and dry-run) and `hm/localjob_test.go` (owned job gro
 restart adoption, leftovers, unreaped wrapper and reused PID safety). These suites
 are validated for this retirement. `docs/demo-data.md` is explicitly historical;
 it must not direct operators to removed seed tools or old tick cleanup.
+
+### Researcher role contracts without the legacy harness
+
+`guard/researcher_role_test.go` preserves all three prompt/settings tests from
+`test_researcher_role.py`: exact-once safety/source instructions, byte budgets,
+and rendered settings for repository write/merge/spawn restrictions, web access,
+research-directory editing and the researcher hook identity. The original three
+Python checks passed before replacement; native tests use the existing Go
+settings-template test renderer. Role and settings files are unchanged.
+
+The seven old spawn/relaunch cases are retired with that hierarchy: per-task
+research-directory allocation, spawn-time directory validation, explicit cwd,
+relaunch and task requirements. This does not claim that native runner recreates
+that role-specific allocation workflow. Retained native researcher guard cases
+in `g2b_test.go` continue to exercise public clones, path confinement, symlink
+escapes, write/secret restrictions and other-role isolation. The obsolete test
+file and timing entry are removed; `sandbox_prep` stays because other tests still
+import it. Researcher prompts, settings and research skills remain available.
