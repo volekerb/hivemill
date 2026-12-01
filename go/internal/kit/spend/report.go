@@ -8,8 +8,10 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -412,16 +414,22 @@ func transcriptStem(name string) string {
 // readFile emits the requests of one transcript. user receives the user messages in order (up to maxKickoffLines)
 // until it returns false.
 func readFile(path string, user func(string) bool, emit func(Request), tool func(time.Time, int) bool, seen map[string]bool) error {
+	// Reports historically tolerate incomplete and unreadable transcripts.
+	_ = readFileContext(context.Background(), path, user, emit, tool, seen, false)
+	return nil
+}
+
+func readFileContext(ctx context.Context, path string, user func(string) bool, emit func(Request), tool func(time.Time, int) bool, seen map[string]bool, strict bool) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil // a transcript that vanished or is unreadable is skipped, not fatal
+		return err
 	}
 	defer f.Close()
 	var in io.Reader = f
 	if strings.HasSuffix(path, ".gz") {
 		z, err := gzip.NewReader(f)
 		if err != nil {
-			return nil // unreadable like any other transcript: skipped
+			return err
 		}
 		defer z.Close()
 		in = z
@@ -429,7 +437,16 @@ func readFile(path string, user func(string) bool, emit func(Request), tool func
 	br := bufio.NewReaderSize(in, 1<<20)
 	wantUser, users, first := user != nil, 0, true
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := br.ReadBytes('\n')
+		if strict && len(raw) > maxLineBytes {
+			return fmt.Errorf("transcript line exceeds %d bytes", maxLineBytes)
+		}
+		if strict && len(bytes.TrimSpace(raw)) > 0 && !json.Valid(raw) {
+			return errors.New("invalid transcript JSON")
+		}
 		if wantUser && len(raw) <= maxLineBytes && bytes.Contains(raw, userKey) {
 			if text, ok := userText(raw); ok {
 				users++
@@ -452,7 +469,15 @@ func readFile(path string, user func(string) bool, emit func(Request), tool func
 		if len(raw) > 0 && len(raw) <= maxLineBytes && bytes.Contains(raw, usageKey) {
 			var l line
 			// "<synthetic>" marks messages Claude Code writes itself (no model call, zero tokens): not a request.
-			if json.Unmarshal(raw, &l) == nil && l.Message.Usage != nil && l.Message.ID != "" && l.Message.Model != "" &&
+			decodeErr := json.Unmarshal(raw, &l)
+			if strict && decodeErr != nil {
+				return fmt.Errorf("invalid usage record: %w", decodeErr)
+			}
+			if strict && l.Message.Usage != nil && l.Message.Model != "<synthetic>" &&
+				(l.Message.ID == "" || l.Message.Model == "" || l.Timestamp.IsZero()) {
+				return errors.New("usage record lacks request identity, model, or timestamp")
+			}
+			if decodeErr == nil && l.Message.Usage != nil && l.Message.ID != "" && l.Message.Model != "" &&
 				l.Message.Model != "<synthetic>" && !l.Timestamp.IsZero() {
 				key := l.Message.ID + "\x00" + l.RequestID
 				if !seen[key] {
@@ -477,7 +502,7 @@ func readFile(path string, user func(string) bool, emit func(Request), tool func
 			return nil
 		}
 		if err != nil {
-			return nil
+			return err
 		}
 	}
 }
