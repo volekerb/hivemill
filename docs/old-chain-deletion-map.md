@@ -130,3 +130,11 @@ Each step leaves `main` green: it deletes a layer only after everything that imp
 8. **Docs.** Delete or archive the pages under "Legacy pipeline (paused)" in `docs/README.md` and fix the index. A separate pass; it does not change code.
 
 Order is forced by: delete a layer only after its importers; delete `factorytest` as one unit (test-import cycle); do steps 2 and 3 before `bin/` and the units go (step 6); step 4 before step 5. Step 1 is independent.
+
+## Step 5b completion
+
+The unused `go/internal/spawn` and `go/internal/sandbox` packages are removed.
+The guard suite still renders every retained role settings template using a test-only
+renderer in `go/internal/guard/settings_render_test.go`, including JSON escaping,
+invalid-JSON refusal and unknown-token refusal. No role templates or guard rules
+were removed. The current runner owns session launch and isolation.
