@@ -22,7 +22,7 @@
     ],
     "RC": 1,
     "Out": "",
-    "Err": "changelog: 1 subject(s) dropped by scrub patterns\nchangelog: <ROOT>/CHANGELOG.md is out of date. Run: python3 ci/changelog.py --write\n"
+    "Err": "changelog: 1 subject(s) dropped by scrub patterns\nchangelog: <ROOT>/CHANGELOG.md is out of date. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
   },
   {
     "Args": [
@@ -76,7 +76,7 @@
     ],
     "RC": 1,
     "Out": "",
-    "Err": "changelog: check-version: CHANGELOG.md has no \"## [0.4.0]\" heading. Run: python3 ci/changelog.py --write\n"
+    "Err": "changelog: check-version: CHANGELOG.md has no \"## [0.4.0]\" heading. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
   },
   {
     "Args": [
@@ -85,7 +85,7 @@
     ],
     "RC": 1,
     "Out": "",
-    "Err": "changelog: check-version: VERSION file is '0.4.0', not '0.5.0'. Set it to 0.5.0 in VERSION.\nchangelog: check-version: ci/release-notes/0.5.0.md is missing. Write the curated notes.\nchangelog: check-version: CHANGELOG.md has no \"## [0.5.0]\" heading. Run: python3 ci/changelog.py --write\n"
+    "Err": "changelog: check-version: VERSION file is '0.4.0', not '0.5.0'. Set it to 0.5.0 in VERSION.\nchangelog: check-version: ci/release-notes/0.5.0.md is missing. Write the curated notes.\nchangelog: check-version: CHANGELOG.md has no \"## [0.5.0]\" heading. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
   },
   {
     "Args": [

@@ -218,3 +218,15 @@ retain model/Fable refusal, planner settings, usage caps and multi-machine usage
 selection. `go/internal/tokens/cursorlimits_test.go` retains the native pane-limit
 parser cases. These native contracts replace the old orchestration path; they
 do not promise compatibility with its org commands or team tables.
+
+### Changelog CLI retirement
+
+`ci/changelog.py` and its dedicated 16-test suite are retired. Native changelog
+contracts retain CLI outputs and Unicode behavior; `release_test.go` covers
+version/notes/upgrade/header rejection, range selection, modified/missing output,
+private-path filtering, release-note links and release-workflow ordering. Ten
+Python version/workflow tests moved to those native cases; the six legacy
+`factory --version`/VERSION tests remain until that runtime is retired.
+The unittest import probe now uses the retained scrub test module, and the
+hermetic-Git probe no longer tries to import the deleted changelog module.
+Historical risk-classification filenames are fixtures, not executable callers.
