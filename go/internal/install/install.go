@@ -385,14 +385,14 @@ func resolveRef(c *Ctx) (string, error) {
 
 func checkPrereqs(c *Ctx) error {
 	var missing []string
-	if rc, _ = c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "git")
 	}
 	var hints []string
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if rc, _ = c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "go")
 		hints = append(hints, goHint)
 	}
