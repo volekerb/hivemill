@@ -117,6 +117,7 @@ func TestBlockerAlertText(t *testing.T) {
 		"T-0001: 2 todo waiting; judging for 12m " + url,
 		"T-0004: 1 todo waiting; local CI running for 50m",
 		"hivemill run stop T-0004",
+		"then: hivemill run T-0004",
 		"T-0006: 1 todo waiting; blocked, no run",
 		"T-0007: 1 todo waiting; blocked, no run",
 		"T-0008: 1 todo waiting; blocked, no run",
@@ -130,6 +131,20 @@ func TestBlockerAlertText(t *testing.T) {
 		CI: &CIWait{Since: now.Add(-5 * time.Minute).Unix()}})
 	if text := r.blockerText(now, now, blocked); !strings.Contains(text, "local CI queued for 5m") || strings.Contains(text, "run stop") {
 		t.Fatalf("text: %s", text)
+	}
+	// gate_timeout_s counts the running time only, not the queue before it
+	if _, err := s.db.Exec(`UPDATE projects SET gate_timeout_s=600 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		running time.Duration
+		stop    bool
+	}{{2 * time.Minute, false}, {11 * time.Minute, true}} {
+		put(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Gated, MergeHold: "local CI running since " + ago(c.running),
+			CI: &CIWait{Since: now.Add(-40 * time.Minute).Unix()}})
+		if text := r.blockerText(now, now, blocked); strings.Contains(text, "run stop") != c.stop {
+			t.Fatalf("running %s: %s", c.running, text)
+		}
 	}
 	// GitHub CI and a held run name their state; neither gets the stop line
 	put(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Gated, Flow: &FlowState{State: FlowCIQueued, Since: ago(3 * time.Hour)}})

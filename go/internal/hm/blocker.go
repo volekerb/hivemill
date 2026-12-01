@@ -91,14 +91,15 @@ func (r *Runner) blockerText(now, since time.Time, blocked []BlockedTask) string
 		state, stop := r.blockerState(id, now)
 		lines = append(lines, fmt.Sprintf("%s: %d todo waiting; %s", id, waiting[id], state))
 		if stop {
-			lines = append(lines, "hivemill run stop "+id)
+			// a pass skips a task with a cancelled run: only an explicit run starts it again
+			lines = append(lines, "hivemill run stop "+id, "then: hivemill run "+id)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
-// blockerState says what a blocking task is doing and for how long, with its PR; stop reports a local CI wait past its
-// limit, which `hivemill run stop` ends.
+// blockerState says what a blocking task is doing and for how long, with its PR; stop reports a local CI wait past a
+// limit, which `hivemill run stop` ends: the job running past gate_timeout_s, or the whole wait past ci_timeout_s.
 func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool) {
 	run, err := r.Store.Run(id)
 	if err != nil || run == nil {
@@ -113,7 +114,7 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 	if run.Flow != nil {
 		flow = *run.Flow
 	}
-	local := false
+	local := "" // "queued" or "running"
 	switch {
 	case heldForOwner(run):
 		state = "held for the owner"
@@ -143,7 +144,7 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 		// localjob.go writes the hold as "local CI queued since <t>" or "local CI running since <t>"
 		if hold, ok := strings.CutPrefix(run.MergeHold, errLocalCIRunning.Error()+" "); ok {
 			if what, at, ok := strings.Cut(hold, " since "); ok {
-				state, since, local = "local CI "+what, at, true
+				state, since, local = "local CI "+what, at, what
 			}
 		}
 	}
@@ -151,16 +152,15 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 	if err == nil {
 		state += " for " + waitText(now.Sub(at))
 	}
-	if local {
-		// the whole wait on this head, queued time included
+	if local != "" {
+		// the gate's limit counts the job's own time, never its time in the queue
+		_, limit := r.projectGate(run.Project)
+		stop = local == "running" && err == nil && limit > 0 && now.Sub(at) >= limit
+		// ci_timeout_s counts the whole wait on this head, queued time included
 		if run.CI != nil && (err != nil || run.CI.Since < at.Unix()) {
 			at, err = time.Unix(run.CI.Since, 0), nil
 		}
-		_, limit := r.projectGate(run.Project)
-		if ci := time.Duration(cfgInt(r.Store, "ci_timeout_s")) * time.Second; limit <= 0 || ci < limit {
-			limit = ci
-		}
-		stop = err == nil && now.Sub(at) >= limit
+		stop = stop || err == nil && now.Sub(at) >= time.Duration(cfgInt(r.Store, "ci_timeout_s"))*time.Second
 	}
 	if run.PRURL != "" {
 		state += " " + run.PRURL

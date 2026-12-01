@@ -49,15 +49,16 @@ These run whether or not the dead-man check passes. They write owner alert feed 
 
 ### `hivemill-blocked` (every runner pass)
 
-Each pass raises this one itself, not `health --alert`: no task could start for `blocker_alert_s` (30 minutes) while todo tasks wait. Drain, a full `max_waiting` or full working slots restart the delay. It goes out at most once per `alert_every_s`, and its feed row closes once a task is startable or no todo task is left.
+Each pass raises this one itself, not `health --alert`: no task could start for `blocker_alert_s` (30 minutes) while todo tasks wait. Drain or a full `max_waiting` restarts the delay. Full working slots restart it too, unless the planner has already heard `none_startable` (the same level as its [wake](#wakes)). It goes out at most once per `alert_every_s`, and its feed row closes once a task is startable or no todo task is left.
 
-The text comes from the store alone, with no model call. The first line counts the todo tasks by what holds them. Then come at most 5 blocking tasks (direct dependencies that are not done), most dependents first: id, todo tasks waiting on it, run state and for how long, PR url. A run in local CI (`ci_gate` `none`) for longer than the project's `gate_timeout_s` or `ci_timeout_s`, whichever is smaller, adds the line `hivemill run stop T-x`.
+The text comes from the store alone, with no model call. The first line counts the todo tasks by what holds them. Then come at most 5 blocking tasks (direct dependencies that are not done), most dependents first: id, todo tasks waiting on it, run state and for how long, PR url. A run in local CI (`ci_gate` `none`) adds the line `hivemill run stop T-x` when its job has run longer than the project's `gate_timeout_s`, or its whole wait (queue included) is longer than `ci_timeout_s`. The next line, `then: hivemill run T-x`, starts it again, since no pass picks up a stopped task.
 
 ```
 no task can start for 45m: 4 todo (4 blocked by deps, 0 by lint, 0 have a run)
 T-0001: 2 todo waiting; judging for 12m https://github.com/o/r/pull/7
 T-0004: 1 todo waiting; local CI running for 50m
 hivemill run stop T-0004
+then: hivemill run T-0004
 ```
 
 ## Morning digest
