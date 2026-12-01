@@ -278,6 +278,7 @@ type obsPage struct {
 	Tasks     []*ObsTask
 	Task      *ObsTask
 	TaskTitle string
+	Foreign   bool // the task is from another machine's log: its title and prompt texts are not here
 	Run       *RunView
 	Head      *NowTop  // the Overview page's top, from the summary
 	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
@@ -409,6 +410,14 @@ var obsFuncs = template.FuncMap{
 		return time.Unix(t.Unix(), 0).Format("15:04") // local time
 	},
 	"traceID": TraceID,
+	"plural":  plural,
+	"took": func(start, end string) string { // how long a session ran; "" while it runs
+		a, b := parseTS(start), parseTS(end)
+		if a.IsZero() || b.IsZero() || b.Before(a) {
+			return ""
+		}
+		return dur(int64(b.Sub(a).Seconds()))
+	},
 	"outcomeClass": func(o string) string {
 		switch {
 		case o == "merged":
@@ -729,13 +738,16 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		t := p.Task
 		p.Title = "Task " + t.Task
-		if t.Origin == s.r.Machine() {
+		p.Foreign = t.Origin != s.r.Machine()
+		if !p.Foreign {
 			if x, err := s.r.Store.Task(t.Task); err == nil && x != nil {
 				p.TaskTitle = x.Title
 			}
+			p.GoalTitle = s.goalTitle(t.Goal)
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
-		p.Run = runView(s.traceV1(o, t), o.Now)
+		p.Run = runViewLimits(s.traceV1(o, t), o.Now, StuckLimits(s.r.Store))
+		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
