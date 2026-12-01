@@ -277,6 +277,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "health":
 		ok, age := r.Health(time.Now())
 		fmt.Fprintf(stdout, "last good pass %s ago; drain %v\n", age.Round(time.Second), r.Draining())
+		for _, u := range r.TmpUses() {
+			fmt.Fprintln(stdout, u)
+		}
 		// starvation and owner-queue checks: reported (and with --alert raised) whether or not the dead-man check passes
 		checks := r.OwnerChecks(time.Now())
 		for _, c := range checks {

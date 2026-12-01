@@ -548,3 +548,164 @@ func TestCleanStoppedDaemonDoesNotWaitForAMachine(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// zzTmp makes a temp root for the runner with an entry of age per name: a directory with one file.
+func zzTmp(t *testing.T, f *cleanFix, entries map[string]time.Duration) string {
+	t.Helper()
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.r.TmpRoots = []string{tmp}
+	for name, age := range entries {
+		zzWrite(t, filepath.Join(tmp, name, "sub", "f"), "x")
+		zzOld(t, age, filepath.Join(tmp, name))
+	}
+	return tmp
+}
+
+func zzSleepIn(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+}
+
+func TestCleanTmpKnownLeftovers(t *testing.T) {
+	f := newCleanFix(t)
+	known := []string{"wg-bin-1", "ci-tool-test-1", "docker-prune-bin-1", "zz-test-factory-1", "lg-1", "go-build1", "hm-1", "qa-1",
+		"TestGoldenRegenClean1", "tmp.Ab12"}
+	entries := map[string]time.Duration{"other": 4 * time.Hour, "tmp-no-dot": 4 * time.Hour, "qa-young": 150 * time.Minute}
+	for _, name := range known {
+		entries[name] = 4 * time.Hour
+	}
+	tmp := zzTmp(t, f, entries)
+	var want []string
+	for _, name := range known {
+		want = append(want, filepath.Join(tmp, name))
+	}
+	slices.Sort(want)
+	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
+		t.Fatalf("removed %v, want %v", got, want)
+	}
+	for _, name := range []string{"other", "tmp-no-dot", "qa-young"} {
+		if !exists(filepath.Join(tmp, name)) {
+			t.Errorf("%s removed", name)
+		}
+	}
+}
+
+func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
+	f := newCleanFix(t)
+	kept := []string{"claude-1000", "factorytest-cache-1", "systemd-private-1", "tmux-1000", "ssh-abc", ".X11-unix", ".ICE-unix",
+		"keyring-1", "pulse-1", "busy-cwd", "holds-cwd", "open-file"}
+	entries := map[string]time.Duration{"young": time.Hour, "other": 150 * time.Minute, ".hidden": 150 * time.Minute,
+		"hm-old": 4 * time.Hour}
+	for _, name := range kept {
+		entries[name] = 4 * time.Hour
+	}
+	tmp := zzTmp(t, f, entries)
+	file := filepath.Join(tmp, "big.log")
+	zzWrite(t, file, "x")
+	zzOld(t, 4*time.Hour, file)
+	zzSleepIn(t, filepath.Join(tmp, "busy-cwd"))
+	zzSleepIn(t, filepath.Join(tmp, "holds-cwd", "sub"))
+	held, err := os.Open(filepath.Join(tmp, "open-file", "sub", "f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 20, nil } // 80%: not over
+	if got := removedPaths(f.clean(t, true), cleanTmp); !slices.Equal(got, []string{filepath.Join(tmp, "hm-old")}) {
+		t.Fatalf("at the threshold: %v", got)
+	}
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 19, nil }
+	want := []string{filepath.Join(tmp, ".hidden"), file, filepath.Join(tmp, "hm-old"), filepath.Join(tmp, "other")}
+	slices.Sort(want)
+	if got := removedPaths(f.clean(t, true), cleanTmp); !slices.Equal(got, want) || !exists(file) {
+		t.Fatalf("dry run: %v, want %v", got, want)
+	}
+	if err := f.s.SetCfg("clean_tmp_pressure_pct", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if got := removedPaths(f.clean(t, true), cleanTmp); len(got) != 1 {
+		t.Fatalf("pressure off: %v", got)
+	}
+	if err := f.s.SetCfg("clean_tmp_pressure_pct", "80"); err != nil {
+		t.Fatal(err)
+	}
+	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
+		t.Fatalf("removed %v, want %v", got, want)
+	}
+	for _, name := range append(kept, "young") {
+		if !exists(filepath.Join(tmp, name, "sub", "f")) {
+			t.Errorf("%s removed", name)
+		}
+	}
+}
+
+func TestCleanTmpPressureSkipsWhenCwdsUnknown(t *testing.T) {
+	f := newCleanFix(t)
+	tmp := zzTmp(t, f, map[string]time.Duration{"other": 4 * time.Hour})
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 5, nil }
+	f.r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 0, "unread zz-editor\ndone" }
+	rep := f.clean(t, false)
+	if !exists(filepath.Join(tmp, "other")) || len(removedPaths(rep, cleanTmp)) != 0 {
+		t.Fatalf("removed without the cwds: %+v", rep.Removed)
+	}
+	if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
+		return x.Path == tmp && strings.Contains(x.Reason, "pressure cleanup skipped") && strings.Contains(x.Reason, "zz-editor")
+	}) {
+		t.Errorf("the skip is not reported: %+v", rep.Kept)
+	}
+}
+
+func TestHealthWarnsTmpFull(t *testing.T) {
+	f := newCleanFix(t)
+	tmp := zzTmp(t, f, nil)
+	warn := func() *OwnerAlert {
+		for _, a := range f.r.OwnerChecks(time.Now()) {
+			if a.Kind == "hivemill-tmp" {
+				return &a
+			}
+		}
+		return nil
+	}
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 10, nil }
+	if a := warn(); a != nil {
+		t.Fatalf("warns at 90%%: %+v", a)
+	}
+	line := "temp used on " + f.r.Machine() + " " + tmp + ": "
+	if got := f.r.TmpUses(); len(got) != 1 || got[0].String() != line+"90%" {
+		t.Errorf("uses: %+v", got)
+	}
+	var out bytes.Buffer
+	f.clean(t, true).Print(&out)
+	if !strings.Contains(out.String(), line+"90%") {
+		t.Errorf("report lacks the temp use:\n%s", out.String())
+	}
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 9, nil }
+	if a := warn(); a == nil || !strings.Contains(a.Text, line+"91%") {
+		t.Fatalf("no warning at 91%%: %+v", a)
+	}
+	if _, err := f.s.db.Exec(`CREATE TABLE owner_alert_feed (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, kind TEXT NOT NULL,
+		ref TEXT, since TEXT NOT NULL, link TEXT, first_seen TEXT NOT NULL, closed TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := f.r.RaiseOwnerAlerts(time.Now(), f.r.OwnerChecks(time.Now())); err != nil || !slices.Contains(sent, "hivemill-tmp") {
+		t.Errorf("sent %v (%v)", sent, err)
+	}
+
+	// a session machine's temp filesystem counts as the last clean saw it
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 50, nil }
+	rep := &CleanReport{}
+	rep.merge("zz-worker", &CleanReport{Tmp: []TmpUse{{Path: "/tmp", UsedPct: 100}}})
+	f.r.recordDiskUsage(rep)
+	if a := warn(); a == nil || !strings.Contains(a.Text, "temp used on zz-worker /tmp: 100%") {
+		t.Errorf("no warning for the session machine: %+v", a)
+	}
+}
