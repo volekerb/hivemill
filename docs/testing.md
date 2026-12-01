@@ -14,7 +14,7 @@ Owner decision 2026-10-29 (T-0642): agents run only fast checks locally and take
 
 ## In CI
 
-CI runs the full sharded suite, go and integration (`docs/tests-and-ci.md`). Agents wait with `gh pr checks <pr> --watch` (coders: skill `coder-skills:ci-wait`) and read a red check with `gh run view <run> --log-failed`. Reviewers and QA judge the diff and the CI result; QA runs targeted checks for its acceptance criteria, not the suite.
+Since T-2255 (owner 2026-12-01) CI runs Go checks only: gofmt, vet, `go test`, build, the docs check and the Go test-count gate. No Python tests run in CI or in the remote gate (`docs/tests-and-ci.md`). Agents wait with `gh pr checks <pr> --watch` (coders: skill `coder-skills:ci-wait`) and read a red check with `gh run view <run> --log-failed`. Reviewers and QA judge the diff and the CI result; QA runs targeted checks for its acceptance criteria, not the suite.
 
 ## The merge gate
 
