@@ -469,6 +469,7 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 // NowRun is a run in flight or held.
 type NowRun struct {
 	FlowTask
+	Title    string  `json:"title,omitempty"` // this factory's own tasks
 	USD      float64 `json:"usd"`
 	Sessions int     `json:"sessions"`
 }

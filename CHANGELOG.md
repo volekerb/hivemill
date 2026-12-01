@@ -23,6 +23,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Added
 
+- **The Now page of `hivemill obs` opens with what waits for the owner.** A count, each held run and open question with its title, reason and PR button, the factory in one line, and a list of failed and stuck runs worth a look. The Running table shows task titles. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
+
 - **A task's page in `hivemill obs` shows its run by phase.** Build, gate, CI, judge and merge each have their time and cost; steps that repeat are one row with a count; a prompt step opens the prompt's text in place. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
 
 - **A Board page in `hivemill obs`.** `/board` shows a factory's tasks as cards in six columns (queued, working, in CI, to merge, held for you, done today), grouped by the reason they wait, with the title on every card and a link to the task. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
