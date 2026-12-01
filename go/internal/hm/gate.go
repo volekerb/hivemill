@@ -601,8 +601,14 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		// waiting here held the session's Stop hook until its 30-minute timeout whenever jobs were queued (2026-11-27,
 		// most sessions idle with no gate decision). A result already in is used; otherwise the merge step waits for it,
 		// never merges without a green result on this head, and a red one resumes the session (redCI).
-		note, err := r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		var note string
+		var err error
+		if !run.LocalCI.timedOut(rec.Head) { // a head that timed out twice is not run again
+			note, err = r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		}
 		switch {
+		case err == nil && run.LocalCI.timedOut(rec.Head): // nothing for the session to fix: the next pass asks the owner
+			rec.Checks["affected"] = fmt.Sprintf("local CI timed out twice on %.12s: the owner is asked", rec.Head)
 		case err == nil:
 			add("affected", run.LocalCI != nil && run.LocalCI.Head == rec.Head && run.LocalCI.RC == 0, note)
 		case errors.Is(err, errLocalCIRunning):

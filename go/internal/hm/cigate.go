@@ -19,6 +19,51 @@ type LocalCI struct {
 	Tail string `json:"tail"`
 	// Private: the public-text guard did not pass the whole log, so no part of it goes on the PR.
 	Private bool `json:"private,omitempty"`
+	// TimedOut: gate_cmd ended at the runner's time limit twice on this head. The owner decides; no session fixes it.
+	TimedOut bool `json:"timed_out,omitempty"`
+}
+
+func (c *LocalCI) timedOut(head string) bool { return c != nil && c.TimedOut && c.Head == head }
+
+// holdGateTimeout parks a run whose head timed out twice: one owner question with the end of the log, and no resume.
+func (r *Runner) holdGateTimeout(run *Run) {
+	why := fmt.Sprintf("the local gate timed out twice on head %.12s", run.LocalCI.Head)
+	if run.Eval {
+		r.fail(run, why)
+		return
+	}
+	if run.PRURL == "" {
+		run.PRURL = r.openPR(run) // checkHeld follows the PR
+	}
+	r.hold(run, why)
+	if s, err := r.sq(); err == nil {
+		tail := run.LocalCI.Tail
+		if len(tail) > 1500 {
+			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
+		}
+		r.fileHeldAsk(s, run, why+". The log ends:\n"+tail+"\n")
+	}
+	r.ownerAlert("hivemill-gate-timeout", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+}
+
+// atHead reports whether the run's worktree is at head.
+func (r *Runner) atHead(run *Run, head string) bool {
+	rc, at, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD")
+	return rc == 0 && at == head
+}
+
+// localCIPending reports whether a local CI job for the run's head (the one it was sent back with, or the one in its
+// worktree now) is queued or running. A job that cannot be looked at counts: nothing says it ended.
+func (r *Runner) localCIPending(run *Run) bool {
+	for _, j := range r.ciJobs() {
+		if j.Task != run.Task || j.Dropped || (j.Head != run.Head && !r.atHead(run, j.Head)) {
+			continue
+		}
+		if st, _, err := r.ciJobState(j); err != nil || (st != jobDone && st != jobFailed) {
+			return true
+		}
+	}
+	return false
 }
 
 // ciPending is Decide's hold reason for a head without a CI result.

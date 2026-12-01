@@ -505,3 +505,110 @@ func TestLocalCIJobOrphansOfReusedPID(t *testing.T) {
 		t.Fatalf("waited %s; killed %v", time.Since(from), zombie(pid))
 	}
 }
+
+// timeOut makes the running job of T-0001 look older than its limit and runs the pass's look at the jobs.
+func timeOut(t *testing.T, r *Runner) {
+	t.Helper()
+	j := theJob(t, r, "T-0001")
+	j.Started = time.Now().Add(-2 * time.Hour)
+	if err := r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	r.sweepLocalCI()
+}
+
+func TestLocalCITimeoutRequeuesNotRed(t *testing.T) {
+	f, dir := jobFake(t)
+	f.r.gated(f.run)
+	waitFor(t, "gate_cmd", func() bool { return started(dir) == "T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "the second start", func() bool { return started(dir) == "T-0001 T-0001" })
+	f.run.CI = nil // the next poll
+	f.r.gated(f.run)
+	if f.run.LocalCI != nil || f.run.State != Gated || f.run.CIRounds != 0 || len(f.comments) != 0 {
+		t.Fatalf("a first timeout is not red CI: %s %+v rounds %d comments %q", f.run.State, f.run.LocalCI, f.run.CIRounds, f.comments)
+	}
+	if !strings.HasSuffix(f.run.MergeHold, "(gate timed out, re-queued)") {
+		t.Fatalf("hold %q", f.run.MergeHold)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the result", ended(f.r, j))
+	f.run.CI = nil
+	f.r.gated(f.run)
+	if f.run.LocalCI == nil || f.run.LocalCI.RC != 0 || f.run.LocalCI.TimedOut || f.run.JudgeHead != headA {
+		t.Fatalf("local ci %+v, hold %q", f.run.LocalCI, f.run.MergeHold)
+	}
+}
+
+func TestLocalCISecondTimeoutAsksOwner(t *testing.T) {
+	// a Working run too: its gate left the job behind, and the owner is asked all the same
+	for _, state := range []string{Gated, Working} {
+		t.Run(state, func(t *testing.T) {
+			f, dir := jobFake(t)
+			f.run.State = state
+			if err := f.s.PutRun(f.run); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+				t.Fatal(err)
+			}
+			waitFor(t, "gate_cmd", func() bool { return started(dir) == "T-0001" })
+			timeOut(t, f.r)
+			waitFor(t, "the second start", func() bool { return started(dir) == "T-0001 T-0001" })
+			timeOut(t, f.r)
+			if _, err := f.r.Advance("T-0001", nil, false); err != nil {
+				t.Fatal(err)
+			}
+			run, err := f.s.Run("T-0001")
+			if err != nil || run.State != Held || run.CIRounds != 0 || run.Round != f.run.Round {
+				t.Fatalf("held, not resumed: %+v %v", run, err)
+			}
+			if started(dir) != "T-0001 T-0001" || len(f.r.ciJobs()) != 0 {
+				t.Fatalf("two runs only: %q", started(dir))
+			}
+			asks, err := f.s.Asks("open")
+			if err != nil || len(asks) != 1 || !strings.Contains(asks[0].Question, "timed out twice") ||
+				!strings.Contains(asks[0].Question, "zz-gate-output-line") {
+				t.Fatalf("asks %+v %v", asks, err)
+			}
+		})
+	}
+}
+
+func TestNoStallWhileLocalCIQueued(t *testing.T) {
+	f, dir := jobFake(t)
+	f.run.State, f.run.CIRounds, f.run.IdleNudges = Working, 1, 1
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	list := []Terminal{{Name: f.run.Agent, Status: "idle"}}
+	long := func() {
+		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		f.r.idleWatch(f.run, list)
+	}
+	j := theJob(t, f.r, "T-0001")
+	for _, queued := range []bool{false, true} {
+		if queued {
+			f.r.dropCIJob(j)
+			if err := f.r.saveCIJob(f.r.newCIJob(f.run, headA, j.Cmd, time.Hour, f.r.logDir(f.run))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		long()
+		if f.run.State != Working {
+			t.Fatalf("queued %v: stalled while CI is out: %s %q", queued, f.run.State, f.run.FailReason)
+		}
+	}
+	f.r.scheduleCIJobs()
+	j = theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 1)
+	waitFor(t, "the result", ended(f.r, j))
+	long()
+	if f.run.State != Failed || !strings.HasPrefix(f.run.FailReason, "stalled: ") {
+		t.Fatalf("with its CI done an idle session stalls: %s %q", f.run.State, f.run.FailReason)
+	}
+}

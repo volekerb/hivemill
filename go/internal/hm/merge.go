@@ -285,6 +285,10 @@ func (r *Runner) Merge(run *Run) {
 			r.endCIWait(run) // the result is in, whoever read it
 		}
 		r.postLocalCI(run)
+		if run.LocalCI.timedOut(in.Head) {
+			r.holdGateTimeout(run)
+			return
+		}
 		if d.Why == ciPending {
 			return
 		}

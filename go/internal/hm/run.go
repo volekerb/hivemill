@@ -545,6 +545,9 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		}
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
+	if run.LocalCI != nil && run.LocalCI.TimedOut {
+		run.LocalCI = nil // sent back by the owner: the head gets its gate again
+	}
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted = ""
@@ -697,7 +700,10 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	}
 	switch run.State {
 	case Working:
-		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
+		if c := run.LocalCI; c != nil && c.TimedOut && r.atHead(run, c.Head) {
+			r.postLocalCI(run)
+			r.holdGateTimeout(run)
+		} else if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
 			r.idleWatch(run, list)
 		}
 	case Gated:
@@ -765,6 +771,10 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			r.postLocalCI(run)
+			if run.LocalCI.timedOut(pr.HeadRefOid) {
+				r.holdGateTimeout(run)
+				return
+			}
 			verdict, failed = run.LocalCI.verdict(pr.HeadRefOid)
 		} else {
 			verdict, rows = ciRows(pr.Checks)
@@ -958,6 +968,10 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	}
 	run.IdleSince = ""
 	if run.IdleNudges >= 1 {
+		// sent back for red CI, and the CI of its head is still out: the session has nothing to do but wait
+		if run.CIRounds > 0 && r.localCIPending(run) {
+			return
+		}
 		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
 		return
 	}
