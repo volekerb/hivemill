@@ -113,3 +113,47 @@ func TestLocalNeverForwards(t *testing.T) {
 		t.Error("no coordinator: the call runs here")
 	}
 }
+
+func TestCloneMachineForwardsTheCoordinatorHome(t *testing.T) {
+	uh := t.TempDir()
+	dir := filepath.Join(uh, ".config", "hivemill")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "coordinator"), []byte("coord\nclone\n/srv/zz-home\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	none := func(string) string { return "" }
+	if c, h := coordinator(none, uh), cloneHome(none, uh); c != "coord" || h != "/srv/zz-home" {
+		t.Fatalf("coordinator %q, home %q", c, h)
+	}
+	got := strings.Join(cloneEnviron([]string{"FACTORY_HOME=/here", "FACTORY_LIVE_HOME=/here", "FACTORY_AGENT=a"}, "/srv/zz-home"), " ")
+	if got != "FACTORY_HOME=/srv/zz-home FACTORY_AGENT=a" {
+		t.Errorf("environment %q", got)
+	}
+}
+
+// A clone machine's pre-push hook has no database, only the directory marker: the config is the guard export, and a
+// missing export refuses the push.
+func TestCloneMachinePrePushConfigReadsTheGuardExport(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{filepath.Join("db", "factory.db"), "run"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := prePushConfig(home); err == nil {
+		t.Fatal("no guard export: no error")
+	}
+	export := `{"config": {"public_text_repos": "o/r", "scrub_terms_file": "/srv/zz-terms", "frozen_repos": "o/f"}}`
+	if err := os.WriteFile(filepath.Join(home, "run", "guard-export.json"), []byte(export), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := prePushConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["public_text_repos"] != "o/r" || got["scrub_terms_file"] != "/srv/zz-terms" {
+		t.Errorf("config %v", got)
+	}
+}
