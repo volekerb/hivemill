@@ -285,6 +285,10 @@ func (r *Runner) Merge(run *Run) {
 			r.endCIWait(run) // the result is in, whoever read it
 		}
 		r.postLocalCI(run)
+		if run.LocalCI.blocked(in.Head) {
+			r.holdGateTimeout(run)
+			return
+		}
 		if d.Why == ciPending {
 			return
 		}
@@ -520,12 +524,18 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // checkHeld finishes a held run whose PR the owner merged, fails one whose PR was closed, and sends an approved one on
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
+	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		run.PRURL = r.headPR(run, run.LocalCI.Head) // not found when it was held; it may be merged or closed by now
+	}
 	if run.PRURL == "" {
 		return
 	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return
+	}
+	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		r.postLocalCI(run) // posted once: this is for a post that failed, or had no PR yet
 	}
 	switch pr.State {
 	case "MERGED":
