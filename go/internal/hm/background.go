@@ -18,9 +18,10 @@ import (
 // the completion notification. backgroundBusy sees such a job in the transcript.
 
 // bgMarks are the substrings of the transcript lines that launch, stop or complete a background job.
-var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"status":"forked"`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
+var bgMarks = []string{`"backgroundTaskId"`, `"isAsync"`, `"status"`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
 
 var bgTaskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
+var bgStatus = regexp.MustCompile(`<status>([^<]+)</status>`)
 
 // backgroundBusy reports whether the transcript of the run's latest task session was written since t, or shows a
 // background job started less than the project's gate timeout ago that has not completed. An older job does not keep a
@@ -97,8 +98,11 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 		if json.Unmarshal(notice, &text) == nil {
 			for _, n := range strings.Split(text, "</task-notification>") {
 				// without a status it is news of a task that still runs
-				if m := bgTaskID.FindStringSubmatch(n); m != nil && strings.Contains(n, "<status>") {
-					delete(started, m[1])
+				if m, status := bgTaskID.FindStringSubmatch(n), bgStatus.FindStringSubmatch(n); m != nil && status != nil {
+					switch strings.TrimSpace(status[1]) {
+					case "completed", "failed", "stopped", "cancelled", "killed":
+						delete(started, m[1])
+					}
 				}
 			}
 		}

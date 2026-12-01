@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
 // A project's own gate command (`hivemill project add --gate CMD`): the gate's "affected" check runs it in the task
-// clone instead of ci/affected.py, so a non-Python project is tested with its own tools (pnpm, go, cargo, make ...).
+// clone instead of the native Go fallback, so each project is tested with its own tools (pnpm, go, cargo, make ...).
 
 // projectGate is the gate command and its timeout of a project ("" when it has none).
 func (r *Runner) projectGate(project string) (string, time.Duration) {
@@ -32,7 +34,14 @@ func (r *Runner) readProjectGate(project string) (string, time.Duration, error) 
 		return "", 0, err
 	}
 	if secs <= 0 {
-		secs = 3600
+		value, err := r.Store.CfgErr("local_ci_timeout_s")
+		if err != nil {
+			return cmd, 0, err
+		}
+		secs, err = strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || secs <= 0 {
+			secs = 3600
+		}
 	}
 	return cmd, time.Duration(secs) * time.Second, nil
 }

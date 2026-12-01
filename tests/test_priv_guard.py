@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "roles", "hooks", "worker-guard.py")
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from harness import rendered_settings_dir  # noqa: E402
-from guard_impl import hook_run
+from go_guard import hook_run
 
 SETTINGS = sorted(glob.glob(os.path.join(str(rendered_settings_dir()), "*.json")))
 DENY = ["Bash(sudo:*)", "Bash(su:*)", "Bash(doas:*)", "Bash(pkexec:*)", "Bash(docker:*)"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Translate Cursor Agent hook stdin into worker-guard.py's Claude PreToolUse shape.
+"""Translate Cursor Agent hook stdin into worker-guard's Claude PreToolUse shape.
 
 Cursor events (https://cursor.com/docs/hooks — beforeMCPExecution verified 2026-11-03):
   beforeShellExecution  — {command, cwd, sandbox}; expects JSON {permission: allow|deny|ask}
@@ -7,7 +7,7 @@ Cursor events (https://cursor.com/docs/hooks — beforeMCPExecution verified 202
   preToolUse            — {tool_name, tool_input, cwd, ...}; expects JSON {permission: allow|deny}
                           or exit 2 to deny (Claude-compatible)
 
-worker-guard.py expects Claude Code PreToolUse:
+worker-guard expects Claude Code PreToolUse:
   {tool_name: Bash|Read|Grep|Edit|Write|..., tool_input: {command|file_path|...}, cwd?}
   exit 0 allow, exit 2 deny (fail closed)
 
@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 
-GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker-guard.py")
+GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker-guard")
 
 # Cursor tool args may use any of these keys; the model chooses them — check all present values.
 PATH_KEYS = ("file_path", "path", "notebook_path", "target_notebook")
@@ -129,7 +129,7 @@ def _guard_payloads_for_all_paths(payload: dict, data: dict) -> list[dict]:
 
 
 def run_guard(payload: dict, role: str | None, hq: bool) -> subprocess.CompletedProcess:
-    argv = [sys.executable, GUARD]
+    argv = ["/bin/sh", GUARD]
     if hq:
         argv.append("--hq")
     if role:

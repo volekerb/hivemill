@@ -86,11 +86,13 @@ func wantBusy(t *testing.T, name string, run *Run) {
 func TestStallSkipsRunningBackgroundTask(t *testing.T) {
 	at := time.Now().Add(-20 * time.Minute)
 	for name, lines := range map[string][]string{
-		"shell":           {bgLaunch("b1", at)},
-		"agent":           {agentLaunch("a1", at)},
-		"monitor":         {monitorLaunch("m1", at)},
-		"forked skill":    {skillLaunch("a1", at)},
-		"one of two done": {bgLaunch("b1", at), agentLaunch("a1", at), bgDone("b1", "completed")},
+		"shell":                {bgLaunch("b1", at)},
+		"agent":                {agentLaunch("a1", at)},
+		"monitor":              {monitorLaunch("m1", at)},
+		"forked skill":         {skillLaunch("a1", at)},
+		"running notification": {bgLaunch("b1", at), bgDone("b1", "running")},
+		"spaced async fields":  {strings.ReplaceAll(agentLaunch("a1", at), "\":", "\": ")},
+		"one of two done":      {bgLaunch("b1", at), agentLaunch("a1", at), bgDone("b1", "completed")},
 		"news without a status": {bgLaunch("b1", at),
 			`{"type":"queue-operation","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}`},
 		"a notification quoted in a tool result": {bgLaunch("b1", at),

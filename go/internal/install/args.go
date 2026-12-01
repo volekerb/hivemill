@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Defaults and pins carried over from install.py.
+// Defaults and pins carried over from the Python installer.
 const (
 	DefaultRepoURL = "https://github.com/volekerb/hivemill.git"
 	DefaultPort    = 8765
@@ -25,7 +25,7 @@ type Args struct {
 	MaxAgents          string // decimal text of a positive integer, "" when not given
 	Port               int    // 0 when not given
 	NoSystemd, Linger  bool
-	// WithServe: macOS only, also install the hivemill.serve launchd job (Linux always installs the serve unit).
+	// WithServe is accepted and does nothing: there is no serve job to install.
 	WithServe bool
 	// ObsListen is the address `hivemill obs` binds, "" when not given (loopback).
 	ObsListen          string
@@ -65,7 +65,7 @@ options:
                        makes the read-only page readable by anyone on that network
   --no-systemd         skip the boot units (systemd user units; launchd agents on macOS)
   --no-boot-units      same as --no-systemd, the neutral name
-  --with-serve         macOS: also install the hivemill.serve launchd job (Linux always installs the serve unit)
+  --with-serve         accepted, does nothing (there is no serve job)
   --uninstall-boot-units  macOS: boot out hivemill.* and remove their plists (with --dry-run or --yes)
   --linger             also run loginctl enable-linger
   --no-scout           turn the scout off

@@ -272,25 +272,19 @@ func TestAffectedSubcommand(t *testing.T) {
 		_ = os.WriteFile(p, []byte(text), 0o644)
 	}
 	gitT(t, repo, nil, "init", "-q", "-b", "main")
-	smoke := []string{"test_db_layout.py", "test_inbox.py", "test_judge.py"}
-	for _, n := range append(smoke, "test_alpha.py", "test_gamma.py") {
-		write("tests/"+n, "# "+n+"\n")
-	}
-	for i := 0; i < 30; i++ {
-		write("tests/test_filler"+string(rune('a'+i))+".py", "# filler\n")
-	}
-	write("docs/a.md", "a\n")
+	write("go/go.mod", "module example.test/affected\n\ngo 1.23\n")
+	write("go/value.go", "package affected\n")
 	gitT(t, repo, nil, "add", "-A")
 	gitT(t, repo, nil, "commit", "-qm", "base")
 	gitT(t, repo, nil, "branch", "base")
-	write("tests/test_gamma.py", "# edited\n")
+	write("go/value.go", "package affected\n// changed\n")
 	gitT(t, repo, nil, "commit", "-qam", "change")
 	t.Setenv("FACTORY_HOME", t.TempDir()) // no DB: the smoke default
 	var out, errb bytes.Buffer
 	if code := Main([]string{"affected", "--root", repo, "--base", "base", "--list"}, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
-	if got := strings.Join(strings.Fields(out.String()), " "); got != "test_db_layout.py test_gamma.py test_inbox.py test_judge.py" {
+	if got := strings.Join(strings.Fields(out.String()), " "); got != "./..." {
 		t.Errorf("test file only change selects %q", got)
 	}
 	errb.Reset()
