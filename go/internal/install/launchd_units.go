@@ -11,17 +11,32 @@ import (
 	"os"
 	"path/filepath"
 	"text/template"
+	"time"
 )
 
-// ldLabels are the labels of the old-chain jobs. No template is left for them; they stay so that uninstall
-// removes them from a machine an earlier installer set up. bootunits.go adds the installed jobs.
+// ldLabels are the four launchd jobs, in bootstrap order. Each has a template <label>.plist.in.
 var ldLabels = []string{"hivemill.herdr-server", "hivemill.up", "hivemill.tick", "hivemill.serve"}
+
+// ldTickDeadline is the wall-clock limit of one tick. launchd has no TimeoutStartSec; this equals the systemd
+// TimeoutStartSec=240. The tick job's ProgramArguments are `<FactoryBin> tick --deadline 240s`; the --deadline
+// flag itself lands with M2b, this package only fixes the value and the argv.
+const ldTickDeadline = 240 * time.Second
+
+// ldDeadline formats d as the value of the tick --deadline argument (240s for ldTickDeadline).
+func ldDeadline(d time.Duration) string { return fmt.Sprintf("%ds", int(d/time.Second)) }
 
 // ldVars are the template inputs. Every path must be absolute.
 type ldVars struct {
 	FactoryHome string
 	Path        string // PATH of the job
 	LogDir      string // default FactoryHome/logs
+	HerdrBin    string
+	FactoryBin  string
+	// TickDeadline is the --deadline value of the tick job; default ldDeadline(ldTickDeadline).
+	TickDeadline string
+	// Caffeinate prefixes the herdr-server job with `/usr/bin/caffeinate -s`. Default false: the sleep decision
+	// is made in stage M2 on a Mac.
+	Caffeinate bool
 }
 
 // ldTemplates renders plists from <label>.plist.in files found in fsys (the repo's launchd/ directory).
@@ -61,7 +76,10 @@ func (t *ldTemplates) Render(label string, v ldVars) ([]byte, error) {
 	if v.LogDir == "" && v.FactoryHome != "" {
 		v.LogDir = filepath.Join(v.FactoryHome, "logs")
 	}
-	for name, p := range map[string]string{"FactoryHome": v.FactoryHome, "LogDir": v.LogDir} {
+	if v.TickDeadline == "" {
+		v.TickDeadline = ldDeadline(ldTickDeadline)
+	}
+	for name, p := range map[string]string{"FactoryHome": v.FactoryHome, "LogDir": v.LogDir, "HerdrBin": v.HerdrBin, "FactoryBin": v.FactoryBin} {
 		if !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("launchd: %s %q must be an absolute path (no ~ or relative)", name, p)
 		}
@@ -70,7 +88,7 @@ func (t *ldTemplates) Render(label string, v ldVars) ([]byte, error) {
 		return nil, errors.New("launchd: Path must not be empty")
 	}
 	var err error
-	for _, f := range []*string{&v.FactoryHome, &v.Path, &v.LogDir} {
+	for _, f := range []*string{&v.FactoryHome, &v.Path, &v.LogDir, &v.HerdrBin, &v.FactoryBin, &v.TickDeadline} {
 		if *f, err = ldEscape(*f); err != nil {
 			return nil, err
 		}
@@ -88,6 +106,19 @@ func (t *ldTemplates) Render(label string, v ldVars) ([]byte, error) {
 		return nil, fmt.Errorf("launchd: render %s: %w", label, err)
 	}
 	return out.Bytes(), nil
+}
+
+// RenderAll renders every label.
+func (t *ldTemplates) RenderAll(v ldVars) (map[string][]byte, error) {
+	m := map[string][]byte{}
+	for _, l := range ldLabels {
+		b, err := t.Render(l, v)
+		if err != nil {
+			return nil, err
+		}
+		m[l] = b
+	}
+	return m, nil
 }
 
 // ldPlistName is the file name of a label's plist.
