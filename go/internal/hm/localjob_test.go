@@ -777,3 +777,58 @@ func TestLocalCIJobDefaultLimit(t *testing.T) {
 		t.Fatalf("project override: %s %v", limit, err)
 	}
 }
+
+// ciQueueSecond fills the one slot with T-0001, queues T-0002 and T-0003 behind it (T-0002 passed its gate first), makes
+// a todo task depend on dep and frees the slot. It returns the task that started second.
+func ciQueueSecond(t *testing.T, third, dep string) string {
+	t.Helper()
+	f, dir := jobFake(t)
+	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	add := func(task, state, gated string) *Run {
+		run := *f.run
+		run.Task, run.State, run.Gated = task, state, gated
+		if err := f.s.PutRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		return &run
+	}
+	if err := f.r.localCI(f.run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI running since ") {
+		t.Fatalf("first: %v", err)
+	}
+	waitFor(t, "the first job", func() bool { return started(dir) == "T-0001" })
+	for _, run := range []*Run{add("T-0002", Gated, at(1)), add("T-0003", third, at(2))} {
+		if err := f.r.localCI(run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI queued since ") {
+			t.Fatalf("%s: %v", run.Task, err)
+		}
+	}
+	if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES('T-0004','G-001','waits','todo',?)`, `["`+dep+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	var got string
+	waitFor(t, "the second start", func() bool {
+		fs := strings.Fields(started(dir))
+		if len(fs) < 2 {
+			return false
+		}
+		got = fs[1]
+		return true
+	})
+	return got
+}
+
+func TestCIQueueUnblockersFirst(t *testing.T) {
+	if got := ciQueueSecond(t, Gated, "T-0003"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want T-0003 (a todo task depends on it)", got)
+	}
+}
+
+func TestCIQueueMergingFirst(t *testing.T) {
+	// T-0002 has an earlier gate; T-0002 has a dependent, T-0003 is merging.
+	if got := ciQueueSecond(t, Merging, "T-0002"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want the merging T-0003", got)
+	}
+}
