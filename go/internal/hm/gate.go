@@ -388,53 +388,33 @@ func (r *Runner) headPR(run *Run, head string) string {
 	return strings.TrimSpace(out)
 }
 
-// affected runs the project's affected tests (the selection of ci/affected.py of the factory repo, through its Go port
-// `hivemill affected`) and waits, not fails, while the box has no test slot or is over its load cap.
+// affected runs native Go validation; other projects must set a gate_cmd.
 func (r *Runner) affected(wt, base string) (bool, string) {
 	return r.affectedAt(place{r: r}, "", wt, base)
 }
 
-// affectedAt is affected where the worktree is; bin is the hivemill of a clone-mode machine.
 func (r *Runner) affectedAt(p place, bin, wt, base string) (bool, string) {
-	if rc, _, _ := p.git(wt, "cat-file", "-e", "origin/"+base+":ci/affected.py"); rc != 0 {
-		return true, "n/a: no ci/affected.py in this project"
+	self, err := SelfBinary()
+	if bin != "" {
+		self, err = bin, nil
 	}
-	deadline := time.Now().Add(time.Duration(cfgInt(r.Store, "gate_wait_s")) * time.Second)
-	for {
-		argv := []string{"python3", "ci/affected.py", "--base", "origin/" + base, "--quick", "--run"}
-		self, err := SelfBinary()
-		if bin != "" {
-			self, err = bin, nil
-		}
-		if err == nil && filepath.IsAbs(self) {
-			argv = []string{self, "affected", "--root", wt, "--base", "origin/" + base, "--quick", "--run"} // the Go port
-		}
-		rc, text := p.sh(wt, 30*time.Minute, cleanEnv(), argv...)
-		tail := lastLines(text, 8)
-		switch {
-		case rc == 4: // EXIT_BUDGET: what ran passed; slow or over-budget modules are left to CI
-			return true, "ran the fast part; slow modules left to CI (" + firstLine(lastLines(text, 1)) + ")"
-		case strings.Contains(text, "FULL needed"):
-			return true, "not run locally (" + firstLine(tail) + "); CI runs the full suite"
-		case rc == 0:
-			n := 0
-			for _, m := range ranRe.FindAllStringSubmatch(text, -1) {
-				v, _ := strconv.Atoi(m[1] + m[2])
-				n += v
-			}
-			if n == 0 && !strings.Contains(text, "no tests") {
-				return false, "ci/affected.py exited 0 but reported no tests run:\n" + tail
-			}
-			return true, fmt.Sprintf("ci/affected.py ok, ran %d tests", n)
-		case rc == 5 || strings.Contains(text, "test slot"):
-			if time.Now().After(deadline) {
-				return true, "undecided (" + firstLine(tail) + "); CI decides"
-			}
-			time.Sleep(time.Minute)
-		default:
-			return false, fmt.Sprintf("ci/affected.py exited %d:\n%s", rc, tail)
-		}
+	if err != nil || !filepath.IsAbs(self) {
+		return false, "native test gate binary unavailable; configure gate_cmd"
 	}
+	rc, text := p.sh(wt, 30*time.Minute, cleanEnv(), self, "affected", "--root", wt, "--base", "origin/"+base, "--run")
+	tail := lastLines(text, 8)
+	if rc != 0 {
+		return false, fmt.Sprintf("Go validation incomplete or failed (exit %d):\n%s", rc, tail)
+	}
+	n := 0
+	for _, m := range ranRe.FindAllStringSubmatch(text, -1) {
+		v, _ := strconv.Atoi(m[1] + m[2])
+		n += v
+	}
+	if n == 0 && !strings.Contains(text, "no tests: unchanged tree") {
+		return false, "native gate reported no completed tests:\n" + tail
+	}
+	return true, fmt.Sprintf("Go validation ok, ran %d tests", n)
 }
 
 func lastLines(s string, n int) string {

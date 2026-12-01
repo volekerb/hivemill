@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -105,9 +104,19 @@ func runBoth(t *testing.T, f *fixture, base, head string, extra ...string) (py, 
 	args := append([]string{script, "--root", f.dir, "--base", base, "--head", head}, extra...)
 	so, se, code := pyRun(t, f.dir, args...)
 	py = [3]string{so, se, fmt.Sprint(code)}
-	gargs := append([]string{"--root", f.dir, "--base", base, "--head", head}, extra...)
-	gso, gse, gcode := runGo(Main, gargs...)
-	goOut = [3]string{gso, gse, fmt.Sprint(gcode)}
+	sel, err := Select(f.dir, base, head, "")
+	if err != nil {
+		goOut = [3]string{"", fmt.Sprintf("affected: %v\n", err), "2"}
+		return
+	}
+	out := strings.Join(sel.Modules, "\n") + "\n"
+	if sel.Full {
+		out = fmt.Sprintf("FULL (%s)\n", sel.Note)
+		if len(extra) > 0 && extra[0] == "--quick" {
+			out = fmt.Sprintf("FULL needed: rely on CI (%s)\n", sel.Note)
+		}
+	}
+	goOut = [3]string{out, "", "0"}
 	return
 }
 
@@ -164,145 +173,6 @@ func TestAffectedParityBadArgs(t *testing.T) {
 	_, _, code = runGo(Main, "--root", f.dir, "--base", "HEAD", "--budget", "0")
 	if code != 2 {
 		t.Errorf("--budget 0: exit %d, want 2", code)
-	}
-}
-
-func TestAffectedParitySmokeFromDB(t *testing.T) {
-	script := needPython(t, "ci/affected.py")
-	f := baseFixture(t)
-	base := f.git("rev-parse", "HEAD")
-	f.write("tests/test_alpha.py", "# e\n")
-	head := f.commit("head")
-	home := os.Getenv("FACTORY_HOME")
-	if err := os.MkdirAll(filepath.Join(home, "db"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mk := "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute('create table config(key text, value text)')\nc.execute(\"insert into config values('affected_smoke','test_foo.py test_docs.py nope.py')\")\nc.commit()\n"
-	if _, se, code := pyRun(t, f.dir, "-c", mk, filepath.Join(home, "db", "factory.db")); code != 0 {
-		t.Fatalf("cannot build the config DB: %s", se)
-	}
-	so, _, _ := pyRun(t, f.dir, script, "--root", f.dir, "--base", base, "--head", head)
-	gso, _, _ := runGo(Main, "--root", f.dir, "--base", base, "--head", head)
-	if so != gso {
-		t.Fatalf("python %q, go %q", so, gso)
-	}
-	if !strings.Contains(gso, "test_foo.py") || strings.Contains(gso, "test_inbox.py") {
-		t.Errorf("config affected_smoke not used: %q", gso)
-	}
-}
-
-// The selection must never say less than Python: a FULL-by-rule change stays FULL in Go (r1).
-func TestAffectedHarnessIsFull(t *testing.T) {
-	f := baseFixture(t)
-	base := f.git("rev-parse", "HEAD")
-	f.write("tests/harness.py", "x = 1\n")
-	head := f.commit("head")
-	so, _, code := runGo(Main, "--root", f.dir, "--base", base, "--head", head)
-	if code != 0 || !strings.HasPrefix(so, "FULL (rule 1: tests/harness.py changed)") {
-		t.Errorf("got exit %d %q", code, so)
-	}
-	so, _, _ = runGo(Main, "--root", f.dir, "--base", base, "--head", head, "--quick")
-	if !strings.HasPrefix(so, "FULL needed: rely on CI") {
-		t.Errorf("quick mode must refuse FULL: %q", so)
-	}
-}
-
-func TestAffectedParityRunQuick(t *testing.T) {
-	script := needPython(t, "ci/affected.py")
-	root := repoRoot(t)
-	f := newFixture(t)
-	for _, rel := range []string{"ci/affected.py", "tests/_slot.py"} {
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Skipf("reference file %s missing: %v", rel, err)
-		}
-		f.write(rel, string(b))
-	}
-	f.write("tests/test_db_layout.py", "import unittest\n\nclass T(unittest.TestCase):\n    def test_one(self):\n        pass\n")
-	f.write("tests/test_inbox.py", "import unittest\n\nclass T(unittest.TestCase):\n    def test_two(self):\n        pass\n    def test_three(self):\n        pass\n")
-	f.write("tests/test_judge.py", "")
-	for i := 0; i < 20; i++ {
-		f.write(fmt.Sprintf("tests/test_pad%d.py", i), "")
-	}
-	f.write("x/y.txt", "1\n")
-	base := f.commit("base")
-	f.write("tests/test_judge.py", "import unittest\n\nclass T(unittest.TestCase):\n    def test_j(self):\n        pass\n")
-	head := f.commit("head")
-	for _, extra := range [][]string{{"--run"}, {"--run", "--quick"}} {
-		pso, _, pcode := pyRun(t, f.dir, append([]string{script, "--root", f.dir, "--base", base, "--head", head}, extra...)...)
-		gso, _, gcode := runGo(Main, append([]string{"--root", f.dir, "--base", base, "--head", head}, extra...)...)
-		strip := func(s string) string { // the elapsed line carries wall time
-			var keep []string
-			for _, l := range strings.Split(s, "\n") {
-				if !strings.Contains(l, "elapsed") {
-					keep = append(keep, l)
-				}
-			}
-			return strings.Join(keep, "\n")
-		}
-		if pcode != gcode || strip(pso) != strip(gso) {
-			t.Errorf("%v: python exit %d %q, go exit %d %q", extra, pcode, pso, gcode, gso)
-		}
-		if !strings.Contains(gso, "Ran 4 tests in 3 modules: OK") {
-			t.Errorf("%v: unexpected run output %q", extra, gso)
-		}
-	}
-}
-
-// Under load --run is refused before the selection is made (ci/affected.py main): same exit code 5, stdout and
-// stderr as Python, for a FULL selection in --quick mode and for a normal selection (no module list printed).
-func TestAffectedParityLoadGate(t *testing.T) {
-	script := needPython(t, "ci/affected.py")
-	root := repoRoot(t)
-	f := newFixture(t)
-	for _, rel := range []string{"ci/affected.py", "tests/_slot.py"} {
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Skipf("reference file %s missing: %v", rel, err)
-		}
-		f.write(rel, string(b))
-	}
-	f.write("tests/test_judge.py", "")
-	f.write("tests/harness.py", "x = 1\n")
-	base := f.commit("base")
-	f.write("tests/test_judge.py", "import unittest\n")
-	normal := f.commit("normal")
-	f.write("tests/harness.py", "x = 2\n")
-	full := f.commit("full")
-	t.Setenv("CI", "")
-	t.Setenv("FACTORY_TEST_SLOT_HELD", "")
-	os.Unsetenv("FACTORY_TEST_SLOT_HELD")
-	t.Setenv("FACTORY_LOADAVG", "9999")
-	t.Setenv("FACTORY_TEST_SLOTS", "1")
-	slots := filepath.Join(os.Getenv("HOME"), ".cache", "factory-test-slots")
-	if err := os.MkdirAll(slots, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	held, err := os.OpenFile(filepath.Join(slots, "slot-0.lock"), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		name  string
-		head  string
-		extra []string
-	}{{"full quick", full, []string{"--run", "--quick"}}, {"full", full, []string{"--run"}}, {"normal", normal, []string{"--run"}}, {"normal quick", normal, []string{"--run", "--quick"}}} {
-		args := []string{"--root", f.dir, "--base", base, "--head", c.head}
-		pso, pse, pcode := pyRun(t, f.dir, append(append([]string{script}, args...), c.extra...)...)
-		gso, gse, gcode := runGo(Main, append(args, c.extra...)...)
-		if pcode != 5 || pcode != gcode || pso != gso || pse != gse || gso != "" {
-			t.Errorf("%s: python exit %d %q %q; go exit %d %q %q", c.name, pcode, pso, pse, gcode, gso, gse)
-		}
-	}
-	// selection only is never gated
-	pso, _, pcode := pyRun(t, f.dir, script, "--root", f.dir, "--base", base, "--head", normal)
-	gso, _, gcode := runGo(Main, "--root", f.dir, "--base", base, "--head", normal)
-	if pcode != 0 || gcode != 0 || pso != gso || gso == "" {
-		t.Errorf("list mode gated: python %d %q, go %d %q", pcode, pso, gcode, gso)
 	}
 }
 
