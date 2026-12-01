@@ -3,6 +3,7 @@
 # Runs on macOS stock bash 3.2 and on Linux bash. JSON, credentials, redaction and the ASC calls live in the Node
 # helpers next to this file (config.mjs, creds.mjs, redact.mjs, summary.mjs, asc.mjs, what-to-test.mjs); this file
 # only sequences them. Project values come from .hivemill/ios-release.json, credentials from the user's own setup.
+set +ax # a trace (bash -x) would print the keychain password; allexport would hand it to child processes
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -92,8 +93,15 @@ REDACT_VALUES=""
 CRED_ID=""
 CRED_ISSUER=""
 CRED_PATH=""
+KC_PATH=""
+KC_PASS_FILE=""
+unset KC_PASS # never inherit an exported variable: the password must stay out of every child's environment
+KC_PASS=""
+KC_RESTORE=0
+KC_LOCK=""
+KC_ORIG=()
 
-redact_stream() { HIVEMILL_REDACT_VALUES="$REDACT_VALUES" node "$HERE/redact.mjs"; }
+redact_stream() { HIVEMILL_REDACT_VALUES="$REDACT_VALUES" HIVEMILL_REDACT_LITERALS="$KC_PASS" node "$HERE/redact.mjs"; }
 redact_file() { if [ -s "$1" ]; then redact_stream < "$1" >&2; fi; }
 # log: our own static text. logr: anything that may contain external text or credential values.
 log() { printf '%s\n' "$*" >&2; }
@@ -104,7 +112,7 @@ emit_summary() {
   [ "$rc" -ne 0 ] || ok=true
   if [ -n "$TMP" ] && command -v node >/dev/null 2>&1; then
     printf '%s' "$ERR_MSG" > "$TMP/error"
-    if HIVEMILL_REDACT_VALUES="$REDACT_VALUES" node "$HERE/summary.mjs" --ok "$ok" --exit-code "$rc" --mode "$MODE_NAME" \
+    if HIVEMILL_REDACT_VALUES="$REDACT_VALUES" HIVEMILL_REDACT_LITERALS="$KC_PASS" node "$HERE/summary.mjs" --ok "$ok" --exit-code "$rc" --mode "$MODE_NAME" \
       --signing "$SIGNING" --marketing-version "$VERSION" --build "$BUILD" --build-id "$BUILD_ID" --commit "$COMMIT" \
       --error-file "$TMP/error" --groups-file "$TMP/groups"; then
       return 0
@@ -117,6 +125,11 @@ on_exit() {
   local rc=$?
   trap - EXIT
   set +e
+  trap '' INT TERM HUP # a second Ctrl-C must not stop the cleanup
+  if [ "$KC_RESTORE" = 1 ]; then
+    security list-keychains -d user -s "${KC_ORIG[@]}" </dev/null >/dev/null 2>&1 || log "release.sh: could not restore the keychain search list"
+  fi
+  if [ -n "$KC_LOCK" ]; then rmdir "$KC_LOCK" 2>/dev/null || log "release.sh: could not remove the signing keychain lock"; fi
   emit_summary "$rc"
   if [ -n "$WT" ] && [ -n "$REPO_TOP" ]; then
     git -C "$REPO_TOP" worktree remove --force "$WT" >/dev/null 2>&1
@@ -160,6 +173,65 @@ run_streamed() {
   shift 2
   ( set +e; cd "$dir" || { echo 1 > "$TMP/rc"; exit 0; }; "$@"; echo $? > "$TMP/rc" ) 2>&1 | redact_stream | tee "$out" >&2
   return "$(cat "$TMP/rc")"
+}
+
+# ---- the dedicated signing keychain (signingKeychain in the config) ----
+# security never gets a terminal or stdin, and a locked keychain is unlocked with -p, so nothing opens a dialog.
+# The password is an argument of unlock-keychain only; it is never logged and is in the redaction list.
+unlock_keychain() {
+  [ -n "$KC_PATH" ] || return 0
+  security unlock-keychain -p "$KC_PASS" "$KC_PATH" </dev/null > "$TMP/kc.out" 2>&1 || {
+    redact_file "$TMP/kc.out"
+    fail 4 "cannot unlock the signing keychain $KC_PATH: wrong password in $KC_PASS_FILE, or no such keychain"
+  }
+}
+
+read_keychain_password() {
+  [ -f "$KC_PASS_FILE" ] && [ -r "$KC_PASS_FILE" ] || fail 4 "the signing keychain password file is missing or unreadable: $KC_PASS_FILE"
+  case "$(ls -ldL "$KC_PASS_FILE")" in
+    -???------*) ;;
+    *) fail 4 "refusing $KC_PASS_FILE: others can access it; run chmod 600 $KC_PASS_FILE" ;;
+  esac
+  IFS= read -r KC_PASS < "$KC_PASS_FILE" || true # a last line without a newline is still read
+  KC_PASS="${KC_PASS%$'\r'}" # a file with CRLF line ends
+  [ -n "$KC_PASS" ] || fail 4 "the signing keychain password file is empty: $KC_PASS_FILE"
+}
+
+# Unlock, put the keychain first in the user search list (restored by on_exit), and require a usable identity.
+use_keychain() {
+  local line new lock_dir quoted_path
+  lock_dir="$HOME/Library/Caches/hivemill/ios-release-keychain.lock"
+  (umask 077; mkdir -p "$(dirname "$lock_dir")") || fail 4 "cannot prepare the signing keychain lock"
+  (umask 077; mkdir "$lock_dir") 2>/dev/null || fail 4 "signing keychain is in use, or a previous release left its lock: $lock_dir"
+  KC_LOCK="$lock_dir"
+  unlock_keychain
+  security list-keychains -d user </dev/null > "$TMP/kc.list" 2> "$TMP/kc.out" || {
+    redact_file "$TMP/kc.out"
+    fail 4 "cannot read the user keychain search list"
+  }
+  new=("$KC_PATH")
+  quoted_path='^[[:space:]]*"[^"]+"[[:space:]]*$'
+  while IFS= read -r line; do
+    [ -n "${line//[[:space:]]/}" ] || continue
+    [[ "$line" =~ $quoted_path ]] || fail 4 "cannot parse the user keychain search list; not changing it"
+    line="${line#*\"}"
+    line="${line%\"*}"
+    [ -n "$line" ] || continue
+    KC_ORIG+=("$line")
+    [ "$line" = "$KC_PATH" ] || new+=("$line")
+  done < "$TMP/kc.list"
+  # An empty list means the output was not understood: setting it could drop the login keychain for good.
+  [ ${#KC_ORIG[@]} -gt 0 ] || fail 4 "the user keychain search list is empty; not changing it"
+  KC_RESTORE=1
+  security list-keychains -d user -s "${new[@]}" </dev/null > "$TMP/kc.out" 2>&1 || {
+    redact_file "$TMP/kc.out"
+    fail 4 "cannot add the signing keychain to the user search list"
+  }
+  security find-identity -v -p codesigning "$KC_PATH" </dev/null > "$TMP/kc.out" 2>&1 || {
+    redact_file "$TMP/kc.out"
+    fail 4 "cannot list the identities in the signing keychain $KC_PATH"
+  }
+  grep -qE '^[[:space:]]*[1-9][0-9]* valid identities found' "$TMP/kc.out" || fail 4 "no valid code signing identity in the signing keychain $KC_PATH"
 }
 
 # ---- step 1: tools, config, credentials ----
@@ -213,6 +285,16 @@ $CRED_ISSUER
 $CRED_PATH"
 # The credentials are only ever passed as per-command prefixes (asc) or as xcodebuild arguments in apiKey mode.
 unset ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH
+
+# Before any xcodebuild call, so a bad password stops the run early. A resume signs nothing; a dry run only reads the file.
+if [ -z "$RESUME" ]; then
+  KC_PATH="$(cfg signingKeychain.path)"
+  if [ -n "$KC_PATH" ]; then
+    KC_PASS_FILE="$(cfg signingKeychain.passwordFile)"
+    read_keychain_password
+    [ "$DRY" = 1 ] || use_keychain
+  fi
+fi
 
 SUBMIT_EXT="$(cfg submitExternal)"
 cfg_list testerGroup.selectors
@@ -402,6 +484,7 @@ ARCHIVE_CMD=("${XB_PREFIX[@]}" archive "${TARGET_ARGS[@]}" -scheme "$SCHEME" -co
   -destination generic/platform=iOS -archivePath "$ARCHIVE_PATH" -allowProvisioningUpdates "CURRENT_PROJECT_VERSION=$BUILD")
 EXPORT_CMD=("${XB_PREFIX[@]}" -exportArchive -archivePath "$ARCHIVE_PATH" -exportPath "$EXPORT_PATH"
   -exportOptionsPlist "$PLIST" -allowProvisioningUpdates)
+if [ -n "$KC_PATH" ]; then ARCHIVE_CMD+=("OTHER_CODE_SIGN_FLAGS=--keychain $KC_PATH"); fi
 if [ ${#AUTH_ARGS[@]} -gt 0 ]; then
   ARCHIVE_CMD+=("${AUTH_ARGS[@]}")
   EXPORT_CMD+=("${AUTH_ARGS[@]}")
@@ -476,13 +559,15 @@ if [ -z "$RESUME" ]; then
     i=$((i + 1))
   done
 
-  # step 5: archive
+  # step 5: archive (unlock again: the gates may have outlasted the keychain's auto-lock)
+  unlock_keychain
   logr "archive: ${ARCHIVE_CMD[*]}"
   rc=0
   run_streamed "$TMP/archive.log" "$BUILD_DIR" "${ARCHIVE_CMD[@]}" || rc=$?
   [ "$rc" -eq 0 ] || fail 7 "xcodebuild archive failed (exit $rc)"
 
   # step 6: export and upload
+  unlock_keychain
   logr "export: ${EXPORT_CMD[*]}"
   rc=0
   run_streamed "$TMP/export.log" "$BUILD_DIR" "${EXPORT_CMD[@]}" || rc=$?

@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { redact } from "../redact.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const REDACT = fileURLToPath(new URL("../redact.mjs", import.meta.url));
 const JWT = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJ4In0.c2lnbmF0dXJl";
@@ -48,5 +51,19 @@ describe("redact.mjs stdin filter", () => {
   it("has no off switch: an env var named like one changes nothing", () => {
     const r = spawnSync("node", [REDACT], { input: `${JWT}\n`, encoding: "utf8", env: { PATH: process.env.PATH, HIVEMILL_REDACT: "off", HIVEMILL_NO_REDACT: "1" } });
     assert.equal(r.stdout, "[REDACTED]\n");
+  });
+});
+
+describe("summary literals", () => {
+  it("the summary CLI masks a literal secret in the error text", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "summary-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "error");
+    fs.writeFileSync(file, "helper said kc/PLACEHOLDER");
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../summary.mjs", import.meta.url)), "--error-file", file], {
+      env: { HIVEMILL_REDACT_LITERALS: "kc/PLACEHOLDER" },
+      encoding: "utf8",
+    });
+    assert.equal(JSON.parse(r.stdout).error, "helper said [REDACTED]");
   });
 });
