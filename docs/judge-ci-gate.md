@@ -90,3 +90,11 @@ When a project's stored `gate_timeout_s` is not positive, `local_ci_timeout_s`
 (default 3600 seconds) supplies the limit. Existing positive project limits win;
 new projects normally store 3600, so changing the fallback does not shorten those
 jobs. A failed configuration read is an error, not an unbounded job.
+
+## Native main gate after merge
+
+For `ci_gate none` projects with a nonempty `gate_cmd`, the native runner queues that command on the fetched base-branch head after a merge. It runs in a detached worktree, shares the `local_ci_jobs` cap, and queues behind judged PR jobs. One main job runs per project; a newer head replaces a queued older head. Logs live under `state/hivemill/mainci/<project>/<head>/`.
+
+A successful result clears only this project's recorded failure, and only when its tested head includes the failing commit. Projects sharing a repository must each recover before its local-main freeze clears. An unrelated monitor's failure remains intact. A nonzero result records the head and alerts the owner with PRs merged since the last green head. Timeouts use the same persistent single-retry budget as other local jobs; lost jobs also have a bounded restart. A failed job start alerts without claiming a test failure.
+
+`red_main_freeze=1` enables the merge hold. Use `hivemill redmain fix OWNER/NAME T-id` to designate the fix task; all other merge checks still apply. These local failure records are not auto-reverted. Disabling a project's gate does not clear an existing failure or transfer it to the retired Python monitor: restore its gate and merge a designated fix to verify recovery. Do not run the legacy Python red-main monitor against the same database. This native gate currently executes on the coordinator's project clone.
