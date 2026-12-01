@@ -275,6 +275,7 @@ type obsPage struct {
 	Tasks     []*ObsTask
 	Task      *ObsTask
 	TaskTitle string
+	Run       *RunView
 	Sessions  []*ObsSession
 	Session   *ObsSession
 	Events    []Event
@@ -696,6 +697,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
+		p.Run = runView(s.traceV1(o, t), o.Now)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
