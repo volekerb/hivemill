@@ -88,6 +88,48 @@ class GateShards(unittest.TestCase):
         self.assertEqual(run(self.tree, 0, self.report).returncode, 2)
 
 
+# A stand-in ci/shard.py: `run` copies fake/shard-I.json to --out, `verify` passes.
+FAKE_SHARD = """import shutil, sys
+a = sys.argv[1:]
+if a[0] == "run":
+    shutil.copy("fake/shard-%s.json" % a[a.index("--shard") + 1], a[a.index("--out") + 1])
+"""
+
+
+class TestSlowest(unittest.TestCase):
+    def gate(self, *reports):
+        """Run the gate over one fake shard per entry of `reports` ({module: seconds}, or a raw report text)."""
+        tree = Path(tempfile.mkdtemp(prefix="zz-test-gate-shards-"))
+        self.addCleanup(shutil.rmtree, tree, True)
+        for d in ("ci", "fake", "out"):
+            (tree / d).mkdir()
+        (tree / "ci" / "shard.py").write_text(FAKE_SHARD)
+        for i, r in enumerate(reports, 1):
+            text = r if isinstance(r, str) else json.dumps({"tests": len(r), "seconds": r})
+            (tree / "fake" / f"shard-{i}.json").write_text(text)
+        p = run(tree, len(reports), tree / "out")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for i, r in enumerate(reports, 1):  # a report whose tests cannot be counted is named, not silently skipped
+            if isinstance(r, str) and '"tests"' not in r:
+                self.assertIn(f"shard-{i}.json not counted", p.stderr)
+        return p.stdout, json.loads((tree / "out" / "summary.json").read_text())["slowest"]
+
+    def test_slowest_top_twenty(self):
+        secs = {f"test_{i:02}.py": float(i) for i in range(1, 26)}
+        out, slow = self.gate(dict(list(secs.items())[::2]), dict(list(secs.items())[1::2]))
+        self.assertEqual(slow, [{"module": f"test_{i:02}.py", "s": float(i)} for i in range(25, 5, -1)])
+        lines = out.splitlines()
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("gate shards: 2 shards, 25 tests"))
+        self.assertEqual(lines[at + 1:], [f"gate slowest: {m['s']} s {m['module']}" for m in slow])
+
+    def test_slowest_missing_report(self):
+        # self.gate asserts exit 0: with `verify` passing, only the reading of the reports could fail the gate
+        for bad in ("{not json", "[]", '{"tests": 1}', '{"tests": 1, "seconds": {"test_x.py": null}}'):
+            with self.subTest(bad=bad):
+                _, slow = self.gate({"test_a.py": 2.0}, bad, {"test_b.py": 3.0})
+                self.assertEqual(slow, [{"module": "test_b.py", "s": 3.0}, {"module": "test_a.py", "s": 2.0}])
+
+
 # T-1633: ci/remote_gate.sh, the remote gate. ssh is the process boundary: a stub on PATH runs the "remote" command
 # locally under a temp fake remote home, so these run without the remote host. The fake tree is tiny, so every real step of
 # the remote driver fails fast; the tests check the contract around the steps (refusals, count, cleanup, lock, env).

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"factory/go/internal/cli/pydefaults"
+	"factory/go/internal/store/pydefaults"
 )
 
 func main() {
