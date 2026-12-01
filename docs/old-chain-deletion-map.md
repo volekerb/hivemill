@@ -350,3 +350,20 @@ Only a valid authorized add initializes missing lesson tables.
 Link/apply and automatic post-merge application are still pending. There is no
 native command to mark a lesson applied without the forthcoming merged-link
 checks. Legacy lesson lifecycle tests remain until that integration is complete.
+
+### Native lesson links and application
+
+`hivemill lesson link ID (--task TASK|--pr URL) [--via METHOD]` and `lesson apply
+ID [--note TEXT]` now validate application evidence. A task's done flag is not
+proof: a successful non-evaluation native merged run supplies its PR and merge
+time; only tasks with no native run may use a historical judge merge verdict.
+Direct PR links query GitHub and require a matching canonical URL plus a valid
+merge timestamp. Every link must be merged before application.
+
+Application checks the lesson and link snapshot again inside its transaction,
+then commits link stamps, applied state and audit together. Failures leave state
+unchanged. Duplicate links are refused; adding new work to an applied or verified
+lesson requires reopening first (stricter than the legacy CLI). Worker and planner
+mutation restrictions remain; lead access includes link/apply but not verify.
+Automatic post-merge application is still pending. Legacy lifecycle coverage is
+retained until that integration and its failure/retry behavior are validated.
