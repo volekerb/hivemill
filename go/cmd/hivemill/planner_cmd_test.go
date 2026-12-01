@@ -49,9 +49,9 @@ func TestPlannerSessionPermissions(t *testing.T) {
 	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", "1. b - cmd:true => exit 0"); code != 3 || !strings.Contains(errs, "active run") {
 		t.Errorf("update of a running task: exit %d %q", code, errs)
 	}
-	// the owner answers
+	// the owner answers, from a shell that is not an agent session
 	t.Setenv("FACTORY_AGENT", "")
-	t.Setenv("CLAUDECODE", "") // set in an agent session, where an answer is the director's
+	t.Setenv("CLAUDECODE", "")
 	if out := c.ok("ask", "answer", "2", "yes,", "ship", "it"); !strings.Contains(out, "question #2 answered") {
 		t.Errorf("answer: %q", out)
 	}
@@ -94,6 +94,20 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 	for _, want := range []string{"<string>hivemill.digest</string>", "digest --send", "<key>StartCalendarInterval</key>", home + "/logs/hivemill.digest.log"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("plist lacks %q", want)
+		}
+	}
+}
+
+// Acknowledgement is the only planner lifecycle command delegated to the planner.
+func TestPlannerAcknowledgementPermission(t *testing.T) {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}} {
+		if !plannerMay(args) {
+			t.Errorf("refused %v", args)
+		}
+	}
+	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"planner", "wake"}, {"config", "projects", "www"}, {"merge", "T-0001"}} {
+		if plannerMay(args) {
+			t.Errorf("allowed %v", args)
 		}
 	}
 }

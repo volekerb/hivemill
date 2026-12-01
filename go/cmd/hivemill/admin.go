@@ -402,14 +402,23 @@ func printFail(w io.Writer, run *hm.Run) {
 	}
 }
 
-// gateProblems joins the problems of a gate block. They share about 600 bytes, so a long command output in one does not
-// hide the others.
+// gateProblems bounds the whole summary, sharing space between the first six problems.
 func gateProblems(problems []string) string {
-	out := make([]string, len(problems))
-	for i, p := range problems {
-		out[i] = oneLine(p, max(600/len(problems), 80))
+	shown := problems
+	suffix := ""
+	if len(shown) > 6 {
+		shown = shown[:6]
+		suffix = fmt.Sprintf("; ... (%d more)", len(problems)-len(shown))
 	}
-	return strings.Join(out, "; ")
+	if len(shown) == 0 {
+		return ""
+	}
+	budget := (600 - len(suffix) - 2*(len(shown)-1)) / len(shown)
+	out := make([]string, len(shown))
+	for i, p := range shown {
+		out[i] = oneLine(p, budget-3)
+	}
+	return strings.Join(out, "; ") + suffix
 }
 
 // ansiSeq matches CSI sequences and OSC ones (hyperlinks, window titles).
@@ -656,7 +665,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			if b, err := r.LastGateBlock(run); err != nil {
 				fmt.Fprintf(stdout, "last gate block: unavailable (%v)\n", err)
 			} else if b != nil {
-				fmt.Fprintf(stdout, "last gate block: %s %s\n", b.TS, or(gateProblems(b.Problems), "(no reason recorded)"))
+				fmt.Fprintf(stdout, "last gate block: %s %s\n", oneLine(b.TS, 40), or(gateProblems(b.Problems), "(no reason recorded)"))
 			}
 		}
 	case "update":

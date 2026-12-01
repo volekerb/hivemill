@@ -35,8 +35,8 @@ const (
 var fullDefs = map[string]bool{"SCHEMA": true, "DEFAULT_CONFIG": true, "main": true, "db": true}
 
 // TestTreeLints are the modules that scan every tests/*.py or every tracked file (see ci/affected.py).
-var TestTreeLints = []string{"test_guard_impl_coverage.py", "test_git_env_hermetic.py", "test_repo_hygiene.py",
-	"test_no_duplicate_defs.py", "test_skilleval_vendor.py", "test_skilleval_tasks.py", "test_scrub_clean.py"}
+var TestTreeLints = []string{"test_git_env_hermetic.py", "test_repo_hygiene.py",
+	"test_no_duplicate_defs.py", "test_scrub_clean.py"}
 
 // Error is a git or parse failure; the message says what to do next.
 type Error struct{ Msg string }

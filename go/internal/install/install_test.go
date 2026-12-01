@@ -645,6 +645,36 @@ func TestPinnedTablesMatchTheReference(t *testing.T) {
 	}
 }
 
+// The installer never elevates, never binds wide and never takes a token as an argument.
+func TestSourceHasNoElevationWideBindOrTokenFlag(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sudo []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		if strings.Contains(src, "0.0.0."+"0") || regexp.MustCompile(`--(gh-)?token\b`).MatchString(src) {
+			t.Errorf("%s: wide bind or token flag", f)
+		}
+		for _, ln := range strings.Split(src, "\n") {
+			if regexp.MustCompile(`\bsudo\b`).MatchString(ln) {
+				sudo = append(sudo, strings.TrimSpace(ln))
+			}
+		}
+	}
+	if len(sudo) != 1 || !strings.HasPrefix(sudo[0], "aptHint ") {
+		t.Errorf("sudo only in the apt hint: %q", sudo)
+	}
+}
+
 func TestAgentStatusParsing(t *testing.T) {
 	got := agentStatus("NAME ORG ROLE STATUS\nboss claude boss live\nshort\ndirector claude director queued\n")
 	if got["boss"] != "live" || got["director"] != "queued" || len(got) != 2 {

@@ -1,6 +1,6 @@
 # Linux-only dependency inventory for the macOS port (G-049 SC1)
 
-Status: inventory, no code change. Measured on `origin/main` at `94bd93d9e` plus the merge of the T-1535 branch (docs only).
+Status: inventory, no code change. Measured on `origin/main` at `94bd93d9e` plus the merge of the T-1535 branch (docs only). Later change (T-2251): `plugins/hivemill/scripts/install.py` and `go/cmd/hivemill-install/differential_test.go` are removed, so rows that name them are history and only the Go installer needs the change.
 Owner: G-049 (Hivemill runs on macOS). The sandbox *choice* is not made here; it belongs to the ADR (PR 699, `docs/adr/0003-*`, section 3.x). This file is the full, reproducible list of what that port has to touch, with the macOS replacement for each row or an explicit "no replacement".
 
 ## How to read this

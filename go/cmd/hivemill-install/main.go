@@ -1,6 +1,7 @@
-// Command hivemill-install is the non-interactive installer for the hivemill factory: the Go port of
-// plugins/hivemill/scripts/install.py. The plugin's verifier shim (plugins/hivemill/scripts/install) downloads the
-// pinned release build of this binary, checks its sha256 and runs it.
+// Command hivemill-install is the non-interactive installer for the hivemill factory: the Go port of the Python
+// installer that releases up to v0.5.0 carried. The plugin's verifier shim (plugins/hivemill/scripts/install, also
+// reached as install.sh in packaged plugins) verifies the pinned release binary. In source checkouts,
+// install.sh builds this command directly.
 package main
 
 import (

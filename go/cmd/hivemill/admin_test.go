@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"factory/go/internal/hm"
 )
@@ -397,7 +398,23 @@ func TestRunStatusOfOneRun(t *testing.T) {
 	if code, out, errs := c.run("", "run", "status", "T-0099"); code != 2 || out != "" || !strings.Contains(errs, "no run for T-0099") {
 		t.Errorf("unknown run: exit %d %q %q", code, out, errs)
 	}
-	if code, _, _ := c.run("", "run", "status", "bogus"); code != 2 {
+	if code, _, _ := c.run("", "run", "status", "T-0001", "extra"); code != 2 {
 		t.Errorf("bad id: exit %d, want 2", code)
+	}
+}
+
+func TestGateProblemsBounded(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 6, 1000} {
+		problems := make([]string, n)
+		for i := range problems {
+			problems[i] = strings.Repeat("界", 900)
+		}
+		got := gateProblems(problems)
+		if len(got) > 600 || !utf8.ValidString(got) {
+			t.Fatalf("%d problems: %d bytes, valid=%v", n, len(got), utf8.ValidString(got))
+		}
+		if n > 6 && !strings.Contains(got, "994 more") {
+			t.Fatalf("missing omitted count: %q", got)
+		}
 	}
 }

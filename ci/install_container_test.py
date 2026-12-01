@@ -6,11 +6,14 @@
 head   installs the checked-out tree (file:// clone of the workspace at --sha).
 latest installs the newest release tag of the public repository (--ref latest).
 
+Both run the checked-out installer through plugins/hivemill/scripts/install.sh: cmd/hivemill-install is built from
+the workspace into a temp release directory, and a temp copy of the verifier shim pins that build's sha256.
+
 The installer builds hivemill and worker-guard with `go build`, so root's `go` (actions/setup-go puts it on PATH
 before this runs) must be on PATH; its directory goes on the plain user's PATH. The newest release may predate the
 hivemill-only installer: latest mode shallow-clones that tag first and skips (exit 0) when it has no go/cmd/hivemill.
 
-It installs git, python3 and ca-certificates, checks that the installer refuses root, creates a plain user with a
+It installs git, python3, ca-certificates and curl (the shim downloads with it), checks that the installer refuses root, creates a plain user with a
 fake `claude` and a fake `gh`, runs `--check` and `--yes --no-systemd` as that user in a clean environment, and
 checks the result: RESULT PASS, a verified herdr download, ~/.local/bin/hivemill and ~/.local/bin/worker-guard
 linked, and `hivemill health` answering as the installer's smoke step expects (no database yet after an install).
@@ -18,6 +21,7 @@ A second `--yes` must exit 4 and leave the clone untouched. No secrets, no Claud
 answer the few commands the installer asks. Standard library only; exit 0 = all checks passed.
 """
 import argparse
+import hashlib
 import os
 import pwd
 import re
@@ -30,10 +34,10 @@ import tempfile
 
 USER = "hmtest"
 PUBLIC_URL = "https://github.com/volekerb/hivemill.git"
-INSTALLER = "plugins/hivemill/scripts/install.py"
-APT_PACKAGES = ["git", "python3", "ca-certificates"]
+SCRIPTS = "plugins/hivemill/scripts"
+APT_PACKAGES = ["git", "python3", "ca-certificates", "curl"]
 BUILT = ("hivemill", "worker-guard")  # what the installer builds from the clone and links into ~/.local/bin
-TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")  # release tags, as install.py's resolve_latest matches them
+TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")  # release tags, as the installer's --ref latest matches them
 
 # Kept as written files: tests/stubs is on the test harness PATH and a `claude` there would change other tests.
 FAKE_CLAUDE = """#!/bin/sh
@@ -101,7 +105,7 @@ def check_health(rc, out):
 
 
 def newest_tag(ls_remote_output):
-    """The highest ^vX.Y.Z$ tag among `git ls-remote --tags` lines, or None (the sort of install.py's resolve_ref)."""
+    """The highest ^vX.Y.Z$ tag among `git ls-remote --tags` lines, or None (the installer's own sort)."""
     best = None
     for ln in ls_remote_output.splitlines():
         parts = ln.split()
@@ -151,9 +155,39 @@ def write_exec(path, text, uid, gid):
     os.chown(path, uid, gid)
 
 
-def user_cmd(home, go_dir, argv):
-    """argv as the plain user in a clean environment, with the Go toolchain on PATH."""
-    env = ["HOME=" + home, "PATH=" + user_path(home, go_dir), "LANG=C.UTF-8"]
+def stage_installer(ws, dest):
+    """Build the workspace's installer into dest/release and copy both shims to dest/plugin/scripts, the verifier's
+    pins set to that build -> (path of install.sh, download base URL). Everything in dest is world-readable."""
+    rel = os.path.join(dest, "release")
+    scripts = os.path.join(dest, "plugin", "scripts")
+    os.makedirs(rel)
+    os.makedirs(scripts)
+    src = os.path.join(ws, "go")
+    rc, out = run(["go", "-C", src, "env", "GOOS", "GOARCH"])
+    plat = out.split()[-2:]  # run() merges stderr, where go may first print a notice such as a toolchain download
+    need(rc == 0 and len(plat) == 2, "go env names the platform (rc=%s)" % rc, out)
+    asset = os.path.join(rel, "hivemill-install-%s-%s" % tuple(plat))
+    rc, out = run(["go", "-C", src, "build", "-trimpath", "-buildvcs=false", "-o", asset, "./cmd/hivemill-install"],
+                  env=dict(os.environ, CGO_ENABLED="0"))
+    need(rc == 0, "built the installer from the workspace (rc=%s)" % rc, out)
+    with open(asset, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(os.path.join(ws, SCRIPTS, "install")) as f:
+        shim, pins = re.subn(r'(?m)^(SHA_[A-Z0-9_]+)="[0-9a-f]{64}"$', r'\1="%s"' % digest, f.read())
+    need(pins > 0, "the verifier shim has sha256 pins to replace")
+    with open(os.path.join(scripts, "install"), "w") as f:
+        f.write(shim)
+    shutil.copy(os.path.join(ws, SCRIPTS, "install.sh"), scripts)
+    for d, _, files in os.walk(dest):
+        os.chmod(d, 0o755)
+        for name in files:
+            os.chmod(os.path.join(d, name), 0o755)
+    return os.path.join(scripts, "install.sh"), "file://" + rel
+
+
+def user_cmd(home, go_dir, argv, extra_env=()):
+    """argv as the plain user in a clean environment (plus extra_env), with the Go toolchain on PATH."""
+    env = ["HOME=" + home, "PATH=" + user_path(home, go_dir), "LANG=C.UTF-8"] + list(extra_env)
     return ["runuser", "-u", USER, "--", "env", "-i"] + env + argv
 
 
@@ -165,8 +199,6 @@ def main(argv=None):
     ap.add_argument("--repo-url", default=PUBLIC_URL)
     a = ap.parse_args(argv)
     ws = os.path.realpath(a.workspace)
-    installer = os.path.join(ws, INSTALLER)
-    py = sys.executable or "python3"
 
     if os.geteuid() != 0:
         raise Fail("run this as root inside a throwaway container; it creates a user and installs packages")
@@ -175,14 +207,18 @@ def main(argv=None):
         rc, out = run(step, env=env)
         need(rc == 0, "%s (rc=%s)" % (" ".join(step[:2]), rc), out)
 
+    go_dir = go_bin_dir()
+    installer, base = stage_installer(ws, tempfile.mkdtemp(prefix="hivemill-installer-"))
+    shim_env = "HIVEMILL_INSTALL_BASE_URL=" + base
+
     # b. root refusal
-    check_root_refusal(lambda c: run(c), [py, installer, "--yes", "--no-systemd"])  # refused before any step
+    check_root_refusal(lambda c: run(c, env=dict(os.environ, HIVEMILL_INSTALL_BASE_URL=base)),
+                       [installer, "--yes", "--no-systemd"])  # refused before any step
     if a.mode == "latest":
         tag, old = latest_predates_hivemill(a.repo_url)
         if old:
             print("SKIP: latest release %s predates the hivemill-only installer (no go/cmd/hivemill or go/cmd/worker-guard)" % tag)
             return 0
-    go_dir = go_bin_dir()
 
     # c. plain user with the two fakes
     rc, out = run(["useradd", "-m", "-s", "/bin/bash", USER])
@@ -203,13 +239,13 @@ def main(argv=None):
     os.chmod(cred, stat.S_IRUSR | stat.S_IWUSR)
 
     def as_user(argv_):
-        return run(user_cmd(home, go_dir, argv_))
+        return run(user_cmd(home, go_dir, argv_, [shim_env]))
 
     rc, out = as_user(["go", "version"])
     need(rc == 0, "%s can run the Go toolchain in %s (rc=%s; it must be readable by every user)" % (USER, go_dir, rc), out)
 
     # d. check, then install
-    rc, out = as_user([py, installer, "--check", "--no-systemd"])
+    rc, out = as_user([installer, "--check", "--no-systemd"])
     need(rc == 3 and re.search(r"^missing herdr ", out, re.M) is not None,
          "--check prints the report and exits 3 with only herdr missing (rc=%s)" % rc, out)
     need(re.search(r"^ok claude ", out, re.M) is not None and re.search(r"^ok gh-auth ", out, re.M) is not None,
@@ -228,7 +264,7 @@ def main(argv=None):
         which = ["--repo-url", "file://" + src, "--ref", sha]
     else:
         which = ["--repo-url", a.repo_url, "--ref", "latest"]
-    cmd = [py, installer, "--yes", "--no-systemd"] + which
+    cmd = [installer, "--yes", "--no-systemd"] + which
     print("$ " + " ".join(shlex.quote(c) for c in cmd), flush=True)
     rc, out = as_user(cmd)
     print(out, flush=True)
@@ -245,7 +281,7 @@ def main(argv=None):
 
     # f. rerun
     built = os.path.join(home, "factory", "bin", "hivemill")
-    check_rerun_refused(lambda c: as_user(c), [py, installer, "--yes", "--no-systemd"] + which, lambda: os.stat(built).st_mtime_ns)
+    check_rerun_refused(lambda c: as_user(c), cmd, lambda: os.stat(built).st_mtime_ns)
     print("ALL CHECKS PASSED (%s)" % a.mode)
     return 0
 
