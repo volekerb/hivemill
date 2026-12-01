@@ -2161,8 +2161,8 @@ class _CaseScan:
 
 
 def mask_case_patterns(text):
-    """text with every case pattern list replaced by spaces (newlines kept), or text unchanged when the scan does
-    not complete."""
+    """text with every case pattern list replaced by spaces (newlines kept) and its closing ) by a ;, or text
+    unchanged when the scan does not complete."""
     if "case" not in text or "esac" not in text:
         return text
     s = _CaseScan(text)
@@ -2177,6 +2177,7 @@ def mask_case_patterns(text):
         for k in range(a, b):
             if out[k] != "\n":
                 out[k] = " "
+        out[b] = ";"  # the closing ) becomes a ; so the parens stay balanced: a lone ) would end a $( ) early
     return "".join(out)
 
 

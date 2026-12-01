@@ -26,7 +26,8 @@ type caseHeredoc struct {
 	strip bool
 }
 
-// MaskCasePatterns returns text with every case pattern list replaced by spaces (newlines kept), or text unchanged
+// MaskCasePatterns returns text with every case pattern list replaced by spaces (newlines kept) and its closing ) by
+// a ;, or text unchanged
 // when the scan does not complete.
 func MaskCasePatterns(text string) string {
 	if !strings.Contains(text, "case") || !strings.Contains(text, "esac") {
@@ -43,6 +44,8 @@ func MaskCasePatterns(text string) string {
 				out[k] = ' '
 			}
 		}
+		// the closing ) becomes a ; so the parens around the case stay balanced: a lone ) would end a $( ) early
+		out[sp[1]] = ';'
 	}
 	return string(out)
 }

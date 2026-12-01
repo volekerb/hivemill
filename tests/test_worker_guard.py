@@ -837,7 +837,9 @@ class CasePatternTests(unittest.TestCase):
                         "case a in a) echo ${x%;;}|" + w + "|cat \\) ;; esac",
                         "case a in a) echo `echo ;;`|" + w + "|cat \\) ;; esac",
                         '(( (case x in y) )); echo ${x//;;/} | ' + run + ' | cat ")"',
-                        "for case in a b; do " + run + "; done"):
+                        "for case in a b; do " + run + "; done",
+                        'echo "$(case x in (a) ' + run + ';; esac)"', "echo $(case x in a) " + run + ";; esac)",
+                        'echo "pre $(case x in (a|b) ' + run + ';; esac)"'):
                 with self.subTest(cmd=cmd):
                     p = case_hook(cmd)
                     self.assertEqual(p.returncode, 2, p.stderr)

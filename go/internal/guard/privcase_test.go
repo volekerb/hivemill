@@ -125,6 +125,11 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			"echo $(\"case\" x in; "+run+")",
 			"echo $(case x in; "+run+")",
 			"case x in\n  y) echo $(case z in; "+run+") ;;\nesac",
+			// review round 8: a masked pattern's ) never ends the $( ) around its case early
+			"echo \"$(case x in (a) "+run+";; esac)\"",
+			"echo \"pre $(case x in (a|b) "+run+";; esac)\"",
+			"echo $(case x in a) "+run+";; esac)",
+			"echo \"$(case x in a) "+run+";; esac)\"",
 			// after a redirect or here-string case is a plain word: `case x in a | sudo` is a pipeline
 			"( >/dev/null case x in a | "+run+" )",
 			"( 2>&1 case x in a | "+run+" )",
