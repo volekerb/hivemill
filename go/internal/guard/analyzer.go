@@ -358,7 +358,9 @@ func (a *Analyzer) script(text string, depth int) error {
 	// glob `*` would match a PRIV word. casePat: the tokens from patStart on are a pattern list up to its `)`.
 	// Anything a pattern list cannot hold, or the end of the text inside one, rewinds to patStart with caseOff set:
 	// the old segmenting, never less. A quoted case/in/esac (a plain word to bash) keeps the tracking off.
-	casePat, caseOff, caseDepth, patStart, patWords := false, QuotesCaseWord(text), 0, 0, 0
+	// segStart: the token the current command starts at; a case word only after reserved words from there (not after
+	// a redirect, here-string or $( ), where bash reads case as a plain word).
+	casePat, caseOff, caseDepth, patStart, patWords, segStart := false, QuotesCaseWord(text), 0, 0, 0, 0
 	for i := 0; i < len(toks) || casePat; {
 		if i >= len(toks) {
 			casePat, caseOff, i = false, true, patStart
@@ -389,12 +391,13 @@ func (a *Analyzer) script(text string, depth int) error {
 				casePat = false
 				cmds = append(cmds, pcmd{cur, piped, hs})
 				cur, piped, hs = nil, false, nil
+				segStart = i + 1
 				i++
 				continue
 			case (tok == ");;" || tok == ");&" || tok == ");;&") && patWords > 0: // `*);;`: an empty arm
 				cmds = append(cmds, pcmd{cur, piped, hs})
 				cur, piped, hs = nil, false, nil
-				patStart, patWords = i+1, 0
+				patStart, patWords, segStart = i+1, 0, i+1
 				i++
 				continue
 			default:
@@ -442,7 +445,8 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		if !IsPunct(tok) {
 			cur = append(cur, tok)
-			if n := len(cur); !caseOff && len(stack) == 0 && tok == "in" && n >= 3 && cur[n-3] == "case" && allOf(cur[:n-3], func(w string) bool { return in(Reserved, w) }) {
+			if n := len(cur); !caseOff && len(stack) == 0 && tok == "in" && n >= 3 && cur[n-3] == "case" && i-2 >= segStart &&
+				toks[i-2] == "case" && allOf(toks[segStart:i-2], func(w string) bool { return in(Reserved, w) }) {
 				casePat, caseDepth, patStart, patWords = true, caseDepth+1, i+1, 0
 			} else if !caseOff && caseDepth > 0 && tok == "esac" && allOf(cur[:n-1], func(w string) bool { return in(Reserved, w) }) {
 				caseDepth--
@@ -453,7 +457,7 @@ func (a *Analyzer) script(text string, depth int) error {
 		if !caseOff && len(stack) == 0 && caseDepth > 0 && (tok == ";;" || tok == ";&" || tok == ";;&") {
 			cmds = append(cmds, pcmd{cur, piped, hs}) // the arm ends; the next pattern list starts
 			cur, piped, hs = nil, false, nil
-			casePat, patStart, patWords = true, i+1, 0
+			casePat, patStart, patWords, segStart = true, i+1, 0, i+1
 			dollar = false
 			i++
 			continue
@@ -503,6 +507,7 @@ func (a *Analyzer) script(text string, depth int) error {
 				default:
 					cmds = append(cmds, pcmd{cur, piped, hs})
 					cur, piped, hs = nil, strings.Contains(piece, "|"), nil
+					segStart = i + 1
 				}
 				dollar = false
 			}

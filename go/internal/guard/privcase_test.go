@@ -39,6 +39,7 @@ func TestPrivInCodeWhileCaseLoopAllowed(t *testing.T) {
 	p := writeScript(t, argLoop+"echo done\n")
 	allowed := []string{
 		argLoop,
+		"echo \"$in\"\n" + argLoop,
 		"bash -c '" + argLoop + "'",
 		"bash " + p + " --dry-run",
 		p + " --dry-run",
@@ -87,7 +88,15 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			"echo $(\"case\" x in; "+run+")",
 			"echo $(case x in; "+run+")",
 			"case x in\n  y) echo $(case z in; "+run+") ;;\nesac",
+			// after a redirect or here-string case is a plain word: `case x in a | sudo` is a pipeline
+			"( >/dev/null case x in a | "+run+" )",
+			"( 2>&1 case x in a | "+run+" )",
+			"( <<<x case x in a | "+run+" )",
 		)
+		// hq allows a substitution as the command word; it is no case start either
+		if err := Check("( $(true) case x in a | "+run+" )", "", "", true); !IsPrivBlock(err) {
+			t.Errorf("hq %q: %v, want the PRIV rule", w, err)
+		}
 	}
 	blocked = append(blocked, "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*")
 	for _, cmd := range blocked {

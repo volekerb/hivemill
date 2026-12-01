@@ -2297,7 +2297,9 @@ class Analyzer:
         # glob `*` would match a PRIV word. case_pat: the tokens from pat_start on are a pattern list up to its `)`.
         # Anything a pattern list cannot hold, or the end of the text inside one, rewinds to pat_start with case_off
         # set: the old segmenting, never less. A quoted case/in/esac (a plain word to bash) keeps the tracking off.
-        case_pat, case_off, case_depth, pat_start, pat_words = False, quotes_case_word(text), 0, 0, 0
+        # seg_start: the token the current command starts at; a case word only after reserved words from there (not
+        # after a redirect, here-string or $( ), where bash reads case as a plain word).
+        case_pat, case_off, case_depth, pat_start, pat_words, seg_start = False, quotes_case_word(text), 0, 0, 0, 0
         while i < len(toks) or case_pat:
             if i >= len(toks):
                 case_pat, case_off, i = False, True, pat_start
@@ -2323,12 +2325,13 @@ class Analyzer:
                     case_pat = False
                     cmds.append((cur, piped, hs))
                     cur, piped, hs = [], False, []
+                    seg_start = i + 1
                     i += 1
                     continue
                 if tok in (");;", ");&", ");;&") and pat_words > 0:  # `*);;`: an empty arm
                     cmds.append((cur, piped, hs))
                     cur, piped, hs = [], False, []
-                    pat_start, pat_words = i + 1, 0
+                    pat_start, pat_words, seg_start = i + 1, 0, i + 1
                     i += 1
                     continue
                 case_pat, case_off, i = False, True, pat_start
@@ -2364,7 +2367,7 @@ class Analyzer:
             if is_punct(tok) and not case_off and not stack and case_depth > 0 and tok in (";;", ";&", ";;&"):
                 cmds.append((cur, piped, hs))  # the arm ends; the next pattern list starts
                 cur, piped, hs = [], False, []
-                case_pat, pat_start, pat_words = True, i + 1, 0
+                case_pat, pat_start, pat_words, seg_start = True, i + 1, 0, i + 1
                 dollar = False
                 i += 1
                 continue
@@ -2402,11 +2405,12 @@ class Analyzer:
                         else:
                             cmds.append((cur, piped, hs))
                             cur, piped, hs = [], "|" in piece, []
+                            seg_start = i + 1
                         dollar = False
             else:
                 cur.append(tok)
                 if not case_off and not stack and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
-                        all(w in RESERVED for w in cur[:-3]):
+                        i - 2 >= seg_start and toks[i - 2] == "case" and all(w in RESERVED for w in toks[seg_start:i - 2]):
                     case_pat, case_depth, pat_start, pat_words = True, case_depth + 1, i + 1, 0
                 elif not case_off and case_depth > 0 and tok == "esac" and all(w in RESERVED for w in cur[:-1]):
                     case_depth -= 1
@@ -5553,7 +5557,7 @@ def quotes_case_word(text):
             else:
                 val.append(c)
             j += 1
-        if quoted and {"case", "in", "esac"} & set(re.split(r"[$();<>|&]", "".join(val))):
+        if quoted and {"case", "in", "esac"} & set(re.split(r"[();<>|&]", "".join(val))):
             return True
         i = j
     return False

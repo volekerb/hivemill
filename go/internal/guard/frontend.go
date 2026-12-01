@@ -940,7 +940,7 @@ func QuotesCaseWord(text string) bool {
 			j++
 		}
 		if quoted {
-			for _, p := range strings.FieldsFunc(string(val), func(c rune) bool { return c == '$' || strings.ContainsRune(punctChars, c) }) {
+			for _, p := range strings.FieldsFunc(string(val), func(c rune) bool { return strings.ContainsRune(punctChars, c) }) {
 				if p == "case" || p == "in" || p == "esac" {
 					return true
 				}
