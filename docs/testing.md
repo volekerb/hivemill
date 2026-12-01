@@ -44,3 +44,11 @@ module. It never imports Python tests. The retired `--python-only` flag is an
 error. `check --base N --pr M --body-file F` still rejects an unexplained count
 drop; negative counts are invalid. The optional paired `--base-go` / `--pr-go`
 flags remain available for existing callers.
+
+CI planning uses native Go coverage, not Python module selection. Documentation
+mode is limited to Markdown under `docs/` and the root README, changelog,
+contribution, security, and code-of-conduct documents. Large or binary changes
+still take the full path. Role instructions, embedded prompts, CI scripts, and
+other non-documentation changes always request Go validation. The classifier is
+built from the trusted base commit; undecidable diffs still request the full
+suite. Compatibility output fields for Python module lists are empty.
