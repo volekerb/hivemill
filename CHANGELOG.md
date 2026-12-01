@@ -13,6 +13,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **`hivemill task show` says why a run failed.** After the `run:` line it prints `fail:` with the run's failure reason and `last gate block:` with the time and the problems of the newest block of that run. `hivemill run status T-x` prints only that run, with its failure reason; without an id it still lists every run.
+
 - **The `hivemill obs` charts and the Spend page are redrawn.** The cost-per-day and merged-per-day charts are thin bars with no frame, round axis labels that are never clipped (`$500`, `$1,000`), dates as `26 Nov`, a label on the highest day, and each day's values on hover. The empty days before the first value are left out, with a note. The series colours are new and checked for colour-blind readers in both themes. Spend opens with the total, the cost per merged PR and today's cost; one sentence above the chart says what it shows; "Group by" is a segmented choice; goal and task rows show their titles; the unattributed share is a note under the table. `/api/obs/spend` adds `title` on rows and `today_usd`, `merged_prs`, `per_merged_pr_usd` and `sessions`; nothing was removed. See the Charts section of [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
 - **The obs Filters menu is a tidy form.** Range, machine and harness have aligned labels and equal controls, an Apply button and a Reset link; the summary shows active filters in the accent colour. The project is no longer repeated there, since the left rail picks it, and the Board has no Filters menu.

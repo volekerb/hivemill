@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"factory/go/internal/hm"
 )
@@ -369,6 +370,76 @@ const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --al
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
 	"task retry T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
 
+// runStatus prints one run, for `run status T-1234`.
+func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
+	run, err := r.Store.Run(id)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if run == nil {
+		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
+		return 2
+	}
+	line := fmt.Sprintf("%s %s round %d blocks %d judge %d ci %d on %s %s", run.Task, run.State, run.Round, run.GateBlocksTotal,
+		len(run.Verdicts), run.CIRounds, or(run.Machine, "local"), or(run.PRURL, "no PR"))
+	// the listing's rule: a run held for the owner (or failed that way by an older binary) still shows its flow state
+	held := run.State == hm.Held || (run.State == hm.Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && hm.OwnerMerges(run.FailReason))
+	if run.Flow != nil && (hm.Active(run.State) || held) {
+		line += " " + run.Flow.String()
+	}
+	fmt.Fprintln(stdout, line)
+	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
+		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
+	}
+	printFail(stdout, run)
+	return 0
+}
+
+// printFail prints why the run failed, when it recorded a reason.
+func printFail(w io.Writer, run *hm.Run) {
+	if run.FailReason != "" {
+		fmt.Fprintf(w, "fail: %s\n", oneLine(run.FailReason, 600))
+	}
+}
+
+// gateProblems bounds the whole summary, sharing space between the first six problems.
+func gateProblems(problems []string) string {
+	shown := problems
+	suffix := ""
+	if len(shown) > 6 {
+		shown = shown[:6]
+		suffix = fmt.Sprintf("; ... (%d more)", len(problems)-len(shown))
+	}
+	if len(shown) == 0 {
+		return ""
+	}
+	budget := (600 - len(suffix) - 2*(len(shown)-1)) / len(shown)
+	out := make([]string, len(shown))
+	for i, p := range shown {
+		out[i] = oneLine(p, budget-3)
+	}
+	return strings.Join(out, "; ") + suffix
+}
+
+// ansiSeq matches CSI sequences and OSC ones (hyperlinks, window titles).
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)`)
+
+// oneLine folds a reason onto one line of at most n bytes, then "..." when cut. Reasons carry command output, so terminal
+// escapes and other control characters are dropped.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(ansiSeq.ReplaceAllString(s, "")), " ")
+	s = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, s)
+	if len(s) > n {
+		return strings.ToValidUTF8(trunc(s, n), "") + "..."
+	}
+	return s
+}
+
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
 func lintReport(w io.Writer, id, acceptance string) []string {
 	for _, c := range hm.Criteria(acceptance) {
@@ -590,6 +661,12 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		lintReport(stdout, t.ID, t.Acceptance)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
+			printFail(stdout, run)
+			if b, err := r.LastGateBlock(run); err != nil {
+				fmt.Fprintf(stdout, "last gate block: unavailable (%v)\n", err)
+			} else if b != nil {
+				fmt.Fprintf(stdout, "last gate block: %s %s\n", oneLine(b.TS, 40), or(gateProblems(b.Problems), "(no reason recorded)"))
+			}
 		}
 	case "update":
 		id, ok := idArg()
