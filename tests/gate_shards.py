@@ -76,8 +76,8 @@ def main(env=os.environ, cwd=None):
     for f in reports.glob("shard-*.json"):
         try:
             tests += json.loads(f.read_text())["tests"]
-        except (OSError, ValueError, KeyError, TypeError):
-            pass  # verify has already judged this report; the summary is still written
+        except (OSError, ValueError, KeyError, TypeError) as e:  # the verdict is verify's; the summary is still written
+            print(f"gate shards: {f.name} not counted: {e!r}", file=sys.stderr)
     summary = {"shards": total, "tests": tests, "wall_s": round(wall), "cpu_s": round(cpu.ru_utime + cpu.ru_stime),
                "slowest": slowest(reports)}
     (out / "summary.json").write_text(json.dumps(summary))

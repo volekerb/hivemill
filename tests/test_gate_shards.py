@@ -109,6 +109,9 @@ class TestSlowest(unittest.TestCase):
             (tree / "fake" / f"shard-{i}.json").write_text(text)
         p = run(tree, len(reports), tree / "out")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for i, r in enumerate(reports, 1):  # a report whose tests cannot be counted is named, not silently skipped
+            if isinstance(r, str) and '"tests"' not in r:
+                self.assertIn(f"shard-{i}.json not counted", p.stderr)
         return p.stdout, json.loads((tree / "out" / "summary.json").read_text())["slowest"]
 
     def test_slowest_top_twenty(self):
