@@ -21,16 +21,13 @@ This is a Herdr app mod: JavaScript the app runs natively, not a web view. It on
 
 Run this on the machine where you use the Herdr app. That can be your laptop rather than a factory's box. Open the app once first.
 
-```sh
-plugins/hivemill/scripts/install.sh --herdr-app --dry-run   # show the plan
-plugins/hivemill/scripts/install.sh --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
-```
-
-`install.sh` runs the installer build of the release this plugin copy pins. A pinned 0.5.0 build is older than this page and has no `--factory`. Until the next release, run the installer from the checkout's source with Go:
+In a released copy of the plugin, `plugins/hivemill/scripts/install.sh` downloads that release's installer and takes the flags below: `plugins/hivemill/scripts/install.sh --herdr-app --dry-run`. In a checkout between releases the published binary may not match the pinned sha256, and the script then stops before it runs anything. There, build the installer from the checkout's source (Go, the version `go/go.mod` names) and run that, from the repository root:
 
 ```sh
-cd go
-HIVEMILL_PLUGIN_ROOT="$PWD/../plugins/hivemill" go run ./cmd/hivemill-install --herdr-app --dry-run
+go -C go build -o /tmp/hivemill-install ./cmd/hivemill-install
+export HIVEMILL_PLUGIN_ROOT="$PWD/plugins/hivemill"
+/tmp/hivemill-install --herdr-app --dry-run   # show the plan
+/tmp/hivemill-install --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
 ```
 
 It changes three things and nothing else:

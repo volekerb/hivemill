@@ -98,7 +98,7 @@ class StageInstaller(unittest.TestCase):
         if "env" in argv:
             u = os.uname()
             arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(u.machine, u.machine)
-            return 0, "%s\n%s\n" % (u.sysname.lower(), arch)
+            return 0, "go: downloading go9.9.9\n%s\n%s\n" % (u.sysname.lower(), arch)
         with open(argv[argv.index("-o") + 1], "w") as f:
             f.write('#!/bin/sh\necho "built $*"\nexit 3\n')
         return 0, ""

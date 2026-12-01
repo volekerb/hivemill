@@ -164,8 +164,9 @@ def stage_installer(ws, dest):
     os.makedirs(scripts)
     src = os.path.join(ws, "go")
     rc, out = run(["go", "-C", src, "env", "GOOS", "GOARCH"])
-    need(rc == 0 and len(out.split()) == 2, "go env names the platform (rc=%s)" % rc, out)
-    asset = os.path.join(rel, "hivemill-install-%s-%s" % tuple(out.split()))
+    plat = out.split()[-2:]  # run() merges stderr, where go may first print a notice such as a toolchain download
+    need(rc == 0 and len(plat) == 2, "go env names the platform (rc=%s)" % rc, out)
+    asset = os.path.join(rel, "hivemill-install-%s-%s" % tuple(plat))
     rc, out = run(["go", "-C", src, "build", "-trimpath", "-buildvcs=false", "-o", asset, "./cmd/hivemill-install"],
                   env=dict(os.environ, CGO_ENABLED="0"))
     need(rc == 0, "built the installer from the workspace (rc=%s)" % rc, out)
