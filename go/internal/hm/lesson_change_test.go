@@ -2,6 +2,7 @@ package hm
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +117,40 @@ func TestLessonMutationRollbackPreservesLegacy(t *testing.T) {
 	id, err := r.ChangeLesson(LessonChange{Action: "add", Title: lessonPtr("new"), Roles: lessonPtr("all"), Rule: lessonPtr("r")})
 	if err != nil || id != "L-003" {
 		t.Fatal("existing IDs not preserved", id, err)
+	}
+}
+
+func TestLessonWorkersCannotMutateAnyAction(t *testing.T) {
+	r, s := testRunner(t, "")
+	id := newLesson(t, r)
+	changes := []LessonChange{
+		{Action: "add", Title: lessonPtr("new"), Roles: lessonPtr("all"), Rule: lessonPtr("rule")},
+		{Action: "edit", ID: id, Title: lessonPtr("changed")},
+		{Action: "link", ID: id, Task: "T-0001"},
+		{Action: "apply", ID: id},
+		{Action: "verify", ID: id, Evidence: "seen"},
+		{Action: "reopen", ID: id, Reason: "again"},
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) {
+		t.Fatal("unauthorized action called GitHub")
+		return 1, "", ""
+	}
+	for _, role := range []string{"pm", "coder", "qa", "reviewer", "judge", "cleaner", "staff-engineer", "researcher", "scout", "retro", "evaluator", "task", "planner"} {
+		if _, err := s.db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
+			t.Fatal(err)
+		}
+		r.Env.Actor = role
+		var before, after int
+		if err := s.db.QueryRow("SELECT total_changes()").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			if _, err := r.ChangeLesson(c); err == nil || !strings.Contains(err.Error(), "not permitted") {
+				t.Fatalf("%s %s: %v", role, c.Action, err)
+			}
+		}
+		if err := s.db.QueryRow("SELECT total_changes()").Scan(&after); err != nil || before != after {
+			t.Fatal("unauthorized mutation", role, before, after, err)
+		}
 	}
 }

@@ -118,3 +118,48 @@ func TestLessonCLILinkApplyUsesMergeEvidence(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+func TestLessonCLIUsageAndWorkerMatrix(t *testing.T) {
+	c, home := standalone(t)
+	code, help, errs := c.run("", "lesson", "--help")
+	if code != 0 {
+		t.Fatal("native help exit", code, errs)
+	}
+	for _, action := range []string{"list", "show", "add", "edit", "link", "apply", "verify", "reopen"} {
+		if !strings.Contains(help, action) {
+			t.Fatal("missing action", action, errs)
+		}
+	}
+	for _, args := range [][]string{{"lesson", "show"}, {"lesson", "add", "L-009", "--title", "x", "--roles", "all", "--rule", "r"}, {"lesson", "list", "--role", "bogus"}} {
+		if code, _, _ := c.run("", args...); code == 0 {
+			t.Fatal("invalid usage succeeded", args)
+		}
+	}
+	c.ok("lesson", "add", "--title", "existing", "--roles", "all", "--rule", "r")
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	actions := [][]string{{"add", "--title", "x", "--roles", "all", "--rule", "r"}, {"edit", "L-001", "--title", "changed"}, {"link", "L-001", "--task", "T-0001"}, {"apply", "L-001"}, {"verify", "L-001", "--evidence", "x"}, {"reopen", "L-001", "--reason", "again"}}
+	for _, role := range []string{"pm", "coder", "qa", "reviewer", "judge", "cleaner", "staff-engineer", "researcher", "scout", "retro", "evaluator", "task", "planner"} {
+		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("FACTORY_AGENT", role)
+		for _, action := range actions {
+			args := append([]string{"lesson"}, action...)
+			if code, _, errs := c.run("", args...); code != 3 {
+				t.Fatalf("%s %v: %d %s", role, args, code, errs)
+			}
+		}
+	}
+	var count int
+	var title string
+	if err := db.QueryRow("SELECT count(*),max(title) FROM lessons").Scan(&count, &title); err != nil || count != 1 || title != "existing" {
+		t.Fatal(count, title, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM lesson_links").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}
