@@ -569,13 +569,13 @@ func TestLocalCIJobOverLimitNotRestarted(t *testing.T) {
 	if err := f.r.saveCIJob(j); err != nil {
 		t.Fatal(err)
 	}
-	f.r.scheduleCIJobs()
-	waitFor(t, "the kill", ended(f.r, j))
-	// the limit changes before anyone read the result
+	// the limit is raised when the job is already past its own: it is not replaced by a new run of the head
 	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=7200 WHERE id='www'`); err != nil {
 		t.Fatal(err)
 	}
-	f.r.sweepLocalCI()
+	f.r.sweepLocalCI() // kills it
+	waitFor(t, "the kill", ended(f.r, j))
+	f.r.sweepLocalCI() // reads the result
 	run, err := f.s.Run("T-0001")
 	if err != nil || run.LocalCI == nil || run.LocalCI.RC != 124 || len(f.r.ciJobs()) != 0 {
 		t.Fatalf("%+v %v, jobs %v", run.LocalCI, err, f.r.ciJobs())

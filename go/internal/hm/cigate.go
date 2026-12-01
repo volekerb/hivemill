@@ -19,8 +19,8 @@ type LocalCI struct {
 	Tail string `json:"tail"`
 	// Private: the public-text guard did not pass the whole log, so no part of it goes on the PR.
 	Private bool `json:"private,omitempty"`
-	// TimedOutS: the job was killed at this limit, so its head is never run again.
-	TimedOutS int `json:"timed_out_s,omitempty"`
+	// TimedOut is the gate's note of a job killed at its limit: while it is here, its head is not run again.
+	TimedOut string `json:"timed_out,omitempty"`
 }
 
 // ciPending is Decide's hold reason for a head without a CI result.

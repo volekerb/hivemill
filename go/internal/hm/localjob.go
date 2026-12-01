@@ -463,12 +463,16 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				running[j.Machine]++
 				continue
 			}
+			// recorded before the kill: a daemon that dies, or a lost ssh reply, must not make this a restart
+			j.TimedOut = true
+			if err := r.saveCIJob(j); err != nil {
+				unknown(j, err)
+				continue
+			}
 			if err := r.killCIJob(j); err != nil {
 				unknown(j, err)
 				continue
 			}
-			j.TimedOut = true
-			_ = r.saveCIJob(j)
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
 			}
@@ -555,17 +559,21 @@ func (r *Runner) timeOutCIJob(j *ciJob, limit time.Duration) error {
 	return writeFile(filepath.Join(j.Dir, "result"), "124", 0o600)
 }
 
-// staleCIJob: the project's gate_cmd or limit is no longer the job's. A job killed at its limit stays: replacing it
-// would run the same head again.
+// staleCIJob: the project's gate_cmd or limit is no longer the job's. A job killed at its limit, or running past it,
+// stays: replacing it would run the same head again.
 func (r *Runner) staleCIJob(j *ciJob, cmd string, limit time.Duration) bool {
 	if j.Cmd == cmd && j.LimitS == int(limit/time.Second) {
 		return false
 	}
-	if !j.TimedOut {
+	past := !j.Started.IsZero() && time.Since(j.Started) >= time.Duration(j.LimitS)*time.Second
+	if !j.TimedOut && !past {
 		return true
 	}
 	st, rc, err := r.ciJobState(j)
-	return err == nil && st == jobDone && rc != 124 // it finished before the kill: an ordinary old result
+	if j.TimedOut {
+		return err == nil && st == jobDone && rc != 124 // it finished before the kill: an ordinary old result
+	}
+	return err == nil && st != jobRunning
 }
 
 // requestCIJob is one look at the (run, head) job, made and queued when there is none. With a result it records it on
@@ -597,9 +605,8 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			job = j
 		}
 	}
-	if c := run.LocalCI; job == nil && c != nil && c.Head == head && c.TimedOutS > 0 {
-		return fmt.Sprintf("project gate `%s` timed out after %s on %.12s: the same head is not run again, push a fix",
-			cmd, time.Duration(c.TimedOutS)*time.Second, head), nil
+	if c := run.LocalCI; job == nil && c != nil && c.Head == head && c.TimedOut != "" {
+		return c.TimedOut, nil // the same note again: an unchanged problem must read the same
 	}
 	if job == nil {
 		job = r.newCIJob(run, head, cmd, limit, logdir)
@@ -692,14 +699,6 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 		private = refused != 0
 	}
 	run.LocalCI = &LocalCI{Head: j.Head, RC: rc, Tail: r.commentTail(text), Private: private}
-	if j.TimedOut && rc == 124 {
-		run.LocalCI.TimedOutS = j.LimitS
-		// saved before the job record goes: a gate killed later in its checks must not forget the timeout
-		if err := r.Store.PutRun(run); err != nil {
-			return "", fmt.Errorf("gate_cmd: %w", err)
-		}
-	}
-	r.dropCIJob(j)
 	// scrubbed before gateNote cuts the last lines: half a key block would not be recognised
 	note := gateNote(j.Cmd, rc, time.Duration(j.LimitS)*time.Second, log, ScrubSecrets(text))
 	if lost != "" {
@@ -710,7 +709,27 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 			note += " (" + lost + ")"
 		}
 	}
-	return strings.ReplaceAll(ScrubSecrets(note), j.Checkout, "<checkout>"), nil
+	note = strings.ReplaceAll(ScrubSecrets(note), j.Checkout, "<checkout>")
+	if j.TimedOut && rc == 124 {
+		run.LocalCI.TimedOut = note
+		// saved before the job record goes: a gate killed later in its checks must not forget the timeout
+		if err := r.saveLocalCI(run); err != nil {
+			return "", fmt.Errorf("gate_cmd: %w", err)
+		}
+	}
+	r.dropCIJob(j)
+	return note, nil
+}
+
+// saveLocalCI writes only the result on the stored run: a gate by hand holds no task lock, and its copy of the rest
+// may be old.
+func (r *Runner) saveLocalCI(run *Run) error {
+	stored, err := r.Store.Run(run.Task)
+	if err != nil || stored == nil {
+		return err
+	}
+	stored.LocalCI = run.LocalCI
+	return r.Store.PutRun(stored)
 }
 
 const ciWaiter = "localci-wait-"

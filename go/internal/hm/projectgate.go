@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,10 +34,14 @@ func (r *Runner) readProjectGate(project string) (string, time.Duration, error) 
 		return "", 0, err
 	}
 	if secs <= 0 {
-		secs = cfgInt(r.Store, "local_ci_timeout_s")
-	}
-	if secs <= 0 { // a job never runs without a limit
-		secs, _ = strconv.Atoi(Defaults["local_ci_timeout_s"])
+		// a failed read is not the default: a job with another limit would be taken for stale and killed
+		v, err := r.Store.CfgErr("local_ci_timeout_s")
+		if err != nil {
+			return "", 0, err
+		}
+		if secs, err = strconv.Atoi(strings.TrimSpace(v)); err != nil || secs <= 0 { // a job never runs without a limit
+			secs, _ = strconv.Atoi(Defaults["local_ci_timeout_s"])
+		}
 	}
 	return cmd, time.Duration(secs) * time.Second, nil
 }
