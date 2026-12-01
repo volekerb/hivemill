@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 NO_MATCH = "zz_no_such_test_zz"
 # modules that do `import harness` (the top-level import that used to fail with "No module named harness")
-HARNESS_MODULES = ("test_digest", "test_web_server", "test_stop")
+HARNESS_MODULES = ("test_changelog", "test_web_server", "test_pr_gate")
 
 
 def unittest_run(*args):
