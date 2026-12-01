@@ -1,16 +1,34 @@
-{{define "now"}}{{with .NowPg}}
+{{define "now"}}{{with .Head}}
+<p class="lead">{{.Lead}}</p>
+{{if .Acts}}<ul class="needs">
+{{range .Acts}}<li>
+  <div>
+    {{if .Key}}<a class="t" href="{{$.Q "/task" "k" .Key}}">{{or .Title .Task}}</a>{{else}}<span class="t">{{or .Title "A question from the factory"}}</span>{{end}}
+    <p class="why">{{.Text}}</p>
+    <p class="m">{{if .Task}}<span>{{.Task}}</span>{{end}}{{if .Project}}<span>{{.Project}}</span>{{end}}{{if .AgeSec}}<span>{{needWord .Kind}} {{dur .AgeSec}}</span>{{end}}</p>
+  </div>
+  {{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR</a>{{end}}
+</li>
+{{end}}</ul>{{end}}
+<p class="health">{{.Health}} <a href="{{$.Q "/board"}}">Board</a> <a href="{{$.Q "/spend"}}">Spend</a></p>
+{{if .Look}}<h2 id="look">Worth a look</h2>
+<ul class="look">
+{{range .Look}}<li>{{if .Key}}<a class="t" href="{{$.Q "/task" "k" .Key}}">{{or .Title .Task}}</a>{{end}}<span class="m"><span class="{{if eq .Kind "stuck"}}warn{{else}}bad{{end}}">{{if eq .Kind "failed"}}Failed: {{else if eq .Kind "stuck"}}Stuck: {{end}}{{.Text}}</span>{{if .Title}}<span>{{.Task}}</span>{{end}}{{if and .AgeSec (eq .Kind "failed")}}<span>{{dur .AgeSec}} ago</span>{{end}}</span></li>
+{{end}}</ul>
+{{if .More}}<p class="muted">and {{.More}} more. <a href="{{$.Q "/board"}}">See the board</a>.</p>{{end}}{{end}}
+{{end}}{{with .NowPg}}
 <h2>Running</h2>
 <div class="scroll"><table>
-<tr><th>task</th><th>machine</th><th>project</th><th>stage</th><th class="num">in stage</th><th class="num">sessions</th><th class="num">$</th></tr>
-{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
-{{else}}<tr><td colspan="7" class="muted">nothing is running</td></tr>{{end}}
+<tr><th>task</th><th>title</th><th>machine</th><th>project</th><th>stage</th><th class="num">in stage</th><th class="num">sessions</th><th class="num">$</th></tr>
+{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{.Title}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
+{{else}}<tr><td colspan="8" class="muted">nothing is running</td></tr>{{end}}
 </table></div>
-<h2>Held for the owner</h2>
+{{if not $.Head}}<h2>Held for the owner</h2>
 <div class="scroll"><table>
 <tr><th>task</th><th>machine</th><th>project</th><th class="num">held for</th><th class="num">$</th></tr>
 {{range .Held}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Machine}}</td><td>{{.Project}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{usd .USD}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">no held run</td></tr>{{end}}
-</table></div>
+</table></div>{{end}}
 <h2>Open questions</h2>
 <div class="scroll"><table>
 <tr><th>project</th><th class="num">open</th></tr>

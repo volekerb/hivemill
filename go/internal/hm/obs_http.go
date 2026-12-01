@@ -276,6 +276,7 @@ type obsPage struct {
 	Task      *ObsTask
 	TaskTitle string
 	Run       *RunView
+	Head      *NowTop // the Now page's top, from the summary
 	Sessions  []*ObsSession
 	Session   *ObsSession
 	Events    []Event
@@ -372,6 +373,7 @@ var obsFuncs = template.FuncMap{
 	"summary":    eventSummary,
 	"sub":        func(a, b int) int { return a - b },
 	"boardLine":  boardLine,
+	"needWord":   needWord,
 	"boardShown": func() int { return boardShown },
 	"doneLine":   doneLine,
 	"emptyCol":   func(id string) string { return boardEmpty[id] },
@@ -642,6 +644,18 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
 		p.Portfolio = p.NowPg.Portfolio
+		for i, x := range p.NowPg.Running {
+			if t := o.Tasks[x.Key]; t != nil && t.Origin == p.Me {
+				if row, err := s.r.Store.Task(x.Task); err == nil && row != nil {
+					p.NowPg.Running[i].Title = row.Title
+				}
+			}
+		}
+		if (req.URL.Path == "/" || req.URL.Path == "/now") && f == (ObsFilter{}) {
+			if sum, err := s.summary(); err == nil { // without it the page still shows its tables
+				p.Head = nowTop(sum, p.PFilter)
+			}
+		}
 		for _, src := range srcs {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})
 		}
