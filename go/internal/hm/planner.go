@@ -622,9 +622,9 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		}
 		pr := "PR " + x.PRURL
 		if x.PRURL == "" {
-			pr = "It has no open PR: open one from " + x.Branch + " first"
+			pr = "It has no open PR: push that head if needed and open one from " + x.Branch + " first"
 		}
-		q = fmt.Sprintf("%s is held for you: %s. %s. The factory does not run this head's gate again: merge the PR by hand, or close it to drop the change (the run fails). The log ends:\n%s",
+		q = fmt.Sprintf("%s is held for you: %s. %s. The factory does not run this head's gate again: check that the PR is at that head (the session may not have pushed it), then merge it by hand, or close it to drop the change (the run fails). The log ends:\n%s",
 			x.Task, why, pr, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
