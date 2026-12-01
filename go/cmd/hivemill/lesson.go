@@ -8,8 +8,11 @@ import (
 	"io"
 )
 
-func cmdLesson(r *hm.Runner, args []string, out, stderr io.Writer) int {
-	usage := "usage: hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json] | show ID [--json]"
+func cmdLesson(r *hm.Runner, args []string, stdin io.Reader, out, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "add" || args[0] == "edit" || args[0] == "verify" || args[0] == "reopen") {
+		return cmdLessonChange(r, args, stdin, out, stderr)
+	}
+	usage := "usage: hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json] | show ID [--json] | add --title TEXT --roles LIST --rule TEXT | edit ID [fields] | verify ID --evidence TEXT | reopen ID --reason TEXT"
 	if len(args) == 0 || (args[0] != "list" && args[0] != "show") {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -81,5 +84,107 @@ func cmdLesson(r *hm.Runner, args []string, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	return 0
+}
+
+func cmdLessonChange(r *hm.Runner, args []string, stdin io.Reader, out, stderr io.Writer) int {
+	c := hm.LessonChange{Action: args[0]}
+	args = args[1:]
+	if c.Action != "add" {
+		if len(args) == 0 {
+			fmt.Fprintln(stderr, "lesson ID required")
+			return 2
+		}
+		c.ID = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("lesson "+c.Action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	values := map[string]*string{}
+	if c.Action == "add" || c.Action == "edit" {
+		for _, k := range []string{"title", "roles", "what", "rule", "source"} {
+			values[k] = fs.String(k, "", k)
+		}
+	}
+	if c.Action == "verify" {
+		fs.StringVar(&c.Evidence, "evidence", "", "verification evidence")
+	}
+	if c.Action == "reopen" {
+		fs.StringVar(&c.Reason, "reason", "", "recurrence reason")
+		values["source"] = fs.String("source", "", "additional sources")
+	}
+	files := map[string]*string{}
+	for _, name := range []string{"rule", "what", "evidence", "reason"} {
+		if ((c.Action == "add" || c.Action == "edit") && (name == "rule" || name == "what")) || (c.Action == "verify" && name == "evidence") || (c.Action == "reopen" && name == "reason") {
+			files[name] = fs.String(name+"-file", "", "read text from a file (- for stdin)")
+		}
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "unexpected lesson arguments")
+		return 2
+	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "title":
+			c.Title = values[f.Name]
+		case "roles":
+			c.Roles = values[f.Name]
+		case "what":
+			c.What = values[f.Name]
+		case "rule":
+			c.Rule = values[f.Name]
+		case "source":
+			c.Source = values[f.Name]
+		}
+	})
+	stdinFields := 0
+	for _, file := range files {
+		if *file == "-" {
+			stdinFields++
+		}
+	}
+	if stdinFields > 1 {
+		fmt.Fprintln(stderr, "only one field may read stdin")
+		return 2
+	}
+	for name, file := range files {
+		if *file == "" {
+			continue
+		}
+		value := ""
+		if p := values[name]; p != nil {
+			value = *p
+		}
+		if name == "evidence" {
+			value = c.Evidence
+		}
+		if name == "reason" {
+			value = c.Reason
+		}
+		content, err := text(value, *file, stdin)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		switch name {
+		case "rule":
+			c.Rule = &content
+		case "what":
+			c.What = &content
+		case "evidence":
+			c.Evidence = content
+		case "reason":
+			c.Reason = content
+		}
+	}
+	id, err := r.ChangeLesson(c)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintln(out, id)
 	return 0
 }
