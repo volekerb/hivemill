@@ -11,7 +11,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, run, exec, spaces, panes, window, keys, notify, nextCommand } from "herdr";
-import { data, oneRead, config, tick, ago, money, dur, brief, alerts, usage, webUrl, taskUrl, levelColor, warn, good, demo, hidden, clean, machineRows, factoryViews, barSegments, spendToday, workerTerminal, stuckLimit, locationLabel, resolveSpace, loadBoard, traceView, traceLists, STAGE_WORDS, loadTrace } from "./data.js";
+import { data, oneRead, config, tick, ago, money, dur, brief, alerts, usage, webUrl, taskUrl, levelColor, warn, good, demo, hidden, clean, machineRows, factoryViews, barSegments, spendToday, workerTerminal, stuckLimit, locationLabel, resolveSpace, loadBoard, traceView, traceLists, STAGE_WORDS, loadTrace, openRuns, busiest } from "./data.js";
 
 const MOD = "hivemill";
 const alpha = (c, a) => (typeof c === "string" && c.length === 7 ? c + a : c);
@@ -437,7 +437,12 @@ export default class Dashboard extends View {
   // Which factory a tab shows, and the chips that pick it (shown when there is more than one).
   picked(views) {
     const live = views.filter((v) => v.loaded);
-    return live.find((v) => v.key === this.fac) ?? live[0] ?? null;
+    return live.find((v) => v.key === this.fac) ?? busiest(live);
+  }
+
+  // The factory chips of Board and Traces, each with its open runs, so an idle factory is not picked by mistake.
+  facChips(k, id, views, v, pick) {
+    return this.chips(k, id, views.filter((x) => x.loaded).map((x) => [x.key, `${x.label} ${openRuns(x)}`]), v.key, pick);
   }
 
   // The board is asked while the Board or Traces tab is open: at once on a click, else when the last ask is 30 s old.
@@ -493,13 +498,20 @@ export default class Dashboard extends View {
     const b = v.board;
     const projects = demo() ? [] : v.projects;
     const bar = h_flex().pb(18).gap(28).items_center().text_size(13);
-    if (views.length > 1) bar.child(this.chips(k, "bf", views.filter((x) => x.loaded).map((x) => [x.key, x.label]), v.key, (key) => { this.fac = key; this.project = null; }));
+    if (views.length > 1) bar.child(this.facChips(k, "bf", views, v, (key) => { this.fac = key; this.project = null; }));
     if (projects.length > 1) bar.child(this.chips(k, "bp", [[null, "All projects"], ...projects.map((p) => [p, p])], projects.includes(this.project) ? this.project : null, (p) => { this.project = p; }));
     bar.child(div().flex_1());
     if (b?.columns) bar.child(div().text_color(k.muted).child(`${b.open} open task${b.open === 1 ? "" : "s"}, ${b.done.merged} merged today${b.error ? `, last answer ${ago(b.at)} ago` : ""}`));
     out.child(bar);
     const none = this.noBoard(k, v);
     if (none) return out.child(none);
+    if (!b.open && !b.columns.some((c) => c.count)) {
+      const other = busiest(views.filter((x) => x.loaded && x.key !== v.key));
+      const msg = h_flex().flex_wrap().gap(6).py(18).text_size(13).text_color(k.muted)
+        .child(`Nothing is open on ${v.label}${this.project ? ` in ${this.project}` : ""}, and nothing finished today.`);
+      if (other && openRuns(other)) msg.child(this.link(k, "bo", `${other.label} has ${openRuns(other)} open`, (cx) => { this.fac = other.key; this.project = null; this.askBoard(cx, true); cx.notify(); }));
+      return out.child(msg);
+    }
     const drift = Math.max(0, Math.round((Date.now() - b.at) / 1000));
     const card = (col, g, c, i) => {
       const right = col.id === "done" ? (c.note ? brief(c.note, 22) : clock(c.at)) : c.note && c.note.length <= 22 && !demo() && col.id !== "held" ? c.note : dur(c.age_sec + drift);
@@ -546,7 +558,7 @@ export default class Dashboard extends View {
     const lists = traceLists(v);
     const LISTS = [["look", "Needs a look"], ["running", "Running"], ["merged", "Merged today"], ["failed", "Failed today"]];
     const bar = h_flex().pb(18).gap(28).items_center().text_size(13);
-    if (views.length > 1) bar.child(this.chips(k, "tf", views.filter((x) => x.loaded).map((x) => [x.key, x.label]), v.key, (key) => { this.fac = key; }));
+    if (views.length > 1) bar.child(this.facChips(k, "tf", views, v, (key) => { this.fac = key; }));
     bar.child(this.chips(k, "tl", LISTS.map(([id, label]) => [id, `${label} ${lists[id].length}`]), this.list, (id) => { this.list = id; }));
     out.child(bar);
     const tr = v.trace;
