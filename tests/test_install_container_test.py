@@ -4,6 +4,7 @@ and its pure helpers pick the newest release tag and put the Go toolchain on the
 import importlib.util
 import os
 import py_compile
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,33 @@ class NewestTag(unittest.TestCase):
 
     def test_empty(self):
         self.assertIsNone(ict.newest_tag(""))
+
+
+class StageInstaller(unittest.TestCase):
+    """The staged shims run a build of the workspace: a fake `go` writes a script as that build."""
+
+    def fake_go(self, argv, timeout=900, env=None):
+        if "env" in argv:
+            u = os.uname()
+            arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(u.machine, u.machine)
+            return 0, "%s\n%s\n" % (u.sysname.lower(), arch)
+        with open(argv[argv.index("-o") + 1], "w") as f:
+            f.write('#!/bin/sh\necho "built $*"\nexit 3\n')
+        return 0, ""
+
+    @unittest.skipUnless(shutil.which("curl"), "the verifier shim needs curl")
+    def test_install_sh_runs_the_built_installer(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(ict, "run", self.fake_go), mock.patch("builtins.print"):
+                installer, base = ict.stage_installer(str(ROOT), os.path.join(d, "stage"))
+            self.assertTrue(installer.endswith("/plugin/scripts/install.sh"), installer)
+            p = subprocess.run([installer, "--check"], capture_output=True, text=True, timeout=60,
+                               env={"PATH": os.environ["PATH"], "HOME": d, "HIVEMILL_INSTALL_BASE_URL": base})
+            self.assertEqual((p.returncode, p.stdout), (3, "built --check\n"), p.stderr)
+
+    def test_user_cmd_adds_extra_env_before_the_command(self):
+        cmd = ict.user_cmd("/srv/u", "/opt/go/bin", ["true"], ["A=1"])
+        self.assertEqual(cmd[-2:], ["A=1", "true"])
 
 
 class GoOnPath(unittest.TestCase):

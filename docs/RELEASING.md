@@ -68,7 +68,7 @@ Later merges to main do not invalidate the candidate: the tag points at the SHA.
 ## Release steps
 
 1. The director files the release PR task. The coder bumps `VERSION`, writes `ci/release-notes/<version>.md` from `ci/release-notes/TEMPLATE.md`, updates the CHANGELOG header constants in `go/internal/citools/changelog/changelog.go` and, while `ci/changelog.py` still exists, in `ci/changelog.py` too (update both), and runs `GOTOOLCHAIN=local go run ./cmd/ci-changelog --write --file ../CHANGELOG.md` from `go/`.
-   The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the last ref that still carries `plugins/hivemill/scripts/install.py`, the rollback target.
+   The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the previous release tag, the rollback target (v0.5.0 is the last release that carries the Python installer).
 2. The release PR goes through the normal review, QA and judge merge.
 3. The director runs `python3 ci/release_check.py <merge sha>`.
    Or, from G-048 P5c: `go run ./cmd/ci-release-check <merge sha>` from `go/`.
