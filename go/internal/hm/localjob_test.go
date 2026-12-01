@@ -703,3 +703,77 @@ func TestFinalTimeoutSurvivesStaleCallerAndOwnerRetry(t *testing.T) {
 		t.Fatal("owner retry started work synchronously")
 	}
 }
+
+func TestLocalCISettingsChangeKeepsTimeoutBudget(t *testing.T) {
+	f, dir := jobFake(t)
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "first start", func() bool { return started(dir) == "T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "retry start", func() bool { return started(dir) == "T-0001 T-0001" })
+	old := theJob(t, f.r, "T-0001")
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd, 2*time.Hour, f.r.logDir(f.run), false); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	next := theJob(t, f.r, "T-0001")
+	if next.Timeouts != 1 || next.LimitS != 7200 {
+		t.Fatalf("settings reset retry budget: %+v", next)
+	}
+	waitFor(t, "replacement start", func() bool { return started(dir) == "T-0001 T-0001 T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "final timeout recorded", func() bool {
+		stored, err := f.s.Run("T-0001")
+		return err == nil && stored.LocalCI.timedOut(headA)
+	})
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd+"; :", 3*time.Hour, f.r.logDir(f.run), false); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.r.ciJobs()) != 0 {
+		t.Fatal("settings recreated a final timeout")
+	}
+
+}
+
+func TestLocalCIExpiredJobSettlesBeforeSettingsChange(t *testing.T) {
+	f, dir := jobFake(t)
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "start", func() bool { return started(dir) == "T-0001" })
+	old := theJob(t, f.r, "T-0001")
+	old.Started = time.Now().Add(-2 * time.Hour)
+	if err := f.r.saveCIJob(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd, 3*time.Hour, f.r.logDir(f.run), false); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	next := theJob(t, f.r, "T-0001")
+	if next.Timeouts != 1 || next.LimitS != old.LimitS {
+		t.Fatalf("expired job replaced before accounting: %+v", next)
+	}
+}
+
+func TestLocalCIJobDefaultLimit(t *testing.T) {
+	f, _ := jobFake(t)
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=0 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, limit, err := f.r.readProjectGate("www"); err != nil || limit != time.Hour {
+		t.Fatalf("default: %s %v", limit, err)
+	}
+	f.s.SetCfg("local_ci_timeout_s", "1234")
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, f.r, "T-0001"); j.LimitS != 1234 {
+		t.Fatalf("fallback ignored: %d", j.LimitS)
+	}
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=1800 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, limit, err := f.r.readProjectGate("www"); err != nil || limit != 30*time.Minute {
+		t.Fatalf("project override: %s %v", limit, err)
+	}
+}

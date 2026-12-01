@@ -79,3 +79,14 @@ checks while removing shell slot queues and the old Python suite. This wrapper
 requires Bash with readarray. The runner must include the exit 75/76 recovery
 contract before this wrapper is activated. Existing pilot-project gates are not
 changed by installing the detector.
+
+Changing a local job's command or limit does not reset its timeout or lost-process
+retry counters for the same head. An already-expired job is settled before a
+settings change replaces it. The first timeout may be retried once; a second
+holds the run for owner recovery instead of asking the agent to make another
+commit. A new head or explicit owner recovery starts a new budget.
+
+When a project's stored `gate_timeout_s` is not positive, `local_ci_timeout_s`
+(default 3600 seconds) supplies the limit. Existing positive project limits win;
+new projects normally store 3600, so changing the fallback does not shorten those
+jobs. A failed configuration read is an error, not an unbounded job.
