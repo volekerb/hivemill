@@ -5,7 +5,7 @@ import re
 import unittest
 
 from harness import REPO, FactoryTestCase, ROLES
-from test_sandbox_spawn import prep
+from sandbox_prep import prep
 
 PLUGINS_ROOT = REPO / "roles" / "plugins"
 PLUGINS = PLUGINS_ROOT / "staff-engineer"
@@ -16,7 +16,7 @@ NAMED_WORKFLOW = REPO / "roles" / "workflows" / "multi-angle-review.js"
 NAMED_WORKFLOW_LINK = "/workflows/multi-angle-review.js"
 PROBE_WORKFLOW = REPO / "roles" / "workflows" / "guard-probe.js"
 PROBE_WORKFLOW_LINK = "/qa/qa-skills/workflows/guard-probe.js"  # qa plugin only (tests/test_guard_probe.py)
-# the CLI refuses `factory spawn evaluator` (only the skilleval harness spawns it): tests/test_scout_roles.py
+# the CLI refuses `factory spawn evaluator` (only the skilleval harness spawns it): tests/test_roles_scout_evaluator.py
 CLI_SPAWNABLE = [r for r in ROLES if r != "evaluator"]
 
 

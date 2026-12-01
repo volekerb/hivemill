@@ -461,3 +461,25 @@ Unicode path extra, truncated or padded tars, any bzip2 level).
 **Python stays required for this path after any flip to `impl=go`.** `RunPython` exits 2 when `--py-hook` is not
 given, the hook file is unreadable, `python3` is missing or the hook crashes: the extraction is refused, never
 allowed. Measuring how often a no-push extraction reaches the list step is T-0357.
+
+## Owner-side maintenance without the Python CLI
+
+On Linux, `bash ci/build_guard.sh SOURCE [LIBRARY [TOOLCHAIN]]` replaces the
+legacy guard-build tick. Defaults are the owner's `~/.local/lib/factory` and
+`~/.local/go/bin/go`. Run it only from an owner-controlled supervisor, never
+from task sessions. The keeper must use the source root as its working directory,
+not the legacy `bin/` directory.
+
+The builder serializes on `.build.lock`, archives a pinned committed tree, and
+uses the same `git rev-parse HEAD:go` stamp as the old implementation. It publishes
+`go HASH` in `run/guard_impl` before building, uses an isolated offline Go
+environment and a 120-second timeout, and installs the binary before its stamp.
+An unchanged executable is a no-op. Build failure preserves the previous binary
+and backs off for 30 minutes for that source hash. A concurrent checkout update
+prevents installation; exit 75 means retry later. The supervisor must not treat a
+failed or deferred build as success or copy its stale stamp to another machine.
+
+The Go runner already refreshes the guard export every minute. A keeper can drop
+its legacy export call once that runner is installed. Temp-pressure cleanup is a
+separate operational service, not part of guard rebuilding. Installing this
+helper does not start the runner or override usage halts.

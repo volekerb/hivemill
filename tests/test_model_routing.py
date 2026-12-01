@@ -1,12 +1,8 @@
 """G-011 T-0246: Haiku for the cleaner only, `factory config model_cleaner` rollback, one resolver for spawn and relaunch."""
-import json
 import tempfile
 import unittest
-from pathlib import Path
 
 from harness import REPO, FactoryTestCase, _literal
-from web.prices import cost
-from web.tokens import TokenIndex, rollup
 
 OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
 EXPECTED = {"coder": SONNET, "qa": SONNET, "scout": SONNET, "cleaner": HAIKU, "reviewer": OPUS, "judge": SONNET, "pm": SONNET}
@@ -142,25 +138,6 @@ class EveryRoleKeyTests(SpawnBase):
         self.ok("config", "model_pm", "", agent="zz-test-director")
         self.ok(*spawn_args("pm"))
         self.assertEqual(self.model_of("pm"), SONNET)
-
-
-class WebCostTests(unittest.TestCase):
-    def test_haiku_transcript_priced_with_haiku_rates(self):
-        row = {"type": "assistant", "uuid": "u-1", "requestId": "r1", "sessionId": "s1", "timestamp": "2026-10-20T10:00:00Z",
-               "cwd": "/tmp/x", "message": {"id": "m1", "model": HAIKU, "usage": {
-                   "input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 5000,
-                   "cache_creation_input_tokens": 0, "cache_creation": {}}}}
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "p" / "s1.jsonl"
-            f.parent.mkdir()
-            f.write_text(json.dumps(row) + "\n")
-            idx = TokenIndex(Path(d))
-            idx.refresh()
-            roll = rollup(idx.snapshot(), {})
-        self.assertEqual(set(roll["by_model"]), {HAIKU})
-        want = (1000 * 0.10 + 200 * 0.50 + 5000 * 0.01) / 1e6
-        self.assertAlmostEqual(roll["by_model"][HAIKU]["cost"], want, places=9)
-        self.assertFalse(roll["by_model"][HAIKU]["cost_unknown"])
 
 
 if __name__ == "__main__":

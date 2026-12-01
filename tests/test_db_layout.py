@@ -8,17 +8,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.request
 from pathlib import Path
 
 LIVE_HOME = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "factory")  # T-0212
 from guard_impl import hook_run
 from harness import FACTORY, REPO, FactoryEnv, FactoryTestCase, rendered_settings_dir
 from test_worker_guard_reads import AGENT, OWN, OTHER, ReadsBase
-from web import db as wdb
-from web import server
 
 # one command, also printed in docs/db-layout.md
 DROP_TRIGGERS = ("import sqlite3,sys;c=sqlite3.connect(sys.argv[1],isolation_level=None);"
@@ -85,7 +81,7 @@ class LegacyCase(FactoryTestCase):
 
 
 # T-1336 (G-041 S1-c): SCHEMA_VERSION -> sha256(SCHEMA + migrate() source). Changing the schema or migrate() without
-# bumping SCHEMA_VERSION (and the Go SchemaVersion in go/internal/factorydb) fails the pin test: add the new version here.
+# bumping SCHEMA_VERSION fails the pin test: add the new version here.
 SCHEMA_PINS = {
     1: "4036fa8c89b1d08474cad7826bac84a173503c552557e05e768144aef9a4c82d",
     2: "8c5cdc436b2b122b143b0cd51374378075cf341ba3421591b9a7ac07b7369767",
@@ -120,16 +116,7 @@ class SchemaVersionTests(FactoryTestCase):
         got = hashlib.sha256(text.encode()).hexdigest()
         self.assertEqual(SCHEMA_PINS.get(version), got,
                          f"SCHEMA or migrate() changed (sha256 {got}) but SCHEMA_VERSION is still {version}: bump SCHEMA_VERSION "
-                         "in bin/factory_cli.py and SchemaVersion in go/internal/factorydb, then add the new pair to SCHEMA_PINS")
-
-    def test_go_schema_version_matches(self):
-        import re
-        with self.env.load_factory() as f:
-            want = f.SCHEMA_VERSION
-        src = (REPO / "go" / "internal" / "factorydb" / "factorydb.go").read_text()
-        m = re.search(r"SchemaVersion\s*(?:int\s*)?=\s*(\d+)", src)
-        self.assertTrue(m, "no SchemaVersion constant found in go/internal/factorydb/factorydb.go")
-        self.assertEqual(int(m.group(1)), want)
+                         "in bin/factory_cli.py, then add the new pair to SCHEMA_PINS")
 
 
 SCHEDULES_COLS = (
@@ -299,20 +286,6 @@ class NoOverrideTests(FactoryTestCase):
                 self.assertNotEqual(p.returncode, 0, f"{cmd}: {p.stdout}{p.stderr}")
                 self.untouched(p)
 
-    def test_web_context_picks_the_home_only(self):
-        from web import context
-        home = self.live_home
-        keep = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_DB")}
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-                                 for k, v in keep.items()])
-        os.environ["FACTORY_HOME"] = str(home)
-        os.environ["FACTORY_DB"] = str(self.env.home / "elsewhere.db")
-        self.assertEqual(context.db_path(), home / "db" / "factory.db")
-        self.live.rename(home / "factory.db")  # legacy layout until the tick migrates it
-        self.assertEqual(context.db_path(), home / "factory.db")
-        os.environ["FACTORY_HOME"] = str(self.other)
-        self.assertEqual(context.db_path(), self.other / "db" / "factory.db")
-
     def test_no_factory_db_reads_left(self):
         for d in ("bin", "web", "scout", "roles"):
             r = subprocess.run(["git", "grep", "-n", "FACTORY_DB", "--", d], cwd=REPO, capture_output=True, text=True)
@@ -444,35 +417,6 @@ class MigrationTests(LegacyCase):
         con.execute("INSERT INTO config VALUES('zz','1')")
         con.commit()
         con.close()
-
-
-class WebReaderTests(LegacyCase):
-    def get(self, httpd, path):
-        port = httpd.server_address[1]
-        return urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10).read().decode()
-
-    def test_reader_follows_migration(self):
-        with self.env.load_factory() as f:
-            resolve = f.resolve_db
-            httpd = server.make_server(resolve, "127.0.0.1", 0, [], tokens=lambda: {"rows": []}, defaults=f.DEFAULT_CONFIG,
-                                       factory_home=self.env.home_dir)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        self.addCleanup(httpd.server_close)
-        self.addCleanup(httpd.shutdown)
-        self.assertEqual(httpd.app.current_db(), self.legacy)
-        self.assertIn("ok", self.get(httpd, "/healthz"))
-        self.ok("tick")
-        self.ok("config", "nudge_cooldown_s", "99")
-        self.assertEqual(httpd.app.current_db(), self.new)
-        self.assertNotIn(".migrated", str(httpd.app.current_db()))
-        with wdb.reader(httpd.app.current_db()) as con:  # row written after the move is visible
-            self.assertEqual(con.execute("SELECT value FROM config WHERE key='nudge_cooldown_s'").fetchone()[0], "99")
-        self.assertIn("ok", self.get(httpd, "/healthz"))
-
-    def test_reader_on_migrated_home(self):
-        self.ok("tick")
-        with wdb.reader(self.new) as con:
-            self.assertGreater(con.execute("SELECT count(*) FROM goals").fetchone()[0], 0)
 
 
 class GuardLayoutTests(ReadsBase):
