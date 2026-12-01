@@ -1,0 +1,21 @@
+{{define "board"}}{{with .BoardPg}}
+<p class="summary">{{boardLine .}}</p>
+<div class="board" tabindex="0" role="region" aria-label="task board">
+{{range $c := .Columns}}<section class="col" aria-labelledby="col-{{.ID}}">
+  <h2 id="col-{{.ID}}">{{.Name}} <span class="n">{{.Count}}</span></h2>
+  {{if eq .ID "done"}}<p class="muted">{{doneLine $.BoardPg.Done}}</p>{{else if not .Groups}}<p class="muted">{{emptyCol .ID}}</p>{{end}}
+  {{range $g := .Groups}}{{with causeName $c.ID $g}}<h3{{if $g.Bad}} class="bad"{{end}}>{{.}} <span class="n">{{$g.Count}}</span></h3>{{end}}
+  {{range $i, $part := cardParts $g}}{{if $part}}{{if $i}}<details><summary>and {{sub $g.Count (len (index (cardParts $g) 0))}} more</summary>{{end}}
+  <ul>
+  {{range $part}}<li>
+    {{if .Key}}<a class="t" href="{{$.Q "/task" "k" .Key}}">{{or .Title .Task}}</a>{{else}}<span class="t">{{or .Title .Task}}</span>{{end}}
+    <span class="m">{{if .Title}}<span>{{.Task}}</span>{{end}}{{if .AgeSec}}<span>{{dur .AgeSec}}</span>{{end}}{{if .At}}<span>{{clock .At}}</span>{{end}}{{if .PR}}<a href="{{.PR}}">PR {{prNum .PR}}</a>{{end}}</span>
+    {{if .Note}}<span class="note">{{.Note}}</span>{{end}}
+  </li>
+  {{end}}</ul>
+  {{if $i}}{{if gt $g.Count (len $g.Cards)}}<p class="muted">The first {{len $g.Cards}} are listed.</p>{{end}}</details>{{end}}{{end}}{{end}}
+  {{end}}
+</section>
+{{end}}</div>
+<p class="muted">A card is one task. Inside a column the cards sit under the reason they wait there; a reason in red is trouble. Cards are listed longest waiting first. A title opens the task's trace.</p>
+{{end}}{{end}}

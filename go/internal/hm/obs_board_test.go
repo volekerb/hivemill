@@ -138,3 +138,52 @@ func TestTraceV1CarriesTheTitleAndPromptText(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
+	r, s := summaryRunner(t)
+	_ = s.SetCfg("projects", "www")
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(&Run{Task: "T-3", Project: "www", State: Merging, MergeHold: "hold: main's push run for its head is pending"}); err != nil {
+		t.Fatal(err)
+	}
+	body := pageBody(t, r, "/board")
+	for _, want := range []string{
+		`<h2 id="col-queued">Queued `, `<h2 id="col-held">Held for you `, `<h2 id="col-done">Done today `,
+		`<h3 class="bad">Main&#39;s checks still running <span class="n">1</span></h3>`,
+		`<a class="t" href="/task?k=box-a%2FT-3">Runner channel per project</a>`,
+		`aria-current="page">Board</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "last 30 days") {
+		t.Error("the board is about now: its header names no range")
+	}
+}
+
+func TestBoardPageWording(t *testing.T) {
+	b := &Board{Columns: []BoardColumn{
+		{ID: "working", Count: 3, Groups: []BoardGroup{{Cause: "", Bad: true, Count: 1}, {Cause: "", Count: 2}}},
+		{ID: "held", Count: 1, Groups: []BoardGroup{{Bad: true, Count: 1}}},
+		{ID: "done", Count: 9},
+	}}
+	if got := boardLine(b); got != "4 open tasks. 1 waits for you. 1 is in trouble." {
+		t.Errorf("boardLine: %q", got)
+	}
+	if got := doneLine(BoardDone{Merged: 2, Failed: 1}); got != "2 merged, 1 failed, not re-filed." {
+		t.Errorf("doneLine: %q", got)
+	}
+	if causeName("working", BoardGroup{Bad: true}) != "Over the stage limit" || causeName("held", BoardGroup{Bad: true}) != "" {
+		t.Error("an unnamed trouble group is over its stage limit, except in Held, where the column is the reason")
+	}
+	six := BoardGroup{Count: 6, Cards: make([]BoardCard, 6)}
+	if p := cardParts(six); len(p[0]) != 6 || len(p[1]) != 0 {
+		t.Errorf("one card is never hidden alone: %d shown", len(p[0]))
+	}
+	if p := cardParts(BoardGroup{Count: 9, Cards: make([]BoardCard, 9)}); len(p[0]) != boardShown || len(p[1]) != 4 {
+		t.Errorf("nine cards: %d shown, %d behind", len(p[0]), len(p[1]))
+	}
+}
