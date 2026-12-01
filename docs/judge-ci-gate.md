@@ -63,3 +63,19 @@ bypass the judge. Planner and worker sessions cannot invoke this recovery.
 
 The runner's queue time does not consume execution time. External gate scripts
 must not add their own slot-waiting queues inside the execution timeout.
+
+`go/cmd/ci-go-baseline` implements the named-test baseline comparison. It tests
+explicit Go packages on the PR, then re-runs only failing packages on the fetched
+base commit in a detached worktree. Only failures with matching package and test
+names qualify for exit 76; compile failures and new failing tests remain PR
+failures. Results are cached outside the checkout by base commit, toolchain,
+detector binary and package set. A failed baseline invocation is infrastructure
+failure, never a successful gate.
+
+For Linux factories, install the detector as `hivemill-go-baseline` and copy
+`ci/local_go_gate.sh` outside the repository as the project gate command. It
+retains gofmt, vet, the existing Go package exclusions and changed-Python syntax
+checks while removing shell slot queues and the old Python suite. This wrapper
+requires Bash with readarray. The runner must include the exit 75/76 recovery
+contract before this wrapper is activated. Existing pilot-project gates are not
+changed by installing the detector.
