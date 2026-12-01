@@ -958,40 +958,8 @@ def settings_text(role, tokens=None, template=None):
 
 
 def evaluator_settings(rdir):
-    """(settings text, guard path) for the evaluator: nsbox hides ~/factory in the sandbox, so worker-guard.py is
-    copied (stdlib-only, 0555, regular file, replaced atomically on every launch) into <trial>/role/roles/hooks and
-    every hook command is pointed at that copy. A hook command left under the live home would fail closed on every
-    tool call. The depth matters: the guard counts dirname^3 of its own path as a live home, so <trial>/role/ (which
-    holds no FACTORY_HOME) must be that root; a copy directly in <trial>/role/ would make trials/ live and block `factory`.
-    The copy layout mirrors the repo (roles/hooks/, ci/) under <trial>/role/, because the guard resolves its sibling
-    files (ci/public_text_guard.py, which loads ci/scrub_scan.py by path) and its live home via dirname^3 of its own
-    path. Those two ci files are copied the same way (0555, atomic, every launch)."""
-    rdir = Path(rdir)
-    copies = [(ROLES_DIR / "hooks" / "worker-guard.py", rdir / "roles" / "hooks" / "worker-guard.py"),
-              (ROLES_DIR.resolve().parent / "ci" / "public_text_guard.py", rdir / "ci" / "public_text_guard.py"),
-              (ROLES_DIR.resolve().parent / "ci" / "scrub_scan.py", rdir / "ci" / "scrub_scan.py")]
-    for src, dst in copies:
-        try:
-            body = src.read_text()
-        except OSError as e:
-            die(f"cannot read {src}: {e}; restore it with git checkout", 3)
-        write_atomic(dst, body, 0o555)
-    guard = copies[0][1]
-    cfg = json.loads(settings_text("evaluator"))
-    n = 0
-    for groups in cfg.get("hooks", {}).values():
-        for group in groups:
-            for hook in group.get("hooks", []):
-                cmd = hook.get("command", "")
-                m = re.fullmatch(r"(?:python3|sh) \S*/worker-guard(?:\.py)?( .*)?", cmd)  # the python3 form or the sh shim
-                if not m:
-                    die(f"evaluator hook command {cmd!r} runs neither `python3 .../worker-guard.py` nor `sh .../worker-guard`; fix roles/settings/evaluator.json.in", 3)
-                tail = m.group(1) or ""
-                hook["command"] = f"python3 {shlex.quote(str(guard))}{tail}"
-                n += 1
-    if not n:
-        die("roles/settings/evaluator.json.in has no hook commands; the evaluator must not start without its guard", 3)
-    return json.dumps(cfg, indent=2) + "\n", guard
+    """The retired evaluator sandbox cannot copy the removed Python guard."""
+    die("legacy evaluator sandbox retired; use the Go task runner", 3)
 
 
 def write_atomic(path, text, mode=0o644):
@@ -9476,7 +9444,7 @@ def main_protection_problem(slug):
 
 def main_protection_alert(con):
     """Tick hook (R-a): once an hour check main protection of every public_text_repos repo; alert the boss for each one that
-    lacks enforce_admins or the PR requirement. Fix: `python3 ci/publish_repo.py --repo OWNER/NAME --apply` by the owner."""
+    lacks enforce_admins or the PR requirement. Fix: `(cd go && go run ./cmd/ci-publish-repo --repo OWNER/NAME --apply)` by the owner."""
     slugs = sorted(_cfg_slugs(con, "public_text_repos") - _cfg_slugs(con, "frozen_repos"))
     if not slugs:
         return
@@ -9497,7 +9465,7 @@ def main_protection_alert(con):
         if why:
             send(con, "boss", f"public repo {slug}: main protection is too weak",
                  f"{slug} main: {why}. Owner rule R-a: PR required (0 approvals), enforce_admins on, no force push, no deletion. "
-                 f"The owner fixes it with `python3 ci/publish_repo.py --repo {slug} --apply`; agents may not change protection. "
+                 f"The owner fixes it with `(cd go && go run ./cmd/ci-publish-repo --repo {slug} --apply)`; agents may not change protection. "
                  "Next reminder in one hour while it stays wrong.", "alert", sender="tick")
 
 
@@ -13680,7 +13648,7 @@ def cmd_cursor_pilot(a):
         return
 
     if action == "probe":
-        adapter = _cursor_hooks_dir() / "cursor-guard-adapter.py"
+        adapter = _cursor_hooks_dir() / "cursor-guard-adapter"
         cases = [
             ("beforeShellExecution", {"command": "echo ok", "cwd": str(HOME)}, 0, True),
             ("beforeShellExecution", {"command": "herdr server stop", "cwd": str(HOME)}, 0, False),
@@ -13696,7 +13664,7 @@ def cmd_cursor_pilot(a):
         failed = 0
         for event, payload, expect_rc, expect_allow in cases:
             r = subprocess.run(
-                [sys.executable, str(adapter), "--role", role, "--event", event],
+                ["sh", str(adapter), "--role", role, "--event", event],
                 input=json.dumps(payload), capture_output=True, text=True, timeout=60,
             )
             try:
@@ -17112,7 +17080,7 @@ def cmd_gate(a):
 
 # ── gate integration (T-0516): the judge, judge_pr_ready and the tick read gate_runs ──
 # A project is in local mode iff projects.gate_cmd is non-empty; every other project keeps the GitHub-checks path.
-TESTS_REMOVED = re.compile(r"(?im)^[ \t]*tests-removed:[ \t]*(\S.*)$")  # same bypass line as ci/test_count_gate.py
+TESTS_REMOVED = re.compile(r"(?im)^[ \t]*tests-removed:[ \t]*(\S.*)$")  # same bypass line as ci-test-count-gate check
 
 
 def gate_project_for(con, pr_url):

@@ -78,7 +78,7 @@ func Explain(err error) string {
 			"(owner M803)\n", p.Word)
 	case errors.As(err, &rp):
 		return fmt.Sprintf("worker-guard: blocked (`%s`): branch protection and repository settings are changed only by "+
-			"the owner (ci/publish_repo.py, rule R-a); agents may only read them with a plain GET. "+
+			"the owner (ci-publish-repo, rule R-a); agents may only read them with a plain GET. "+
 			"Tell your lead if this is wrong.\n", rp.Msg)
 	case errors.As(err, &gb):
 		return fmt.Sprintf("worker-guard: blocked %s\n", gb.Msg)

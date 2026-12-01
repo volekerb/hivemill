@@ -26,7 +26,7 @@ import (
 	"unicode/utf8"
 )
 
-// Timeouts carried over from install.py.
+// Timeouts carried over from the Python installer.
 const (
 	httpStatusTimeout  = 10 * time.Second // Host.http_status urlopen timeout=10
 	downloadIdleLimit  = 60 * time.Second // Host.download urlopen timeout=60 (a per-socket-operation limit)

@@ -10,7 +10,7 @@
 //	ci-changelog --check-version VERSION exit 1 unless VERSION file, release notes and CHANGELOG match VERSION
 //
 // Exit codes: 0 ok, 1 --check or --check-version fails, 2 usage, git error or missing release notes.
-// Until the Go scrub scanner exists (G-048 P5b) the scrub filter runs ci/scrub_scan.py through python3.
+// The scrub filter uses the Go scanner in-process.
 package changelog
 
 import (
@@ -55,7 +55,7 @@ v0.1.0 summarises the changes merged during private development.
 `
 
 // Since is the previous release (tag v0.3.0); the generated list covers the commits after it. Update it with
-// header at each release (the same constants are in ci/changelog.py until P5e).
+// header at each release.
 const Since = "318e55a1c"
 
 // Older releases sit below the generated lists of the newest one; each carries only its curated notes.
@@ -269,7 +269,7 @@ func VersionProblems(version, root string) []string {
 	}
 	log, _ := freshexport.ReadText(filepath.Join(root, "CHANGELOG.md"))
 	if !regexp.MustCompile(`(?m)^## \[` + regexp.QuoteMeta(version) + `\]`).MatchString(log) {
-		problems = append(problems, fmt.Sprintf("CHANGELOG.md has no \"## [%s]\" heading. Run: python3 ci/changelog.py --write", version))
+		problems = append(problems, fmt.Sprintf("CHANGELOG.md has no \"## [%s]\" heading. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)", version))
 	}
 	return problems
 }
@@ -316,7 +316,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 var errUsage = errors.New("usage")
 
 func run(args []string, stdout, stderr io.Writer) (int, error) {
-	fl := flag.NewFlagSet("changelog.py", flag.ContinueOnError)
+	fl := flag.NewFlagSet("ci-changelog", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	ref := fl.String("ref", "origin/main", "ref to read (default origin/main)")
 	since := fl.String("since", "", "only commits after SHA (default "+Since+" when the repo has it)")
@@ -337,7 +337,7 @@ func run(args []string, stdout, stderr io.Writer) (int, error) {
 	set := map[string]bool{}
 	fl.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if fl.NArg() > 0 || (*write && *check) {
-		fmt.Fprintln(stderr, "changelog.py: error: unexpected argument, or --write and --check together")
+		fmt.Fprintln(stderr, "ci-changelog: error: unexpected argument, or --write and --check together")
 		return 2, errUsage
 	}
 	root := *rootFlag
@@ -388,10 +388,10 @@ func run(args []string, stdout, stderr io.Writer) (int, error) {
 	case *check:
 		current, err := freshexport.ReadText(*file)
 		if err != nil {
-			return 0, failf("cannot read %s: %s. Run changelog.py --write first.", *file, strerror(err))
+			return 0, failf("cannot read %s: %s. Run ci-changelog --write first.", *file, strerror(err))
 		}
 		if current != text {
-			fmt.Fprintf(stderr, "changelog: %s is out of date. Run: python3 ci/changelog.py --write\n", *file)
+			fmt.Fprintf(stderr, "changelog: %s is out of date. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n", *file)
 			return 1, nil
 		}
 	case *write:

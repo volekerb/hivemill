@@ -130,3 +130,164 @@ func TestCloseTaskPR(t *testing.T) {
 		t.Fatalf("no PR: %q %v", pr, err)
 	}
 }
+
+// stopRun records a run of task id and stops it with run stop.
+func stopRun(t *testing.T, r *Runner, s *SQLite, id string, run Run) {
+	t.Helper()
+	run.Task, run.Goal, run.Project, run.Repo = id, "G-001", "www", "zz-test/www"
+	if err := s.PutRun(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryRestartsStoppedRun(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	id := refileAdd(t, s, "zz-test task", "todo", "[]")
+	if err := s.SetCfg("retry_max", "0"); err != nil { // a stopped run uses no retry
+		t.Fatal(err)
+	}
+	stopRun(t, r, s, id, Run{State: Working, Branch: "factory/zz-kept", Dispatched: "2026-11-27T01:00:00Z"})
+	if readyIDs(t, r)[id] {
+		t.Fatal("a stopped run is not started again without a retry")
+	}
+	_, blocked, err := r.Queue([]string{"www"})
+	if err != nil || len(blocked) != 1 || blocked[0].Reason != "stopped by run stop (`hivemill task retry` starts it again)" {
+		t.Fatalf("blocked: %+v %v", blocked, err)
+	}
+	tk, _ := s.Task(id)
+	prState := "OPEN\n"
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, prState, "" }
+	out, err := r.Retry(id, "zz-test slots are free")
+	if err != nil || !strings.Contains(out, id+" restarted: the stopped run starts on the next pass, on "+taskBranch(tk)+" and its open PR") {
+		t.Fatalf("restart: %q %v", out, err)
+	}
+	if m := r.retryMark(id); m.N != 0 || m.Note != "zz-test slots are free" {
+		t.Fatalf("mark %+v", m)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a restarted task is ready")
+	}
+	if got, _ := s.Task(id); got.Branch != tk.Branch {
+		t.Fatalf("branch %q, want %q", got.Branch, tk.Branch)
+	}
+	if out, err := r.Retry(id, ""); err != nil || !strings.Contains(out, "already restarted") {
+		t.Fatalf("again: %q %v", out, err)
+	}
+	old, _ := s.Run(id)
+	brief := retryBrief(1, old, old.Branch, "", "")
+	if !strings.Contains(brief, "restarted") || strings.Contains(brief, "failed:") || !strings.Contains(brief, "factory/zz-kept") {
+		t.Fatalf("brief: %s", brief)
+	}
+	// a second stop before the next pass revokes the restart
+	if err := r.Stop(id); err != nil {
+		t.Fatal(err)
+	}
+	if readyIDs(t, r)[id] {
+		t.Fatal("a stop revokes the pending restart")
+	}
+	for _, state := range []string{"CLOSED", "MERGED"} {
+		prState = state
+		if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "ask the owner") {
+			t.Fatalf("PR %s: %v", state, err)
+		}
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 1, "", "zz-test down" }
+	if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) {
+		t.Fatalf("PR unreadable: %v", err)
+	}
+	prState = ""
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, prState, "" }
+	out, err = r.Retry(id, "")
+	if err != nil || strings.Contains(out, "PR") || r.retryMark(id).Note != "zz-test slots are free" {
+		t.Fatalf("no PR, kept note: %q %v %+v", out, err, r.retryMark(id))
+	}
+}
+
+func TestRetryStopKeepsHoldAndFailure(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	held := refileAdd(t, s, "zz-test held", "blocked", "[]")
+	stopRun(t, r, s, held, Run{State: Held})
+	if _, err := r.Retry(held, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "held") {
+		t.Fatalf("held then stopped: %v", err)
+	}
+	eval := refileAdd(t, s, "zz-test eval", "todo", "[]")
+	stopRun(t, r, s, eval, Run{State: Working, Eval: true})
+	if _, err := r.Retry(eval, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "eval") {
+		t.Fatalf("eval: %v", err)
+	}
+	// a stop that revokes a retry gives it back
+	revoked := refileAdd(t, s, "zz-test revoked", "todo", "[]")
+	failRun(t, r, s, revoked, "2026-11-27T01:00:00Z", "budget")
+	if _, err := r.Retry(revoked, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.retryMark(revoked); m.N != 0 || m.Of != "" {
+		t.Fatalf("revoked mark %+v", m)
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" } // no PR
+	// Revoking a retry of an already-stopped failure also refunds the unused attempt.
+	if _, err := r.Retry(revoked, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.retryMark(revoked); m.N != 0 || m.Of != "" {
+		t.Fatalf("stopped failure refund: %+v", m)
+	}
+	// a failed run that was stopped still counts as a failure
+	failed := refileAdd(t, s, "zz-test failed", "todo", "[]")
+	stopRun(t, r, s, failed, Run{State: Failed, FailReason: "budget", Dispatched: "2026-11-27T01:00:00Z"})
+	if err := s.SetCfg("retry_max", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Retry(failed, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "ask the owner") {
+		t.Fatalf("failed then stopped: %v", err)
+	}
+}
+
+func TestRetryRefusesCancelledTask(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	id := refileAdd(t, s, "zz-test task", "todo", "[]")
+	stopRun(t, r, s, id, Run{State: Working, Dispatched: "2026-11-27T01:00:00Z"})
+	cancelTask(t, s, id)
+	if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "is cancelled") {
+		t.Fatalf("cancelled: %v", err)
+	}
+	if m := r.retryMark(id); m.Of != "" {
+		t.Fatalf("mark %+v", m)
+	}
+}
+
+func TestRetryPreservesLegacyStoppedHold(t *testing.T) {
+	for _, run := range []Run{
+		{State: Cancelled, MergeHold: "owner review required"},
+		{State: Cancelled, FailReason: "merge blocked: tier high; the owner merges"},
+	} {
+		r, s, _ := plannerRunner(t, "")
+		id := refileAdd(t, s, "zz-test legacy hold", "todo", "[]")
+		run.Task, run.Dispatched = id, "2026-11-27T01:00:00Z"
+		if err := s.PutRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "held") {
+			t.Fatalf("legacy hold: %v", err)
+		}
+		if readyIDs(t, r)[id] {
+			t.Fatal("legacy hold became ready")
+		}
+		if err := r.Stop(id); err != nil {
+			t.Fatal(err)
+		}
+		saved, _ := s.Run(id)
+		if !saved.HeldStop {
+			t.Fatal("second stop lost legacy hold")
+		}
+	}
+}

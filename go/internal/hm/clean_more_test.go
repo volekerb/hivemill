@@ -56,6 +56,11 @@ func removedPaths(rep *CleanReport, kind string) (out []string) {
 
 func TestCleanAtticSavesDirtyWorktree(t *testing.T) {
 	f := newCleanFix(t)
+	// Cleanup reports canonical worktree paths (macOS temp roots can be aliases).
+	canonical, err := filepath.EvalSymlinks(f.wt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.ended(t, 5)
 	zzWrite(t, filepath.Join(f.wt, "c.txt"), "local commit\n")
 	zzGit(t, f.wt, "add", "c.txt")
@@ -72,7 +77,7 @@ func TestCleanAtticSavesDirtyWorktree(t *testing.T) {
 	if !exists(f.wt) || !exists(expired) || exists(filepath.Join(attic, "T-0001.patch")) {
 		t.Fatal("a dry run changed the disk")
 	}
-	if !slices.Contains(removedPaths(dry, cleanAttic), f.wt) {
+	if !slices.Contains(removedPaths(dry, cleanAttic), canonical) {
 		t.Fatalf("dry run: %+v", dry)
 	}
 

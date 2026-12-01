@@ -29,8 +29,9 @@ type MergeInput struct {
 	BehindOK       bool     `json:"behind_ok"` // stale_policy behind_ok holds: merge behind main without a refresh (docs/stale-policy.md)
 	Frozen         bool     `json:"frozen"`
 	RedMain        bool     `json:"red_main"`
-	FixTask        bool     `json:"fix_task"` // this task is the named red-main fix task
-	MainRun        string   `json:"main_run"` // newest main push run for main's head: green | red | pending | none | unknown
+	FixTask        bool     `json:"fix_task"`          // this task is the named red-main fix task
+	MainCI         bool     `json:"main_ci,omitempty"` // the red-main record is from gate_cmd on main
+	MainRun        string   `json:"main_run"`          // newest main push run for main's head: green | red | pending | none | unknown
 	IdentityOK     bool     `json:"identity_ok"`
 	PublicTextOK   bool     `json:"public_text_ok"`
 	PublicTextNote string   `json:"public_text_note,omitempty"`
@@ -84,6 +85,9 @@ func Decide(in MergeInput) MergeDecision {
 	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && in.T3Auto):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
+		if in.MainCI {
+			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
+		}
 		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
@@ -129,6 +133,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	if st, red := r.Store.RedMain(slug); red && r.Store.FactoryCfg("red_main_freeze") == "1" {
 		in.RedMain = true
 		in.FixTask = fmt.Sprint(st["task"]) == run.Task
+		in.MainCI = st["by"] == mainCIBy || st["main_failures"] != nil
 	}
 	wt, base := run.coordWT(), run.Base
 	r.Tools.Git(wt, "fetch", "-q", "origin", base)
@@ -285,6 +290,10 @@ func (r *Runner) Merge(run *Run) {
 			r.endCIWait(run) // the result is in, whoever read it
 		}
 		r.postLocalCI(run)
+		if run.LocalCI.blocked(in.Head) {
+			r.holdGateTimeout(run)
+			return
+		}
 		if d.Why == ciPending {
 			return
 		}
@@ -330,7 +339,7 @@ func (r *Runner) Merge(run *Run) {
 			return
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
-		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+r.pushAndStop(run.Project)+".")
+		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
 	case "refresh":
 		// before the slot: a run that cannot refresh must not take it
 		if r.queueSlow {
@@ -497,11 +506,15 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
-	since, _ := time.Parse(time.RFC3339, run.Dispatched)
+	since, err := time.Parse(time.RFC3339, run.Dispatched)
+	if err != nil {
+		return
+	}
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
-		if a.Ref != heldRef(run) || a.AnsweredBy != "owner" || !approvalRe.MatchString(a.Answer) || err != nil || at.Before(since) {
+		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
+		if a.Ref != heldRef(run) || a.AnsweredBy != "owner" || !approvalRe.MatchString(a.Answer) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
 		why := fmt.Sprintf("the owner approved the hold (question #%d, by %s)", a.ID, a.AnsweredBy)
@@ -520,12 +533,18 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // checkHeld finishes a held run whose PR the owner merged, fails one whose PR was closed, and sends an approved one on
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
+	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		run.PRURL = r.headPR(run, run.LocalCI.Head) // not found when it was held; it may be merged or closed by now
+	}
 	if run.PRURL == "" {
 		return
 	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return
+	}
+	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		r.postLocalCI(run) // posted once: this is for a post that failed, or had no PR yet
 	}
 	switch pr.State {
 	case "MERGED":
@@ -620,10 +639,12 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		data["unattended"] = true
 	}
 	_ = r.Log.Emit("pr.merged", run, Event{Data: data})
+	r.lessonsAfterMerge(run)
 	if !rejudging {
 		r.reportUnasked(run, pr.HeadRefOid)
 	}
 	r.checkMergeCommit(run)
+	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
 	r.GoalCheck(run)
@@ -681,7 +702,8 @@ func (r *Runner) RevertCheck() error {
 			continue
 		}
 		st, red := r.Store.RedMain(strings.ToLower(x.Repo))
-		if !red || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
+		// a record of the main gate job ("by" set) is not auto-reverted: it may cover several merges, or a flake
+		if !red || st["by"] != nil || st["main_failures"] != nil || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
 			continue
 		}
 		newer := false

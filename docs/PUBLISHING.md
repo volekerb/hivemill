@@ -45,7 +45,7 @@ Rewriting this history (filter-repo, BFG) is not done: it would leave old object
 
    ```
    export SCRUB_TERMS_FILE=<path to the owner terms file>
-   python3 ci/fresh_export.py --out <new empty dir outside ~/factory> \
+   go -C go run ./cmd/ci-fresh-export --repo .. --out <new empty dir outside ~/factory> \
      --author "volekerb <11260070+volekerb@users.noreply.github.com>" --ref origin/main \
      --public-repo volekerb/hivemill
    ```
@@ -65,14 +65,15 @@ Rewriting this history (filter-repo, BFG) is not done: it would leave old object
 
 ## Public repository checklist
 
-For the owner, in order, once the director has given the go. Replace `volekerb/hivemill` if the name changes. Never run ci/publish_repo.py against the private repository; its main must stay unprotected.
+For the owner, in order, once the director has given the go. Replace `volekerb/hivemill` if the name changes. Never run ci-publish-repo against the private repository; its main must stay unprotected.
 
-1. **Export** with the public slug (procedure step 1): `python3 ci/fresh_export.py --out <new empty dir> --author "<Name <email>>" --ref origin/main --public-repo volekerb/hivemill`. Keep the output; it must report 0 hits.
+1. **Export** with the public slug (procedure step 1): `go -C go run ./cmd/ci-fresh-export --repo .. --out <new empty dir> --author "<Name <email>>" --ref origin/main --public-repo volekerb/hivemill`. Keep the output; it must report 0 hits.
 2. **Create the empty repository and push** from the export directory only (procedure step 5): create `volekerb/hivemill` empty on github.com (no README, no license), then `git -C <export> remote add origin https://github.com/volekerb/hivemill.git && git -C <export> push origin main`.
    Disable Actions on the repository before the first push (docs/ci-cost.md).
 3. **Flip to public**, on the director's explicit go: github.com/volekerb/hivemill > Settings > General > Danger Zone > Change visibility > Make public.
-4. **Dry run** the metadata and read every line: `python3 ci/publish_repo.py --repo volekerb/hivemill`. It prints the six `gh api` calls and calls nothing.
-5. **Apply**: `python3 ci/publish_repo.py --repo volekerb/hivemill --apply`. It refuses a private repository, a fork and any repo in the factory config `frozen_repos` (or `--private-repo`); the live public origin is allowed, and stops at the first failing call. It sets description, homepage, topics, Issues and Discussions on, wiki and Projects off, vulnerability alerts, private vulnerability reporting, and branch protection on `main` (rule R-a: pull request required with 0 approvals, `enforce_admins` on so not even the owner's login can push to main, force pushes and deletions off, plus the required status checks from `ci/publish_metadata.json`). Rerunning is safe: the PUT sets the same state. Agents cannot change protection or repository settings: worker-guard refuses `gh repo edit|rename|archive|unarchive|delete` and mutating `gh api` calls on `repos/<o>/<r>`, `branches/*/protection` and `rulesets` for every role (reads are fine). The tick checks every `public_text_repos` repo hourly and alerts the boss when main lacks `enforce_admins` or the PR requirement.
+
+4. **Dry run** the metadata and read every line (run Go commands from `go/`): `go run ./cmd/ci-publish-repo --repo volekerb/hivemill`. It prints the six `gh api` calls and calls nothing.
+5. **Apply**: `go run ./cmd/ci-publish-repo --repo volekerb/hivemill --apply`. It refuses a private repository, a fork and any repo in the factory config `frozen_repos` (or `--private-repo`); the live public origin is allowed, and stops at the first failing call. It sets description, homepage, topics, Issues and Discussions on, wiki and Projects off, vulnerability alerts, private vulnerability reporting, and branch protection on `main` (rule R-a: pull request required with 0 approvals, `enforce_admins` on so not even the owner's login can push to main, force pushes and deletions off, plus the required status checks from `ci/publish_metadata.json`). Rerunning is safe: the PUT sets the same state. Agents cannot change protection or repository settings: worker-guard refuses `gh repo edit|rename|archive|unarchive|delete` and mutating `gh api` calls on `repos/<o>/<r>`, `branches/*/protection` and `rulesets` for every role (reads are fine). The tick checks every `public_text_repos` repo hourly and alerts the boss when main lacks `enforce_admins` or the PR requirement.
 6. **Create the issue labels** the issue templates use, by hand:
    ```
    gh label create setup --repo volekerb/hivemill
@@ -108,4 +109,4 @@ The author identity is decided (owner decision Q1, M3357/M3360): the GitHub hand
 
 - Tree: `python3 ci/scrub_scan.py --tree <dir>`; the export (with the reviewed lines): `python3 ci/scrub_scan.py --history <out> --history-allowlist ci/scrub_history_allowlist.txt`; history of the private repo: `python3 ci/scrub_scan.py --history <dir>`; single files: `python3 ci/scrub_scan.py --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
 - The history counts above: `python3 ci/scrub_scan.py --history .`, `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
-- The export: the command in the procedure, into a new `--out` each time. Tests: `python3 -m unittest tests.test_fresh_export`.
+- The export: the command in the procedure, into a new `--out` each time. Tests: `go -C go test ./internal/citools/freshexport`.

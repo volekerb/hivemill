@@ -31,7 +31,7 @@ Freeze before the final export, so the export holds every merged change and noth
 
 Steps 1 and 2 of the public-repository checklist in [PUBLISHING.md](PUBLISHING.md).
 
-- **L1** G012: `python3 ci/fresh_export.py --out <export dir> --author "volekerb <11260070+volekerb@users.noreply.github.com>" --ref <FREEZE_SHA> --public-repo volekerb/hivemill`. It must report 0 hits. The director signs off.
+- **L1** G012: `go -C go run ./cmd/ci-fresh-export --repo .. --out <export dir> --author "volekerb <11260070+volekerb@users.noreply.github.com>" --ref <FREEZE_SHA> --public-repo volekerb/hivemill`. It must report 0 hits. The director signs off.
 - **L2** OWNER: create the empty repository `volekerb/hivemill` (private for now). Settings > Actions > General > "Disable actions" **before the first push** (no paid minutes are spent while it is private; see [ci-cost.md](ci-cost.md)). Then push from the export directory only.
 
 ## Phase 3: cutover
