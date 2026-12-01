@@ -367,3 +367,20 @@ lesson requires reopening first (stricter than the legacy CLI). Worker and plann
 mutation restrictions remain; lead access includes link/apply but not verify.
 Automatic post-merge application is still pending. Legacy lifecycle coverage is
 retained until that integration and its failure/retry behavior are validated.
+
+### Automatic post-merge lessons
+
+Confirmed native merges stamp matching pending task or PR links and apply an
+open lesson only when all its links have valid merge timestamps. Stamping,
+application and the lesson audit event share a transaction. An error rolls back
+the lesson update, logs `lesson.merge_failed`, and leaves the confirmed PR merge
+unchanged. A subsequent runner pass finds pending links and persisted merged
+runs, locks the task, rereads its current state and retries without GitHub calls
+or new agents. Interrupted processes need no in-memory retry marker.
+
+Replay is idempotent: only newly stamped links can trigger auto-application, so
+an owner reopening a lesson is not undone by replaying the old merge. Multiple
+links wait for the final confirmed merge; mismatched PRs and evaluation runs
+cannot provide automatic proof. Existing completed links are not processed again.
+Fresh databases without lessons remain untouched. Remaining legacy lesson tests
+still cover old orchestration and should be audited before retirement.
