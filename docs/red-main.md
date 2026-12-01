@@ -1,5 +1,12 @@
 # Red-main monitor and merge freeze (G-022)
 
+## Native recovery command
+
+`hivemill redmain fix OWNER/NAME T-id` designates an unfinished task in that repository as the fix allowed through the red-main freeze. Only the owner (outside an agent session), boss or director may designate it. The command preserves the failure record and every other merge check; it does not clear the freeze, start a run or merge a PR. The record update and audit event commit together. Missing or malformed records, unknown tasks, completed tasks and tasks from another repository are refused.
+
+This command replaces the Python command for manual designation. It does not replace the historical monitor described below or install a native post-merge gate.
+
+
 Flag: `red_main_freeze` (default `0`). Rollback: `factory config red_main_freeze 0` (merges resume at once; stored state is ignored).
 
 With the flag on, the tick (at most every `red_main_interval_s`, default 120 s, while main is not red; a red repo is re-checked every tick, so a green run clears the freeze on the first tick that sees it) reads the newest completed `tests.yml` push run on `main` of each project `gh_repo` (`gh run list`, the T-0614 signal):
