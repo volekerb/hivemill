@@ -117,9 +117,10 @@ func ciIsEnvFile(path string) bool {
 	return strings.HasSuffix(name, ".env") || strings.HasPrefix(name, ".env.")
 }
 
-// ciGitScrub runs git as scrub_scan.git does: no timeout, the caller's environment.
+// ciGitScrub resolves the requested repository without caller-controlled Git redirects.
 func ciGitScrub(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = ciGitEnvScrub()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -465,8 +466,15 @@ func ciRefHits(dir string, sc *ciScanner, excludes []string, emit func(ciHistory
 
 // CIScrubScanMain is ci/scrub_scan.py main(): args without the program name.
 func CIScrubScanMain(args []string, stdout, stderr io.Writer) int {
+	return CIScrubScanWithTerms(args, os.Getenv(termsVar), stdout, stderr)
+}
+
+// CIScrubScanWithTerms runs the scanner with an explicit owner-terms file instead
+// of reading it from the process environment. Empty means generic patterns only;
+// explicit --terms-file arguments still apply. It never mutates the environment.
+func CIScrubScanWithTerms(args []string, termsFile string, stdout, stderr io.Writer) int {
 	out, errw := &ciOut{w: stdout}, &ciOut{w: stderr}
-	code := ciScrubRun(args, out, errw)
+	code := ciScrubRun(args, termsFile, out, errw)
 	if out.err != nil || errw.err != nil {
 		if _, err := fmt.Fprintln(os.Stderr, "scrub-scan: error: cannot write output:", errors.Join(out.err, errw.err)); err != nil {
 			return 2
@@ -476,8 +484,8 @@ func CIScrubScanMain(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-func ciScrubRun(args []string, out, errw *ciOut) int {
-	code, err := ciScrub(args, out, errw)
+func ciScrubRun(args []string, termsFile string, out, errw *ciOut) int {
+	code, err := ciScrub(args, termsFile, out, errw)
 	if err == nil {
 		return code
 	}
@@ -495,7 +503,7 @@ func ciScrubArgError(errw *ciOut, msg string) (int, error) {
 	return 2, nil
 }
 
-func ciScrub(args []string, out, errw *ciOut) (int, error) {
+func ciScrub(args []string, termsFile string, out, errw *ciOut) (int, error) {
 	for _, a := range args {
 		if a == "-h" || a == "--help" {
 			out.printf("usage: scrub_scan.py [-h] (--tree [DIR] | --history [DIR] | --path FILE [FILE ...]) [options]\n\npattern ids: %s\n", ciScrubPatternIDs)
@@ -530,8 +538,8 @@ func ciScrub(args []string, out, errw *ciOut) (int, error) {
 		return 0, &usageError{"--exclude-ref only applies to --history"}
 	}
 	termFiles := p.all("--terms-file")
-	if v := os.Getenv(termsVar); v != "" {
-		termFiles = append(termFiles, v)
+	if termsFile != "" {
+		termFiles = append(termFiles, termsFile)
 	}
 	terms, err := ciLoadTerms(termFiles)
 	if err != nil {
