@@ -11,6 +11,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **The obs Filters menu is a tidy form.** Range, machine and harness have aligned labels and equal controls, an Apply button and a Reset link; the summary shows active filters in the accent colour. The project is no longer repeated there, since the left rail picks it, and the Board has no Filters menu.
+
 - **`hivemill obs` has a new page shell.** A compact rail lists the factory's projects with their open runs, the other factories of the hub, the screens and each machine's running sessions and available memory, with a honey dot on what waits for you. A slim top bar has the breadcrumb, "N things wait for you", the render time, the filters behind "Filters" and the theme links. Type is Inter and JetBrains Mono where the machine has them, a screen change cross-fades, and the first screen is now called Overview. No URL changed. See [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
 - **Failed tasks are retried in place, not filed again.** `hivemill task retry T-x [--note TEXT]` sets a failed task back to todo; the next pass starts a fresh session on its own branch, which updates its open PR, and the kickoff carries the failure reason and the note. `retry_max` (default 2) bounds the retries. `task add --refile-of T-x` is refused while T-x's PR is open, and `task cancel` closes the cancelled task's open PR (branch kept). `hivemill pr create` on a branch whose PR is already open answers with that PR. The planner retries by default; a split is the rare exception.
