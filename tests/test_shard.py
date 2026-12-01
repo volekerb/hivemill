@@ -474,6 +474,8 @@ class ParallelIsolationTest(unittest.TestCase):
         self.assertEqual(len({tmp for tmp, _, _ in seen}), 2, lines)
         for tmp, mode, state in seen:
             self.assertEqual((mode, state), ("0o711", tmp + "/state"))
+            # the name _LEFTOVER_NAME of bin/factory_cli.py sweeps
+            self.assertRegex(os.path.basename(tmp), r"\Atmp[a-z0-9_]{8}\Z")
             self.assertFalse(os.path.exists(tmp), tmp)
 
     def test_serial_module_runs_after_the_parallel_ones(self):

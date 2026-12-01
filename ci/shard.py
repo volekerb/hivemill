@@ -45,6 +45,8 @@ PARALLEL_TIMEOUT_SCALE = "3"
 # Longest directory the per-module TMPDIRs are made in: a unix socket path holds 107 bytes and tests add their own names.
 # A module dir adds 12 characters, so TMPDIR is at most 36; the sandbox tests pass at that length.
 MAX_TMP_BASE = 24
+# mkdtemp(prefix="tmp") gives tmp<8>, a name the factory's /tmp leftover sweep removes after a killed run (not /var/tmp).
+TMP_PREFIX = "tmp"
 # Free bytes another temp filesystem needs to replace the caller's: the sandboxes mount tiny tmpfs on /tmp and /var/tmp.
 MIN_TMP_FREE = 1 << 30
 
@@ -242,7 +244,7 @@ def _traversable(path):
 def _can_create(d):
     """True when a directory can be made in d: a Seatbelt profile can refuse what the mode bits allow."""
     try:
-        os.rmdir(tempfile.mkdtemp(prefix="sm-", dir=d))
+        os.rmdir(tempfile.mkdtemp(prefix=TMP_PREFIX, dir=d))
     except OSError:
         return False
     return True
@@ -275,7 +277,7 @@ def _spawn_module(module, i, tmp, tests_dir, ids):
         with open(ipath, "w") as f:
             json.dump(ids, f)
         cmd.append(ipath)
-    own = tempfile.mkdtemp(prefix="sm-", dir=tmp_base())
+    own = tempfile.mkdtemp(prefix=TMP_PREFIX, dir=tmp_base())
     try:
         os.chmod(own, 0o711)
         t0 = time.monotonic()
