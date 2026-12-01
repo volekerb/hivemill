@@ -405,3 +405,26 @@ The two old `DigestTests` methods and their date helper are removed in favor of
 The old `--goal` digest exclusion is not recreated: native digest has no goal
 filter. The lifecycle, merge-hook and role-notification tests remain for their
 separate coverage audit.
+
+### Legacy lesson harness retirement
+
+Removed the remaining 29 methods in `tests/test_lessons_flow.py` and its timing
+entry after native lifecycle, merge reconciliation and digest coverage landed.
+No kept tests import this file's helpers. Coverage mapping:
+
+| Retired group | Native coverage or retirement reason |
+| --- | --- |
+| LifecycleTests (8) | `lesson_change_test.go`, `lesson_links_test.go`, and CLI `lesson_test.go`: help/usage, historical records, links/merge evidence, apply/verify/reopen, validation and permissions. |
+| JudgeHookTests lesson cases (5) | `lesson_merge_test.go`: multi-link application, unrelated merges, output stability, rollback, preserved merge outcome and restart retry. Native failure tests inject audit failure, not the retired role-files query failure. |
+| JudgeHookTests role notices (8) | Retired old judge-to-director/boss persistent-role relaunch notifications, including hook-versus-prompt file classification. Native runner does not run that hierarchy. |
+| CollapseTests (8) | Retired old mailbox notice coalescing, unread/read distinction, relaunch-line preservation and notification helper failure. No equivalent hierarchy messaging is recreated. |
+
+New native permission matrices exercise six mutation actions across 13 worker
+and planner roles, both through the CLI and directly through Runner. Denials
+leave lesson data unchanged and make no GitHub calls. Successful unrelated merges
+leave a fully linked but unapplied lesson open. CLI help succeeds through the
+global help handler; invalid arguments still fail. Current safety differences
+remain intentional: task `done` alone is not merge evidence, native failed/eval
+runs block historical fallback, apply updates are atomic, and linking applied
+lessons requires reopening. Roles, settings, skills and native inbox remain;
+retiring hierarchy notification tests does not delete those retained assets.

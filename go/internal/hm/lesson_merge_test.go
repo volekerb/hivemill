@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -174,5 +175,32 @@ func TestRunnerPassReconcilesPendingLessonMerge(t *testing.T) {
 	persisted, err := s.Run(run.Task)
 	if err != nil || persisted.State != Merged {
 		t.Fatal("pass changed merge result", persisted, err)
+	}
+}
+
+func TestLessonUnrelatedMergeAndOutput(t *testing.T) {
+	var plain, linked bytes.Buffer
+	r, _ := testRunner(t, "")
+	r.Out = &plain
+	run := &Run{Task: "T-0001", State: Merging, PRURL: lessonFixturePR}
+	pr := &PR{State: "MERGED", URL: lessonFixturePR, MergedAt: lessonFixtureMerged}
+	r.finish(run, pr)
+	r, s := testRunner(t, "")
+	id := newLesson(t, r)
+	if _, err := s.db.Exec("INSERT INTO lesson_links(lesson_id,task_id,pr_url,merged_at,created) VALUES(?,'T-0002',?,?,'t')", id, lessonFixturePR+"3", lessonFixtureMerged); err != nil {
+		t.Fatal(err)
+	}
+	r.Out = &linked
+	run = &Run{Task: "T-0001", State: Merging, PRURL: lessonFixturePR}
+	r.finish(run, pr)
+	d, err := s.Lesson(id)
+	if err != nil || d.Status != "open" {
+		t.Fatal("unrelated merge applied lesson", d, err)
+	}
+	if plain.String() != linked.String() {
+		t.Fatal("lesson altered successful merge output", plain.String(), linked.String())
+	}
+	if run.State != Merged || run.Outcome != "merged" {
+		t.Fatal(run)
 	}
 }
