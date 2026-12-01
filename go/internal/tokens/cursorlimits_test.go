@@ -12,12 +12,12 @@ import (
 
 // Cases are ported from the Python tests (module names):
 //
-//	tests/test_cursor_pane_limits.py  ParseTests, TickLimits
+//	historical Cursor pane-limit fixtures; native parser coverage is retained
 //	tests/test_web_cursor_limits.py   LIMIT_STATE, plan line and header pill text ("limited until 11-05")
 const limitText = "You've hit your usage limit for Opus\n\nResets November 5, 2026\n\notherModelsLimitSwitchTarget composer-2.5\n"
 
 func TestCursorLimits(t *testing.T) {
-	t.Run("parse fixture limit error (test_cursor_pane_limits.ParseTests)", func(t *testing.T) {
+	t.Run("parse fixture limit error", func(t *testing.T) {
 		p, ok := ParseLimitError(limitText)
 		if !ok || p.Model != "Opus" || p.Reset != "2026-11-05" || p.SwitchTarget != "composer-2.5" {
 			t.Fatalf("%+v %v", p, ok)
