@@ -118,3 +118,10 @@ svg.chart .hit:hover { fill:var(--line); fill-opacity:.4; }
 .board p { margin:4px 0 0; font-size:0.75rem; }
 .board summary { cursor:pointer; padding:6px 0; border-top:1px solid var(--line); font-size:0.75rem; color:var(--honey-fg); }
 @media (max-width:1100px) { .board { grid-template-columns:repeat(6,220px); } }
+
+/* Run on a task's page: steps under their phase; a prompt's text opens in place. */
+table.run tr.phase th, table.run tr.phase td { background:none; color:var(--fg); border-top:1px solid var(--edge); padding-top:12px; }
+table.run td.wrap { width:100%; }
+table.run details { margin-top:4px; }
+table.run summary { cursor:pointer; color:var(--honey-fg); font-size:0.75rem; }
+table.run pre { margin:8px 0 4px; padding:8px 12px; max-height:420px; max-width:90ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel); border:1px solid var(--line); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.75rem; line-height:1.5; }
