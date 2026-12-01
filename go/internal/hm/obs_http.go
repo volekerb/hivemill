@@ -19,8 +19,9 @@ import (
 )
 
 // `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
-// nothing loaded from another origin. Sidebar: Now, Spend, Flow, Machines (obs_machines.go); the drill-down zoom (project -> goal -> task ->
-// session) stays under Now. Header: project, time range, machine, harness, theme. JSON of every page: /api/obs/*.
+// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines) and the machines
+// (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
+// owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
 
 //go:embed assets/obs
 var obsFS embed.FS
@@ -278,7 +279,8 @@ type obsPage struct {
 	Task      *ObsTask
 	TaskTitle string
 	Run       *RunView
-	Head      *NowTop // the Now page's top, from the summary
+	Head      *NowTop  // the Overview page's top, from the summary
+	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions  []*ObsSession
 	Session   *ObsSession
 	Events    []Event
@@ -376,6 +378,8 @@ var obsFuncs = template.FuncMap{
 	"sub":        func(a, b int) int { return a - b },
 	"boardLine":  boardLine,
 	"needWord":   needWord,
+	"waitsLine":  waitsLine,
+	"memGB":      memGB,
 	"boardShown": func() int { return boardShown },
 	"doneLine":   doneLine,
 	"emptyCol":   func(id string) string { return boardEmpty[id] },
@@ -644,7 +648,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title = "now", "Now"
+		p.Kind, p.Title = "now", "Overview"
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
@@ -748,6 +752,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	default:
 		p.Kind, p.NotFound, code = "missing", "no page "+req.URL.Path, http.StatusNotFound
 	}
+	p.Rail = s.rail(p)
 	renderObs(w, req, s.tmpl, p, code)
 }
 
