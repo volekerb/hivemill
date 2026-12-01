@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "tests" / "gate_shards.py"
 
 
+def scaled(seconds):
+    """A timeout stretched for a loaded host by $FACTORY_TEST_TIMEOUT_SCALE; never below `seconds`.
+
+    Direct runs only: ci/remote_gate.sh starts its test run with a clean env that drops the knob."""
+    try:
+        scale = float(os.environ.get("FACTORY_TEST_TIMEOUT_SCALE") or 1)
+    except ValueError:
+        scale = 1.0
+    return seconds * max(1.0, scale)
+
+
+def clean_env():
+    """os.environ without the GATE_* / FACTORY_* a surrounding gate run exports: each test sets what it needs."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("GATE_", "FACTORY_", "STUB_"))}
+
+
 def make_tree(fail=False):
     d = Path(tempfile.mkdtemp(prefix="zz-test-gate-shards-"))
     (d / "ci").mkdir()
@@ -29,8 +45,9 @@ def make_tree(fail=False):
 
 
 def run(tree, shards, report=None):
-    env = {**os.environ, "FACTORY_TEST_SLOT_HELD": "1", "GATE_SHARDS": str(shards), "GATE_REPORT_DIR": str(report)}
-    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True, timeout=120)
+    env = {**clean_env(), "FACTORY_TEST_SLOT_HELD": "1", "GATE_SHARDS": str(shards), "GATE_REPORT_DIR": str(report)}
+    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True,
+                          timeout=scaled(120))
 
 
 class GateShards(unittest.TestCase):
