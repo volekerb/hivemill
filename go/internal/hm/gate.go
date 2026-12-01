@@ -585,7 +585,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	cmd, limit := r.projectGate(t.Project)
 	if none {
 		// a PR head runs pr_gate_cmd when the project sets one; main keeps gate_cmd (mainci.go)
-		if prCmd, prLimit := r.projectPRGate(t.Project); strings.TrimSpace(cmd) != "" {
+		if prCmd, prLimit, err := r.readPRGate(t.Project); err != nil {
+			modeErr = err
+		} else if strings.TrimSpace(prCmd) != "" {
 			cmd, limit = prCmd, prLimit
 		}
 	}

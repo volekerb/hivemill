@@ -14,12 +14,6 @@ import (
 // A project's own gate command (`hivemill project add --gate CMD`): the gate's "affected" check runs it in the task
 // clone instead of the native Go fallback, so each project is tested with its own tools (pnpm, go, cargo, make ...).
 
-// projectPRGate is the command that tests a PR head and its timeout ("" when the project has no gate at all).
-func (r *Runner) projectPRGate(project string) (string, time.Duration) {
-	cmd, limit, _ := r.readPRGate(project)
-	return cmd, limit
-}
-
 // projectGate is the gate command and its timeout of a project ("" when it has none).
 func (r *Runner) projectGate(project string) (string, time.Duration) {
 	cmd, limit, _ := r.readProjectGate(project)
@@ -44,7 +38,12 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 	}
 	var cmd, prCmd string
 	var secs int
-	if err := s.db.QueryRow(`SELECT gate_cmd, pr_gate_cmd, gate_timeout_s FROM projects WHERE id=?`, project).Scan(&cmd, &prCmd, &secs); errors.Is(err, sql.ErrNoRows) {
+	// main reads never touch pr_gate_cmd, so they work on a DB that lacks the column
+	q, dest := `SELECT gate_cmd, gate_timeout_s FROM projects WHERE id=?`, []any{&cmd, &secs}
+	if pr {
+		q, dest = `SELECT gate_cmd, gate_timeout_s, pr_gate_cmd FROM projects WHERE id=?`, []any{&cmd, &secs, &prCmd}
+	}
+	if err := s.db.QueryRow(q, project).Scan(dest...); errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	} else if err != nil {
 		return "", 0, err
