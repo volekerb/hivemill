@@ -23,6 +23,10 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Added
 
+- **A task's page in `hivemill obs` shows its run by phase.** Build, gate, CI, judge and merge each have their time and cost; steps that repeat are one row with a count; a prompt step opens the prompt's text in place. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
+
+- **A Board page in `hivemill obs`.** `/board` shows a factory's tasks as cards in six columns (queued, working, in CI, to merge, held for you, done today), grouped by the reason they wait, with the title on every card and a link to the task. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
+
 - **A PR flow controller keeps runner PRs moving.** Each pass reads all open runner PRs with one batched GraphQL query, gives every flow state a time budget with a fixed action when it runs out, merges a train of PRs that share no file, and emits `pr.stale` for a PR that stops changing. New config keys: `ci_queue_max_min`, `merge_train`, `stale_pr_min`. See [docs/pr-flow.md](https://github.com/volekerb/hivemill/blob/main/docs/pr-flow.md) (T-2079).
 
 - **Board and Traces tabs in the Herdr app dashboard.** Board shows one factory's tasks as cards in six columns, grouped by the reason they wait; Traces shows a task's run as phases with time, cost and the start of each prompt. Both need a factory on a build with `/api/obs/v1/board`; an older one is named as such. See [docs/herdr-app-dashboard.md](docs/herdr-app-dashboard.md).

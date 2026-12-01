@@ -20,6 +20,7 @@
     <a href="/api/obs/v1/factories">JSON</a>
     {{else}}<div class="grp">Now</div>
     <a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Now</a>
+    <a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a>
     <div class="grp">Analyze</div>
     <a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a>
     <a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a>
@@ -36,6 +37,13 @@
   <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
   {{else if eq .Kind "machines"}}<div class="where"><strong>all machines, now</strong> <span class="rendered">rendered {{.Now}}</span></div>
   <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
+  {{else if eq .Kind "board"}}<div class="where"><strong>{{or .PFilter "all projects"}}, now</strong> <span class="rendered">rendered {{.Now}}</span></div>
+  <form class="filters" method="get" action="{{.Path}}">
+    {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
+    <label>project <select name="project"><option value="">all</option>{{range .Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <button type="submit">apply</button>
+    <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
+  </form>
   {{else}}<div class="where"><strong>{{or .PFilter "all projects"}}, last {{.Days}} days</strong> <span class="rendered">rendered {{.Now}}</span></div>
   <form class="filters" method="get" action="{{.Path}}">
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
@@ -60,6 +68,7 @@
 {{if eq .Kind "spend"}}{{template "spend" .}}{{end}}
 {{if eq .Kind "flow"}}{{template "flow" .}}{{end}}
 {{if eq .Kind "machines"}}{{template "machines" .}}{{end}}
+{{if eq .Kind "board"}}{{template "board" .}}{{end}}
 {{if or (eq .Kind "project") (eq .Kind "goal") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
 <footer>{{if .HubOnly}}hivemill obs hub{{else}}hivemill obs on {{.Me}}{{end}}, read-only. Docs: docs/hivemill-observability.md.</footer>
 </main>

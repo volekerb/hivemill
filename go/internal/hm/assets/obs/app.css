@@ -101,3 +101,27 @@ svg.chart .hit:hover { fill:var(--line); fill-opacity:.4; }
   .side { border-right:0; border-bottom:1px solid var(--line); }
   main { padding:12px 16px 24px; }
 }
+
+/* Board: six columns of task cards under the reason they wait. A card is a hairline-ruled block, not a box. */
+.board { display:grid; grid-template-columns:repeat(6,minmax(168px,1fr)); gap:0 20px; overflow-x:auto; align-items:start; margin:16px 0; }
+.board .col { min-width:0; border-top:2px solid var(--edge); padding-top:8px; }
+.board .col h2 { margin:0 0 4px; font-size:0.875rem; }
+.board .n { font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; margin-left:4px; }
+.board h3 { margin:16px 0 0; font-size:0.75rem; font-weight:600; color:var(--muted); }
+.board h3.bad { color:var(--bad); }
+.board ul { list-style:none; margin:4px 0 0; padding:0; }
+.board li { display:flex; flex-direction:column; gap:2px; padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.board .t { color:var(--fg); font-weight:500; line-height:1.35; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+.board a.t:hover { color:var(--honey-fg); }
+.board .m { display:flex; flex-wrap:wrap; gap:0 8px; font-size:0.75rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+.board .note { font-size:0.75rem; color:var(--muted); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+.board p { margin:4px 0 0; font-size:0.75rem; }
+.board summary { cursor:pointer; padding:6px 0; border-top:1px solid var(--line); font-size:0.75rem; color:var(--honey-fg); }
+@media (max-width:1100px) { .board { grid-template-columns:repeat(6,220px); } }
+
+/* Run on a task's page: steps under their phase; a prompt's text opens in place. */
+table.run tr.phase th, table.run tr.phase td { background:none; color:var(--fg); border-top:1px solid var(--edge); padding-top:12px; }
+table.run td.wrap { width:100%; }
+table.run details { margin-top:4px; }
+table.run summary { cursor:pointer; color:var(--honey-fg); font-size:0.75rem; }
+table.run pre { margin:8px 0 4px; padding:8px 12px; max-height:420px; max-width:90ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--panel); border:1px solid var(--line); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.75rem; line-height:1.5; }

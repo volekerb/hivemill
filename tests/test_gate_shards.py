@@ -19,6 +19,22 @@ ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "tests" / "gate_shards.py"
 
 
+def scaled(seconds):
+    """A timeout stretched for a loaded host by $FACTORY_TEST_TIMEOUT_SCALE; never below `seconds`.
+
+    Direct runs only: ci/remote_gate.sh starts its test run with a clean env that drops the knob."""
+    try:
+        scale = float(os.environ.get("FACTORY_TEST_TIMEOUT_SCALE") or 1)
+    except ValueError:
+        scale = 1.0
+    return seconds * max(1.0, scale)
+
+
+def clean_env():
+    """os.environ without the GATE_* / FACTORY_* a surrounding gate run exports: each test sets what it needs."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("GATE_", "FACTORY_", "STUB_"))}
+
+
 def make_tree(fail=False):
     d = Path(tempfile.mkdtemp(prefix="zz-test-gate-shards-"))
     (d / "ci").mkdir()
@@ -33,8 +49,9 @@ def make_tree(fail=False):
 
 
 def run(tree, shards, report=None):
-    env = {**os.environ, "FACTORY_TEST_SLOT_HELD": "1", "GATE_SHARDS": str(shards), "GATE_REPORT_DIR": str(report)}
-    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True, timeout=120)
+    env = {**clean_env(), "FACTORY_TEST_SLOT_HELD": "1", "GATE_SHARDS": str(shards), "GATE_REPORT_DIR": str(report)}
+    return subprocess.run([sys.executable, str(HELPER)], cwd=tree, env=env, capture_output=True, text=True,
+                          timeout=scaled(120))
 
 
 class GateShards(unittest.TestCase):
@@ -69,6 +86,48 @@ class GateShards(unittest.TestCase):
 
     def test_bad_shard_count_is_refused(self):
         self.assertEqual(run(self.tree, 0, self.report).returncode, 2)
+
+
+# A stand-in ci/shard.py: `run` copies fake/shard-I.json to --out, `verify` passes.
+FAKE_SHARD = """import shutil, sys
+a = sys.argv[1:]
+if a[0] == "run":
+    shutil.copy("fake/shard-%s.json" % a[a.index("--shard") + 1], a[a.index("--out") + 1])
+"""
+
+
+class TestSlowest(unittest.TestCase):
+    def gate(self, *reports):
+        """Run the gate over one fake shard per entry of `reports` ({module: seconds}, or a raw report text)."""
+        tree = Path(tempfile.mkdtemp(prefix="zz-test-gate-shards-"))
+        self.addCleanup(shutil.rmtree, tree, True)
+        for d in ("ci", "fake", "out"):
+            (tree / d).mkdir()
+        (tree / "ci" / "shard.py").write_text(FAKE_SHARD)
+        for i, r in enumerate(reports, 1):
+            text = r if isinstance(r, str) else json.dumps({"tests": len(r), "seconds": r})
+            (tree / "fake" / f"shard-{i}.json").write_text(text)
+        p = run(tree, len(reports), tree / "out")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for i, r in enumerate(reports, 1):  # a report whose tests cannot be counted is named, not silently skipped
+            if isinstance(r, str) and '"tests"' not in r:
+                self.assertIn(f"shard-{i}.json not counted", p.stderr)
+        return p.stdout, json.loads((tree / "out" / "summary.json").read_text())["slowest"]
+
+    def test_slowest_top_twenty(self):
+        secs = {f"test_{i:02}.py": float(i) for i in range(1, 26)}
+        out, slow = self.gate(dict(list(secs.items())[::2]), dict(list(secs.items())[1::2]))
+        self.assertEqual(slow, [{"module": f"test_{i:02}.py", "s": float(i)} for i in range(25, 5, -1)])
+        lines = out.splitlines()
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("gate shards: 2 shards, 25 tests"))
+        self.assertEqual(lines[at + 1:], [f"gate slowest: {m['s']} s {m['module']}" for m in slow])
+
+    def test_slowest_missing_report(self):
+        # self.gate asserts exit 0: with `verify` passing, only the reading of the reports could fail the gate
+        for bad in ("{not json", "[]", '{"tests": 1}', '{"tests": 1, "seconds": {"test_x.py": null}}'):
+            with self.subTest(bad=bad):
+                _, slow = self.gate({"test_a.py": 2.0}, bad, {"test_b.py": 3.0})
+                self.assertEqual(slow, [{"module": "test_b.py", "s": 3.0}, {"module": "test_a.py", "s": 2.0}])
 
 
 # T-1633: ci/remote_gate.sh, the remote gate. ssh is the process boundary: a stub on PATH runs the "remote" command
@@ -115,10 +174,14 @@ class RemoteGate(unittest.TestCase):
         self.tree, self.remote, stub = self.tmp / "tree", self.tmp / "remote-home", self.tmp / "stub"
         for d in (self.tree, self.remote, stub):
             d.mkdir()
-        (stub / "ssh").write_text(SSH_STUB)
-        (stub / "ssh").chmod(0o755)
+        # The driver ends its run when its nearest `sshd*` ancestor goes away. Name the stub client `sshd`, so that is
+        # the process a TERM ends, not a real sshd above the test runner (a gate started from an ssh session).
+        (stub / "sshd").write_text(SSH_STUB)
+        (stub / "ssh").write_text(f'#!/bin/sh\nexec "{stub}/sshd" "$@"\n')
+        for f in ("sshd", "ssh"):
+            (stub / f).chmod(0o755)
         self.log, self.mark = self.tmp / "ssh.log", self.tmp / "remote-env.json"
-        self.env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "STUB_LOG": str(self.log),
+        self.env = {**clean_env(), "PATH": f"{stub}:{os.environ['PATH']}", "STUB_LOG": str(self.log),
                     "FAKE_REMOTE_HOME": str(self.remote), "GH_TOKEN": "gh-secret-test", "GITHUB_TOKEN": "gh-secret-test",
                     "SSH_AUTH_SOCK": str(self.tmp / "agent.sock"), "FACTORY_AGENT": "claude-coder-x", "GATE_SHARDS": "12",
                     "GATE_REMOTE_HOST": "gate-host"}
@@ -141,7 +204,7 @@ class RemoteGate(unittest.TestCase):
 
     def gate(self, *args, **kw):
         return subprocess.run(["bash", str(GATE_SH), *args], cwd=self.tree, env=self.env, capture_output=True,
-                              text=True, timeout=kw.get("timeout", 180))
+                              text=True, timeout=scaled(kw.get("timeout", 180)))
 
     def ssh_calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -202,13 +265,15 @@ class RemoteGate(unittest.TestCase):
         (stub / "stat").write_text('#!/bin/bash\ncase "$5" in */ram*) echo tmpfs ;; *) echo ext2/ext3 ;; esac\n')
         (stub / "stat").chmod(0o755)
         env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
+        short = Path(tempfile.mkdtemp(prefix="zz-", dir="/tmp"))  # a long $TMPDIR would pass the socket path limit
+        self.addCleanup(shutil.rmtree, short, True)
         for d in ("ram1", "disk1", "ram2"):
-            (self.tmp / d).mkdir()
-        ram1, disk1, ram2, gone = (str(self.tmp / d) for d in ("ram1", "disk1", "ram2", "gone"))
+            (short / d).mkdir()
+        ram1, disk1, ram2, gone = (str(short / d) for d in ("ram1", "disk1", "ram2", "gone"))
 
         def pick(tail, *roots):
             return subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--pick-root", str(tail), *roots],
-                                  env=env, capture_output=True, text=True, timeout=30)
+                                  env=env, capture_output=True, text=True, timeout=scaled(30))
 
         p = pick(0, gone, ram1, disk1, ram2)  # disk wins over an earlier tmpfs; a missing dir is skipped
         self.assertEqual((p.returncode, p.stdout), (0, disk1 + "\n"), p.stderr)
@@ -239,7 +304,7 @@ class RemoteGate(unittest.TestCase):
             '#!/bin/bash\n[ "$1" = --pick-root ] && { echo /tmp; exit 0; }\n'
             '[ -d "$1/head/tests" ] || exit 7\necho "stub driver: PASS in $1"\nexit 0\n')
         p = subprocess.run(["bash", str(main / "ci" / "remote_gate.sh")], cwd=self.tree, env=self.env,
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=scaled(180))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("stub driver: PASS in /tmp/fg-", p.stdout)
         self.assertRegex(p.stdout, rf"removed gate-host:{RUN_DIR_RE}\n")
@@ -251,7 +316,7 @@ class RemoteGate(unittest.TestCase):
             mi.write_text(f"MemTotal:       {total_mib * 1024} kB\nMemFree:        1 kB\n"
                           f"MemAvailable:   {avail_mib * 1024} kB\n")
             p = subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--jobs", str(cores), str(shards),
-                                str(mi)], capture_output=True, text=True, timeout=30)
+                                str(mi)], capture_output=True, text=True, timeout=scaled(30))
             self.assertEqual(p.returncode, 0, p.stderr)
             return int(p.stdout.strip())
         self.assertEqual(cap(8, 8, 11000, 11897), 4)   # this box: 8 CPUs, 12 GB (MemTotal 11897 MiB)
@@ -262,7 +327,7 @@ class RemoteGate(unittest.TestCase):
         bad = self.tmp / "bad-meminfo"
         bad.write_text("MemTotal: 1 kB\n")
         p = subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--jobs", "8", "8", str(bad)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=scaled(30))
         self.assertEqual(p.returncode, 2)
         self.assertIn("MemAvailable", p.stderr)
 
@@ -457,20 +522,19 @@ class RemoteGate(unittest.TestCase):
         self.assertIn("nsbox-dependent tests run", yes.stdout)
 
     def test_sigterm_to_the_process_group_removes_the_remote_dir(self):
-        self.commit_head(sleep=120)
+        self.commit_head(sleep=int(scaled(120)))  # longer than the wait below: only the TERM can end it in time
         p = subprocess.Popen(["bash", str(GATE_SH)], cwd=self.tree, env=self.env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
         self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9))
-        for _ in range(600):
-            if self.mark.exists():
-                break
+        deadline = time.monotonic() + scaled(60)
+        while not self.mark.exists() and p.poll() is None and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertTrue(self.mark.exists(), "the run never reached unittest")
         run_dir = json.loads(self.mark.read_text())["env"]["HOME"].rsplit("/", 1)[0]
         self.addCleanup(shutil.rmtree, run_dir, True)
         self.assertTrue(os.path.isdir(run_dir), run_dir)
         os.killpg(p.pid, signal.SIGTERM)
-        out, _ = p.communicate(timeout=60)
+        out, _ = p.communicate(timeout=scaled(60))
         self.assertNotEqual(p.returncode, 0, out)
         self.assertEqual(self.run_dirs(out), [], out)
         self.assertFalse(os.path.exists(run_dir), out)
@@ -491,7 +555,7 @@ class RemoteGate(unittest.TestCase):
             time.sleep(1)
             self.assertFalse(self.mark.exists(), "a step ran while the lock was held")
             fcntl.flock(lock, fcntl.LOCK_UN)
-        out, _ = p.communicate(timeout=180)
+        out, _ = p.communicate(timeout=scaled(180))
         self.assertNotEqual(p.returncode, 0)
         self.assertTrue(self.mark.exists(), "the run did not continue after the lock was released")
         self.assertEqual(self.run_dirs("".join(seen) + out), [], out)
