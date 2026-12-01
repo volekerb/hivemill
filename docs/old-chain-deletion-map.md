@@ -329,3 +329,24 @@ This completes only the read path. Native add/edit/link/apply/verify/reopen and
 post-merge lifecycle integration remain required before deleting the legacy
 lesson implementation or its lifecycle tests. The historical schema fixture
 records the source revision so migration tests can validate existing data.
+
+### Native lesson creation and state changes
+
+The native CLI now supports `lesson add --title TEXT --roles LIST --rule TEXT`,
+`edit ID` with explicit title/roles/what/rule/source fields, `verify ID --evidence
+TEXT`, and `reopen ID --reason TEXT [--source LIST]`. Rule, what, evidence and
+reason also accept their corresponding `--*-file PATH` option (`-` reads stdin;
+only one field may use stdin). Sources are validated and deduplicated; editing
+appends sources and refuses no-op updates. Existing IDs and records are retained.
+
+Owner, boss and director identities can mutate lessons; leads can add/edit/reopen
+but cannot verify. Planner/task identities remain read-only, and unidentified
+agent sessions or sessions claiming owner are refused. Each mutation and its
+audit event commit together; an audit failure rolls back the state change.
+Verification requires an applied lesson and evidence. Reopening increments
+recurrences, clears verification fields and retains the prior application date.
+Only a valid authorized add initializes missing lesson tables.
+
+Link/apply and automatic post-merge application are still pending. There is no
+native command to mark a lesson applied without the forthcoming merged-link
+checks. Legacy lesson lifecycle tests remain until that integration is complete.

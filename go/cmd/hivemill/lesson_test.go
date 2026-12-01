@@ -52,3 +52,42 @@ func TestLessonCLIReadsWithoutChangingRecords(t *testing.T) {
 		t.Fatal("record changed", status, recurrence, err)
 	}
 }
+
+func TestLessonCLIChangesAndTextInputs(t *testing.T) {
+	c, home := standalone(t)
+	code, out, errs := c.run("rule from stdin", "lesson", "add", "--title", "A lesson", "--roles", "all", "--rule-file", "-")
+	if code != 0 || strings.TrimSpace(out) != "L-001" {
+		t.Fatalf("add %d %s %s", code, out, errs)
+	}
+	c.ok("lesson", "edit", "L-001", "--what", "observed", "--source", "M1")
+	if code, _, _ := c.run("x", "lesson", "edit", "L-001", "--what-file", "-", "--rule-file", "-"); code == 0 {
+		t.Fatal("double stdin accepted")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE lessons SET status='applied' WHERE id='L-001'"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "evidence.txt")
+	if err = os.WriteFile(path, []byte("verified by observation"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("lesson", "verify", "L-001", "--evidence-file", path)
+	c.ok("lesson", "reopen", "L-001", "--reason", "repeat", "--source", "M2")
+	var status, rule, sources string
+	var recurrence int
+	if err = db.QueryRow("SELECT status,rule,sources,recurrences FROM lessons WHERE id='L-001'").Scan(&status, &rule, &sources, &recurrence); err != nil || status != "open" || rule != "rule from stdin" || sources != "M1,M2" || recurrence != 1 {
+		t.Fatal(status, rule, sources, recurrence, err)
+	}
+	if _, err = db.Exec("INSERT INTO agents(name,role,status) VALUES('fixture-lead','lead','live')"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_AGENT", "fixture-lead")
+	c.ok("lesson", "edit", "L-001", "--title", "Revised")
+	if code, _, _ := c.run("", "lesson", "verify", "L-001", "--evidence", "x"); code != 3 {
+		t.Fatal("lead verification not refused", code)
+	}
+}

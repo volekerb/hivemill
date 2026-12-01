@@ -67,7 +67,7 @@ func (s *SQLite) Lessons(status, role string) ([]Lesson, error) {
 	if status != "" && status != "open" && status != "applied" && status != "verified" {
 		return nil, fmt.Errorf("invalid lesson status %q", status)
 	}
-	if role != "" && !slices.Contains(strings.Split("all,boss,director,lead,pm,coder,qa,reviewer,judge,cleaner,staff-engineer,researcher,scout,retro,evaluator,task,planner", ","), role) {
+	if role != "" && !slices.Contains(strings.Split(lessonRoles, ","), role) {
 		return nil, fmt.Errorf("invalid lesson role %q", role)
 	}
 	exists, err := s.hasLessons()
