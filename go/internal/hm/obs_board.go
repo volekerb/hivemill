@@ -101,6 +101,21 @@ func lastEvent(t *ObsTask, names ...string) string {
 	return last
 }
 
+// board is the cached board of one project filter: one build serves every client for summaryTTL.
+func (s *obsServer) board(o *Obs, project string) *Board {
+	s.boardMu.Lock()
+	defer s.boardMu.Unlock()
+	if b := s.boards[project]; b != nil && s.now().Sub(b.Now) < summaryTTL && s.now().After(b.Now.Add(-time.Second)) {
+		return b
+	}
+	b := s.buildBoard(o, project)
+	if s.boards == nil || len(s.boards) > 32 {
+		s.boards = map[string]*Board{}
+	}
+	s.boards[project] = b
+	return b
+}
+
 func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 	r, me := s.r, s.r.Machine()
 	b := &Board{API: ObsAPI, Now: o.Now, Project: project, Projects: []string{}}
@@ -151,14 +166,13 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 			continue
 		}
 		c := BoardCard{Key: t.Key, Task: t.Task, Project: t.Project, PR: httpsURL(t.PR)}
+		if t.Terminal != "" && !parseTS(t.Terminal).After(day) {
+			continue // finished before today: not on the board, so its title is never read
+		}
 		if t.Origin == me {
 			c.Title = title(t.Task)
 		}
-		if t.Terminal != "" { // finished: only today's
-			at := parseTS(t.Terminal)
-			if !at.After(day) {
-				continue
-			}
+		if t.Terminal != "" { // finished today
 			c.At = t.Terminal
 			switch out := t.Row.Outcome; {
 			case out == "merged":

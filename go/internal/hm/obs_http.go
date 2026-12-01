@@ -86,6 +86,9 @@ type obsServer struct {
 	sumMu sync.Mutex
 	sumAt time.Time
 	sum   *Summary // the last /api/obs/v1/summary, served for summaryTTL
+	// boards are the last boards per project filter, served for summaryTTL like the summary
+	boardMu sync.Mutex
+	boards  map[string]*Board
 
 	hub *Hub // set when config obs_peers lists other factories
 }
@@ -537,7 +540,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if req.URL.Path == "/api/obs/v1/board" {
-			jsonOut(s.buildBoard(o, req.URL.Query().Get("project")))
+			jsonOut(s.board(o, req.URL.Query().Get("project")))
 			return
 		}
 		t := o.Tasks[req.URL.Query().Get("k")]
@@ -626,7 +629,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
-		p.BoardPg = s.buildBoard(o, p.PFilter)
+		p.BoardPg = s.board(o, p.PFilter)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)
