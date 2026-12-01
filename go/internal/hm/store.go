@@ -74,6 +74,7 @@ type Run struct {
 	LongSendFailed string `json:",omitempty"` // the first time that message could not be sent
 	HookStarted    string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
 	RescuedHead    string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	HeldStop       bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 }
 
 // Session is one Claude session of a run (task, judge).
