@@ -44,6 +44,15 @@ class RedMainTests(FactoryTestCase):
     def director_mail(self):
         return self.env.sql("SELECT subject, body FROM messages WHERE recipient='zz-test-director' AND subject LIKE 'RED MAIN%'")
 
+    def test_old_green_push_run_keeps_a_main_ci_record(self):
+        # T-2232: only a green gate_cmd job on main clears the record the Go runner set
+        self.ok("config", "red_main_freeze", "1")
+        self.env.sql("INSERT INTO config(key, value) VALUES('red_main:acme/priv', ?)", ('{"run": "main-ci:bbbbbbbbbbbb", "by": "main_ci"}',))
+        self.runs(NEWER_GOOD)
+        self.tick()
+        self.assertEqual(self.merge().returncode, 4)
+        self.assertEqual(self.merges(), [])
+
     def test_default_off_ignores_red_main(self):
         self.runs(RED)
         self.tick()

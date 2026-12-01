@@ -45,3 +45,14 @@ Under `none` the project's `gate_cmd` is the CI:
 - Merge needs `gate_cmd` green on the current head, the judge's MERGE, a mergeable PR and the other checks as under `pr` (identity, public text, tier, frozen repos, red main). The wait on main's own push run stays: it is not a PR check. A repo with no `tests.yml` workflow is not held by it. Never `--admin`.
 - The runner still refreshes a BEHIND branch, then runs `gate_cmd` on the new head. This differs from the old chain.
 - `judge_review_gate=green` does not force `pr` here: that mode merged without a review, and the runner always needs the judge's MERGE.
+
+## Main after merge
+
+Under `none`, after a run merges, `hivemill` runs the project's `gate_cmd` on the new head of the base branch. A project with an empty `gate_cmd` or another `ci_gate` gets no such job.
+
+- It is a local CI job as above: detached, its own worktree, counted against `local_ci_jobs`, queued after the judged PR runs. Log and exit code are in `state/hivemill/mainci/<project>/<head>/`.
+- One main job per project runs at a time. A newer head replaces a queued one; a running one finishes.
+- Exit 0 clears the repo's red-main record when that record is for this head or an older one.
+- Any other exit sets the record (`by: main_ci`), emits `main_ci.red` and alerts the owner with the head and the PRs merged since the last green main head. A first timeout is queued again.
+- `red_main_freeze=1` is what holds merges on that record. The Python tick leaves a `by: main_ci` record alone: only a green main job clears it.
+- A job that is lost twice, or whose worktree cannot be made, alerts the owner and says nothing about main.
