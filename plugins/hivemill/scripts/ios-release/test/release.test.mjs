@@ -488,11 +488,38 @@ describe("release.sh", { concurrency: 4 }, () => {
       assert.ok(!r.out.includes(PASS), "the password is in the output");
     });
 
+    const keychainLock = (ctx) => path.join(ctx.home, "Library/Caches/hivemill/ios-release-keychain.lock");
+    it("refuses an occupied user keychain lock without touching signing tools", async (t) => {
+      const ctx = await keychainSetup(t);
+      fs.mkdirSync(keychainLock(ctx), { recursive: true });
+      const r = await run(ctx, [], ctx.env);
+      assert.equal(r.code, 4, r.out);
+      assert.match(r.stderr, /signing keychain is in use/);
+      assert.equal(stubRecords(ctx).length, 0);
+      assert.equal(calls(ctx).length, 0);
+      assert.ok(fs.existsSync(keychainLock(ctx)), "must not remove another release's lock");
+      fs.rmdirSync(keychainLock(ctx));
+      const retry = await run(ctx, [], ctx.env);
+      assert.equal(retry.code, 0, retry.out);
+      assert.ok(!fs.existsSync(keychainLock(ctx)), "own lock must be released");
+    });
+    it("rejects malformed search-list output and releases its lock", async (t) => {
+      const ctx = await keychainSetup(t);
+      const r = await run(ctx, [], { ...ctx.env, STUB_KEYCHAIN_BAD_LIST: "1" });
+      assert.equal(r.code, 4, r.out);
+      assert.match(r.stderr, /cannot parse/);
+      assert.equal(stubRecords(ctx).length, 0);
+      assert.ok(!calls(ctx).some((line) => line.startsWith("security list-keychains -d user -s ")));
+      assert.equal(searchList(ctx), `${LOGIN}\n`);
+      assert.ok(!fs.existsSync(keychainLock(ctx)));
+    });
+
     it("restores the search list after a failed archive", async (t) => {
       const ctx = await keychainSetup(t);
       const r = await run(ctx, [], { ...ctx.env, STUB_XCODEBUILD_EXIT: "65" });
       assert.equal(r.code, 7, r.out);
       assert.equal(searchList(ctx), `${LOGIN}\n`);
+      assert.ok(!fs.existsSync(keychainLock(ctx)));
     });
 
     for (const [label, password, env, message] of [

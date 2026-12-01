@@ -101,10 +101,10 @@ Example, placeholders only (the same content as `ios-release.example.json`):
 
 ## Dedicated signing keychain
 
-On an unattended Mac, keep the signing identity in its own keychain, so that no keychain dialog appears. The password file holds the keychain password on its first line; it must be mode 600 or stricter. Turn off the keychain's auto-lock once (`security set-keychain-settings <path>`), or it can lock again during a long archive. Run one release at a time per macOS user, because the search list is shared. The keychain stays unlocked after the run. The archive's `OTHER_CODE_SIGN_FLAGS` replaces any value the Xcode project sets. When the config names such a keychain, a real run:
+On an unattended Mac, keep the signing identity in its own keychain, so that no keychain dialog appears. The password file holds the keychain password on its first line; it must be mode 600 or stricter. Turn off the keychain's auto-lock once (`security set-keychain-settings <path>`), or it can lock again during a long archive. A per-user directory lock serializes releases that use this option because the search list is shared. A second release exits 4 before touching signing tools. After an interrupted process leaves `~/Library/Caches/hivemill/ios-release-keychain.lock`, verify that no release is running, restore the intended search list, then remove that empty lock directory before retrying. The keychain stays unlocked after the run. The archive's `OTHER_CODE_SIGN_FLAGS` replaces any value the Xcode project sets. When the config names such a keychain, a real run:
 
 1. unlocks it with that password, before the first xcodebuild call, and again before the archive and the export;
-2. puts it first in the user keychain search list, and restores the previous list on exit (also on failure);
+2. puts it first in the user keychain search list, and restores the previous list on exit (also on failure), rejecting unrecognized list output before changing it;
 3. checks that `security find-identity -v -p codesigning` lists a valid identity in it;
 4. passes `OTHER_CODE_SIGN_FLAGS=--keychain <path>` to the archive.
 

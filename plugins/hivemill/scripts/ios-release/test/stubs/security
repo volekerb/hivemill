@@ -13,6 +13,7 @@ case "${1:-}" in
       shift 4
       printf '%s\n' "$@" > "$STUB_KEYCHAIN_LIST"
     else
+      if [ "${STUB_KEYCHAIN_BAD_LIST:-}" = 1 ]; then echo 'unrecognized output'; exit 0; fi
       while IFS= read -r k; do printf '    "%s"\n' "$k"; done < "$STUB_KEYCHAIN_LIST"
     fi
     exit 0 ;;

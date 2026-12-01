@@ -98,6 +98,7 @@ KC_PASS_FILE=""
 unset KC_PASS # never inherit an exported variable: the password must stay out of every child's environment
 KC_PASS=""
 KC_RESTORE=0
+KC_LOCK=""
 KC_ORIG=()
 
 redact_stream() { HIVEMILL_REDACT_VALUES="$REDACT_VALUES" HIVEMILL_REDACT_LITERALS="$KC_PASS" node "$HERE/redact.mjs"; }
@@ -128,6 +129,7 @@ on_exit() {
   if [ "$KC_RESTORE" = 1 ]; then
     security list-keychains -d user -s "${KC_ORIG[@]}" </dev/null >/dev/null 2>&1 || log "release.sh: could not restore the keychain search list"
   fi
+  if [ -n "$KC_LOCK" ]; then rmdir "$KC_LOCK" 2>/dev/null || log "release.sh: could not remove the signing keychain lock"; fi
   emit_summary "$rc"
   if [ -n "$WT" ] && [ -n "$REPO_TOP" ]; then
     git -C "$REPO_TOP" worktree remove --force "$WT" >/dev/null 2>&1
@@ -197,14 +199,21 @@ read_keychain_password() {
 
 # Unlock, put the keychain first in the user search list (restored by on_exit), and require a usable identity.
 use_keychain() {
-  local line new
+  local line new lock_dir quoted_path
+  lock_dir="$HOME/Library/Caches/hivemill/ios-release-keychain.lock"
+  (umask 077; mkdir -p "$(dirname "$lock_dir")") || fail 4 "cannot prepare the signing keychain lock"
+  (umask 077; mkdir "$lock_dir") 2>/dev/null || fail 4 "signing keychain is in use, or a previous release left its lock: $lock_dir"
+  KC_LOCK="$lock_dir"
   unlock_keychain
   security list-keychains -d user </dev/null > "$TMP/kc.list" 2> "$TMP/kc.out" || {
     redact_file "$TMP/kc.out"
     fail 4 "cannot read the user keychain search list"
   }
   new=("$KC_PATH")
+  quoted_path='^[[:space:]]*"[^"]+"[[:space:]]*$'
   while IFS= read -r line; do
+    [ -n "${line//[[:space:]]/}" ] || continue
+    [[ "$line" =~ $quoted_path ]] || fail 4 "cannot parse the user keychain search list; not changing it"
     line="${line#*\"}"
     line="${line%\"*}"
     [ -n "$line" ] || continue
