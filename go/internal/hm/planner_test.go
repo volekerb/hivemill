@@ -817,3 +817,207 @@ func TestPlannerWorkWakeBatches(t *testing.T) {
 		t.Fatalf("second wake: %q", got)
 	}
 }
+
+// A planner that leaves a row open after three deliveries, or stays busy past planner_busy_max_s while a row is due, is
+// restarted; past the restart limit the owner is alerted once per row.
+func TestPlannerWorkEscalates(t *testing.T) {
+	t0 := time.Now().Truncate(time.Second)
+	setup := func(t *testing.T, status string) (*Runner, *SQLite, *fakeHC) {
+		r, s, f := plannerRunner(t, "runner")
+		_ = s.SetMeta("planner", "on")
+		_ = s.SetMeta("planner_sid", "11111111-2222-4333-8444-555555555555")
+		_ = s.SetCfg("planner_ack_s", Defaults["planner_ack_s"])
+		_ = s.SetCfg("projects", "www")
+		addReady(t, s, 3) // no level rows
+		live := Terminal{Name: PlannerName, State: "live", Agent: "claude-code", Status: status}
+		f.terms = []Terminal{live}
+		// kill removes the terminal and run brings it back, so a restart cannot adopt the stuck one
+		r.Tools.HC = func(args ...string) (int, string, string) {
+			switch args[0] {
+			case "kill":
+				f.terms = nil
+			case "run":
+				f.terms = []Terminal{live}
+			}
+			return f.hc(args...)
+		}
+		if err := s.EnqueuePlannerWork("task.failed", "T-1"); err != nil {
+			t.Fatal(err)
+		}
+		return r, s, f
+	}
+	deliver := func(t *testing.T, s *SQLite, times int, at time.Time) {
+		work, err := s.OpenPlannerWork()
+		if err != nil || len(work) != 1 {
+			t.Fatalf("open work: %+v %v", work, err)
+		}
+		for range times {
+			if err := s.DeliverPlannerWork([]int64{work[0].ID}, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	restarts := func(f *fakeHC) [2]int { return [2]int{f.count("kill"), f.count("run")} }
+	// passes runs the daemon every minute from `from`, with a last pass at `to`
+	passes := func(r *Runner, from, to time.Duration) {
+		for d := from; d < to; d += time.Minute {
+			r.PlannerPass(t0.Add(d))
+		}
+		r.PlannerPass(t0.Add(to))
+	}
+	why := func(t *testing.T, r *Runner, want string) {
+		b, err := os.ReadFile(r.Log.Path)
+		if err != nil || !strings.Contains(string(b), `"planner.restarted"`) || !strings.Contains(string(b), want) {
+			t.Fatalf("planner.restarted lacks %q: %s %v", want, b, err)
+		}
+	}
+
+	for _, mode := range []string{"kill failed", "still live", "list unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s, f := setup(t, "idle")
+			deliver(t, s, 3, t0)
+			base := r.Tools.HC
+			killed := false
+			r.Tools.HC = func(args ...string) (int, string, string) {
+				if args[0] == "kill" {
+					killed = true
+					if mode == "kill failed" {
+						return 1, "", "unavailable"
+					}
+					if mode == "still live" {
+						return 0, "", ""
+					}
+				}
+				if killed && mode == "list unavailable" && args[0] == "ls" {
+					return 1, "", "unavailable"
+				}
+				return base(args...)
+			}
+			r.PlannerPass(t0.Add(901 * time.Second))
+			if !killed || f.count("run") != 0 || s.Meta("planner_resumes") != "" {
+				t.Fatalf("unconfirmed stop consumed restart: killed=%v runs=%d resumes=%q", killed, f.count("run"), s.Meta("planner_resumes"))
+			}
+			work, err := s.OpenPlannerWork()
+			if err != nil || len(work) != 1 || work[0].Attempts != 3 || work[0].Delivered == "" {
+				t.Fatalf("unconfirmed stop changed deliveries: %+v %v", work, err)
+			}
+		})
+	}
+
+	t.Run("attempts 3", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		deliver(t, s, 2, t0)
+		r.PlannerPass(t0.Add(901 * time.Second)) // the third delivery
+		r.PlannerPass(t0.Add(1800 * time.Second))
+		if got := restarts(f); got != [2]int{} || len(f.sent()) != 1 {
+			t.Fatalf("restarted inside the ack time of the third delivery: %v, %d wakes", got, len(f.sent()))
+		}
+		r.PlannerPass(t0.Add(1802 * time.Second))
+		if got := restarts(f); got != [2]int{1, 1} {
+			t.Fatalf("kill, run = %v", got)
+		}
+		why(t, r, "still open after 3 deliveries")
+		r.PlannerPass(t0.Add(1862 * time.Second))
+		if got := restarts(f); got != [2]int{1, 1} {
+			t.Fatalf("restarted again before the row was typed again: %v", got)
+		}
+		r.PlannerPass(t0.Add(2500 * time.Second)) // past the wake gap: the new session is told
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Attempts != 4 {
+			t.Fatalf("row not typed again: %+v", work)
+		}
+	})
+
+	for _, c := range []struct {
+		name string
+		busy time.Duration
+		due  bool
+		want int
+	}{
+		{"busy 1801 s with a due row", 1801 * time.Second, true, 1},
+		{"busy 1799 s with a due row", 1799 * time.Second, true, 0},
+		{"busy 1801 s with no due row", 1801 * time.Second, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s, f := setup(t, "working")
+			if !c.due {
+				deliver(t, s, 1, t0.Add(c.busy))
+			}
+			passes(r, 0, c.busy)
+			if got := restarts(f); got != [2]int{c.want, c.want} {
+				t.Fatalf("kill, run = %v, want %d each", got, c.want)
+			}
+			if c.want > 0 {
+				why(t, r, "busy for 30m1s")
+			}
+		})
+	}
+
+	t.Run("an idle pass resets the busy time", func(t *testing.T) {
+		r, s, f := setup(t, "working")
+		deliver(t, s, 1, t0.Add(time.Hour)) // not due yet
+		r.PlannerPass(t0)
+		f.terms[0].Status = "idle"
+		r.PlannerPass(t0.Add(time.Minute))
+		f.terms[0].Status = "working"
+		passes(r, 2*time.Minute, 30*time.Minute)
+		_ = s.RedeliverPlannerWork("task.failed", "T-1") // now due
+		r.PlannerPass(t0.Add(31 * time.Minute))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("restarted: %v", got)
+		}
+	})
+
+	t.Run("a gap in the passes resets the busy time", func(t *testing.T) {
+		r, _, f := setup(t, "working")
+		r.PlannerPass(t0)
+		r.PlannerPass(t0.Add(2 * time.Hour))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("restarted: %v", got)
+		}
+	})
+
+	t.Run("a new session starts with no row delivered or alerted", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		deliver(t, s, 3, t0)
+		_ = s.SetMeta("planner_alerted", "1")
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil { // it already runs: its rows stay delivered
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered == "" {
+			t.Fatalf("start of a running planner: %+v", work)
+		}
+		f.terms = nil
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered != "" || s.Meta("planner_alerted") != "" {
+			t.Fatalf("after start: %+v alerted %q", work, s.Meta("planner_alerted"))
+		}
+		r.PlannerPass(t0.Add(time.Hour + time.Minute))
+		if got := restarts(f); got != [2]int{0, 1} {
+			t.Fatalf("killed the new session: %v", got)
+		}
+	})
+
+	t.Run("alert once past the restart limit", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		_ = s.SetMeta("planner_resumes", fmt.Sprintf("%d,%d,%d", t0.Unix(), t0.Unix(), t0.Unix()))
+		_ = s.EnqueuePlannerWork("task.failed", "T-2")
+		work, _ := s.OpenPlannerWork()
+		for range 3 {
+			_ = s.DeliverPlannerWork([]int64{work[0].ID, work[1].ID}, t0)
+		}
+		for i := range 3 {
+			r.PlannerPass(t0.Add(time.Duration(901+1000*i) * time.Second))
+		}
+		var feed int
+		_ = s.db.QueryRow(`SELECT count(*) FROM owner_alert_feed WHERE kind='hivemill-planner'`).Scan(&feed)
+		log, err := os.ReadFile(r.Env.AlertLog())
+		if err != nil || feed != 1 || strings.Count(string(log), "planner stuck on work") != 1 || !strings.Contains(string(log), "and 1 more") {
+			t.Fatalf("want one alert, got %d feed rows, log %q %v", feed, log, err)
+		}
+		if got := restarts(f); got != [2]int{} || s.Meta("planner_lost") != "" {
+			t.Fatalf("past the limit: kill, run = %v, lost %q", got, s.Meta("planner_lost"))
+		}
+	})
+}
