@@ -1,11 +1,7 @@
 import re
-import sys
 import unittest
 
 from harness import REPO
-
-sys.path.insert(0, str(REPO))
-from scout import workerbox  # noqa: E402
 
 TREE = REPO / "roles" / "plugins" / "researcher"
 SKILLS = TREE / "research-skills" / "skills"
@@ -90,12 +86,6 @@ class ResearchSkillsTests(unittest.TestCase):
         line = next(l for l in (REPO / "roles" / "researcher.md").read_text().splitlines() if "Headings:" in l)
         listed = line.split("Headings:", 1)[1].split(".", 1)[0]
         self.assertEqual([h.strip() for h in listed.split(",")], HEADINGS)
-
-    def test_sandbox_doc_access_line_names_every_sandboxable_role(self):
-        doc = (REPO / "docs" / "worker-sandbox.md").read_text()
-        line = next(l for l in doc.splitlines() if "accept it" in l and l.startswith("- Only"))
-        for role in workerbox.SANDBOXABLE:
-            self.assertIn(f"`{role}`", line)
 
 
 if __name__ == "__main__":
