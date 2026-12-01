@@ -46,11 +46,31 @@ A head that does not contain the verified main still runs; the row's note says t
 verifies that every module ran once, sums the test count and prints wall and CPU seconds (also in `$GATE_REPORT_DIR/summary.json`,
 which the runner copies into the row's note and into `test_count` when there is no `gate_count_cmd`). Use it in the gate command
 from the main checkout, so a PR cannot edit it: `python3 $FACTORY_MAIN/tests/gate_shards.py`. N is `gate_shards` (default 4)
-capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. Example for factory:
+capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. `slowest` in `summary.json` lists the 20
+slowest modules of the readable shard reports, slowest first, also printed as `gate slowest: <seconds> s <module>`. Example for factory:
 `python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py && <go vet/test/build>`.
 
 Known limit: the shards run the PR tree's own `ci/shard.py` (only the wrapper and the command are fixed), so the gate trusts the
 PR's test runner, as CI did. The cache key is (project, head sha, main sha, `gate_cmd`).
+
+## PR gate
+
+A PR head runs only the tests its change touches; the full suite runs on main after each merge. From the PR worktree:
+
+    python3 ci/pr_gate.py            # run
+    python3 ci/pr_gate.py --list     # print the chosen Python modules and Go packages, run nothing
+
+The base is `$GATE_BASE`, else the merge base of `HEAD` and `origin/main`. Steps, in order; the first failure stops the run
+and its exit code is the command's. Each step prints `pr gate: <step> <seconds> s exit <code>`.
+
+1. `py_compile`: the changed `.py` files and `bin/factory_cli.py`.
+2. `affected`: `python3 ci/affected.py --base <base> --run` (it may choose the full set for a broad change).
+3. `go build` and `go vet`: `go build ./...` and `go vet ./...` in `go/`.
+4. `go test`: the Go packages a changed file is in, plus every package of the module that imports one of them (also
+   indirectly, or from its tests). Not run when no `.go`, `go.mod` or `go.sum` file changed (the step line is still
+   printed, after `pr gate: no Go package to test`); a changed `go.mod` or `go.sum` tests every package.
+
+`go` is `$GO`, else the one on `PATH`, else `~/.local/go/bin/go`.
 
 ## Config
 

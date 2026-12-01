@@ -847,3 +847,13 @@ function terminalsOn(name) {
 export const warn = (t) => t.ansi3 ?? t.done;
 export const good = (t) => t.ansi2 ?? t.working;
 export const levelColor = (t, l) => ({ danger: t.blocked, warning: warn(t), info: t.accent }[l] ?? t.muted);
+
+// A factory's open runs (working, in CI, to merge, held), from its Now answer.
+export const openRuns = (v) => (v?.counts ? v.counts.working + v.counts.ci + v.counts.merge + v.counts.held : 0);
+
+// The factory a tab opens on when none was picked: the one with the most open runs, the first on a tie.
+export function busiest(views) {
+  let best = null;
+  for (const v of views ?? []) if (!best || openRuns(v) > openRuns(best)) best = v;
+  return best;
+}

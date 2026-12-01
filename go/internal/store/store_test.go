@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"factory/go/internal/cli/pydefaults"
 	"factory/go/internal/factorydb/dbtest"
+	"factory/go/internal/store/pydefaults"
 )
 
 // Tests for the shared store. The expected texts in testdata are the output of one-off `python3 -I` runs
-// (json.dumps, repr(float), str.isspace); the send/org cases port the resolution cases of internal/cli (message,
+// (json.dumps, repr(float), str.isspace); the send/org cases port the resolution cases of the old Go CLI (message,
 // orgs) against this package.
 
 // Tests for the shared support of the reap units (reapdb.go, reapjson.go, reapstate.go). The expected texts in

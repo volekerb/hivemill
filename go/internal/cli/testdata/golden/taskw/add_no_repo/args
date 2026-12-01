@@ -1,8 +1,0 @@
-task
-add
---goal
-G-4
---title
-norepo
---spec
-go/internal/cli/a.go
