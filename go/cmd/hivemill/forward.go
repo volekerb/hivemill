@@ -128,6 +128,11 @@ func runForward(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // preMain handles `hivemill local ...` and forwarding; done=false means the call runs here (Main).
 func preMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, done bool) {
+	// Evaluator homes are local sandboxes: forwarding can substitute the live
+	// coordinator home. Route through Main and its pre-database home check.
+	if os.Getenv("FACTORY_ROLE") == "evaluator" {
+		return 0, false
+	}
 	uh, _ := os.UserHomeDir()
 	if len(args) > 0 && args[0] == "local" {
 		return cmdLocal(args[1:], uh, stdout, stderr), true

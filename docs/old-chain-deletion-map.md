@@ -504,3 +504,27 @@ for a separate audit. In particular, guard coverage does not replace the runtime
 pre-database-access evaluator-home restriction. The Python helper's direct hook
 invocation is no longer needed; native cases invoke HookMain with isolated
 account/home fixtures and restore the environment after each call.
+
+### Native evaluator home tripwire
+
+The native CLI now checks `FACTORY_ROLE=evaluator` before command dispatch or
+opening a database, including the early inbox path. It refuses unset/blank
+`FACTORY_HOME`, default or trusted configured live homes and their resolved
+aliases, and path-resolution errors. Live homes come from the account record,
+not caller-controlled `HOME`. This is the old runtime's second-layer tripwire;
+it is not a substitute for sandboxing or trusted role identity.
+
+Evaluator calls never forward to a coordinator, because clone forwarding can
+replace the temporary home with the live coordinator home. They run locally
+through the same check. Evaluators also cannot use init, machine, launchd or
+local entry points that bypass normal database-backed role checks or select a
+different destination. Explicit non-live homes remain usable for permitted reads;
+other roles retain their existing behavior.
+
+Native tests cover default/configured live homes, dangling aliases, trailing
+slashes, dot segments, loops, spoofed HOME, early inbox/init/local refusal,
+no destination creation, no forwarding, temporary-home reads, and scout/evaluator
+owner-operation refusals. The remaining eight Python role methods and timing
+entry are removed: three runtime-home cases and one refusal matrix have native
+coverage; three old spawn cases and scout completion-to-director messaging are
+retired. Role assets and guard policies remain unchanged.
