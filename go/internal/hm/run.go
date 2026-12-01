@@ -627,6 +627,9 @@ func (r *Runner) Pass(startNew bool) error {
 	if err := r.reportUnstartable(); err != nil {
 		r.printf("unstartable tasks: %v\n", err)
 	}
+	if err := r.blockerAlert(time.Now()); err != nil {
+		r.printf("blocker alert: %v\n", err)
+	}
 	// every pass records a waiting pause that starts or ends, also one that dispatches nothing below
 	paused := r.waitingBlock()
 	if !startNew || r.Draining() {

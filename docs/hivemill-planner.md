@@ -54,6 +54,20 @@ These run whether or not the dead-man check passes. They write owner alert feed 
 - `hivemill-idle`: no task was dispatched for `idle_alert_min` (20 minutes; when `idle_alert_min` is 0, `idle_alert_h` hours is the fallback) while an active goal exists and a run slot is free (drain off). The text names the likely causes: `projects` is empty, the goal's project is not in `projects`, dispatch is held by a cap, there are 0 startable tasks (with how many todo ones wait on deps, fail the spec gate or have a run; `hivemill task list --blocked` lists them), or the planner is off or lost. It is raised at most once per `alert_every_s`, and closed when the condition clears.
 - `hivemill-asks`: open owner questions older than `ask_alert_h` (1), in one digest row. A new row replaces the open one only when the list changes.
 
+### `hivemill-blocked` (every runner pass)
+
+Each pass raises this one itself, not `health --alert`: no task could start for `blocker_alert_s` (30 minutes) while todo tasks wait. Drain or a full `max_waiting` restarts the delay. Full working slots restart it too, unless the planner has already heard `none_startable` (the same level as its [wake](#wakes)). It goes out at most once per `alert_every_s`, and its feed row closes once a task is startable or no todo task is left.
+
+The text comes from the store alone, with no model call. The first line counts the todo tasks by what holds them. Then come at most 5 blocking tasks (direct dependencies that are not done), most dependents first: id, todo tasks waiting on it, run state and for how long, PR url. A run in local CI (`ci_gate` `none`) adds the line `hivemill run stop T-x` when its job has run longer than the project's `gate_timeout_s`, or its whole wait (queue included) is longer than `ci_timeout_s`. After inspecting and resolving the cause, `hivemill task retry T-x` can restart stopped work while preserving owner holds and failure budgets. The runner already retries its own timeout once before asking the owner; inspect the run before stopping it.
+
+```
+no task can start for 45m: 4 todo (4 blocked by deps, 0 by lint, 0 have a run)
+T-0001: 2 todo waiting; judging for 12m https://github.com/o/r/pull/7
+T-0004: 1 todo waiting; local CI running for 50m
+hivemill run stop T-0004
+after resolving the cause: hivemill task retry T-0004
+```
+
 ## Morning digest
 
 `hivemill digest [--date YYYY-MM-DD] [--json] [--send]` covers one local day (default yesterday):
@@ -82,6 +96,7 @@ Schedules at 07:30:
 | `idle_alert_min` | `20` | starvation alert after this many minutes without a dispatch (20 minutes) |
 | `idle_alert_h` | `2` | fallback in hours when `idle_alert_min` is 0 |
 | `ask_alert_h` | `1` | owner questions older than this go out in the digest alert |
+| `blocker_alert_s` | `1800` | no task could start for this long: the `hivemill-blocked` alert |
 
 ## Rollback
 
