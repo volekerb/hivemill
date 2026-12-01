@@ -29,6 +29,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Added
 
+- **The obs API lists the factory's limits.** `GET /api/obs/v1/limits` gives the spending caps, usage stops, capacity, patience, models and housekeeping settings with their defaults, the current reading against each, and the `hivemill config` command that changes it. Read only; keys that can hold a command or an address are left out.
+
 - **The Now page of `hivemill obs` opens with what waits for the owner.** A count, each held run and open question with its title, reason and PR button, the factory in one line, and a list of failed and stuck runs worth a look. The Running table shows task titles. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
 
 - **A task's page in `hivemill obs` shows its run by phase.** Build, gate, CI, judge and merge each have their time and cost; steps that repeat are one row with a count; a prompt step opens the prompt's text in place. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
