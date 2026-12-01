@@ -858,7 +858,7 @@ func (r *Runner) Stop(task string) error {
 	// a stop must not lift an owner hold, and it revokes a retry that has not started yet
 	run.HeldStop = stoppedOwnerHold(run) || heldForOwner(run)
 	if m := r.retryMark(task); m.Of != "" {
-		if m.Of == run.Dispatched && run.State == Failed && m.N > 0 {
+		if m.Of == run.Dispatched && (run.State == Failed || (run.State == Cancelled && !stoppedRun(run))) && m.N > 0 {
 			m.N-- // no session ran for the revoked retry
 		}
 		m.Of = ""

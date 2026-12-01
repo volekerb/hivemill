@@ -231,6 +231,16 @@ func TestRetryStopKeepsHoldAndFailure(t *testing.T) {
 		t.Fatalf("revoked mark %+v", m)
 	}
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" } // no PR
+	// Revoking a retry of an already-stopped failure also refunds the unused attempt.
+	if _, err := r.Retry(revoked, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Stop(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.retryMark(revoked); m.N != 0 || m.Of != "" {
+		t.Fatalf("stopped failure refund: %+v", m)
+	}
 	// a failed run that was stopped still counts as a failure
 	failed := refileAdd(t, s, "zz-test failed", "todo", "[]")
 	stopRun(t, r, s, failed, Run{State: Failed, FailReason: "budget", Dispatched: "2026-11-27T01:00:00Z"})
