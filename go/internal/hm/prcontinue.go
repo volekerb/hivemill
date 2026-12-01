@@ -467,16 +467,18 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		return
 	}
 	if pr.State != "OPEN" || (pr.HeadRefName != "" && pr.HeadRefName != run.Branch) {
-		// the recorded PR may be stale: the branch may have another open one
-		rc, out, errs := r.listOpenPR(run.Repo, run.Branch)
-		if rc != 0 {
-			failed("find its PR: %s", firstLine(errs))
-			return
+		// when a person closed the recorded PR of this branch, another open one on the branch may be theirs: leave it
+		byPerson := pr.State == "CLOSED" && (pr.HeadRefName == "" || pr.HeadRefName == run.Branch) && !r.closedByUs(url, pr)
+		other := ""
+		if !byPerson { // the recorded PR may be stale: the branch may have another open one
+			rc, out, errs := r.listOpenPR(run.Repo, run.Branch)
+			if rc != 0 {
+				failed("find its PR: %s", firstLine(errs))
+				return
+			}
+			other = strings.TrimSpace(out)
 		}
-		other := strings.TrimSpace(out)
-		// when a person closed the recorded PR, another open one on the branch may be theirs: leave it
-		byPerson := pr.State == "CLOSED" && !r.closedByUs(url, pr)
-		if other == "" || other == url || other == landedPR || byPerson {
+		if other == "" || other == url || other == landedPR {
 			// a held PR closed before the cancel: end the run, or the next pass would block the cancelled task
 			if t, terr := r.Store.Task(run.Task); terr == nil && t.Status == "cancelled" && pr.State == "CLOSED" && heldForOwner(run) {
 				r.endHeld(run)

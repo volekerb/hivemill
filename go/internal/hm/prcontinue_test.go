@@ -491,10 +491,23 @@ func TestPRCloseStaleRecordAndHeldRun(t *testing.T) {
 	if _, closed, err := r.closePR(run, "why", ""); closed != "" || err != nil || f.prs[open.URL].State != "OPEN" {
 		t.Fatalf("closed by a person: %q %v %v", closed, err, f.calls)
 	}
-	f.prs[stale.URL].State = "MERGED"
-	if err := s.SetMeta(prTriedKey+"T-0001", ""); err != nil {
+	// a closed recorded PR of another branch does not protect this branch's PR
+	f.prs[stale.URL].HeadRefName = "factory/t-0099"
+	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
+		t.Fatalf("closed PR of another branch: %q %v %v", closed, err, f.calls)
+	}
+	f.prs[open.URL].State = "OPEN"
+	f.prs[stale.URL].HeadRefName = "factory/t-0001"
+	// one the runner closed itself does not protect it either
+	f.prs[stale.URL].ClosedAt = nowISO()
+	if err := s.SetMeta(prClosedKey+stale.URL, f.prs[stale.URL].ClosedAt); err != nil {
 		t.Fatal(err)
 	}
+	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
+		t.Fatalf("closed by the runner: %q %v %v", closed, err, f.calls)
+	}
+	f.prs[open.URL].State = "OPEN"
+	f.prs[stale.URL].State = "MERGED"
 	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
 		t.Fatalf("stale record: %q %v %v", closed, err, f.calls)
 	}
