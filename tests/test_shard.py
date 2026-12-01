@@ -454,6 +454,13 @@ class ParallelIsolationTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r, Path(log).read_text().splitlines()
 
+    def test_temp_dir_that_refuses_a_new_directory_is_not_used(self):
+        # a Seatbelt gate profile denies /var/tmp and /tmp whatever their mode bits say
+        long_dir = "/nonexistent/" + "x" * shard.MAX_TMP_BASE
+        with unittest.mock.patch.object(tempfile, "tempdir", long_dir), \
+                unittest.mock.patch.object(tempfile, "mkdtemp", side_effect=PermissionError):
+            self.assertEqual(shard.tmp_base(), long_dir)
+
     def test_each_module_gets_a_temp_dir_that_is_removed_after_it(self):
         body = ("log(tempfile.gettempdir(), oct(os.stat(tempfile.gettempdir()).st_mode & 0o777), "
                 "os.environ['XDG_STATE_HOME'])")

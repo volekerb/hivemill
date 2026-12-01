@@ -239,12 +239,21 @@ def _traversable(path):
         path = parent
 
 
+def _can_create(d):
+    """True when a directory can be made in d: a Seatbelt profile can refuse what the mode bits allow."""
+    try:
+        os.rmdir(tempfile.mkdtemp(prefix="sm-", dir=d))
+    except OSError:
+        return False
+    return True
+
+
 def tmp_base():
     """Where the per-module temp dirs go: the caller's temp dir when it is short and traversable, else a roomy /var/tmp
     or /tmp with the same two properties, else the caller's temp dir after all."""
     current = tempfile.gettempdir()
     for d in (current, "/var/tmp", "/tmp"):
-        if len(d) <= MAX_TMP_BASE and os.access(d, os.W_OK) and _traversable(d) \
+        if len(d) <= MAX_TMP_BASE and _can_create(d) and _traversable(d) \
                 and (d == current or shutil.disk_usage(d).free >= MIN_TMP_FREE):
             return d
     return current
