@@ -245,7 +245,8 @@ func (s *caseScan) list(term rune) bool {
 					return false
 				}
 				start = false
-			case "then", "do", "else", "elif", "if", "while", "until", "!", "{", "time":
+			// time is no keyword here: after | bash reads it as a command, and `time case` then holds no pattern list
+			case "then", "do", "else", "elif", "if", "while", "until", "!", "{":
 			case "for", "select":
 				if s.blanks(); s.has("((") {
 					if !s.arith() {

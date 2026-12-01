@@ -166,7 +166,9 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 		"((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
 		// review round 7: a heredoc delimiter is quote-removed as bash does: E"F and a\b, not EF and ab
 		"cat <<\"E\\\"F\"\nE\"F\necho '\nEF\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
-		"cat <<'a\\b'\na\\b\necho '\nab\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'")
+		"cat <<'a\\b'\na\\b\necho '\nab\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
+		// after | bash reads time as a command, so the next line is commands, not a pattern list
+		"( true | time case x in\n/usr/bin/s?do -n id|cat)\n: ;; esac )")
 	for _, cmd := range blocked {
 		if err := checkRole(cmd, "coder"); err == nil {
 			t.Errorf("%q allowed", cmd)

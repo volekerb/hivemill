@@ -1866,7 +1866,8 @@ class _CaseScan:
                 elif w == "[[":
                     self.dbracket()
                     start = False
-                elif w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "time"):
+                # time is no keyword here: after | bash reads it as a command, and `time case` holds no pattern list
+                elif w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{"):
                     pass
                 elif w in ("for", "select"):
                     self.blanks()
