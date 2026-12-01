@@ -796,9 +796,15 @@ func ciQueueSecond(t *testing.T, third, dep string) string {
 		t.Fatalf("first: %v", err)
 	}
 	waitFor(t, "the first job", func() bool { return started(dir) == "T-0001" })
-	for _, run := range []*Run{add("T-0002", Gated, at(1)), add("T-0003", third, at(2))} {
+	for _, run := range []*Run{add("T-0002", Gated, at(1)), add("T-0003", Gated, at(2))} {
 		if err := f.r.localCI(run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI queued since ") {
 			t.Fatalf("%s: %v", run.Task, err)
+		}
+	}
+	if third != Gated { // queued at rank 1, then the run moved on: only the merging check can put it first
+		run := add("T-0003", third, at(2))
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES('T-0004','G-001','waits','todo',?)`, `["`+dep+`"]`); err != nil {
