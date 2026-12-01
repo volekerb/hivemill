@@ -628,6 +628,16 @@ func (s *caseScan) dollar() bool {
 		depth := 1
 		for s.i < len(s.r) {
 			switch c := s.r[s.i]; {
+			case c == '$' && s.at(1) == '\'':
+				// $'\r': bash reads it as $'...' or as '...' here; both end at the next ' unless a \' comes first
+				e := s.i + 2
+				for e < len(s.r) && s.r[e] != '\'' && s.r[e] != '\n' {
+					e++
+				}
+				if e >= len(s.r) || s.r[e] != '\'' || s.r[e-1] == '\\' {
+					return false
+				}
+				s.i = e + 1
 			case c == '\'' || (c == '\n' && len(s.pending) > 0):
 				return false
 			case c == '\\':
