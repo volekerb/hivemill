@@ -1,0 +1,109 @@
+{
+  "pure": {
+    "[]/0": "T1|",
+    "[a.txt]/600": "T2|",
+    "[a.txt]/601": "T3|601 changed lines (> 600)",
+    "[ci/guard_corpus.json]/1": "T3|sensitive path ci/guard_corpus.json",
+    "[ci/x.py]/151": "T2|",
+    "[docs/x.md README.md]/10": "T0|",
+    "[docs/x.md ci/x.py]/10": "T1|",
+    "[go/internal/guard/x.go]/1": "T3|sensitive path go/internal/guard/x.go",
+    "[go/internal/other/x.go]/1": "T1|",
+    "[roles/a/b/c.md]/5": "T1|",
+    "[roles/plugins/p/readme.md]/5": "T1|",
+    "[roles/role.md]/5": "T3|sensitive path roles/role.md",
+    "[scout/nsbox.py]/1": "T3|sensitive path scout/nsbox.py",
+    "[tests/helper.py]/500": "T2|",
+    "[tests/test_x.py tests/fixtures/a/b.json]/500": "T1|"
+  },
+  "ranges": {
+    "binary file counts as large": {
+      "reasons": [
+        "601 changed lines (> 600)"
+      ],
+      "tier": "T3"
+    },
+    "deleted sensitive file": {
+      "reasons": [
+        "sensitive def bin/factory_cli.py:SCHEMA",
+        "sensitive def bin/factory_cli.py:cmd_judge",
+        "sensitive def bin/factory_cli.py:judge_pick"
+      ],
+      "tier": "T3"
+    },
+    "docs only": {
+      "reasons": [],
+      "tier": "T0"
+    },
+    "empty diff": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "harmless def": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "large change": {
+      "reasons": [
+        "651 changed lines (> 600)"
+      ],
+      "tier": "T3"
+    },
+    "medium change": {
+      "reasons": [],
+      "tier": "T2"
+    },
+    "roles markdown is not docs": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "sensitive def": {
+      "reasons": [
+        "sensitive def bin/factory_cli.py:cmd_judge"
+      ],
+      "tier": "T3"
+    },
+    "sensitive def by glob": {
+      "reasons": [
+        "sensitive def bin/factory_cli.py:judge_pick"
+      ],
+      "tier": "T3"
+    },
+    "sensitive path": {
+      "reasons": [
+        "sensitive path roles/hooks/h.sh"
+      ],
+      "tier": "T3"
+    },
+    "sensitive roles markdown": {
+      "reasons": [
+        "sensitive path roles/role.md"
+      ],
+      "tier": "T3"
+    },
+    "small change": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "tests fixtures only": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "tests only, large": {
+      "reasons": [],
+      "tier": "T1"
+    },
+    "top-level statement in bin": {
+      "reasons": [
+        "sensitive def bin/factory_cli.py:<stmt>"
+      ],
+      "tier": "T3"
+    },
+    "unreadable sensitive file": {
+      "reasons": [
+        "sensitive def bin/factory_cli.py:<unparsable>"
+      ],
+      "tier": "T3"
+    }
+  }
+}
