@@ -268,8 +268,8 @@ class LiveHomeGuard:
 
 
 # -- FACTORY_IMPL (G-041 S1-d): which implementation of bin/factory FactoryEnv.run drives -----------------------------
-# unset or "python": bin/factory, exactly as before. "go": the Go binary (FACTORY_GO_BIN, else built once per process from
-# go/cmd/factory); a build failure raises. "diff": Python runs on the real temp home A, Go on a copy B with the same
+# unset or "python": bin/factory, exactly as before. "go": the binary FACTORY_GO_BIN names (the Go CLI source is gone,
+# so there is nothing to build). "diff": Python runs on the real temp home A, Go on a copy B with the same
 # argv/stdin/env; exit code, stdout, stderr, every DB table and the stub call log must match, else AssertionError. The
 # Python result is returned. Under go/diff inproc is forced off. Mirror of tests/guard_impl.py (GUARD_IMPL).
 _cli_go = []
@@ -288,27 +288,17 @@ def factory_impl():
 
 
 def cli_go_bin():
-    """A staged Go CLI: <tmp>/factory-go (FACTORY_GO_BIN copied, else built once per process) next to a `factory`
-    symlink to bin/factory, because the Go side hands unported commands to <its own dir>/factory. Raises, never skips."""
+    """A staged Go CLI: <tmp>/factory-go (a copy of FACTORY_GO_BIN) next to a `factory` symlink to bin/factory,
+    because the Go side hands unported commands to <its own dir>/factory. Raises, never skips."""
     if _cli_go:
         return _cli_go[0]
-    src = os.environ.get("FACTORY_GO_BIN")
+    src = os.environ.get("FACTORY_GO_BIN", "")
+    if not (os.path.isfile(src) and os.access(src, os.X_OK)):
+        raise RuntimeError(f"FACTORY_GO_BIN={src!r} is not an executable file; set it to a built factory-go")
     tmp = tempfile.mkdtemp(prefix="factory-impl-go-")
     atexit.register(shutil.rmtree, tmp, True)
     out = os.path.join(tmp, "factory-go")
-    if src:
-        if not (os.path.isfile(src) and os.access(src, os.X_OK)):
-            raise RuntimeError(f"FACTORY_GO_BIN={src} is not an executable file; point it at a built go/cmd/factory")
-        shutil.copy2(src, out)
-    else:
-        go = shutil.which("go") or os.path.expanduser("~/.local/go/bin/go")
-        if not os.access(go, os.X_OK):
-            raise RuntimeError("go not found on PATH; install Go or set FACTORY_GO_BIN (a Go run never skips)")
-        env = dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="-mod=readonly", GOPROXY="off")
-        p = subprocess.run([go, "build", "-o", out, "./cmd/factory"], cwd=str(REPO / "go"), capture_output=True,
-                           text=True, timeout=600, env=env)
-        if p.returncode != 0:
-            raise RuntimeError(f"go build ./go/cmd/factory failed: {p.stderr.strip()}; fix the Go build first")
+    shutil.copy2(src, out)
     os.symlink(FACTORY, os.path.join(tmp, "factory"))
     _cli_go.append(out)
     return out

@@ -17,6 +17,7 @@
 //	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project profile ID [--sensitive GLOB]...
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
 //	hivemill launchd daemon|digest|health|obs   print one of this home's LaunchAgents
+//	hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]   set up a session machine without a shared home
 //	hivemill config [KEY [VALUE]]  runner settings (table hm_config) and the factory keys noreply_email, scrub_terms_file, ...
 //	hivemill pr create --title T --body - | pr ready   a task session opens the PR of its own task (repo and branch from the DB)
 //	hivemill guard --home DIR --role ROLE   the worker guard hook of a standalone home's sessions (exit 2 blocks)
@@ -71,7 +72,7 @@ func main() {
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	usage := "usage: hivemill run [T-1234|status|stop T-1234] | gate hook|T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel|requeue T-x | goal new|list|show|close|status | " +
-		"project add|list | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
+		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
@@ -89,7 +90,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stdout, usage)
 		return 0
 	}
-	if a := os.Getenv("FACTORY_AGENT"); (args[0] == "init" || args[0] == "launchd") && a != "" && a != "owner" {
+	if a := os.Getenv("FACTORY_AGENT"); (args[0] == "init" || args[0] == "launchd" || args[0] == "machine") && a != "" && a != "owner" {
 		fmt.Fprintf(stderr, "hivemill: %s is for the owner, not %s\n", args[0], a)
 		return 3
 	}
@@ -392,6 +393,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdProject(r, args[1:], stdout, stderr)
 	case "config":
 		return cmdConfig(r, args[1:], stdout, stderr)
+	case "machine":
+		return cmdMachine(r, args[1:], stdout, stderr)
 	case "guard": // only `guard export` reaches here
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: hivemill guard export")

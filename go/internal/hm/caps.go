@@ -62,6 +62,16 @@ func parseUsage(b []byte, now time.Time) (u Usage, dated bool) {
 		return Usage{AgeS: -1}, false
 	}
 	u = Usage{FiveHour: pctField(m["five_hour_pct"]), SevenDay: pctField(m["seven_day_pct"]), Found: true, AgeS: -1}
+	// A window that has reset since the reading no longer counts: its old percentage would hold dispatch forever, because
+	// only a running session refreshes the file (2026-12-01: 94% from before the weekly reset blocked even the probe run).
+	zero := 0.0
+	if r := pctField(m["seven_day_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.SevenDay != nil {
+		u.SevenDay = &zero
+	}
+	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.FiveHour != nil {
+		z := 0.0
+		u.FiveHour = &z
+	}
 	ts := pctField(m["updated_at"])
 	if ts != nil {
 		u.AgeS = int(now.Sub(time.Unix(int64(*ts), 0)).Seconds())
