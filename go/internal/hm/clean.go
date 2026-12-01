@@ -1369,20 +1369,33 @@ func (r *Runner) holdsHome(dir string) bool {
 	return dir == "/" || inside(r.homes(), dir)
 }
 
-// pressureRoots are the temp directories whose every entry may go. A TMPDIR inside a home is the factory's or the
-// user's own folder, and the per-user TMPDIR of macOS holds the state of system services: neither is one.
+// systemTmp are the directories that are temporary by definition.
+var systemTmp = []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}
+
+// pressureRoots are the temp directories whose every entry may go: the system ones and what lies in them. A TMPDIR
+// anywhere else may hold work or the state of system services, and one inside a home is the user's or the factory's own.
 func (r *Runner) pressureRoots() []string {
 	return slices.DeleteFunc(r.tmpRoots(), func(dir string) bool {
-		if GOOS == "darwin" && strings.HasPrefix(dir, "/private/var/folders/") {
+		if r.TmpRoots == nil && !slices.ContainsFunc(systemTmp, func(s string) bool { return inside([]string{dir}, s) }) {
 			return true
 		}
 		return slices.ContainsFunc(r.homes(), func(h string) bool { return inside([]string{dir}, h) })
 	})
 }
 
-// tmpUse is the use of the filesystem of each temp directory of this machine.
+// tmpUse is the use of each filesystem that holds a temp directory of this machine, under the first such directory.
 func (r *Runner) tmpUse() (out []TmpUse) {
+	var seen []uint64
 	for _, dir := range r.tmpRoots() {
+		if fi, err := os.Stat(dir); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				dev := uint64(st.Dev) //nolint:unconvert // int32 on darwin
+				if slices.Contains(seen, dev) {
+					continue
+				}
+				seen = append(seen, dev)
+			}
+		}
 		u := TmpUse{Path: dir, UsedPct: -1}
 		if total, free, err := r.diskUse(dir); err == nil && total > 0 {
 			u.UsedPct = usedPct(total, free)
@@ -1475,6 +1488,20 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 	}
 }
 
+// dirWrittenSince reports whether a directory at or below root changed its entries after t.
+func dirWrittenSince(root string, t time.Time) (found bool) {
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			if fi, err := d.Info(); err == nil && fi.ModTime().After(t) {
+				found = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
+}
+
 // removeStale removes the matching files and directories of dir that this user owns and nothing wrote for idle.
 func removeStale(ctx context.Context, rep *CleanReport, kind string, now time.Time, dir string, idle time.Duration,
 	busy func(string) string, match func(string) bool) {
@@ -1514,6 +1541,10 @@ func removeStale(ctx context.Context, rep *CleanReport, kind string, now time.Ti
 			continue
 		}
 		if !size.Newest.IsZero() && now.Sub(size.Newest) < idle {
+			continue
+		}
+		// a new directory, a rename or an unpacked archive with old file times shows only in directory times
+		if kind == cleanTmp && e.IsDir() && dirWrittenSince(path, now.Add(-idle)) {
 			continue
 		}
 		item := CleanItem{Kind: kind, Path: path, Bytes: size.Bytes}
@@ -2041,7 +2072,18 @@ func (r *Runner) recordDiskUsage(rep *CleanReport) {
 	if r.fullDisk(r.Env.Home) {
 		rep.sizes(r.Machine(), r.categorySizes())
 	}
-	if b, err := json.Marshal(diskUsage{Disks: rep.Disks, Sizes: rep.Sizes, Tmp: rep.Tmp}); err == nil {
+	// a machine that was not cleaned this time keeps its last temp readings: its warning is not resolved
+	tmp := slices.Clone(rep.Tmp)
+	var last diskUsage
+	if json.Unmarshal([]byte(r.Store.Meta(diskUsageMeta)), &last) == nil {
+		for _, x := range last.Tmp {
+			if slices.ContainsFunc(rep.Disks, func(d MachineDisk) bool { return d.Machine == x.Machine }) &&
+				!slices.ContainsFunc(rep.Tmp, func(u TmpUse) bool { return u.Machine == x.Machine }) {
+				tmp = append(tmp, x)
+			}
+		}
+	}
+	if b, err := json.Marshal(diskUsage{Disks: rep.Disks, Sizes: rep.Sizes, Tmp: tmp}); err == nil {
 		_ = r.Store.SetMeta(diskUsageMeta, string(b))
 	}
 }

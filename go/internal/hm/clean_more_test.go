@@ -611,6 +611,15 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	file := filepath.Join(tmp, "big.log")
 	zzWrite(t, file, "x")
 	zzOld(t, 4*time.Hour, file)
+	// old files, but a directory made just now: someone is working there
+	zzWrite(t, filepath.Join(tmp, "unpacked", "f"), "x")
+	zzOld(t, 4*time.Hour, filepath.Join(tmp, "unpacked"))
+	if err := os.MkdirAll(filepath.Join(tmp, "unpacked", "a", "new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(tmp, "unpacked"), time.Now().Add(-4*time.Hour), time.Now().Add(-4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	zzSleepIn(t, filepath.Join(tmp, "busy-cwd"))
 	zzSleepIn(t, filepath.Join(tmp, "holds-cwd", "sub"))
 	held, err := os.Open(filepath.Join(tmp, "open-file", "sub", "f"))
@@ -640,6 +649,9 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	}
 	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
 		t.Fatalf("removed %v, want %v", got, want)
+	}
+	if !exists(filepath.Join(tmp, "unpacked", "f")) {
+		t.Error("a tree with a new directory removed")
 	}
 	for _, name := range append(kept, "young") {
 		if !exists(filepath.Join(tmp, name, "sub", "f")) {
@@ -707,5 +719,9 @@ func TestHealthWarnsTmpFull(t *testing.T) {
 	f.r.recordDiskUsage(rep)
 	if a := warn(); a == nil || !strings.Contains(a.Text, "temp used on zz-worker /tmp: 100%") {
 		t.Errorf("no warning for the session machine: %+v", a)
+	}
+	f.r.recordDiskUsage(&CleanReport{Disks: []MachineDisk{{Machine: "zz-worker", UsedPct: -1}}})
+	if a := warn(); a == nil {
+		t.Error("a machine that was not cleaned lost its warning")
 	}
 }
