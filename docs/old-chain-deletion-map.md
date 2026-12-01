@@ -314,3 +314,18 @@ without command content; absent/unwritable log invariance; boss-only MCP and
 one forwarding call carrying role/HQ/path; and StrReplace/EditNotebook decoy
 paths. This replaces Python subprocess and monkeypatch tests with native
 protocol and integration checks. Role prompts and skills remain retained.
+
+### Native lesson reads (lifecycle transition in progress)
+
+`hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json]`
+and `hivemill lesson show L-001 [--json]` read the existing lessons, links and
+history. Summaries retain link and recurrence counts; details include rules,
+sources, application and verification metadata, evidence and ordered history.
+Reads neither create legacy lesson tables nor change lesson state. A fresh
+runner returns an empty list; malformed existing tables report an error.
+Workers and the planner may list/show; this grants no lesson mutation commands.
+
+This completes only the read path. Native add/edit/link/apply/verify/reopen and
+post-merge lifecycle integration remain required before deleting the legacy
+lesson implementation or its lifecycle tests. The historical schema fixture
+records the source revision so migration tests can validate existing data.
