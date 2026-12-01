@@ -161,3 +161,9 @@ classification consumers migrate. This does not yet complete T-2249.
 T-2249 continuation: the Go test-count command no longer imports Python unittest
 modules. Its count/check tests use native fixtures and explicit expected verdicts;
 the legacy Python script remains until the old gate harness callers are removed.
+
+T-2249 continuation: removed `go/cmd/ci-shard` and its private implementation and
+Python-parity tests. No current source, workflow, installer, or runtime caller
+remained; only the historical changelog named the command. Current CI and remote
+gates run Go packages directly. The Python shard harness is a separate remaining
+cleanup item, not an active dependency of a Go executable.
