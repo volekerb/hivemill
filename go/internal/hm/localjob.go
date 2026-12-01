@@ -53,6 +53,8 @@ type ciJob struct {
 	Timeouts int `json:",omitempty"`
 	// StartLost: the machine stopped answering during a start, so a process may run there that no pid here names
 	StartLost bool `json:",omitempty"`
+	// Main: the project whose main head this job tests (mainci.go); it has no run
+	Main string `json:",omitempty"`
 }
 
 const (
@@ -431,8 +433,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	running := map[string]int{}
 	down := map[string]error{}
 	var queued []*ciJob
+	mainBusy := map[string]bool{} // at most one main job per project runs
 	unknown := func(j *ciJob, err error) {
 		running[j.Machine]++ // unknown counts as running
+		mainBusy[j.Main] = true
 		errs[j.key()] = err
 		if j.Machine != "" {
 			down[j.Machine] = err
@@ -467,6 +471,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			limit := time.Duration(j.LimitS) * time.Second
 			if time.Since(j.Started) < limit {
 				running[j.Machine]++
+				mainBusy[j.Main] = true
 				continue
 			}
 			// Persist the timeout before killing: a lost reply must not reset its retry budget.
@@ -504,7 +509,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			if j.Restarts > 0 {
 				j.Failed = "the local gate job ended twice without a result"
 			} else {
-				j.Restarts, j.Rank, j.Started, j.PID = 1, -1, time.Time{}, 0
+				j.Restarts, j.Started, j.PID = 1, time.Time{}, 0
+				if j.Main == "" { // a main job stays behind the judged runs
+					j.Rank = -1
+				}
 				queued = append(queued, j)
 				r.printf("%s: the local gate job is gone without a result; starting it again\n", j.Task)
 			}
@@ -526,7 +534,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			errs[j.key()] = err
 			continue
 		}
-		if running[j.Machine] >= limit {
+		if running[j.Machine] >= limit || (j.Main != "" && mainBusy[j.Main]) {
 			continue
 		}
 		if err := r.startCIJob(j); err != nil {
@@ -548,6 +556,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		if st, _, err := r.ciJobState(j); err != nil || st == jobRunning {
 			running[j.Machine]++
+			mainBusy[j.Main] = true
 		}
 	}
 	return errs
@@ -837,6 +846,7 @@ func (r *Runner) waitLocalCI(run *Run, head, cmd string, limit time.Duration, lo
 // sweepLocalCI is each pass's look at the jobs, so a new daemon adopts what finished while none ran: jobs of ended runs
 // are dropped, queued and lost jobs are started, and results are recorded on their runs.
 func (r *Runner) sweepLocalCI() {
+	defer r.sweepMainCI() // after the lock below is released; main jobs have no run
 	if len(r.ciJobs()) == 0 {
 		return
 	}
@@ -845,7 +855,7 @@ func (r *Runner) sweepLocalCI() {
 		return
 	}
 	for _, j := range r.ciJobs() {
-		if run, err := r.Store.Run(j.Task); err == nil && (run == nil || !Active(run.State)) && !r.ciWaited(j.Task) {
+		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && (run == nil || !Active(run.State)) && !r.ciWaited(j.Task) {
 			r.dropCIJob(j)
 		}
 	}
@@ -855,7 +865,9 @@ func (r *Runner) sweepLocalCI() {
 	jobs := r.ciJobs()
 	l.Close() // a task lock is never taken while holding this one: its holder may be waiting for it
 	for _, j := range jobs {
-		r.adoptFinished(j)
+		if j.Main == "" {
+			r.adoptFinished(j)
+		}
 	}
 }
 
