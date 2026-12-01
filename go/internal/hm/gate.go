@@ -583,6 +583,12 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	add("public-text", ok, note)
 	none, modeErr := r.ciMode(t.Project)
 	cmd, limit := r.projectGate(t.Project)
+	if none {
+		// a PR head runs pr_gate_cmd when the project sets one; main keeps gate_cmd (mainci.go)
+		if prCmd, prLimit := r.projectPRGate(t.Project); strings.TrimSpace(cmd) != "" {
+			cmd, limit = prCmd, prLimit
+		}
+	}
 	if modeErr != nil {
 		add("affected", false, modeErr.Error())
 	} else if none && strings.TrimSpace(cmd) == "" {

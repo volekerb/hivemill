@@ -899,7 +899,7 @@ func (r *Runner) adoptFinished(j *ciJob) {
 	if run.State == Working && !j.TimedOut {
 		return // its own gate reads the job, or replaces it
 	}
-	cmd, limit, err := r.readProjectGate(run.Project)
+	cmd, limit, err := r.readPRGate(run.Project)
 	if err != nil {
 		return // unread: nothing to compare the job with
 	}

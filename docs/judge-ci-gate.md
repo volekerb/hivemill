@@ -98,3 +98,11 @@ For `ci_gate none` projects with a nonempty `gate_cmd`, the native runner queues
 A successful result clears only this project's recorded failure, and only when its tested head includes the failing commit. Projects sharing a repository must each recover before its local-main freeze clears. An unrelated monitor's failure remains intact. A nonzero result records the head and alerts the owner with PRs merged since the last green head. Timeouts use the same persistent single-retry budget as other local jobs; lost jobs also have a bounded restart. A failed job start alerts without claiming a test failure.
 
 `red_main_freeze=1` enables the merge hold. Use `hivemill redmain fix OWNER/NAME T-id` to designate the fix task; all other merge checks still apply. These local failure records are not auto-reverted. Disabling a project's gate does not clear an existing failure or transfer it to the retired Python monitor: restore its gate and merge a designated fix to verify recovery. Do not run the legacy Python red-main monitor against the same database. This native gate currently executes on the coordinator's project clone.
+
+## Separate PR gate: `pr_gate_cmd`
+
+An optional project setting, read where `gate_cmd` is (`projects.pr_gate_cmd`, stored beside it, same `gate_timeout_s`). Under `ci_gate none`, when it is set, the local CI job of a PR head (the pass, the merge step's request and the task session's gate) runs `pr_gate_cmd` instead of `gate_cmd`, so a PR head can run only the tests the change touches (`ci/pr_gate.py`). The main job after a merge always runs `gate_cmd`, the full gate. Empty `pr_gate_cmd`: PR heads run `gate_cmd` as before. `gate_cmd` stays required under `ci_gate none`: it is the main gate.
+
+The job record keeps the command it ran. A result counts only for that command: changing `pr_gate_cmd` (setting, editing or clearing it) drops a queued, running or finished PR job the way a `gate_cmd` change does, and the next look queues a fresh one.
+
+It is off for every project until the owner switches it on after merge (see `docs/local-gate.md`).

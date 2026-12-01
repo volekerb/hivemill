@@ -173,6 +173,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
 	}
+	if err := addPRGateCmd(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add projects.pr_gate_cmd in %s: %w", path, err)
+	}
 	if err := addGoalTokenLimit(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
@@ -226,6 +230,20 @@ func addCIGate(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN ci_gate TEXT NOT NULL DEFAULT ''`)
 	if err != nil && strings.Contains(err.Error(), "duplicate column") {
 		return nil // another process added it first
+	}
+	return err
+}
+
+// addPRGateCmd adds projects.pr_gate_cmd (” = PR heads run gate_cmd) to a factory DB that has the table without it.
+func addPRGateCmd(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='pr_gate_cmd'),0) FROM pragma_table_info('projects')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN pr_gate_cmd TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
 	}
 	return err
 }
@@ -701,7 +719,8 @@ CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, repo_path TEXT, gh_repo TEXT,
   base_branch TEXT NOT NULL DEFAULT 'main', auto_merge INTEGER NOT NULL DEFAULT 1,
   notes TEXT, created TEXT NOT NULL, required_checks TEXT NOT NULL DEFAULT '', gate_cmd TEXT NOT NULL DEFAULT '',
-  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '');
+  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '',
+  pr_gate_cmd TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS goals (
   id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), title TEXT NOT NULL,
   intent TEXT, success_criteria TEXT, status TEXT NOT NULL DEFAULT 'proposed',
