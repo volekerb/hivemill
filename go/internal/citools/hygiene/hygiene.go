@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"factory/go/internal/citools/cipolicy"
 )
 
 // Check scans tracked text for conflict markers and retains the legacy role target.
@@ -57,5 +59,10 @@ func Check(root string) ([]string, error) {
 			}
 		}
 	}
+	policyHits, err := cipolicy.Check(root)
+	if err != nil {
+		return nil, fmt.Errorf("CI policy: %w", err)
+	}
+	hits = append(hits, policyHits...)
 	return hits, nil
 }

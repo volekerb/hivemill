@@ -2,7 +2,6 @@
  "test_advisor_deny.py": 0.1,
  "test_affected.py": 10.2,
  "test_ci_concurrency.py": 0.0,
- "test_ci_policy.py": 0.0,
  "test_ci_wait_guard.py": 0.2,
  "test_clean_clones.py": 10.2,
  "test_clean_remote_branch.py": 5.6,
