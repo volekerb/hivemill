@@ -15,8 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"factory/go/internal/spawn"
 )
 
 // ---- hook runs (main_test.go of guardtools) ---------------------------------------------------------------------
@@ -676,7 +674,7 @@ func gtRenderedSettings(t testing.TB) map[string]gtSettingsFile {
 	out := map[string]gtSettingsFile{}
 	for _, f := range files {
 		role := strings.TrimSuffix(filepath.Base(f), ".json.in")
-		text, ref := spawn.SettingsFromDir(rolesDir, role, spawn.SettingsTokens(gtLiveHome, "/zz", "/zz/.config"))
+		text, ref := gtSettingsFromDir(rolesDir, role, gtLiveHome, "/zz", "/zz/.config")
 		if ref != nil {
 			t.Fatalf("render %s: %v", role, ref)
 		}
