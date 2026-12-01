@@ -57,6 +57,7 @@ import (
 	"time"
 
 	"factory/go/internal/hm"
+	"factory/go/internal/inbox"
 )
 
 var taskRe = regexp.MustCompile(`^(?i)T-\d+$`)
@@ -74,7 +75,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		"report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
-		"ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
+		"inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
@@ -98,6 +99,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdPlannerHook(stdin, stderr) // fails closed, needs no DB
 	}
 	switch args[0] {
+	case "inbox":
+		return inbox.Run(context.Background(), hm.LoadEnv().Home, os.Getenv, args[1:], stdout, stderr)
 	case "init": // before the DB exists
 		return cmdInit(args[1:], stdout, stderr)
 	case "launchd":

@@ -272,3 +272,20 @@ zero unallowlisted hits; never publish the temporary result. This runs separatel
 from package tests so source-only release archives do not silently skip coverage.
 Historical scanner allowlist entries remain for historical commits; no scanner
 rule or protection is relaxed. Owner docs now use the native command.
+
+### Retained mailbox reader
+
+`hivemill inbox` reads an existing `messages` table without initializing either
+runner or recreating legacy tables. It supports `--all`, `--peek`, `--full`,
+`--limit`, `--show M123`, and privileged `--agent` inspection. Displayed messages
+are acknowledged only for the caller's own mailbox; peek, show and another
+recipient's mailbox never acknowledge. Stale STOP orders retain their earlier-pane
+warning and acknowledgement audit in one transaction. Invalid timestamps remain
+current orders. Missing identity is silent, ambiguous panes are not owners, and
+registered panes cannot claim owner identity. Unlike the legacy command, reading
+another recipient's mailbox explicitly requires owner, boss or director access.
+
+This is preservation of existing mail, not a restored message-routing or agent
+hierarchy. Fresh databases have no messages table and return an empty inbox;
+missing databases are not created. The boss hook must switch to this command
+before deleting the old CLI; that hook switch is a separate change.
