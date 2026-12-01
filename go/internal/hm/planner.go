@@ -218,6 +218,11 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		// no spaces or commas: both separate things in the wake line
 		evs = append(evs, "manual:"+strings.ReplaceAll(strings.Join(strings.Fields(manual), "_"), ",", ";"))
 	}
+	current := map[string]bool{} // the rows of this call's events and manual wake go first, so the cut cannot drop them
+	for _, x := range evs {
+		kind, ref, _ := strings.Cut(x, ":")
+		current[kind+":"+ref] = true
+	}
 	if r.enqueuePlannerWork(evs, levels, true) { // the cursor moves only once the events are rows
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 	}
@@ -226,7 +231,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: work queue: %v\n", err)
 		return false
 	}
-	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force))
+	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current))
 	live := map[string]string{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
@@ -288,8 +293,10 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 }
 
 // dueWork are the open rows to type now: never delivered, or delivered more than ack ago and still open (all: every open
-// row). A manual wake not yet delivered goes first, then the rows told least often; dead_dep goes last, as there can be many.
-func dueWork(work []PlannerWork, now time.Time, ack time.Duration, all bool) []PlannerWork {
+// row). First goes this call's manual wake, then this call's repeats of rows already told (current is keyed kind:ref), as
+// their attempts would sort them behind new rows and the cut could drop them. Then a manual wake not yet delivered, then
+// the rows told least often; dead_dep goes last, as there can be many.
+func dueWork(work []PlannerWork, now time.Time, ack time.Duration, all bool, current map[string]bool) []PlannerWork {
 	var due []PlannerWork
 	for _, w := range work {
 		t, err := time.Parse(time.RFC3339, w.Delivered)
@@ -297,8 +304,22 @@ func dueWork(work []PlannerWork, now time.Time, ack time.Duration, all bool) []P
 			due = append(due, w)
 		}
 	}
+	rank := func(w PlannerWork) int {
+		switch {
+		case !current[w.Kind+":"+w.Ref]:
+			return 2
+		case w.Kind == "manual":
+			return 0
+		case w.Attempts > 0:
+			return 1
+		}
+		return 2
+	}
 	sort.SliceStable(due, func(i, j int) bool {
 		a, b := due[i], due[j]
+		if x, y := rank(a), rank(b); x != y {
+			return x < y
+		}
 		if first := a.Kind == "manual" && a.Attempts == 0; first != (b.Kind == "manual" && b.Attempts == 0) {
 			return first
 		}

@@ -167,7 +167,43 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
 	}
+	if err := closeSentPlannerWork(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot close the sent planner work in %s: %w", path, err)
+	}
 	return &SQLite{db: db, Now: time.Now}, nil
+}
+
+// closeSentPlannerWork closes, once per DB, the open event rows of code that did not record delivery. That code opened an
+// event row only after typing it, so the planner has them already. Level rows stay: the next pass sends or clears them.
+func closeSentPlannerWork(db *sql.DB) error {
+	const mark = "meta:planner_sent_closed"
+	var done int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM hm_config WHERE key=?`, mark).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT OR IGNORE INTO hm_config(key,value) VALUES(?,'1')`, mark)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err // another process did it first
+	}
+	args := []any{time.Now().Format("2006-01-02T15:04:05-07:00")}
+	for kind := range plannerLevelKinds {
+		args = append(args, kind)
+	}
+	if _, err := tx.Exec(`UPDATE planner_work SET closed=?, close_reason='sent_before_upgrade'
+		WHERE closed IS NULL AND delivered IS NULL AND attempts=0 AND kind NOT IN (?`+
+		strings.Repeat(",?", len(plannerLevelKinds)-1)+`)`, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // addCIGate adds projects.ci_gate (” = the factory's judge_ci_gate) to a factory DB that has the table without it.

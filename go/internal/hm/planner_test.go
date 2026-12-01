@@ -716,7 +716,6 @@ func TestPlannerWorkLevelReopens(t *testing.T) {
 	}
 }
 
-// One wake line holds a bounded items= list; the rows left out go out with the next wake.
 // A second event on an open row is typed after the wake gap, not only after planner_ack_s; a manual reason has no comma.
 func TestPlannerWorkRepeatedEvent(t *testing.T) {
 	r, s, f := plannerRunner(t, "runner")
@@ -736,6 +735,59 @@ func TestPlannerWorkRepeatedEvent(t *testing.T) {
 	}
 }
 
+// A repeated manual wake whose open row was already told is in the batch even when newer rows fill the line.
+func TestPlannerWorkRepeatedManualNotCut(t *testing.T) {
+	r, s, f := plannerRunner(t, "runner")
+	_ = s.SetMeta("planner", "on")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	t0 := time.Now()
+	r.plannerWake(t0, true, true, "retry")
+	for i := range 40 {
+		_ = s.EnqueuePlannerWork("task.failed", fmt.Sprintf("T-%04d", i))
+	}
+	r.plannerWake(t0.Add(time.Minute), true, true, "retry")
+	if got := f.sent(); len(got) != 2 || !strings.Contains(got[1], "manual:retry") || strings.Contains(got[1], "T-0039") {
+		t.Fatalf("wakes: %q", got)
+	}
+}
+
+// Event rows left by code that did not record delivery are closed once, on the first open; level rows stay.
+func TestPlannerWorkUpgradeClosesSentEvents(t *testing.T) {
+	_, s, _ := plannerRunner(t, "runner")
+	var path string
+	if err := s.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM hm_config WHERE key='meta:planner_sent_closed'`); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() (out []string) {
+		again, err := OpenSQLite(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer again.Close()
+		work, err := again.OpenPlannerWork()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range work {
+			out = append(out, w.Kind)
+		}
+		return out
+	}
+	_ = s.EnqueuePlannerWork("task.failed", "T-1")
+	_ = s.EnqueuePlannerWork("queue_low", "www")
+	if got := reopen(); fmt.Sprint(got) != "[queue_low]" {
+		t.Fatalf("after the upgrade: %v", got)
+	}
+	_ = s.EnqueuePlannerWork("task.failed", "T-2") // not sent yet: a later open must keep it
+	if got := reopen(); fmt.Sprint(got) != "[queue_low task.failed]" {
+		t.Fatalf("second open: %v", got)
+	}
+}
+
+// One wake line holds a bounded items= list; the rows left out go out with the next wake.
 func TestPlannerWorkWakeBatches(t *testing.T) {
 	r, s, f := plannerRunner(t, "runner")
 	_ = s.SetMeta("planner", "on")
