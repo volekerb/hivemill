@@ -4,7 +4,7 @@ package store
 
 // DefaultConfig lists every config key and its default, in DEFAULT_CONFIG order.
 var DefaultConfig = []ConfigDefault{
-	{"guard_impl", "python"},
+	{"guard_impl", "go"},
 	{"model_boss", ""},
 	{"model_director", ""},
 	{"model_lead", ""},

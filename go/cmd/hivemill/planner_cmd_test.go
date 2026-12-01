@@ -97,3 +97,17 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 		}
 	}
 }
+
+// Acknowledgement is the only planner lifecycle command delegated to the planner.
+func TestPlannerAcknowledgementPermission(t *testing.T) {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}} {
+		if !plannerMay(args) {
+			t.Errorf("refused %v", args)
+		}
+	}
+	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"planner", "wake"}, {"config", "projects", "www"}, {"merge", "T-0001"}} {
+		if plannerMay(args) {
+			t.Errorf("allowed %v", args)
+		}
+	}
+}
