@@ -5,7 +5,7 @@
 # exit 2, which Claude Code treats as "blocked". Never `exec` the guard: exec would lose that mapping.
 #
 # The binary runs only when it is executable and its worker-guard.stamp equals the srchash (the tree hash of HEAD:go)
-# the factory CLI writes as the second field of <live home>/run/guard_impl (plain string compare, no tool call per
+# the owner-side builder writes as the second field of <live home>/run/guard_impl (plain string compare, no tool call per
 # Bash call). A missing, unreadable or malformed hash, a missing binary or a stale stamp blocks every call with one
 # line on how to build it. There is no other implementation to fall back to. See docs/worker-guard-go.md.
 
@@ -32,13 +32,13 @@ if [ -n "$line" ]; then
     read -r f_word f_hash f_extra <<EOF
 $line
 EOF
-    if [ -n "$f_hash" ] && [ "$f_hash" != - ] && [ -z "$f_extra" ]; then
+    if [ "$f_word" = go ] && [ -n "$f_hash" ] && [ "$f_hash" != - ] && [ -z "$f_extra" ]; then
         srchash=$f_hash
     fi
 fi
 stamp=$(cat "$stamp_file" 2>/dev/null) || stamp=
 if [ ! -x "$bin" ] || [ -z "$srchash" ] || [ -z "$stamp" ] || [ "$stamp" != "$srchash" ]; then
-    echo "worker-guard shim: the Go guard binary is missing or stale; blocking. Build it with \`factory up\` (or wait for the tick)" >&2
+    echo "worker-guard shim: the Go guard binary is missing or stale; blocking. Ask the owner to run ci/build_guard.sh for this checkout" >&2
     exit 2
 fi
 [ "$WORKER_GUARD_SHIM_TRACE" = 1 ] && echo "impl=go" >&2

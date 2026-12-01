@@ -61,7 +61,7 @@ func dockerGuardBin(t *testing.T) string {
 	return dockerBinPath
 }
 
-// dockerHook is one runnable hook: the real shim and Python hook copied into a temp live home, so that the
+// dockerHook is one runnable hook: the real shim copied into a temp live home, so that the
 // run/guard_impl flag and the stamped binary can select the implementation without touching the repository.
 type dockerHook struct {
 	shim string
@@ -75,7 +75,7 @@ func newDockerHook(t *testing.T, impl string) dockerHook {
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"worker-guard", "worker-guard.py"} {
+	for _, f := range []string{"worker-guard"} {
 		b, err := os.ReadFile(filepath.Join(dockerRepoRoot, "roles/hooks", f))
 		if err != nil {
 			t.Fatal(err)
