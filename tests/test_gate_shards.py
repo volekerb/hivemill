@@ -20,8 +20,14 @@ HELPER = ROOT / "tests" / "gate_shards.py"
 
 
 def scaled(seconds):
-    """A timeout stretched for a loaded host by $FACTORY_TEST_TIMEOUT_SCALE (default 1)."""
-    return seconds * float(os.environ.get("FACTORY_TEST_TIMEOUT_SCALE") or 1)
+    """A timeout stretched for a loaded host by $FACTORY_TEST_TIMEOUT_SCALE; never below `seconds`.
+
+    Direct runs only: ci/remote_gate.sh starts its test run with a clean env that drops the knob."""
+    try:
+        scale = float(os.environ.get("FACTORY_TEST_TIMEOUT_SCALE") or 1)
+    except ValueError:
+        scale = 1.0
+    return seconds * max(1.0, scale)
 
 
 def clean_env():
