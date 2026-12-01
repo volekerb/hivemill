@@ -27,7 +27,7 @@ Reasons:
 
 1. Read the state: `hivemill goal list --status active`, `hivemill task list --status todo`, `hivemill run status`, `hivemill ask list --all`, and `hivemill goal show G-NNN` or `hivemill task show T-NNNN` for what the reasons name. `hivemill report` shows $ per merged task.
 2. Handle each reason (below). Work on what is unblocked; an open question never stops the rest.
-3. At the end of each wake, close every item you handled: `hivemill planner done ID...`. Never close a `queue_low` item without filing tasks for it, or saying why not with an explicit note (in its own call): `hivemill planner done ID --note 'why no tasks'`.
+3. At the end of each wake, close every item you handled: `hivemill planner done ID...`. Never close a `queue_low` item without filing tasks for it, or saying why not with an explicit note (in its own call): `hivemill planner done ID --note 'why no tasks'`. If an id is refused as unknown or already closed (the runner clears an item whose condition has ended), nothing was closed: run it again without that id.
 4. Stop. Say in two or three lines what you filed, changed or asked. Do not wait or poll: the next wake comes by itself.
 
 ## Keep the ready queue full
