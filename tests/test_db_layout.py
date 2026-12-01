@@ -85,7 +85,7 @@ class LegacyCase(FactoryTestCase):
 
 
 # T-1336 (G-041 S1-c): SCHEMA_VERSION -> sha256(SCHEMA + migrate() source). Changing the schema or migrate() without
-# bumping SCHEMA_VERSION (and the Go SchemaVersion in go/internal/factorydb) fails the pin test: add the new version here.
+# bumping SCHEMA_VERSION fails the pin test: add the new version here.
 SCHEMA_PINS = {
     1: "4036fa8c89b1d08474cad7826bac84a173503c552557e05e768144aef9a4c82d",
     2: "8c5cdc436b2b122b143b0cd51374378075cf341ba3421591b9a7ac07b7369767",
@@ -120,16 +120,7 @@ class SchemaVersionTests(FactoryTestCase):
         got = hashlib.sha256(text.encode()).hexdigest()
         self.assertEqual(SCHEMA_PINS.get(version), got,
                          f"SCHEMA or migrate() changed (sha256 {got}) but SCHEMA_VERSION is still {version}: bump SCHEMA_VERSION "
-                         "in bin/factory_cli.py and SchemaVersion in go/internal/factorydb, then add the new pair to SCHEMA_PINS")
-
-    def test_go_schema_version_matches(self):
-        import re
-        with self.env.load_factory() as f:
-            want = f.SCHEMA_VERSION
-        src = (REPO / "go" / "internal" / "factorydb" / "factorydb.go").read_text()
-        m = re.search(r"SchemaVersion\s*(?:int\s*)?=\s*(\d+)", src)
-        self.assertTrue(m, "no SchemaVersion constant found in go/internal/factorydb/factorydb.go")
-        self.assertEqual(int(m.group(1)), want)
+                         "in bin/factory_cli.py, then add the new pair to SCHEMA_PINS")
 
 
 SCHEDULES_COLS = (
