@@ -56,24 +56,24 @@ slowest modules of the readable shard reports, slowest first, also printed as `g
 Known limit: the shards run the PR tree's own `ci/shard.py` (only the wrapper and the command are fixed), so the gate trusts the
 PR's test runner, as CI did. The cache key is (project, head sha, main sha, `gate_cmd`).
 
-## PR gate
+## Native PR validation
 
-A PR head runs only the tests its change touches; the full suite runs on main after each merge. From the PR worktree:
+The retired Python PR gate has been replaced by native validation. From the
+committed PR worktree:
 
-    python3 ci/pr_gate.py            # run
-    python3 ci/pr_gate.py --list     # print the chosen Python modules and Go packages, run nothing
+    hivemill affected --base origin/main --run
+    hivemill affected --base origin/main --list
 
-The base is `$GATE_BASE`, else the merge base of `HEAD` and `origin/main`. Steps, in order; the first failure stops the run
-and its exit code is the command's. Each step prints `pr gate: <step> <seconds> s exit <code>`.
+The command tests all Go packages in the root or nested `go/` module, including
+reverse dependencies and external test packages. List mode prints `./...` and
+runs nothing. A deadline or incomplete test run is a failure, never a pass left
+for CI to decide. See [testing.md](testing.md#native-affected-test-command).
 
-1. `py_compile`: the changed `.py` files and `bin/factory_cli.py`.
-2. `affected`: `python3 ci/affected.py --base <base> --run` (it may choose the full set for a broad change).
-3. `go build` and `go vet`: `go build ./...` and `go vet ./...` in `go/`.
-4. `go test`: the Go packages a changed file is in, plus every package of the module that imports one of them (also
-   indirectly, or from its tests). Not run when no `.go`, `go.mod` or `go.sum` file changed (the step line is still
-   printed, after `pr gate: no Go package to test`); a changed `go.mod` or `go.sum` tests every package.
-
-`go` is `$GO`, else the one on `PATH`, else `~/.local/go/bin/go`.
+For factory merge decisions, configure the project gate to use the owner-installed
+`ci/local_go_gate.sh` outside the PR checkout. That gate checks formatting and vet,
+runs Go tests through the baseline comparison helper, and reports infrastructure
+or baseline failures distinctly from regressions. Project gates for other languages
+continue to use their explicitly configured command.
 
 ## Config
 

@@ -64,3 +64,23 @@ func TestNativeGoUnsupportedProject(t *testing.T) {
 		t.Fatalf("unsupported project: %d %s", rc, errs)
 	}
 }
+
+func TestNativeGoDependentPackageFailure(t *testing.T) {
+	f := newFixture(t)
+	f.write("go/go.mod", "module example.test/dependent\n\ngo 1.23\n")
+	f.write("go/value.go", "package dependent\nfunc Value() int { return 1 }\n")
+	f.write("go/consumer/value_test.go", "package consumer\nimport (\"testing\"; value \"example.test/dependent\")\nfunc TestValue(t *testing.T) { if value.Value() != 1 { t.Fatal(\"dependency regression\") } }\n")
+	base := f.commit("base")
+	f.write("README.md", "changed\n")
+	f.commit("docs change")
+	args := []string{"--root", f.dir, "--base", base, "--run"}
+	if out, errs, rc := runGo(Main, args...); rc != 0 {
+		t.Fatalf("baseline: %d %s %s", rc, out, errs)
+	}
+	f.write("go/value.go", "package dependent\nfunc Value() int { return 2 }\n")
+	f.commit("changed dependency")
+	out, errs, rc := runGo(Main, args...)
+	if rc != 1 || !strings.Contains(out, "dependency regression") {
+		t.Fatalf("dependent test missed: %d %s %s", rc, out, errs)
+	}
+}

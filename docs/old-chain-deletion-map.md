@@ -181,3 +181,9 @@ Markdown cannot take the docs-only tier. All existing sensitive paths,
 definitions, thresholds, and test rules remain intact; removing obsolete
 source-level rules is still a separate migration step. Repository, embedded,
 and test-fixture rule copies are checked together.
+
+T-2249 continuation: retired the Python PR gate and its five dedicated tests.
+Neither live factory project configuration nor repository runtime/workflow code
+called it. Native validation tests include a dependency change whose consumer
+test fails; full-package execution replaces the old selective algorithm. The
+local-gate guide now points to native validation and the owner-installed gate.
