@@ -3706,7 +3706,7 @@ def check_gh_roles(key, value):
 
 GUARD_IMPLS = ("python", "go", "shadow")
 CLI_IMPLS = ("python", "go", "shadow")
-CLI_GO_CMDS_KNOWN = (  # every command word register()ed in go/internal/cli (S1 + S2)
+CLI_GO_CMDS_KNOWN = (  # the command words `config cli_go_cmds` accepts (the old Go CLI's registry, now deleted)
     "whoami", "flags", "agents", "config",
     "task", "goal", "inbox", "lesson", "msg", "report", "plan", "team", "project",
     "verdict", "scorecard", "digest", "alerts", "gate", "schedule", "done", "prcheck", "pr", "src", "res", "tick",
