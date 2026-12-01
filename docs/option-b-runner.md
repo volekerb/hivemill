@@ -312,3 +312,5 @@ only when the project has no positive `gate_timeout_s`. Settings changes preserv
 retry counters for the same head; see [judge-ci-gate.md](judge-ci-gate.md).
 
 Owner answers used to approve a held head must belong to questions created during that run, not merely answered during it. A known agent session cannot approve a hold or release by explicitly selecting the actor name `owner`; its answer is attributed to the director instead. Missing or malformed approval timestamps leave the hold intact.
+
+`task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. Admission checks this estimate before launching another session, and active-run checks use the same total. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
