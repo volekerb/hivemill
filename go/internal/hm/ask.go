@@ -59,7 +59,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	}
 	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
 	by := r.actor()
-	if r.Env.Actor == "" && r.Env.AgentSession {
+	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
 	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
@@ -136,7 +136,12 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 	if err != nil || len(goals) == 0 || r.Draining() {
 		return nil
 	}
-	runs, _ := r.Store.Runs()
+	runs, runErr := r.Store.Runs()
+	if runErr == nil {
+		if waiting, err := s.onlyWaitingGoals(runs); err == nil && waiting {
+			return nil
+		}
+	}
 	active := 0
 	var last time.Time
 	for _, x := range runs {
@@ -266,4 +271,82 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 		}
 	}
 	return sent, nil
+}
+
+// onlyWaitingGoals distinguishes a fully waiting workload from starvation. An
+// active goal without unfinished tasks still needs planning or closure and must
+// not be hidden. A failed read cannot establish that all work is waiting.
+func (s *SQLite) onlyWaitingGoals(runs []Run) (bool, error) {
+	states := map[string]Run{}
+	for _, run := range runs {
+		states[run.Task] = run
+	}
+	rows, err := s.db.Query(`SELECT coalesce(t.id,''),coalesce(t.status,''),coalesce(t.waits,'')
+ FROM goals g LEFT JOIN tasks t ON t.goal_id=g.id AND t.status NOT IN ('done','cancelled')
+ WHERE g.status='active'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	seen := false
+	for rows.Next() {
+		var id, status, waits string
+		if err := rows.Scan(&id, &status, &waits); err != nil {
+			return false, err
+		}
+		if id == "" {
+			return false, nil
+		}
+		seen = true
+		if run, ok := states[id]; ok {
+			if run.State == Gated || run.State == Merging || run.State == Held || heldForOwner(&run) {
+				continue
+			}
+			return false, nil
+		}
+		if status == "in_review" || (status == "blocked" && waits == "owner") {
+			continue
+		}
+		return false, nil
+	}
+	return seen, rows.Err()
+}
+
+// retireOldHoldQuestion frees a reused ref without deleting the prior run's history.
+func (s *SQLite) retireOldHoldQuestion(ref, dispatched string) error {
+	since, err := time.Parse(time.RFC3339, dispatched)
+	if err != nil {
+		return nil
+	}
+	var id int64
+	var asked string
+	rows, err := s.db.Query("SELECT id,asked FROM hm_asks WHERE ref=?", ref)
+	if err != nil {
+		return err
+	}
+	var old []int64
+	for rows.Next() {
+		if err = rows.Scan(&id, &asked); err != nil {
+			rows.Close()
+			return err
+		}
+		at, e := time.Parse(time.RFC3339, asked)
+		if e != nil || at.Before(since) {
+			old = append(old, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range old {
+		_, err = s.db.Exec(`UPDATE hm_asks SET ref='used:' || id || ':' || ref,
+   status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END
+   WHERE id=? AND ref=?`, id, ref)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -2,7 +2,8 @@
 // gate, a fresh judge and a mechanical merge.
 //
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
-//	hivemill run status|stop T-1234
+//	hivemill run status [T-1234]   one line per run, or one run with its fail reason
+//	hivemill run stop T-1234
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
 //	hivemill gate hook             Stop hook of a task session (reads the hook JSON on stdin)
 //	hivemill gate T-1234           run the gate checks of a run now and print them
@@ -58,6 +59,7 @@ import (
 	"time"
 
 	"factory/go/internal/hm"
+	"factory/go/internal/inbox"
 )
 
 var taskRe = regexp.MustCompile(`^(?i)T-\d+$`)
@@ -71,11 +73,15 @@ func main() {
 
 // Main is the whole CLI; it returns the exit code.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
-	usage := "usage: hivemill run [T-1234|status|stop T-1234] | gate hook|T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|close|status | " +
+	if err := evaluatorHomeCheck(args); err != nil {
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 3
+	}
+	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
-		"ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
+		"inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
@@ -99,6 +105,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdPlannerHook(stdin, stderr) // fails closed, needs no DB
 	}
 	switch args[0] {
+	case "inbox":
+		return inbox.Run(context.Background(), hm.LoadEnv().Home, os.Getenv, args[1:], stdout, stderr)
 	case "init": // before the DB exists
 		return cmdInit(args[1:], stdout, stderr)
 	case "launchd":
@@ -144,14 +152,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if !hook && env.Actor != "" && env.Actor != "owner" {
 		role := r.Store.AgentRole(env.Actor)
 		// a session may read tasks, never change one: the gate re-runs the proofs stored in the task row
-		readTask := args[0] == "task" && (arg(1) == "lint" || arg(1) == "list" || arg(1) == "show")
+		readTask := (args[0] == "task" && (arg(1) == "lint" || arg(1) == "list" || arg(1) == "show")) || (args[0] == "lesson" && (arg(1) == "list" || arg(1) == "show"))
 		ownPR := args[0] == "pr" && (role == "task" || role == "coder") // the PR of the session's own task only
 		if role == "planner" {
 			if !plannerMay(args) {
 				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health and ask add|list|withdraw, not %s\n", args[0])
 				return 3
 			}
-		} else if role != "director" && role != "boss" && !(readTask || ownPR || args[0] == "report" || args[0] == "health") {
+		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
 			fmt.Fprintf(stderr, "hivemill: %s is for the owner or the director, not %s\n", args[0], env.Actor)
 			return 3
 		}
@@ -166,6 +174,17 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	switch args[0] {
+	case "redmain":
+		if len(args) != 4 || arg(1) != "fix" || !taskRe.MatchString(arg(3)) {
+			fmt.Fprintln(stderr, "usage: hivemill redmain fix OWNER/NAME T-id")
+			return 2
+		}
+		err = r.NameRedMainFix(arg(2), strings.ToUpper(arg(3)))
+		if err == nil {
+			fmt.Fprintf(stdout, "%s: fix task %s may merge during the red-main freeze\n", strings.ToLower(arg(2)), strings.ToUpper(arg(3)))
+		}
+	case "lesson":
+		return cmdLesson(r, args[1:], stdin, stdout, stderr)
 	case "run":
 		switch a := arg(1); {
 		case a == "":
@@ -181,8 +200,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			}
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
-		case a == "status":
+		case a == "status" && arg(2) == "":
 			err = r.Status()
+		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
+			return runStatus(r, strings.ToUpper(arg(2)), stdout, stderr)
 		case a == "stop" && taskRe.MatchString(arg(2)):
 			err = r.Stop(strings.ToUpper(arg(2)))
 		case taskRe.MatchString(a):
@@ -201,6 +222,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	case "gate":
 		switch a := arg(1); {
+		case a == "retry" && len(args) == 3 && taskRe.MatchString(arg(2)):
+			err = r.RetryGate(strings.ToUpper(arg(2)))
 		case a == "hook":
 			err = r.GateHook(stdin, stdout)
 		case taskRe.MatchString(a):

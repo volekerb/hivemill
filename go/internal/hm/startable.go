@@ -22,7 +22,7 @@ type BlockedTask struct {
 }
 
 // Queue splits the todo coder tasks of the active goals of these projects into those a pass would start (deps done, spec
-// set, spec gate passing, never run or retried: a task with a run is started again only after `hivemill task retry`,
+// set, spec gate passing, never run, or retried: a task with a run is started again only after `hivemill task retry`,
 // on its own branch and PR) and those it skips, each with the first reason that holds: a run, then lint, then deps.
 func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, err error) {
 	ts, err := r.Store.ReadyTasks(projects)
@@ -36,7 +36,16 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 	for _, t := range ts {
 		skip := func(kind, reason string) { blocked = append(blocked, BlockedTask{t, kind, reason}) }
 		if old, _ := r.Store.Run(t.ID); old != nil && !r.retryPending(t.ID, old) {
-			skip(BlockedRun, "has a run (`hivemill task retry` starts a failed one again)")
+			why := "has a run (`hivemill task retry` starts a failed one again)"
+			switch {
+			case stoppedOwnerHold(old):
+				why = "stopped by run stop while held for the owner: ask the owner"
+			case old.State == Cancelled && old.Eval:
+				why = "has a stopped eval run"
+			case old.State == Cancelled:
+				why = "stopped by run stop (`hivemill task retry` starts it again)"
+			}
+			skip(BlockedRun, why)
 			continue
 		}
 		if strings.TrimSpace(t.Spec) == "" {
@@ -107,7 +116,8 @@ func blockedCounts(blocked []BlockedTask) map[string]int {
 
 // noneStartable is the planner's level reason for a starved queue: a run slot is free, no task of the configured projects
 // is startable and todo tasks exist ("" otherwise, and while drain or max_waiting holds dispatch). Once the planner heard
-// it, it holds with every slot busy too, so a slot that fills and frees again is not news. No spaces, as every level.
+// it, it holds with every slot busy too, so a slot that fills and frees again is not news. planner_fp says it was heard
+// while it holds; planner_heard still says so after it flapped and left planner_fp. No spaces, as every level.
 func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	// a drained project's tasks are neither startable nor news
 	ready = slices.DeleteFunc(slices.Clone(ready), func(t Task) bool { return r.ProjectDraining(t.Project) })
@@ -117,7 +127,8 @@ func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	}
 	working, waits := r.runCounts()
 	if r.Draining() || waits >= cfgInt(r.Store, "max_waiting") ||
-		(working >= cfgInt(r.Store, "max_concurrent") && !strings.Contains(r.Store.Meta("planner_fp"), "none_startable:")) {
+		(working >= cfgInt(r.Store, "max_concurrent") && !strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") &&
+			!strings.Contains(r.Store.Meta("planner_heard"), "none_startable=")) {
 		return ""
 	}
 	n := blockedCounts(blocked)

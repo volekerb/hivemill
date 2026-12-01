@@ -131,6 +131,122 @@ func TestDecideWake(t *testing.T) {
 	}
 }
 
+// flapPass runs a planner pass's decision over the meta it keeps: present at t0, absent a minute later, present again
+// after back. It returns the decision on the return.
+func flapPass(back time.Duration, events ...string) WakeDecision {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	quiet := time.Hour
+	low, none := "queue_low:www=0/3", "none_startable:todo=6,blocked_by_deps=6,blocked_by_lint=0"
+	first := DecideWake(WakeInput{Now: t0, Levels: []string{low, none}, Quiet: quiet, Idle: true})
+	heard := markHeard("", []string{low, none}, t0, quiet)
+	gone := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{low}, LastFingerprint: first.Fingerprint, LastHeard: heard,
+		Quiet: quiet, Idle: true})
+	return DecideWake(WakeInput{Now: t0.Add(back), Levels: []string{low, none}, Events: events, LastFingerprint: gone.Fingerprint,
+		LastHeard: heard, Quiet: quiet, Idle: true})
+}
+
+func TestDecideWakeFlapQuiet(t *testing.T) {
+	d := flapPass(2 * time.Minute)
+	if d.Wake || !d.Advance {
+		t.Fatalf("a flapping level woke: %+v", d)
+	}
+	if strings.Contains(d.Fingerprint, "none_startable") {
+		t.Errorf("a quiet level must stay out of the fingerprint, or it never wakes again: %q", d.Fingerprint)
+	}
+}
+
+func TestDecideWakeFlapAfterQuiet(t *testing.T) {
+	if d := flapPass(time.Hour); !d.Wake {
+		t.Fatalf("the level did not wake after the window: %+v", d)
+	}
+}
+
+func TestDecideWakeEventStillWakes(t *testing.T) {
+	d := flapPass(2*time.Minute, "task.failed:T-1")
+	if !d.Wake || !strings.Contains(strings.Join(d.Reasons, " "), "task.failed:T-1") {
+		t.Fatalf("an event inside the window did not wake: %+v", d)
+	}
+}
+
+// A key holds "=" (queue_low counts), a new key is news inside the window, and old keys are dropped.
+func TestPlannerHeard(t *testing.T) {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	heard := markHeard("goal_done:G-001=1", []string{"queue_low:www=0/3"}, t0, time.Hour)
+	if want := fmt.Sprintf("queue_low:www=0/3=%d", t0.Unix()); heard != want {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	for level, wake := range map[string]bool{"queue_low:www=0/3": false, "queue_low:www=1/3": true, "queue_low:api=0/3": true,
+		"none_startable:todo=1,blocked_by_deps=1,blocked_by_lint=0": true} {
+		if d := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{level}, LastHeard: heard, Quiet: time.Hour, Idle: true}); d.Wake != wake {
+			t.Errorf("%s: wake=%v, want %v", level, d.Wake, wake)
+		}
+	}
+}
+
+// Quiet rows go behind the news, so a long list of them cannot cut a new event off the wake line.
+func TestPlannerQuietRowsDoNotCutNews(t *testing.T) {
+	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	var due []PlannerWork
+	live, heard := map[string]string{}, map[string]time.Time{}
+	for i := 1; i <= 60; i++ {
+		ref := fmt.Sprintf("T-%04d", i)
+		x := "unstartable:" + ref
+		due = append(due, PlannerWork{ID: int64(i), Kind: "unstartable", Ref: ref})
+		live[x], heard[x] = x, now.Add(-time.Minute)
+	}
+	due = append(due, PlannerWork{ID: 61, Kind: "task.failed", Ref: "T-9999"})
+	quietLast(due, live, heard, now, time.Hour)
+	if _, items := wakeBatch(due); !strings.HasPrefix(items, "61:task.failed:T-9999,") {
+		t.Errorf("the event is not first: %s", items)
+	}
+}
+
+// A count that moves keeps the row, so the key is not marked gone; a row that no level has is.
+func TestPlannerGoneByRow(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	_ = s.SetMeta("planner_heard", "queue_low:www=0/3=100 queue_low:api=0/3=100")
+	r.flappedHeard([]string{"queue_low:www=1/3"}, nil)
+	if got := r.Store.Meta("planner_gone"); got != "queue_low:api=0/3" {
+		t.Errorf("planner_gone %q", got)
+	}
+	r.markDelivered([]string{"queue_low:api=1/3"}, time.Unix(200, 0), time.Hour)
+	if got := r.Store.Meta("planner_gone"); got != "" {
+		t.Errorf("a delivered row is still gone: %q", got)
+	}
+}
+
+// A none_startable that flaps through drain does not wake again, holds while every slot is busy, and wakes once more
+// when it still holds after the quiet window.
+func TestPlannerPassFlappingLevel(t *testing.T) {
+	r, s, f := queueFixture(t)
+	_ = s.SetMeta("planner", "on")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	for _, id := range []string{"T-0001", "T-0005"} {
+		_ = s.UpdateTask(id, map[string]any{"depends_on": `["T-0099"]`})
+	}
+	t0 := time.Now()
+	step := func(at time.Duration, wakes int, present bool) {
+		t.Helper()
+		r.PlannerPass(t0.Add(at))
+		lv, err := r.PlannerLevels()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(f.sent()); n != wakes || strings.Contains(strings.Join(lv, " "), "none_startable") != present {
+			t.Fatalf("at %s: %d wakes, want %d; levels %v", at, n, wakes, lv)
+		}
+	}
+	step(0, 1, true)
+	_ = s.SetMeta("drain", "on")
+	step(20*time.Minute, 1, false)
+	_ = s.SetMeta("drain", "off")
+	step(22*time.Minute, 1, true)
+	_ = s.SetCfg("max_concurrent", "1")
+	_ = s.PutRun(&Run{Task: "T-0098", Goal: "G-001", Project: "www", State: Working})
+	step(24*time.Minute, 1, true)
+	step(2*time.Hour, 2, true)
+}
+
 // The daemon's planner pass wakes once, coalesces what happens in the next 10 minutes into one wake, never wakes for an
 // unchanged state, and waits while the planner works.
 func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
@@ -185,7 +301,7 @@ func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
 	if got := f.sent(); len(got) != 3 || !strings.Contains(got[2], "task.failed:T-0005") || strings.Contains(got[2], "T-0001") {
 		t.Fatalf("wake after busy: %q", got)
 	}
-	// a refilled queue changes the levels but needs no wake; when it runs low again, that is news
+	// a refilled queue changes the levels but needs no wake
 	addReady(t, s, 3)
 	r.PlannerPass(t0.Add(60 * time.Minute))
 	if n := len(f.sent()); n != 3 {
@@ -432,6 +548,11 @@ func TestPlannerBash(t *testing.T) {
 		{"hivemill task list --status todo", true},
 		{"~/.local/bin/hivemill goal show G-001", true},
 		{"hivemill run status", true},
+		{"hivemill run status T-0001", true},
+		{"hivemill planner done 1 2 --note 'handled'", true},
+		{"hivemill planner stop", false},
+		{"hivemill planner wake", false},
+		{"hivemill planner done 1; hivemill planner start", false},
 		{"hivemill report --json | jq '.rows[0]'", true},
 		{"hivemill ask add --task T-0001 'Merge now; or wait?'", true},
 		{"hivemill task add --goal G-001 --title 'x' --spec 'line one\nline two' --acceptance-file - <<'EOF'\n1. a - cmd:true => exit 0\nEOF", true},
@@ -811,4 +932,216 @@ func TestPlannerWorkWakeBatches(t *testing.T) {
 	if got := f.sent(); len(got) != 2 || !strings.Contains(got[1], "task.failed:T-0039") || strings.Contains(got[1], "T-0000") {
 		t.Fatalf("second wake: %q", got)
 	}
+}
+
+// A planner that leaves a row open after three deliveries, or stays busy past planner_busy_max_s while a row is due, is
+// restarted; past the restart limit the owner is alerted once per row.
+func TestPlannerWorkEscalates(t *testing.T) {
+	t0 := time.Now().Truncate(time.Second)
+	setup := func(t *testing.T, status string) (*Runner, *SQLite, *fakeHC) {
+		r, s, f := plannerRunner(t, "runner")
+		_ = s.SetMeta("planner", "on")
+		_ = s.SetMeta("planner_sid", "11111111-2222-4333-8444-555555555555")
+		_ = s.SetCfg("planner_ack_s", Defaults["planner_ack_s"])
+		_ = s.SetCfg("projects", "www")
+		addReady(t, s, 3) // no level rows
+		live := Terminal{Name: PlannerName, State: "live", Agent: "claude-code", Status: status}
+		f.terms = []Terminal{live}
+		// kill removes the terminal and run brings it back, so a restart cannot adopt the stuck one
+		r.Tools.HC = func(args ...string) (int, string, string) {
+			switch args[0] {
+			case "kill":
+				f.terms = nil
+			case "run":
+				f.terms = []Terminal{live}
+			}
+			return f.hc(args...)
+		}
+		if err := s.EnqueuePlannerWork("task.failed", "T-1"); err != nil {
+			t.Fatal(err)
+		}
+		return r, s, f
+	}
+	deliver := func(t *testing.T, s *SQLite, times int, at time.Time) {
+		work, err := s.OpenPlannerWork()
+		if err != nil || len(work) != 1 {
+			t.Fatalf("open work: %+v %v", work, err)
+		}
+		for range times {
+			if err := s.DeliverPlannerWork([]int64{work[0].ID}, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	restarts := func(f *fakeHC) [2]int { return [2]int{f.count("kill"), f.count("run")} }
+	// passes runs the daemon every minute from `from`, with a last pass at `to`
+	passes := func(r *Runner, from, to time.Duration) {
+		for d := from; d < to; d += time.Minute {
+			r.PlannerPass(t0.Add(d))
+		}
+		r.PlannerPass(t0.Add(to))
+	}
+	why := func(t *testing.T, r *Runner, want string) {
+		b, err := os.ReadFile(r.Log.Path)
+		if err != nil || !strings.Contains(string(b), `"planner.restarted"`) || !strings.Contains(string(b), want) {
+			t.Fatalf("planner.restarted lacks %q: %s %v", want, b, err)
+		}
+	}
+
+	for _, mode := range []string{"kill failed", "still live", "list unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s, f := setup(t, "idle")
+			deliver(t, s, 3, t0)
+			base := r.Tools.HC
+			killed := false
+			r.Tools.HC = func(args ...string) (int, string, string) {
+				if args[0] == "kill" {
+					killed = true
+					if mode == "kill failed" {
+						return 1, "", "unavailable"
+					}
+					if mode == "still live" {
+						return 0, "", ""
+					}
+				}
+				if killed && mode == "list unavailable" && args[0] == "ls" {
+					return 1, "", "unavailable"
+				}
+				return base(args...)
+			}
+			r.PlannerPass(t0.Add(901 * time.Second))
+			if !killed || f.count("run") != 0 || s.Meta("planner_resumes") != "" {
+				t.Fatalf("unconfirmed stop consumed restart: killed=%v runs=%d resumes=%q", killed, f.count("run"), s.Meta("planner_resumes"))
+			}
+			work, err := s.OpenPlannerWork()
+			if err != nil || len(work) != 1 || work[0].Attempts != 3 || work[0].Delivered == "" {
+				t.Fatalf("unconfirmed stop changed deliveries: %+v %v", work, err)
+			}
+		})
+	}
+
+	t.Run("attempts 3", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		deliver(t, s, 2, t0)
+		r.PlannerPass(t0.Add(901 * time.Second)) // the third delivery
+		r.PlannerPass(t0.Add(1800 * time.Second))
+		if got := restarts(f); got != [2]int{} || len(f.sent()) != 1 {
+			t.Fatalf("restarted inside the ack time of the third delivery: %v, %d wakes", got, len(f.sent()))
+		}
+		r.PlannerPass(t0.Add(1802 * time.Second))
+		if got := restarts(f); got != [2]int{1, 1} {
+			t.Fatalf("kill, run = %v", got)
+		}
+		why(t, r, "still open after 3 deliveries")
+		r.PlannerPass(t0.Add(1862 * time.Second))
+		if got := restarts(f); got != [2]int{1, 1} {
+			t.Fatalf("restarted again before the row was typed again: %v", got)
+		}
+		r.PlannerPass(t0.Add(2500 * time.Second)) // past the wake gap: the new session is told
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Attempts != 4 {
+			t.Fatalf("row not typed again: %+v", work)
+		}
+	})
+
+	for _, c := range []struct {
+		name string
+		busy time.Duration
+		due  bool
+		want int
+	}{
+		{"busy 1801 s with a due row", 1801 * time.Second, true, 1},
+		{"busy 1799 s with a due row", 1799 * time.Second, true, 0},
+		{"busy 1801 s with no due row", 1801 * time.Second, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s, f := setup(t, "working")
+			if !c.due {
+				deliver(t, s, 1, t0.Add(c.busy))
+			}
+			passes(r, 0, c.busy)
+			if got := restarts(f); got != [2]int{c.want, c.want} {
+				t.Fatalf("kill, run = %v, want %d each", got, c.want)
+			}
+			if c.want > 0 {
+				why(t, r, "busy for 30m1s")
+			}
+		})
+	}
+
+	t.Run("an idle pass resets the busy time", func(t *testing.T) {
+		r, s, f := setup(t, "working")
+		deliver(t, s, 1, t0.Add(time.Hour)) // not due yet
+		r.PlannerPass(t0)
+		f.terms[0].Status = "idle"
+		r.PlannerPass(t0.Add(time.Minute))
+		f.terms[0].Status = "working"
+		passes(r, 2*time.Minute, 30*time.Minute)
+		_ = s.RedeliverPlannerWork("task.failed", "T-1") // now due
+		r.PlannerPass(t0.Add(31 * time.Minute))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("restarted: %v", got)
+		}
+	})
+
+	t.Run("a gap in the passes resets the busy time", func(t *testing.T) {
+		r, _, f := setup(t, "working")
+		r.PlannerPass(t0)
+		r.PlannerPass(t0.Add(2 * time.Hour))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("restarted: %v", got)
+		}
+	})
+
+	t.Run("a new session starts with no row delivered or alerted", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		deliver(t, s, 3, t0)
+		_ = s.SetMeta("planner_alerted", "1")
+		_ = s.SetMeta("planner_heard", "queue_low:www=0/3=100")
+		_ = s.SetMeta("planner_gone", "queue_low:www=0/3")
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil { // it already runs: its rows stay delivered
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered == "" {
+			t.Fatalf("start of a running planner: %+v", work)
+		}
+		if s.Meta("planner_heard") == "" {
+			t.Fatal("starting an existing session cleared quiet history")
+		}
+		f.terms = nil
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered != "" || s.Meta("planner_alerted") != "" {
+			t.Fatalf("after start: %+v alerted %q", work, s.Meta("planner_alerted"))
+		}
+		if s.Meta("planner_heard") != "" || s.Meta("planner_gone") != "" {
+			t.Fatal("new session inherited old quiet history")
+		}
+		r.PlannerPass(t0.Add(time.Hour + time.Minute))
+		if got := restarts(f); got != [2]int{0, 1} {
+			t.Fatalf("killed the new session: %v", got)
+		}
+	})
+
+	t.Run("alert once past the restart limit", func(t *testing.T) {
+		r, s, f := setup(t, "idle")
+		_ = s.SetMeta("planner_resumes", fmt.Sprintf("%d,%d,%d", t0.Unix(), t0.Unix(), t0.Unix()))
+		_ = s.EnqueuePlannerWork("task.failed", "T-2")
+		work, _ := s.OpenPlannerWork()
+		for range 3 {
+			_ = s.DeliverPlannerWork([]int64{work[0].ID, work[1].ID}, t0)
+		}
+		for i := range 3 {
+			r.PlannerPass(t0.Add(time.Duration(901+1000*i) * time.Second))
+		}
+		var feed int
+		_ = s.db.QueryRow(`SELECT count(*) FROM owner_alert_feed WHERE kind='hivemill-planner'`).Scan(&feed)
+		log, err := os.ReadFile(r.Env.AlertLog())
+		if err != nil || feed != 1 || strings.Count(string(log), "planner stuck on work") != 1 || !strings.Contains(string(log), "and 1 more") {
+			t.Fatalf("want one alert, got %d feed rows, log %q %v", feed, log, err)
+		}
+		if got := restarts(f); got != [2]int{} || s.Meta("planner_lost") != "" {
+			t.Fatalf("past the limit: kill, run = %v, lost %q", got, s.Meta("planner_lost"))
+		}
+	})
 }

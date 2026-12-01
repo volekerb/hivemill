@@ -258,18 +258,19 @@ func (c Caps) Header(s Store) string {
 		mem, float64(c.MemMin)/1024)
 }
 
-// overBudget stops a run whose sessions cost more than task_budget_usd, marking it FAIL with "budget".
-func (r *Runner) overBudget(run *Run) bool {
+// taskBudgetReason counts every recorded session of the task, including earlier
+// attempts. These are transcript costs at model prices, not an invoice total.
+func (r *Runner) taskBudgetReason(task string) string {
 	limit, ok := cfgFloat(r.Store, "task_budget_usd")
 	if !ok {
-		return false
+		return ""
 	}
-	sess, _ := r.Store.Sessions(run.Task)
+	sess, err := r.Store.Sessions(task)
+	if err != nil {
+		return "budget: cannot read the task's session history: " + err.Error()
+	}
 	ids := make([]string, 0, len(sess))
 	for _, s := range sess {
-		if s.Started < run.Dispatched {
-			continue // an earlier, cancelled attempt does not count against this run
-		}
 		ids = append(ids, s.SID)
 	}
 	total := 0.0
@@ -277,10 +278,19 @@ func (r *Runner) overBudget(run *Run) bool {
 		total += v
 	}
 	if total <= limit {
+		return ""
+	}
+	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over task_budget_usd $%.2f", total, limit)
+}
+
+// overBudget stops a task that exceeded its cumulative budget across attempts.
+func (r *Runner) overBudget(run *Run) bool {
+	why := r.taskBudgetReason(run.Task)
+	if why == "" {
 		return false
 	}
-	r.closeSessions(run) // first: fail reads the cost, which must not still be growing
-	r.fail(run, fmt.Sprintf("budget: sessions cost $%.2f, over task_budget_usd $%.2f", total, limit))
+	r.closeSessions(run)
+	r.fail(run, why)
 	return true
 }
 

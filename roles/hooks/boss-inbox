@@ -1,0 +1,6 @@
+#!/bin/sh
+# Optional owner-prompt context, not a permission gate. Keep the guard shim's
+# source-stamp validation, but never block the prompt if context is unavailable.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || exit 0
+sh "$here/worker-guard" --boss-inbox 2>/dev/null || :
+exit 0

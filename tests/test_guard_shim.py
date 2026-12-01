@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 import _gitenv
-from guard_impl import hook_run
+from go_guard import hook_run
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIM = os.path.join(ROOT, "roles", "hooks", "worker-guard")

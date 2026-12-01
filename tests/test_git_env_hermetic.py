@@ -20,7 +20,7 @@ TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
 SPAWNS_GIT = re.compile(r"""\[\s*['"]git['"]|['"]git['"]|def git\b|_git\(|\.git\(""")
 # git-heavy modules that finish in seconds; the rest are covered by the static check below.
-RUN_WITH_GIT_DIR = ["test_affected.py", "test_changelog.py", "test_scrub_clean.py", "test_worker_guard_repocfg.py"]
+RUN_WITH_GIT_DIR = ["test_affected.py", "test_scrub_clean.py"]
 
 
 def snapshot(git_dir):
@@ -142,9 +142,8 @@ class RemoteGuardTest(unittest.TestCase):
     def test_inert_remote_opt_in_only_in_the_url_parsing_modules(self):
         users = sorted(p.name for p in TESTS.glob("test_*.py") if p.name != Path(__file__).name
                        and "inert_remote=True" in p.read_text())
-        self.assertEqual(users, ["test_fresh_export.py", "test_git_hardening.py", "test_project_remote.py", "test_public_repo_safety.py",
-                         "test_remote_url_check.py", "test_skilleval_guard_copy.py",
-                         "test_worker_guard_public_text.py"])  # skilleval_guard_copy: the copied public-text guard only matches github URLs
+        self.assertEqual(users, ["test_git_hardening.py", "test_project_remote.py", "test_public_repo_safety.py",
+                         "test_remote_url_check.py"])
 
     def test_inert_remote_does_not_excuse_a_network_push(self):
         import harness

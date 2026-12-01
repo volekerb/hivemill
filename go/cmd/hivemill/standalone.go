@@ -59,8 +59,8 @@ func cmdGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 		}
 	}
 	// The repo layout under the home: the checkout the hook belongs to is the home (its ci/scrub_allowlist.txt for a
-	// push check); a home without roles/hooks/worker-guard.py has no Python hook, so a decision that needs it blocks.
-	py := filepath.Join(home, "roles", "hooks", "worker-guard.py")
+	// push check). The shell shim is only a checkout marker; HookMain never executes it.
+	py := filepath.Join(home, "roles", "hooks", "worker-guard")
 	return guard.HookMain(append([]string{"--py-hook", py}, rest...), stdin, stdout, stderr)
 }
 

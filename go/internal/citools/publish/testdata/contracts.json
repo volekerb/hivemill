@@ -1,0 +1,175 @@
+[
+  {
+    "Name": "TestPublishDryRunParity",
+    "Args": [
+      "--repo",
+      "example-org/hivemill"
+    ],
+    "RC": 0,
+    "Out": "publish_repo: DRY RUN for example-org/hivemill; nothing is called. Add --apply to make these calls.\ngh api -X GET repos/example-org/hivemill\ngh api -X PATCH repos/example-org/hivemill\n  body: {\"description\": \"A self-hosted software factory of Claude Code agents with review, QA and a judge merge gate.\", \"homepage\": \"https://github.com/volekerb/hivemill#readme\", \"has_issues\": true, \"has_discussions\": true, \"has_wiki\": false, \"has_projects\": false}\ngh api -X PUT repos/example-org/hivemill/topics\n  body: {\"names\": [\"claude-code\", \"ai-agents\", \"multi-agent\", \"agent-orchestration\", \"developer-tools\", \"llm\", \"automation\", \"python\", \"claude\", \"self-hosted\", \"sqlite\", \"code-review\", \"cli\", \"agentic-workflow\"]}\ngh api -X PUT repos/example-org/hivemill/vulnerability-alerts\ngh api -X PUT repos/example-org/hivemill/private-vulnerability-reporting\ngh api -X PUT repos/example-org/hivemill/branches/main/protection\n  body: {\"required_status_checks\": {\"strict\": true, \"contexts\": [\"ci-tier\", \"go\", \"guard-unittest\", \"guard-equiv\", \"unittest\"]}, \"enforce_admins\": true, \"required_pull_request_reviews\": {\"required_approving_review_count\": 0}, \"restrictions\": null, \"allow_force_pushes\": false, \"allow_deletions\": false}\nUpload docs/images/social-preview.png by hand: Settings > General > Social preview.\n",
+    "Err": "",
+    "Calls": ""
+  },
+  {
+    "Name": "TestPublishDryRunParity",
+    "Args": [
+      "--repo",
+      "Example-Org/hive_mill.git"
+    ],
+    "RC": 0,
+    "Out": "publish_repo: DRY RUN for Example-Org/hive_mill; nothing is called. Add --apply to make these calls.\ngh api -X GET repos/Example-Org/hive_mill\ngh api -X PATCH repos/Example-Org/hive_mill\n  body: {\"description\": \"A self-hosted software factory of Claude Code agents with review, QA and a judge merge gate.\", \"homepage\": \"https://github.com/volekerb/hivemill#readme\", \"has_issues\": true, \"has_discussions\": true, \"has_wiki\": false, \"has_projects\": false}\ngh api -X PUT repos/Example-Org/hive_mill/topics\n  body: {\"names\": [\"claude-code\", \"ai-agents\", \"multi-agent\", \"agent-orchestration\", \"developer-tools\", \"llm\", \"automation\", \"python\", \"claude\", \"self-hosted\", \"sqlite\", \"code-review\", \"cli\", \"agentic-workflow\"]}\ngh api -X PUT repos/Example-Org/hive_mill/vulnerability-alerts\ngh api -X PUT repos/Example-Org/hive_mill/private-vulnerability-reporting\ngh api -X PUT repos/Example-Org/hive_mill/branches/main/protection\n  body: {\"required_status_checks\": {\"strict\": true, \"contexts\": [\"ci-tier\", \"go\", \"guard-unittest\", \"guard-equiv\", \"unittest\"]}, \"enforce_admins\": true, \"required_pull_request_reviews\": {\"required_approving_review_count\": 0}, \"restrictions\": null, \"allow_force_pushes\": false, \"allow_deletions\": false}\nUpload docs/images/social-preview.png by hand: Settings > General > Social preview.\n",
+    "Err": "",
+    "Calls": ""
+  },
+  {
+    "Name": "TestPublishDryRunParity",
+    "Args": [
+      "--repo",
+      "example-org/hivemill",
+      "--private-repo",
+      "someone/else"
+    ],
+    "RC": 0,
+    "Out": "publish_repo: DRY RUN for example-org/hivemill; nothing is called. Add --apply to make these calls.\ngh api -X GET repos/example-org/hivemill\ngh api -X PATCH repos/example-org/hivemill\n  body: {\"description\": \"A self-hosted software factory of Claude Code agents with review, QA and a judge merge gate.\", \"homepage\": \"https://github.com/volekerb/hivemill#readme\", \"has_issues\": true, \"has_discussions\": true, \"has_wiki\": false, \"has_projects\": false}\ngh api -X PUT repos/example-org/hivemill/topics\n  body: {\"names\": [\"claude-code\", \"ai-agents\", \"multi-agent\", \"agent-orchestration\", \"developer-tools\", \"llm\", \"automation\", \"python\", \"claude\", \"self-hosted\", \"sqlite\", \"code-review\", \"cli\", \"agentic-workflow\"]}\ngh api -X PUT repos/example-org/hivemill/vulnerability-alerts\ngh api -X PUT repos/example-org/hivemill/private-vulnerability-reporting\ngh api -X PUT repos/example-org/hivemill/branches/main/protection\n  body: {\"required_status_checks\": {\"strict\": true, \"contexts\": [\"ci-tier\", \"go\", \"guard-unittest\", \"guard-equiv\", \"unittest\"]}, \"enforce_admins\": true, \"required_pull_request_reviews\": {\"required_approving_review_count\": 0}, \"restrictions\": null, \"allow_force_pushes\": false, \"allow_deletions\": false}\nUpload docs/images/social-preview.png by hand: Settings > General > Social preview.\n",
+    "Err": "",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/two_slashes",
+    "Args": [
+      "--repo",
+      "a/b/c"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --repo 'a/b/c' is not OWNER/NAME (letters, digits, '-', '.', '_'; exactly one '/'). Example: --repo volekerb/hivemill.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/private_repo",
+    "Args": [
+      "--repo",
+      "acme/private",
+      "--private-repo",
+      "ACME/private"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --repo acme/private is the private repository. Never run this against the private repository; its main must stay unprotected.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/private_repo_.git",
+    "Args": [
+      "--repo",
+      "acme/private",
+      "--private-repo",
+      "acme/private.git"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --repo acme/private is the private repository. Never run this against the private repository; its main must stay unprotected.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/bad_private_repo",
+    "Args": [
+      "--repo",
+      "acme/ok",
+      "--private-repo",
+      "bad"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --private-repo 'bad' is not OWNER/NAME (letters, digits, '-', '.', '_'; exactly one '/'). Example: --repo volekerb/hivemill.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/metadata_not_found",
+    "Args": [
+      "--repo",
+      "acme/ok",
+      "--metadata",
+      "/nonexistent/m.json"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: cannot read metadata /nonexistent/m.json: [Errno 2] No such file or directory: '/nonexistent/m.json'. Check --metadata.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestRefusalsMatchPython/not_a_slug",
+    "Args": [
+      "--repo",
+      "justaname"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --repo 'justaname' is not OWNER/NAME (letters, digits, '-', '.', '_'; exactly one '/'). Example: --repo volekerb/hivemill.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestFrozenReposAndMetadataSlugRefused",
+    "Args": [
+      "--repo",
+      "ACME/Frozen2"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: --repo ACME/Frozen2 is the private repository. Never run this against the private repository; its main must stay unprotected.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestFrozenReposAndMetadataSlugRefused",
+    "Args": [
+      "--repo",
+      "example-org/new",
+      "--metadata",
+      "<ROOT>/meta.json"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: the metadata still contains the private repository slug; remove it from the metadata.\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestFrozenReposAndMetadataSlugRefused",
+    "Args": [
+      "--repo",
+      "example-org/new",
+      "--metadata",
+      "<ROOT>/meta.json"
+    ],
+    "RC": 0,
+    "Out": "publish_repo: DRY RUN for example-org/new; nothing is called. Add --apply to make these calls.\ngh api -X GET repos/example-org/new\ngh api -X PATCH repos/example-org/new\n  body: {\"description\": \"mirror of acme/frozen-other here\", \"homepage\": \"h\", \"has_issues\": true, \"has_discussions\": true, \"has_wiki\": false, \"has_projects\": false}\ngh api -X PUT repos/example-org/new/topics\n  body: {\"names\": [\"a\"]}\ngh api -X PUT repos/example-org/new/vulnerability-alerts\ngh api -X PUT repos/example-org/new/private-vulnerability-reporting\ngh api -X PUT repos/example-org/new/branches/main/protection\n  body: {\"required_status_checks\": {\"strict\": true, \"contexts\": [\"c\"]}, \"enforce_admins\": true, \"required_pull_request_reviews\": {\"required_approving_review_count\": 0}, \"restrictions\": null, \"allow_force_pushes\": false, \"allow_deletions\": false}\nUpload docs/images/social-preview.png by hand: Settings > General > Social preview.\n",
+    "Err": "",
+    "Calls": ""
+  },
+  {
+    "Name": "TestScrubHitInMetadataRefused",
+    "Args": [
+      "--repo",
+      "example-org/new",
+      "--metadata",
+      "<ROOT>/meta.json"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "publish_repo: refused: the rendered metadata has scrub-scan hits (masked below); remove them from the metadata:\nrfc1918 /var/folders/19/kz03w3bs1wq3l9y9mlt11wlc0000gn/T/tmpqcoqodkz/publish_metadata.json:2 192.***\n  rfc1918: 1\n1 hits not allowlisted, 0 allowlisted\nscrub-scan: warning: no owner terms loaded (set SCRUB_TERMS_FILE or pass --terms-file); generic patterns only\n",
+    "Calls": ""
+  },
+  {
+    "Name": "TestApplyRunsCallsInOrderAndStopsAtFailure",
+    "Args": [
+      "--repo",
+      "example-org/hivemill",
+      "--apply",
+      "--gh",
+      "<ROOT>/gh"
+    ],
+    "RC": 0,
+    "Out": "ok: GET repos/example-org/hivemill\nok: PATCH repos/example-org/hivemill\nok: PUT repos/example-org/hivemill/topics\nok: PUT repos/example-org/hivemill/vulnerability-alerts\nok: PUT repos/example-org/hivemill/private-vulnerability-reporting\nok: PUT repos/example-org/hivemill/branches/main/protection\nUpload docs/images/social-preview.png by hand: Settings > General > Social preview.\n",
+    "Err": "",
+    "Calls": "api -X GET repos/example-org/hivemill :: \napi -X PATCH repos/example-org/hivemill --input - :: {\"description\": \"A self-hosted software factory of Claude Code agents with review, QA and a judge merge gate.\", \"homepage\": \"https://github.com/volekerb/hivemill#readme\", \"has_issues\": true, \"has_discussions\": true, \"has_wiki\": false, \"has_projects\": false}\napi -X PUT repos/example-org/hivemill/topics --input - :: {\"names\": [\"claude-code\", \"ai-agents\", \"multi-agent\", \"agent-orchestration\", \"developer-tools\", \"llm\", \"automation\", \"python\", \"claude\", \"self-hosted\", \"sqlite\", \"code-review\", \"cli\", \"agentic-workflow\"]}\napi -X PUT repos/example-org/hivemill/vulnerability-alerts :: \napi -X PUT repos/example-org/hivemill/private-vulnerability-reporting :: \napi -X PUT repos/example-org/hivemill/branches/main/protection --input - :: {\"required_status_checks\": {\"strict\": true, \"contexts\": [\"ci-tier\", \"go\", \"guard-unittest\", \"guard-equiv\", \"unittest\"]}, \"enforce_admins\": true, \"required_pull_request_reviews\": {\"required_approving_review_count\": 0}, \"restrictions\": null, \"allow_force_pushes\": false, \"allow_deletions\": false}\n"
+  }
+]
