@@ -524,6 +524,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // checkHeld finishes a held run whose PR the owner merged, fails one whose PR was closed, and sends an approved one on
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
+	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.TimedOut {
+		run.PRURL = r.openPR(run) // not found when it was held
+	}
 	if run.PRURL == "" {
 		return
 	}

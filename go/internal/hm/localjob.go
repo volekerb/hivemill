@@ -636,12 +636,16 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			continue
 		}
 		st, rc, err := r.ciJobState(j)
-		switch {
-		case err != nil:
+		if err != nil {
 			return "", err
-		case st == jobDone:
+		}
+		if st == jobDone && r.requeueTimedOut(j, rc) {
+			st = jobQueued // the next look starts it
+		}
+		switch st {
+		case jobDone:
 			return r.adoptCIJob(run, j, rc, logdir)
-		case st == jobFailed:
+		case jobFailed:
 			if j.StartFailed {
 				r.forgetCIJob(j)
 			}
@@ -826,7 +830,7 @@ func (r *Runner) adoptFinished(j *ciJob) {
 		return
 	}
 	st, rc, err := r.ciJobState(j)
-	if err != nil || st != jobDone {
+	if err != nil || st != jobDone || r.requeueTimedOut(j, rc) {
 		return
 	}
 	// a working session's gate has yet to read it (its hook may have ended first): adopting it here would make that

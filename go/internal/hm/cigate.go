@@ -35,13 +35,10 @@ func (r *Runner) holdGateTimeout(run *Run) {
 	if run.PRURL == "" {
 		run.PRURL = r.openPR(run) // checkHeld follows the PR
 	}
+	r.postLocalCI(run)
 	r.hold(run, why)
 	if s, err := r.sq(); err == nil {
-		tail := run.LocalCI.Tail
-		if len(tail) > 1500 {
-			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
-		}
-		r.fileHeldAsk(s, run, why+". The log ends:\n"+tail+"\n")
+		r.fileHeldAsk(s, run, why)
 	}
 	r.ownerAlert("hivemill-gate-timeout", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 }

@@ -557,7 +557,22 @@ func TestLocalCISecondTimeoutAsksOwner(t *testing.T) {
 			timeOut(t, f.r)
 			waitFor(t, "the second start", func() bool { return started(dir) == "T-0001 T-0001" })
 			timeOut(t, f.r)
-			if _, err := f.r.Advance("T-0001", nil, false); err != nil {
+			var list []Terminal
+			if state == Working { // held once its session has stopped
+				run, err := f.s.Run("T-0001")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+				if err := f.s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+				list = []Terminal{{Name: run.Agent, State: "live", Status: "idle"}}
+				f.r.idleWatch(run, list)
+				if err := f.s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := f.r.Advance("T-0001", nil, false); err != nil {
 				t.Fatal(err)
 			}
 			run, err := f.s.Run("T-0001")
@@ -607,6 +622,10 @@ func TestNoStallWhileLocalCIQueued(t *testing.T) {
 	j = theJob(t, f.r, "T-0001")
 	release(t, dir, "T-0001", 1)
 	waitFor(t, "the result", ended(f.r, j))
+	long() // the result is there: one more nudge first
+	if f.run.State != Working || f.run.IdleNudges != 1 {
+		t.Fatalf("not nudged again: %s %d", f.run.State, f.run.IdleNudges)
+	}
 	long()
 	if f.run.State != Failed || !strings.HasPrefix(f.run.FailReason, "stalled: ") {
 		t.Fatalf("with its CI done an idle session stalls: %s %q", f.run.State, f.run.FailReason)

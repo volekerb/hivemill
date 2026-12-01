@@ -604,11 +604,25 @@ func (r *Runner) syncHeldAsks() {
 	}
 }
 
-func heldRef(x *Run) string { return fmt.Sprintf("held:%s:%d", x.Task, x.Round) }
+func heldRef(x *Run) string {
+	ref := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
+	if x.LocalCI != nil && x.LocalCI.TimedOut { // its own question: an earlier hold of the round may have had one
+		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
+	}
+	return ref
+}
 
 // fileHeldAsk files the one owner question of a held round; a second call for the round adds nothing.
 func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. After a judge HOLD, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	if c := x.LocalCI; c != nil && c.TimedOut {
+		tail := c.Tail
+		if len(tail) > 1500 {
+			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
+		}
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. The factory does not run this head's gate again: merge it by hand, or close it (the run fails and the task can be retried). The log ends:\n%s",
+			x.Task, why, or(x.PRURL, "-"), tail)
+	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}
