@@ -146,6 +146,6 @@ The other release-side scripts have Go ports; the Python scripts stay until stag
 
 - Apply the public-repository metadata: `python3 ci/publish_repo.py --repo OWNER/NAME [--apply]`, or, from G-048 P5c: `go run ./cmd/ci-publish-repo --repo OWNER/NAME [--apply]`. The default is a dry run that prints the `gh api` calls.
 - Export a ref as one commit and scan it: `python3 ci/fresh_export.py --out DIR --author "Name <email>"`, or, from G-048 P5c: `go run ./cmd/ci-fresh-export --out DIR --author "Name <email>"`.
-- Load a `state/` directory into a temp DB: `FACTORY_HOME=<tmp> python3 ci/state_load.py <state-dir>`, or, from G-048 P5c: `FACTORY_HOME=<tmp> go run ./cmd/ci-state-load <state-dir>`.
+- Load a `state/` directory into a temp DB: from `go/`, `FACTORY_HOME=<tmp> go run ./cmd/ci-state-load <absolute state-dir>`.
 
 Until the Go scrub scanner exists (stage P5b), the Go tools that scan (`ci-changelog`, `ci-publish-repo`, `ci-fresh-export`) call `ci/scrub_scan.py` through `python3`; `ci-release-check` still runs `bin/factory`, `ci/demo_seed.py` and `ci/public_text_guard.py` of the checked-out tree the same way. Run them from a factory checkout, or pass `--ci-dir` (`--root` for `ci-changelog`).
