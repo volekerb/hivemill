@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -47,11 +50,22 @@ type Runner struct {
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).
-	SSH        func(machine, stdin string, timeout time.Duration, command string) (int, string, string)
+	SSH func(machine, stdin string, timeout time.Duration, command string) (int, string, string)
+	// ObsDial dials the dashboard's address for ObsDown (nil = a TCP connect).
+	ObsDial    func(addr string) error
 	usageFiles [][]byte               // the remote usage files of this pass
 	usageRead  bool                   // usageFiles has been read in this pass
 	inDaemon   bool                   // this process runs the daemon's passes
+	TakeOver   bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
+	standby    chan standbyResult     // the standby check running beside the passes (standby.go)
+	takenOver  atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon
 	loads      map[string]loadReading // CPU load per machine, see load.go
+	poll       *prPoll                // the pass's one read of the open PRs; nil outside a pass
+	queueSlow  bool                   // a PR is queued for CI over its budget: no refresh
+	// DiskFree is (total, available) bytes of a path's filesystem; nil = statfs. Tests replace it.
+	DiskFree func(path string) (uint64, uint64, error)
+	// TmpRoots are the temp directories clean looks into; nil = /tmp and /var/tmp. Tests replace them.
+	TmpRoots []string
 }
 
 // NewRunner opens the factory DB of the environment.
@@ -190,9 +204,11 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: %s: project %s has ci_gate none and no gate_cmd, so nothing would test it; set a gate_cmd or ci_gate pr",
 			ErrRefused, id, t.Project)
 	}
-	if old, _ := r.Store.Run(id); old != nil && Active(old.State) {
+	old, _ := r.Store.Run(id)
+	if old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
+	retry := r.retryPending(id, old)
 	if why := r.runCapBlock(); why != "" {
 		return fmt.Errorf("%w: %s", ErrRefused, why)
 	}
@@ -293,7 +309,16 @@ func (r *Runner) Start(id string) error {
 		"machine": machineLabel(pl.Machine), "skipped": pl.Skipped, "workflow": run.WorkflowAgents > 0}})
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
-	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, Kickoff(run, t))); err != nil {
+	kick := Kickoff(run, t)
+	if retry {
+		m := r.retryMark(id)
+		pr := t.PRURL
+		if open := r.TaskPR(t); open != "" {
+			pr = open
+		}
+		kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
+	}
+	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
 	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, map[bool]string{true: ", risk: " + why}[risky], run.Worktree,
@@ -381,12 +406,23 @@ func (r *Runner) Clone(t *Task, branch string) (string, error) {
 		if rc != 0 || url == "" {
 			return "", fmt.Errorf("%s has no origin URL: %s", t.RepoPath, errs)
 		}
+		cow := false
+		if GOOS == "darwin" {
+			if err := r.cowClone(t, wt, url); err != nil {
+				r.printf("%s: copy-on-write clone: %v (full clone instead)\n", t.ID, err)
+			} else {
+				cow = true
+			}
+		}
 		steps := [][]string{
 			{t.RepoPath, "-c", "protocol.file.allow=always", "clone", "-q", "--shared", "--no-checkout", t.RepoPath, wt},
 			{wt, "remote", "set-url", "origin", url},
 			{wt, "fetch", "-q", "origin"},
 		}
 		for _, s := range steps {
+			if cow {
+				break
+			}
 			if rc, _, errs := g(s[0], s[1:]...); rc != 0 {
 				_ = os.RemoveAll(wt)
 				return "", fmt.Errorf("clone %s: git %s: %s", wt, s[1], firstLine(errs))
@@ -410,6 +446,51 @@ func (r *Runner) Clone(t *Task, branch string) (string, error) {
 	return wt, r.Store.TaskClone(t.ID, wt, branch)
 }
 
+// cloneTree copies a directory tree copy-on-write (APFS clonefile through cp -c): unchanged files share disk blocks.
+var cloneTree = func(src, dst string) error {
+	if out, err := exec.Command("cp", "-c", "-R", src, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("cp -c: %v: %s", err, firstLine(string(out)))
+	}
+	return nil
+}
+
+// cowClone makes a task clone on macOS as a copy-on-write copy of one base checkout per project and base branch
+// (<state>/base/<project>-<base>, kept at origin/<base>), so a task costs only the files it changes, not the whole
+// tree (2026-11-27: 25 clones of one app repo took 49 GB, about 2 GB of tracked files each). The caller checks out the task
+// branch; on an error the caller makes a full clone.
+func (r *Runner) cowClone(t *Task, wt, url string) error {
+	g := r.Tools.Git
+	base := filepath.Join(r.Env.StateDir(), "base", t.Project+"-"+t.Base)
+	if l := r.lock("base-"+t.Project+"-"+t.Base, true); l != nil {
+		defer l.Close()
+	}
+	if fi, err := os.Stat(filepath.Join(base, ".git")); err != nil || !fi.IsDir() {
+		_ = os.RemoveAll(base)
+		_ = os.MkdirAll(filepath.Dir(base), 0o755)
+		for _, s := range [][]string{
+			{t.RepoPath, "-c", "protocol.file.allow=always", "clone", "-q", "--shared", "--no-checkout", t.RepoPath, base},
+			{base, "remote", "set-url", "origin", url},
+		} {
+			if rc, _, errs := g(s[0], s[1:]...); rc != 0 {
+				_ = os.RemoveAll(base)
+				return fmt.Errorf("base %s: git %s: %s", base, s[1], firstLine(errs))
+			}
+		}
+	}
+	for _, s := range [][]string{{"fetch", "-q", "origin"}, {"checkout", "-q", "-f", "--detach", "origin/" + t.Base}} {
+		if rc, _, errs := g(base, s...); rc != 0 {
+			return fmt.Errorf("base %s: git %s: %s", base, s[0], firstLine(errs))
+		}
+	}
+	if err := cloneTree(base, wt); err != nil {
+		_ = os.RemoveAll(wt)
+		return err
+	}
+	// the copy has new inodes, so every index entry looks changed: refresh it from content, which rewrites no file
+	_, _, _ = g(wt, "update-index", "-q", "--refresh")
+	return nil
+}
+
 func (r *Runner) prepareClone(wt string) error {
 	gitDir := filepath.Join(wt, ".git")
 	ex := filepath.Join(gitDir, "info", "exclude")
@@ -431,6 +512,7 @@ func (r *Runner) prepareClone(wt string) error {
 
 func (r *Runner) fail(run *Run, reason string) {
 	run.State, run.Outcome, run.FailReason, run.Ended = Failed, "failed", reason, nowISO()
+	run.HookStarted = ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-fail", truncate(reason, 900))
 	if !run.Eval {
@@ -464,6 +546,11 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.RoundStart = nowISO()
+	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
+	run.HookStarted = ""
+	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
+		run.RescuedHead = run.Head
+	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)
@@ -489,7 +576,8 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// Pass advances every active run once (one gh read per run; a red CI also reads the failed logs), checks for a revert, then starts ready tasks.
+// Pass reads every open PR with one query (prpoll.go), advances every active run once, checks for a revert, then starts
+// ready tasks.
 func (r *Runner) Pass(startNew bool) error {
 	// the daemon reuses the Runner: each pass, a skipped one too, reads the machines again
 	r.usageFiles, r.usageRead = nil, false
@@ -502,17 +590,28 @@ func (r *Runner) Pass(startNew bool) error {
 	if err := r.WriteGuardExport(time.Now()); err != nil { // a standalone home: the guard fails closed on a stale export
 		r.printf("hivemill: %v\n", err)
 	}
+	r.pushGuardExports(time.Now())  // and so does the guard on a clone-mode machine (pushGuardExport)
 	defer r.removeRemoteWorktrees() // after the runs advanced: an ended one gives its worktree back
 	list, ok := Terminals(r.Tools)
 	runs, err := r.Store.Runs()
 	if err != nil {
 		return err
 	}
+	defer r.countGH()() // the gh calls of this pass, for the digest
+	r.sweepLocalCI()    // results first: they free job slots, and the runs below read them
+	if runs, err = r.Store.Runs(); err != nil {
+		return err
+	}
+	r.poll = r.pollPRs(runs)
+	defer func() { r.poll, r.queueSlow = nil, false }()
+	r.queueSlow = r.queuedTooLong(runs)
+	fifo(runs)
 	for _, x := range runs {
 		if heldForOwner(&x) && !x.Eval {
 			if l := r.lock(x.Task, false); l != nil {
 				if run, _ := r.Store.Run(x.Task); run != nil && heldForOwner(run) {
 					r.checkHeld(run)
+					r.trackFlow(run)
 					_ = r.Store.PutRun(run)
 				}
 				l.Close()
@@ -576,20 +675,31 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		return "", err
 	}
 	defer func() {
-		if run.State != Gated {
+		if r.poll != nil {
+			r.trackFlow(run)
+		}
+		if run.State != Gated && (run.State != Merging || !r.ciNone(run.Project)) {
 			r.endCIWait(run) // the run left the CI wait, however it did
 		}
 		_ = r.Store.PutRun(run)
 	}()
+	if Active(run.State) {
+		r.syncActiveTranscripts(run) // before overBudget here and the day and week caps read costs later in the pass
+	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
 		return run.State, nil
 	}
 	if r.reconcile(run, list, listed) {
 		return run.State, nil
 	}
+	if r.poll != nil && (run.State == Gated || run.State == Merging) {
+		r.rerunPending(run)
+	}
 	switch run.State {
 	case Working:
-		r.idleWatch(run, list)
+		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
+			r.idleWatch(run, list)
+		}
 	case Gated:
 		r.gated(run)
 	case Judging:
@@ -614,12 +724,15 @@ func (r *Runner) gated(run *Run) {
 	if !r.ciPollDue(run, now) {
 		return
 	}
-	pr, err := PRView(r.Tools, run.PRURL)
+	pr, err := r.prView(run)
 	if err != nil {
 		r.ciPolled(run, now)
 		run.MergeHold = err.Error()
 		r.ciOverdue(run, now) // an unreadable PR is a pending one
 		return
+	}
+	if r.poll != nil && pr.HeadRefOid != run.Head && run.Gated >= r.poll.at {
+		return // pushed and gated after the poll: the next pass reads the new head
 	}
 	run.MergeHold = "" // set again below by what still holds the run
 	switch {
@@ -667,6 +780,10 @@ func (r *Runner) gated(run *Run) {
 		}
 		switch verdict {
 		case "red":
+			if !none && r.flakyRerun(run, pr.HeadRefOid, rows) {
+				run.MergeHold = "re-running failed jobs that passed on " + run.Base + " in the last 24 h"
+				return
+			}
 			if run.Machine != "" && machineDown(r.Tools, run.Machine) {
 				run.MergeHold = "CI is red; waiting for machine " + run.Machine + " to resume the session"
 				r.ciOverdue(run, now)
@@ -678,11 +795,14 @@ func (r *Runner) gated(run *Run) {
 				r.ciRed(run, rows)
 			}
 		case "green":
-			if err := r.StartJudge(run); err != nil {
-				r.fail(run, "the judge did not start: "+err.Error())
-			}
+			r.startJudge(run)
 		default:
-			r.ciOverdue(run, now)
+			// in a pass, running Actions checks over budget are re-run (trackFlow); the rest alert the owner, and so does
+			// a wait of twice the budget, which a series of short jobs can reach without one job running over it
+			capped := now.Unix()-run.CI.Since >= 2*int64(cfgInt(r.Store, "ci_timeout_s"))
+			if rows, actions := unfinishedActions(pr.Checks); capped || r.poll == nil || run.Eval || none || !actions || !slices.ContainsFunc(rows, onRunner) {
+				r.ciOverdue(run, now)
+			}
 		}
 	}
 }
@@ -735,6 +855,9 @@ func (r *Runner) Stop(task string) error {
 	}
 	r.closeSessions(run)
 	r.endCIWait(run)
+	if run.Flow != nil {
+		r.enterFlow(run, "", "")
+	}
 	run.State, run.Outcome, run.Ended = Cancelled, "cancelled", nowISO()
 	r.endSessions(run)
 	_ = r.Log.Emit("task.cancelled", run, Event{})
@@ -753,8 +876,12 @@ func (r *Runner) Status() error {
 		if (x.State == Merging || x.State == Gated) && x.MergeHold != "" {
 			hold = " hold: " + truncate(x.MergeHold, 100)
 		}
-		r.printf("%s %-9s round %d blocks %d judge %d ci %d on %s %s%s\n", x.Task, x.State, x.Round, x.GateBlocksTotal, len(x.Verdicts),
-			x.CIRounds, machineLabel(x.Machine), x.PRURL, hold)
+		flow := ""
+		if x.Flow != nil && (Active(x.State) || heldForOwner(&x)) {
+			flow = " " + x.Flow.String()
+		}
+		r.printf("%s %-9s round %d blocks %d judge %d ci %d on %s %s%s%s\n", x.Task, x.State, x.Round, x.GateBlocksTotal, len(x.Verdicts),
+			x.CIRounds, machineLabel(x.Machine), x.PRURL, flow, hold)
 	}
 	return nil
 }
@@ -783,8 +910,20 @@ func (r *Runner) budgetEvent(why string) {
 	_ = r.Log.Emit(kind, nil, Event{Data: map[string]any{"why": why}})
 }
 
+// failUnlessRescued fails a stalled or timed out run, unless an open PR takes it to evaluation (rescueOpenPR). The
+// task session of a rescued run is closed, so that it does not change the worktree under the judge; a later round
+// relaunches it.
+func (r *Runner) failUnlessRescued(run *Run, reason string) {
+	if !r.rescueOpenPR(run, reason) {
+		r.fail(run, reason)
+		return
+	}
+	r.Close(run.Agent)
+}
+
 // idleWatch nudges a task session that sits idle with no PR for 15 minutes (it stopped mid-work, e.g. while a
-// background review was running); after a second idle spell the run is FAIL "stalled".
+// background review was running); after a second idle spell the run is FAIL "stalled". A running gate hook is not
+// idleness: a session whose hook passed its timeout without a result fails as "gate hook timed out" instead.
 func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	idle := false
 	for _, t := range list {
@@ -792,8 +931,21 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 			idle = t.Status == "idle" || t.Status == "done"
 		}
 	}
+	if !idle { // a session that works on has left its hook behind; its next stop records a new start
+		run.HookStarted = ""
+	}
+	started, err := time.Parse(time.RFC3339, run.HookStarted)
+	if err == nil && time.Since(started) < gateHookTimeout {
+		run.IdleSince = ""
+		return
+	}
 	if !idle || r.workflowBusy(run, time.Now().Add(-15*time.Minute)) {
 		run.IdleSince = ""
+		return
+	}
+	if err == nil { // the hook passed its timeout without a result
+		run.HookStarted, run.IdleSince = "", ""
+		r.failUnlessRescued(run, fmt.Sprintf("gate hook timed out: no result after %d seconds", int(gateHookTimeout/time.Second)))
 		return
 	}
 	if run.IdleSince == "" {
@@ -806,7 +958,7 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	}
 	run.IdleSince = ""
 	if run.IdleNudges >= 1 {
-		r.fail(run, "stalled: the task session stayed idle without a passing gate after a nudge")
+		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
 		return
 	}
 	run.IdleNudges++
