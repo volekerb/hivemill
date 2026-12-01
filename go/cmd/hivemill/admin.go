@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"factory/go/internal/hm"
 )
@@ -379,7 +380,18 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
 		return 2
 	}
-	fmt.Fprintf(stdout, "%s %s round %d blocks %d %s\n", run.Task, run.State, run.Round, run.GateBlocksTotal, or(run.PRURL, "no PR"))
+	line := fmt.Sprintf("%s %s round %d blocks %d judge %d ci %d %s", run.Task, run.State, run.Round, run.GateBlocksTotal,
+		len(run.Verdicts), run.CIRounds, or(run.PRURL, "no PR"))
+	if run.Machine != "" {
+		line += " on " + run.Machine
+	}
+	if run.Flow != nil && hm.Active(run.State) {
+		line += " " + run.Flow.String()
+	}
+	fmt.Fprintln(stdout, line)
+	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
+		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
+	}
 	printFail(stdout, run)
 	return 0
 }
@@ -387,13 +399,36 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 // printFail prints why the run failed, when it recorded a reason.
 func printFail(w io.Writer, run *hm.Run) {
 	if run.FailReason != "" {
-		fmt.Fprintf(w, "fail: %s\n", oneLine(run.FailReason))
+		fmt.Fprintf(w, "fail: %s\n", oneLine(run.FailReason, 600))
 	}
 }
 
-// oneLine folds a reason onto one line of at most 600 bytes: gate problems carry command output.
-func oneLine(s string) string {
-	return strings.ToValidUTF8(trunc(strings.Join(strings.Fields(s), " "), 600), "")
+// gateProblems joins the problems of a gate block. They share about 600 bytes, so a long command output in one does not
+// hide the others.
+func gateProblems(problems []string) string {
+	out := make([]string, len(problems))
+	for i, p := range problems {
+		out[i] = oneLine(p, max(600/len(problems), 80))
+	}
+	return strings.Join(out, "; ")
+}
+
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
+// oneLine folds a reason onto one line of at most n bytes, then "..." when cut. Reasons carry command output, so terminal
+// escapes and other control characters are dropped.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(ansiSeq.ReplaceAllString(s, "")), " ")
+	s = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, s)
+	if len(s) > n {
+		return strings.ToValidUTF8(trunc(s, n), "") + "..."
+	}
+	return s
 }
 
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
@@ -618,8 +653,10 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
 			printFail(stdout, run)
-			if b, _ := r.LastGateBlock(run); b != nil {
-				fmt.Fprintf(stdout, "last gate block: %s %s\n", b.TS, or(oneLine(strings.Join(b.Problems, "; ")), "(no reason recorded)"))
+			if b, err := r.LastGateBlock(run); err != nil {
+				fmt.Fprintf(stdout, "last gate block: unavailable (%v)\n", err)
+			} else if b != nil {
+				fmt.Fprintf(stdout, "last gate block: %s %s\n", b.TS, or(gateProblems(b.Problems), "(no reason recorded)"))
 			}
 		}
 	case "update":

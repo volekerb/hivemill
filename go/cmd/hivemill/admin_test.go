@@ -352,7 +352,7 @@ func TestTaskShowFailReasonAndLastGateBlock(t *testing.T) {
 	run.FailReason = "gate blocked 3 times\nin round 1: " + strings.Repeat("x", 900)
 	putRun(t, s, run)
 	block(t, l, "T-0001", "older problem")
-	block(t, l, "T-0001", "criterion 1: exit 1\nboom", "no evidence")
+	block(t, l, "T-0001", "criterion 1: exit 1\n\x1b[31mboom\x1b[0m\a "+strings.Repeat("y", 900), "no evidence")
 	block(t, l, "T-0002", "another task's problem")
 	out := c.ok("task", "show", "T-0001")
 	_, tail, _ := strings.Cut(out, "run: failed, round 1, no PR\n")
@@ -360,10 +360,11 @@ func TestTaskShowFailReasonAndLastGateBlock(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("want a fail and a gate block line: %q", tail)
 	}
-	if !strings.HasPrefix(lines[0], "fail: gate blocked 3 times in round 1: xxx") || len(lines[0]) != len("fail: ")+600 {
+	if !strings.HasPrefix(lines[0], "fail: gate blocked 3 times in round 1: xxx") || len(lines[0]) != len("fail: ")+600+len("...") {
 		t.Errorf("fail line (%d bytes): %q", len(lines[0]), lines[0])
 	}
-	if !strings.HasPrefix(lines[1], "last gate block: ") || !strings.HasSuffix(lines[1], " criterion 1: exit 1 boom; no evidence") {
+	if !strings.HasPrefix(lines[1], "last gate block: ") || !strings.Contains(lines[1], " criterion 1: exit 1 boom yyy") ||
+		!strings.HasSuffix(lines[1], "y...; no evidence") {
 		t.Errorf("gate block line: %q", lines[1])
 	}
 
@@ -378,11 +379,12 @@ func TestTaskShowFailReasonAndLastGateBlock(t *testing.T) {
 func TestRunStatusOfOneRun(t *testing.T) {
 	c, s, _ := runFixture(t)
 	putRun(t, s, &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, GateBlocksTotal: 3, FailReason: "gate blocked 3 times"})
-	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Working, Round: 2, PRURL: "https://github.com/zz-test/www/pull/7"})
-	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 no PR\nfail: gate blocked 3 times\n" {
+	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Merging, Round: 2, PRURL: "https://github.com/zz-test/www/pull/7",
+		Machine: "box-a", MergeHold: "zz-test hold"})
+	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 judge 0 ci 0 no PR\nfail: gate blocked 3 times\n" {
 		t.Errorf("failed run: %q", out)
 	}
-	if out := c.ok("run", "status", "T-0002"); out != "T-0002 working round 2 blocks 0 https://github.com/zz-test/www/pull/7\n" {
+	if out := c.ok("run", "status", "T-0002"); out != "T-0002 merging round 2 blocks 0 judge 0 ci 0 https://github.com/zz-test/www/pull/7 on box-a\nhold: zz-test hold\n" {
 		t.Errorf("run with a PR: %q", out)
 	}
 	if out := c.ok("run", "status"); !strings.Contains(out, "T-0001") || !strings.Contains(out, "T-0002") {
