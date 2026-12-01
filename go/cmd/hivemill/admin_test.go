@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"factory/go/internal/hm"
 )
@@ -307,5 +308,90 @@ func TestTaskAddRefileOf(t *testing.T) {
 	c.ok("task", "cancel", "T-0001")
 	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, `depends ["T-0003"]`) {
 		t.Errorf("after cancel: %q", out)
+	}
+}
+
+// runFixture files two tasks in a fresh home and returns the store and event log the runner of that home uses.
+func runFixture(t *testing.T) (cli, *hm.SQLite, hm.Log) {
+	c, home := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "zz-test goal")
+	for _, title := range []string{"one", "two"} {
+		c.ok("task", "add", "--goal", "G-001", "--title", title, "--spec", "s", "--acceptance", "1. a - cmd:true => exit 0")
+	}
+	s, err := hm.OpenSQLite(filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return c, s, hm.Log{Path: filepath.Join(hm.LoadEnv().StateDir(), "events.jsonl")}
+}
+
+func putRun(t *testing.T, s *hm.SQLite, run *hm.Run) {
+	t.Helper()
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func block(t *testing.T, l hm.Log, task string, problems ...string) {
+	t.Helper()
+	if err := l.Emit("gate.blocked", &hm.Run{Task: task}, hm.Event{Data: map[string]any{"problems": problems}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTaskShowFailReasonAndLastGateBlock(t *testing.T) {
+	c, s, l := runFixture(t)
+	run := &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, Dispatched: time.Now().Add(-time.Minute).Format(time.RFC3339)}
+	putRun(t, s, run)
+	if out := c.ok("task", "show", "T-0001"); !strings.HasSuffix(out, "run: failed, round 1, no PR\n") {
+		t.Errorf("no reason, no block: %q", out)
+	}
+
+	run.FailReason = "gate blocked 3 times\nin round 1: " + strings.Repeat("x", 900)
+	putRun(t, s, run)
+	block(t, l, "T-0001", "older problem")
+	block(t, l, "T-0001", "criterion 1: exit 1\nboom", "no evidence")
+	block(t, l, "T-0002", "another task's problem")
+	out := c.ok("task", "show", "T-0001")
+	_, tail, _ := strings.Cut(out, "run: failed, round 1, no PR\n")
+	lines := strings.Split(strings.TrimSuffix(tail, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want a fail and a gate block line: %q", tail)
+	}
+	if !strings.HasPrefix(lines[0], "fail: gate blocked 3 times in round 1: xxx") || len(lines[0]) != len("fail: ")+600 {
+		t.Errorf("fail line (%d bytes): %q", len(lines[0]), lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "last gate block: ") || !strings.HasSuffix(lines[1], " criterion 1: exit 1 boom; no evidence") {
+		t.Errorf("gate block line: %q", lines[1])
+	}
+
+	// a retried task keeps its id: the earlier attempt's blocks are not this run's
+	run.Dispatched, run.FailReason = time.Now().Add(time.Hour).Format(time.RFC3339), ""
+	putRun(t, s, run)
+	if out := c.ok("task", "show", "T-0001"); strings.Contains(out, "last gate block") || strings.Contains(out, "fail: ") {
+		t.Errorf("earlier attempt shown: %q", out)
+	}
+}
+
+func TestRunStatusOfOneRun(t *testing.T) {
+	c, s, _ := runFixture(t)
+	putRun(t, s, &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, GateBlocksTotal: 3, FailReason: "gate blocked 3 times"})
+	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Working, Round: 2, PRURL: "https://github.com/zz-test/www/pull/7"})
+	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 no PR\nfail: gate blocked 3 times\n" {
+		t.Errorf("failed run: %q", out)
+	}
+	if out := c.ok("run", "status", "T-0002"); out != "T-0002 working round 2 blocks 0 https://github.com/zz-test/www/pull/7\n" {
+		t.Errorf("run with a PR: %q", out)
+	}
+	if out := c.ok("run", "status"); !strings.Contains(out, "T-0001") || !strings.Contains(out, "T-0002") {
+		t.Errorf("listing: %q", out)
+	}
+	if code, out, errs := c.run("", "run", "status", "T-0099"); code != 2 || out != "" || !strings.Contains(errs, "no run for T-0099") {
+		t.Errorf("unknown run: exit %d %q %q", code, out, errs)
+	}
+	if code, _, _ := c.run("", "run", "status", "bogus"); code != 2 {
+		t.Errorf("bad id: exit %d, want 2", code)
 	}
 }

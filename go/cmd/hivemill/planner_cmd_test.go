@@ -51,6 +51,7 @@ func TestPlannerSessionPermissions(t *testing.T) {
 	}
 	// the owner answers
 	t.Setenv("FACTORY_AGENT", "")
+	t.Setenv("CLAUDECODE", "") // set in an agent session, where an answer is the director's
 	if out := c.ok("ask", "answer", "2", "yes,", "ship", "it"); !strings.Contains(out, "question #2 answered") {
 		t.Errorf("answer: %q", out)
 	}

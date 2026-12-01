@@ -369,6 +369,33 @@ const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --al
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
 	"task retry T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
 
+// runStatus prints one run, for `run status T-1234`.
+func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
+	run, err := r.Store.Run(id)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if run == nil {
+		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
+		return 2
+	}
+	fmt.Fprintf(stdout, "%s %s round %d blocks %d %s\n", run.Task, run.State, run.Round, run.GateBlocksTotal, or(run.PRURL, "no PR"))
+	printFail(stdout, run)
+	return 0
+}
+
+// printFail prints why the run failed, when it recorded a reason.
+func printFail(w io.Writer, run *hm.Run) {
+	if run.FailReason != "" {
+		fmt.Fprintf(w, "fail: %s\n", oneLine(run.FailReason))
+	}
+}
+
+// oneLine folds a reason onto one line of at most 600 bytes: gate problems carry command output.
+func oneLine(s string) string {
+	return strings.ToValidUTF8(trunc(strings.Join(strings.Fields(s), " "), 600), "")
+}
+
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
 func lintReport(w io.Writer, id, acceptance string) []string {
 	for _, c := range hm.Criteria(acceptance) {
@@ -590,6 +617,10 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		lintReport(stdout, t.ID, t.Acceptance)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
+			printFail(stdout, run)
+			if b, _ := r.LastGateBlock(run); b != nil {
+				fmt.Fprintf(stdout, "last gate block: %s %s\n", b.TS, or(oneLine(strings.Join(b.Problems, "; ")), "(no reason recorded)"))
+			}
 		}
 	case "update":
 		id, ok := idArg()
