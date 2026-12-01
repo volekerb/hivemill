@@ -2,7 +2,8 @@
 
 The Option B runner (`hivemill`) runs on one machine, the **coordinator**. The coordinator holds the factory DB
 (SQLite), runs the daemon and the hc core. It can start task sessions on other hc machines, called **workers**. A
-worker is only a place to run a Claude Code session. Every `hivemill` call that a session or its hooks make on a
+worker is only a place to run a Claude Code session. This page covers workers that share the coordinator's home; for
+machines that share nothing, see [machines.md](machines.md). Every `hivemill` call that a session or its hooks make on a
 worker runs on the coordinator.
 
 ## Placement
