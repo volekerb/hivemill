@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver (read-only config read of the pre-push hook)
 
@@ -169,18 +170,22 @@ func openHomeDB(home string) (*sql.DB, error) {
 	return con, nil
 }
 
-// exportConfig reads the config of <home>/run/guard-export.json; a missing or unreadable one is an error (the push is
-// refused).
+// exportConfig reads the config of <home>/run/guard-export.json; a missing, unreadable or stale one (older than the
+// guard accepts) is an error (the push is refused).
 func exportConfig(home string) (map[string]string, error) {
 	b, err := os.ReadFile(filepath.Join(home, "run", "guard-export.json"))
 	if err != nil {
 		return nil, fmt.Errorf("guard export: %w", err)
 	}
 	var doc struct {
-		Config map[string]string `json:"config"`
+		GeneratedAt string            `json:"generated_at"`
+		Config      map[string]string `json:"config"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		return nil, fmt.Errorf("guard export: %w", err)
+	}
+	if at, err := time.Parse(time.RFC3339, doc.GeneratedAt); err != nil || time.Since(at) > guard.GuardExportMaxAge {
+		return nil, fmt.Errorf("guard export: stale or undated (generated_at %q, limit %s)", doc.GeneratedAt, guard.GuardExportMaxAge)
 	}
 	if doc.Config == nil {
 		return nil, errors.New("guard export: no config")

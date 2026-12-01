@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestForwardArgv(t *testing.T) {
@@ -124,7 +125,7 @@ func TestCloneMachineForwardsTheCoordinatorHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	none := func(string) string { return "" }
-	if c, h := coordinator(none, uh), cloneHome(none, uh); c != "coord" || h != "/srv/zz-home" {
+	if c, h := coordinator(none, uh), cloneHome(uh); c != "coord" || h != "/srv/zz-home" {
 		t.Fatalf("coordinator %q, home %q", c, h)
 	}
 	got := strings.Join(cloneEnviron([]string{"FACTORY_HOME=/here", "FACTORY_LIVE_HOME=/here", "FACTORY_AGENT=a"}, "/srv/zz-home"), " ")
@@ -145,7 +146,14 @@ func TestCloneMachinePrePushConfigReadsTheGuardExport(t *testing.T) {
 	if _, err := prePushConfig(home); err == nil {
 		t.Fatal("no guard export: no error")
 	}
-	export := `{"config": {"public_text_repos": "o/r", "scrub_terms_file": "/srv/zz-terms", "frozen_repos": "o/f"}}`
+	stale := `{"generated_at": "2020-01-01T00:00:00+00:00", "config": {}}`
+	if err := os.WriteFile(filepath.Join(home, "run", "guard-export.json"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prePushConfig(home); err == nil {
+		t.Fatal("a stale guard export: no error")
+	}
+	export := `{"generated_at": "` + time.Now().UTC().Format(time.RFC3339) + `", "config": {"public_text_repos": "o/r", "scrub_terms_file": "/srv/zz-terms", "frozen_repos": "o/f"}}`
 	if err := os.WriteFile(filepath.Join(home, "run", "guard-export.json"), []byte(export), 0o600); err != nil {
 		t.Fatal(err)
 	}

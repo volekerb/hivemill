@@ -293,11 +293,15 @@ func TestMachineAddRefusesWithoutGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.put("hivemill/db/factory.db", "data", 0o600)
+	installed := m.put(".local/bin/hivemill", "its own", 0o755)
 	if err := add(guardOK); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "own factory database") {
 		t.Errorf("own database: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(m.home, "hivemill", "db", "factory.db")); string(b) != "data" {
 		t.Error("the database was changed")
+	}
+	if b, _ := os.ReadFile(installed); string(b) != "its own" {
+		t.Error("the binary of a refused machine was replaced")
 	}
 	if err := os.Remove(filepath.Join(m.home, ".local", "bin", "gh")); err != nil {
 		t.Fatal(err)

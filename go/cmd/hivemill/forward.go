@@ -57,8 +57,8 @@ func coordinator(getenv func(string) string, userHome string) string {
 }
 
 // cloneHome is the coordinator's factory home when this machine's coordinator file says `clone` ("" = shared home).
-func cloneHome(getenv func(string) string, userHome string) string {
-	if getenv("HIVEMILL_COORDINATOR") != "" || userHome == "" {
+func cloneHome(userHome string) string {
+	if userHome == "" { // HIVEMILL_COORDINATOR renames the coordinator; the machine stays a clone
 		return ""
 	}
 	b, _ := os.ReadFile(filepath.Join(userHome, ".config", "hivemill", "coordinator"))
@@ -141,7 +141,7 @@ func preMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		cwd = uh
 	}
 	environ := os.Environ()
-	if home := cloneHome(os.Getenv, uh); home != "" {
+	if home := cloneHome(uh); home != "" {
 		cwd, environ = "", cloneEnviron(environ, home)
 	}
 	argv, err := forwardArgv(coord, cwd, environ, args)

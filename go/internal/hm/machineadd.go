@@ -40,7 +40,7 @@ func (r *Runner) MachineAdd(o MachineOpts) error {
 	if !validMachine(coord) {
 		return fmt.Errorf("%w: name the coordinator as %s reaches it over ssh: --coordinator NAME", ErrUsage, m)
 	}
-	if coord == m {
+	if coord == m || m == r.coreName() {
 		return fmt.Errorf("%w: %s is the coordinator itself", ErrRefused, m)
 	}
 	refuse := func(format string, a ...any) error {
@@ -66,9 +66,17 @@ func (r *Runner) MachineAdd(o MachineOpts) error {
 	if _, err := r.rshOK(m, "", 30*time.Second, `[ -f "$HOME/.claude.json" ]`); err != nil {
 		return refuse("no ~/.claude.json: run claude there once and log in")
 	}
-	// the session's hooks forward their calls to the coordinator over ssh
-	if _, err := r.rshOK(m, "", 60*time.Second, "ssh -o BatchMode=yes -o ConnectTimeout=10 -- "+shlex.Quote(coord)+" true"); err != nil {
-		return refuse("it cannot reach the coordinator with `ssh %s` (key and known_hosts): %v", coord, err)
+	// the session's hooks forward their calls to the coordinator over ssh: that name must lead to this factory home
+	there := shlex.Quote("test -s " + shlex.Quote(filepath.Join(r.Env.Home, "db", "factory.db")))
+	if _, err := r.rshOK(m, "", 60*time.Second, "ssh -o BatchMode=yes -o ConnectTimeout=10 -- "+shlex.Quote(coord)+" "+there); err != nil {
+		return refuse("it cannot reach this coordinator's factory home with `ssh %s` (key and known_hosts): %v", coord, err)
+	}
+	// a home with its own database is never touched, not even its binary; the marker directory (pushGuardExport) is not one
+	own := fmt.Sprintf(`base=%s
+if { [ -e "$base/db/factory.db" ] && [ ! -d "$base/db/factory.db" ]; } || [ -s "$base/factory.db" ]; then echo "$base has its own factory database" >&2; exit 1; fi`,
+		shlex.Quote(base))
+	if _, err := r.rshOK(m, "", 30*time.Second, own); err != nil {
+		return refuse("%v", err)
 	}
 	// the public-text pre-push hook there needs the owner's terms file; it is never read or copied from here
 	if terms := r.Store.FactoryCfg("scrub_terms_file"); terms != "" {
@@ -95,12 +103,8 @@ func (r *Runner) MachineAdd(o MachineOpts) error {
 	if _, err := r.rshOK(m, "", 60*time.Second, shlex.Quote(bin)+" -h >/dev/null"); err != nil {
 		return refuse("the installed hivemill does not run there: %v", err)
 	}
-	// A home with its own database file is never touched; the directory in its place (pushGuardExport) is not one.
 	script := fmt.Sprintf(`set -e
 base=%s
-for db in "$base/db/factory.db" "$base/factory.db"; do
-	if [ -f "$db" ] && [ -s "$db" ]; then echo "$base has its own factory database" >&2; exit 1; fi
-done
 umask 077
 mkdir -p "$base/db" "$base/run" "$base/ci" "$base/worktrees" "$base/cache" "$base/state/hivemill/spawn"
 if [ -e "$base/ci/scrub_allowlist.txt" ]; then cat >/dev/null; else cat > "$base/ci/scrub_allowlist.txt"; fi`, shlex.Quote(base))

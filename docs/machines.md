@@ -25,7 +25,7 @@ Then, on the coordinator, with the machine connected to hc under the same name a
 
 ```
 hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]
-hivemill config session_machines NAME,local
+hivemill config session_machines local,NAME
 ```
 
 - `--coordinator` is the ssh name under which the machine reaches the coordinator. Default: the local hc core's name.
@@ -57,8 +57,8 @@ DB stays on the coordinator. A machine that already has a factory DB there is re
 - **A lost connection** decides nothing: a gate whose ssh calls failed neither passes nor counts a block, and a judge
   that cannot start is retried. A worktree missing on a reachable machine is cloned again from the pushed branch.
 - **Guard.** The session runs the machine's own `hivemill guard`. The runner refreshes the guard export there; the
-  guard blocks everything when the export is more than 15 minutes old, so it fails closed while the coordinator is
-  away.
+  guard blocks everything (and the pre-push hook refuses) when the export is more than 15 minutes old, so both fail
+  closed while the coordinator is away.
 - **Cleanup.** When a run ends, the worktree is removed once its commits are pushed. A worktree with uncommitted or
   unpushed work is kept, and the runner says so in its log. `hivemill clean` later saves a kept worktree to
   `<its home>/hivemill/state/hivemill/attic` and removes it, once its task has been done, cancelled or failed for
