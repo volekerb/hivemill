@@ -79,7 +79,7 @@ Any other changed path (web/, ci/*.json, ...) selects the modules that mention i
 
 ### CI tiers: ci/ci_tier.py (T-0658)
 
-Since T-2255 the tier only decides whether a pull request is in the docs lane (`docs-check` runs, `go` skips its steps); the module selection below is used by local tools, not by CI.
+Since T-2255 no Python module selection runs in CI (local tools still use it). The tier and mode still decide the docs lane (`docs-check` runs) and whether `go` runs its steps: on a pull request that is neither risky nor `FULL` and changes nothing under `go/`, `go` skips them and `unittest` still passes.
 
 On a pull request, job `ci-tier` classifies the diff once with `ci-tier classify`, the Go port of `ci/ci_tier.py` (same flags and rules). The tool is built from the **base commit** (`git archive` of `go/cmd/ci-tier`, `go/internal/citools/tier`, `go/internal/citools/affected`, `go/go.mod` and `go/go.sum`, then `go build`), so a PR cannot change its own tier (T-1933). If the archive or the build fails, or the classifier errors, the run is full; in `docs-check` a failed build fails the step. On a docs pull request, `go` uses a step-level skip and reports success. `docs-check` runs, and `unittest` is the fan-in (the required check name stays `unittest`). `go` classifies again from that same base commit. `unittest` does not classify.
 
