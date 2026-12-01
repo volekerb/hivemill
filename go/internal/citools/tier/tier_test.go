@@ -33,7 +33,8 @@ func TestNativeTierPlans(t *testing.T) {
 		{".github/workflows/t.yml", "name: changed\n", "risky", "full"},
 		{"ci/gate.sh", "echo changed\n", "risky", "full"},
 		{"newdir/a.txt", "new\n", "risky", "full"},
-		{"go/large.go", strings.Repeat("// line\n", 701), "risky", "full"},
+		{"go/boundary.go", strings.Repeat("// line\n", 600), "normal", "full"},
+		{"go/large.go", strings.Repeat("// line\n", 601), "risky", "full"},
 		{"docs/blob.bin", "\x00binary\x00", "risky", "full"},
 		{"", "", "normal", "full"},
 	} {

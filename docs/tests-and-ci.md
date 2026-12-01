@@ -80,19 +80,19 @@ Any other changed path (web/, ci/*.json, ...) selects the modules that mention i
 
 `--quick` (or `--budget SECONDS`, default 120) is the form the role files use: affected modules plus the smoke set, one process, time printed (`affected: elapsed N s of 120 s budget`). A selection that would be `FULL` prints `FULL needed: rely on CI` and runs nothing (exit 0). If the budget is spent before every module ran, the rest are listed on stderr and the exit code is 4. The whole policy (what runs locally, what CI runs, the guard, gate fast mode) is in `docs/testing.md`.
 
-### CI tiers: ci/ci_tier.py (T-0658)
+### CI tiers: native Go classifier
 
-Since T-2255 no Python module selection runs in CI (local tools still use it). The tier and mode still decide the docs lane (`docs-check` runs) and whether `go` runs its steps: all non-docs-only changes run Go checks, including roles and other external test inputs.
-
-On a pull request, job `ci-tier` classifies the diff once with `ci-tier classify`, the Go port of `ci/ci_tier.py` (same flags and rules). The tool is built from the **base commit** (`git archive` of `go/cmd/ci-tier`, `go/internal/citools/tier`, `go/internal/citools/affected`, `go/go.mod` and `go/go.sum`, then `go build`), so a PR cannot change its own tier (T-1933). If the archive or the build fails, or the classifier errors, the run is full; in `docs-check` a failed build fails the step. On a docs pull request, `go` uses a step-level skip and reports success. `docs-check` runs, and `unittest` is the fan-in (the required check name stays `unittest`). The other jobs reuse that classification; no second classifier build is needed.
+CI uses `go/cmd/ci-tier`; there is no Python classifier or Python module selection. The classifier is built from the **base commit** using `git archive` of `go/cmd/ci-tier`, `go/internal/citools/tier`, `go/internal/citools/affected`, `go/go.mod` and `go/go.sum`. A PR therefore cannot change its own classification. A failed classifier archive, build or execution falls back to the full suite. In the docs-check job, a failed build fails the step.
 
 | tier | when | what runs |
 |---|---|---|
-| docs | only `*.md` outside `roles/`, or files under `docs/` (if a test module mentions a changed file, e.g. `CHANGELOG.md`, the mode is `affected`; no Python module runs in CI) | `ci-tier` classifies once; `docs-check` runs `ci-tier docs-check`; `go` skips its steps only in docs mode; `unittest` is the fan-in (same required check name; needs `docs-check` to succeed) |
-| normal | anything else | `go` runs for every non-docs-mode change |
-| risky | `.github/**`, `roles/hooks/**`, `roles/**/settings*`, `ci/public_text_guard.py`, `ci/publish_repo.py`, `ci/scrub_*`, `ci/guard_*`, the CI gates (`ci_tier.py`, `affected.py`, `shard.py`, `test_count_gate.py`), `scout/nsbox.py`, `gatebox.py`, `ghcred.py`, `egress.py`, `sandbox.py`, `workerbox.py`, `systemd/*`; a change to `cmd_judge`, `judge_*`, `gate*`, `verdict_carries`, `head_has_main`, `refresh_branch`, `git_config_guard`, `noreply_email`, `_push_policy`, `OWNER_CAP_KEYS`, `DEFAULT_CONFIG`, `SCHEMA`, `sandbox_*`, or a refusal/guard def (see `RISKY_DEFS`) in `bin/factory`; more than 600 changed lines; a changed file whose `git diff --numstat` line count is not numeric (e.g. binary under `docs/`) — see module docstring in `ci/ci_tier.py` (T-1166) | `go` |
+| docs | only Markdown under `docs/`, or root `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | docs-check; Go steps skip on PRs; required `unittest` fan-in verifies the result |
+| normal | other changes below the risk thresholds, including role prose, embedded prompts and scripts under docs | Go checks |
+| risky | CI, guard, citools, hook, settings, systemd, workflow or bin paths; a new top-level entry; more than 600 changed lines; binary/non-text diffs | Go checks |
 
-`workflow_dispatch` (the deep run) always runs `go`; a push to `main` is classified against the previous main head (`github.event.before`) like a pull request, and takes the full tier when that is unknown (see "Run budget" below). The test-count gate runs in every tier. CI uses the Go rules in `go/internal/citools/tier`; keep `ci/ci_tier.py` (itself risky) in step with them. `(cd go && go run ./cmd/ci-tier classify --root .. --base origin/main --head HEAD)` shows the tier of your branch locally.
+The authoritative rules live in `go/internal/citools/tier/tier.go`. Non-docs changes always select full Go mode, even when no test names the changed file. `workflow_dispatch` runs the full suite; a push to main is classified against the previous main head, with a full fallback when it is unknown. The Go test-count gate remains enabled in every tier. The workflow definitions are separate from whether hosted workflows are currently enabled.
+
+Run `(cd go && go run ./cmd/ci-tier classify --root .. --base origin/main --head HEAD)` to inspect a branch locally.
 
 ### Go
 
