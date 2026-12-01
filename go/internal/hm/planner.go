@@ -148,12 +148,24 @@ func (r *Runner) PlannerPass(now time.Time) {
 		return
 	}
 	idle := t.Status == "idle" || t.Status == "done"
+	r.notePlannerBusy(now, idle)
+	r.plannerWake(now, idle, false, "")
+}
+
+// plannerBusyGap is the longest time between two passes that still counts as one busy spell: after a longer one (the
+// daemon was down, hc did not answer) nobody knows what the planner did.
+const plannerBusyGap = 10 * time.Minute
+
+// notePlannerBusy keeps planner_busy_since, the first pass of the busy spell this pass belongs to.
+func (r *Runner) notePlannerBusy(now time.Time, idle bool) {
+	seen, _ := strconv.ParseInt(r.Store.Meta("planner_busy_seen"), 10, 64)
+	stamp := strconv.FormatInt(now.Unix(), 10)
+	_ = r.Store.SetMeta("planner_busy_seen", stamp)
 	if idle {
 		_ = r.Store.SetMeta("planner_busy_since", "")
-	} else if r.Store.Meta("planner_busy_since") == "" {
-		_ = r.Store.SetMeta("planner_busy_since", strconv.FormatInt(now.Unix(), 10))
+	} else if r.Store.Meta("planner_busy_since") == "" || now.Sub(time.Unix(seen, 0)) > plannerBusyGap {
+		_ = r.Store.SetMeta("planner_busy_since", stamp)
 	}
-	r.plannerWake(now, idle, false, "")
 }
 
 // plannerRestarts are the restart times (unix seconds) of the last 24 h.
@@ -210,26 +222,35 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 	return true
 }
 
-// alertStuckRows raises one hivemill-planner owner alert for each stuck row that had none. The meta planner_alerted keeps
-// the ids of the open rows already told.
+// alertStuckRows tells the owner about each stuck row once: one hivemill-planner alert for all the rows that are new to
+// it, as alert_cmd runs inside the pass. The meta planner_alerted keeps the ids of the open rows already told.
 func (r *Runner) alertStuckRows(s *SQLite, work, stuck []PlannerWork, why string) {
 	told := map[string]bool{}
 	for _, x := range csv(r.Store.Meta("planner_alerted")) {
 		told[x] = true
 	}
+	var fresh []PlannerWork
 	for _, w := range stuck {
-		id := strconv.FormatInt(w.ID, 10)
-		if told[id] {
-			continue
+		if !told[strconv.FormatInt(w.ID, 10)] {
+			fresh = append(fresh, w)
 		}
-		what := fmt.Sprintf("planner stuck on work #%d %s %s, restart limit reached", w.ID, w.Kind, w.Ref)
-		if err := s.AlertFeed("hivemill-planner", what, "hivemill planner status"); err != nil {
-			r.printf("planner: alert: %v\n", err)
-			continue
-		}
-		told[id] = true
-		r.ownerAlert("hivemill-planner", what+" ("+why+"). See `hivemill planner status`.")
-		r.printf("%s; owner alerted\n", what)
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	what := fmt.Sprintf("planner stuck on work #%d %s %s", fresh[0].ID, fresh[0].Kind, fresh[0].Ref)
+	if len(fresh) > 1 {
+		what += fmt.Sprintf(" and %d more", len(fresh)-1)
+	}
+	what += ", restart limit reached"
+	if err := s.AlertFeed("hivemill-planner", what, "hivemill planner status"); err != nil {
+		r.printf("planner: alert: %v\n", err)
+		return
+	}
+	r.ownerAlert("hivemill-planner", what+" ("+why+"). See `hivemill planner status`.")
+	r.printf("%s; owner alerted\n", what)
+	for _, w := range fresh {
+		told[strconv.FormatInt(w.ID, 10)] = true
 	}
 	var keep []string
 	for _, w := range work {
@@ -261,7 +282,11 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 	_ = r.Store.SetMeta("planner_resumes", strings.Join(recent, ","))
 	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
 	sid := r.Store.Meta("planner_sid")
-	kick := "The factory restarted your session after it was lost. Re-read the state and continue your role steps."
+	cause := "it was lost"
+	if why != "session lost" {
+		cause = "it was stuck: " + why
+	}
+	kick := "The factory restarted your session after " + cause + ". Re-read the state and continue your role steps."
 	if sid == "" {
 		kick = r.plannerKickoff()
 	}

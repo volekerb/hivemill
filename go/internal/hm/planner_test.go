@@ -853,6 +853,13 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		}
 	}
 	restarts := func(f *fakeHC) [2]int { return [2]int{f.count("kill"), f.count("run")} }
+	// passes runs the daemon every minute from `from`, with a last pass at `to`
+	passes := func(r *Runner, from, to time.Duration) {
+		for d := from; d < to; d += time.Minute {
+			r.PlannerPass(t0.Add(d))
+		}
+		r.PlannerPass(t0.Add(to))
+	}
 	why := func(t *testing.T, r *Runner, want string) {
 		b, err := os.ReadFile(r.Log.Path)
 		if err != nil || !strings.Contains(string(b), `"planner.restarted"`) || !strings.Contains(string(b), want) {
@@ -898,8 +905,7 @@ func TestPlannerWorkEscalates(t *testing.T) {
 			if !c.due {
 				deliver(t, s, 1, t0.Add(c.busy))
 			}
-			r.PlannerPass(t0)
-			r.PlannerPass(t0.Add(c.busy))
+			passes(r, 0, c.busy)
 			if got := restarts(f); got != [2]int{c.want, c.want} {
 				t.Fatalf("kill, run = %v, want %d each", got, c.want)
 			}
@@ -916,9 +922,18 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		f.terms[0].Status = "idle"
 		r.PlannerPass(t0.Add(time.Minute))
 		f.terms[0].Status = "working"
-		r.PlannerPass(t0.Add(2 * time.Minute))
+		passes(r, 2*time.Minute, 30*time.Minute)
 		_ = s.RedeliverPlannerWork("task.failed", "T-1") // now due
 		r.PlannerPass(t0.Add(31 * time.Minute))
+		if got := restarts(f); got != [2]int{} {
+			t.Fatalf("restarted: %v", got)
+		}
+	})
+
+	t.Run("a gap in the passes resets the busy time", func(t *testing.T) {
+		r, _, f := setup(t, "working")
+		r.PlannerPass(t0)
+		r.PlannerPass(t0.Add(2 * time.Hour))
 		if got := restarts(f); got != [2]int{} {
 			t.Fatalf("restarted: %v", got)
 		}
@@ -927,14 +942,18 @@ func TestPlannerWorkEscalates(t *testing.T) {
 	t.Run("alert once past the restart limit", func(t *testing.T) {
 		r, s, f := setup(t, "idle")
 		_ = s.SetMeta("planner_resumes", fmt.Sprintf("%d,%d,%d", t0.Unix(), t0.Unix(), t0.Unix()))
-		deliver(t, s, 3, t0)
+		_ = s.EnqueuePlannerWork("task.failed", "T-2")
+		work, _ := s.OpenPlannerWork()
+		for range 3 {
+			_ = s.DeliverPlannerWork([]int64{work[0].ID, work[1].ID}, t0)
+		}
 		for i := range 3 {
 			r.PlannerPass(t0.Add(time.Duration(901+1000*i) * time.Second))
 		}
 		var feed int
 		_ = s.db.QueryRow(`SELECT count(*) FROM owner_alert_feed WHERE kind='hivemill-planner'`).Scan(&feed)
 		log, err := os.ReadFile(r.Env.AlertLog())
-		if err != nil || feed != 1 || strings.Count(string(log), "planner stuck on work") != 1 {
+		if err != nil || feed != 1 || strings.Count(string(log), "planner stuck on work") != 1 || !strings.Contains(string(log), "and 1 more") {
 			t.Fatalf("want one alert, got %d feed rows, log %q %v", feed, log, err)
 		}
 		if got := restarts(f); got != [2]int{} || s.Meta("planner_lost") != "" {
