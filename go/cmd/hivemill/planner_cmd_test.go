@@ -49,8 +49,9 @@ func TestPlannerSessionPermissions(t *testing.T) {
 	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", "1. b - cmd:true => exit 0"); code != 3 || !strings.Contains(errs, "active run") {
 		t.Errorf("update of a running task: exit %d %q", code, errs)
 	}
-	// the owner answers
+	// the owner answers, from a shell that is not an agent session
 	t.Setenv("FACTORY_AGENT", "")
+	t.Setenv("CLAUDECODE", "")
 	if out := c.ok("ask", "answer", "2", "yes,", "ship", "it"); !strings.Contains(out, "question #2 answered") {
 		t.Errorf("answer: %q", out)
 	}
