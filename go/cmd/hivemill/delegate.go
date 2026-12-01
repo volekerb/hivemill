@@ -41,6 +41,9 @@ func stableStep(r *hm.Runner, args []string, actor string) string {
 		if arg(1) == "hook" {
 			return r.DelegateAgent(actor)
 		}
+		if arg(1) == "retry" { // gate retry T-1234
+			return task(arg(2))
+		}
 		return task(arg(1))
 	case "judge":
 		if arg(1) == "hook" {
