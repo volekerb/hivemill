@@ -1,7 +1,6 @@
 package affected
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,31 +62,5 @@ func TestNativeGoUnsupportedProject(t *testing.T) {
 	_, errs, rc := runGo(Main, "--root", f.dir, "--base", base, "--run")
 	if rc != 2 || !strings.Contains(errs, "gate_cmd") {
 		t.Fatalf("unsupported project: %d %s", rc, errs)
-	}
-}
-
-func TestSmokeConfigNativeReadOnly(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("FACTORY_HOME", home)
-	if _, ok := readSmokeConfig(); ok {
-		t.Fatal("missing database returned a value")
-	}
-	if _, err := os.Stat(filepath.Join(home, "db")); !os.IsNotExist(err) {
-		t.Fatal("read created database directory")
-	}
-	if err := os.Mkdir(filepath.Join(home, "db"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE config(key TEXT, value TEXT); INSERT INTO config VALUES('affected_smoke', 'test_custom.py')"); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", t.TempDir())
-	if value, ok := readSmokeConfig(); !ok || value != "test_custom.py" {
-		t.Fatalf("native read: %q %v", value, ok)
 	}
 }

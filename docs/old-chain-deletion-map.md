@@ -167,3 +167,10 @@ Python-parity tests. No current source, workflow, installer, or runtime caller
 remained; only the historical changelog named the command. Current CI and remote
 gates run Go packages directly. The Python shard harness is a separate remaining
 cleanup item, not an active dependency of a Go executable.
+
+T-2249 continuation: CI planning no longer reads Python test names, source
+mentions, imports, or smoke configuration. Removed the unreferenced Python
+module selector and its obsolete tests. The CI classifier uses native Go plans
+and expected-outcome tests, including its trusted-base build. Shared Python
+source parsing remains only for the separate risk classifier and must still be
+addressed before declaring the migration complete.
