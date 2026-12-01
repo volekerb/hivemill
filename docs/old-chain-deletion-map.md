@@ -243,3 +243,14 @@ the native loader. The macOS fixture resolves its temporary-directory symlink
 to match the loader's existing canonical-path output.
 The loader now shares the exporter's dangling-link-aware resolver and refuses
 resolution errors; a regression covers symlink loops as well.
+
+### Publishing helper retirement
+
+`ci/publish_repo.py` and its 25-test Python suite are retired. Native publishing
+contracts retain all six request bodies/order and reference refusals. Additional
+Go tests cover pre-call refusals, malformed frozen configuration/corrupt DB,
+masked scrub errors, idempotent application, failure after the first write,
+dry-run isolation and required-context names matching actual workflow jobs.
+The optional docs-only check is not required protection metadata; a renamed
+required Go job is detected. No metadata or live branch protection is changed.
+Owner publishing instructions and the guard's diagnostic name the native tool.
