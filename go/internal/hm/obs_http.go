@@ -89,6 +89,8 @@ type obsServer struct {
 	// boards are the last boards per project filter, served for summaryTTL like the summary
 	boardMu sync.Mutex
 	boards  map[string]*Board
+	capsWhy string // why dispatch is held, read at capsAt
+	capsAt  time.Time
 
 	hub *Hub // set when config obs_peers lists other factories
 }

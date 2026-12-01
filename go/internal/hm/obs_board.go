@@ -101,6 +101,16 @@ func lastEvent(t *ObsTask, names ...string) string {
 	return last
 }
 
+// dispatchBlock is why dispatch is held ("" when it is not). Reading the caps sums the week's session transcripts,
+// which takes seconds on a busy factory, so the answer is kept for a minute. The caller holds boardMu.
+func (s *obsServer) dispatchBlock() string {
+	if s.capsAt.IsZero() || s.now().Sub(s.capsAt) > time.Minute || s.now().Before(s.capsAt) {
+		caps := s.r.ReadCaps(s.now())
+		s.capsWhy, s.capsAt = caps.DispatchBlock(s.r.Store, ""), s.now()
+	}
+	return s.capsWhy
+}
+
 // board is the cached board of one project filter: one build serves every client for summaryTTL.
 func (s *obsServer) board(o *Obs, project string) *Board {
 	s.boardMu.Lock()
@@ -228,9 +238,10 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 	// queued: the todo tasks of the dispatched projects that never ran
 	if ready, blocked, err := r.Queue(csv(r.Store.Cfg("projects"))); err == nil {
 		readyCause := "Ready, waiting for a free session"
-		caps := r.ReadCaps(s.now())
-		if why := caps.DispatchBlock(r.Store, ""); why != "" {
-			readyCause = "Ready, dispatch held: " + truncate(why, 60)
+		if len(ready) > 0 {
+			if why := s.dispatchBlock(); why != "" {
+				readyCause = "Ready, dispatch held: " + truncate(why, 60)
+			}
 		}
 		for _, t := range ready {
 			pset[t.Project] = true
