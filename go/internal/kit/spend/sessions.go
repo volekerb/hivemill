@@ -24,7 +24,7 @@ func subagentOf(parts []string) (session string, workflow, ok bool) {
 // SessionCosts is the cost at API prices of each given session id, its subagent and Workflow agent transcripts
 // (see subagentOf) included. It reads only those files under root (~/.claude/projects).
 func SessionCosts(root string, sessions []string) map[string]Bucket {
-	out, _ := sessionCosts(context.Background(), root, sessions, false)
+	out, _ := sessionCosts(context.Background(), root, sessions, false, false)
 	return out
 }
 
@@ -34,10 +34,10 @@ func SessionCosts(root string, sessions []string) map[string]Bucket {
 // A valid empty transcript is zero usage. Callers must retain previous totals on
 // error. This is a local-file scan, not proof that remote usage has been synced.
 func SessionCostsComplete(ctx context.Context, root string, sessions []string) (map[string]Bucket, error) {
-	return sessionCosts(ctx, root, sessions, true)
+	return sessionCosts(ctx, root, sessions, true, false)
 }
 
-func sessionCosts(ctx context.Context, root string, sessions []string, strict bool) (map[string]Bucket, error) {
+func sessionCosts(ctx context.Context, root string, sessions []string, strict, all bool) (map[string]Bucket, error) {
 	want := map[string]bool{}
 	for _, s := range sessions {
 		want[s] = true
@@ -47,7 +47,7 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict bo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(want) == 0 {
+	if len(want) == 0 && !all {
 		return out, nil
 	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -67,7 +67,7 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict bo
 		if sub {
 			owner = session
 		}
-		if !want[owner] {
+		if !all && !want[owner] {
 			return nil
 		}
 		b := out[owner]
@@ -99,4 +99,10 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict bo
 		}
 	}
 	return out, nil
+}
+
+// AllSessionCostsComplete scans all local transcripts, including sessions with no
+// factory ownership. It has the same failure semantics as SessionCostsComplete.
+func AllSessionCostsComplete(ctx context.Context, root string) (map[string]Bucket, error) {
+	return sessionCosts(ctx, root, nil, true, true)
 }

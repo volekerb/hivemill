@@ -62,6 +62,8 @@ type Bucket struct {
 	Input          int64   `json:"input_tokens"`
 	Output         int64   `json:"output_tokens"`
 	CacheRead      int64   `json:"cache_read_tokens"`
+	CacheWrite5m   int64   `json:"-"` // accounting breakdown; CacheWrite is their sum
+	CacheWrite1h   int64   `json:"-"`
 	CacheWrite     int64   `json:"cache_write_tokens"`
 	Cost           float64 `json:"cost_usd"`
 	CacheWriteCost float64 `json:"cache_write_cost_usd"`
@@ -100,6 +102,8 @@ func (b *Bucket) add(r Request) {
 	b.Output += r.Usage.Output
 	b.CacheRead += r.Usage.CacheRead
 	b.CacheWrite += r.Usage.CacheWrite5m + r.Usage.CacheWrite1h
+	b.CacheWrite5m += r.Usage.CacheWrite5m
+	b.CacheWrite1h += r.Usage.CacheWrite1h
 	b.Cost += cost
 	b.CacheWriteCost += wcost
 	switch {

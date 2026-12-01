@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -621,6 +622,9 @@ func (r *Runner) Pass(startNew bool) error {
 		}
 	}
 	r.reconcileLessonMerges(runs)
+	if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
+		r.printf("goal token tally incomplete; cached totals retained\n")
+	}
 	if err := r.RevertCheck(); err != nil {
 		r.printf("revert check: %v\n", err)
 	}

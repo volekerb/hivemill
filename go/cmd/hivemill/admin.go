@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"factory/go/internal/hm"
@@ -231,7 +232,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 // cmdGoal is `hivemill goal new|list|show|close`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
-		"goal list [--status S] | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
+		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -288,6 +289,35 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "%s token limit: %d tokens (0 = disabled; advisory)\n", id, *limit)
+	case "tokens":
+		if len(args) != 2 || !goalRe.MatchString(args[1]) {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		id := strings.ToUpper(args[1])
+		org, err := s.GoalTokenOrg(id)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if org == "cursor" {
+			fmt.Fprintln(stdout, id+" uses agent-hours, not a Claude token tally")
+			return 0
+		}
+		snap, err := s.CachedGoalTokens()
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if snap == nil {
+			fmt.Fprintln(stdout, id+": no tally yet")
+			return 0
+		}
+		t, ok := snap.Goals[id]
+		if !ok {
+			fmt.Fprintln(stdout, id+": no tally yet")
+			return 0
+		}
+		fmt.Fprintf(stdout, "%s tally: %d tokens (local transcripts; cached %s)\n  input: %d\n  output: %d\n  cache_write_5m: %d\n  cache_write_1h: %d\n  cache_read: %d (printed apart; excluded from tally)\n  model-priced estimate: $%.6f (%d unpriced requests)\nunattributed: %d tokens (not counted in any goal)\n", id, t.Tally(), snap.ComputedAt.Format(time.RFC3339), t.Input, t.Output, t.CacheWrite5m, t.CacheWrite1h, t.CacheRead, t.Cost, t.Unpriced, snap.Unattributed.Tally())
+
 	case "show":
 		if len(args) != 2 || !goalRe.MatchString(args[1]) {
 			fmt.Fprintln(stderr, usage)

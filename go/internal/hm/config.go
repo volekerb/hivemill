@@ -12,6 +12,7 @@ import (
 // Defaults are the runner's own config keys (table hm_config). They are independent of the old pipeline's caps
 // (max_live_agents, max_total_claude, dispatch_max_per_tick are never read).
 var Defaults = map[string]string{
+	"goal_token_tally_s": "0", // cached local-transcript tally interval; 0 disables scans
 	// the PR flow controller (docs/pr-flow.md)
 	"ci_queue_max_min": "40", "merge_train": "3", "stale_pr_min": "90",
 	"max_concurrent": "2",                 // working runs at one time (working, judging)

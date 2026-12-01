@@ -81,3 +81,28 @@ Every request falls in exactly one cost bucket, and the three add up to the tota
 Prices come from `go/internal/tokens/prices.go`, the same table as the factory's token view, `web/prices.py`. Fable 5.2 was missing from both until 2026-11-17, so the factory view showed its cost as "n/a".
 
 Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.local/share/hivemill/bin/hm-spend ./cmd/hm-spend` with Go 1.27, or cross-build with `GOOS=darwin GOARCH=arm64`. The command reads only transcripts and settings files: no factory DB, no network.
+
+## Native cached goal totals
+
+`hivemill config goal_token_tally_s 600` enables a local-transcript scan at most
+once per interval during runner passes; the default `0` disables scanning.
+`hivemill goal tokens G-001` reads the last successful SQLite snapshot without
+opening transcripts. The timestamp is part of the output: a cached value is not
+necessarily current. A new goal or an uncomputed snapshot says `no tally yet`.
+
+The advisory tally is input + output + 5-minute and 1-hour cache writes. Cache
+reads are shown separately and excluded. Dollar figures are **model-priced
+estimates**, not actual billed spend; unpriced requests are reported separately.
+Native session-to-task ownership takes precedence over historical agent rows.
+Unambiguous historical session/goal links remain usable; conflicting links and
+unknown sessions are unattributed. Cursor goals retain their agent-hours notice.
+
+The scan includes locally available parent, subagent, and workflow transcripts.
+It does not prove that remote transcripts have synchronized. Missing registered
+native sessions, unreadable files, malformed records, cancellation, or ownership
+changes prevent replacement of the previous snapshot. Historical agents without
+local transcripts are outside this available-log scope. Scans check a two-minute
+context deadline between file reads and transcript lines; this is not an OS-level
+interrupt for a blocked filesystem read. Failed attempts also consume the interval,
+and failure events are emitted at most hourly. Tallying is advisory and does not
+stop dispatch. Automatic limit warnings are not enabled by this tally change.
