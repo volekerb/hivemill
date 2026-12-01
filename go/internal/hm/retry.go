@@ -78,6 +78,9 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if why := r.taskBudgetReason(id); why != "" {
+		return "", fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	old, _ := r.Store.Run(id)
 	switch {
 	case old == nil:

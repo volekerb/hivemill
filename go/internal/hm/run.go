@@ -197,6 +197,9 @@ func (r *Runner) Start(id string) error {
 	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
 		return fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`):\n  - %s", ErrRefused, id, id, strings.Join(probs, "\n  - "))
 	}
+	if why := r.taskBudgetReason(id); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	ciNone, err := r.ciMode(t.Project)
 	if err != nil {
 		return err
