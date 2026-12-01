@@ -90,6 +90,8 @@ A removed `deny` or `ask` rule, an added `allow` rule, a removed hook, a removed
 
 ## How reviewers use it
 
+Since T-2255 there is no `guard-diff` log to read: review the guard or settings diff itself. The steps below describe the review while the job existed.
+
 1. Read the `guard-diff` job's real-corpus step log for the PR head (do not run the tool locally).
 2. Check that the PR body pastes the summary and every LOOSENED/TIGHTENED line.
 3. Reject an unplanned LOOSENED line. A planned loosening must be named in the spec and ships as its own task (L-026).

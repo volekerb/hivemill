@@ -135,7 +135,8 @@ the judge uses the GitHub-checks path and no `gate_runs` row is read or written 
 To make factory local with one GitHub smoke check (director/owner decision, not done by T-1634):
 
 ```
-factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh'
+factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh' \
+    --gate-count-cmd 'bash $FACTORY_MAIN/ci/remote_gate.sh --count'
 factory project update factory --required-checks smoke
 factory config gate_fast_projects ''   # else every gate run is the fast command, not the full suite
 ```
