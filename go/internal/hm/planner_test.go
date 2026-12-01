@@ -178,6 +178,38 @@ func TestPlannerHeard(t *testing.T) {
 	}
 }
 
+// A none_startable that flaps through drain does not wake again, holds while every slot is busy, and wakes once more
+// when it still holds after the quiet window.
+func TestPlannerPassFlappingLevel(t *testing.T) {
+	r, s, f := queueFixture(t)
+	_ = s.SetMeta("planner", "on")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	for _, id := range []string{"T-0001", "T-0005"} {
+		_ = s.UpdateTask(id, map[string]any{"depends_on": `["T-0099"]`})
+	}
+	t0 := time.Now()
+	step := func(at time.Duration, wakes int, present bool) {
+		t.Helper()
+		r.PlannerPass(t0.Add(at))
+		lv, err := r.PlannerLevels()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(f.sent()); n != wakes || strings.Contains(strings.Join(lv, " "), "none_startable") != present {
+			t.Fatalf("at %s: %d wakes, want %d; levels %v", at, n, wakes, lv)
+		}
+	}
+	step(0, 1, true)
+	_ = s.SetMeta("drain", "on")
+	step(20*time.Minute, 1, false)
+	_ = s.SetMeta("drain", "off")
+	step(22*time.Minute, 1, true)
+	_ = s.SetCfg("max_concurrent", "1")
+	_ = s.PutRun(&Run{Task: "T-0098", Goal: "G-001", Project: "www", State: Working})
+	step(24*time.Minute, 1, true)
+	step(2*time.Hour, 2, true)
+}
+
 // The daemon's planner pass wakes once, coalesces what happens in the next 10 minutes into one wake, never wakes for an
 // unchanged state, and waits while the planner works.
 func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
@@ -232,7 +264,7 @@ func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
 	if got := f.sent(); len(got) != 3 || !strings.Contains(got[2], "task.failed:T-0005") || strings.Contains(got[2], "T-0001") {
 		t.Fatalf("wake after busy: %q", got)
 	}
-	// a refilled queue changes the levels but needs no wake; when it runs low again, that is news
+	// a refilled queue changes the levels but needs no wake
 	addReady(t, s, 3)
 	r.PlannerPass(t0.Add(60 * time.Minute))
 	if n := len(f.sent()); n != 3 {

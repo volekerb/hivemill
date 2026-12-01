@@ -224,6 +224,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		if d.Advance {
 			_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 			_ = r.Store.SetMeta("planner_fp", d.Fingerprint)
+			_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), nil, now, quiet)) // expire old keys
 			_ = r.Store.SetMeta("planner_pending", "")
 		} else {
 			_ = r.Store.SetMeta("planner_pending", d.Why+": "+strings.Join(d.Reasons, " "))
@@ -435,7 +436,7 @@ func parseHeard(s string) map[string]time.Time {
 	return out
 }
 
-// markHeard is planner_heard after a delivered wake with these levels; keys older than quiet are dropped.
+// markHeard is planner_heard with these levels (those of a delivered wake) heard now; keys older than quiet are dropped.
 func markHeard(prev string, levels []string, now time.Time, quiet time.Duration) string {
 	heard := parseHeard(prev)
 	for _, x := range levels {
