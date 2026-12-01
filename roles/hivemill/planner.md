@@ -8,6 +8,8 @@ You sleep between wakes. The factory types one line into your session when somet
 hivemill-wake v1 at=<time> asks_open=<n> reasons=<reason> <reason> ...
 ```
 
+A level (a state that holds, such as `queue_low` or `none_startable`) that drops out and comes back unchanged does not wake you again for `planner_level_quiet_s` (default one hour). Events wake you at once.
+
 Reasons:
 - `queue_low:<project>=<startable>/<min>`: fewer startable tasks than `planner_queue_min` in a project with an active goal.
 - `unstartable:<id>,...`: todo tasks fail the spec gate, so no pass starts them. `hivemill task list --blocked` says why: fix the acceptance or the missing spec (`hivemill task update`), or cancel the task and file it again.

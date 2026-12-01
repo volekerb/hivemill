@@ -126,6 +126,58 @@ func TestDecideWake(t *testing.T) {
 	}
 }
 
+// flapPass runs a planner pass's decision over the meta it keeps: present at t0, absent a minute later, present again
+// after back. It returns the decision on the return.
+func flapPass(back time.Duration, events ...string) WakeDecision {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	quiet := time.Hour
+	low, none := "queue_low:www=0/3", "none_startable:todo=6,blocked_by_deps=6,blocked_by_lint=0"
+	first := DecideWake(WakeInput{Now: t0, Levels: []string{low, none}, Quiet: quiet, Idle: true})
+	heard := markHeard("", []string{low, none}, t0, quiet)
+	gone := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{low}, LastFingerprint: first.Fingerprint, LastHeard: heard,
+		Quiet: quiet, Idle: true})
+	return DecideWake(WakeInput{Now: t0.Add(back), Levels: []string{low, none}, Events: events, LastFingerprint: gone.Fingerprint,
+		LastHeard: heard, Quiet: quiet, Idle: true})
+}
+
+func TestDecideWakeFlapQuiet(t *testing.T) {
+	d := flapPass(2 * time.Minute)
+	if d.Wake || !d.Advance {
+		t.Fatalf("a flapping level woke: %+v", d)
+	}
+	if strings.Contains(d.Fingerprint, "none_startable") {
+		t.Errorf("a quiet level must stay out of the fingerprint, or it never wakes again: %q", d.Fingerprint)
+	}
+}
+
+func TestDecideWakeFlapAfterQuiet(t *testing.T) {
+	if d := flapPass(time.Hour); !d.Wake {
+		t.Fatalf("the level did not wake after the window: %+v", d)
+	}
+}
+
+func TestDecideWakeEventStillWakes(t *testing.T) {
+	d := flapPass(2*time.Minute, "task.failed:T-1")
+	if !d.Wake || !strings.Contains(strings.Join(d.Reasons, " "), "task.failed:T-1") {
+		t.Fatalf("an event inside the window did not wake: %+v", d)
+	}
+}
+
+// A key holds "=" (queue_low counts), a new key is news inside the window, and old keys are dropped.
+func TestPlannerHeard(t *testing.T) {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	heard := markHeard("goal_done:G-001=1", []string{"queue_low:www=0/3"}, t0, time.Hour)
+	if want := fmt.Sprintf("queue_low:www=0/3=%d", t0.Unix()); heard != want {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	for level, wake := range map[string]bool{"queue_low:www=0/3": false, "queue_low:www=1/3": true, "queue_low:api=0/3": true,
+		"none_startable:todo=1,blocked_by_deps=1,blocked_by_lint=0": true} {
+		if d := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{level}, LastHeard: heard, Quiet: time.Hour, Idle: true}); d.Wake != wake {
+			t.Errorf("%s: wake=%v, want %v", level, d.Wake, wake)
+		}
+	}
+}
+
 // The daemon's planner pass wakes once, coalesces what happens in the next 10 minutes into one wake, never wakes for an
 // unchanged state, and waits while the planner works.
 func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {

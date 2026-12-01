@@ -216,7 +216,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if ts, err := strconv.ParseInt(r.Store.Meta("planner_last_wake"), 10, 64); err == nil {
 		last = time.Unix(ts, 0)
 	}
+	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: levels, Events: evs, LastFingerprint: r.Store.Meta("planner_fp"),
+		LastHeard: r.Store.Meta("planner_heard"), Quiet: quiet,
 		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
 	if !d.Wake {
 		if d.Advance {
@@ -241,6 +243,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	r.enqueuePlannerWork(evs, nil, false)
 	_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 	_ = r.Store.SetMeta("planner_fp", d.Fingerprint)
+	_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), levels, now, quiet))
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons}})
@@ -310,7 +313,9 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 type WakeInput struct {
 	Now, LastWake   time.Time
 	Levels, Events  []string
-	LastFingerprint string // the levels the planner last heard about
+	LastFingerprint string        // the levels the planner last heard about
+	LastHeard       string        // when each level key was last in a delivered wake (markHeard)
+	Quiet           time.Duration // a level key heard this recently is no news
 	MinGap          time.Duration
 	Idle, Force     bool // Idle: the planner waits for input; Force: a manual wake (no debounce, no busy check)
 }
@@ -326,7 +331,8 @@ type WakeDecision struct {
 
 // DecideWake is the pure wake rule: wake when an event happened or a level appeared that the planner has not heard about,
 // at most once per MinGap and only while the planner is idle. A level that has not changed never wakes it again, and
-// neither does one that went away.
+// neither does one that went away. A level that comes back within Quiet of the last wake that carried it is no news
+// either; it stays out of the fingerprint, so it wakes once if it still holds after Quiet.
 func DecideWake(in WakeInput) WakeDecision {
 	levels := append([]string(nil), in.Levels...)
 	sort.Strings(levels)
@@ -336,10 +342,18 @@ func DecideWake(in WakeInput) WakeDecision {
 		heard[levelKey(x)] = true
 	}
 	changed := len(in.Events) > 0
-	for _, x := range levels {
-		changed = changed || !heard[levelKey(x)] // a level that went away (a refilled queue) is no news
+	last := parseHeard(in.LastHeard)
+	var known []string
+	for _, x := range levels { // a level that went away (a refilled queue) is no news
+		k := levelKey(x)
+		if heard[k] {
+			known = append(known, x)
+		} else if at, ok := last[k]; !ok || in.Now.Sub(at) >= in.Quiet {
+			changed = true
+		}
 	}
 	if !changed && !in.Force {
+		d.Fingerprint = strings.Join(known, " ")
 		d.Advance, d.Why = true, "nothing changed"
 		return d
 	}
@@ -404,6 +418,37 @@ func levelKey(level string) string {
 		return "none_startable"
 	}
 	return level
+}
+
+// parseHeard reads meta planner_heard: space-separated key=unix pairs. A key may hold "=" itself, so the last one splits.
+func parseHeard(s string) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, x := range strings.Fields(s) {
+		i := strings.LastIndex(x, "=")
+		if i < 0 {
+			continue
+		}
+		if ts, err := strconv.ParseInt(x[i+1:], 10, 64); err == nil {
+			out[x[:i]] = time.Unix(ts, 0)
+		}
+	}
+	return out
+}
+
+// markHeard is planner_heard after a delivered wake with these levels; keys older than quiet are dropped.
+func markHeard(prev string, levels []string, now time.Time, quiet time.Duration) string {
+	heard := parseHeard(prev)
+	for _, x := range levels {
+		heard[levelKey(x)] = now
+	}
+	var out []string
+	for k, at := range heard {
+		if now.Sub(at) < quiet {
+			out = append(out, fmt.Sprintf("%s=%d", k, at.Unix()))
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
 }
 
 // maxUnstartableIDs keeps the unstartable reason inside the wake line.
