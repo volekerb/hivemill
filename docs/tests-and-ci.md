@@ -163,3 +163,19 @@ model-validation and factory-key tests remain. This is not parity with legacy
 flags JSON, promotion metadata, or the old any-role flags-read permission; those
 interfaces are not part of `hivemill config`. This retirement does not remove or
 change role, settings, skill, or legacy registry assets.
+
+## Retired Python daemon gate cases
+
+Thirteen methods in `test_gate.py` tested the old mechanical-merge subprocess
+launcher (two), Python web-server PID file (four), a source-text assertion about
+`nice` (one), and hidden tick-phase deadline flags (six). These implementations
+are retired. The rest of the mixed gate module remains, including memory, usage,
+process identity, temporary-filesystem floors, and placement checks.
+
+Native daemon exclusion and takeover are covered by `TestDaemonRefusesSecondWriter`
+and `TestDaemonTakeOver`; native service rendering by
+`TestDaemonPlistRendersForAStandaloneHome`, `TestLaunchdDaemonPlist`, and
+`TestObsServiceNextToTheDaemon`. Background-job survival and PID reuse have native
+local-CI tests. These are native lifecycle contracts, not assertions that the old
+serve PID-file protocol, hidden tick deadline, or detached merge launcher survive.
+No runtime code, resource limits, process-identity checks, roles, or settings change.
