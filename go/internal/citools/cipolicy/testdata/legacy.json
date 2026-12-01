@@ -1,0 +1,340 @@
+[
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:10: runs-on '${{ matrix.os }}' is not a free standard runner (ubuntu-22.04, ubuntu-24.04, ubuntu-latest)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest-8-cores\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:10: runs-on 'ubuntu-latest-8-cores' is not a free standard runner (ubuntu-22.04, ubuntu-24.04, ubuntu-latest)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    'runs-on': self-hosted\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:10: runs-on 'self-hosted' is not a free standard runner (ubuntu-22.04, ubuntu-24.04, ubuntu-latest)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest # standard\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:10: runs-on 'self-hosted' is not a free standard runner (ubuntu-22.04, ubuntu-24.04, ubuntu-latest)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-22.04\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  push:\n    tags: ['v*']\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request_target:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:3: trigger 'pull_request_target' not allowed (runs with a write token / secrets on fork code)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  schedule:\n    - cron: '0 0 * * *'\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:5: trigger 'schedule' not allowed (burns minutes unattended)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_run:\n    workflows: [x]\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:5: trigger 'workflow_run' not allowed (runs with a write token / secrets on fork code)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non: [push, workflow_run]\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:2: trigger 'workflow_run' not allowed (runs with a write token / secrets on fork code)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:1: no top-level permissions: block (add 'permissions: {contents: read}')"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      contents: write\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:11: permissions grant 'write' (read-only only; contents: write needs a push-tags or workflow_dispatch workflow)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  push:\n    tags: ['v*']\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      contents: write\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: write\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:7: permissions grant 'write' (read-only only; contents: write needs a push-tags or workflow_dispatch workflow)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:6: permissions grant 'write-all' (read-only only; contents: write needs a push-tags or workflow_dispatch workflow)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo x\n        env:\n          A: ${{ secrets.GITHUB_TOKEN }}\n          B: ${{ github.token }}\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo x\n        env:\n          K: ${{ secrets.DEPLOY_KEY }}\n",
+    "want": [
+      "w.yml:14: secret reference not allowed (only secrets.GITHUB_TOKEN or github.token)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    secrets: inherit\n    steps:\n      - run: echo hi\n",
+    "want": [
+      "w.yml:10: 'secrets: inherit' not allowed"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ toJSON(secrets) }}\n",
+    "want": [
+      "w.yml:12: secret reference not allowed (only secrets.GITHUB_TOKEN or github.token)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo a\n          echo \"${{ github.head_ref }}\"\n",
+    "want": [
+      "w.yml:14: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"$T\"\n        env:\n          T: ${{ github.head_ref }}\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          T: ${{ github.event.pull_request.title }}\n          H: ${{ github.head_ref }}\n        run: echo \"$T\"\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/x@v1\n        with:\n          n: ${{ github.event.issue.number }}\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.event.pull_request.title }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.event.issue.body }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.head_ref }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.event['pull_request'].title }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github['event']['pull_request']['title'] }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.event.pull_request[\"body\"] }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github['head_ref'] }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github . head_ref }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          T: ${{ format('{0}', github.head_ref) }}\n          U: ${{ github.event['pull_request'].title }}\n        run: echo \"$T\"\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ format('{0}', github.head_ref) }}\n",
+    "want": [
+      "w.yml:12: fork-controlled expression inside run: (move it to env:)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ format('{0}', github.run_id) }} ${{ github['run_id'] }}\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    uses: volekerb/repo/.github/workflows/x.yml@v1\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    uses: evil/repo/.github/workflows/x.yml@v1\n",
+    "want": [
+      "w.yml:10: uses 'evil/repo/.github/workflows/x.yml@v1': owner 'evil' is not allowed (actions, github, volekerb)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    uses: volekerb/repo/.github/workflows/x.yml@main\n",
+    "want": [
+      "w.yml:10: uses 'volekerb/repo/.github/workflows/x.yml@main' is not pinned (use a version tag like v4 or a full commit sha, not 'main')"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    uses: volekerb/repo/.github/workflows/x.yml\n",
+    "want": [
+      "w.yml:10: uses 'volekerb/repo/.github/workflows/x.yml' must be OWNER/REPO[/path]@<tag or sha>"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4 # note\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/local\n",
+    "want": []
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@main\n",
+    "want": [
+      "w.yml:12: uses 'actions/checkout@main' is not pinned (use a version tag like v4 or a full commit sha, not 'main')"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout\n",
+    "want": [
+      "w.yml:12: uses 'actions/checkout' must be OWNER/REPO[/path]@<tag or sha>"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: evil/tool@v1\n",
+    "want": [
+      "w.yml:12: uses 'evil/tool@v1': owner 'evil' is not allowed (actions, github, volekerb)"
+    ]
+  },
+  {
+    "kind": "workflow",
+    "text": "name: t\non:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: oci://alpine:3\n",
+    "want": [
+      "w.yml:12: uses 'oci://alpine:3' must be OWNER/REPO[/path]@<tag or sha>"
+    ]
+  },
+  {
+    "kind": "dependabot",
+    "text": "version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: \"/\"\n    schedule:\n      interval: daily\n",
+    "want": [
+      "w.yml:6: interval must be weekly"
+    ]
+  },
+  {
+    "kind": "dependabot",
+    "text": "version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: \"/\"\n    schedule:\n      interval: weekly\n  - package-ecosystem: pip\n    schedule:\n      interval: weekly\n",
+    "want": [
+      "w.yml:7: only the github-actions ecosystem is allowed"
+    ]
+  },
+  {
+    "kind": "dependabot",
+    "text": "version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: \"/\"\n    schedule:\n      interval: weekly\n",
+    "want": []
+  }
+]

@@ -26,6 +26,8 @@ func TestChecks(t *testing.T) {
 			t.Fatalf("%s: %v", b, e)
 		}
 	}
+	put(".github/workflows/test.yml", "on: pull_request\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n")
+	put(".github/dependabot.yml", "updates:\n  - package-ecosystem: github-actions\n    schedule:\n      interval: weekly\n")
 	put("roles/_common.md", "common")
 	put("roles/task.md", "small")
 	put("docs/example.md", "Title\n=======\ntext "+strings.Repeat("<", 7)+" in prose\n")
@@ -37,8 +39,9 @@ func TestChecks(t *testing.T) {
 	}
 	put("docs/example.md", strings.Repeat("<", 7)+" HEAD\n")
 	put("roles/task.md", strings.Repeat("a", 11413))
+	put(".github/workflows/test.yml", "on: pull_request\npermissions: {}\njobs:\n  a:\n    runs-on: paid-runner\n")
 	hits, e := Check(root)
-	if e != nil || len(hits) != 2 {
+	if e != nil || len(hits) != 3 {
 		t.Fatalf("bad: %v %v", hits, e)
 	}
 }

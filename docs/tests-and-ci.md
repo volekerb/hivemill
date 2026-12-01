@@ -104,7 +104,7 @@ cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./...
 
 Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything. Measured hook latency: `docs/worker-guard-go.md` ("Latency").
 
-Cost and fork-safety policy for these workflows (free runners only, `tests/test_ci_policy.py`): [ci-cost.md](ci-cost.md).
+Cost and fork-safety policy for these workflows (free runners only, `go/internal/citools/cipolicy`): [ci-cost.md](ci-cost.md).
 
 ### Run budget: deep run (owner 2026-11-17, T-2255)
 
@@ -179,3 +179,5 @@ and `TestDaemonTakeOver`; native service rendering by
 local-CI tests. These are native lifecycle contracts, not assertions that the old
 serve PID-file protocol, hidden tick deadline, or detached merge launcher survive.
 No runtime code, resource limits, process-identity checks, roles, or settings change.
+
+CI policy migration: the 35 methods in `tests/test_ci_policy.py` are retired. Native `cipolicy` preserves 54 frozen workflow/Dependabot cases from the 32 fixture methods and replaces the three repository/good-fixture checks with native repository checks plus the same clean fixture. The checker now also runs through `ci-hygiene`; runner routing and the hosted-only allowlist are unchanged.
