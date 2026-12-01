@@ -24,6 +24,7 @@
  "test_clean.py": 18.0,
  "test_clean_clones.py": 10.2,
  "test_clean_remote_branch.py": 5.6,
+ "test_cli_lazy_imports.py": 0.8,
  "test_cli_stub.py": 0.1,
  "test_clone_trust.py": 2.5,
  "test_compact_show.py": 0.8,
