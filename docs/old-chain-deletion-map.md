@@ -203,3 +203,18 @@ and owner escalation. The native affected-runner and baseline-helper suites
 cover the current validation commands. This retirement does not claim one-to-one
 compatibility with the old gate database or CLI. The remaining Python harness
 and its callers still need retirement before deleting the legacy runtime.
+
+### Legacy hierarchy and spawn tests
+
+Retired `test_orgs.py` (36 collected cases), `test_lead_visibility.py` (7),
+`test_model_routing.py` (11), and `test_cursor_pane_limits.py` (3). These exercised
+legacy org-prefixed role spawning, hierarchy message routing, parked leads,
+role-specific spawn/relaunch configuration and tick-to-director pane alerts.
+No kept tests import their helper classes or functions. Roles, settings, skills
+and their separate tests remain available for experimentation.
+
+This does not remove current model or resource protections: Go runner tests
+retain model/Fable refusal, planner settings, usage caps and multi-machine usage
+selection. `go/internal/tokens/cursorlimits_test.go` retains the native pane-limit
+parser cases. These native contracts replace the old orchestration path; they
+do not promise compatibility with its org commands or team tables.
