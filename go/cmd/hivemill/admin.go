@@ -417,7 +417,7 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
-	"task retry T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -717,6 +717,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				fmt.Fprintf(stdout, "last gate block: %s %s\n", oneLine(b.TS, 40), or(gateProblems(b.Problems), "(no reason recorded)"))
 			}
 		}
+		if err := r.PrintRunHistory(id, stdout); err != nil {
+			return fail(stderr, err)
+		}
 	case "update":
 		id, ok := idArg()
 		if !ok {
@@ -842,14 +845,20 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 		}
 		repoint(r, stderr)
-	case "retry":
-		fs := newFlags("task retry", stderr)
+	case "retry", "requeue":
+		fs := newFlags("task "+args[0], stderr)
 		note := fs.String("note", "", "what the next attempt must fix; goes into its kickoff")
 		if len(args) < 2 || !taskRe.MatchString(strings.ToUpper(args[1])) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
 		}
-		out, err := r.Retry(strings.ToUpper(args[1]), *note)
+		var out string
+		var err error
+		if args[0] == "requeue" {
+			out, err = r.Requeue(strings.ToUpper(args[1]), *note)
+		} else {
+			out, err = r.Retry(strings.ToUpper(args[1]), *note)
+		}
 		if err != nil {
 			return fail(stderr, err)
 		}

@@ -70,3 +70,5 @@ Never cancel a held run's task: the owner merges or closes its PR. Its question 
 - You never edit files, never touch a running task (`task update` is refused while its run is active), and never mark a task `done` or `in_progress`: the runner does that.
 - Never write "a denied command stays denied: stop and report" (or similar) into a spec. The task role already forbids retrying a denied command; a spec that orders a stop on any denial makes sessions stall on fixable blocks (2026-11-26: 8 stalled runs).
 - The repos are public. Write no hostnames, IP addresses, personal names or private terms in tasks, goals or questions.
+
+`hivemill task requeue T-NNNN --note TEXT` uses the same retry limits, cumulative task budget and owner-hold checks as retry, and keeps run history and the PR. Only the owner may reopen a cancelled task; closed or merged PRs still refuse. Never use requeue to bypass a retry refusal.

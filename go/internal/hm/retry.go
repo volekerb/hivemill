@@ -73,7 +73,18 @@ func stoppedOwnerHold(x *Run) bool {
 // Retry sets a failed task back to todo, or restarts a stopped run of a todo task, so the next pass starts it again on
 // its branch and PR. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
 // held run, a PR the owner closed, a failed run past retry_max retries, and criteria that fail the spec gate.
-func (r *Runner) Retry(id, note string) (string, error) {
+func (r *Runner) Retry(id, note string) (string, error) { return r.retryTask(id, note, false) }
+
+// Requeue preserves retry limits and history. Only the owner may reopen a cancelled task.
+func (r *Runner) Requeue(id, note string) (string, error) { return r.retryTask(id, note, true) }
+
+func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
+	l := r.lock(id, false)
+	if l == nil {
+		return "", fmt.Errorf("%w: %s is busy", ErrRefused, id)
+	}
+	defer l.Close()
+
 	t, err := r.Store.Task(id)
 	if err != nil {
 		return "", err
@@ -81,7 +92,27 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	if why := r.taskBudgetReason(id); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
-	old, _ := r.Store.Run(id)
+	reopen := requeue && t.Status == "cancelled"
+	if reopen && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return "", fmt.Errorf("%w: only the owner may requeue a cancelled task", ErrRefused)
+	}
+	old, err := r.Store.Run(id)
+	if err != nil {
+		return "", err
+	}
+	if reopen && old == nil {
+		if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+			return "", fmt.Errorf("%w: task fails the spec gate", ErrRefused)
+		}
+		if _, err := r.requeuePR(t); err != nil {
+			return "", err
+		}
+		initial := retryMark{Of: "initial", Note: strings.TrimSpace(note)}
+		if err := r.saveRetryState(t, nil, &initial); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s requeued; it starts on the next pass\n", id), nil
+	}
 	switch {
 	case old == nil:
 		return "", fmt.Errorf("%w: %s has never run: a todo task starts on its own", ErrRefused, id)
@@ -89,7 +120,7 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return "", fmt.Errorf("%w: %s has an active run (%s)", ErrRefused, id, old.State)
 	case stoppedOwnerHold(old):
 		return "", fmt.Errorf("%w: %s was held for the owner when run stop ended it: ask the owner", ErrRefused, id)
-	case old.State == Cancelled && old.Eval:
+	case old.Eval:
 		return "", fmt.Errorf("%w: %s's stopped run is an eval run, which is never merged: start the eval again", ErrRefused, id)
 	case heldForOwner(old):
 		return "", fmt.Errorf("%w: %s is held for the owner: the owner merges or closes its PR", ErrRefused, id)
@@ -97,9 +128,9 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return "", fmt.Errorf("%w: %s's run is %s; only a failed or stopped run is retried", ErrRefused, id, old.State)
 	case strings.HasPrefix(old.FailReason, "the owner closed"):
 		return "", fmt.Errorf("%w: the owner closed %s's PR: ask the owner before working on it again", ErrRefused, id)
-	case t.Status == "done" || t.Status == "cancelled":
+	case t.Status == "done" || (t.Status == "cancelled" && !reopen):
 		return "", fmt.Errorf("%w: %s is %s", ErrRefused, id, t.Status)
-	case old.State == Cancelled && t.Status != "todo":
+	case old.State == Cancelled && t.Status != "todo" && !reopen:
 		return "", fmt.Errorf("%w: %s's run is stopped but the task is %s, not todo", ErrRefused, id, t.Status)
 	}
 	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
@@ -107,7 +138,12 @@ func (r *Runner) Retry(id, note string) (string, error) {
 			ErrRefused, id, id)
 	}
 	pr := ""
-	if old.State == Cancelled { // no pass watches a stopped run, so its PR may have been closed or merged since
+	if requeue {
+		pr, err = r.requeuePR(t)
+		if err != nil {
+			return "", err
+		}
+	} else if old.State == Cancelled { // no pass watches a stopped run, so its PR may have been closed or merged since
 		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", taskBranch(t), "--state", "all", "--json", "state",
 			"-q", ".[0].state")
 		if rc != 0 {
@@ -119,6 +155,11 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	}
 	m := r.retryMark(id)
 	if m.Of == old.Dispatched {
+		if reopen {
+			if err := r.saveRetryState(t, old, &m); err != nil {
+				return "", err
+			}
+		}
 		if note != "" && note != m.Note {
 			m.Note = note
 			if err := r.saveRetry(id, m); err != nil {
@@ -131,7 +172,7 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return fmt.Sprintf("%s already retried (attempt %d); it starts on the next pass\n", id, m.N+1), nil
 	}
 	max := cfgInt(r.Store, "retry_max")
-	stopped := stoppedRun(old)
+	stopped := stoppedRun(old) && !reopen
 	if !stopped && m.N >= max {
 		return "", fmt.Errorf("%w: %s was retried %d times (retry_max %d): ask the owner (`hivemill ask add --task %s ...`)",
 			ErrRefused, id, m.N, max, id)
@@ -144,10 +185,7 @@ func (r *Runner) Retry(id, note string) (string, error) {
 	if !stopped {
 		m.N++
 	}
-	if err := r.saveRetry(id, m); err != nil {
-		return "", err
-	}
-	if err := r.Store.TaskStatus(id, "todo", ""); err != nil {
+	if err := r.saveRetryState(t, old, &m); err != nil {
 		return "", err
 	}
 	_ = r.Log.Emit("task.retried", old, Event{Data: map[string]any{"attempt": m.N + 1, "failed": truncate(old.FailReason, 300),
