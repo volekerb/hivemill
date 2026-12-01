@@ -9,8 +9,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-import guard_impl
-from guard_impl import hook_run
+import go_guard as guard_impl
+from go_guard import hook_run
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "roles", "hooks", "worker-guard.py")

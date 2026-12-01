@@ -11,24 +11,24 @@ import (
 	"unicode/utf8"
 )
 
-// Go port of roles/hooks/boss-inbox.py (G-048 P2a): the UserPromptSubmit hook of the boss pane. It runs
-// `factory inbox --limit 1000` and hands the output to the model as additionalContext. It always exits 0 and never
+// Go port of the historical boss inbox hook (G-048 P2a): the UserPromptSubmit hook of the boss pane. It runs
+// `hivemill inbox --limit 1000` and hands the output to the model as additionalContext. It always exits 0 and never
 // blocks the owner's prompt; an empty inbox, a missing or failing factory, or a timeout prints nothing.
 
 const (
 	bossInboxLimit  = 8000
 	bossInboxHeader = "Factory inbox (read automatically with this owner message; act on it and report in this same reply):"
-	bossInboxTail   = "\n(truncated; run factory inbox --all)"
+	bossInboxTail   = "\n(truncated; run hivemill inbox --all)"
 )
 
-// InboxRunner returns the stdout and exit code of `factory inbox --limit 1000`, or an error when it cannot run.
+// InboxRunner returns the stdout and exit code of `hivemill inbox --limit 1000`, or an error when it cannot run.
 type InboxRunner func() (stdout []byte, code int, err error)
 
-// ExecInbox runs the real factory CLI with the hook's 8 second timeout.
+// ExecInbox runs the native hivemill CLI with the hook's 8 second timeout.
 func ExecInbox() ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "factory", "inbox", "--limit", "1000")
+	cmd := exec.CommandContext(ctx, "hivemill", "inbox", "--limit", "1000")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()

@@ -69,11 +69,13 @@ type Run struct {
 	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
 	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
 	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
-	LongPct        int    `json:",omitempty"`
-	LongResumed    string `json:",omitempty"`
-	LongSendFailed string `json:",omitempty"` // the first time that message could not be sent
-	HookStarted    string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
-	RescuedHead    string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	LongPct           int    `json:",omitempty"`
+	LongResumed       string `json:",omitempty"`
+	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
+	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
+	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
+	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -167,6 +169,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addCIGate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
+	}
+	if err := addGoalTokenLimit(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
 	}
 	if err := closeSentPlannerWork(db); err != nil {
 		db.Close()

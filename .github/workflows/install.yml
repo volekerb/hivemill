@@ -48,9 +48,9 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o "$RUNNER_TEMP/rel/hivemill-install-linux-amd64" ./cmd/hivemill-install)
           sum=$(sha256sum "$RUNNER_TEMP/rel/hivemill-install-linux-amd64" | cut -d' ' -f1)
           sed "s/^SHA_LINUX_AMD64=.*/SHA_LINUX_AMD64=\"$sum\"/" plugins/hivemill/scripts/install > "$RUNNER_TEMP/plugin/scripts/install"
-          chmod +x "$RUNNER_TEMP/plugin/scripts/install"
+          cp plugins/hivemill/scripts/install.sh "$RUNNER_TEMP/plugin/scripts/"
           # exit 3 = something to install first, which is a valid --check answer on a CI runner
-          HIVEMILL_INSTALL_BASE_URL="file://$RUNNER_TEMP/rel" "$RUNNER_TEMP/plugin/scripts/install" --check || [ $? -eq 3 ]
+          HIVEMILL_INSTALL_BASE_URL="file://$RUNNER_TEMP/rel" "$RUNNER_TEMP/plugin/scripts/install.sh" --check || [ $? -eq 3 ]
   install-smoke:
     name: install-smoke (${{ matrix.image }}, ${{ matrix.ref }})
     runs-on: ubuntu-latest

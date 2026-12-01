@@ -34,8 +34,10 @@
 {{if .Merged -}}
 <p>{{.Merged}} merged in the last {{.Days}} days; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
 {{.Chart}}
+{{if .ChartNote}}<p class="note">{{.ChartNote}}</p>
+{{end -}}
 <details><summary>Merged per day as a table</summary>
-<div class="scroll" tabindex="0" role="region" aria-label="merged per day values"><table>
+<div class="scroll" tabindex="0" role="region" aria-label="merged per day values"><table class="fit">
 <tr><th scope="col">day</th><th scope="col" class="num">merged</th></tr>
 {{range .MergedByDay}}<tr><th scope="row">{{.Day}}</th><td class="num">{{.N}}</td></tr>
 {{end -}}

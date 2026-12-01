@@ -5,7 +5,7 @@ The owner types in the boss pane, so the tick is careful with it (tick step 3; t
 - **Wake.** Since T-1199 the tick prompts the boss pane only when all of these hold: the pane is idle or done; no wake was sent in the last `boss_wake_cooldown_s` seconds (default `1800`); and at least one unread message of kind `escalation` or `request` is at least `boss_wake_after_s` seconds old (default `900`). Reports, alerts and decisions never wake the boss. Before prompting, the tick reads the last 60 lines of the pane and sends nothing if they hold unsent typed input or an open dialog. The prompt reads `📬 N unread factory message(s) [kinds], oldest M min. Run factory inbox and act on them.` and the tick logs a `boss-wake` event. Code: `_boss_wake_qualifying` and the boss branch of tick step 3 in `bin/factory_cli.py`.
 
 - **Badge.** Step 4 of the tick sets the boss pane's display text to `boss·hq 📬<N>` while it has N unread messages, and back to the plain `boss·hq` at 0.
-- **Inbox on each owner message.** `roles/hooks/boss-inbox.py` is a `UserPromptSubmit` hook wired in `roles/settings/boss.json.in`. It runs `factory inbox` (marking the mail read) and injects the output as `additionalContext`, capped at about 8000 characters with a `(truncated; run factory inbox --all)` tail. Worker reports longer than 3 lines arrive as their first line plus `(+N lines: factory inbox --show M####)`; run `factory inbox --show M####` for the full text (daily digests are never collapsed). An empty inbox, a missing or failing `factory`, a timeout or bad stdin print nothing; it always exits 0 and never blocks the owner's message.
+- **Inbox on each owner message.** `roles/hooks/boss-inbox` is a `UserPromptSubmit` hook wired in `roles/settings/boss.json.in`. It runs `hivemill inbox` (marking the mail read) and injects the output as `additionalContext`, capped at about 8000 characters with a `(truncated; run hivemill inbox --all)` tail. Worker reports longer than 3 lines arrive as their first line plus `(+N lines: hivemill inbox --show M####)`; run `hivemill inbox --show M####` for the full text (daily digests are never collapsed). An empty inbox, a missing or failing `hivemill`, a timeout or bad stdin print nothing; it always exits 0 and never blocks the owner's message.
 
 Director and leads keep the `📬` nudges. An existing boss needs `factory relaunch boss` to pick up the new settings (the director coordinates that after the merge).
 
@@ -25,3 +25,8 @@ With `owner_alert_send=1` **and** `owner_alert_feed=1` the tick sends each open,
 - Failure: the first failure ends the tick's sending, nothing is tried for 300 s, the row stays unsent and is retried. One `owner-alert-send-failed` event per hour, holding only an exception class name or `HTTP <status>`.
 - Flap guard: a row is held while the same kind + ref was sent in the last 24 h; if still open after that it is sent.
 - Rollback: `factory config owner_alert_send 0`.
+
+The retained hook now uses the source-validated Go guard and native inbox reader.
+Its shell wrapper ignores optional-context failures; the separate PreToolUse
+permission hook still fails closed. On a new runner without a legacy messages
+table the inbox is empty; this hook does not recreate old message routing.

@@ -12,16 +12,13 @@ Follow these steps in order.
 3. Add every variant you listed to `ci/guard_corpus.json`: blocked forms to `must_block`, realistic look-alikes that must keep working to `must_allow` (commit and PR heredoc bodies, grep/rg, git log with PAGER, factory msg/verdict).
 4. Prefer a fail-closed rule for the whole class over enumerating each writer. A check that cannot decide blocks, never allows.
 5. Add tests through the real entry point (the hook as invoked, the CLI as a subprocess): one it must reject and one it must accept per rule. Run each new test once with the fix removed and see it fail.
-6. Do not run `ci/guard_diff.py` locally (load, M16816). The PR CI `guard-diff` job has a real-corpus step that runs it against the real corpus (base tool, `--mode both` and `--mode worker --role evaluator`). Add `{"cmd": ..., "role": "evaluator"}` corpus entries for a rule that needs a temp FACTORY_HOME; read the job log once CI has run.
-7. Paste the `guard-diff:` summary lines and every LOOSENED and TIGHTENED line from the `guard-diff` job's real-corpus step log into the PR body.
-8. Expect zero LOOSENED lines. A planned loosening needs the spec to name it. Otherwise it ships as its own task (L-026): do not add a `ci/allow_loosen_*.json` yourself (CI passes it to `--allow-loosen` and prints it for the reviewer).
-9. On a retry, list the variants you tested per class in the PR body, and say which of them the previous round missed.
-10. Merge origin/main and rerun the tests right before updating the PR and re-read the `guard-diff` job's real-corpus step log on the new head.
+6. Run `go test -count=1 ./internal/guard/... ./cmd/worker-guard/...` from `go/`. The live corpus tests cover configuration, environment, role and filesystem fixtures without executing corpus commands.
+7. Record the tested head, command and results in the PR body. Include both blocked and allowed cases for every policy change.
+8. A planned loosening needs the spec to name it. Otherwise it ships as its own task (L-026); never remove a corpus case merely to make a policy regression pass.
+9. On a retry, list the variants you tested per class and which the previous round missed.
+10. Merge origin/main and rerun the affected guard checks before updating the PR.
 
-11. Python-only guard changes run under `guard-equiv` (Go vs Python, strict, stderr included; details in docs/guard-diff.md). Pick the rule that fits:
-    - (a) Reason text of an existing rule changed in the Python guard: the same PR changes the Go string, text only.
-    - (b) New Python-only rule: its test module carries `GUARD_IMPL_PYTHON_ONLY`, its forms stay out of `ci/guard_corpus.json` until the Go mirror lands, and the Go mirror task is filed at merge (M21163: every Python-only rule needs its mirror merged before any `impl=go` or shadow flip).
-    - (c) A corpus line red only because of a different Python-only rule: tag it with the role where both guards agree (for example `"role": "coder"`), or leave it out, and hand the form to that rule's mirror task. Never allowlist, never drop `--strict`.
+The guard is Go-only. Python comparison jobs and allow-loosen files are retired; keep the Go replay and frontend golden fixtures as regression evidence.
 
 Stop and tell your lead if a probe command is blocked by your own guard (do not rephrase around it), or if the spec asks for a loosening without naming it.
 

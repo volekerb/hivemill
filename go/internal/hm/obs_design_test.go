@@ -101,8 +101,9 @@ func TestObsShellTokensBothThemes(t *testing.T) {
 			t.Errorf("token %s: light %q, dark %q", tok, light[tok], dark[tok])
 		}
 	}
-	if light["--s0"] != light["--honey"] || dark["--s0"] != dark["--honey"] {
-		t.Error("--s0 is --honey in both themes")
+	// The first series is honey. On graphite the accent is too light for a filled bar, so dark has its own deeper step.
+	if light["--s0"] != light["--honey"] || dark["--s0"] == dark["--honey"] || dark["--s0"] == light["--s0"] {
+		t.Error("--s0 is --honey in light and a step of its own in dark")
 	}
 	// The approved type scale starts at 11px (labels, table heads, mono), so the floor is 0.6875rem; the size tokens count.
 	sizes := regexp.MustCompile(`(?:font-size|--t-[a-z]+|--mono-s)\s*:\s*([0-9.]+)(rem|px|em)?`).FindAllStringSubmatch(css, -1)

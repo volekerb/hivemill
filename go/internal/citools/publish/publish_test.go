@@ -3,9 +3,10 @@ package publish
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,24 +16,16 @@ import (
 
 const termsEnv = "SCRUB_" + "TERMS_FILE"
 
-// pyWrap runs a ci/*.py script with the passwd home faked, so the reference never reads the live home.
-const pyWrap = `import sys, runpy, pwd
-fake, script = sys.argv[1], sys.argv[2]
-sys.argv = [script] + sys.argv[3:]
-orig = pwd.getpwuid
-def getpwuid(uid):
-    e = orig(uid)
-    return pwd.struct_passwd((e.pw_name, e.pw_passwd, e.pw_uid, e.pw_gid, e.pw_gecos, fake, e.pw_shell))
-pwd.getpwuid = getpwuid
-runpy.run_path(script, run_name="__main__")
-`
-
-type env struct{ root, ci, home string }
+type env struct {
+	root, ci, home string
+	refs           map[string]int
+	wantCalls      string
+}
 
 func newEnv(t *testing.T) env {
 	t.Helper()
 	root := t.TempDir()
-	e := env{root, filepath.Join(root, "ci"), filepath.Join(root, "home")}
+	e := env{root: root, ci: filepath.Join(root, "ci"), home: filepath.Join(root, "home"), refs: map[string]int{}}
 	src, err := filepath.Abs("../../../../ci")
 	if err != nil {
 		t.Fatal(err)
@@ -40,10 +33,10 @@ func newEnv(t *testing.T) env {
 	if err := os.MkdirAll(e.ci, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"publish_repo.py", "fresh_export.py", "scrub_scan.py", "scrub_allowlist.txt", "publish_metadata.json"} {
+	for _, f := range []string{"scrub_allowlist.txt", "publish_metadata.json"} {
 		data, err := os.ReadFile(filepath.Join(src, f))
 		if err != nil {
-			t.Skipf("ci/%s not readable (%v): parity not checked", f, err)
+			t.Fatalf("ci/%s not readable: %v", f, err)
 		}
 		if err := os.WriteFile(filepath.Join(e.ci, f), data, 0o644); err != nil {
 			t.Fatal(err)
@@ -73,25 +66,47 @@ func cleanEnv() []string {
 	return env
 }
 
-func (e env) python(t *testing.T, args ...string) result {
+// reference reads outputs captured while the original Python/Go suite passed.
+func (e *env) reference(t *testing.T, args ...string) result {
 	t.Helper()
-	py, err := exec.LookPath("python3")
+	b, err := os.ReadFile("testdata/contracts.json")
 	if err != nil {
-		t.Skip("python3 not found: parity with ci/publish_repo.py not checked")
+		t.Fatal(err)
 	}
-	cmd := exec.Command(py, append([]string{"-I", "-c", pyWrap, e.home, filepath.Join(e.ci, "publish_repo.py")}, args...)...)
-	cmd.Env = cleanEnv()
-	var o, er bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &er
-	rc := 0
-	if err := cmd.Run(); err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatal(err)
+	var records []struct {
+		Name            string
+		Args            []string
+		RC              int
+		Out, Err, Calls string
+	}
+	if err := json.Unmarshal(b, &records); err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 14 {
+		t.Fatalf("want 14 records, got %d", len(records))
+	}
+	index := e.refs[t.Name()]
+	e.refs[t.Name()]++
+	for _, r := range records {
+		if r.Name != t.Name() {
+			continue
 		}
-		rc = ee.ExitCode()
+		if index > 0 {
+			index--
+			continue
+		}
+		normalized := make([]string, len(args))
+		for i, a := range args {
+			normalized[i] = strings.ReplaceAll(a, e.root, "<ROOT>")
+		}
+		if !slices.Equal(normalized, r.Args) {
+			t.Fatalf("reference args %v, got %v", r.Args, normalized)
+		}
+		e.wantCalls = r.Calls
+		return result{r.RC, strings.ReplaceAll(r.Out, "<ROOT>", e.root), strings.ReplaceAll(r.Err, "<ROOT>", e.root)}
 	}
-	return result{rc, o.String(), er.String()}
+	t.Fatalf("missing reference for %s", t.Name())
+	return result{}
 }
 
 func (e env) goRun(t *testing.T, args ...string) result {
@@ -113,7 +128,7 @@ func paths(out string) []string {
 	return p
 }
 
-// TestPublishDryRunParity: the Go dry run lists the same calls, with the same bodies, as publish_repo.py --dry-run.
+// TestPublishDryRunParity retains the recorded dry-run calls and bodies from the legacy implementation.
 func TestPublishDryRunParity(t *testing.T) {
 	e := newEnv(t)
 	for _, args := range [][]string{
@@ -121,7 +136,7 @@ func TestPublishDryRunParity(t *testing.T) {
 		{"--repo", "Example-Org/hive_mill.git"},
 		{"--repo", "example-org/hivemill", "--private-repo", "someone/else"},
 	} {
-		want, got := e.python(t, args...), e.goRun(t, args...)
+		want, got := e.reference(t, args...), e.goRun(t, args...)
 		if want.rc != 0 || want != got {
 			t.Fatalf("args %v differ\npython: %+v\ngo:     %+v", args, want, got)
 		}
@@ -146,7 +161,7 @@ func TestRefusalsMatchPython(t *testing.T) {
 		"metadata not found": {"--repo", "acme/ok", "--metadata", "/nonexistent/m.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want, got := e.python(t, args...), e.goRun(t, args...)
+			want, got := e.reference(t, args...), e.goRun(t, args...)
 			if got.rc != 2 || want.rc != 2 || strings.TrimSpace(want.err) != strings.TrimSpace(got.err) && !strings.Contains(name, "metadata") {
 				t.Fatalf("python %+v go %+v", want, got)
 			}
@@ -173,7 +188,7 @@ func TestFrozenReposAndMetadataSlugRefused(t *testing.T) {
 		}
 	}
 	db.Close()
-	want, got := e.python(t, "--repo", "ACME/Frozen2"), e.goRun(t, "--repo", "ACME/Frozen2")
+	want, got := e.reference(t, "--repo", "ACME/Frozen2"), e.goRun(t, "--repo", "ACME/Frozen2")
 	if got.rc != 2 || want != got || !strings.Contains(got.err, "is the private repository") {
 		t.Fatalf("python %+v go %+v", want, got)
 	}
@@ -183,7 +198,7 @@ func TestFrozenReposAndMetadataSlugRefused(t *testing.T) {
 	if err := os.WriteFile(meta, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want, got = e.python(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
+	want, got = e.reference(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
 	if got.rc != 2 || want != got || !strings.Contains(got.err, "still contains the private repository slug") {
 		t.Fatalf("python %+v go %+v", want, got)
 	}
@@ -192,7 +207,7 @@ func TestFrozenReposAndMetadataSlugRefused(t *testing.T) {
 	if err := os.WriteFile(meta, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want, got = e.python(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
+	want, got = e.reference(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
 	if got.rc != 0 || want != got {
 		t.Fatalf("python %+v go %+v", want, got)
 	}
@@ -205,7 +220,7 @@ func TestScrubHitInMetadataRefused(t *testing.T) {
 	if err := os.WriteFile(meta, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want, got := e.python(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
+	want, got := e.reference(t, "--repo", "example-org/new", "--metadata", meta), e.goRun(t, "--repo", "example-org/new", "--metadata", meta)
 	if got.rc != 2 || !strings.Contains(got.err, "scrub-scan hits") || strings.Contains(got.out, "gh api") {
 		t.Fatalf("python %+v go %+v", want, got)
 	}
@@ -241,16 +256,12 @@ func TestApplyRunsCallsInOrderAndStopsAtFailure(t *testing.T) {
 	if !strings.Contains(got.out, "ok: GET repos/example-org/hivemill\nok: PATCH") || !strings.HasSuffix(got.out, "Social preview.\n") {
 		t.Errorf("stdout: %s", got.out)
 	}
-	// the Go calls equal the Python ones, stdin included
-	pyLog := filepath.Join(e.root, "py.log")
-	os.Remove(log)
-	if r := e.python(t, "--repo", "example-org/hivemill", "--apply", "--gh", gh); r.rc != 0 {
-		t.Fatalf("python: %+v", r)
+	// Compare the actual stub log, including stdin bodies, against the independently captured reference.
+	if r := e.reference(t, "--repo", "example-org/hivemill", "--apply", "--gh", gh); r.rc != 0 {
+		t.Fatalf("reference: %+v", r)
 	}
-	pyCalls, _ := os.ReadFile(log)
-	os.WriteFile(pyLog, pyCalls, 0o644)
-	if string(pyCalls) != string(calls) {
-		t.Fatalf("calls differ\npython:\n%s\ngo:\n%s", pyCalls, calls)
+	if string(calls) != e.wantCalls {
+		t.Fatalf("calls differ: got %s, want %s", calls, e.wantCalls)
 	}
 }
 

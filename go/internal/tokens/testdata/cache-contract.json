@@ -1,0 +1,229 @@
+{
+  "snapshot": {
+    "bytes_read": 4682,
+    "bytes_total": 4682,
+    "errors": 1,
+    "files": 7,
+    "last_scan": null,
+    "ready": true,
+    "rows": [
+      {
+        "cache_read": 0,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-11",
+        "fast": false,
+        "input": 0,
+        "model": "<synthetic>",
+        "output": 0,
+        "requests": 1,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 10000,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-11",
+        "fast": false,
+        "input": 1000,
+        "model": "claude-haiku-5-5",
+        "output": 500,
+        "requests": 1,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 1000,
+        "cache_write_1h": 100,
+        "cache_write_5m": 200,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 100,
+        "model": "claude-opus-5-5",
+        "output": 50,
+        "requests": 1,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 0,
+        "cache_write_1h": 4,
+        "cache_write_5m": 6,
+        "day": "2026-11-10",
+        "fast": true,
+        "input": 77,
+        "model": "claude-opus-5-5",
+        "output": 33,
+        "requests": 2,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 20,
+        "cache_write_1h": 0,
+        "cache_write_5m": 90,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 210,
+        "model": "claude-sonnet-5-5",
+        "output": 105,
+        "requests": 2,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 9,
+        "cache_write_1h": 0,
+        "cache_write_5m": 8,
+        "day": "2026-11-11",
+        "fast": false,
+        "input": 82,
+        "model": "claude-sonnet-5-5",
+        "output": 4,
+        "requests": 4,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 0,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "unknown",
+        "fast": false,
+        "input": 2,
+        "model": "claude-sonnet-5-5",
+        "output": 2,
+        "requests": 1,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 0,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-11",
+        "fast": false,
+        "input": 55,
+        "model": "gpt-x",
+        "output": 5,
+        "requests": 1,
+        "session": "sess-aaa"
+      },
+      {
+        "cache_read": 4000,
+        "cache_write_1h": 500,
+        "cache_write_5m": 0,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 300,
+        "model": "claude-sonnet-5-5",
+        "output": 120,
+        "requests": 1,
+        "session": "sess-bbb"
+      },
+      {
+        "cache_read": 500,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 50,
+        "model": "claude-opus-5-5",
+        "output": 25,
+        "requests": 1,
+        "session": "sess-ccc"
+      },
+      {
+        "cache_read": 0,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 20,
+        "model": "claude-opus-5-5",
+        "output": 10,
+        "requests": 1,
+        "session": "sess-ddd"
+      },
+      {
+        "cache_read": 0,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 9,
+        "model": "claude-haiku-5-5",
+        "output": 1,
+        "requests": 1,
+        "session": "sess-eee"
+      },
+      {
+        "cache_read": 33,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "day": "2026-11-10",
+        "fast": false,
+        "input": 11,
+        "model": "claude-sonnet-5-5",
+        "output": 22,
+        "requests": 1,
+        "session": "sess-www"
+      }
+    ],
+    "sessions": {
+      "sess-aaa": {
+        "agent_name": "claude-coder-t-0001",
+        "cost_state": 1.25,
+        "cwd": "/w/repo-a",
+        "first_ts": "2026-11-10T09:00:00+00:00",
+        "last_ts": "2026-11-11T13:00:00+00:00",
+        "project": "-w-proj-a"
+      },
+      "sess-bbb": {
+        "agent_name": null,
+        "cost_state": null,
+        "cwd": "/w/other",
+        "first_ts": "2026-11-10T14:00:00+00:00",
+        "last_ts": "2026-11-10T14:00:00+00:00",
+        "project": "-w-worktrees-G-001-T-0002"
+      },
+      "sess-ccc": {
+        "agent_name": "claude-pm-g-001",
+        "cost_state": null,
+        "cwd": "/w/pm",
+        "first_ts": "2026-11-10T15:00:00+00:00",
+        "last_ts": "2026-11-10T15:00:00+00:00",
+        "project": "-w-proj-c"
+      },
+      "sess-ddd": {
+        "agent_name": null,
+        "cost_state": null,
+        "cwd": "/w/lead",
+        "first_ts": "2026-11-10T16:00:00+00:00",
+        "last_ts": "2026-11-10T16:00:00+00:00",
+        "project": "-w-proj-c"
+      },
+      "sess-eee": {
+        "agent_name": null,
+        "cost_state": null,
+        "cwd": "/w/nothing",
+        "first_ts": "2026-11-10T17:00:00+00:00",
+        "last_ts": "2026-11-10T17:00:00+00:00",
+        "project": "-w-proj-c"
+      },
+      "sess-www": {
+        "agent_name": null,
+        "cost_state": null,
+        "cwd": "/w/worker",
+        "first_ts": "2026-11-10T18:00:00+00:00",
+        "last_ts": "2026-11-10T18:00:00+00:00",
+        "project": "-w-worktrees-G-001-T-0009"
+      }
+    }
+  },
+  "total": {
+    "cache_read": 15562,
+    "cache_write_1h": 604,
+    "cache_write_5m": 304,
+    "cost": 0.0133826,
+    "cost_unknown": true,
+    "input": 1916,
+    "output": 877,
+    "priced": 11,
+    "requests": 18
+  }
+}

@@ -300,6 +300,11 @@ func (f *cleanFix) oldTranscripts(t *testing.T) {
 
 func TestCleanDryRunListsOnly(t *testing.T) {
 	f := newCleanFix(t)
+	// Cleanup reports canonical worktree paths (macOS temp roots can be aliases).
+	canonical, err := filepath.EvalSymlinks(f.wt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.oldTranscripts(t)
 	cache := filepath.Join(f.r.Env.UserHome, ".cache", "go-build")
 	zzWrite(t, filepath.Join(cache, "trim.txt"), "0")
@@ -313,7 +318,7 @@ func TestCleanDryRunListsOnly(t *testing.T) {
 	rep := f.clean(t, true)
 	var out bytes.Buffer
 	rep.Print(&out)
-	for _, want := range []string{"would remove worktrees " + f.wt, "would remove gocache " + cache,
+	for _, want := range []string{"would remove worktrees " + canonical, "would remove gocache " + cache,
 		"would gzip transcripts " + f.transcript, "MB to free: worktrees "} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
