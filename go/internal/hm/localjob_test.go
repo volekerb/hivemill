@@ -580,10 +580,15 @@ func TestLocalCIJobOverLimitNotRestarted(t *testing.T) {
 	if err != nil || run.LocalCI == nil || run.LocalCI.RC != 124 || len(f.r.ciJobs()) != 0 {
 		t.Fatalf("%+v %v, jobs %v", run.LocalCI, err, f.r.ciJobs())
 	}
-	for _, r := range []*Runner{f.r, restarted(f.r)} {
-		ok, note, err := r.waitLocalCI(run, headA, j.Cmd, 2*time.Hour, r.logDir(run))
-		if ok || err != nil || !strings.Contains(note, "timed out after 1h0m0s") || len(r.ciJobs()) != 0 {
-			t.Fatalf("%v %q %v, jobs %v", ok, note, err, r.ciJobs())
+	// the gate's request, also with a copy of the run read before the result was recorded
+	stale := *run
+	stale.LocalCI = nil
+	for _, asked := range []*Run{run, &stale} {
+		r := restarted(f.r)
+		note, err := r.requestCIJob(asked, headA, j.Cmd, 2*time.Hour, r.logDir(asked), false)
+		if err != nil || !strings.Contains(note, "timed out after 1h0m0s") || !strings.Contains(note, ciNewCommit) ||
+			asked.LocalCI == nil || asked.LocalCI.RC != 124 || len(r.ciJobs()) != 0 {
+			t.Fatalf("%q %v, jobs %v", note, err, r.ciJobs())
 		}
 	}
 	if got := started(dir); got != "T-0001" {

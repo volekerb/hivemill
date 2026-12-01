@@ -466,8 +466,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			// recorded before the kill: a daemon that dies, or a lost ssh reply, must not make this a restart
 			j.TimedOut = true
 			if err := r.saveCIJob(j); err != nil {
-				unknown(j, err)
-				continue
+				r.printf("%s: %v\n", j.Task, err) // killed all the same: a full disk must not keep it running
 			}
 			if err := r.killCIJob(j); err != nil {
 				unknown(j, err)
@@ -477,7 +476,11 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				unknown(j, err)
 			}
 		case jobGone:
-			if j.TimedOut { // killed at its limit, and 124 did not get written then: never a restart
+			if j.TimedOut { // at its limit, and 124 did not get written then: never a restart
+				if err := r.killCIOrphans(j); err != nil { // the kill may not have happened
+					unknown(j, err)
+					continue
+				}
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
 				}
@@ -605,8 +608,16 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			job = j
 		}
 	}
-	if c := run.LocalCI; job == nil && c != nil && c.Head == head && c.TimedOut != "" {
-		return c.TimedOut, nil // the same note again: an unchanged problem must read the same
+	if job == nil {
+		// a pass may have recorded the timeout since the caller read its run
+		if stored, err := r.Store.Run(run.Task); err != nil {
+			return "", fmt.Errorf("gate_cmd: %w", err)
+		} else if stored != nil && stored.LocalCI.timedOutOn(head) {
+			run.LocalCI = stored.LocalCI
+		}
+		if run.LocalCI.timedOutOn(head) {
+			return run.LocalCI.TimedOut, nil // the same note again: an unchanged problem must read the same
+		}
 	}
 	if job == nil {
 		job = r.newCIJob(run, head, cmd, limit, logdir)
@@ -711,6 +722,7 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 	}
 	note = strings.ReplaceAll(ScrubSecrets(note), j.Checkout, "<checkout>")
 	if j.TimedOut && rc == 124 {
+		note += "\n" + ciNewCommit
 		run.LocalCI.TimedOut = note
 		// saved before the job record goes: a gate killed later in its checks must not forget the timeout
 		if err := r.saveLocalCI(run); err != nil {
@@ -733,6 +745,8 @@ func (r *Runner) saveLocalCI(run *Run) error {
 }
 
 const ciWaiter = "localci-wait-"
+
+const ciNewCommit = "This head is not run again: another run needs a new commit."
 
 // ciMachineGrace is how long a waiting gate bears an unreachable machine before it gives up.
 var ciMachineGrace = 3 * time.Minute
