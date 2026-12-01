@@ -49,6 +49,8 @@ type ciJob struct {
 	Dropped bool `json:",omitempty"`
 	// TimedOut: killed at its limit; exit 124 is still to be written if the result file is missing
 	TimedOut bool `json:",omitempty"`
+	// Timeouts: the earlier runs of this job that ended at the limit and were queued again
+	Timeouts int `json:",omitempty"`
 	// StartLost: the machine stopped answering during a start, so a process may run there that no pid here names
 	StartLost bool `json:",omitempty"`
 }
@@ -451,31 +453,47 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			}
 			continue
 		}
-		st, _, err := r.ciJobState(j)
+		st, rc, err := r.ciJobState(j)
 		if err != nil {
 			unknown(j, err)
 			continue
 		}
 		switch st {
+		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
+			if r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+				queued = append(queued, j)
+			}
 		case jobRunning:
 			limit := time.Duration(j.LimitS) * time.Second
 			if time.Since(j.Started) < limit {
 				running[j.Machine]++
 				continue
 			}
+			// Persist the timeout before killing: a lost reply must not reset its retry budget.
+			j.TimedOut = true
+			if err := r.saveCIJob(j); err != nil {
+				unknown(j, err)
+				continue
+			}
 			if err := r.killCIJob(j); err != nil {
 				unknown(j, err)
 				continue
 			}
-			j.TimedOut = true
-			_ = r.saveCIJob(j)
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
+			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+				queued = append(queued, j)
 			}
 		case jobGone:
-			if j.TimedOut { // killed at its limit, and 124 did not get written then: never a restart
+			if j.TimedOut { // a lost kill reply may have left children behind
+				if err := r.killCIOrphans(j); err != nil {
+					unknown(j, err)
+					continue
+				}
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
+				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+					queued = append(queued, j)
 				}
 				continue
 			}
@@ -555,6 +573,51 @@ func (r *Runner) timeOutCIJob(j *ciJob, limit time.Duration) error {
 	return writeFile(filepath.Join(j.Dir, "result"), "124", 0o600)
 }
 
+// ciRequeued is why a job that ended at its limit runs again.
+const ciRequeued = "gate timed out, re-queued"
+
+// secondTimeout: the job ended at its limit again, so its 124 is final and the owner decides.
+func (j *ciJob) secondTimeout(rc int) bool { return j.TimedOut && rc == 124 && j.Timeouts > 0 }
+
+// requeueTimedOut queues a job again after its first end at the limit: a timeout (mostly a wait for a gate slot, or a
+// slow machine) says nothing about the head, so it is not a result. An exit code of gate_cmd's own stays one.
+func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
+	if !j.TimedOut || rc != 124 || j.Timeouts > 0 {
+		return false
+	}
+	was := *j
+	j.Timeouts, j.TimedOut, j.Started, j.PID = 1, false, time.Time{}, 0
+	r.scrubJobLog(j) // the job may wait a long time with this log
+	if err := r.saveCIJob(j); err != nil {
+		r.printf("%s: %v\n", j.Task, err)
+		*j = was
+		return true // still not a result: the job stays the timeout it is on disk, and a later look queues it again
+	}
+	r.printf("%s: %s (head %.12s)\n", j.Task, ciRequeued, j.Head)
+	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": ciRequeued}})
+	return true
+}
+
+// staleCIJob reports whether settings invalidate this job. An expired or timed-out
+// job must settle first, otherwise changing settings can erase its timeout history.
+func (r *Runner) staleCIJob(j *ciJob, cmd string, limit time.Duration) bool {
+	if j.Cmd == cmd && j.LimitS == int(limit/time.Second) {
+		return false
+	}
+	past := !j.Started.IsZero() && time.Since(j.Started) >= time.Duration(j.LimitS)*time.Second
+	if !j.TimedOut && !past {
+		return true
+	}
+	st, rc, err := r.ciJobState(j)
+	if err != nil {
+		return false
+	}
+	if j.TimedOut {
+		return st == jobDone && rc != 124
+	}
+	return st != jobRunning
+}
+
 // requestCIJob is one look at the (run, head) job, made and queued when there is none. With a result it records it on
 // the run and returns gate_cmd's note. Without one it returns errLocalCIRunning ("local CI running since <t>"). Any
 // other error means gate_cmd gave no result. retry replaces a job that had failed for good.
@@ -564,14 +627,27 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 		return "", errors.New("gate_cmd: cannot lock the local CI jobs")
 	}
 	defer l.Close()
+	// A stale caller must not recreate a job after another pass adopted its final timeout.
+	stored, err := r.Store.Run(run.Task)
+	if err != nil {
+		return "", err
+	}
+	if stored != nil && stored.LocalCI.blocked(head) {
+		run.LocalCI = stored.LocalCI
+	}
+	if run.LocalCI.blocked(head) {
+		return "local CI blocked; owner recovery required", nil
+	}
 	want := &ciJob{Task: run.Task, Head: head}
 	var job *ciJob
+	timeouts, restarts := 0, 0
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task:
 		case j.key() != want.key() || j.Head != head || (retry && j.Failed != ""):
 			r.dropCIJob(j) // an older head's job has no use any more
-		case j.Cmd != cmd || j.LimitS != int(limit/time.Second):
+		case r.staleCIJob(j, cmd, limit):
+			timeouts, restarts = max(timeouts, j.Timeouts), max(restarts, j.Restarts)
 			// the project's gate_cmd or limit changed: the old one's result says nothing about the new one
 			if !r.dropCIJob(j) {
 				return "", fmt.Errorf("%w: %s: a dropped job is not confirmed ended", errLocalCIMachine, j.Machine)
@@ -586,6 +662,7 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	}
 	if job == nil {
 		job = r.newCIJob(run, head, cmd, limit, logdir)
+		job.Timeouts, job.Restarts = timeouts, restarts
 		r.jobPlace(job, nil).git(job.Clone, "fetch", "-q", "origin", run.Branch)
 		if err := r.saveCIJob(job); err != nil {
 			return "", fmt.Errorf("gate_cmd: %w", err)
@@ -603,20 +680,29 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			continue
 		}
 		st, rc, err := r.ciJobState(j)
-		switch {
-		case err != nil:
+		if err != nil {
 			return "", err
-		case st == jobDone:
+		}
+		if st == jobDone && r.requeueTimedOut(j, rc) {
+			st = jobQueued // the next look starts it
+		}
+		switch st {
+		case jobDone:
 			return r.adoptCIJob(run, j, rc, logdir)
-		case st == jobFailed:
+		case jobFailed:
 			if j.StartFailed {
 				r.forgetCIJob(j)
 			}
 			return "", errors.New(j.Failed)
-		case st == jobQueued:
-			return "", fmt.Errorf("%w queued since %s", errLocalCIRunning, j.Queued.Format(time.RFC3339))
 		}
-		return "", fmt.Errorf("%w running since %s", errLocalCIRunning, j.Started.Format(time.RFC3339))
+		again := ""
+		if j.Timeouts > 0 {
+			again = " (" + ciRequeued + ")"
+		}
+		if st == jobQueued {
+			return "", fmt.Errorf("%w queued since %s%s", errLocalCIRunning, j.Queued.Format(time.RFC3339), again)
+		}
+		return "", fmt.Errorf("%w running since %s%s", errLocalCIRunning, j.Started.Format(time.RFC3339), again)
 	}
 	return "", errors.New("gate_cmd: the job record is gone")
 }
@@ -674,7 +760,26 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 		refused, _ := r.guardText(args, r.replaceHomes(text))
 		private = refused != 0
 	}
-	run.LocalCI = &LocalCI{Head: j.Head, RC: rc, Tail: r.commentTail(text), Private: private}
+	run.LocalCI = &LocalCI{Head: j.Head, RC: rc, Tail: r.commentTail(text), Private: private, TimedOut: j.secondTimeout(rc)}
+	switch rc {
+	case 75:
+		run.LocalCI.Blocked = "gate infrastructure failure"
+	case 76:
+		run.LocalCI.Blocked = "main baseline fails the same tests"
+	}
+	if run.LocalCI.blocked(j.Head) {
+		stored, err := r.Store.Run(run.Task)
+		if err != nil {
+			return "", err
+		}
+		if stored == nil {
+			return "", fmt.Errorf("missing run %s", run.Task)
+		}
+		stored.LocalCI = run.LocalCI
+		if err := r.Store.PutRun(stored); err != nil {
+			return "", err
+		}
+	}
 	r.dropCIJob(j)
 	// scrubbed before gateNote cuts the last lines: half a key block would not be recognised
 	note := gateNote(j.Cmd, rc, time.Duration(j.LimitS)*time.Second, log, ScrubSecrets(text))
@@ -769,9 +874,7 @@ func (r *Runner) adoptFinished(j *ciJob) {
 	}
 	defer l.Close()
 	run, err := r.Store.Run(j.Task)
-	// a working session's gate has yet to read it (its hook may have ended first): adopting it here would make that
-	// gate start gate_cmd over, for good when gate_cmd outlasts the hook
-	if err != nil || run == nil || run.State == Working {
+	if err != nil || run == nil {
 		return
 	}
 	// the record as it is now: another process may have started or dropped the job since the caller read it
@@ -781,16 +884,29 @@ func (r *Runner) adoptFinished(j *ciJob) {
 		return
 	}
 	j = jobs[i]
+	if run.State == Working && !j.TimedOut {
+		return // its own gate reads the job, or replaces it
+	}
 	cmd, limit, err := r.readProjectGate(run.Project)
 	if err != nil {
 		return // unread: nothing to compare the job with
 	}
-	if j.Cmd != cmd || j.LimitS != int(limit/time.Second) {
-		r.dropCIJob(j) // the project's gate_cmd or limit changed: this result says nothing about the new one
+	if r.staleCIJob(j, cmd, limit) {
+		// Keep consumed retry counters until requestCIJob can transfer them.
+		// An ordinary result with no retries can be discarded immediately.
+		if j.Timeouts == 0 && j.Restarts == 0 {
+			r.dropCIJob(j)
+		}
 		return
 	}
 	st, rc, err := r.ciJobState(j)
-	if err != nil || st != jobDone {
+	if err != nil || st != jobDone || r.requeueTimedOut(j, rc) {
+		return
+	}
+	// a working session's gate has yet to read it (its hook may have ended first): adopting it here would make that
+	// gate start gate_cmd over, for good when gate_cmd outlasts the hook. A second timeout is adopted: the gate does not
+	// run that head again, and the owner is asked
+	if run.State == Working && !j.secondTimeout(rc) {
 		return
 	}
 	if _, err := r.adoptCIJob(run, j, rc, filepath.Dir(j.Dir)); err != nil {

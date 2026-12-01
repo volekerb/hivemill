@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from harness import rendered_settings
-from guard_impl import hook_run
+from go_guard import hook_run
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "roles", "hooks", "worker-guard.py")

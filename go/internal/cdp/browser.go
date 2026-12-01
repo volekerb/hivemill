@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// The pinned Chrome for Testing headless shell. These constants must equal the ones in ci/screenshots.py
+// The pinned Chrome for Testing headless shell. These constants must equal the ones in testdata/screenshots_pins.txt
 // (TestBrowserPin reads that file and compares).
 const (
 	BrowserVersion = "131.0.6778.204"

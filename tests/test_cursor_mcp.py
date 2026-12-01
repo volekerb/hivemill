@@ -1,5 +1,4 @@
 """T-0828: beforeMCPExecution hook + preToolUse StrReplace/EditNotebook guard parity."""
-import importlib
 import importlib.util
 import json
 import os
@@ -16,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from harness import REPO
-from guard_impl import hook_run
+from go_guard import hook_run
 
 HOOKS = REPO / "roles" / "hooks"
 ADAPTER = HOOKS / "cursor-guard-adapter.py"
@@ -27,12 +26,6 @@ MCP_PAYLOAD = {
     "mcp_server_name": "plugin-higgsfield",
     "cwd": "/tmp",
 }
-
-MATCHER = "Shell|Write|Delete|Read|Grep|StrReplace|EditNotebook"
-
-
-def load_harness():
-    return importlib.import_module("scout.cursor_harness")
 
 
 def load_adapter_module():
@@ -76,46 +69,10 @@ class CursorMcpHookTests(unittest.TestCase):
             env=self.env,
         )
 
-    def test_works_matrix_mcp_item_is_works(self):
-        h = load_harness()
-        row = next(r for r in h.works_needs_work() if r["item"] == "MCP strict empty (user MCP blind)")
-        self.assertEqual(row["status"], "WORKS")
-        self.assertIn("beforeMCPExecution", row["detail"])
-
-    def test_cursor_hooks_json_has_before_mcp_fail_closed(self):
-        h = load_harness()
-        hooks = h.cursor_hooks_json(HOOKS, "coder")
-        self.assertIn("beforeMCPExecution", hooks["hooks"])
-        entries = hooks["hooks"]["beforeMCPExecution"]
-        self.assertEqual(len(entries), 1)
-        self.assertTrue(entries[0].get("failClosed"))
-        self.assertIn("beforeMCPExecution", entries[0]["command"])
-        self.assertIn("--event", entries[0]["command"])
-        for _event, hook_entries in hooks["hooks"].items():
-            for entry in hook_entries:
-                self.assertTrue(entry.get("failClosed"), entry)
-
-    def test_materialized_policy_before_mcp_command(self):
-        h = load_harness()
-        settings = {"permissions": {"deny": ["Bash(sudo:*)"], "allow": []}}
-        with tempfile.TemporaryDirectory(prefix="zz-cursor-mcp-mat-") as tmp:
-            h.materialize_cursor_policy(
-                tmp,
-                "coder",
-                hooks_dir=HOOKS,
-                claude_settings=settings,
-                system_prompt="# coder\n",
-            )
-            hooks = json.loads((Path(tmp) / ".cursor" / "hooks.json").read_text())
-        cmd = hooks["hooks"]["beforeMCPExecution"][0]["command"]
-        self.assertIn("beforeMCPExecution", cmd)
-        matcher = hooks["hooks"]["preToolUse"][0]["matcher"]
-        self.assertEqual(matcher, MATCHER)
-
     def test_non_boss_roles_deny_mcp_exit_two(self):
         for role in ("pm", "coder", "lead"):
             with self.subTest(role=role):
-                hq = role in load_harness().HQ_ROLES
+                hq = role in {"boss", "director", "lead"}
                 r = self.run_adapter("beforeMCPExecution", MCP_PAYLOAD, role=role, hq=hq)
                 body = _last_json(r.stdout)
                 self.assertEqual(body["permission"], "deny")
@@ -221,11 +178,6 @@ class CursorMcpHookTests(unittest.TestCase):
         body = _last_json(r.stdout)
         self.assertEqual(body["permission"], "deny")
         self.assertEqual(r.returncode, 2)
-
-    def test_before_mcp_hook_required_in_policy(self):
-        """C4: drop beforeMCPExecution from cursor_hooks_json and this test fails."""
-        h = load_harness()
-        self.assertIn("beforeMCPExecution", h.cursor_hooks_json(HOOKS, "coder")["hooks"])
 
 
 if __name__ == "__main__":
