@@ -85,7 +85,7 @@ class GateRun(GateBase):
         self.assertEqual(self.run_row()["cmd"], "false")
 
     def test_child_has_no_agent_identity_and_a_main_checkout_path(self):
-        self.set_gate('echo "[${FACTORY_AGENT-unset}][${GH_TOKEN-unset}][${FACTORY_TEST_SLOT_HELD}]" > "$GATE_OUT"; echo "$FACTORY_HOME" >> "$GATE_OUT"; test -f "$FACTORY_MAIN/ci/test_count_gate.py"')
+        self.set_gate('echo "[${FACTORY_AGENT-unset}][${GH_TOKEN-unset}][${FACTORY_TEST_SLOT_HELD}]" > "$GATE_OUT"; echo "$FACTORY_HOME" >> "$GATE_OUT"; test -f "$FACTORY_MAIN/ci/tier_rules.json"')
         p = self.gate("run", "T-0001")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         first, home = self.out.read_text().split()
