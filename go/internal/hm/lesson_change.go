@@ -19,6 +19,7 @@ const lessonSchema = `CREATE TABLE IF NOT EXISTS lessons (
 
 // LessonChange preserves absent versus explicitly empty fields for editing.
 type LessonChange struct {
+	Task, PR, Via, Note              string
 	Action, ID                       string
 	Title, Roles, What, Rule, Source *string
 	Evidence, Reason                 string
@@ -66,6 +67,12 @@ func (r *Runner) ChangeLesson(c LessonChange) (string, error) {
 	s, ok := r.Store.(*SQLite)
 	if !ok {
 		return "", fmt.Errorf("lesson changes require SQLite")
+	}
+	if c.Action == "link" {
+		return r.linkLesson(s, actor, c)
+	}
+	if c.Action == "apply" {
+		return r.applyLesson(s, actor, c)
 	}
 	return s.changeLesson(actor, c)
 }

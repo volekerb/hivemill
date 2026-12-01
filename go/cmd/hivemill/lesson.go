@@ -9,10 +9,10 @@ import (
 )
 
 func cmdLesson(r *hm.Runner, args []string, stdin io.Reader, out, stderr io.Writer) int {
-	if len(args) > 0 && (args[0] == "add" || args[0] == "edit" || args[0] == "verify" || args[0] == "reopen") {
+	if len(args) > 0 && (args[0] == "add" || args[0] == "edit" || args[0] == "verify" || args[0] == "reopen" || args[0] == "link" || args[0] == "apply") {
 		return cmdLessonChange(r, args, stdin, out, stderr)
 	}
-	usage := "usage: hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json] | show ID [--json] | add --title TEXT --roles LIST --rule TEXT | edit ID [fields] | verify ID --evidence TEXT | reopen ID --reason TEXT"
+	usage := "usage: hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json] | show ID [--json] | add --title TEXT --roles LIST --rule TEXT | edit ID [fields] | verify ID --evidence TEXT | reopen ID --reason TEXT | link ID (--task ID|--pr URL) [--via METHOD] | apply ID [--note TEXT]"
 	if len(args) == 0 || (args[0] != "list" && args[0] != "show") {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -100,6 +100,14 @@ func cmdLessonChange(r *hm.Runner, args []string, stdin io.Reader, out, stderr i
 	}
 	fs := flag.NewFlagSet("lesson "+c.Action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	if c.Action == "link" {
+		fs.StringVar(&c.Task, "task", "", "linked task")
+		fs.StringVar(&c.PR, "pr", "", "linked PR URL")
+		fs.StringVar(&c.Via, "via", "", "application method")
+	}
+	if c.Action == "apply" {
+		fs.StringVar(&c.Note, "note", "", "application note")
+	}
 	values := map[string]*string{}
 	if c.Action == "add" || c.Action == "edit" {
 		for _, k := range []string{"title", "roles", "what", "rule", "source"} {

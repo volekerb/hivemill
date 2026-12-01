@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"factory/go/internal/hm"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,5 +90,31 @@ func TestLessonCLIChangesAndTextInputs(t *testing.T) {
 	c.ok("lesson", "edit", "L-001", "--title", "Revised")
 	if code, _, _ := c.run("", "lesson", "verify", "L-001", "--evidence", "x"); code != 3 {
 		t.Fatal("lead verification not refused", code)
+	}
+}
+
+func TestLessonCLILinkApplyUsesMergeEvidence(t *testing.T) {
+	c, home := standalone(t)
+	c.ok("project", "add", "www", "--repo", "example/project", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "goal")
+	c.ok("task", "add", "--goal", "G-001", "--title", "task", "--spec", "spec", "--acceptance", "1. proof - cmd:true => exit 0")
+	c.ok("lesson", "add", "--title", "lesson", "--roles", "all", "--rule", "rule")
+	c.ok("lesson", "link", "L-001", "--task", "T-0001", "--via", "cli")
+	if code, _, _ := c.run("", "lesson", "apply", "L-001"); code == 0 {
+		t.Fatal("unmerged task applied")
+	}
+	s, err := hm.OpenSQLite(filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.PutRun(&hm.Run{Task: "T-0001", State: hm.Merged, PRURL: "https://github.com/example/project/pull/12", Merged: "2026-12-01T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("lesson", "apply", "L-001", "--note", "confirmed merge")
+	c.ok("lesson", "verify", "L-001", "--evidence", "observed")
+	d, err := s.Lesson("L-001")
+	if err != nil || d.Status != "verified" || d.LinkCount != 1 {
+		t.Fatal(d, err)
 	}
 }
