@@ -528,3 +528,20 @@ owner-operation refusals. The remaining eight Python role methods and timing
 entry are removed: three runtime-home cases and one refusal matrix have native
 coverage; three old spawn cases and scout completion-to-director messaging are
 retired. Role assets and guard policies remain unchanged.
+
+### Retained prompt assets without the old renderer
+
+Removed `test_cursor_workspace.py` (5 methods), `test_cursor_harness.py` (1)
+and their timing entries. All six original tests passed before replacement.
+Native `guard/role_prompt_contract_test.go` checks the same Cursor coder required
+and forbidden strings, relative length and ordered steps; shared roles exclude
+Cursor-layer references, required roles exist and role/golden filename sets match.
+Every retained common-plus-role byte is compared to its existing golden section.
+No role or golden fixture changes are included.
+
+Old `cursor_prompt` v1/v2 renderer selection, kickoff construction and its mocked
+mutation case are retired with the old spawn path. Golden kickoff prefixes and
+org suffixes remain historical context, not native runtime promises. The updated
+Cursor document labels the old workflow historical and gives native checks for
+intentional asset edits. Removing these tests eliminates one `AlertCase` consumer;
+`test_goal_tokens.py` still imports that helper and needs its own budget audit.
