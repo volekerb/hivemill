@@ -5,7 +5,7 @@ Meant to be part of a project's gate_cmd, run from the MAIN checkout so a PR can
     python3 $FACTORY_MAIN/tests/gate_shards.py
 Without $FACTORY_TEST_SLOT_HELD it takes one tests/_slot.py slot itself (never slot-less). N comes from $GATE_SHARDS (the runner caps it by load), default 4. Each shard is `python3 ci/shard.py run` of the tree
 under test, so ci/shard_timings.json packs the modules. After the shards: `ci/shard.py verify` (every module ran once),
-the summed test count, wall and CPU seconds; the summary also goes to $GATE_REPORT_DIR/summary.json for the runner.
+the summed test count, wall and CPU seconds, the 20 slowest modules; the summary also goes to $GATE_REPORT_DIR/summary.json for the runner.
 Exit 0 only when every shard passed, the coverage check passed and at least one test ran."""
 import json
 import os
@@ -16,6 +16,20 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+
+def slowest(reports, n=20):
+    """[{"module", "s"}] of the `n` slowest modules in the shard reports, slowest first. A report that cannot be read is
+    left out: this is only information, the verdict on the reports is `shard.py verify`'s. A split module's parts add up."""
+    seconds = {}
+    for f in reports.glob("shard-*.json"):
+        try:
+            part = {m: float(s) for m, s in json.loads(f.read_text())["seconds"].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        for m, s in part.items():
+            seconds[m] = seconds.get(m, 0) + s
+    return [{"module": m, "s": round(s, 1)} for m, s in sorted(seconds.items(), key=lambda x: (-x[1], x[0]))[:n]]
 
 
 def main(env=os.environ, cwd=None):
@@ -60,10 +74,16 @@ def main(env=os.environ, cwd=None):
     print(v.stdout + v.stderr, end="")
     tests = 0
     for f in reports.glob("shard-*.json"):
-        tests += json.loads(f.read_text())["tests"]
-    summary = {"shards": total, "tests": tests, "wall_s": round(wall), "cpu_s": round(cpu.ru_utime + cpu.ru_stime)}
+        try:
+            tests += json.loads(f.read_text())["tests"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # verify has already judged this report; the summary is still written
+    summary = {"shards": total, "tests": tests, "wall_s": round(wall), "cpu_s": round(cpu.ru_utime + cpu.ru_stime),
+               "slowest": slowest(reports)}
     (out / "summary.json").write_text(json.dumps(summary))
     print(f"gate shards: {total} shards, {tests} tests, wall {summary['wall_s']} s, cpu {summary['cpu_s']} s")
+    for m in summary["slowest"]:
+        print(f"gate slowest: {m['s']} s {m['module']}")
     if any(codes.values()):
         print(f"gate shards: FAIL, shards with a non-zero exit: {[i for i, c in codes.items() if c]}", file=sys.stderr)
         return 1
