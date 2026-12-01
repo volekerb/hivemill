@@ -67,7 +67,6 @@
  "test_risk_tier.py": 0.1,
  "test_role_rules.py": 0.0,
  "test_role_settings.py": 0.0,
- "test_roles_scout_evaluator.py": 8.4,
  "test_scrub_clean.py": 7.0,
  "test_scrub_scan.py": 14.2,
  "test_settings_templates.py": 3.3,
