@@ -230,3 +230,16 @@ Python version/workflow tests moved to those native cases; the six legacy
 The unittest import probe now uses the retained scrub test module, and the
 hermetic-Git probe no longer tries to import the deleted changelog module.
 Historical risk-classification filenames are fixtures, not executable callers.
+
+### State loader retirement
+
+`ci/state_load.py` and its 14-test Python suite are retired. Native stateload
+tests retain load/output, malformed input, live-home/line-ending and Unicode
+contracts without Python subprocesses or skips. Additional checks preserve
+existing modern/legacy DB bytes, refuse a live-home symlink, verify actual
+event row counts including empty exports, and reject SQL-shaped column keys
+without leaving a database. QA instructions and their prompt fixture now name
+the native loader. The macOS fixture resolves its temporary-directory symlink
+to match the loader's existing canonical-path output.
+The loader now shares the exporter's dangling-link-aware resolver and refuses
+resolution errors; a regression covers symlink loops as well.

@@ -86,7 +86,6 @@
  "test_skill_authoring.py": 0.0,
  "test_slots.py": 1.8,
  "test_staff_engineer.py": 8.6,
- "test_state_load.py": 0.5,
  "test_unblock.py": 9.0,
  "test_unittest_dotted.py": 4.8,
  "test_util_alerts.py": 2.9,

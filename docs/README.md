@@ -68,7 +68,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [operations.md](operations.md): recovery after a VM reboot and how an agent's identity is decided.
 - [darwin-python-branches.md](darwin-python-branches.md): the macOS branches of the Python CLI (detached runs, serve pid file, memory/tmp/ps reads) and `tick --deadline`.
 - [state-branch.md](state-branch.md): the generated `state` branch that export commits to.
-- [state-load.md](state-load.md): build a temp DB, events included, from a `state/` directory with `ci/state_load.py`.
+- [state-load.md](state-load.md): build a temp DB, events included, from a `state/` directory with `ci-state-load`.
 - [db-layout.md](db-layout.md): where the live database sits and why it has its own directory.
 - [stopping-a-worker.md](stopping-a-worker.md): the `factory stop` command, who may use it and on whom.
 - [unblocking-a-worker.md](unblocking-a-worker.md): getting an agent out of a stuck permission dialog.

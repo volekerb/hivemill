@@ -195,6 +195,10 @@ func realpathErr(p string) (string, error) {
 	return cur, nil
 }
 
+// ResolvePath resolves existing and dangling symlinks, rejecting loops. Callers must
+// refuse on error instead of trusting the fallback path.
+func ResolvePath(p string) (string, error) { return realpathErr(p) }
+
 // LiveHomes are the live factory homes: <passwd home>/factory plus the single safe line of
 // <passwd home>/.config/factory/live_home (a regular file owned by the user, not group/other writable).
 func LiveHomes() map[string]bool {
