@@ -68,6 +68,7 @@
  "test_harness_inproc.py": 2.3,
  "test_harness_template.py": 2.1,
  "test_herdr_app_dashboard.py": 0.4,
+ "test_hermetic_spawn.py": 0.6,
  "test_hivemill_install.py": 1.1,
  "test_hivemill_plugin.py": 30.4,
  "test_install.py": 0.5,
