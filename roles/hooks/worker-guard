@@ -4,7 +4,7 @@
 # FAILS CLOSED: every exit status other than 0 and 2 (126/127 when the binary cannot run, a signal, any crash) becomes
 # exit 2, which Claude Code treats as "blocked". Never `exec` the guard: exec would lose that mapping.
 #
-# The binary runs only when it is executable and its worker-guard.stamp equals the srchash (`git rev-parse HEAD:go`)
+# The binary runs only when it is executable and its worker-guard.stamp equals the srchash (the tree hash of HEAD:go)
 # the factory CLI writes as the second field of <live home>/run/guard_impl (plain string compare, no tool call per
 # Bash call). A missing, unreadable or malformed hash, a missing binary or a stale stamp blocks every call with one
 # line on how to build it. There is no other implementation to fall back to. See docs/worker-guard-go.md.

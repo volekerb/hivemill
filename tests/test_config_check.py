@@ -56,13 +56,13 @@ class ConfigCheck(FactoryTestCase):
     def test_set_path_unchanged(self):
         r = self.env.run("config", "guard_impl", "bogus", agent="claude-director")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual(r.stderr.strip(), "factory: guard_impl must be one of python, go, shadow, not 'bogus': "
-                                           "fix it with `factory config guard_impl python`")
+        self.assertEqual(r.stderr.strip(), "factory: guard_impl must be go, not 'bogus': "
+                                           "fix it with `factory config guard_impl go`")
         r = self.env.run("config", "opus_effort", "bogus", agent="claude-director")
         self.assertEqual(r.returncode, 1)  # this one has always exited 1
-        r = self.env.run("config", "guard_impl", " python ", agent="claude-director")
+        r = self.env.run("config", "guard_impl", " go ", agent="claude-director")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "python")
+        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "go")
 
     def test_flags_refuse_arguments(self):
         for args in (("--changed", "digest_hour"), ("--check", "digest_hour", "9"), ("--changed", "--check")):
