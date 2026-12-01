@@ -425,7 +425,11 @@ class ParallelIsolationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir="/tmp") as d:
             long_dir, closed = os.path.join(d, "x" * shard.MAX_TMP_BASE), os.path.join(d, "c")
             os.mkdir(long_dir)
-            os.mkdir(closed, 0o700)
+            os.mkdir(closed)
+            # open the parent and the long dir, so only its length rules the long one out
+            os.chmod(d, 0o711)
+            os.chmod(long_dir, 0o711)
+            os.chmod(closed, 0o700)
             for bad in (long_dir, closed):
                 with unittest.mock.patch.object(tempfile, "tempdir", bad), \
                         unittest.mock.patch.object(shard, "MIN_TMP_FREE", 0):
