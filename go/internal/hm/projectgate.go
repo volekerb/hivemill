@@ -10,7 +10,7 @@ import (
 )
 
 // A project's own gate command (`hivemill project add --gate CMD`): the gate's "affected" check runs it in the task
-// clone instead of ci/affected.py, so a non-Python project is tested with its own tools (pnpm, go, cargo, make ...).
+// clone instead of the native Go fallback, so each project is tested with its own tools (pnpm, go, cargo, make ...).
 
 // projectGate is the gate command and its timeout of a project ("" when it has none).
 func (r *Runner) projectGate(project string) (string, time.Duration) {

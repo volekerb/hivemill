@@ -1,17 +1,13 @@
-// Package affected picks the test modules a git diff can affect: the Go port of ci/affected.py (T-0519).
-//
-// The selection rules (1 to 5, quick mode, exit codes) are the ones in the docstring of ci/affected.py, which stays the
-// reference until the P5e switch; parity tests run both on the same fixture repos. Python source is read with a small
-// lexer (pysrc.go) instead of ast. Running the selected tests still goes through the Python unittest loader (the tests
-// are Python), started as `python3 -c` with the ci/affected.py of the same checkout, so quick mode's child process
-// groups, the hard budget and the host-wide test slot (tests/_slot.py) behave exactly as before.
-//
-// Package tier (ci-tier) and risktier use ChangedDefs, Mentions, Select and Git from here.
+// Package affected runs native Go validation. Legacy source-selection helpers remain
+// for tier and risk classification until those consumers are migrated.
 package affected
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	_ "modernc.org/sqlite"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -111,9 +107,7 @@ func AllModules(testsDir string) ([]string, error) {
 	return out, nil
 }
 
-// SmokeReader returns the value of config key affected_smoke from the factory DB; ok=false when there is none. Tests
-// replace it. The default asks python3's sqlite3 module (read-only), like ci/affected.py; the Go CI tools may not
-// link a SQLite driver.
+// SmokeReader reads the legacy tier classifier's optional smoke selection.
 var SmokeReader = readSmokeConfig
 
 func readSmokeConfig() (string, bool) {
@@ -130,25 +124,17 @@ func readSmokeConfig() (string, bool) {
 	if _, err := os.Stat(db); err != nil {
 		return "", false
 	}
-	const snippet = `import sqlite3, sys
-try:
-    con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=2)
-    try:
-        row = con.execute("SELECT value FROM config WHERE key='affected_smoke'").fetchone()
-    finally:
-        con.close()
-except sqlite3.Error:
-    sys.exit(3)
-if row and str(row[0]).strip():
-    sys.stdout.write(str(row[0]))
-else:
-    sys.exit(3)
-`
-	out, err := exec.Command("python3", "-I", "-c", snippet, db).Output()
+	u := url.URL{Scheme: "file", Path: db, RawQuery: "mode=ro"}
+	con, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return "", false // no table, no key, no python3: the default (as ci/affected.py on sqlite errors)
+		return "", false
 	}
-	return string(out), true
+	defer con.Close()
+	var value string
+	if err := con.QueryRow("SELECT value FROM config WHERE key='affected_smoke'").Scan(&value); err != nil || strings.TrimSpace(value) == "" {
+		return "", false
+	}
+	return value, true
 }
 
 // SmokeSet is config affected_smoke (else the default); unknown modules are dropped.

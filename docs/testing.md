@@ -19,3 +19,21 @@ Since T-2255 (owner 2026-12-01) CI runs Go checks only: gofmt, vet, `go test`, b
 ## The merge gate
 
 For projects listed in config `gate_fast_projects` (default `factory`), `factory gate run` runs fast mode: `py_compile` + `ci/affected.py --quick --budget 600 --run` against the verified main. The judge still needs the GitHub checks green, so CI is the full gate. Rollback: `factory config gate_fast_projects ''` restores the project's `gate_cmd`.
+
+### Native affected-test command
+
+`hivemill affected --base origin/main --run` validates the checked-out Go module
+(at the repository root or under `go/`). It currently runs all Go packages with
+`-p 2`, `-count=1`, and read-only module dependencies. Selection-only mode prints
+`./...`; it does not mean tests passed. Non-Go projects must configure `gate_cmd`.
+
+The default deadline is 1,200 seconds; `--quick` uses 120 seconds unless
+`--budget SECONDS` is specified. A deadline kills the test process group on Unix
+and returns a nonzero result. The runner no longer accepts a budget exhaustion,
+load refusal, or legacy “FULL needed” message as successful validation.
+
+Run mode requires the requested head to be checked out and committed. Untracked
+`.hivemill/` gate evidence is allowed; other untracked or modified tracked files
+are refused. An unchanged tree is reported explicitly. A changed tree with no
+completed Go tests fails rather than receiving a green result. Scheduling of
+factory CI jobs remains the runner's responsibility via `local_ci_jobs`.

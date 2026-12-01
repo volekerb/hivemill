@@ -151,3 +151,9 @@ checker are retired with their dedicated tests. Current observability screenshot
 `ci/obs_screens.sh`; the browser release pin remains independently recorded under
 `go/internal/cdp/testdata/`. The retained environment helper still has its own tests.
 The Go inbox-hook tests use explicit outcomes rather than the Python reference.
+
+T-2249 continuation: `hivemill affected --run` now executes Go tests directly;
+its runtime no longer imports the Python load gate or unittest runner. The
+optional legacy tier smoke configuration is read through the Go SQLite driver.
+Legacy source-selection helpers and their parity coverage remain until their
+classification consumers migrate. This does not yet complete T-2249.
