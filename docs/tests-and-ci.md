@@ -1,10 +1,11 @@
 # Tests & CI
 
-**Since T-2255 (owner 2026-12-01) CI and the remote gate run Go checks only.** No Python tests and no Python-vs-Go guard
-comparison jobs run; the factory relies on Go and Python test fixes come later. The Python tests and tools stay in the
-tree, and the sections below that describe them apply to a run by hand. That includes every rule a section says a Python
-test enforces or checks (repo hygiene, secret patterns, generic scrub, CI runner policy, the docs index): CI and the
-remote gate enforce none of these now.
+**Since T-2255 the tests workflow and remote gate invoke Go checks instead of Python unittest shards.**
+Go guard tests remain mandatory. Repository conflict-marker and role-budget checks run through `ci-hygiene`;
+generic secret/public-text scanning runs through `ci-scrub-scan` with the committed allowlist, including docs-only changes.
+The Python docs-index and legacy runner-policy tests are no longer gates in this workflow. The separate install workflow
+still contains legacy Python smoke tooling until the installer migration lands. Some Go parity tests still invoke Python
+reference scripts when available; removing those references is a separate G-048 deletion step.
 
 `.github/workflows/tests.yml` has these jobs:
 
@@ -14,12 +15,12 @@ remote gate enforce none of these now.
 | `docs-check` | on a docs-tier pull request: `ci-tier docs-check` (links and fences of the changed markdown) |
 | `go` | gofmt, `go vet`, `go test` (`-race` in the deep run), `go build`; skipped steps on a docs pull request |
 | `unittest` | fan-in: `go` succeeded (docs lane: `docs-check` succeeded), then the test-count gate |
-| `guard-unittest`, `guard-equiv` | succeed without running anything; kept because branch protection may name them |
+| `guard-unittest`, `guard-equiv` | compatibility names that fail unless the Go job succeeded |
 
 These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` to `(3)`, `guard-equiv-shard (1)` to `(4)`,
 `guard-diff`, `guard-self-compare`, `guard-evaluator-home-loosen` and `guard-equiv-rest`. A branch protection rule that
 still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
-`required_checks` still lists them; do not publish with it until it is updated.
+`required_checks` now lists only existing aggregate checks. Changing that file does not itself change live GitHub protection.
 
 The Python suite is offline: it runs `bin/factory` as a subprocess against a throwaway `FACTORY_HOME` with `herdr` and `gh` stubbed (`tests/stubs/`), and never touches the live DB.
 
@@ -79,14 +80,14 @@ Any other changed path (web/, ci/*.json, ...) selects the modules that mention i
 
 ### CI tiers: ci/ci_tier.py (T-0658)
 
-Since T-2255 no Python module selection runs in CI (local tools still use it). The tier and mode still decide the docs lane (`docs-check` runs) and whether `go` runs its steps: on a pull request that is neither risky nor `FULL` and changes nothing under `go/`, `go` skips them and `unittest` still passes.
+Since T-2255 no Python module selection runs in CI (local tools still use it). The tier and mode still decide the docs lane (`docs-check` runs) and whether `go` runs its steps: all non-docs-only changes run Go checks, including roles and other external test inputs.
 
-On a pull request, job `ci-tier` classifies the diff once with `ci-tier classify`, the Go port of `ci/ci_tier.py` (same flags and rules). The tool is built from the **base commit** (`git archive` of `go/cmd/ci-tier`, `go/internal/citools/tier`, `go/internal/citools/affected`, `go/go.mod` and `go/go.sum`, then `go build`), so a PR cannot change its own tier (T-1933). If the archive or the build fails, or the classifier errors, the run is full; in `docs-check` a failed build fails the step. On a docs pull request, `go` uses a step-level skip and reports success. `docs-check` runs, and `unittest` is the fan-in (the required check name stays `unittest`). `go` classifies again from that same base commit. `unittest` does not classify.
+On a pull request, job `ci-tier` classifies the diff once with `ci-tier classify`, the Go port of `ci/ci_tier.py` (same flags and rules). The tool is built from the **base commit** (`git archive` of `go/cmd/ci-tier`, `go/internal/citools/tier`, `go/internal/citools/affected`, `go/go.mod` and `go/go.sum`, then `go build`), so a PR cannot change its own tier (T-1933). If the archive or the build fails, or the classifier errors, the run is full; in `docs-check` a failed build fails the step. On a docs pull request, `go` uses a step-level skip and reports success. `docs-check` runs, and `unittest` is the fan-in (the required check name stays `unittest`). The other jobs reuse that classification; no second classifier build is needed.
 
 | tier | when | what runs |
 |---|---|---|
-| docs | only `*.md` outside `roles/`, or files under `docs/` (if a test module mentions a changed file, e.g. `CHANGELOG.md`, the mode is `affected`; no Python module runs in CI) | `ci-tier` classifies once; `docs-check` runs `ci-tier docs-check`; `go` skips its steps (in `affected` mode it runs them only for a `go/**` change); `unittest` is the fan-in (same required check name; needs `docs-check` to succeed) |
-| normal | anything else | `go` runs only if `go/**` changed or the affected selection is `FULL` |
+| docs | only `*.md` outside `roles/`, or files under `docs/` (if a test module mentions a changed file, e.g. `CHANGELOG.md`, the mode is `affected`; no Python module runs in CI) | `ci-tier` classifies once; `docs-check` runs `ci-tier docs-check`; `go` skips its steps only in docs mode; `unittest` is the fan-in (same required check name; needs `docs-check` to succeed) |
+| normal | anything else | `go` runs for every non-docs-mode change |
 | risky | `.github/**`, `roles/hooks/**`, `roles/**/settings*`, `ci/public_text_guard.py`, `ci/publish_repo.py`, `ci/scrub_*`, `ci/guard_*`, the CI gates (`ci_tier.py`, `affected.py`, `shard.py`, `test_count_gate.py`), `scout/nsbox.py`, `gatebox.py`, `ghcred.py`, `egress.py`, `sandbox.py`, `workerbox.py`, `systemd/*`; a change to `cmd_judge`, `judge_*`, `gate*`, `verdict_carries`, `head_has_main`, `refresh_branch`, `git_config_guard`, `noreply_email`, `_push_policy`, `OWNER_CAP_KEYS`, `DEFAULT_CONFIG`, `SCHEMA`, `sandbox_*`, or a refusal/guard def (see `RISKY_DEFS`) in `bin/factory`; more than 600 changed lines; a changed file whose `git diff --numstat` line count is not numeric (e.g. binary under `docs/`) — see module docstring in `ci/ci_tier.py` (T-1166) | `go` |
 
 `workflow_dispatch` (the deep run) always runs `go`; a push to `main` is classified against the previous main head (`github.event.before`) like a pull request, and takes the full tier when that is unknown (see "Run budget" below). The test-count gate runs in every tier. CI uses the Go rules in `go/internal/citools/tier`; keep `ci/ci_tier.py` (itself risky) in step with them. `(cd go && go run ./cmd/ci-tier classify --root .. --base origin/main --head HEAD)` shows the tier of your branch locally.

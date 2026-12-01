@@ -15,7 +15,7 @@
 set -euo pipefail
 
 # Keep in run order and in step with the step map in ci/remote_gate.sh. No Python tests run here (T-2255).
-PLAN="toolchain go-modules go-gofmt go-vet go-test go-build guard-build docs-check"
+PLAN="toolchain go-modules go-gofmt go-vet go-test go-build guard-build docs-check hygiene scrub"
 if [ "${1-}" = --plan ]; then
   for s in $PLAN; do echo "$s"; done
   exit 0
@@ -215,13 +215,11 @@ echo "remote-gate-driver: $(hostname) cpus $ncpu, using $cores ($(taskset -cp $$
   "swap used $swap0 of $swap_total MiB, head $head_sha base $base_sha"
 
 toolchain() {
-  local want_go py
+  local want_go
   want_go=$(awk '/^toolchain /{print $2}' go/go.mod)
-  py=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-  echo "python3 $py (CI: 3.13)"; echo "go: $(go version 2>&1) (CI: $want_go from go/go.mod)"; echo "zsh: $(zsh --version 2>&1)"
+  echo "go: $(go version 2>&1) (CI: $want_go from go/go.mod)"; echo "zsh: $(zsh --version 2>&1)"
   echo "gcc: $(gcc --version 2>&1 | head -1)"; echo "git: $(git --version)"
   sandbox_note
-  [ "$py" = 3.13 ] || { echo "python3 is $py, CI uses 3.13"; return 1; }
   [ "$(go env GOVERSION)" = "$want_go" ] || { echo "go is $(go env GOVERSION), go.mod pins $want_go"; return 1; }
   command -v zsh >/dev/null || { echo "zsh missing (CI installs it)"; return 1; }
   command -v gcc >/dev/null || { echo "gcc missing (go test -race needs cgo)"; return 1; }
@@ -250,6 +248,8 @@ mkdir -p "$TMPDIR/bin"
 step guard-build bash -c "cd go && go build -o '$TMPDIR/bin/worker-guard' ./cmd/worker-guard"
 unset GOFLAGS GOPROXY
 step docs-check docs_job
+step hygiene bash -c 'cd go && go run ./cmd/ci-hygiene ..'
+step scrub bash -c 'cd go && go run ./cmd/ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt'
 
 kill "$mon_pid" 2>/dev/null || :
 wait "$mon_pid" 2>/dev/null || :

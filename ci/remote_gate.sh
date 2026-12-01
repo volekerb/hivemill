@@ -20,7 +20,7 @@
 # FACTORY_HOME. The remote side runs under `env -i` with an explicit allow-list (ci/remote_gate_driver.sh).
 #
 # Step -> tests.yml job (all steps run, failures do not stop later steps, like fail-fast: false):
-#   toolchain             (setup-python 3.13, setup-go go.mod toolchain, apt zsh: checked, never installed)
+#   toolchain             (setup-go go.mod toolchain, apt zsh: checked, never installed)
 #   go-modules            go: setup-go module download (go mod download; the only step with network, GOPROXY default)
 #   go-gofmt              go: gofmt -l .
 #   go-vet                go: go vet ./...

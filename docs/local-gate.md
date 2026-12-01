@@ -190,8 +190,8 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 
 - **What runs**: the script header maps each step to its tests.yml job: toolchain, go module download / gofmt / vet /
   `test -race` / build, guard-build (`cmd/worker-guard` alone, `GOPROXY=off`) and docs-check (`ci-tier docs-check`, built
-  from the base tree). No Python tests and no Python-vs-Go guard comparison run (T-2255, owner 2026-12-01: the Python
-  suite took about 90 min serial and the factory relies on Go; Python test fixes come later). It is stronger than CI:
+  from the base tree), repository hygiene and the generic scrub scan. Python unittest shards are not invoked;
+  some Go parity tests still call Python references until their removal lands. It is stronger than CI:
   no tier (everything runs every time) and always `-race`.
   Not covered: ci-tier (nothing to classify) and the test-count gate (the runner does it with `--count`).
   `--plan` prints the steps.
@@ -237,7 +237,7 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   file directly; the key for the remote host must therefore be a file key usable without an agent.
 - **Access**: this box needs a `Host <alias>` ssh client entry and its key in the remote host's `authorized_keys`.
   `GATE_REMOTE_HOST` is set in the DB `gate_cmd`, never in this repo, and is refused unless it is a plain host name.
-- **Toolchain on the remote host**: the `toolchain` step fails unless python3 is 3.13, `go env GOVERSION` equals the
+- **Toolchain on the remote host**: the `toolchain` step fails unless `go env GOVERSION` equals the
   `toolchain` line of `go/go.mod`, and zsh and gcc (cgo for `-race`) exist. It never installs anything.
 - **Trust limit**: the remote side has no sandbox. PR code runs as the remote ssh user, so it can write the shared Go
   caches (`~/go/pkg/mod`, `~/.cache/factory-gate/go-build`) and the Go toolchain under `~/.local/go` (reached through the
