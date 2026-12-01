@@ -943,6 +943,13 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		r, s, f := setup(t, "idle")
 		deliver(t, s, 3, t0)
 		_ = s.SetMeta("planner_alerted", "1")
+		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil { // it already runs: its rows stay delivered
+			t.Fatal(err)
+		}
+		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered == "" {
+			t.Fatalf("start of a running planner: %+v", work)
+		}
+		f.terms = nil
 		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
@@ -950,7 +957,7 @@ func TestPlannerWorkEscalates(t *testing.T) {
 			t.Fatalf("after start: %+v alerted %q", work, s.Meta("planner_alerted"))
 		}
 		r.PlannerPass(t0.Add(time.Hour + time.Minute))
-		if got := restarts(f); got != [2]int{} {
+		if got := restarts(f); got != [2]int{0, 1} {
 			t.Fatalf("killed the new session: %v", got)
 		}
 	})

@@ -58,7 +58,6 @@ func (r *Runner) PlannerStart(now time.Time) error {
 		_ = r.Store.SetMeta("planner_resumes", "")
 		_ = r.Store.SetMeta("planner_busy_since", "")
 		_ = r.Store.SetMeta("planner_alerted", "")
-		r.redeliverOpenWork()
 		// a started planner reads the state itself (its kickoff): the event log's history is not news
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(fileSize(r.Log.Path), 10))
 		_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the kickoff is a wake
@@ -71,6 +70,7 @@ func (r *Runner) PlannerStart(now time.Time) error {
 	if err := r.launchPlanner("", r.plannerKickoff()); err != nil {
 		return err
 	}
+	r.redeliverOpenWork() // only for a new session: one that already runs has its rows
 	on()
 	r.printf("planner started (%s)\n", r.Store.Meta("planner_sid"))
 	return nil
