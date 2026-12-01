@@ -47,6 +47,9 @@ func resumeRunner(t *testing.T) (*Runner, *SQLite, *termHC) {
 		if len(args) > 1 && args[0] == "pr" && args[1] == "view" {
 			return 0, `{"number":1,"state":"OPEN","headRefOid":"a"}`, ""
 		}
+		if len(args) > 1 && args[0] == "api" && args[1] == "graphql" { // the pass reads PRs with one query
+			return 0, `{"data":{"r0":{"p1":{"number":1,"state":"OPEN","headRefOid":"a"}}}}`, ""
+		}
 		return 0, "", ""
 	}
 	r.Poll, r.ReadyWait = time.Millisecond, time.Second
@@ -126,7 +129,7 @@ func TestAnsweredHeldAskResumes(t *testing.T) {
 			if c.spawns > 0 && !strings.Contains(string(script), "--resume sid-1") {
 				t.Errorf("the new session is not a resumed one: %q", script)
 			}
-			if c.state == Held {
+			if c.state == Held && !c.director { // a director's merge answer is retired too, so the owner is asked again
 				return
 			}
 			answered, _ := s.Asks("answered")
@@ -140,6 +143,59 @@ func TestAnsweredHeldAskResumes(t *testing.T) {
 				t.Error("the used question still blocks a new one")
 			}
 		})
+	}
+}
+
+// A later run of the task asks under the same ref: an answer from before it was dispatched is not acted on.
+func TestHeldAnswerFromAnEarlierRun(t *testing.T) {
+	r, s, f := resumeRunner(t)
+	_ = s.PutRun(&Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: t.TempDir(),
+		State: Held, Round: 1, Dispatched: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		PRURL: "https://github.com/zz-test/www/pull/1", Verdicts: []Verdict{{Verdict: VerdictMerge}}})
+	id, _, _ := s.AddAsk(Ask{Ref: "held:T-0001:1", Task: "T-0001", Question: "T-0001 is held", AskedBy: "runner"})
+	if err := r.AskClose(id, true, "merge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pass(false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Run("T-0001"); got.State != Held || len(f.sent) != 0 {
+		t.Errorf("state %s %q, sent %q", got.State, got.FailReason, f.sent)
+	}
+}
+
+// The answer that approved a HOLD is used up with it: the run held again gets a new question.
+func TestApprovedHoldUsesTheAnswer(t *testing.T) {
+	r, s, run := held(t, landHead, "approved")
+	gh, open := r.Tools.GH, false
+	r.Tools.GH = func(in string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "api" && args[1] == "graphql" && open {
+			return 0, `{"data":{"r0":{"p` + strconv.Itoa(prNumber(landPR)) + `":{"state":"OPEN","headRefOid":"` + landHead + `"}}}}`, ""
+		}
+		return gh(in, args...)
+	}
+	// a pass whose poll misses the PR leaves the approval for the next one
+	if err := r.Pass(false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Run(run.Task); got.State != Held || got.Round != run.Round {
+		t.Fatalf("an unread PR moved the run: %s round %d", got.State, got.Round)
+	}
+	open = true
+	if err := r.Pass(false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Run(run.Task); got.State == Held || got.Round != run.Round {
+		t.Fatalf("not approved: %s round %d %q", got.State, got.Round, got.MergeHold)
+	}
+	if v, _, _ := s.LaneVerdict(run.Task, landHead); v != "pass" {
+		t.Fatalf("not approved: verdict %q", v)
+	}
+	answered, _ := s.Asks("answered")
+	for _, a := range answered {
+		if a.Ref == heldRef(run) {
+			t.Errorf("the used approval is left: %+v", a)
+		}
 	}
 }
 

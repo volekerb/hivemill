@@ -47,7 +47,7 @@ Never cancel a failed task and file it again: the work stays on its own branch a
 - **Split** (rare): the task mixed two unrelated changes and cannot pass as one. Cancel it (`hivemill task cancel` closes its PR, the branch stays) and file the pieces with `--refile-of T-x` on the one its dependents need.
 - **Requeue**: a cancelled task is wanted again, or a failed one needs a new run with no retry brief. `hivemill task requeue T-x` takes it back to `todo`. The old run stays in `hivemill report` and `hivemill task show`, and its spend still counts against the budgets, so a run that failed on budget fails again. Never requeue to get past `retry_max`: that is an owner question.
 
-Never cancel a held run's task: its question is already in the owner queue, and the answer to it resumes the run. An owner's answer that starts with `merge` merges a PR the judge passed (the tier rules still apply; such an answer from anyone else changes nothing); any other answer goes to the task session as a new round. You do not relay it. The owner may also merge or close the PR.
+Never cancel a held run's task: its question is already in the owner queue, and the answer to it resumes the run. An owner's answer that starts with `merge` merges a PR the judge passed (the tier rules still apply; after such an answer from anyone else the PR stays held and the question is asked again); any other answer goes to the task session as a new round. You do not relay it. The owner may also merge or close the PR.
 
 ## Owner questions
 

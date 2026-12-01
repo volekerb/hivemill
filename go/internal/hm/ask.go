@@ -74,40 +74,66 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return nil
 }
 
+// heldAnswers are the answered questions about this run's hold, oldest first. The ref repeats when a task is dispatched
+// again, so an answer given before this run's dispatch is not for it.
+func (r *Runner) heldAnswers(s *SQLite, run *Run) []Ask {
+	asks, err := s.Asks("answered")
+	if err != nil {
+		return nil
+	}
+	since, _ := time.Parse(time.RFC3339, run.Dispatched)
+	var found []Ask
+	for _, x := range asks {
+		at, err := time.Parse(time.RFC3339, x.Answered)
+		if (x.Ref == "held:"+run.Task || x.Ref == heldRef(run)) && err == nil && !at.Before(since) {
+			found = append(found, x)
+		}
+	}
+	return found
+}
+
+// retireAnswers takes the used answers off their refs; false: one is still there, so do not act yet.
+func (r *Runner) retireAnswers(run *Run) bool {
+	s, err := r.sq()
+	if err != nil {
+		return false
+	}
+	for _, x := range r.heldAnswers(s, run) {
+		if err := s.RetireAskRef(x.ID); err != nil {
+			r.printf("%s: question #%d: %v\n", run.Task, x.ID, err)
+			return false
+		}
+	}
+	return true
+}
+
 // answeredHeld acts on the answer to the question about a held run (ref held:T-x[:round]): an owner's answer starting
-// with "merge" merges a run the judge passed, the normal way (tier rules unchanged; anyone else's such answer leaves
-// the run held); any other answer goes to the task session as a new round. A merged PR is recorded by checkHeld before this. Called with the task lock held.
+// with "merge" merges a run the judge passed, the normal way (tier rules unchanged; after anyone else's such answer the
+// run stays held and is asked about again); any other answer goes to the task session as a new round. A merged PR is
+// recorded by checkHeld before this. Called with the task lock held.
 func (r *Runner) answeredHeld(run *Run, list []Terminal, listed bool) {
 	s, err := r.sq()
 	if err != nil {
 		return
 	}
-	asks, err := s.Asks("answered")
-	if err != nil {
-		return
-	}
-	var found []Ask
-	for _, x := range asks { // oldest first: the latest question wins
-		if x.Ref == "held:"+run.Task || x.Ref == fmt.Sprintf("held:%s:%d", run.Task, run.Round) {
-			found = append(found, x)
-		}
-	}
+	found := r.heldAnswers(s, run)
 	if len(found) == 0 {
 		return
 	}
-	a := found[len(found)-1]
+	a := found[len(found)-1] // the latest question wins
 	if t, err := r.Store.Task(run.Task); err != nil || t.Status == "cancelled" {
 		return // the owner cancelled the task: no answer brings it back
 	}
 	if run.PRURL != "" {
-		if pr, err := PRView(r.Tools, run.PRURL); err != nil || pr.State != "OPEN" {
+		if pr, err := r.prView(run); err != nil || pr.State != "OPEN" { // the read checkHeld had: a missed one must not use up an approval
 			return // checkHeld records a merged or closed PR; an unread one waits for the next pass
 		}
 	}
 	merge := strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Answer)), "merge") &&
 		len(run.Verdicts) > 0 && run.Verdicts[len(run.Verdicts)-1].Verdict == VerdictMerge
 	if merge && a.AnsweredBy != "owner" {
-		return // only the owner approves a held merge: the run stays held
+		r.retireAnswers(run) // only the owner approves a held merge: the run stays held and the owner is asked again
+		return
 	}
 	if !merge && (!listed || (run.Machine != "" && machineDown(r.Tools, run.Machine))) {
 		return // cannot tell whether the session is there: next pass
@@ -119,11 +145,8 @@ func (r *Runner) answeredHeld(run *Run, list []Terminal, listed bool) {
 		}
 	}
 	// used once, and retired before acting: a run held again gets a new question, and no older answer is left over
-	for _, x := range found {
-		if err := s.RetireAskRef(x.ID); err != nil {
-			r.printf("%s: question #%d: %v\n", run.Task, x.ID, err)
-			return
-		}
+	if !r.retireAnswers(run) {
+		return
 	}
 	run.Outcome, run.FailReason, run.Ended, run.MergeHold = "", "", "", ""
 	run.IdleSince, run.IdleNudges, run.Resumes = "", 0, 0 // the counts from before the hold are not this round's
@@ -135,8 +158,12 @@ func (r *Runner) answeredHeld(run *Run, list []Terminal, listed bool) {
 		return
 	}
 	r.printf("%s: question #%d answered: back to the task session\n", run.Task, a.ID)
-	r.resumeAs(run, "answer", fmt.Sprintf("The owner answered the question about your held run: %s\n\nAct on it, %s",
-		a.Answer, r.pushAndStop(run.Project)))
+	who := "The owner answered"
+	if a.AnsweredBy != "owner" {
+		who = fmt.Sprintf("Not the owner but %q (this approves nothing) answered", a.AnsweredBy)
+	}
+	r.resumeAs(run, "answer", fmt.Sprintf("%s the question about your held run: %s\n\nAct on it, %s",
+		who, a.Answer, r.pushAndStop(run.Project)))
 }
 
 // AskLine is one question as `ask list` prints it.

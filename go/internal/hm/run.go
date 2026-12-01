@@ -695,6 +695,8 @@ func (r *Runner) Pass(startNew bool) error {
 					r.checkHeld(run)
 					if heldForOwner(run) {
 						r.answeredHeld(run, list, ok)
+					} else if run.State == Merging {
+						r.retireAnswers(run) // checkHeld used the approval: a later hold gets a new question
 					}
 					r.trackFlow(run)
 					_ = r.Store.PutRun(run)

@@ -20,7 +20,7 @@ hivemill planner stop           # turn it off and close the terminal
 ## Wakes
 
 The daemon runs `PlannerPass` after every pass:
-1. Each held run gets one owner question (ref `held:<task>:<round>`). It is withdrawn once the run is no longer held. The answer resumes the run: one that starts with `merge` merges a PR the judge passed (only an `owner` answer does; from anyone else the run stays held), any other goes to the task session as a new round (see [option-b-runner.md](option-b-runner.md)).
+1. Each held run gets one owner question (ref `held:<task>:<round>`). It is withdrawn once the run is no longer held. The answer resumes the run: one that starts with `merge` merges a PR the judge passed (only an `owner` answer does; after one from anyone else the run stays held and is asked about again), any other goes to the task session as a new round (see [option-b-runner.md](option-b-runner.md)).
 2. With the planner on and its terminal gone, the planner is resumed with `claude --resume <last session id>` (the SessionStart hook keeps the id current), at most `resume_max` times in 24 h. After that: one owner alert `hivemill-planner` and no more tries until `planner start`.
 3. Otherwise `DecideWake` decides. It is a pure function, and its state is kept in `hm_config` meta.
    - **Event reasons** come from `events.jsonl` after a byte cursor: `task.failed`, `run.held`, `budget.reached`, `goal.checked`, `ask.answered`.
