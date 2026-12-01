@@ -61,7 +61,7 @@ func lines(n int) string { return strings.Repeat("y = 1\n", n) }
 type scenario struct {
 	name   string
 	mutate func(f *fixture)
-	want   string // the tier that must come out whatever Python says
+	want   string // independent expected tier
 }
 
 var scenarios = []scenario{
@@ -90,22 +90,34 @@ var scenarios = []scenario{
 	{"empty diff", func(f *fixture) {}, "T1"},
 }
 
-const pyClassify = `import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("risk_tier_ref", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-rules = mod.load_rules(sys.argv[2])
-tier, reasons = mod.classify_range(sys.argv[3], sys.argv[4], sys.argv[5], rules)
-json.dump({"tier": tier, "reasons": reasons}, sys.stdout)
-`
-
 type result struct {
 	Tier    string   `json:"tier"`
 	Reasons []string `json:"reasons"`
 }
 
-func TestRiskParity(t *testing.T) {
-	script := needPython(t, "ci/risk_tier.py")
+// Captured from the Python implementation at 790742bc after both parity suites
+// passed. The fixed oracle preserves tiers and explanations without a runtime dependency.
+func riskExpectations(t *testing.T) (map[string]result, map[string]string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "classifications.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oracle struct {
+		Ranges map[string]result `json:"ranges"`
+		Pure   map[string]string `json:"pure"`
+	}
+	if err := json.Unmarshal(b, &oracle); err != nil {
+		t.Fatal(err)
+	}
+	if len(oracle.Ranges) != 17 || len(oracle.Pure) != 15 {
+		t.Fatal("incomplete classification oracle")
+	}
+	return oracle.Ranges, oracle.Pure
+}
+
+func TestRiskRangeExpectations(t *testing.T) {
+	expected, _ := riskExpectations(t)
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			f := baseFixture(t)
@@ -113,13 +125,9 @@ func TestRiskParity(t *testing.T) {
 			sc.mutate(f)
 			head := f.commit("head")
 			rulesPath := filepath.Join(f.dir, "ci", "tier_rules.json")
-			so, se, code := pyRun(t, f.dir, "-c", pyClassify, script, rulesPath, f.dir, base, head)
-			if code != 0 {
-				t.Fatalf("python reference failed: %s", se)
-			}
-			var want result
-			if err := json.Unmarshal([]byte(so), &want); err != nil {
-				t.Fatal(err)
+			want, ok := expected[sc.name]
+			if !ok {
+				t.Fatalf("missing expectation: %s", sc.name)
 			}
 			rules, err := LoadRules(rulesPath)
 			if err != nil {
@@ -136,7 +144,7 @@ func TestRiskParity(t *testing.T) {
 				want.Reasons = []string{}
 			}
 			if tier != want.Tier || !reflect.DeepEqual(reasons, want.Reasons) {
-				t.Errorf("go %s %q, python %s %q", tier, reasons, want.Tier, want.Reasons)
+				t.Errorf("go %s %q, expected %s %q", tier, reasons, want.Tier, want.Reasons)
 			}
 			if tier != sc.want {
 				t.Errorf("tier = %s, want %s", tier, sc.want)
@@ -154,12 +162,12 @@ func TestRiskParity(t *testing.T) {
 	}
 }
 
-// Parity of the pure classifier on rule shapes the fixtures do not reach.
-func TestRiskParityTierFunction(t *testing.T) {
-	script := needPython(t, "ci/risk_tier.py")
+// Pure classifier expectations include rule shapes the git fixtures do not reach.
+func TestRiskTierExpectations(t *testing.T) {
+	_, expected := riskExpectations(t)
 	rules, err := LoadRules(rulesPath())
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	cases := []struct {
 		paths []string
@@ -184,19 +192,17 @@ func TestRiskParityTierFunction(t *testing.T) {
 	for _, c := range cases {
 		name := fmt.Sprintf("%v/%d", c.paths, c.lines)
 		t.Run(name, func(t *testing.T) {
-			arg, _ := json.Marshal(map[string]any{"paths": c.paths, "lines": c.lines})
-			snippet := "import importlib.util, json, sys\nspec = importlib.util.spec_from_file_location('r', sys.argv[1])\nmod = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\na = json.loads(sys.argv[3])\nr = mod.load_rules(sys.argv[2])\nsys.stdout.write(mod.tier({}, a['paths'], a['lines'], r) + '|' + ';'.join(mod.reasons({}, a['paths'], a['lines'], r)))\n"
-			so, se, code := pyRun(t, t.TempDir(), "-c", snippet, script, rulesPath(), string(arg))
-			if code != 0 {
-				t.Fatalf("python reference failed: %s", se)
+			want, ok := expected[name]
+			if !ok {
+				t.Fatalf("missing expectation: %s", name)
 			}
 			got, err := Tier(map[string][2]string{}, c.paths, c.lines, rules)
 			if err != nil {
 				t.Fatal(err)
 			}
 			why, _ := Reasons(map[string][2]string{}, c.paths, c.lines, rules)
-			if g := got + "|" + strings.Join(why, ";"); g != so {
-				t.Errorf("go %q, python %q", g, so)
+			if g := got + "|" + strings.Join(why, ";"); g != want {
+				t.Errorf("go %q, expected %q", g, want)
 			}
 		})
 	}
