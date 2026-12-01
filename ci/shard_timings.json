@@ -73,7 +73,6 @@
  "test_slots.py": 1.8,
  "test_unblock.py": 9.0,
  "test_unittest_dotted.py": 4.8,
- "test_util_alerts.py": 2.9,
  "test_version.py": 1.6,
  "test_worker_ghcred.py": 12.6,
  "test_workflow_by_name.py": 0.0
