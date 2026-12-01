@@ -2,7 +2,9 @@
 
 **Since T-2255 (owner 2026-12-01) CI and the remote gate run Go checks only.** No Python tests and no Python-vs-Go guard
 comparison jobs run; the factory relies on Go and Python test fixes come later. The Python tests and tools stay in the
-tree, and the sections below that describe them apply to a run by hand.
+tree, and the sections below that describe them apply to a run by hand. That includes every rule a section says a Python
+test enforces or checks (repo hygiene, secret patterns, generic scrub, CI runner policy, the docs index): CI and the
+remote gate enforce none of these now.
 
 `.github/workflows/tests.yml` has these jobs:
 
