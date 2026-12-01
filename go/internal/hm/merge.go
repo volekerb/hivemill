@@ -525,7 +525,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
 	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.TimedOut {
-		run.PRURL = r.openPR(run) // not found when it was held
+		run.PRURL = r.branchPR(run, "all") // not found when it was held; it may be merged or closed by now
 	}
 	if run.PRURL == "" {
 		return
@@ -533,6 +533,9 @@ func (r *Runner) checkHeld(run *Run) {
 	pr, err := r.prView(run)
 	if err != nil {
 		return
+	}
+	if run.LocalCI != nil && run.LocalCI.TimedOut {
+		r.postLocalCI(run) // posted once: this is for a post that failed, or had no PR yet
 	}
 	switch pr.State {
 	case "MERGED":

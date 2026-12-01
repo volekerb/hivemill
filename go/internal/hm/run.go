@@ -742,6 +742,9 @@ func (r *Runner) gated(run *Run) {
 		run.State = Merging
 	case pr.State == "CLOSED":
 		r.fail(run, "the PR was closed")
+	case run.LocalCI.timedOut(pr.HeadRefOid): // before the conflict resume: no session is sent back to this head
+		r.postLocalCI(run)
+		r.holdGateTimeout(run)
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+

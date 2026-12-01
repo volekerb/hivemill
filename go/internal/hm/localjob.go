@@ -581,7 +581,7 @@ func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
 	r.scrubJobLog(j) // the job may wait a long time with this log
 	if err := r.saveCIJob(j); err != nil {
 		r.printf("%s: %v\n", j.Task, err)
-		return false
+		return true // still not a result: the record on disk is the timeout, and the next look queues it again
 	}
 	r.printf("%s: %s (head %.12s)\n", j.Task, ciRequeued, j.Head)
 	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": ciRequeued}})

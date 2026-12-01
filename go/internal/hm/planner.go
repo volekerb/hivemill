@@ -620,7 +620,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		if len(tail) > 1500 {
 			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
 		}
-		q = fmt.Sprintf("%s is held for you: %s. PR %s. The factory does not run this head's gate again: merge it by hand, or close it (the run fails and the task can be retried). The log ends:\n%s",
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. The factory does not run this head's gate again: merge it by hand, or close it to drop the change (the run fails). The log ends:\n%s",
 			x.Task, why, or(x.PRURL, "-"), tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {

@@ -369,8 +369,11 @@ func (r *Runner) findPR(run *Run, t *Task) string {
 }
 
 // openPR is the open PR of the run's branch ("": none, or gh failed).
-func (r *Runner) openPR(run *Run) string {
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "open", "--json", "url", "-q", ".[0].url")
+func (r *Runner) openPR(run *Run) string { return r.branchPR(run, "open") }
+
+// branchPR is the URL of the newest PR of the run's branch in a state, or "".
+func (r *Runner) branchPR(run *Run, state string) string {
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", state, "--json", "url", "-q", ".[0].url")
 	if rc != 0 {
 		return ""
 	}
