@@ -47,7 +47,7 @@ func newAlertTest(t *testing.T) *alertTest {
 	db := dbtest.Raw(t, path)
 	t.Cleanup(func() { db.Close() })
 	read := func(rel string) string {
-		b, err := os.ReadFile(filepath.Join("..", "cli", "testdata", "golden", filepath.FromSlash(rel)))
+		b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +169,7 @@ func TestAlertUnitTable(t *testing.T) {
 // for the body of the tick's digest message: same database, same FACTORY_NOW.
 func pyDigestBody(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "cli", "testdata", "golden", "digestall_send", "send_director", "db.diff"))
+	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "digestall_send", "send_director", "db.diff"))
 	if err != nil {
 		t.Fatal(err)
 	}
