@@ -892,7 +892,11 @@ func (r *Runner) adoptFinished(j *ciJob) {
 		return // unread: nothing to compare the job with
 	}
 	if r.staleCIJob(j, cmd, limit) {
-		// Keep the record until requestCIJob replaces it and transfers retry counters.
+		// Keep consumed retry counters until requestCIJob can transfer them.
+		// An ordinary result with no retries can be discarded immediately.
+		if j.Timeouts == 0 && j.Restarts == 0 {
+			r.dropCIJob(j)
+		}
 		return
 	}
 	st, rc, err := r.ciJobState(j)
