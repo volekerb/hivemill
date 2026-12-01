@@ -21,6 +21,12 @@ func agentLaunch(id string, at time.Time) string {
 		at.UTC().Format(time.RFC3339Nano), id)
 }
 
+// skillLaunch is the record of a skill forked into the background, as /code-review writes it.
+func skillLaunch(id string, at time.Time) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"toolUseResult":{"success":true,"commandName":"code-review",`+
+		`"status":"forked","background":true,"agentId":%q,"result":""}}`, at.UTC().Format(time.RFC3339Nano), id)
+}
+
 func monitorLaunch(id string, at time.Time) string {
 	return fmt.Sprintf(`{"type":"user","timestamp":%q,"toolUseResult":{"taskId":%q,"timeoutMs":3600000}}`,
 		at.UTC().Format(time.RFC3339Nano), id)
@@ -83,6 +89,7 @@ func TestStallSkipsRunningBackgroundTask(t *testing.T) {
 		"shell":           {bgLaunch("b1", at)},
 		"agent":           {agentLaunch("a1", at)},
 		"monitor":         {monitorLaunch("m1", at)},
+		"forked skill":    {skillLaunch("a1", at)},
 		"one of two done": {bgLaunch("b1", at), agentLaunch("a1", at), bgDone("b1", "completed")},
 		"news without a status": {bgLaunch("b1", at),
 			`{"type":"queue-operation","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}`},
@@ -136,6 +143,7 @@ func TestStallFailsAfterBackgroundTaskCompleted(t *testing.T) {
 			`{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"%s"}}`, bgNotice("b1", "killed"))},
 		"stopped":           {bgLaunch("b1", at), `{"type":"user","toolUseResult":{"task_id":"b1","task_type":"local_bash"}}`},
 		"monitor ended":     {monitorLaunch("m1", at), bgDone("m1", "completed")},
+		"forked skill":      {skillLaunch("a1", at), bgDone("a1", "completed")},
 		"no background job": {"{}"},
 	} {
 		if run := stalledOn(t, 0, lines...); run.State != Failed {

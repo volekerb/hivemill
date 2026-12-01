@@ -18,7 +18,7 @@ import (
 // the completion notification. backgroundBusy sees such a job in the transcript.
 
 // bgMarks are the substrings of the transcript lines that launch, stop or complete a background job.
-var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
+var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"status":"forked"`,`"task_type"`, `"timeoutMs"`, "<task-notification>"}
 
 var bgTaskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 
@@ -63,8 +63,8 @@ func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 }
 
 // openBackground reports whether the transcript shows a background job started after oldest with no completion. A
-// launch is the result of a tool call (a background shell, an async agent or a monitor). A completion is a task notification with
-// a status, or the result of a call that stopped the task. A notification quoted in a tool result is not one.
+// launch is the result of a tool call (a background shell, an async agent, a skill forked into the background or a
+// monitor). A completion is a task notification with a status, or the result of a call that stopped the task. A notification quoted in a tool result is not one.
 func openBackground(transcript []byte, oldest time.Time) bool {
 	started := map[string]time.Time{}
 	for _, line := range bytes.Split(transcript, []byte("\n")) {
@@ -110,6 +110,8 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 			StoppedType      string `json:"task_type"`
 			MonitorID        string `json:"taskId"`
 			TimeoutMs        *int   `json:"timeoutMs"`
+			Status           string `json:"status"`
+			Background       bool   `json:"background"`
 		}
 		if l.Type != "user" || json.Unmarshal(l.ToolUseResult, &res) != nil {
 			continue
@@ -118,7 +120,7 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 			delete(started, res.StoppedID)
 		}
 		id := res.BackgroundTaskID
-		if res.IsAsync {
+		if res.IsAsync || res.Status == "forked" && res.Background {
 			id = res.AgentID
 		} else if res.TimeoutMs != nil {
 			id = res.MonitorID
