@@ -169,7 +169,43 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
 	}
+	if err := closeSentPlannerWork(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot close the sent planner work in %s: %w", path, err)
+	}
 	return &SQLite{db: db, Now: time.Now}, nil
+}
+
+// closeSentPlannerWork closes, once per DB, the open event rows of code that did not record delivery. That code opened an
+// event row only after typing it, so the planner has them already. Level rows stay: the next pass sends or clears them.
+func closeSentPlannerWork(db *sql.DB) error {
+	const mark = "meta:planner_sent_closed"
+	var done int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM hm_config WHERE key=?`, mark).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT OR IGNORE INTO hm_config(key,value) VALUES(?,'1')`, mark)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err // another process did it first
+	}
+	args := []any{time.Now().Format("2006-01-02T15:04:05-07:00")}
+	for kind := range plannerLevelKinds {
+		args = append(args, kind)
+	}
+	if _, err := tx.Exec(`UPDATE planner_work SET closed=?, close_reason='sent_before_upgrade'
+		WHERE closed IS NULL AND delivered IS NULL AND attempts=0 AND kind NOT IN (?`+
+		strings.Repeat(",?", len(plannerLevelKinds)-1)+`)`, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // addCIGate adds projects.ci_gate (” = the factory's judge_ci_gate) to a factory DB that has the table without it.
@@ -579,6 +615,12 @@ func (s *SQLite) EnqueuePlannerWork(kind, ref string) error {
 	return err
 }
 
+// RedeliverPlannerWork marks the open row of (kind, ref) as not delivered, so the next wake carries it again.
+func (s *SQLite) RedeliverPlannerWork(kind, ref string) error {
+	_, err := s.db.Exec(`UPDATE planner_work SET delivered=NULL WHERE kind=? AND ref=? AND closed IS NULL`, kind, ref)
+	return err
+}
+
 // OpenPlannerWork lists the open rows, oldest first.
 func (s *SQLite) OpenPlannerWork() ([]PlannerWork, error) {
 	rows, err := s.db.Query(`SELECT id,kind,ref,opened,COALESCE(delivered,''),attempts FROM planner_work WHERE closed IS NULL ORDER BY id`)
@@ -595,6 +637,17 @@ func (s *SQLite) OpenPlannerWork() ([]PlannerWork, error) {
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+// DeliverPlannerWork records that the open rows ids were typed to the planner at `at`.
+func (s *SQLite) DeliverPlannerWork(ids []int64, at time.Time) error {
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE planner_work SET delivered=?, attempts=attempts+1 WHERE id=? AND closed IS NULL`,
+			at.Format(time.RFC3339), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ClosePlannerWork closes the open rows ids with a reason. It changes nothing and fails when any id is unknown or already closed.
