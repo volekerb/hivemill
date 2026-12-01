@@ -124,6 +124,7 @@ type Summary struct {
 	Budget     SummaryBudget    `json:"budget"`
 	Cap        int              `json:"max_concurrent"`
 	Machines   []SummaryMachine `json:"machines"`
+	open       map[string]int   // open runs per project, for the page's rail; not part of the API
 }
 
 const (
@@ -277,6 +278,10 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 
 	now := o.BuildNow(30, "", me, localAsks, ok, srcs)
 	limits := StuckLimits(r.Store)
+	out.open = map[string]int{}
+	for _, x := range append(append([]NowRun{}, now.Running...), now.Held...) {
+		out.open[or(x.Project, NoProject)]++
+	}
 	for _, x := range now.Running {
 		switch x.Stage {
 		case "ci":
