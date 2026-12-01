@@ -5,7 +5,7 @@ import re
 import unittest
 
 from harness import FactoryTestCase, git
-from test_sandbox_spawn import prep, ROLE_NAMES
+from sandbox_prep import prep, ROLE_NAMES
 
 T = "T-0001"
 PROJ = "zz-proj"

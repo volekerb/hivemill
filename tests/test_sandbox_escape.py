@@ -5,7 +5,7 @@ import os
 import shutil
 
 from harness import FactoryTestCase
-from test_sandbox_spawn import prep
+from sandbox_prep import prep
 
 HOST, SANDBOX = "user:[4026531837]", "user:[4026532999]"
 

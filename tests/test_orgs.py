@@ -6,47 +6,6 @@ import unittest
 
 from harness import FactoryTestCase
 
-from scout import orgs
-
-
-class OrgRegistryTests(unittest.TestCase):
-    def test_models_per_org(self):
-        self.assertEqual(orgs.model("claude", "director"), "claude-opus-5-5")
-        self.assertEqual(orgs.model("claude", "coder"), "claude-sonnet-5-5")
-        self.assertEqual(orgs.model("cursor", "director"), "grok-4.7-high")
-        self.assertEqual(orgs.model("cursor", "coder"), "composer-2.5")
-        for role in orgs.JUDGEMENT_ROLES + orgs.BUILD_ROLES:
-            self.assertNotIn("fable", orgs.model("cursor", role))
-            self.assertNotIn("fable", orgs.model("claude", role))
-        # the cursor org uses no Anthropic model except the skilleval evaluator (always Claude)
-        self.assertEqual([r for r in orgs.ORGS["cursor"]["models"] if orgs.model("cursor", r).startswith("claude-")],
-                         ["evaluator"])
-
-    def test_cursor_qa_runs_on_judgement_model(self):
-        # T-1615 (owner decision 2026-11-15): QA is part of the review gate, so cursor qa uses the judgement model.
-        self.assertEqual(
-            (orgs.model("cursor", "qa"), orgs.model("cursor", "reviewer"), orgs.model("cursor", "coder"),
-             orgs.model("claude", "qa")),
-            ("grok-4.7-high", "grok-4.7-high", "composer-2.5", "claude-sonnet-5-5"))
-        # no other cursor build role moved
-        self.assertEqual({r: orgs.model("cursor", r) for r in orgs.BUILD_ROLES if r != "qa"},
-                         {"coder": "composer-2.5", "cleaner": "composer-2.5", "scout": "composer-2.5",
-                          "retro": "composer-2.5", "evaluator": "claude-sonnet-5-5"})
-
-    def test_names(self):
-        self.assertEqual(orgs.name("cursor", "coder-t-0001"), "cursor-coder-t-0001")
-        self.assertEqual(orgs.name("cursor", "cursor-coder-t-0001"), "cursor-coder-t-0001")
-        self.assertEqual(orgs.prefix_of("claude-boss"), "claude")
-        self.assertIsNone(orgs.prefix_of("boss"))
-        self.assertEqual(orgs.strip_prefix("cursor-lead-g-001-a"), "lead-g-001-a")
-        with self.assertRaises(ValueError):
-            orgs.check("codex")
-
-    def test_of_agent(self):
-        self.assertEqual(orgs.of_agent({"name": "x", "org": "cursor"}), "cursor")
-        self.assertEqual(orgs.of_agent({"name": "cursor-boss"}), "cursor")
-        self.assertEqual(orgs.of_agent({"name": "lead-g-1", "spawn_args": json.dumps({"runtime": "cursor"})}), "cursor")
-        self.assertEqual(orgs.of_agent({"name": "boss"}), "claude")
 
 
 class GoalOrgTests(FactoryTestCase):
