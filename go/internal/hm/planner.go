@@ -352,16 +352,17 @@ func (r *Runner) flappedHeard(levels, newLevels []string) string {
 	return strings.Join(out, " ")
 }
 
-// markDelivered records the levels of a delivered wake as heard now and no longer gone.
+// markDelivered records the levels of a delivered wake as heard now; no key of their rows is gone any more.
 func (r *Runner) markDelivered(levels []string, now time.Time, quiet time.Duration) {
 	_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), levels, now, quiet))
 	told := map[string]bool{}
 	for _, x := range levels {
-		told[levelKey(x)] = true
+		kind, ref := levelRow(x)
+		told[kind+":"+ref] = true
 	}
 	var gone []string
 	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
-		if !told[k] {
+		if kind, ref := levelRow(k); !told[kind+":"+ref] {
 			gone = append(gone, k)
 		}
 	}

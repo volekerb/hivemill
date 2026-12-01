@@ -209,6 +209,10 @@ func TestPlannerGoneByRow(t *testing.T) {
 	if got := r.Store.Meta("planner_gone"); got != "queue_low:api=0/3" {
 		t.Errorf("planner_gone %q", got)
 	}
+	r.markDelivered([]string{"queue_low:api=1/3"}, time.Unix(200, 0), time.Hour)
+	if got := r.Store.Meta("planner_gone"); got != "" {
+		t.Errorf("a delivered row is still gone: %q", got)
+	}
 }
 
 // A none_startable that flaps through drain does not wake again, holds while every slot is busy, and wakes once more
