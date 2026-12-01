@@ -42,6 +42,9 @@ A head that does not contain the verified main still runs; the row's note says t
 
 ## Sharded suite
 
+Since T-2255 the remote gate and CI do not run the Python suite; this section applies only to a project `gate_cmd` that
+still calls `tests/gate_shards.py`.
+
 `tests/gate_shards.py` runs the full suite as N parallel `ci/shard.py` processes in the one worktree and under the one slot,
 verifies that every module ran once, sums the test count and prints wall and CPU seconds (also in `$GATE_REPORT_DIR/summary.json`,
 which the runner copies into the row's note and into `test_count` when there is no `gate_count_cmd`). Use it in the gate command
@@ -132,7 +135,7 @@ the judge uses the GitHub-checks path and no `gate_runs` row is read or written 
 To make factory local with one GitHub smoke check (director/owner decision, not done by T-1634):
 
 ```
-factory project update factory --gate-cmd 'python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py'
+factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh'
 factory project update factory --required-checks smoke
 factory config gate_fast_projects ''   # else every gate run is the fast command, not the full suite
 ```
@@ -176,7 +179,7 @@ The flip is proven end to end by `tests/test_gate_sandbox.py` `FlagRollback.test
 
 ## Remote gate over ssh (T-1633)
 
-`ci/remote_gate.sh` runs the coverage of `.github/workflows/tests.yml` for the gate tree on a remote ssh host
+`ci/remote_gate.sh` runs the Go coverage of `.github/workflows/tests.yml` for the gate tree on a remote ssh host
 (`GATE_REMOTE_HOST`, an ssh alias; a 16-CPU test box) instead of on this box. Set it from the main checkout, so a PR cannot edit its own gate:
 
     factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh' \
@@ -184,11 +187,11 @@ The flip is proven end to end by `tests/test_gate_sandbox.py` `FlagRollback.test
 
 and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 
-- **What runs**: the script header maps each step to its tests.yml job: py_compile, `factory --help`, the unittest shards
-  (`tests/gate_shards.py` from the main checkout, which also verifies every module ran once), go gofmt / vet /
-  `test -race` / build, guard-unittest (3 shards, `GUARD_IMPL=diff`), guard-diff, guard-self-compare,
-  guard-evaluator-home-loosen, guard-equiv (4 strict Go shards), guard-equiv-rest and docs-check. It is stronger than CI:
-  no tier (everything runs every time, no affected-only or docs-only lane) and the guard path filters are not applied.
+- **What runs**: the script header maps each step to its tests.yml job: toolchain, go module download / gofmt / vet /
+  `test -race` / build, guard-build (`cmd/worker-guard` alone, `GOPROXY=off`) and docs-check (`ci-tier docs-check`, built
+  from the base tree). No Python tests and no Python-vs-Go guard comparison run (T-2255, owner 2026-12-01: the Python
+  suite took about 90 min serial and the factory relies on Go; Python test fixes come later). It is stronger than CI:
+  no tier (everything runs every time) and always `-race`.
   Not covered: ci-tier (nothing to classify) and the test-count gate (the runner does it with `--count`).
   `--plan` prints the steps.
 - **What is shipped**: the tracked files of the gate tree (`git ls-files -z | tar --null --no-recursion -T -`; not
@@ -197,14 +200,14 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   and that nothing is staged, modified or deleted, and refuses otherwise. `git archive` of the base (merge base of HEAD with
   `refs/factory-judge/main`, else `origin/main`; its parent when that is HEAD itself; no merge base is refused;
   `GATE_BASE` overrides) for the jobs that compare with the
-  base, and three files of the main checkout (`ci/remote_gate_driver.sh`, `tests/gate_shards.py`, `ci/test_count_gate.py`).
+  base, and one file of the main checkout (`ci/remote_gate_driver.sh`).
   Nothing else: no `.git`, gh token, `~/.ssh`, `~/.claude` or factory DB. ssh runs with `BatchMode=yes`, `SendEnv=-*`,
   no agent or port forwarding, and the remote side starts under `env -i` with an explicit allow-list (`HOME`, `TMPDIR`,
   `FACTORY_HOME` all inside the run dir, `GATE_SHARDS`, Go cache paths, `PATH`). A dirty tree is refused before any ssh.
   On the remote host the history is rebuilt as two commits (base, head) so `git diff <base> HEAD` works as in CI's checkout.
 - **Cores and RAM** (T-1679): at most 8 CPUs: the remote driver runs under `taskset -c 0-7` and `nice -n 5`, and
-  `GOMAXPROCS` is capped at 8. The job count (unittest shards via `GATE_SHARDS`, `go test -p`, guard jobs at once, each
-  in its own copy of the tree) is `min(GATE_SHARDS, CPUs, MemAvailable / 2048 MiB, MemTotal / 2560 MiB)`, at least 1,
+  `GOMAXPROCS` is capped at 8. The job count (`go test -p`) is
+  `min(GATE_SHARDS, CPUs, MemAvailable / 2048 MiB, MemTotal / 2560 MiB)`, at least 1,
   read when the run starts: 4 on an 8-CPU / 12 GB host, 8 on a 16-CPU / 64 GB host. A CPU-only cap of 8 drove this
   8-CPU / 12 GB box to load 30 with swap full. `remote_gate_driver.sh --jobs <cores> <shards> <meminfo file>` prints
   the cap. The summary line reports peak CPU, used RAM, load1 and used swap (and swap at the start).
@@ -225,7 +228,9 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - **Local mode**: `GATE_REMOTE_HOST=local` runs the same driver on the box that runs `factory gate run`, with no ssh.
   Use it when the runner already is on the test host. Shipping, `env -i`, the CPU and RAM cap, the lock and cleanup are
   the same; the run dir is `<root>/fg-XXXXXX` and the lock is the caller's `~/factory-gate/.lock`.
-- **Count**: `--count` prints `ci/test_count_gate.py count .` of the gate tree as its last line, locally (no ssh).
+- **Count**: `--count` prints the Go test count of the gate tree (lines matching `^func Test` in the tracked
+  `go/**/*_test.go`) as its last line, locally (no ssh). A count of main taken before T-2255 was a Python count: do not
+  compare the two.
 - **Sandbox**: the remote gate needs the network, so it needs `gate_sandbox 0` (the box has no network). The runner
   already passes what ssh needs: it strips `SSH_AUTH_SOCK` but keeps `HOME`, so ssh reads `~/.ssh/config` and the key
   file directly; the key for the remote host must therefore be a file key usable without an agent.
@@ -247,7 +252,8 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - `GATE_RUN_ROOTS="/var/tmp /tmp"` (space separated) overrides the run root candidates; the pick still needs a disk-backed,
   socket-short dir.
 - The `toolchain` step log has an `nsbox:` line: user namespaces available (nsbox-dependent tests run) or unavailable with
-  the reason (those tests skip with `user namespaces unavailable`). Tests: `tests/test_gate_shards.py`.
+  the reason (those tests skip with `user namespaces unavailable`). The Python tests of the gate scripts
+  (`tests/test_gate_shards.py`) still describe the pre-T-2255 plan and are not run.
 
 ## Gate on push, the merge signal (T-1828, M41466)
 

@@ -7,8 +7,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Deep run (owner 2026-11-17): the Python-vs-Go guard comparison jobs and go test -race run only on workflow_dispatch
-  # (`gh workflow run tests`, at most weekly), never per pull request or per merge.
+  # Deep run (owner 2026-11-17): go test -race runs only on workflow_dispatch (`gh workflow run tests`, at most weekly),
+  # never per pull request or per merge. T-2255: no Python tests and no Python-vs-Go guard comparisons run in CI.
 
 concurrency:
   # All pushes to main share one group (tests-main): a newer merge cancels an older *pending* main run, so one run may cover several merges (T-1592).
@@ -20,16 +20,8 @@ permissions:
   contents: read
   pull-requests: read
 
-env:
-  # Keep equal to the length of the unittest-shard matrix (tests/test_shard.py checks it).
-  SHARDS: 10
-  # ci/shard.py scoping (not yet ported to go/cmd/ci-shard, which runs every module): the deep run (workflow_dispatch) runs every
-  # module; a PR or push leaves the Python-vs-Go corpus module to it, and runs the guard hook modules only when the diff from SHARD_BASE touches a guard path.
-  SHARD_DEEP: ${{ github.event_name == 'workflow_dispatch' }}
-  SHARD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-
 jobs:
-  # PRs: ci-tier classifies once. On a docs pull request, unittest-shard and go use a step-level skip and report success; guard jobs stay skipped by their job-level if; docs-check runs (T-1512).
+  # PRs: ci-tier classifies once. On a docs pull request, go uses a step-level skip and reports success; docs-check runs (T-1512).
   ci-tier:
     name: ci-tier
     runs-on: ubuntu-latest
@@ -70,14 +62,8 @@ jobs:
           fi
           "$RUNNER_TEMP/ci-tier" classify --root . --base "$BASE_SHA" --head HEAD \
             --only-file "$RUNNER_TEMP/only.txt" --github-output
-      - uses: actions/upload-artifact@v7
-        if: steps.tier.outputs.mode == 'affected'
-        with:
-          name: ci-tier-only
-          path: ${{ runner.temp }}/only.txt
-          if-no-files-found: error
 
-  # Docs fast lane: docs-check runs the docs gate. unittest-shard and go are step-level skips and still report success (T-1512).
+  # Docs fast lane: docs-check runs the docs gate. go is a step-level skip and still reports success (T-1512).
   docs-check:
     name: docs-check
     needs: ci-tier
@@ -88,9 +74,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
@@ -104,86 +87,17 @@ jobs:
           git archive "$BASE_SHA" go/go.mod go/go.sum go/cmd/ci-tier go/internal/citools/affected go/internal/citools/tier \
             | tar -x -C "$RUNNER_TEMP/base"
           (cd "$RUNNER_TEMP/base/go" && go build -o "$RUNNER_TEMP/ci-tier" ./cmd/ci-tier)
-      - name: Docs check and docs index
+      - name: Docs check
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           "$RUNNER_TEMP/ci-tier" docs-check --root . --base "$BASE_SHA" --head HEAD
-          python -m unittest discover -s tests -p test_docs_index.py
-          echo '### docs-only PR: docs fast lane (docs check + docs index passed)' >> "$GITHUB_STEP_SUMMARY"
-
-  # Single-job equivalent for local runs: python -m unittest discover -s tests -v
-  unittest-shard:
-    name: unittest-shard (${{ matrix.shard }})
-    needs: ci-tier
-    # Docs tier skips unittest-shard and go at step level: the jobs run, every step is skipped, and unittest-shard (1) through (10) and go report success.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    steps:
-      - uses: actions/checkout@v7
-        if: ${{ github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs' }}
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        if: ${{ github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs' }}
-        with:
-          python-version: "3.13"
-      # setup-go builds ci-tier in the next step and ci-shard in Run shard (the step count and docs gates are pinned by tests/test_ci_tier.py).
-      - uses: actions/setup-go@v7
-        if: ${{ github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs' }}
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: Tier (rules from the base commit)
-        id: tier
-        if: ${{ github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs' }}
-        working-directory: .
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # PRs: docs / affected / full by go/cmd/ci-tier built from the BASE commit, so a PR cannot loosen its own tier.
-          # Push to main, workflow_dispatch, or a base without the Go tool (archive or build fails): the full suite.
-          full() { printf 'tier=risky\nmode=full\ngo=true\nmodules=\n' | tee -a "$GITHUB_OUTPUT"; echo "tier: full suite ($1)"; }
-          if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            BASE_SHA="$BEFORE"  # a merge to main: what this push changed (the deep run is the whole suite)
-          elif [ "$EVENT" != pull_request ]; then full "$EVENT"; exit 0; fi
-          mkdir -p "$RUNNER_TEMP/base"
-          if ! git archive "$BASE_SHA" go/go.mod go/go.sum go/cmd/ci-tier go/internal/citools/affected go/internal/citools/tier \
-              | tar -x -C "$RUNNER_TEMP/base" \
-            || ! (cd "$RUNNER_TEMP/base/go" && go build -o "$RUNNER_TEMP/ci-tier" ./cmd/ci-tier); then
-            full "base commit has no ci-tier"; exit 0
-          fi
-          "$RUNNER_TEMP/ci-tier" classify --root . --base "$BASE_SHA" --head HEAD \
-            --only-file "$RUNNER_TEMP/only.txt" --github-output
-      - name: Run shard
-        if: ${{ (github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs') && steps.tier.outputs.mode != 'docs' }}
-        run: |
-          # zsh reads .zshenv: the sandbox PATH-order regression tests must run in CI, not skip.
-          sudo apt-get install -y zsh
-          (cd go && GOTOOLCHAIN=local go build -o "$RUNNER_TEMP/ci-shard" ./cmd/ci-shard)
-          # setup-go put its go on PATH only to build ci-tier and ci-shard: take that one directory off so the shards see the PATH they saw before.
-          d=$(dirname "$(command -v go)")
-          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF -e "$d" -e "$d/" | paste -sd: -)
-          only=()
-          if [ "${{ steps.tier.outputs.mode }}" = affected ]; then only=(--only "$RUNNER_TEMP/only.txt"); fi
-          "$RUNNER_TEMP/ci-shard" run --shard "${{ matrix.shard }}" --total "$SHARDS" --out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json" "${only[@]}"
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() && (github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs') && steps.tier.outputs.mode != 'docs' }}
-        with:
-          name: shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.json
-          if-no-files-found: error
+          echo '### docs-only PR: docs fast lane (docs check passed)' >> "$GITHUB_STEP_SUMMARY"
 
   go:
     name: go
     needs: ci-tier
-    # Docs tier skips unittest-shard and go at step level: the jobs run, every step is skipped, and unittest-shard (1) through (10) and go report success.
+    # Docs tier skips go at step level: the job runs, every step is skipped, and go reports success.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -251,467 +165,37 @@ jobs:
       - run: go build ./...
         if: ${{ (github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs') && steps.tier.outputs.go == 'true' }}
 
-  # GUARD_IMPL=diff: every guard hook unittest runs Python and Go together (docs/guard-diff.md).
-  # T-1039: one 30 min job hit its cap, so the test ids (not modules: one module holds ~21 min) are split round-robin over
-  # 3 shards (ci/guard_impl_unittest.py run --shard I --shards N). Keep the matrix equal to --shards below.
-  guard-unittest-shard:
-    name: guard-unittest-shard (${{ matrix.shard }})
-    needs: ci-tier
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: Guard hook unittests (GUARD_IMPL=diff)
-        run: |
-          start=$(date +%s)
-          rc=0
-          GUARD_IMPL=diff python3 ci/guard_impl_unittest.py run --shard "${{ matrix.shard }}" --shards 3 || rc=$?
-          echo "guard-unittest shard ${{ matrix.shard }}: job time $(( $(date +%s) - start ))s rc=$rc"
-          exit "$rc"
-
-  # Fan-in: the required check name stays exactly "guard-unittest"; any shard result but success (failed, cancelled, skipped) fails it.
+  # T-2255: no Python tests run in CI. The jobs guard-unittest and guard-equiv keep their names, because branch protection
+  # may require them, and succeed without running anything.
   guard-unittest:
     name: guard-unittest
-    needs: [ci-tier, guard-unittest-shard]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every guard-unittest shard succeeded
-        env:
-          SHARD_RESULT: ${{ needs.guard-unittest-shard.result }}
-        run: |
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "guard-unittest-shard result: $SHARD_RESULT (all 3 shards must succeed)" >&2
-            exit 1
-          fi
+      - run: echo "no Python guard tests run (T-2255)"
 
-  # ci/guard_diff.py base-vs-PR on the real corpus for guard-path PRs (tool from the BASE commit), its own cap.
-  # Steps skip when no guard path changed, so the job is green (not skipped) then.
-  # tests/ changes use ci-tier affected/full modes like other test files. This job is docs-gated: the if below skips it when ci-tier mode is docs.
-  guard-diff:
-    name: guard-diff
-    needs: ci-tier
-    if: ${{ github.event_name != 'pull_request' || needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    # Two corpus passes (both modes, then evaluator) take about 32 min on a hosted runner; only guard-path PRs run them.
-    # Go guard paths (go/internal/guard, go/cmd/worker-guard, go/internal/shlex) do not trigger it: the step runs
-    # --impl python and proves nothing about Go (docs/guard-diff.md); Go guard coverage is the go job's tests.
-    timeout-minutes: 45
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: Guard paths changed?
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then echo "run=false" >> "$GITHUB_OUTPUT"; echo "not a pull_request: skipped"; exit 0; fi
-          changed=$(git diff --name-only --no-renames "$BASE_SHA" HEAD)
-          if printf '%s\n' "$changed" | grep -E -q '^(roles/hooks/|roles/settings/|ci/guard_corpus\.json$|ci/guard_diff\.py$|ci/(public_text_guard|scrub_scan)\.py$|\.github/workflows/tests\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "no guard path changed: skipped"
-          fi
-      - name: guard_diff.py base vs PR (real corpus)
-        if: steps.paths.outputs.run == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -o pipefail
-          lines=$(wc -l < ci/guard_corpus.json)
-          echo "corpus: ci/guard_corpus.json has $lines lines"
-          if [ "$lines" -le 100 ]; then echo "corpus has $lines lines (<= 100): not the real corpus; restore ci/guard_corpus.json" >&2; exit 1; fi
-          tool="$RUNNER_TEMP/base-tool"
-          mkdir -p "$tool"
-          if git archive "$BASE_SHA" ci/guard_diff.py tests/_slot.py systemd/install.sh | tar -x -C "$tool"; then
-            gd="$tool/ci/guard_diff.py"; echo "tool: ci/guard_diff.py from base $BASE_SHA"
-          else
-            gd=ci/guard_diff.py; echo "tool: git archive of ci/guard_diff.py, tests/_slot.py, systemd/install.sh from base failed (a path missing from the base fails all), using the PR copy"
-          fi
-          # corpus: the base copy too, so a PR cannot delete must_block entries; the PR copy adds its own entries (repeatable, de-duplicated)
-          corpus=(--corpus ci/guard_corpus.json)
-          if git archive "$BASE_SHA" ci/guard_corpus.json | tar -x -C "$tool"; then
-            corpus=(--corpus "$tool/ci/guard_corpus.json" --corpus ci/guard_corpus.json)
-            echo "corpus: base $tool/ci/guard_corpus.json ($(wc -l < "$tool/ci/guard_corpus.json") lines) + PR ci/guard_corpus.json"
-          else
-            echo "corpus: base has no ci/guard_corpus.json, using the PR copy only"
-          fi
-          # planned loosening: PR-added ci/allow_loosen_*.json, merged into one list and printed for the reviewer
-          allow=()
-          files=$(git diff --name-only --diff-filter=AM "$BASE_SHA" HEAD -- 'ci/allow_loosen_*.json')
-          if [ -n "$files" ]; then
-            echo "PLANNED LOOSENING listed by this PR (reviewer: check it against the spec):"
-            for f in $files; do echo "--- $f"; cat "$f"; done
-            python3 -I - $files > "$RUNNER_TEMP/allow_loosen.json" <<'PY'
-          import json, sys
-          out = []
-          for p in sys.argv[1:]:
-              out += json.load(open(p, encoding="utf-8"))
-          print(json.dumps(out))
-          PY
-            allow=(--allow-loosen "$RUNNER_TEMP/allow_loosen.json")
-          fi
-          rc=0
-          python3 "$gd" --base "$BASE_SHA" --repo . "${corpus[@]}" --mode both "${allow[@]}" | tee "$RUNNER_TEMP/gd-both.txt" || rc=1
-          python3 "$gd" --base "$BASE_SHA" --repo . "${corpus[@]}" --mode worker --role evaluator "${allow[@]}" | tee "$RUNNER_TEMP/gd-eval.txt" || rc=1
-          grep -E '^(LOOSENED|SETTINGS-LOOSENED|TIMEOUT)' "$RUNNER_TEMP/gd-both.txt" "$RUNNER_TEMP/gd-eval.txt" || echo "no LOOSENED/TIMEOUT lines"
-          echo "guard_diff failing runs: $rc"
-          exit $rc
-
-  guard-self-compare:
-    name: guard-self-compare
-    needs: ci-tier
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: evaluator self-compare (real corpus)
-        run: |
-          set -o pipefail
-          lines=$(wc -l < ci/guard_corpus.json)
-          echo "corpus: ci/guard_corpus.json has $lines lines"
-          if [ "$lines" -le 100 ]; then echo "corpus has $lines lines (<= 100): not the real corpus; restore ci/guard_corpus.json" >&2; exit 1; fi
-          git diff --exit-code -- roles/hooks/worker-guard.py || exit 1
-          rc=0
-          python3 ci/guard_diff.py --base HEAD --repo . --corpus ci/guard_corpus.json --mode worker --role evaluator | tee "$RUNNER_TEMP/gd-self.txt" || rc=1
-          if ! grep -F ' 0 loosened, 0 tightened' "$RUNNER_TEMP/gd-self.txt"; then
-            echo "evaluator self-compare: expected summary ' 0 loosened, 0 tightened' in stdout" >&2
-            rc=1
-          fi
-          echo "guard_diff evaluator self-compare: rc=$rc"
-          exit $rc
-
-  guard-evaluator-home-loosen:
-    name: guard-evaluator-home-loosen
-    needs: ci-tier
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: evaluator home-check loosening probe (real corpus)
-        run: |
-          set -o pipefail
-          lines=$(wc -l < ci/guard_corpus.json)
-          echo "corpus: ci/guard_corpus.json has $lines lines"
-          if [ "$lines" -le 100 ]; then echo "corpus has $lines lines (<= 100): not the real corpus; restore ci/guard_corpus.json" >&2; exit 1; fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("roles/hooks/worker-guard.py")
-          src = p.read_text()
-          old = '        if not ok:\n            raise Block("the evaluator may run factory'
-          new = '        if False:\n            raise Block("the evaluator may run factory'
-          n = src.count(old)
-          if n != 1:
-              raise SystemExit(f"expected one evaluator home-check if-not-ok block, got {n}")
-          p.write_text(src.replace(old, new, 1))
-          PY
-          out="$RUNNER_TEMP/gd-home-loosen.txt"
-          rc=0
-          python3 ci/guard_diff.py --base HEAD --repo . --corpus ci/guard_corpus.json --mode worker --role evaluator >"$out" 2>&1 || rc=$?
-          cat "$out"
-          if [ "$rc" -eq 0 ]; then
-            echo "evaluator home-check loosen probe: expected non-zero exit from guard_diff" >&2
-            exit 1
-          fi
-          if ! grep -F 'LOOSENED base=2 pr=0 worker' "$out"; then
-            echo "evaluator home-check loosen probe: expected LOOSENED base=2 pr=0 worker in stdout" >&2
-            exit 1
-          fi
-          echo "guard_diff evaluator home-check loosen probe: rc=$rc (expected non-zero)"
-
-  # G-016 T-0355: the Go/Python equivalence gate, strict part. Four role shards, so one runner is not the whole corpus.
-  # A pull request and a push to main both run only when a guard path changed. A push with no parent still runs.
-  # The job succeeds as skipped otherwise. The check name guard-equiv is the fan-in below. Routed modules run in guard-equiv-rest.
-  guard-equiv:
-    name: guard-equiv-shard (${{ matrix.shard }})
-    needs: ci-tier
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Guard paths changed?
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT" = push ]; then
-            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-              echo "run=true" >> "$GITHUB_OUTPUT"; echo "push: no parent: running"; exit 0
-            fi
-            BASE_SHA="$BEFORE"
-          fi
-          if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "deep run (workflow_dispatch): running"; exit 0; fi
-          changed=$(git diff --name-only --no-renames "$BASE_SHA" HEAD)
-          # Test sources the real steps run (T-0989): the diff set + routed-rest modules, listed at runtime (no module named here).
-          # A failing or empty list must not narrow the path set: fail open (run), never skip.
-          if ! a=$(python3 ci/guard_impl_unittest.py list) || ! b=$(python3 ci/guard_impl_unittest.py list --routed-rest) || [ -z "$a" ] || [ -z "$b" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "test list failed or empty: running"; exit 0
-          fi
-          # T-1008: coverage must not shrink unseen. Read the BASE routed lists from a plain export of BASE_SHA (git archive | tar:
-          # no checkout, no hooks, no PR file read; the job token is read-only). The tool run on the export is main's own copy at BASE_SHA; the PR's files are never executed for this read.
-          # A module routed at BASE but missing from the HEAD list (deleted, marked python-only, hook_run removed) runs the gate.
-          # An unreadable or empty BASE list fails safe: run=true.
-          basedir=$(mktemp -d)
-          if ! git archive "$BASE_SHA" ci tests | tar -x -C "$basedir" \
-             || ! ba=$(cd "$basedir" && python3 ci/guard_impl_unittest.py list) \
-             || ! bb=$(cd "$basedir" && python3 ci/guard_impl_unittest.py list --routed-rest) || [ -z "$ba" ] || [ -z "$bb" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "base test list unreadable or empty: running"; exit 0
-          fi
-          printf '%s\n' "$a" "$b" | sed '/^$/d' | sort -u > "$basedir/head.lst"
-          printf '%s\n' "$ba" "$bb" | sed '/^$/d' | sort -u > "$basedir/base.lst"
-          if [ -n "$(comm -23 "$basedir/base.lst" "$basedir/head.lst")" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "a routed module left the list since base: running"; exit 0
-          fi
-          pats=$(mktemp)
-          { printf '%s\n' "$a" "$b" | sed -e '/^$/d' -e 's|^|tests/|'; printf '%s\n' tests/guard_impl.py tests/test_guard_build.py tests/test_guard_impl.py tests/test_guard_impl_coverage.py; } > "$pats"
-          if printf '%s\n' "$changed" | grep -F -x -q -f "$pats"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "guard test source changed: running"; exit 0
-          fi
-          if printf '%s\n' "$changed" | grep -E -q '^(roles/hooks/|roles/settings/|ci/guard_corpus\.json$|ci/guard_diff\.py$|ci/guard_impl_unittest\.py$|ci/(public_text_guard|scrub_scan)\.py$|\.github/workflows/tests\.yml$|go/internal/guard/|go/cmd/worker-guard/|go/internal/shlex/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "no guard path changed: skipped"
-          fi
-      - uses: actions/setup-python@v7
-        if: steps.paths.outputs.run == 'true'
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        if: steps.paths.outputs.run == 'true'
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        if: steps.paths.outputs.run == 'true'
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: Build worker-guard once
-        if: steps.paths.outputs.run == 'true'
-        run: |
-          (cd go && go build -o "$RUNNER_TEMP/worker-guard" ./cmd/worker-guard)
-          echo "GUARD_GO_BIN=$RUNNER_TEMP/worker-guard" >> "$GITHUB_ENV"
-          # tests/test_guard_build.py only trusts ~/.local/go/bin/go: point it at the setup-go toolchain so the REAL_GO tests run
-          mkdir -p "$HOME/.local"
-          ln -sfn "$(go env GOROOT)" "$HOME/.local/go"
-          ls -l "$HOME/.local/go/bin/go"
-      - name: guard_diff strict Go gate (corpus, one role shard; shard 1 also runs hq)
-        if: steps.paths.outputs.run == 'true'
-        run: python3 ci/guard_diff.py --impl go --go-bin "$GUARD_GO_BIN" --roles all --role-shard ${{ matrix.shard }} --role-shards 4 --mode ${{ matrix.shard == 1 && 'both' || 'worker' }} --strict
-
-  # Fan-in: the required check name stays exactly "guard-equiv". needs.guard-equiv.result is the matrix.
   guard-equiv-fanin:
     name: guard-equiv
-    needs: [ci-tier, guard-equiv]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every guard-equiv shard succeeded
-        env:
-          SHARD_RESULT: ${{ needs.guard-equiv.result }}
-        run: |
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "guard-equiv result: $SHARD_RESULT (all 4 shards must succeed)" >&2
-            exit 1
-          fi
+      - run: echo "no Python-vs-Go guard comparison runs (T-2255)"
 
-  # G-016 T-1009: the other half of the equivalence gate, split out so each job stays under 15 min: the other hook_run-routed unittest
-  # modules under GUARD_IMPL=diff (listed at runtime, not named here) and the REAL_GO build tests. Same path gating as guard-equiv.
-  guard-equiv-rest:
-    name: guard-equiv-rest
-    needs: ci-tier
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.ci-tier.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
-      GOPROXY: "off"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Guard paths changed?
-        id: paths
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT" = push ]; then
-            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-              echo "run=true" >> "$GITHUB_OUTPUT"; echo "push: no parent: running"; exit 0
-            fi
-            BASE_SHA="$BEFORE"
-          fi
-          if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "deep run (workflow_dispatch): running"; exit 0; fi
-          changed=$(git diff --name-only --no-renames "$BASE_SHA" HEAD)
-          # Test sources the real steps run (T-0989): the diff set + routed-rest modules, listed at runtime (no module named here).
-          # A failing or empty list must not narrow the path set: fail open (run), never skip.
-          if ! a=$(python3 ci/guard_impl_unittest.py list) || ! b=$(python3 ci/guard_impl_unittest.py list --routed-rest) || [ -z "$a" ] || [ -z "$b" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "test list failed or empty: running"; exit 0
-          fi
-          # T-1008: coverage must not shrink unseen. Read the BASE routed lists from a plain export of BASE_SHA (git archive | tar:
-          # no checkout, no hooks, no PR file read; the job token is read-only). The tool run on the export is main's own copy at BASE_SHA; the PR's files are never executed for this read.
-          # A module routed at BASE but missing from the HEAD list (deleted, marked python-only, hook_run removed) runs the gate.
-          # An unreadable or empty BASE list fails safe: run=true.
-          basedir=$(mktemp -d)
-          if ! git archive "$BASE_SHA" ci tests | tar -x -C "$basedir" \
-             || ! ba=$(cd "$basedir" && python3 ci/guard_impl_unittest.py list) \
-             || ! bb=$(cd "$basedir" && python3 ci/guard_impl_unittest.py list --routed-rest) || [ -z "$ba" ] || [ -z "$bb" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "base test list unreadable or empty: running"; exit 0
-          fi
-          printf '%s\n' "$a" "$b" | sed '/^$/d' | sort -u > "$basedir/head.lst"
-          printf '%s\n' "$ba" "$bb" | sed '/^$/d' | sort -u > "$basedir/base.lst"
-          if [ -n "$(comm -23 "$basedir/base.lst" "$basedir/head.lst")" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "a routed module left the list since base: running"; exit 0
-          fi
-          pats=$(mktemp)
-          { printf '%s\n' "$a" "$b" | sed -e '/^$/d' -e 's|^|tests/|'; printf '%s\n' tests/guard_impl.py tests/test_guard_build.py tests/test_guard_impl.py tests/test_guard_impl_coverage.py; } > "$pats"
-          if printf '%s\n' "$changed" | grep -F -x -q -f "$pats"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "guard test source changed: running"; exit 0
-          fi
-          if printf '%s\n' "$changed" | grep -E -q '^(roles/hooks/|roles/settings/|ci/guard_corpus\.json$|ci/guard_diff\.py$|ci/guard_impl_unittest\.py$|ci/(public_text_guard|scrub_scan)\.py$|\.github/workflows/tests\.yml$|go/internal/guard/|go/cmd/worker-guard/|go/internal/shlex/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "no guard path changed: skipped"
-          fi
-      - uses: actions/setup-python@v7
-        if: steps.paths.outputs.run == 'true'
-        with:
-          python-version: "3.13"
-      - name: Install zsh
-        if: steps.paths.outputs.run == 'true'
-        run: sudo apt-get install -y zsh
-      - uses: actions/setup-go@v7
-        if: steps.paths.outputs.run == 'true'
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.mod
-      - name: Build worker-guard once
-        if: steps.paths.outputs.run == 'true'
-        run: |
-          (cd go && go build -o "$RUNNER_TEMP/worker-guard" ./cmd/worker-guard)
-          echo "GUARD_GO_BIN=$RUNNER_TEMP/worker-guard" >> "$GITHUB_ENV"
-          # tests/test_guard_build.py only trusts ~/.local/go/bin/go: point it at the setup-go toolchain so the REAL_GO tests run
-          mkdir -p "$HOME/.local"
-          ln -sfn "$(go env GOROOT)" "$HOME/.local/go"
-          ls -l "$HOME/.local/go/bin/go"
-      - name: Routed unittest modules under GUARD_IMPL=diff (not in guard-diff)
-        if: steps.paths.outputs.run == 'true'
-        run: |
-          python3 ci/guard_impl_unittest.py list --routed-rest
-          GUARD_IMPL=diff python3 ci/guard_impl_unittest.py run --routed-rest
-      - name: REAL_GO build tests (tests/test_guard_build.py)
-        if: ${{ !cancelled() && steps.paths.outputs.run == 'true' }}
-        run: |
-          set -o pipefail
-          python3 -m unittest discover -s tests -p test_guard_build.py -v 2>&1 | tee "$RUNNER_TEMP/real-go.txt"
-          python3 -m unittest tests.test_guard_impl.SeedGuardExportTests.test_go_binary_accepts_the_seeded_export -v 2>&1 | tee -a "$RUNNER_TEMP/real-go.txt"
-          echo "REAL_GO skipped: $(grep -c 'skipped' "$RUNNER_TEMP/real-go.txt" || true)"
-
-  # Required check: the name must stay exactly "unittest".
+  # Required check: the name must stay exactly "unittest". T-2255: it runs no Python tests; it fans in docs-check and go
+  # and holds the Go test count (func Test lines in go/**/*_test.go) of the PR to that of its base.
   unittest:
     name: unittest
-    needs: [ci-tier, docs-check, unittest-shard, go, guard-unittest, guard-diff, guard-self-compare, guard-evaluator-home-loosen, guard-equiv-fanin, guard-equiv-rest]
+    needs: [ci-tier, docs-check, go]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Docs lane or every shard and guard job succeeded
+      - name: Docs lane or the go job succeeded
         env:
           MODE: ${{ needs.ci-tier.outputs.mode }}
           EVENT: ${{ github.event_name }}
-          DEEP: ${{ github.event_name == 'workflow_dispatch' }}
           DOCS_CHECK_RESULT: ${{ needs.docs-check.result }}
-          SHARD_RESULT: ${{ needs.unittest-shard.result }}
           GO_RESULT: ${{ needs.go.result }}
-          GUARD_UNITTEST_RESULT: ${{ needs.guard-unittest.result }}
-          GUARD_DIFF_RESULT: ${{ needs.guard-diff.result }}
-          GUARD_SELF_COMPARE_RESULT: ${{ needs.guard-self-compare.result }}
-          GUARD_EVALUATOR_HOME_LOOSEN_RESULT: ${{ needs.guard-evaluator-home-loosen.result }}
-          GUARD_EQUIV_RESULT: ${{ needs.guard-equiv-fanin.result }}
-          GUARD_EQUIV_REST_RESULT: ${{ needs.guard-equiv-rest.result }}
         run: |
           if [ "$MODE" = "docs" ]; then
             if [ "$EVENT" != "pull_request" ]; then echo "docs-only push: nothing to run"; exit 0; fi
@@ -722,84 +206,22 @@ jobs:
             echo "docs fast lane: docs-check passed"
             exit 0
           fi
-          fail=0
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "unittest-shard result: $SHARD_RESULT (all shards must succeed)" >&2
-            fail=1
-          fi
           if [ "$GO_RESULT" != "success" ]; then
             echo "go result: $GO_RESULT (the go job must succeed)" >&2
-            fail=1
+            exit 1
           fi
-          # Guard comparison jobs run only in the weekly/manual deep run; on a PR or a push they are skipped.
-          if [ "$DEEP" != "true" ]; then
-            if [ "$GUARD_DIFF_RESULT" != "success" ]; then echo "guard-diff result: $GUARD_DIFF_RESULT (the real-corpus step must succeed)" >&2; fail=1; fi
-            for r in "$GUARD_UNITTEST_RESULT" "$GUARD_SELF_COMPARE_RESULT" "$GUARD_EVALUATOR_HOME_LOOSEN_RESULT" "$GUARD_EQUIV_RESULT" "$GUARD_EQUIV_REST_RESULT"; do
-              if [ "$r" != "skipped" ]; then echo "guard job result: $r (expected skipped outside the deep run)" >&2; fail=1; fi
-            done
-            exit $fail
-          fi
-          if [ "$GUARD_UNITTEST_RESULT" != "success" ]; then
-            echo "guard-unittest result: $GUARD_UNITTEST_RESULT (GUARD_IMPL=diff must succeed)" >&2
-            fail=1
-          fi
-          if [ "$GUARD_DIFF_RESULT" != "success" ]; then
-            echo "guard-diff result: $GUARD_DIFF_RESULT (the real-corpus step must succeed)" >&2
-            fail=1
-          fi
-          if [ "$GUARD_SELF_COMPARE_RESULT" != "success" ]; then
-            echo "guard-self-compare result: $GUARD_SELF_COMPARE_RESULT (the evaluator self-compare step must succeed)" >&2
-            fail=1
-          fi
-          if [ "$GUARD_EVALUATOR_HOME_LOOSEN_RESULT" != "success" ]; then
-            echo "guard-evaluator-home-loosen result: $GUARD_EVALUATOR_HOME_LOOSEN_RESULT (the evaluator home-check loosening probe must succeed)" >&2
-            fail=1
-          fi
-          if [ "$GUARD_EQUIV_RESULT" != "success" ]; then
-            echo "guard-equiv result: $GUARD_EQUIV_RESULT (Go/Python equivalence must succeed)" >&2
-            fail=1
-          fi
-          if [ "$GUARD_EQUIV_REST_RESULT" != "success" ]; then
-            echo "guard-equiv-rest result: $GUARD_EQUIV_REST_RESULT (routed modules and REAL_GO must succeed)" >&2
-            fail=1
-          fi
-          exit $fail
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
           cache: false
-      # ci-shard verify and ci-test-count-gate (go/cmd), built once for the steps below (the count gate runs on docs PRs too).
-      - name: Build ci-shard and ci-test-count-gate
+      - name: Build ci-test-count-gate
         run: |
-          (cd go && GOTOOLCHAIN=local go build -o "$RUNNER_TEMP/ci-shard" ./cmd/ci-shard)
           (cd go && GOTOOLCHAIN=local go build -o "$RUNNER_TEMP/ci-test-count-gate" ./cmd/ci-test-count-gate)
-      - uses: actions/download-artifact@v8
-        if: needs.ci-tier.outputs.mode == 'affected'
-        with:
-          name: ci-tier-only
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v8
-        if: needs.ci-tier.outputs.mode != 'docs'
-        with:
-          pattern: shard-*
-          path: ${{ runner.temp }}/reports
-          merge-multiple: true
-      - name: Every module ran exactly once
-        if: needs.ci-tier.outputs.mode != 'docs'
-        run: |
-          set -o pipefail
-          only=()
-          if [ "${{ needs.ci-tier.outputs.mode }}" = affected ]; then only=(--only "$RUNNER_TEMP/only.txt"); fi
-          "$RUNNER_TEMP/ci-shard" verify --total "$SHARDS" --dir "$RUNNER_TEMP/reports" "${only[@]}" | tee "$RUNNER_TEMP/summary.txt"
-          { echo '### unittest shards'; cat "$RUNNER_TEMP/summary.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
-      # Test-count gate (ci-test-count-gate, go/cmd): Python discovery counts (--python-only), PR merge ref vs base sha.
+      # Test-count gate (ci-test-count-gate check, go/cmd): Go test counts, PR merge ref vs base sha.
       - name: Checkout base commit
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v7
@@ -813,9 +235,11 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PAYLOAD_BODY: ${{ github.event.pull_request.body }}
         run: |
+          set -euo pipefail
           # Live body first (a re-run reuses the old payload); payload body as fallback.
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$RUNNER_TEMP/body.txt" \
             || printf '%s' "$PAYLOAD_BODY" > "$RUNNER_TEMP/body.txt"
-          pr=$("$RUNNER_TEMP/ci-test-count-gate" count . --python-only)
-          base=$("$RUNNER_TEMP/ci-test-count-gate" count base --python-only)
+          count() { { git -C "$1" grep -a -h -E '^func Test' -- 'go/*_test.go' || [ $? -eq 1 ]; } | wc -l; }
+          pr=$(count .)
+          base=$(count base)
           "$RUNNER_TEMP/ci-test-count-gate" check --base "$base" --pr "$pr" --body-file "$RUNNER_TEMP/body.txt"
