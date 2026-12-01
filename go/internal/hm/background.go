@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,12 +18,13 @@ import (
 // the completion notification. backgroundBusy sees such a job in the transcript.
 
 // bgMarks are the substrings of the transcript lines that launch, stop or complete a background job.
-var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"task_type"`, "<task-notification>"}
+var bgMarks = []string{`"backgroundTaskId"`, `"isAsync":true`, `"task_type"`, `"timeoutMs"`, "<task-notification>"}
 
 var bgTaskID = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 
-// backgroundBusy reports whether a transcript of the run's task sessions was written since t, or shows a background
-// job started less than the project's gate timeout ago that has not completed. An older job does not keep a run alive.
+// backgroundBusy reports whether the transcript of the run's latest task session was written since t, or shows a
+// background job started less than the project's gate timeout ago that has not completed. An older job does not keep a
+// run alive, nor does one of an earlier session, which was closed and never completes it.
 func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 	_, limit := r.projectGate(run.Project)
 	if limit <= 0 {
@@ -34,7 +36,7 @@ func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 		grep.WriteString(" -e " + shlex.Quote(m))
 	}
 	sess, _ := r.Store.Sessions(run.Task)
-	for _, s := range sess {
+	for _, s := range slices.Backward(sess) { // the store lists the oldest first
 		if s.Role != "task" {
 			continue
 		}
@@ -43,10 +45,8 @@ func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 				`sid=%s; for f in "$HOME"/.claude/projects/*/"$sid".jsonl; do [ -f "$f" ] || continue; `+
 					`[ -n "$(find "$f" -mmin -%d)" ] && echo fresh; grep -F%s "$f"; done; true`,
 				shlex.Quote(s.SID), max(int(time.Since(t).Minutes()+0.5), 1), grep.String()))
-			if rc == 0 && (strings.Contains("\n"+out, "\nfresh\n") || openBackground([]byte(out), oldest)) {
-				return true
-			}
-			continue
+			// "fresh" comes first: it counts even when the lines after it timed out
+			return strings.HasPrefix(out, "fresh\n") || rc == 0 && openBackground([]byte(out), oldest)
 		}
 		files, _ := filepath.Glob(filepath.Join(r.Env.UserHome, ".claude", "projects", "*", s.SID+".jsonl"))
 		for _, f := range files {
@@ -57,12 +57,13 @@ func (r *Runner) backgroundBusy(run *Run, t time.Time) bool {
 				return true
 			}
 		}
+		return false
 	}
 	return false
 }
 
 // openBackground reports whether the transcript shows a background job started after oldest with no completion. A
-// launch is the result of a tool call (a background shell or an async agent). A completion is a task notification with
+// launch is the result of a tool call (a background shell, an async agent or a monitor). A completion is a task notification with
 // a status, or the result of a call that stopped the task. A notification quoted in a tool result is not one.
 func openBackground(transcript []byte, oldest time.Time) bool {
 	started := map[string]time.Time{}
@@ -107,6 +108,8 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 			IsAsync          bool   `json:"isAsync"`
 			StoppedID        string `json:"task_id"`
 			StoppedType      string `json:"task_type"`
+			MonitorID        string `json:"taskId"`
+			TimeoutMs        *int   `json:"timeoutMs"`
 		}
 		if l.Type != "user" || json.Unmarshal(l.ToolUseResult, &res) != nil {
 			continue
@@ -117,6 +120,8 @@ func openBackground(transcript []byte, oldest time.Time) bool {
 		id := res.BackgroundTaskID
 		if res.IsAsync {
 			id = res.AgentID
+		} else if res.TimeoutMs != nil {
+			id = res.MonitorID
 		}
 		if at, err := time.Parse(time.RFC3339, l.Timestamp); err == nil && id != "" {
 			started[id] = at

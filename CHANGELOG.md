@@ -11,7 +11,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
-- **A session with a background job is not stalled.** The stall check also treats a task session as busy while its transcript shows a background task or background shell that has not completed and is younger than the project's gate timeout, or was written in the last 15 minutes.
+- **A session with a background job is not stalled.** The stall check also treats a task session as busy while its transcript shows a background task, background shell or monitor that has not completed and is younger than the project's gate timeout, or was written in the last 15 minutes.
 
 - **Failed tasks are retried in place, not filed again.** `hivemill task retry T-x [--note TEXT]` sets a failed task back to todo; the next pass starts a fresh session on its own branch, which updates its open PR, and the kickoff carries the failure reason and the note. `retry_max` (default 2) bounds the retries. `task add --refile-of T-x` is refused while T-x's PR is open, and `task cancel` closes the cancelled task's open PR (branch kept). `hivemill pr create` on a branch whose PR is already open answers with that PR. The planner retries by default; a split is the rare exception.
 

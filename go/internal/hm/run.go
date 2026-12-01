@@ -941,7 +941,7 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	quiet := time.Now().Add(-15 * time.Minute)
-	if !idle || r.workflowBusy(run, quiet) || r.backgroundBusy(run, quiet) {
+	if !idle || r.workflowBusy(run, quiet) || err != nil && r.backgroundBusy(run, quiet) { // err == nil: a hung gate hook
 		run.IdleSince = ""
 		return
 	}

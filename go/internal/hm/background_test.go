@@ -21,6 +21,11 @@ func agentLaunch(id string, at time.Time) string {
 		at.UTC().Format(time.RFC3339Nano), id)
 }
 
+func monitorLaunch(id string, at time.Time) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"toolUseResult":{"taskId":%q,"timeoutMs":3600000}}`,
+		at.UTC().Format(time.RFC3339Nano), id)
+}
+
 func bgNotice(id, status string) string {
 	return fmt.Sprintf(`<task-notification>\n<task-id>%s</task-id>\n<status>%s</status>\n</task-notification>`, id, status)
 }
@@ -77,6 +82,7 @@ func TestStallSkipsRunningBackgroundTask(t *testing.T) {
 	for name, lines := range map[string][]string{
 		"shell":           {bgLaunch("b1", at)},
 		"agent":           {agentLaunch("a1", at)},
+		"monitor":         {monitorLaunch("m1", at)},
 		"one of two done": {bgLaunch("b1", at), agentLaunch("a1", at), bgDone("b1", "completed")},
 		"news without a status": {bgLaunch("b1", at),
 			`{"type":"queue-operation","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}`},
@@ -129,11 +135,29 @@ func TestStallFailsAfterBackgroundTaskCompleted(t *testing.T) {
 		"user message": {bgLaunch("b1", at), fmt.Sprintf(
 			`{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"%s"}}`, bgNotice("b1", "killed"))},
 		"stopped":           {bgLaunch("b1", at), `{"type":"user","toolUseResult":{"task_id":"b1","task_type":"local_bash"}}`},
+		"monitor ended":     {monitorLaunch("m1", at), bgDone("m1", "completed")},
 		"no background job": {"{}"},
 	} {
 		if run := stalledOn(t, 0, lines...); run.State != Failed {
 			t.Errorf("%s: run %s, want failed", name, run.State)
 		}
+	}
+}
+
+func TestStallIgnoresAnEarlierSessionsJob(t *testing.T) {
+	r, s, run := transcriptRun(t, time.Now().Add(-time.Hour), bgLaunch("b1", time.Now().Add(-20*time.Minute)))
+	later := time.Now().Add(time.Minute).Format(time.RFC3339)
+	_ = s.AddSession(Session{SID: "sid-next", Task: "T-0001", Role: "task", Agent: "a", Started: later})
+	if stall(r, run); run.State != Failed {
+		t.Errorf("run %s, want failed", run.State)
+	}
+}
+
+func TestStallBackgroundDoesNotDelayAHungGateHook(t *testing.T) {
+	r, _, run := transcriptRun(t, time.Now(), bgLaunch("b1", time.Now()))
+	run.HookStarted = time.Now().Add(-gateHookTimeout - time.Minute).Format(time.RFC3339)
+	if stall(r, run); run.State != Failed || !strings.HasPrefix(run.FailReason, "gate hook timed out") {
+		t.Errorf("run %s (%s), want a hung gate hook", run.State, run.FailReason)
 	}
 }
 
