@@ -19,8 +19,9 @@ import (
 )
 
 // `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
-// nothing loaded from another origin. Sidebar: Now, Spend, Flow, Machines (obs_machines.go); the drill-down zoom (project -> goal -> task ->
-// session) stays under Now. Header: project, time range, machine, harness, theme. JSON of every page: /api/obs/*.
+// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines) and the machines
+// (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
+// owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
 
 //go:embed assets/obs
 var obsFS embed.FS
@@ -86,6 +87,11 @@ type obsServer struct {
 	sumMu sync.Mutex
 	sumAt time.Time
 	sum   *Summary // the last /api/obs/v1/summary, served for summaryTTL
+	// boards are the last boards per project filter, served for summaryTTL like the summary
+	boardMu sync.Mutex
+	boards  map[string]*Board
+	capsWhy string // why dispatch is held, read at capsAt
+	capsAt  time.Time
 
 	hub *Hub // set when config obs_peers lists other factories
 }
@@ -273,7 +279,8 @@ type obsPage struct {
 	Task      *ObsTask
 	TaskTitle string
 	Run       *RunView
-	Head      *NowTop // the Now page's top, from the summary
+	Head      *NowTop  // the Overview page's top, from the summary
+	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions  []*ObsSession
 	Session   *ObsSession
 	Events    []Event
@@ -371,6 +378,8 @@ var obsFuncs = template.FuncMap{
 	"sub":        func(a, b int) int { return a - b },
 	"boardLine":  boardLine,
 	"needWord":   needWord,
+	"waitsLine":  waitsLine,
+	"memGB":      memGB,
 	"boardShown": func() int { return boardShown },
 	"doneLine":   doneLine,
 	"emptyCol":   func(id string) string { return boardEmpty[id] },
@@ -530,6 +539,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		jsonOut(sum)
 		return
+	case "/api/obs/v1/limits":
+		sum, _ := s.summary() // without it the limits still list; only the "now" readings are missing
+		jsonOut(s.limits(sum))
+		return
 	case "/api/obs/v1/board", "/api/obs/v1/task":
 		o, _, err := s.load(ObsFilter{})
 		if err != nil {
@@ -537,7 +550,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if req.URL.Path == "/api/obs/v1/board" {
-			jsonOut(s.buildBoard(o, req.URL.Query().Get("project")))
+			jsonOut(s.board(o, req.URL.Query().Get("project")))
 			return
 		}
 		t := o.Tasks[req.URL.Query().Get("k")]
@@ -626,7 +639,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
-		p.BoardPg = s.buildBoard(o, p.PFilter)
+		p.BoardPg = s.board(o, p.PFilter)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)
@@ -635,7 +648,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title = "now", "Now"
+		p.Kind, p.Title = "now", "Overview"
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
@@ -739,6 +752,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	default:
 		p.Kind, p.NotFound, code = "missing", "no page "+req.URL.Path, http.StatusNotFound
 	}
+	p.Rail = s.rail(p)
 	renderObs(w, req, s.tmpl, p, code)
 }
 
