@@ -126,8 +126,8 @@ A flag moves through the states off -> shadow -> on -> removed.
 - New features land default off (or shadow).
 - A flag becomes default on only in a release PR whose notes name the config key.
 - A flag that has been on for two releases is removed (the code path is made unconditional) in a later release, with a note.
-- The registry is `bin/flags.json`, listed with `factory flags` (T-0793). A test fails when a config key has no registry entry.
-- Local `factory config` changes on one box are not promotions.
+- Native runner settings are declared in `go/internal/hm/config.go` and listed with `hivemill config`; an override appears as the current value. The retired `bin/flags.json` / `factory flags` registry belongs to the legacy CLI, not the native runner.
+- Local `hivemill config` changes on one factory are not promotions.
 
 ## Upgrade and migration notes
 
