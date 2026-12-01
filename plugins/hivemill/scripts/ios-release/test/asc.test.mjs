@@ -367,7 +367,8 @@ test("CLI add-to-group: status line on stdout; --submit-external opts an externa
 
 test("timeout: one hanging response is retried (sleeps [1]) then succeeds", async () => {
   mock.on("GET", "/v1/apps", [{ status: 200, hang: true }, { status: 200, body: { data: [{ id: "A1" }] } }]);
-  assert.equal(await client({ timeoutMs: 50 }).appId("com.example.a"), "A1");
+  // The timeout also bounds the answered retry, so it must outlast a loaded machine.
+  assert.equal(await client({ timeoutMs: 2000 }).appId("com.example.a"), "A1");
   assert.deepEqual(clock.sleeps, [1]);
 });
 

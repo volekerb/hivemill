@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,7 +30,10 @@ type fixture struct{ state, home string }
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := fixture{filepath.Join(root, "state"), filepath.Join(root, "home")}
 	for _, d := range []string{f.state, f.home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -157,43 +159,13 @@ func TestMissingStateFiles(t *testing.T) {
 	}
 }
 
-// pyWrap runs a ci/*.py script with the passwd home faked, so the reference never reads the live home.
-const pyWrap = `import sys, runpy, pwd
-fake, script = sys.argv[1], sys.argv[2]
-sys.argv = [script] + sys.argv[3:]
-orig = pwd.getpwuid
-def getpwuid(uid):
-    e = orig(uid)
-    return pwd.struct_passwd((e.pw_name, e.pw_passwd, e.pw_uid, e.pw_gid, e.pw_gecos, fake, e.pw_shell))
-pwd.getpwuid = getpwuid
-runpy.run_path(script, run_name="__main__")
-`
-
-func TestParityWithPython(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found: parity with ci/state_load.py not checked")
-	}
-	script, err := filepath.Abs("../../../../ci/state_load.py")
-	if err != nil || !fileExists(script) {
-		t.Skip("ci/state_load.py not found: parity not checked")
-	}
+// Exact CLI output contract verified against the legacy loader before retirement.
+func TestLoadOutputContract(t *testing.T) {
 	f := newFixture(t)
-	pyHome := filepath.Join(filepath.Dir(f.home), "pyhome")
-	cmd := exec.Command(py, "-I", "-c", pyWrap, freshexport.HomeOverride, script, f.state)
-	cmd.Env = append(os.Environ(), "FACTORY_HOME="+pyHome)
-	var po bytes.Buffer
-	cmd.Stdout = &po
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python: %v", err)
-	}
-	rc, goOut, e := runGo(t, f.home, f.state)
-	if rc != 0 {
-		t.Fatal(e)
-	}
-	norm := func(s, home string) string { return strings.ReplaceAll(s, home, "<home>") }
-	if norm(po.String(), pyHome) != norm(goOut, f.home) {
-		t.Fatalf("output differs:\npython: %q\ngo:     %q", po.String(), goOut)
+	rc, out, errText := runGo(t, f.home, f.state)
+	want := "loaded " + filepath.Join(f.home, "db", "factory.db") + "\nevents\t3\ngoals\t2\n"
+	if rc != 0 || out != want || errText != "" {
+		t.Fatalf("rc %d, out %q, err %q; want %q", rc, out, errText, want)
 	}
 }
 
@@ -202,30 +174,8 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// runPy runs ci/state_load.py with the faked passwd home and returns its exit code; it skips when python3 is absent.
-func runPy(t *testing.T, home, state string) int {
-	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found: parity with ci/state_load.py not checked")
-	}
-	script, err := filepath.Abs("../../../../ci/state_load.py")
-	if err != nil || !fileExists(script) {
-		t.Skip("ci/state_load.py not found: parity not checked")
-	}
-	cmd := exec.Command(py, "-I", "-c", pyWrap, freshexport.HomeOverride, script, state)
-	cmd.Env = append(os.Environ(), "FACTORY_HOME="+home)
-	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		t.Fatalf("python: %v", err)
-	}
-	return 0
-}
-
 // An empty event cannot be inserted by the Python tool (INSERT INTO events () is a syntax error): exit 1, nothing written.
-func TestEmptyEventExitsLikePython(t *testing.T) {
+func TestEmptyEventWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	write(t, filepath.Join(f.state, "events.jsonl"), events+"{}\n")
 	rc, _, e := runGo(t, f.home, f.state)
@@ -234,9 +184,6 @@ func TestEmptyEventExitsLikePython(t *testing.T) {
 	}
 	if fileExists(filepath.Join(f.home, "db", "factory.db")) || fileExists(filepath.Join(f.home, "db", "factory.db.tmp")) {
 		t.Error("a db was written")
-	}
-	if prc := runPy(t, filepath.Join(filepath.Dir(f.home), "pyhome"), f.state); prc != rc {
-		t.Fatalf("python exit %d, go %d", prc, rc)
 	}
 }
 
@@ -257,9 +204,6 @@ func TestLiveHomeLineEndings(t *testing.T) {
 			rc, _, e := runGo(t, live, f.state)
 			if rc != 1 || !strings.Contains(e, "live factory home") {
 				t.Fatalf("go: rc %d %q, want the live-home refusal", rc, e)
-			}
-			if prc := runPy(t, live, f.state); prc != rc {
-				t.Fatalf("python exit %d, go %d", prc, rc)
 			}
 		})
 	}
@@ -286,7 +230,7 @@ func FuzzLoad(f *testing.F) {
 }
 
 // Python decodes events.jsonl strictly (exit 1 on invalid UTF-8), reads CRLF as LF and skips lines of control whitespace.
-func TestEventsTextLikePython(t *testing.T) {
+func TestEventsTextEncoding(t *testing.T) {
 	good := `{"id": 1, "ts": "t", "action": "x"}`
 	for name, tc := range map[string]struct {
 		content string
@@ -303,9 +247,90 @@ func TestEventsTextLikePython(t *testing.T) {
 			if rc != tc.rc {
 				t.Fatalf("rc %d (%s), want %d", rc, e, tc.rc)
 			}
-			if prc := runPy(t, filepath.Join(filepath.Dir(f.home), "pyhome"), f.state); prc != rc {
-				t.Fatalf("python exit %d, go %d", prc, rc)
+		})
+	}
+}
+
+func TestLoadPreservesExistingDatabases(t *testing.T) {
+	for _, name := range []string{"db/factory.db", "factory.db"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			p := filepath.Join(f.home, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+				t.Fatal(err)
+			}
+			write(t, p, "keep")
+			rc, _, e := runGo(t, f.home, f.state)
+			b, err := os.ReadFile(p)
+			if rc != 1 || !strings.Contains(e, "already exists") || err != nil || string(b) != "keep" {
+				t.Fatalf("existing database changed: rc %d, %q, %q, %v", rc, e, b, err)
 			}
 		})
+	}
+}
+
+func TestLoadRefusesLiveHomeSymlink(t *testing.T) {
+	f := newFixture(t)
+	live := filepath.Join(freshexport.HomeOverride, "factory")
+	link := filepath.Join(filepath.Dir(f.home), "live-link")
+	if err := os.Symlink(live, link); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, e := runGo(t, link, f.state)
+	if rc != 1 || !strings.Contains(e, "live factory home") {
+		t.Fatalf("symlink not refused: %d %q", rc, e)
+	}
+	if _, err := os.Stat(live); !os.IsNotExist(err) {
+		t.Fatalf("live home touched: %v", err)
+	}
+}
+
+func TestLoadEventCountsAndInjectionRefusal(t *testing.T) {
+	for name, content := range map[string]string{"empty": "\n", "three": events, "injection": `{"id":1,"ts":"t","action":"x","x\"; DROP TABLE tasks;--":"v"}` + "\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			write(t, filepath.Join(f.state, "events.jsonl"), content)
+			rc, _, e := runGo(t, f.home, f.state)
+			if name == "injection" {
+				if rc != 1 || !strings.Contains(e, "unknown column") || !strings.Contains(e, "DROP TABLE") {
+					t.Fatalf("bad column not refused: %d %q", rc, e)
+				}
+				if fileExists(filepath.Join(f.home, "db/factory.db")) || fileExists(filepath.Join(f.home, "db/factory.db.tmp")) {
+					t.Fatal("database left behind")
+				}
+				return
+			}
+			if rc != 0 {
+				t.Fatal(e)
+			}
+			db, err := sql.Open("sqlite", "file:"+filepath.Join(f.home, "db/factory.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var count int
+			if err := db.QueryRow("SELECT COUNT(*) FROM events").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if name == "three" {
+				want = 3
+			}
+			if count != want {
+				t.Fatalf("count %d want %d", count, want)
+			}
+		})
+	}
+}
+
+func TestLoadRefusesSymlinkLoop(t *testing.T) {
+	f := newFixture(t)
+	link := filepath.Join(filepath.Dir(f.home), "loop")
+	if err := os.Symlink(link, link); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, e := runGo(t, link, f.state)
+	if rc != 1 || !strings.Contains(e, "cannot be resolved") {
+		t.Fatalf("loop not refused: %d %q", rc, e)
 	}
 }

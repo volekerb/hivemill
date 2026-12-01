@@ -1,0 +1,110 @@
+{
+  "Fix the thing (#12)": [
+    "Fixed",
+    "Fix the thing"
+  ],
+  "éfix accent (#1)": [
+    "Changed",
+    "éfix accent"
+  ],
+  "xfix inside word (#2)": [
+    "Changed",
+    "xfix inside word"
+  ],
+  "Ünew feature (#3)": [
+    "Changed",
+    "Ünew feature"
+  ],
+  "newé trailing accent (#4)": [
+    "Changed",
+    "newé trailing accent"
+  ],
+  "add١ arabic digit (#5)": [
+    "Changed",
+    "add١ arabic digit"
+  ],
+  "Add thing (#6)": [
+    "Added",
+    "Add thing"
+  ],
+  "Add thing　(#7)": [
+    "Added",
+    "Add thing"
+  ],
+  "Add thing (#8)": [
+    "Added",
+    "Add thing"
+  ],
+  "Add 2026-01-02 date (#9)": [
+    "Added",
+    "Add date"
+  ],
+  "Add ٢٠٢٦-٠١-٠٢ arabic date (#10)": [
+    "Added",
+    "Add arabic date"
+  ],
+  "Add (2026-01-02) paren date (#11)": [
+    "Added",
+    "Add paren date"
+  ],
+  "Add x2026-01-02 glued (#12)": [
+    "Added",
+    "Add x2026-01-02 glued"
+  ],
+  "Add 2026-01-02x glued after (#13)": [
+    "Added",
+    "Add 2026-01-02x glued after"
+  ],
+  "Add 2026-01-02é glued accent (#14)": [
+    "Added",
+    "Add 2026-01-02é glued accent"
+  ],
+  "Add 2026-01-02　(#15)": [
+    "Added",
+    "Add"
+  ],
+  "Add ２０２６-０１-０２ fullwidth date (#16)": [
+    "Added",
+    "Add fullwidth date"
+  ],
+  "Deny list  (#17)": [
+    "Security",
+    "Deny list"
+  ],
+  "Scrub the _fix_ (#18)": [
+    "Security",
+    "Scrub the _fix_"
+  ],
+  "_bug (#19)": [
+    "Changed",
+    "_bug"
+  ],
+  "bug² (#20)": [
+    "Fixed",
+    "bug²"
+  ],
+  "harden ​ guard​ian (#21)": [
+    "Security",
+    "harden ​ guard​ian"
+  ],
+  "plain change (#22)": [
+    "Changed",
+    "plain change"
+  ],
+  "\u001cAdd sep\u001d(#23)": [
+    "Added",
+    "Add sep"
+  ],
+  "Ǆ new ǆ (#24)": [
+    "Added",
+    "Ǆ new ǆ"
+  ],
+  "ſecret scrub (#25)": [
+    "Security",
+    "ſecret scrub"
+  ],
+  "KKeep (#26)": [
+    "Changed",
+    "KKeep"
+  ]
+}

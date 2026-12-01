@@ -10,6 +10,8 @@ log="${STUB_LOG:?STUB_LOG must be set}"
   echo "PATH: $PATH"
   echo "ENVNAMES: $(env | cut -d= -f1 | grep -E '^(ASC_|HIVEMILL_REDACT)' | tr '\n' ' ')"
 } >> "$log"
+# One shared log with the security stub shows the order of the calls.
+if [ -n "${STUB_SECURITY_LOG:-}" ]; then echo "xcodebuild $1" >> "$STUB_SECURITY_LOG"; fi
 
 kind=""
 archive_path=""

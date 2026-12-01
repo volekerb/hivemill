@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // spendDesignPage is the Spend page over testdata/obs_fixture and the page model /api/obs/spend gives for it.
@@ -55,12 +56,12 @@ func TestObsSpendDesignTotalAboveChart(t *testing.T) {
 	if math.Abs(api.Total-report) > 0.005 {
 		t.Fatalf("total %.4f, report %.4f", api.Total, report)
 	}
-	total := fmt.Sprintf(`<h1 class="spend-total">$%.2f in %d days`, report, api.Days)
+	total := fmt.Sprintf(`<p class="lead spend-total">$%.2f in %d days</p>`, report, api.Days) // the page's one h1 is its name, in the top bar
 	at, svg := strings.Index(page, total), strings.Index(page, "<svg")
 	if at < 0 || svg < 0 || at > svg {
 		t.Fatalf("want %q before the svg (at %d, svg %d):\n%s", total, at, svg, page)
 	}
-	if api.Pending > 0 && !strings.Contains(page[at:svg], fmt.Sprintf("(%d sessions with no cost yet)", api.Pending)) {
+	if api.Pending > 0 && !strings.Contains(page[at:svg], fmt.Sprintf("Sessions with no cost yet: %d.", api.Pending)) {
 		t.Errorf("the total lost its pending note:\n%s", page[at:svg])
 	}
 }
@@ -71,20 +72,29 @@ func TestObsSpendDesignChartAccessible(t *testing.T) {
 	if svg == "" {
 		t.Fatalf("no svg with role img and a name:\n%s", page)
 	}
+	// The legend is page text above the chart: a mark of the series colour beside the role and its cost in the range.
+	above := page[:strings.Index(page, "<svg")]
 	for i, name := range []string{"task", "judge", "planner"} {
-		legend := regexp.MustCompile(fmt.Sprintf(`<rect class="s%d" [^>]*width="10" height="10"/><text class="lg" [^>]*>%s</text>`, i, name))
-		if !legend.MatchString(svg) {
+		legend := regexp.MustCompile(fmt.Sprintf(`<li><i class="s%d"></i>%s <span class="n">\$[0-9.,]+</span></li>`, i, name))
+		if !legend.MatchString(above) {
 			t.Errorf("no legend entry for %s", name)
 		}
 	}
-	day, top := "", 0.0
-	for _, d := range api.Daily {
-		if sum := d.Task + d.Judge + d.Planner; sum > top {
+	day, top, first := "", 0.0, -1
+	for i, d := range api.Daily {
+		sum := d.Task + d.Judge + d.Planner
+		if sum > top {
 			day, top = d.Day, sum
 		}
+		if sum > 0 && first < 0 {
+			first = i
+		}
 	}
-	if want := fmt.Sprintf(`<p class="summary muted">Highest day: %s at $%.2f.</p>`, day, top); !strings.Contains(page, want) {
-		t.Errorf("no summary line %q:\n%s", want, page)
+	// The takeaway sentence sits above the chart.
+	when, _ := time.Parse("2006-01-02", day)
+	takeaway := regexp.MustCompile(fmt.Sprintf(`<p class="takeaway">(Task|Judge|Planner) sessions are \d+%% of the cost; the highest day was %s at \$%.2f\.</p>`, when.Format("2 Jan"), top))
+	if !takeaway.MatchString(above) {
+		t.Errorf("no takeaway %s above the chart:\n%s", takeaway, page)
 	}
 	details := regexp.MustCompile(`(?s)<details><summary>[^<]+</summary>.*?</details>`).FindString(page)
 	for _, h := range []string{"day (UTC)", "task", "judge", "planner"} {
@@ -102,9 +112,11 @@ func TestObsSpendDesignChartAccessible(t *testing.T) {
 		if got != want {
 			t.Errorf("row %d: %s, want %s", i, got, want)
 		}
-		hit := fmt.Sprintf("<title>%s: task %s, judge %s, planner %s</title>", d.Day, usd(d.Task), usd(d.Judge), usd(d.Planner))
-		if !strings.Contains(svg, hit) {
-			t.Errorf("the chart does not draw %q", hit)
+		// The chart leaves out the days before the first cost (never fewer than chartMinDays); the table keeps them.
+		when, _ := time.Parse("2006-01-02", d.Day)
+		hit := fmt.Sprintf("<title>%s: %s (task %s, judge %s, planner %s)</title>", when.Format("2 Jan 2006"), usd(d.Task+d.Judge+d.Planner), usd(d.Task), usd(d.Judge), usd(d.Planner))
+		if drawn := i >= min(first, len(api.Daily)-chartMinDays); strings.Contains(svg, hit) != drawn {
+			t.Errorf("day %s: the chart should have %q: %v", d.Day, hit, drawn)
 		}
 	}
 }
@@ -138,18 +150,20 @@ func TestObsSpendDesignRowsSetApart(t *testing.T) {
 		page, api := spendDesignPage(t, h, "?by="+by)
 		table := regexp.MustCompile(`(?s)<table class="groups">.*?</table>`).FindString(page)
 		rows := regexp.MustCompile(`(?s)<tr( class="[^"]*")?>(.*?)</tr>`).FindAllStringSubmatch(table, -1)
-		if len(api.Rows) == 0 || len(rows) != len(api.Rows)+3 { // header, data, unattributed, total
+		if len(api.Rows) == 0 || len(rows) != len(api.Rows)+2 { // header, data, total
 			t.Fatalf("by %s: %d table rows for %d data rows:\n%s", by, len(rows), len(api.Rows), table)
 		}
-		for i, r := range rows[:len(rows)-2] {
+		for i, r := range rows[:len(rows)-1] {
 			if r[1] != "" {
 				t.Errorf("by %s: row %d has %s", by, i, r[1])
 			}
 		}
-		un, total := rows[len(rows)-2], rows[len(rows)-1]
-		if un[1] != ` class="unattributed total"` || !strings.Contains(un[2], "of which unattributed") {
-			t.Errorf("by %s: unattributed row %q", by, un[0])
+		// The unattributed share is a quiet note under the table, not a row of it.
+		_, after, _ := strings.Cut(page, table)
+		if un := fmt.Sprintf(`<p class="note unattributed">Sessions that belong to no task cost $%.2f, %.1f%% of the total`, api.Unattributed, api.UnattributedPct); !strings.Contains(after, un) {
+			t.Errorf("by %s: no note %q after the table", by, un)
 		}
+		total := rows[len(rows)-1]
 		if total[1] != ` class="total"` || !strings.HasPrefix(total[2], "<td>total</td>") {
 			t.Errorf("by %s: total row %q", by, total[0])
 		}

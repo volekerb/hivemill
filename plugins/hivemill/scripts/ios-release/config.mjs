@@ -19,7 +19,7 @@ const bad = (field, why) => new ConfigError(3, `config: ${field}: ${why}`);
 const KEYS = [
   "schemaVersion", "ascProfile", "workspace", "project", "scheme", "configuration", "bundleId", "teamId", "signing",
   "marketingVersion", "testerGroup", "submitExternal", "notes", "notesLocale", "buildReadyCheck", "gates", "worktreeBase",
-  "forbiddenWorktrees", "defaultBranch", "heavySlotCommand", "pollTimeoutMinutes", "pollIntervalSeconds",
+  "forbiddenWorktrees", "defaultBranch", "heavySlotCommand", "pollTimeoutMinutes", "pollIntervalSeconds", "signingKeychain",
 ];
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isStr = (v) => typeof v === "string" && v !== "";
@@ -81,6 +81,21 @@ function notes(v, home) {
   if (keys[0] === "command") return { command: argv(v.command, "notes.command") };
   if (!isStr(v.path)) throw bad("notes.path", "must be a non-empty string");
   return { path: expandTilde(v.path, home, "notes.path") };
+}
+
+// signingKeychain: the dedicated keychain that holds the signing identity, and the file with its password.
+function signingKeychain(v, home) {
+  if (!isObj(v) || Object.keys(v).sort().join(",") !== "passwordFile,path") throw bad("signingKeychain", 'must be an object with exactly the keys "path" and "passwordFile"');
+  const out = {};
+  for (const k of ["path", "passwordFile"]) {
+    const field = `signingKeychain.${k}`;
+    if (!isStr(v[k])) throw bad(field, "must be a non-empty string");
+    out[k] = expandTilde(v[k], home, field);
+    if (!path.isAbsolute(out[k]) || /[\r\n]/.test(out[k])) throw bad(field, "must be an absolute path or start with ~/");
+  }
+  // Xcode splits OTHER_CODE_SIGN_FLAGS on whitespace.
+  if (/\s/.test(out.path)) throw bad("signingKeychain.path", "must not contain whitespace");
+  return out;
 }
 
 function gate(item, i) {
@@ -191,6 +206,7 @@ export function validate(cfg, { home = process.env.HOME } = {}) {
   if (cfg.heavySlotCommand !== undefined) out.heavySlotCommand = argv(cfg.heavySlotCommand, "heavySlotCommand");
   out.pollTimeoutMinutes = int(cfg, "pollTimeoutMinutes", 1, 180, 60);
   out.pollIntervalSeconds = int(cfg, "pollIntervalSeconds", 0, 600, 30);
+  if (cfg.signingKeychain !== undefined) out.signingKeychain = signingKeychain(cfg.signingKeychain, home);
   return out;
 }
 
@@ -282,7 +298,7 @@ Commands:
         FIELD: any config key (scalars as text, arrays as NUL lists; an unset optional field prints nothing;
         testerGroup works only when every entry is a plain name, else exit 2), testerGroup.selectors (per entry three
         NUL-terminated items: kind name|id|name-internal, value, internal true|false|empty), or marketingVersion.form (file|buildSetting|command|value), marketingVersion.buildSetting,
-        notes.kind (path|command), notes.command (list), gate-count
+        notes.kind (path|command), notes.command (list), gate-count, signingKeychain.path, signingKeychain.passwordFile
   get-gate --config PATH --index I         print gate I: its cwd, then its argv, each NUL-terminated
   marketing-version --config PATH --build-dir DIR   print the marketing version; for the buildSetting form the
         xcodebuild -showBuildSettings output is read from stdin
@@ -310,12 +326,14 @@ function getField(cfg, field) {
     case "marketingVersion.buildSetting": return cfg.marketingVersion.buildSetting === undefined ? "" : `${cfg.marketingVersion.buildSetting}\n`;
     case "notes.kind": return cfg.notes.path !== undefined ? "path\n" : "command\n";
     case "notes.command": return list(cfg.notes.command ?? []);
+    case "signingKeychain.path": return cfg.signingKeychain === undefined ? "" : `${cfg.signingKeychain.path}\n`;
+    case "signingKeychain.passwordFile": return cfg.signingKeychain === undefined ? "" : `${cfg.signingKeychain.passwordFile}\n`;
     case "testerGroup.selectors":
       return list(cfg.testerGroup.flatMap((e) => (typeof e === "string" ? ["name", e, ""] : e.id !== undefined ? ["id", e.id, ""] : ["name-internal", e.name, String(e["internal"])])));
     case "testerGroup":
       if (!cfg.testerGroup.every((e) => typeof e === "string")) throw new ConfigError(2, "testerGroup has id or name+internal entries: use the field testerGroup.selectors");
       return list(cfg.testerGroup);
-    case "notes": case "marketingVersion": case "gates": throw new ConfigError(2, `use a dotted field or a helper command for ${field}`);
+    case "notes": case "marketingVersion": case "gates": case "signingKeychain": throw new ConfigError(2, `use a dotted field or a helper command for ${field}`);
     default:
       if (!KEYS.includes(field)) throw new ConfigError(2, `unknown field: ${field}`);
       if (cfg[field] === undefined) return "";

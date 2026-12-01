@@ -80,7 +80,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 @FACTORY_LIVE_HOME@/roles/hooks/worker-guard.py --hq --role boss"
+            "command": "sh @FACTORY_LIVE_HOME@/roles/hooks/worker-guard --hq --role boss"
           }
         ]
       }
@@ -90,7 +90,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 @FACTORY_LIVE_HOME@/roles/hooks/boss-inbox.py",
+            "command": "sh @FACTORY_LIVE_HOME@/roles/hooks/boss-inbox",
             "timeout": 10
           }
         ]

@@ -69,7 +69,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [operations.md](operations.md): recovery after a VM reboot and how an agent's identity is decided.
 - [darwin-python-branches.md](darwin-python-branches.md): the macOS branches of the Python CLI (detached runs, serve pid file, memory/tmp/ps reads) and `tick --deadline`.
 - [state-branch.md](state-branch.md): the generated `state` branch that export commits to.
-- [state-load.md](state-load.md): build a temp DB, events included, from a `state/` directory with `ci/state_load.py`.
+- [state-load.md](state-load.md): build a temp DB, events included, from a `state/` directory with `ci-state-load`.
 - [db-layout.md](db-layout.md): where the live database sits and why it has its own directory.
 - [stopping-a-worker.md](stopping-a-worker.md): the `factory stop` command, who may use it and on whom.
 - [unblocking-a-worker.md](unblocking-a-worker.md): getting an agent out of a stuck permission dialog.
@@ -153,7 +153,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [test-first-pilot.md](test-first-pilot.md): the pilot where QA writes the failing test first.
 - [guard-diff.md](guard-diff.md): compare the worker-guard hook against main before changing it.
 - [guard-port.md](guard-port.md): the case map each guard port PR carries, its format and new-name convention, and the `ci/guard_port_check.py` map check.
-- [guard-unittest-shard.md](guard-unittest-shard.md): how guard unittest ids are sharded in CI and when a shard step fails the list check.
+- [guard-unittest-shard.md](guard-unittest-shard.md): how guard unittest ids are sharded (not run in CI since T-2255) and when a shard step fails the list check.
 - [size-classes.md](size-classes.md): the ci-size-class selector: small, medium and large classes, budgets and checks.
 - [worker-guard-go.md](worker-guard-go.md): the Go port of the worker-guard hook (opt-in through `guard_impl`, Python stays the default; section status, golden data, lookaround map).
 - [cli-go.md](cli-go.md): the Go CLI behind `bin/factory` (opt-in through `cli_impl`, Python stays the default; fast path, shadow mode, build and dependency fetch).

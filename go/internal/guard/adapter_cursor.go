@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// This file is the Go port of roles/hooks/cursor-guard-adapter.py (G-048 P2a): Cursor hook JSON on stdin ->
+// Native Cursor adapter (G-048 P2a), retaining the historical Python protocol: Cursor hook JSON on stdin ->
 // the worker-guard PreToolUse shape -> a guard decision -> the Cursor answer on stdout. Unlike the Python file it
 // calls the Go guard in-process (the GuardRunner the binary passes in) instead of exec-ing the hook.
 

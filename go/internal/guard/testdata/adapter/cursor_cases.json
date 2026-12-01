@@ -131,8 +131,8 @@
   "hq": false,
   "event": "preToolUse",
   "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {}, \"cwd\": \"/tmp\"}",
-  "permission": null,
-  "exit": null
+  "permission": "deny",
+  "exit": 2
  },
  {
   "name": "read tmp allowed",
@@ -149,8 +149,8 @@
   "hq": false,
   "event": "preToolUse",
   "stdin": "{\"tool_name\": \"Grep\", \"tool_input\": {\"path\": 5}, \"cwd\": \"/tmp\"}",
-  "permission": null,
-  "exit": null
+  "permission": "allow",
+  "exit": 0
  },
  {
   "name": "unknown tool allowed",
@@ -230,8 +230,8 @@
   "hq": false,
   "event": "beforeMCPExecution",
   "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"sudo id\"}}",
-  "permission": null,
-  "exit": null
+  "permission": "deny",
+  "exit": 2
  },
  {
   "name": "event from stdin",
@@ -257,8 +257,8 @@
   "hq": true,
   "event": "preToolUse",
   "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"git status\"}, \"cwd\": \"/tmp\"}",
-  "permission": null,
-  "exit": null
+  "permission": "allow",
+  "exit": 0
  },
  {
   "name": "unsupported event",

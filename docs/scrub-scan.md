@@ -96,7 +96,7 @@ An entry suppresses only hits of its own pattern id on the lines its regex match
 
 ## History allowlist
 
-`--history-allowlist FILE` (committed one: `ci/scrub_history_allowlist.txt`, used by `ci/fresh_export.py`) lists reviewed blob lines. Without the option `--history` behaves as before. Each line has the form:
+`--history-allowlist FILE` (committed one: `ci/scrub_history_allowlist.txt`, used by `ci-fresh-export`) lists reviewed blob lines. Without the option `--history` behaves as before. Each line has the form:
 
 ```
 path:pattern-id:sha256hex  # reason

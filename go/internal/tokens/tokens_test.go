@@ -3,7 +3,6 @@ package tokens
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -255,83 +254,44 @@ func TestSnapshotIsACopy(t *testing.T) {
 	}
 }
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	d, _ := os.Getwd()
-	for i := 0; i < 8; i++ {
-		if _, err := os.Stat(filepath.Join(d, "web", "tokens.py")); err == nil {
-			return d
-		}
-		d = filepath.Dir(d)
-	}
-	t.Fatal("web/tokens.py not found above the test directory")
-	return ""
-}
-
-func python(t *testing.T, script string, args ...string) string {
-	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not installed: cache interop with web.tokens is not checked here")
-	}
-	cmd := exec.Command(py, append([]string{"-I", "-c", script, repoRoot(t)}, args...)...)
-	cmd.Env = []string{"TZ=UTC", "PATH=" + os.Getenv("PATH")}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("python3: %v\n%s", err, out)
-	}
-	return string(out)
-}
-
-// TestCacheInterop: the snapshot JSON (the index's cache format) written by Go is accepted by web.tokens.rollup, and a
-// snapshot written by Python's TokenIndex is read by Go with the same totals. The cursor limit state in the config
-// table is shared the same way (written by Go, read by web.cursor_limits.load_state; and the reverse).
+// TestCacheInterop checks the historical Python cache format and rollup against
+// a Linux reference; legacy /proc-based confinement cannot read workers on macOS.
 func TestCacheInterop(t *testing.T) {
 	setup(t)
-	dir := t.TempDir()
-	snap := fixtureIndex(t)
-
-	goFile := filepath.Join(dir, "go-snapshot.json")
-	b, _ := json.Marshal(snap)
-	os.WriteFile(goFile, b, 0o644)
-	out := python(t, `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from web import tokens
-snap = json.load(open(sys.argv[2]))
-print(json.dumps(tokens.rollup(snap, {})["total"]))
-`, goFile)
-	var pyTotal Bucket
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &pyTotal); err != nil {
-		t.Fatalf("python output %q: %v", out, err)
+	var reference struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+		Total    Bucket          `json:"total"`
 	}
-	goTotal := Rollup(snap, map[string]Attr{}, nil).Total
-	if !reflect.DeepEqual(pyTotal, *goTotal) {
-		t.Errorf("Python rollup of the Go snapshot differs: py %+v go %+v", pyTotal, *goTotal)
+	if err := json.Unmarshal([]byte(readFile(t, "testdata/cache-contract.json")), &reference); err != nil {
+		t.Fatal(err)
 	}
-
-	projects, workers := copyFixtures(t)
-	pyFile := filepath.Join(dir, "py-snapshot.json")
-	python(t, `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from web import tokens
-idx = tokens.TokenIndex(sys.argv[2], workers_root=sys.argv[3]); idx.refresh()
-json.dump(idx.snapshot(), open(sys.argv[4], "w"))
-`, projects, workers, pyFile)
-	loaded, err := LoadSnapshot([]byte(readFile(t, pyFile)))
+	loaded, err := LoadSnapshot(reference.Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !loaded.Ready || len(loaded.Rows) == 0 || len(loaded.Sessions) == 0 {
-		t.Fatalf("Python snapshot not read: %+v", loaded)
+		t.Fatalf("historical snapshot not read: %+v", loaded)
 	}
-	loaded.LastScan, snap.LastScan = nil, nil
+	snap := fixtureIndex(t)
+	snap.LastScan = nil
 	if !reflect.DeepEqual(toGeneric(t, loaded), toGeneric(t, snap)) {
-		t.Errorf("Go's snapshot of the fixtures differs from the one Python wrote")
+		t.Error("Go snapshot differs from the historical reference")
 	}
-	if !reflect.DeepEqual(Rollup(loaded, map[string]Attr{}, nil).Total, goTotal) {
-		t.Errorf("rollup of the Python snapshot differs from the Go one")
+	for name, candidate := range map[string]*Snapshot{"historical": loaded, "fresh": snap} {
+		if got := Rollup(candidate, map[string]Attr{}, nil).Total; !reflect.DeepEqual(*got, reference.Total) {
+			t.Errorf("%s rollup = %+v; want %+v", name, *got, reference.Total)
+		}
+	}
+	encoded, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundtrip, err := LoadSnapshot(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(toGeneric(t, roundtrip), toGeneric(t, loaded)) {
+		t.Error("Go-written cache does not round-trip to the historical contract")
 	}
 }
 

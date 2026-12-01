@@ -12,6 +12,7 @@ import (
 // Digest is the morning summary of one day (`hivemill digest`): merges and $, failed and held runs, open owner
 // questions and goal progress.
 type Digest struct {
+	Lessons    *DigestLessons     `json:"lessons,omitempty"`
 	Date       string             `json:"date"`
 	Merges     []DigestMerge      `json:"merges"`
 	USD        float64            `json:"usd"` // every session started that day, at API prices (failed runs and the planner included)
@@ -174,6 +175,10 @@ func (r *Runner) BuildDigest(day time.Time) (*Digest, error) {
 		}
 		d.Goals = append(d.Goals, dg)
 	}
+	d.Lessons, err = s.digestLessons(in)
+	if err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -231,6 +236,7 @@ func (d *Digest) Markdown(now time.Time) string {
 	for _, g := range d.Goals {
 		fmt.Fprintf(&b, "- %s %s: %d/%d done, %d running, %d ready, %d other; %s\n", g.ID, g.Project, g.Done, g.Total, g.Running, g.Ready, g.Other, g.Title)
 	}
+	d.Lessons.markdown(&b)
 	return b.String()
 }
 

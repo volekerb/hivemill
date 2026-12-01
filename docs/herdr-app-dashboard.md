@@ -21,9 +21,11 @@ This is a Herdr app mod: JavaScript the app runs natively, not a web view. It on
 
 Run this on the machine where you use the Herdr app. That can be your laptop rather than a factory's box. Open the app once first.
 
+In a source checkout, `install.sh` builds and runs the current Go installer (Go must be on PATH). In a packaged plugin, it downloads and verifies the pinned release installer. Both forms accept the same flags:
+
 ```sh
-python3 plugins/hivemill/scripts/install.py --herdr-app --dry-run   # show the plan
-python3 plugins/hivemill/scripts/install.py --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
+plugins/hivemill/scripts/install.sh --herdr-app --dry-run
+plugins/hivemill/scripts/install.sh --herdr-app --yes --factory Workshop=http://HOST:7461 --factory Pilot=http://HOST2:7461
 ```
 
 It changes three things and nothing else:

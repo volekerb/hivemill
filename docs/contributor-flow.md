@@ -32,7 +32,7 @@ The read pass counts as an early look, not as the reviewer verdict for the final
 - Workflows use the `pull_request` trigger. `pull_request_target` and `workflow_run` are forbidden: they run with the base repository's token and secrets against fork-controlled input.
 - The `GITHUB_TOKEN` is read-only and workflows reference no secrets, so a fork run has nothing to leak.
 - The owner sets GitHub > Settings > Actions > General > fork pull request workflows to "Require approval for all outside collaborators".
-- `tests/test_ci_policy.py` enforces the trigger, permission and secret rules on every workflow file; see [ci-cost.md](ci-cost.md).
+- `go/internal/citools/cipolicy` enforces the trigger, permission and secret rules on every workflow file; see [ci-cost.md](ci-cost.md).
 
 ## 4. Public text
 

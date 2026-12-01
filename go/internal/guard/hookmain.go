@@ -31,6 +31,11 @@ func HookMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 			code = 2
 		}
 	}()
+	// The installed shim prefixes --py-hook before the requested mode. Keep
+	// the path in the mode's arguments so Cursor forwards it to its inner guard.
+	if len(args) >= 3 && args[0] == "--py-hook" && (args[2] == "--cursor-adapter" || args[2] == "--boss-inbox") {
+		args = append([]string{args[2], args[0], args[1]}, args[3:]...)
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "--cursor-adapter":
