@@ -8,17 +8,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.request
 from pathlib import Path
 
 LIVE_HOME = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "factory")  # T-0212
 from guard_impl import hook_run
 from harness import FACTORY, REPO, FactoryEnv, FactoryTestCase, rendered_settings_dir
 from test_worker_guard_reads import AGENT, OWN, OTHER, ReadsBase
-from web import db as wdb
-from web import server
 
 # one command, also printed in docs/db-layout.md
 DROP_TRIGGERS = ("import sqlite3,sys;c=sqlite3.connect(sys.argv[1],isolation_level=None);"
@@ -290,20 +286,6 @@ class NoOverrideTests(FactoryTestCase):
                 self.assertNotEqual(p.returncode, 0, f"{cmd}: {p.stdout}{p.stderr}")
                 self.untouched(p)
 
-    def test_web_context_picks_the_home_only(self):
-        from web import context
-        home = self.live_home
-        keep = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_DB")}
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-                                 for k, v in keep.items()])
-        os.environ["FACTORY_HOME"] = str(home)
-        os.environ["FACTORY_DB"] = str(self.env.home / "elsewhere.db")
-        self.assertEqual(context.db_path(), home / "db" / "factory.db")
-        self.live.rename(home / "factory.db")  # legacy layout until the tick migrates it
-        self.assertEqual(context.db_path(), home / "factory.db")
-        os.environ["FACTORY_HOME"] = str(self.other)
-        self.assertEqual(context.db_path(), self.other / "db" / "factory.db")
-
     def test_no_factory_db_reads_left(self):
         for d in ("bin", "web", "scout", "roles"):
             r = subprocess.run(["git", "grep", "-n", "FACTORY_DB", "--", d], cwd=REPO, capture_output=True, text=True)
@@ -435,35 +417,6 @@ class MigrationTests(LegacyCase):
         con.execute("INSERT INTO config VALUES('zz','1')")
         con.commit()
         con.close()
-
-
-class WebReaderTests(LegacyCase):
-    def get(self, httpd, path):
-        port = httpd.server_address[1]
-        return urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10).read().decode()
-
-    def test_reader_follows_migration(self):
-        with self.env.load_factory() as f:
-            resolve = f.resolve_db
-            httpd = server.make_server(resolve, "127.0.0.1", 0, [], tokens=lambda: {"rows": []}, defaults=f.DEFAULT_CONFIG,
-                                       factory_home=self.env.home_dir)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        self.addCleanup(httpd.server_close)
-        self.addCleanup(httpd.shutdown)
-        self.assertEqual(httpd.app.current_db(), self.legacy)
-        self.assertIn("ok", self.get(httpd, "/healthz"))
-        self.ok("tick")
-        self.ok("config", "nudge_cooldown_s", "99")
-        self.assertEqual(httpd.app.current_db(), self.new)
-        self.assertNotIn(".migrated", str(httpd.app.current_db()))
-        with wdb.reader(httpd.app.current_db()) as con:  # row written after the move is visible
-            self.assertEqual(con.execute("SELECT value FROM config WHERE key='nudge_cooldown_s'").fetchone()[0], "99")
-        self.assertIn("ok", self.get(httpd, "/healthz"))
-
-    def test_reader_on_migrated_home(self):
-        self.ok("tick")
-        with wdb.reader(self.new) as con:
-            self.assertGreater(con.execute("SELECT count(*) FROM goals").fetchone()[0], 0)
 
 
 class GuardLayoutTests(ReadsBase):

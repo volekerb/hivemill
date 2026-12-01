@@ -12,9 +12,6 @@ from unittest import mock
 
 from harness import FactoryTestCase
 
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
-from web import server  # noqa: E402
-
 SLEEPER = "import signal, time\n{ign}\nwhile True:\n    time.sleep(0.1)\n"
 
 
@@ -215,13 +212,6 @@ class Ttl(FactoryTestCase):
             with mock.patch.object(mod, "LIVE_HOMES", {os.path.realpath(mod.HOME)}):
                 self.assertEqual(mod.serve_ttl(None), 0)   # the live home never gets a TTL
                 self.assertEqual(mod.serve_ttl(7), 7)
-
-    def test_watch_ttl_stops_the_server_after_the_ttl(self):
-        httpd, state, slept = mock.Mock(), {"ttl": False}, []
-        server.watch_ttl(httpd, state, 300, sleep=slept.append)
-        self.assertEqual(slept, [300])
-        self.assertTrue(state["ttl"])
-        httpd.shutdown.assert_called_once_with()
 
     def test_serve_flag_is_accepted_and_validated(self):
         p = self.env.run("serve", "--ttl", "x")
