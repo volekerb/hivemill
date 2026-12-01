@@ -13,9 +13,8 @@ import (
 	"time"
 )
 
-// G-048 P2a: the Cursor adapter and boss-inbox modes of the worker-guard binary. The Python references are
-// roles/hooks/cursor-guard-adapter.py (tests/test_cursor_guard_adapter.py, test_cursor_pilot.py, test_cursor_mcp.py)
-// and the retired Python boss inbox hook; its native contracts are retained below.
+// G-048 P2a: native Cursor and boss-inbox modes. Recorded Cursor contracts
+// and explicit boss outcomes preserve the retired Python hook behavior.
 
 type adapterCase struct {
 	Name       string  `json:"name"`

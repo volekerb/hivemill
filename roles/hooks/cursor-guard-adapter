@@ -1,0 +1,17 @@
+#!/bin/sh
+# Cursor protocol wrapper around the source-validated native guard. Never turn
+# an unavailable, stale or failed guard into an allow (even partial stdout).
+deny() {
+    printf '%s\n' '{"permission": "deny", "agent_message": "Cursor guard unavailable or failed; rebuild the Go guard for this checkout"}'
+    exit 2
+}
+here=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || deny
+answer=$(sh "$here/worker-guard" --cursor-adapter "$@")
+rc=$?
+case "$rc:$answer" in
+    '0:{"permission": "allow"}' | '0:{"permission": "deny",'* | '2:{"permission": "deny",'*)
+        printf '%s\n' "$answer"
+        exit "$rc"
+        ;;
+    *) deny ;;
+esac
