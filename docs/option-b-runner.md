@@ -322,3 +322,7 @@ A corrective answer to the current held-run question resumes the existing task s
 Drain, active-run capacity, usage/memory/spend caps, cancelled tasks, unreadable PR state and unreachable session machines leave the answer pending. Local gate infrastructure holds still require `hivemill gate retry`; answering their question does not launch a coding session. An ended clone worktree is restored before delivery.
 
 The answer claim and its run marker commit together before sending. If the runner stops at the delivery boundary, it keeps an explicit interrupted-delivery hold and files a new question: inspect the session before answering again. It does not automatically replay the instruction. A send failure is recorded as a failed run using the normal resume path. This adds corrective-answer handling; it does not add the old proposal's unbounded `task requeue` path.
+
+### Requeue without losing history
+
+`hivemill task requeue T-id [--note TEXT]` uses the bounded retry path for failed or stopped runs. It keeps the branch, PR and session records. Retry admission snapshots the previous run in `hm_run_history` (shown by `hivemill task show`) and commits the snapshot, retry marker, task status and audit event together. A repeated request before dispatch does not spend another retry. Only the owner outside an agent session may reopen a cancelled task, including one that never started; a closed or merged PR, owner hold, eval run, exhausted retry limit or task budget still refuses. No PR is reopened or duplicated automatically.

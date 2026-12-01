@@ -314,6 +314,11 @@ func (r *Runner) Start(id string) error {
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
 	kick := Kickoff(run, t)
+	if old == nil {
+		if m := r.retryMark(id); m.Of == "initial" && m.Note != "" {
+			kick += "\nThe task was requeued before its first attempt. Note: " + m.Note
+		}
+	}
 	if retry {
 		m := r.retryMark(id)
 		pr := t.PRURL
