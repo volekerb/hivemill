@@ -737,6 +737,9 @@ func (r *Runner) gated(run *Run) {
 		run.State = Merging
 	case pr.State == "CLOSED":
 		r.fail(run, "the PR was closed")
+	case run.LocalCI.blocked(pr.HeadRefOid) && r.ciNone(run.Project): // before the conflict resume: no session is sent back to this head
+		run.Head = pr.HeadRefOid
+		r.holdGateTimeout(run)
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
@@ -760,6 +763,10 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			r.postLocalCI(run)
+			if run.LocalCI.blocked(pr.HeadRefOid) {
+				r.holdGateTimeout(run)
+				return
+			}
 			verdict, failed = run.LocalCI.verdict(pr.HeadRefOid)
 		} else {
 			verdict, rows = ciRows(pr.Checks)
@@ -952,6 +959,17 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	run.IdleSince = ""
+	// its head timed out twice and it has stopped: nothing for it to fix. Not before: a session at work is not closed
+	if c := run.LocalCI; c != nil && c.blocked(c.Head) && r.atHead(run, c.Head) {
+		r.holdGateTimeout(run)
+		return
+	}
+	// sent back for red CI, and the CI of its head is still out: the session has nothing to do but wait. Once the result
+	// is there it is nudged again before it can count as stalled
+	if run.CIRounds > 0 && r.localCIPending(run) {
+		run.IdleNudges = 0
+		return
+	}
 	if run.IdleNudges >= 1 {
 		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
 		return
