@@ -10,7 +10,7 @@ import (
 // Main is the ci-test-count-gate command (see the package doc).
 func Main(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "count" && args[0] != "check") {
-		fmt.Fprintln(stderr, "ci-test-count-gate: usage: count <tree> [--python-only] | check --base N --pr M --body-file F [--base-go N --pr-go M]")
+		fmt.Fprintln(stderr, "ci-test-count-gate: usage: count <tree> | check --base N --pr M --body-file F [--base-go N --pr-go M]")
 		return 2
 	}
 	if args[0] == "count" {
@@ -22,7 +22,6 @@ func Main(args []string, stdout, stderr io.Writer) int {
 func count(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ci-test-count-gate count", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	pyOnly := fs.Bool("python-only", false, "print only the Python count, exactly like ci/test_count_gate.py count")
 	// flags may follow the tree argument (argparse allows it): split them off
 	var tree string
 	var rest []string
@@ -40,30 +39,20 @@ func count(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ci-test-count-gate count: exactly one <tree> argument is required")
 		return 2
 	}
-	py, err := CountPython(tree)
+	n, err := CountGo(tree)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
-	var goN int
-	if !*pyOnly {
-		if goN, err = CountGo(tree); err != nil {
-			fmt.Fprintf(stderr, "error: %v\n", err)
-			return 2
-		}
-	}
-	fmt.Fprintln(stdout, py)
-	if !*pyOnly {
-		fmt.Fprintf(stdout, "go-tests: %d\n", goN)
-	}
+	fmt.Fprintln(stdout, n)
 	return 0
 }
 
 func check(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ci-test-count-gate check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	base := fs.Int("base", -1, "Python test count of the base (required)")
-	pr := fs.Int("pr", -1, "Python test count of the PR (required)")
+	base := fs.Int("base", -1, "test count of the base (required)")
+	pr := fs.Int("pr", -1, "test count of the PR (required)")
 	bodyFile := fs.String("body-file", "", "file holding the PR body (required)")
 	baseGo := fs.Int("base-go", -1, "Go test count of the base (optional, with --pr-go)")
 	prGo := fs.Int("pr-go", -1, "Go test count of the PR (optional, with --base-go)")
@@ -72,7 +61,7 @@ func check(args []string, stdout, stderr io.Writer) int {
 	}
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
-	if !seen["base"] || !seen["pr"] || !seen["body-file"] || fs.NArg() > 0 || seen["base-go"] != seen["pr-go"] {
+	if !seen["base"] || !seen["pr"] || !seen["body-file"] || fs.NArg() > 0 || *base < 0 || *pr < 0 || (seen["base-go"] && (*baseGo < 0 || *prGo < 0)) || seen["base-go"] != seen["pr-go"] {
 		fmt.Fprintln(stderr, "ci-test-count-gate check: --base, --pr and --body-file are required; --base-go and --pr-go go together")
 		return 2
 	}
