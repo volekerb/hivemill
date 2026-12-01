@@ -127,8 +127,11 @@ func TestExportRefusesUnsafeEntriesWithoutOutput(t *testing.T) {
 				gitIn(t, e.src, "commit", "-qm", "gitlink")
 			case "newline", "control", "invalid utf8":
 				name := map[string]string{"newline": "new\nline.txt", "control": "bell\x07.txt", "invalid utf8": "bad\xff\xfe.txt"}[kind]
-				write(t, filepath.Join(e.src, name), "x\n", 0644)
-				commitFixture(t, e)
+				// Insert the raw path into Git's index: macOS filesystems cannot create
+				// invalid UTF-8 filenames, but an imported Git tree can contain one.
+				blob := gitIn(t, e.src, "rev-parse", "HEAD:a.txt")
+				gitIn(t, e.src, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name)
+				gitIn(t, e.src, "commit", "-qm", "unsafe name")
 			case "escape":
 				if err := os.Symlink("../../private-target-marker", filepath.Join(e.src, "escape")); err != nil {
 					t.Fatal(err)
