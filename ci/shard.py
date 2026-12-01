@@ -168,7 +168,7 @@ def shard_of_test_ids(ids, shard, total):
 
 
 def read_only(path):
-    """Module names listed one per line in `path` (the affected selection of ci/ci_tier.py); None if no path."""
+    """Module names listed one per line in `path` (a legacy Python module selection); None if no path."""
     if not path:
         return None
     with open(path) as f:
