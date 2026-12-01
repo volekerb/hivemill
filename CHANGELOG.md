@@ -11,6 +11,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **Failed tasks are retried in place, not filed again.** `hivemill task retry T-x [--note TEXT]` sets a failed task back to todo; the next pass starts a fresh session on its own branch, which updates its open PR, and the kickoff carries the failure reason and the note. `retry_max` (default 2) bounds the retries. `task add --refile-of T-x` is refused while T-x's PR is open, and `task cancel` closes the cancelled task's open PR (branch kept). `hivemill pr create` on a branch whose PR is already open answers with that PR. The planner retries by default; a split is the rare exception.
+
 - **The Herdr app dashboard reads each factory's obs API.** One headline for the runs that wait for you, the factories as one table, a Resources table per machine, and a Spend view, and no number shown as live after its source stopped answering. The spawn gate, lanes and the old server's address are gone. `install.py --herdr-app` takes `--factory [LABEL=]URL` in place of `--factory-url`, `--factory-machine`, `--factory-web-url` and `--orgs`, and drops the old settings keys with a note. See [docs/herdr-app-dashboard.md](docs/herdr-app-dashboard.md) and [docs/design/multi-factory.md](docs/design/multi-factory.md).
 
 ### Fixed
@@ -20,6 +22,8 @@ v0.1.0 summarises the changes merged during private development.
 - **`hivemill proofs touched --ios-dir` no longer passes on a mistyped directory.** An iOS directory that is missing under the root, or differs in letter case from the real one, is now a usage error (exit 2) that names it, not `SKIP xcodebuild: no iOS change` (T-2074).
 
 ### Added
+
+- **A PR flow controller keeps runner PRs moving.** Each pass reads all open runner PRs with one batched GraphQL query, gives every flow state a time budget with a fixed action when it runs out, merges a train of PRs that share no file, and emits `pr.stale` for a PR that stops changing. New config keys: `ci_queue_max_min`, `merge_train`, `stale_pr_min`. See [docs/pr-flow.md](https://github.com/volekerb/hivemill/blob/main/docs/pr-flow.md) (T-2079).
 
 - **Board and Traces tabs in the Herdr app dashboard.** Board shows one factory's tasks as cards in six columns, grouped by the reason they wait; Traces shows a task's run as phases with time, cost and the start of each prompt. Both need a factory on a build with `/api/obs/v1/board`; an older one is named as such. See [docs/herdr-app-dashboard.md](docs/herdr-app-dashboard.md).
 
