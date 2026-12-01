@@ -897,6 +897,60 @@ func MarkPunctWords(text string) (string, map[string]string) {
 	return out.String(), vals
 }
 
+// QuotesCaseWord is worker-guard.py:quotes_case_word (T-2223): the lexer drops quote state, so `"case" x in` or
+// `c""ase x in` reads like a case statement although bash runs it as a command. True when a word that holds a quote
+// or a backslash has case, in or esac between its punctuation: the analyzer's case tracking then stays off.
+func QuotesCaseWord(text string) bool {
+	r := []rune(text)
+	isSpace := func(c rune) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+	for i, n := 0, len(r); i < n; {
+		if isSpace(r[i]) {
+			i++
+			continue
+		}
+		j, q, quoted := i, rune(0), false
+		var val []rune
+		for j < n && (q != 0 || !isSpace(r[j])) {
+			c := r[j]
+			switch {
+			case q == '\'':
+				if c == '\'' {
+					q = 0
+				} else {
+					val = append(val, c)
+				}
+			case q == '"':
+				if c == '"' {
+					q = 0
+				} else if c == '\\' && j+1 < n && strings.ContainsRune("\"\\$`", r[j+1]) {
+					val = append(val, r[j+1])
+					j++
+				} else {
+					val = append(val, c)
+				}
+			case c == '\'' || c == '"':
+				q, quoted = c, true
+			case c == '\\' && j+1 < n:
+				quoted = true
+				val = append(val, r[j+1])
+				j++
+			default:
+				val = append(val, c)
+			}
+			j++
+		}
+		if quoted {
+			for _, p := range strings.FieldsFunc(string(val), func(c rune) bool { return c == '$' || strings.ContainsRune(punctChars, c) }) {
+				if p == "case" || p == "in" || p == "esac" {
+					return true
+				}
+			}
+		}
+		i = j
+	}
+	return false
+}
+
 // Segment is one (start, end, words) triple of worker-guard.py:segments. Start and End are character
 // (code point) offsets, as in Python; use RuneSlice to cut the original text.
 type Segment struct {

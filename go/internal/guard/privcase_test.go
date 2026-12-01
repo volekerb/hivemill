@@ -45,6 +45,7 @@ func TestPrivInCodeWhileCaseLoopAllowed(t *testing.T) {
 		"case \"$1\" in\n  *) echo x ;;\nesac",
 		"case $x in\n  s*|d?as) echo glob ;;\n  (p*) echo paren ;;&\n  *) : ;&\nesac",
 		"case a in *) echo x ;; esac; case b in\n *) echo y\nesac",
+		"case $x in\n  *);;\n  y) echo y ;;\nesac",
 	}
 	for _, cmd := range allowed {
 		if err := checkRole(cmd, "coder"); err != nil && !IsDelegate(err) {
@@ -77,6 +78,15 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			// what is not a case pattern list keeps the old segmenting
 			"case a in ; "+run+" ;; esac",
 			"echo case a in; "+run,
+			// a quoted case is a command to bash, not a case statement; a pattern list never closes over $( )
+			"\"case\" x in; "+run,
+			"c\"\"ase x in; "+run,
+			"\"case\" x in; "+run+" | cat",
+			"\"case\" x in\n("+run+")\n",
+			"bash -c '\"case\" x in; "+run+"'",
+			"echo $(\"case\" x in; "+run+")",
+			"echo $(case x in; "+run+")",
+			"case x in\n  y) echo $(case z in; "+run+") ;;\nesac",
 		)
 	}
 	blocked = append(blocked, "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*")

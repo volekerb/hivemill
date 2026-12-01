@@ -42,7 +42,8 @@ class CasePatternTests(unittest.TestCase):
 
     def test_case_loop_allowed(self):
         for cmd in (LOOP, "bash " + self.script(LOOP) + " --dry-run",
-                    "case $x in\n  s*|d?as) echo glob ;;\n  (p*) echo paren ;;&\n  *) : ;&\nesac"):
+                    "case $x in\n  s*|d?as) echo glob ;;\n  (p*) echo paren ;;&\n  *) : ;&\nesac",
+                    "case $x in\n  *);;\n  y) echo y ;;\nesac"):
             with self.subTest(cmd=cmd):
                 p = run_hook(cmd)
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -53,7 +54,9 @@ class CasePatternTests(unittest.TestCase):
             for cmd in (run, "echo $(" + run + ")", "bash -c '" + run + "'", "bash <<'EOF'\n" + run + "\nEOF",
                         "bash " + self.script(run + "\n"), "case a in *) " + run + " ;; esac",
                         "case \"$1\" in\n  *)\n    " + run + " ;;\nesac", LOOP + run,
-                        "bash " + self.script(LOOP + run + "\n"), "case a in ; " + run + " ;; esac"):
+                        "bash " + self.script(LOOP + run + "\n"), "case a in ; " + run + " ;; esac",
+                        '"case" x in; ' + run, 'c""ase x in; ' + run, '"case" x in\n(' + run + ')\n',
+                        "bash -c '\"case\" x in; " + run + "'", 'echo $("case" x in; ' + run + ")"):
                 with self.subTest(cmd=cmd):
                     p = run_hook(cmd)
                     self.assertEqual(p.returncode, 2, p.stderr)

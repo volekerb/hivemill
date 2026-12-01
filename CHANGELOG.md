@@ -17,7 +17,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Fixed
 
-- **The worker guard reads `case` patterns as data.** A pattern on its own line (`*)`) was taken for a command word, and the glob `*` matched `doas`, so an argument-parsing `while`/`case` loop was blocked as privilege escalation. Privilege words in a case arm's commands stay blocked.
+- **The worker guard reads `case` patterns as data.** A pattern on its own line (`*)`) was taken for a command word, and the glob `*` matched `doas`, so an argument-parsing `while`/`case` loop was blocked as privilege escalation. Privilege words in a case arm's commands, and a quoted `"case"`, stay blocked (T-2223).
 
 - **Runs with a finished PR land by themselves.** A run that would fail as stalled, timed out or with the gate finding no PR goes to CI and the judge when its branch has an open PR; a running Stop gate hook no longer counts as an idle session (a hook past its timeout fails as `gate hook timed out`); and answering a held run's question with `approved` or `merge it` counts as the judge's MERGE for the held head (T-2188).
 

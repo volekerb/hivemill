@@ -2295,9 +2295,13 @@ class Analyzer:
         stack, dollar = [], False  # saved (cur, piped, hs) of the commands that open a $( )
         # T-2223: the patterns of a `case W in` arm (`*)`, `a|b)`) are data, not commands; as a command word the
         # glob `*` would match a PRIV word. case_pat: the tokens from pat_start on are a pattern list up to its `)`.
-        # Anything a pattern list cannot hold rewinds to pat_start with case_off set: the old segmenting, never less.
-        case_pat, case_off, case_depth, pat_start, pat_words = False, False, 0, 0, 0
-        while i < len(toks):
+        # Anything a pattern list cannot hold, or the end of the text inside one, rewinds to pat_start with case_off
+        # set: the old segmenting, never less. A quoted case/in/esac (a plain word to bash) keeps the tracking off.
+        case_pat, case_off, case_depth, pat_start, pat_words = False, quotes_case_word(text), 0, 0, 0
+        while i < len(toks) or case_pat:
+            if i >= len(toks):
+                case_pat, case_off, i = False, True, pat_start
+                continue
             tok = toks[i]
             nxt = toks[i + 1] if i + 1 < len(toks) else None
             if case_pat:
@@ -2319,6 +2323,12 @@ class Analyzer:
                     case_pat = False
                     cmds.append((cur, piped, hs))
                     cur, piped, hs = [], False, []
+                    i += 1
+                    continue
+                if tok in (");;", ");&", ");;&") and pat_words > 0:  # `*);;`: an empty arm
+                    cmds.append((cur, piped, hs))
+                    cur, piped, hs = [], False, []
+                    pat_start, pat_words = i + 1, 0
                     i += 1
                     continue
                 case_pat, case_off, i = False, True, pat_start
@@ -2351,7 +2361,7 @@ class Analyzer:
                 if not tok:
                     i += 1
                     continue
-            if is_punct(tok) and not case_off and case_depth > 0 and tok in (";;", ";&", ";;&"):
+            if is_punct(tok) and not case_off and not stack and case_depth > 0 and tok in (";;", ";&", ";;&"):
                 cmds.append((cur, piped, hs))  # the arm ends; the next pattern list starts
                 cur, piped, hs = [], False, []
                 case_pat, pat_start, pat_words = True, i + 1, 0
@@ -2395,7 +2405,7 @@ class Analyzer:
                         dollar = False
             else:
                 cur.append(tok)
-                if not case_off and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
+                if not case_off and not stack and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
                         all(w in RESERVED for w in cur[:-3]):
                     case_pat, case_depth, pat_start, pat_words = True, case_depth + 1, i + 1, 0
                 elif not case_off and case_depth > 0 and tok == "esac" and all(w in RESERVED for w in cur[:-1]):
@@ -5507,6 +5517,46 @@ FULL_SUITE_ADVICE = ("; CI runs the full suite (sharded). Locally run `python3 c
 
 
 PUNCT_CHARS = "();<>|&"
+
+
+def quotes_case_word(text):
+    """T-2223: shlex drops quote state, so `"case" x in` or `c""ase x in` reads like a case statement although bash
+    runs it as a command. True when a word (words end at whitespace outside quotes) that holds a quote or a backslash
+    has case, in or esac between its punctuation: Analyzer.script's case tracking then stays off."""
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] in " \t\r\n":
+            i += 1
+            continue
+        j, q, val, quoted = i, None, [], False
+        while j < n and (q or text[j] not in " \t\r\n"):
+            c = text[j]
+            if q == "'":
+                if c == "'":
+                    q = None
+                else:
+                    val.append(c)
+            elif q == '"':
+                if c == '"':
+                    q = None
+                elif c == "\\" and j + 1 < n and text[j + 1] in '"\\$`':
+                    val.append(text[j + 1])
+                    j += 1
+                else:
+                    val.append(c)
+            elif c in "'\"":
+                q, quoted = c, True
+            elif c == "\\" and j + 1 < n:
+                quoted = True
+                val.append(text[j + 1])
+                j += 1
+            else:
+                val.append(c)
+            j += 1
+        if quoted and {"case", "in", "esac"} & set(re.split(r"[$();<>|&]", "".join(val))):
+            return True
+        i = j
+    return False
 
 
 def mark_punct_words(text):
