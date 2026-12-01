@@ -37,3 +37,10 @@ Run mode requires the requested head to be checked out and committed. Untracked
 are refused. An unchanged tree is reported explicitly. A changed tree with no
 completed Go tests fails rather than receiving a green result. Scheduling of
 factory CI jobs remains the runner's responsibility via `local_ci_jobs`.
+
+`go run ./cmd/ci-test-count-gate count <tree>` (from `go/`) prints one integer:
+the number of Go tests and fuzz targets discovered in the root or nested `go/`
+module. It never imports Python tests. The retired `--python-only` flag is an
+error. `check --base N --pr M --body-file F` still rejects an unexplained count
+drop; negative counts are invalid. The optional paired `--base-go` / `--pr-go`
+flags remain available for existing callers.

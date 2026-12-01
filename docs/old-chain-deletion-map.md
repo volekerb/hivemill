@@ -157,3 +157,7 @@ its runtime no longer imports the Python load gate or unittest runner. The
 optional legacy tier smoke configuration is read through the Go SQLite driver.
 Legacy source-selection helpers and their parity coverage remain until their
 classification consumers migrate. This does not yet complete T-2249.
+
+T-2249 continuation: the Go test-count command no longer imports Python unittest
+modules. Its count/check tests use native fixtures and explicit expected verdicts;
+the legacy Python script remains until the old gate harness callers are removed.
