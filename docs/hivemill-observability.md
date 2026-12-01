@@ -85,6 +85,8 @@ The answer is built at most every 10 seconds, however many clients ask.
 
 **`GET /api/obs/v1/task?k=<key>`** is the trace of `/api/obs/task` plus the task's title, outcome, stage, PR and `prompts`: for each `prompt.sent` step, the text the runner sent, up to 64 KB. Only files under the state directory's `prompts/` are read. Prompt text can hold anything the task spec holds, so keep obs on a network you trust.
 
+**`GET /api/obs/v1/limits`** lists the settings an owner may want to adjust, in six groups: money, Claude usage, capacity, patience, models, housekeeping. Each has its value, its default, whether they differ, what it is measured against now where that applies (`now`, `now_pct`) and the command that changes it (`cmd`). Keys that can hold a command, a path or an address, such as `alert_cmd` and `backup_target`, are never in the answer.
+
 **The hub** is the All factories page: what needs you over every factory, then one row per factory, each linking into that factory's own pages. It keeps no data of its own.
 
 ```
