@@ -354,11 +354,42 @@ func (a *Analyzer) script(text string, depth int) error {
 	slotPop := 0
 	var stack []pcmd
 	assignOrReserved := func(w string) bool { return IsAssign(w) || in(Reserved, w) }
+	// T-2223: the patterns of a `case W in` arm (`*)`, `a|b)`) are data, not commands; as a command word the
+	// glob `*` would match a PRIV word. casePat: the tokens from patStart on are a pattern list up to its `)`.
+	// Anything a pattern list cannot hold rewinds to patStart with caseOff set: the old segmenting, never less.
+	casePat, caseOff, caseDepth, patStart, patWords := false, false, 0, 0, 0
 	for i := 0; i < len(toks); {
 		tok := toks[i]
 		nxt, hasNxt := "", false
 		if i+1 < len(toks) {
 			nxt, hasNxt = toks[i+1], true
+		}
+		if casePat {
+			_, quoted := pwords[tok]
+			switch {
+			case !quoted && tok == "esac" && patWords == 0: // the case ends
+				casePat = false
+				caseDepth--
+				cur = append(cur, tok)
+				i++
+				continue
+			case quoted || !IsPunct(tok) && !strings.HasSuffix(tok, "$") && !strings.HasPrefix(tok, "$("):
+				patWords++
+				i++
+				continue
+			case tok == ";" && patWords == 0, tok == "(" && patWords == 0, tok == "|" && patWords > 0:
+				i++
+				continue
+			case tok == ")" && patWords > 0: // the arm's commands start: segment like any `)`
+				casePat = false
+				cmds = append(cmds, pcmd{cur, piped, hs})
+				cur, piped, hs = nil, false, nil
+				i++
+				continue
+			default:
+				casePat, caseOff, i = false, true, patStart
+				continue
+			}
 		}
 		if v, ok := pwords[tok]; ok { // a quoted or escaped word made only of punctuation: data to find, as before for the rest
 			tok = v
@@ -400,6 +431,19 @@ func (a *Analyzer) script(text string, depth int) error {
 		}
 		if !IsPunct(tok) {
 			cur = append(cur, tok)
+			if n := len(cur); !caseOff && tok == "in" && n >= 3 && cur[n-3] == "case" && allOf(cur[:n-3], func(w string) bool { return in(Reserved, w) }) {
+				casePat, caseDepth, patStart, patWords = true, caseDepth+1, i+1, 0
+			} else if !caseOff && caseDepth > 0 && tok == "esac" && allOf(cur[:n-1], func(w string) bool { return in(Reserved, w) }) {
+				caseDepth--
+			}
+			i++
+			continue
+		}
+		if !caseOff && caseDepth > 0 && (tok == ";;" || tok == ";&" || tok == ";;&") {
+			cmds = append(cmds, pcmd{cur, piped, hs}) // the arm ends; the next pattern list starts
+			cur, piped, hs = nil, false, nil
+			casePat, patStart, patWords = true, i+1, 0
+			dollar = false
 			i++
 			continue
 		}
