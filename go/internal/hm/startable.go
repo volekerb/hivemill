@@ -116,14 +116,16 @@ func blockedCounts(blocked []BlockedTask) map[string]int {
 
 // noneStartable is the planner's level reason for a starved queue: a run slot is free, no task of the configured projects
 // is startable and todo tasks exist ("" otherwise, and while drain or max_waiting holds dispatch). Once the planner heard
-// it, it holds with every slot busy too, so a slot that fills and frees again is not news. No spaces, as every level.
+// it, it holds with every slot busy too, so a slot that fills and frees again is not news. planner_fp says it was heard
+// while it holds; planner_heard still says so after it flapped and left planner_fp. No spaces, as every level.
 func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	if len(ready) > 0 || len(blocked) == 0 {
 		return ""
 	}
 	working, waits := r.runCounts()
 	if r.Draining() || waits >= cfgInt(r.Store, "max_waiting") ||
-		(working >= cfgInt(r.Store, "max_concurrent") && !strings.Contains(r.Store.Meta("planner_fp"), "none_startable:")) {
+		(working >= cfgInt(r.Store, "max_concurrent") && !strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") &&
+			!strings.Contains(r.Store.Meta("planner_heard"), "none_startable=")) {
 		return ""
 	}
 	n := blockedCounts(blocked)

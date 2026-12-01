@@ -231,6 +231,9 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 // redeliverOpenWork marks every open row as not delivered, for a new planner session: it is typed them again, and they
 // count as stuck only planner_ack_s after that.
 func (r *Runner) redeliverOpenWork() {
+	// A replacement session has not heard the old session's levels.
+	_ = r.Store.SetMeta("planner_heard", "")
+	_ = r.Store.SetMeta("planner_gone", "")
 	s, err := r.sq()
 	if err != nil {
 		r.printf("planner: work queue: %v\n", err)
@@ -374,12 +377,22 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if !force && r.plannerStuck(s, now, work) { // before the delivery, which would mark an unacked row as just typed
 		return false
 	}
-	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current))
+	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current)
 	live := map[string]string{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
 		live[kind+":"+ref] = x
 	}
+	var newLevels []string // due levels whose row was never delivered
+	for _, w := range due {
+		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] && w.Delivered == "" {
+			newLevels = append(newLevels, x)
+		}
+	}
+	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
+	heard := r.flappedHeard(levels, newLevels)
+	quietLast(due, live, parseHeard(heard), now, quiet)
+	batch, items := wakeBatch(due)
 	var dueEvents, dueLevels []string
 	for _, w := range batch {
 		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] {
@@ -395,6 +408,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		last = time.Unix(ts, 0)
 	}
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
+		LastHeard: heard, Quiet: quiet,
 		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
@@ -403,6 +417,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	}
 	_ = r.Store.SetMeta("planner_fp", fp)
 	if !d.Wake {
+		if d.Advance {
+			_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), nil, now, quiet)) // expire old keys
+		}
 		pending := ""
 		if len(d.Reasons) > 0 {
 			pending = d.Why + ": " + strings.Join(d.Reasons, " ")
@@ -429,10 +446,73 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if err := s.DeliverPlannerWork(ids, now); err != nil {
 		r.printf("planner: work queue: %v\n", err)
 	}
+	r.markDelivered(dueLevels, now, quiet)
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// quietLast moves the rows of quiet levels (never delivered, key heard within quiet) behind the others, so they cannot
+// push news past the cut of the wake line.
+func quietLast(due []PlannerWork, live map[string]string, heard map[string]time.Time, now time.Time, quiet time.Duration) {
+	isQuiet := func(w PlannerWork) bool {
+		x, ok := live[w.Kind+":"+w.Ref]
+		at, told := heard[levelKey(x)]
+		return ok && told && w.Delivered == "" && now.Sub(at) < quiet
+	}
+	sort.SliceStable(due, func(i, j int) bool { return !isQuiet(due[i]) && isQuiet(due[j]) })
+}
+
+// flappedHeard marks in meta planner_gone each heard key whose work row (kind and ref) no level has now. It returns planner_heard cut to the marked
+// keys of newLevels: those went away and came back. A row the planner closed while its level held is not marked, nor is
+// the redelivery of an unclosed row, so both are told again.
+func (r *Runner) flappedHeard(levels, newLevels []string) string {
+	present := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		present[kind+":"+ref] = true
+	}
+	was := map[string]bool{}
+	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
+		was[k] = true
+	}
+	heard := parseHeard(r.Store.Meta("planner_heard"))
+	var gone []string
+	for k := range heard {
+		kind, ref := levelRow(k)
+		if was[k] || !present[kind+":"+ref] {
+			was[k] = true
+			gone = append(gone, k)
+		}
+	}
+	sort.Strings(gone)
+	_ = r.Store.SetMeta("planner_gone", strings.Join(gone, " "))
+	var out []string
+	for _, x := range newLevels {
+		k := levelKey(x)
+		if at, ok := heard[k]; ok && was[k] {
+			out = append(out, fmt.Sprintf("%s=%d", k, at.Unix()))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// markDelivered records the levels of a delivered wake as heard now; no key of their rows is gone any more.
+func (r *Runner) markDelivered(levels []string, now time.Time, quiet time.Duration) {
+	_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), levels, now, quiet))
+	told := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		told[kind+":"+ref] = true
+	}
+	var gone []string
+	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
+		if kind, ref := levelRow(k); !told[kind+":"+ref] {
+			gone = append(gone, k)
+		}
+	}
+	_ = r.Store.SetMeta("planner_gone", strings.Join(gone, " "))
 }
 
 // dueWork are the open rows to type now: never delivered, or delivered more than ack ago and still open (all: every open
@@ -570,7 +650,9 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 type WakeInput struct {
 	Now, LastWake   time.Time
 	Levels, Events  []string
-	LastFingerprint string // the levels the planner last heard about
+	LastFingerprint string        // the levels the planner last heard about
+	LastHeard       string        // when each level key was last in a delivered wake (markHeard)
+	Quiet           time.Duration // a level key heard this recently is no news
 	MinGap          time.Duration
 	Idle, Force     bool // Idle: the planner waits for input; Force: a manual wake (no debounce, no busy check)
 }
@@ -585,7 +667,8 @@ type WakeDecision struct {
 }
 
 // DecideWake is the pure wake rule: wake when there is an event or a level not in LastFingerprint, at most once per MinGap
-// and only while the planner is idle. The delivery pass gives it the due work rows only, so every one of them counts.
+// and only while the planner is idle. A level in LastHeard within Quiet is no news either; it wakes once if it still
+// holds after Quiet. The delivery pass gives it the due work rows only, and in LastHeard only those that flapped.
 func DecideWake(in WakeInput) WakeDecision {
 	levels := append([]string(nil), in.Levels...)
 	sort.Strings(levels)
@@ -595,10 +678,18 @@ func DecideWake(in WakeInput) WakeDecision {
 		heard[levelKey(x)] = true
 	}
 	changed := len(in.Events) > 0
-	for _, x := range levels {
-		changed = changed || !heard[levelKey(x)] // a level that went away (a refilled queue) is no news
+	last := parseHeard(in.LastHeard)
+	var known []string
+	for _, x := range levels { // a level that went away (a refilled queue) is no news
+		k := levelKey(x)
+		if heard[k] {
+			known = append(known, x)
+		} else if at, ok := last[k]; !ok || in.Now.Sub(at) >= in.Quiet {
+			changed = true
+		}
 	}
 	if !changed && !in.Force {
+		d.Fingerprint = strings.Join(known, " ")
 		d.Advance, d.Why = true, "nothing changed"
 		return d
 	}
@@ -663,6 +754,37 @@ func levelKey(level string) string {
 		return "none_startable"
 	}
 	return level
+}
+
+// parseHeard reads meta planner_heard: space-separated key=unix pairs. A key may hold "=" itself, so the last one splits.
+func parseHeard(s string) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, x := range strings.Fields(s) {
+		i := strings.LastIndex(x, "=")
+		if i < 0 {
+			continue
+		}
+		if ts, err := strconv.ParseInt(x[i+1:], 10, 64); err == nil {
+			out[x[:i]] = time.Unix(ts, 0)
+		}
+	}
+	return out
+}
+
+// markHeard is planner_heard with these levels (those of a delivered wake) heard now; keys older than quiet are dropped.
+func markHeard(prev string, levels []string, now time.Time, quiet time.Duration) string {
+	heard := parseHeard(prev)
+	for _, x := range levels {
+		heard[levelKey(x)] = now
+	}
+	var out []string
+	for k, at := range heard {
+		if now.Sub(at) < quiet {
+			out = append(out, fmt.Sprintf("%s=%d", k, at.Unix()))
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
 }
 
 // maxUnstartableIDs keeps the unstartable reason inside the wake line.

@@ -131,6 +131,122 @@ func TestDecideWake(t *testing.T) {
 	}
 }
 
+// flapPass runs a planner pass's decision over the meta it keeps: present at t0, absent a minute later, present again
+// after back. It returns the decision on the return.
+func flapPass(back time.Duration, events ...string) WakeDecision {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	quiet := time.Hour
+	low, none := "queue_low:www=0/3", "none_startable:todo=6,blocked_by_deps=6,blocked_by_lint=0"
+	first := DecideWake(WakeInput{Now: t0, Levels: []string{low, none}, Quiet: quiet, Idle: true})
+	heard := markHeard("", []string{low, none}, t0, quiet)
+	gone := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{low}, LastFingerprint: first.Fingerprint, LastHeard: heard,
+		Quiet: quiet, Idle: true})
+	return DecideWake(WakeInput{Now: t0.Add(back), Levels: []string{low, none}, Events: events, LastFingerprint: gone.Fingerprint,
+		LastHeard: heard, Quiet: quiet, Idle: true})
+}
+
+func TestDecideWakeFlapQuiet(t *testing.T) {
+	d := flapPass(2 * time.Minute)
+	if d.Wake || !d.Advance {
+		t.Fatalf("a flapping level woke: %+v", d)
+	}
+	if strings.Contains(d.Fingerprint, "none_startable") {
+		t.Errorf("a quiet level must stay out of the fingerprint, or it never wakes again: %q", d.Fingerprint)
+	}
+}
+
+func TestDecideWakeFlapAfterQuiet(t *testing.T) {
+	if d := flapPass(time.Hour); !d.Wake {
+		t.Fatalf("the level did not wake after the window: %+v", d)
+	}
+}
+
+func TestDecideWakeEventStillWakes(t *testing.T) {
+	d := flapPass(2*time.Minute, "task.failed:T-1")
+	if !d.Wake || !strings.Contains(strings.Join(d.Reasons, " "), "task.failed:T-1") {
+		t.Fatalf("an event inside the window did not wake: %+v", d)
+	}
+}
+
+// A key holds "=" (queue_low counts), a new key is news inside the window, and old keys are dropped.
+func TestPlannerHeard(t *testing.T) {
+	t0 := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	heard := markHeard("goal_done:G-001=1", []string{"queue_low:www=0/3"}, t0, time.Hour)
+	if want := fmt.Sprintf("queue_low:www=0/3=%d", t0.Unix()); heard != want {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	for level, wake := range map[string]bool{"queue_low:www=0/3": false, "queue_low:www=1/3": true, "queue_low:api=0/3": true,
+		"none_startable:todo=1,blocked_by_deps=1,blocked_by_lint=0": true} {
+		if d := DecideWake(WakeInput{Now: t0.Add(time.Minute), Levels: []string{level}, LastHeard: heard, Quiet: time.Hour, Idle: true}); d.Wake != wake {
+			t.Errorf("%s: wake=%v, want %v", level, d.Wake, wake)
+		}
+	}
+}
+
+// Quiet rows go behind the news, so a long list of them cannot cut a new event off the wake line.
+func TestPlannerQuietRowsDoNotCutNews(t *testing.T) {
+	now := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	var due []PlannerWork
+	live, heard := map[string]string{}, map[string]time.Time{}
+	for i := 1; i <= 60; i++ {
+		ref := fmt.Sprintf("T-%04d", i)
+		x := "unstartable:" + ref
+		due = append(due, PlannerWork{ID: int64(i), Kind: "unstartable", Ref: ref})
+		live[x], heard[x] = x, now.Add(-time.Minute)
+	}
+	due = append(due, PlannerWork{ID: 61, Kind: "task.failed", Ref: "T-9999"})
+	quietLast(due, live, heard, now, time.Hour)
+	if _, items := wakeBatch(due); !strings.HasPrefix(items, "61:task.failed:T-9999,") {
+		t.Errorf("the event is not first: %s", items)
+	}
+}
+
+// A count that moves keeps the row, so the key is not marked gone; a row that no level has is.
+func TestPlannerGoneByRow(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	_ = s.SetMeta("planner_heard", "queue_low:www=0/3=100 queue_low:api=0/3=100")
+	r.flappedHeard([]string{"queue_low:www=1/3"}, nil)
+	if got := r.Store.Meta("planner_gone"); got != "queue_low:api=0/3" {
+		t.Errorf("planner_gone %q", got)
+	}
+	r.markDelivered([]string{"queue_low:api=1/3"}, time.Unix(200, 0), time.Hour)
+	if got := r.Store.Meta("planner_gone"); got != "" {
+		t.Errorf("a delivered row is still gone: %q", got)
+	}
+}
+
+// A none_startable that flaps through drain does not wake again, holds while every slot is busy, and wakes once more
+// when it still holds after the quiet window.
+func TestPlannerPassFlappingLevel(t *testing.T) {
+	r, s, f := queueFixture(t)
+	_ = s.SetMeta("planner", "on")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	for _, id := range []string{"T-0001", "T-0005"} {
+		_ = s.UpdateTask(id, map[string]any{"depends_on": `["T-0099"]`})
+	}
+	t0 := time.Now()
+	step := func(at time.Duration, wakes int, present bool) {
+		t.Helper()
+		r.PlannerPass(t0.Add(at))
+		lv, err := r.PlannerLevels()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(f.sent()); n != wakes || strings.Contains(strings.Join(lv, " "), "none_startable") != present {
+			t.Fatalf("at %s: %d wakes, want %d; levels %v", at, n, wakes, lv)
+		}
+	}
+	step(0, 1, true)
+	_ = s.SetMeta("drain", "on")
+	step(20*time.Minute, 1, false)
+	_ = s.SetMeta("drain", "off")
+	step(22*time.Minute, 1, true)
+	_ = s.SetCfg("max_concurrent", "1")
+	_ = s.PutRun(&Run{Task: "T-0098", Goal: "G-001", Project: "www", State: Working})
+	step(24*time.Minute, 1, true)
+	step(2*time.Hour, 2, true)
+}
+
 // The daemon's planner pass wakes once, coalesces what happens in the next 10 minutes into one wake, never wakes for an
 // unchanged state, and waits while the planner works.
 func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
@@ -185,7 +301,7 @@ func TestPlannerPassDebouncesAndCoalesces(t *testing.T) {
 	if got := f.sent(); len(got) != 3 || !strings.Contains(got[2], "task.failed:T-0005") || strings.Contains(got[2], "T-0001") {
 		t.Fatalf("wake after busy: %q", got)
 	}
-	// a refilled queue changes the levels but needs no wake; when it runs low again, that is news
+	// a refilled queue changes the levels but needs no wake
 	addReady(t, s, 3)
 	r.PlannerPass(t0.Add(60 * time.Minute))
 	if n := len(f.sent()); n != 3 {
@@ -980,11 +1096,16 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		r, s, f := setup(t, "idle")
 		deliver(t, s, 3, t0)
 		_ = s.SetMeta("planner_alerted", "1")
+		_ = s.SetMeta("planner_heard", "queue_low:www=0/3=100")
+		_ = s.SetMeta("planner_gone", "queue_low:www=0/3")
 		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil { // it already runs: its rows stay delivered
 			t.Fatal(err)
 		}
 		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered == "" {
 			t.Fatalf("start of a running planner: %+v", work)
+		}
+		if s.Meta("planner_heard") == "" {
+			t.Fatal("starting an existing session cleared quiet history")
 		}
 		f.terms = nil
 		if err := r.PlannerStart(t0.Add(time.Hour)); err != nil {
@@ -992,6 +1113,9 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		}
 		if work, _ := s.OpenPlannerWork(); len(work) != 1 || work[0].Delivered != "" || s.Meta("planner_alerted") != "" {
 			t.Fatalf("after start: %+v alerted %q", work, s.Meta("planner_alerted"))
+		}
+		if s.Meta("planner_heard") != "" || s.Meta("planner_gone") != "" {
+			t.Fatal("new session inherited old quiet history")
 		}
 		r.PlannerPass(t0.Add(time.Hour + time.Minute))
 		if got := restarts(f); got != [2]int{0, 1} {
