@@ -2,10 +2,7 @@ package tokens
 
 import (
 	"encoding/json"
-	"os/exec"
-	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -163,12 +160,10 @@ func TestCursorTickRecord(t *testing.T) {
 	}
 }
 
-// TestCursorStateInterop: the config row Go writes is read by web.cursor_limits.load_state, and the reverse.
+// TestCursorStateInterop preserves the shared config-row contract captured from
+// web.cursor_limits at 399970e6. Neither direction needs a Python runtime.
 func TestCursorStateInterop(t *testing.T) {
 	setup(t)
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed: cursor state interop is not checked here")
-	}
 	db, path := openDB(t, false)
 	want := LimitState{
 		"grok-4.7-high": {"status": "limited", "reset": "2026-11-05", "switch_target": nil, "agent": "é-agent"},
@@ -177,39 +172,30 @@ func TestCursorStateInterop(t *testing.T) {
 	if err := SaveState(db, want); err != nil {
 		t.Fatal(err)
 	}
-	read := `
-import json, sqlite3, sys
-sys.path.insert(0, sys.argv[1])
-from web import cursor_limits
-con = sqlite3.connect(sys.argv[2]); con.row_factory = sqlite3.Row
-print(json.dumps(cursor_limits.load_state(con)))
-`
-	var got map[string]map[string]any
-	if err := json.Unmarshal([]byte(python(t, read, path)), &got); err != nil {
+	raw := readRow(t, path)
+	const saved = `{"composer-2.5": {"status": "ok"}, "grok-4.7-high": {"agent": "\u00e9-agent", "reset": "2026-11-05", "status": "limited", "switch_target": null}}`
+	if raw != saved {
+		t.Errorf("saved row = %q; want %q", raw, saved)
+	}
+	var got LimitState
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(toGeneric(t, got), toGeneric(t, want)) {
-		t.Errorf("Python read %v, Go wrote %v", got, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("decoded row = %v; want %v", got, want)
 	}
-	raw := readRow(t, path)
-	if raw != `{"composer-2.5": {"status": "ok"}, "grok-4.7-high": {"agent": "\u00e9-agent", "reset": "2026-11-05", "status": "limited", "switch_target": null}}` {
-		t.Errorf("row text is not what Python's json.dumps(sort_keys=True) writes: %q", raw)
+	// Insert the historical writer's exact JSON directly, independently of SaveState.
+	const historical = `{"composer-2.5": {"reset": "2026-12-01", "status": "limited", "switch_target": null}}`
+	if _, err := db.Exec("UPDATE config SET value=? WHERE key=?", historical, ConfigKey); err != nil {
+		t.Fatal(err)
 	}
-	// Python writes, Go reads
-	python(t, `
-import sqlite3, sys
-sys.path.insert(0, sys.argv[1])
-from web import cursor_limits
-con = sqlite3.connect(sys.argv[2]); con.row_factory = sqlite3.Row
-cursor_limits.save_state(con, {"composer-2.5": {"status": "limited", "reset": "2026-12-01", "switch_target": None}})
-con.commit()
-`, path)
 	st, err := LoadState(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st["composer-2.5"]["status"] != "limited" || st["composer-2.5"]["reset"] != "2026-12-01" || filepath.Base(path) == "" {
-		t.Errorf("Go read %v", st)
+	expected := LimitState{"composer-2.5": {"status": "limited", "reset": "2026-12-01", "switch_target": nil}}
+	if !reflect.DeepEqual(st, expected) {
+		t.Errorf("loaded row = %v; want %v", st, expected)
 	}
 }
 
@@ -223,50 +209,27 @@ func readRow(t *testing.T, path string) string {
 	return v
 }
 
-// TestCursorModelSlugsMatchPython: the Go slug list is what scout/orgs.py and web.cursor_limits.cursor_model_slugs give.
+// Reference values below were captured from CPython 3.13.0 and the legacy
+// modules at 399970e6 while the original Cursor interop tests passed.
 func TestCursorModelSlugsMatchPython(t *testing.T) {
-	out := python(t, `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from web import cursor_limits
-print(json.dumps(cursor_limits.cursor_model_slugs()))
-`)
-	var want []string
-	if err := json.Unmarshal([]byte(out), &want); err != nil {
-		t.Fatal(err)
-	}
+	want := []string{"composer-2.5", "grok-4.7-high"}
 	if got := CursorModelSlugs(); !reflect.DeepEqual(got, want) {
-		t.Errorf("Go %v, Python %v", got, want)
+		t.Errorf("slugs = %v; want %v", got, want)
 	}
 }
 
-// TestPySumAndDumpsMatchPython: float sums use CPython's compensated sum, and the JSON writer escapes like
-// json.dumps (DEL included).
+// Preserve every compensated-sum prefix and JSON escaping (including DEL).
 func TestPySumAndDumpsMatchPython(t *testing.T) {
 	xs := []float64{0.1, 0.2, 0.3, 1e-9, 0.7, 0.000123, 5.5, 0.125, 0.01, 0.0123}
-	var lits []string
-	for _, x := range xs {
-		lits = append(lits, strconv.FormatFloat(x, 'g', -1, 64))
-	}
-	out := python(t, `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-xs = [float(a) for a in sys.argv[2:]]
-print(json.dumps([sum(xs[:n]) for n in range(1, len(xs) + 1)]))
-print(json.dumps({"b": "a\x7fbé\U0001f600\x01\"", "a": None}, sort_keys=True))
-`, lits...)
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	var want []float64
-	if err := json.Unmarshal([]byte(lines[0]), &want); err != nil {
-		t.Fatal(err)
-	}
+	want := []float64{0.1, 0.30000000000000004, 0.6, 0.6000000010000001, 1.300000001, 1.300123001, 6.800123001, 6.925123001, 6.935123001, 6.947423001}
 	for n := range xs {
 		if got := pySum(xs[:n+1]...); got != want[n] {
-			t.Errorf("pySum(%v) = %v, Python %v", xs[:n+1], got, want[n])
+			t.Errorf("prefix %d = %.17g; want %.17g", n+1, got, want[n])
 		}
 	}
-	if got := pyDumps(map[string]any{"b": "a\x7fbé\U0001f600\x01\"", "a": nil}, true); got != lines[1] {
-		t.Errorf("pyDumps %s, Python %s", got, lines[1])
+	const encoded = `{"a": null, "b": "a\u007fb\u00e9\ud83d\ude00\u0001\""}`
+	if got := pyDumps(map[string]any{"b": "a\x7fbé\U0001f600\x01\"", "a": nil}, true); got != encoded {
+		t.Errorf("JSON = %s; want %s", got, encoded)
 	}
 }
 
@@ -305,30 +268,27 @@ func FuzzParseLimitError(f *testing.F) {
 	})
 }
 
-// TestParseLimitErrorMonthNameUnicodeDigits: expected values come from
-// web.cursor_limits.parse_limit_error (python3 -c, strptime): \d in %Y and the second %d digit match any Unicode
-// decimal digit, the first %d digit and single-digit days stay ASCII-only.
+// CPython 3.13 strptime reference: Unicode year and second day digits are
+// accepted selectively; rejected date strings and prefix matches are retained.
 func TestParseLimitErrorMonthNameUnicodeDigits(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not installed: strptime parity is not checked here")
+	cases := []struct{ reset, want string }{
+		{"Jan 2 ٢٠٢٧", "2027-01-02"},
+		{"January 1٢ ２０２６", "2026-01-12"},
+		{"Jan 2٠, 2027", "2027-01-20"},
+		{"Jan ２ 2027", "Jan ２ 2027"},
+		{"Jan ١٢ 2027", "Jan ١٢ 2027"},
+		{"Jan 2 2027٠", "2027-01-02"},
+		{"Jan 2 20٢", ""},
+		{"Feb 1٩ 𝟐2027", "2202-02-19"},
+		{"Mar 30 2027", "2027-03-30"},
+		{"Mar 3١ 2027", "Mar 3١ 2027"},
 	}
-	for _, reset := range []string{
-		"Jan 2 ٢٠٢٧", "January 1٢ ２０２６", "Jan 2٠, 2027",
-		"Jan ２ 2027", "Jan ١٢ 2027", "Jan 2 2027٠", "Jan 2 20٢", "Feb 1٩ \U0001d7d02027",
-		"Mar 30 2027", "Mar 3١ 2027",
-	} {
-		text := "usage limit for x. resets " + reset
-		got, _ := ParseLimitError(text)
-		script := "import sys; sys.path.insert(0, 'web'); import cursor_limits as c; print(c.parse_limit_error(sys.argv[1])['reset'] or '', end='')"
-		cmd := exec.Command(py, "-c", script, text)
-		cmd.Dir = "../../.."
-		want, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("python3: %v", err)
-		}
-		if got.Reset != string(want) {
-			t.Errorf("reset %q: Go %q, Python %q", reset, got.Reset, want)
-		}
+	for _, c := range cases {
+		t.Run(c.reset, func(t *testing.T) {
+			got, ok := ParseLimitError("usage limit for x. resets " + c.reset)
+			if !ok || got.Reset != c.want {
+				t.Errorf("reset = %q, matched=%v; want %q", got.Reset, ok, c.want)
+			}
+		})
 	}
 }
