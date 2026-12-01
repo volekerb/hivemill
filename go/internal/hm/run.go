@@ -855,6 +855,17 @@ func (r *Runner) Stop(task string) error {
 	if run.State == Merged { // the step waited for has merged it
 		return fmt.Errorf("%w: %s is merged already", ErrRefused, task)
 	}
+	// a stop must not lift an owner hold, and it revokes a retry that has not started yet
+	run.HeldStop = stoppedOwnerHold(run) || heldForOwner(run)
+	if m := r.retryMark(task); m.Of != "" {
+		if m.Of == run.Dispatched && (run.State == Failed || (run.State == Cancelled && !stoppedRun(run))) && m.N > 0 {
+			m.N-- // no session ran for the revoked retry
+		}
+		m.Of = ""
+		if err := r.saveRetry(task, m); err != nil {
+			return err
+		}
+	}
 	r.closeSessions(run)
 	r.endCIWait(run)
 	if run.Flow != nil {
