@@ -119,8 +119,9 @@ type FlowPage struct {
 	PRs         int        `json:"prs"`              // tasks in the window with a PR
 	Rounds2     int        `json:"prs_2plus_rounds"` // of PRs
 	Banners     []string   `json:"banners"`
-	// Chart is the merged-per-day SVG.
-	Chart template.HTML `json:"-"`
+	// Chart is the merged-per-day SVG; ChartNote says which leading days it left out.
+	Chart     template.HTML `json:"-"`
+	ChartNote string        `json:"-"`
 	// Peak is the day with the most merges (the latest of equal days), for the chart's text summary.
 	Peak DayCount `json:"-"`
 	// Wider is the next longer time range in days, for the empty states; 0 when there is none.
@@ -199,14 +200,19 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 	sort.SliceStable(p.Stuck, func(i, j int) bool { return p.Stuck[i].AgeSec > p.Stuck[j].AgeSec })
 	sort.SliceStable(p.Long, func(i, j int) bool { return p.Long[i].WorkingSec > p.Long[j].WorkingSec })
 	var bars []chartBar
-	for _, d := range dayList(o.Now, days) {
+	list := dayList(o.Now, days)
+	for _, d := range list {
 		p.MergedByDay = append(p.MergedByDay, DayCount{d, perDay[d]})
 		if perDay[d] >= p.Peak.N {
 			p.Peak = DayCount{d, perDay[d]}
 		}
-		bars = append(bars, chartBar{Label: d, Vals: []float64{float64(perDay[d])}})
+		bars = append(bars, chartBar{Day: d, Vals: []float64{float64(perDay[d])}})
 	}
-	p.Chart = barChart(bars, []string{"merged"}, "merged PRs", func(v float64) string { return fmt.Sprintf("%.0f", v) })
+	count := func(v float64) string { return commas(int64(v)) }
+	chart, skip := barChart(bars, chartSpec{Name: "merged PRs", Whole: true, Peak: count,
+		Tick: func(v, _, _ float64) string { return count(v) },
+		Tip:  func(b chartBar) string { return count(b.Vals[0]) + " merged" }})
+	p.Chart, p.ChartNote = chart, chartNote(list, skip, "merge")
 	return p
 }
 
@@ -267,6 +273,10 @@ type SpendRow struct {
 	TaskKey    string  `json:"task_key,omitempty"` // by=task: the drill-in target
 	GoalID     string  `json:"goal,omitempty"`     // by=goal
 	Project    string  `json:"project,omitempty"`  // by=goal
+	// Title is the goal's or the task's title, for rows of this factory's own goals and tasks (the server fills it).
+	Title   string          `json:"title,omitempty"`
+	taskID  string          // by=task: the id in its own factory DB
+	origins map[string]bool // the machines whose logs hold the row's tasks
 }
 
 // SpendRole is one role's spend and the part of it that was polling.
@@ -293,23 +303,63 @@ type SpendPage struct {
 	Banners             []string      `json:"banners"`
 	Daily               []SpendDay    `json:"daily"`
 	Rows                []SpendRow    `json:"rows"`
-	Chart               template.HTML `json:"-"`
+	Chart               template.HTML `json:"-"` // the cost-per-day SVG, empty with no cost
+	// TodayUSD is the last day of Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
+	// it (0 with none merged). Sessions is the sum of the rows' sessions.
+	TodayUSD     float64 `json:"today_usd"`
+	MergedPRs    int     `json:"merged_prs"`
+	PerMergedUSD float64 `json:"per_merged_pr_usd"`
+	Sessions     int     `json:"sessions"`
+	// ChartNote says which leading days the chart left out. Wider is the next longer time range in days, for the
+	// empty state; 0 when there is none.
+	ChartNote string `json:"-"`
+	Wider     int    `json:"-"`
 }
 
-// Summary is the chart in one line of text: the highest day, the earliest of equals.
-func (p *SpendPage) Summary() string {
-	var day string
-	var top float64
+// SpendKey is one legend entry: a role, the number of its series class and its cost in the range.
+type SpendKey struct {
+	Role string
+	N    int
+	USD  float64
+}
+
+// Key is the chart's legend: every role in the fixed series order, so a role keeps its colour when another has no cost.
+func (p *SpendPage) Key() []SpendKey {
+	out := []SpendKey{{Role: "task"}, {Role: "judge", N: 1}, {Role: "planner", N: 2}}
 	for _, d := range p.Daily {
-		if sum := d.Task + d.Judge + d.Planner; sum > top {
+		out[0].USD += d.Task
+		out[1].USD += d.Judge
+		out[2].USD += d.Planner
+	}
+	return out
+}
+
+// Takeaway is the chart in one sentence: the role that cost the most and the highest day, the earliest of equals.
+func (p *SpendPage) Takeaway() string {
+	var day string
+	var top, all float64
+	for _, d := range p.Daily {
+		sum := d.Task + d.Judge + d.Planner
+		all += sum
+		if sum > top {
 			day, top = d.Day, sum
 		}
 	}
 	if day == "" {
 		return "No cost in this range."
 	}
-	return fmt.Sprintf("Highest day: %s at $%.2f.", day, top)
+	lead := p.Key()[0]
+	for _, k := range p.Key()[1:] {
+		if k.USD > lead.USD {
+			lead = k
+		}
+	}
+	return fmt.Sprintf("%s sessions are %.0f%% of the cost; the highest day was %s at %s.",
+		strings.ToUpper(lead.Role[:1])+lead.Role[1:], 100*lead.USD/all, dayText(day, "2 Jan"), usd(top))
 }
+
+// PollingTrouble reports whether more than half of the money went to polling: the banner is then a warning, not a note.
+func (p *SpendPage) PollingTrouble() bool { return p.PollingPct > 50 }
 
 // SpendGroups are the groupings of the table.
 var SpendGroups = []string{"goal", "task", "model", "machine"}
@@ -355,8 +405,18 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 	if by != "task" && by != "model" && by != "machine" {
 		by = "goal"
 	}
-	p := &SpendPage{Days: days, By: by}
+	p := &SpendPage{Days: days, By: by, Wider: widerRange(days)}
 	wN := windowStart(o.Now, days)
+	for _, t := range o.Tasks { // merged PRs in the range, counted as the Flow page counts them
+		if t.Row.Eval || !projectMatches(project, t.Project) {
+			continue
+		}
+		for _, e := range t.Events {
+			if e.Event == "pr.merged" && evTime(e).After(wN) {
+				p.MergedPRs++
+			}
+		}
+	}
 	byDay := map[string]*SpendDay{}
 	list := dayList(o.Now, days)
 	for _, d := range list {
@@ -407,6 +467,9 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		case "task":
 			r = get(or(s.TaskKey, "(no task)"))
 			r.TaskKey = s.TaskKey
+			if t != nil {
+				r.taskID = t.Task
+			}
 		case "model":
 			r = get(or(s.Model, "(unknown)"))
 		case "machine":
@@ -419,7 +482,14 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			r = get(or(g, "(no goal)"))
 			r.GoalID, r.Project = g, or(s.Project, NoProject)
 		}
+		if t != nil {
+			if r.origins == nil {
+				r.origins = map[string]bool{}
+			}
+			r.origins[t.Origin] = true
+		}
 		r.Sessions++
+		p.Sessions++
 		r.USD += s.Usage.USD
 		r.Input += s.Usage.Input
 		r.Output += s.Usage.Output
@@ -451,7 +521,11 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 	for _, d := range list {
 		x := byDay[d]
 		p.Daily = append(p.Daily, *x)
-		bars = append(bars, chartBar{Label: d, Vals: []float64{x.Task, x.Judge, x.Planner}})
+		bars = append(bars, chartBar{Day: d, Vals: []float64{x.Task, x.Judge, x.Planner}})
+		p.TodayUSD = x.Task + x.Judge + x.Planner
+	}
+	if p.MergedPRs > 0 {
+		p.PerMergedUSD = p.Total / float64(p.MergedPRs)
 	}
 	for _, r := range rows {
 		p.Rows = append(p.Rows, *r)
@@ -462,7 +536,10 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		}
 		return p.Rows[i].Key < p.Rows[j].Key
 	})
-	p.Chart = barChart(bars, []string{"task", "judge", "planner"}, "USD per day", func(v float64) string { return fmt.Sprintf("$%.2f", v) })
+	chart, skip := barChart(bars, chartSpec{Name: "USD per day", Tick: usdTick, Peak: usdShort, Tip: func(b chartBar) string {
+		return fmt.Sprintf("%s (task %s, judge %s, planner %s)", usd(b.Vals[0]+b.Vals[1]+b.Vals[2]), usd(b.Vals[0]), usd(b.Vals[1]), usd(b.Vals[2]))
+	}})
+	p.Chart, p.ChartNote = chart, chartNote(list, skip, "cost")
 	return p
 }
 
@@ -617,98 +694,6 @@ func (o *Obs) proofTime(rows []sourceLine, from time.Time) {
 
 // projectKeyLabel maps the filter's value to the portfolio's project label.
 func projectKeyLabel(p string) string { return or(p, NoProject) }
-
-// chartBar is one x position: one value per series, stacked.
-type chartBar struct {
-	Label string
-	Vals  []float64
-}
-
-// niceMax rounds the axis top up to 1, 2, 2.5 or 5 times a power of ten.
-func niceMax(v float64) float64 {
-	if v <= 0 {
-		return 1
-	}
-	e := math.Pow(10, math.Floor(math.Log10(v)))
-	for _, m := range []float64{1, 2, 2.5, 5, 10} {
-		if v <= m*e {
-			return m * e
-		}
-	}
-	return 10 * e
-}
-
-// barChart draws stacked bars as inline SVG: a y axis with gridlines and ticks, an x axis with date labels, a legend.
-// Colours come from the CSS classes s0, s1, s2, so both themes work; every bar carries a <title> with its value.
-func barChart(bars []chartBar, series []string, yLabel string, fmtY func(float64) string) template.HTML {
-	const w, h, ml, mr, mt, mb = 760.0, 240.0, 56.0, 12.0, 28.0, 28.0
-	top := 0.0
-	for _, b := range bars {
-		sum := 0.0
-		for _, v := range b.Vals {
-			sum += v
-		}
-		top = math.Max(top, sum)
-	}
-	top = niceMax(top)
-	pw, ph := w-ml-mr, h-mt-mb
-	var sb strings.Builder
-	// The box scrolls instead of letting the SVG scale below its viewBox, so chart text stays at 12px.
-	fmt.Fprintf(&sb, `<div class="chartbox" tabindex="0" role="region" aria-label="%s chart">`, template.HTMLEscapeString(yLabel))
-	fmt.Fprintf(&sb, `<svg class="chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s">`, w, h, template.HTMLEscapeString(yLabel))
-	// legend
-	for i, s := range series {
-		fmt.Fprintf(&sb, `<rect class="s%d" x="%.0f" y="8" width="10" height="10"/><text class="lg" x="%.0f" y="17">%s</text>`,
-			i, ml+float64(i)*84, ml+float64(i)*84+14, template.HTMLEscapeString(s))
-	}
-	const ticks = 4
-	for i := 0; i <= ticks; i++ {
-		v := top * float64(i) / ticks
-		y := mt + ph - ph*float64(i)/ticks
-		fmt.Fprintf(&sb, `<line class="grid" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/><text class="tick" x="%.1f" y="%.1f" text-anchor="end">%s</text>`,
-			ml, y, w-mr, y, ml-6, y+4, template.HTMLEscapeString(fmtY(v)))
-	}
-	n := len(bars)
-	if n == 0 {
-		n = 1
-	}
-	slot := pw / float64(n)
-	bw := math.Max(1, slot*0.7)
-	step := 1
-	for step*int(slot) < 56 && step < n {
-		step++
-	}
-	for i, b := range bars {
-		x := ml + slot*float64(i) + (slot-bw)/2
-		base := mt + ph
-		var parts []string
-		for j, v := range b.Vals {
-			if v <= 0 {
-				continue
-			}
-			hh := ph * v / top
-			base -= hh
-			fmt.Fprintf(&sb, `<rect class="s%d" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, j, x, base, bw, hh)
-		}
-		for j, v := range b.Vals {
-			parts = append(parts, fmt.Sprintf("%s %s", series[j], fmtY(v)))
-		}
-		fmt.Fprintf(&sb, `<rect class="hit" x="%.1f" y="%.1f" width="%.1f" height="%.1f"><title>%s: %s</title></rect>`,
-			ml+slot*float64(i), mt, slot, ph, template.HTMLEscapeString(b.Label), template.HTMLEscapeString(strings.Join(parts, ", ")))
-		if i%step == 0 || i == len(bars)-1 && step == 1 {
-			lbl := b.Label
-			if len(lbl) >= 10 {
-				lbl = lbl[5:]
-			}
-			fmt.Fprintf(&sb, `<line class="axis" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/><text class="tick" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`,
-				x+bw/2, mt+ph, x+bw/2, mt+ph+4, x+bw/2, h-8, template.HTMLEscapeString(lbl))
-		}
-	}
-	fmt.Fprintf(&sb, `<line class="axis" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/><line class="axis" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`,
-		ml, mt, ml, mt+ph, ml, mt+ph, w-mr, mt+ph)
-	sb.WriteString(`</svg></div>`)
-	return template.HTML(sb.String())
-}
 
 // Top reports whether the page is a top section (now, spend, flow, machines) rather than a drill-down or a not-found page.
 func (p *obsPage) Top() bool { return p.Kind == p.Section }

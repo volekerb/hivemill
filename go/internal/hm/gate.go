@@ -377,6 +377,17 @@ func (r *Runner) openPR(run *Run) string {
 	return strings.TrimSpace(out)
 }
 
+// headPR is the URL of the run's branch PR, open or not, that is at head, or "". Task branches are used again by later
+// runs, so a merged or closed PR counts only at that head.
+func (r *Runner) headPR(run *Run, head string) string {
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json", "url,headRefOid",
+		"-q", fmt.Sprintf(`[.[] | select(.headRefOid == %q)][0].url // empty`, head))
+	if rc != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // affected runs the project's affected tests (the selection of ci/affected.py of the factory repo, through its Go port
 // `hivemill affected`) and waits, not fails, while the box has no test slot or is over its load cap.
 func (r *Runner) affected(wt, base string) (bool, string) {
@@ -601,8 +612,14 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		// waiting here held the session's Stop hook until its 30-minute timeout whenever jobs were queued (2026-11-27,
 		// most sessions idle with no gate decision). A result already in is used; otherwise the merge step waits for it,
 		// never merges without a green result on this head, and a red one resumes the session (redCI).
-		note, err := r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		var note string
+		var err error
+		if !run.LocalCI.blocked(rec.Head) { // a head that timed out twice is not run again
+			note, err = r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		}
 		switch {
+		case err == nil && run.LocalCI.blocked(rec.Head): // nothing for the session to fix: the next pass asks the owner
+			rec.Checks["affected"] = fmt.Sprintf("local CI blocked on %.12s: the owner is asked", rec.Head)
 		case err == nil:
 			add("affected", run.LocalCI != nil && run.LocalCI.Head == rec.Head && run.LocalCI.RC == 0, note)
 		case errors.Is(err, errLocalCIRunning):

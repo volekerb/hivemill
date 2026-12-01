@@ -201,7 +201,7 @@ var (
 	ghRead = map[string]map[string]bool{"pr": {"list": true, "view": true, "diff": true, "checks": true, "status": true},
 		"issue": {"list": true, "view": true}, "run": {"list": true, "view": true}, "repo": {"view": true}}
 	hmPlanner = map[string]map[string]bool{"goal": nil, "task": nil, "report": nil, "health": nil,
-		"run": {"status": true}, "ask": {"add": true, "list": true, "withdraw": true}}
+		"run": {"status": true}, "planner": {"done": true}, "ask": {"add": true, "list": true, "withdraw": true}}
 )
 
 func plannerCommand(argv []string) string {
