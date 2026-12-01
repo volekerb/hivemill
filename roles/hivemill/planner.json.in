@@ -53,7 +53,8 @@
     "allow": [
       "Bash(hivemill goal:*)",
       "Bash(hivemill task:*)",
-      "Bash(hivemill run status)",
+      "Bash(hivemill run status:*)",
+      "Bash(hivemill planner done:*)",
       "Bash(hivemill report:*)",
       "Bash(hivemill health)",
       "Bash(hivemill ask add:*)",
