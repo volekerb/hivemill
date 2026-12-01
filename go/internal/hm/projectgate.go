@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -32,7 +34,14 @@ func (r *Runner) readProjectGate(project string) (string, time.Duration, error) 
 		return "", 0, err
 	}
 	if secs <= 0 {
-		secs = 3600
+		value, err := r.Store.CfgErr("local_ci_timeout_s")
+		if err != nil {
+			return cmd, 0, err
+		}
+		secs, err = strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || secs <= 0 {
+			secs = 3600
+		}
 	}
 	return cmd, time.Duration(secs) * time.Second, nil
 }

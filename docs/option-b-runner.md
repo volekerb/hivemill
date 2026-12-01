@@ -304,3 +304,7 @@ The Python-era test sandbox (unshare, cgroup, subuid) is off and not ported. Cla
 - The old pipeline is untouched and stays the rollback. A stopped task stays runner-managed while its `task` agents rows exist, so a director must delete those rows (or file a new task) to hand it back.
 - Turn off the revert with `hivemill config auto_revert off`.
 - Remove the lane by reverting its PR. The `hm_*` tables are only read by `hivemill`, and no old config key was changed.
+
+`local_ci_timeout_s` defaults to `3600` seconds and supplies the local gate limit
+only when the project has no positive `gate_timeout_s`. Settings changes preserve
+retry counters for the same head; see [judge-ci-gate.md](judge-ci-gate.md).

@@ -598,6 +598,26 @@ func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
 	return true
 }
 
+// staleCIJob reports whether settings invalidate this job. An expired or timed-out
+// job must settle first, otherwise changing settings can erase its timeout history.
+func (r *Runner) staleCIJob(j *ciJob, cmd string, limit time.Duration) bool {
+	if j.Cmd == cmd && j.LimitS == int(limit/time.Second) {
+		return false
+	}
+	past := !j.Started.IsZero() && time.Since(j.Started) >= time.Duration(j.LimitS)*time.Second
+	if !j.TimedOut && !past {
+		return true
+	}
+	st, rc, err := r.ciJobState(j)
+	if err != nil {
+		return false
+	}
+	if j.TimedOut {
+		return st == jobDone && rc != 124
+	}
+	return st != jobRunning
+}
+
 // requestCIJob is one look at the (run, head) job, made and queued when there is none. With a result it records it on
 // the run and returns gate_cmd's note. Without one it returns errLocalCIRunning ("local CI running since <t>"). Any
 // other error means gate_cmd gave no result. retry replaces a job that had failed for good.
@@ -620,12 +640,14 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	}
 	want := &ciJob{Task: run.Task, Head: head}
 	var job *ciJob
+	timeouts, restarts := 0, 0
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task:
 		case j.key() != want.key() || j.Head != head || (retry && j.Failed != ""):
 			r.dropCIJob(j) // an older head's job has no use any more
-		case j.Cmd != cmd || j.LimitS != int(limit/time.Second):
+		case r.staleCIJob(j, cmd, limit):
+			timeouts, restarts = max(timeouts, j.Timeouts), max(restarts, j.Restarts)
 			// the project's gate_cmd or limit changed: the old one's result says nothing about the new one
 			if !r.dropCIJob(j) {
 				return "", fmt.Errorf("%w: %s: a dropped job is not confirmed ended", errLocalCIMachine, j.Machine)
@@ -640,6 +662,7 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	}
 	if job == nil {
 		job = r.newCIJob(run, head, cmd, limit, logdir)
+		job.Timeouts, job.Restarts = timeouts, restarts
 		r.jobPlace(job, nil).git(job.Clone, "fetch", "-q", "origin", run.Branch)
 		if err := r.saveCIJob(job); err != nil {
 			return "", fmt.Errorf("gate_cmd: %w", err)
@@ -868,8 +891,8 @@ func (r *Runner) adoptFinished(j *ciJob) {
 	if err != nil {
 		return // unread: nothing to compare the job with
 	}
-	if j.Cmd != cmd || j.LimitS != int(limit/time.Second) {
-		r.dropCIJob(j) // the project's gate_cmd or limit changed: this result says nothing about the new one
+	if r.staleCIJob(j, cmd, limit) {
+		// Keep the record until requestCIJob replaces it and transfers retry counters.
 		return
 	}
 	st, rc, err := r.ciJobState(j)
