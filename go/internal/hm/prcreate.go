@@ -119,6 +119,8 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 				return "", fmt.Errorf("%w: pr create refused (public text): %s", ErrRefused, why)
 			}
 		}
+		// after the check: a body that holds a key block is still refused, not sent redacted
+		ghTitle, body = ScrubSecrets(ghTitle), ScrubSecrets(body)
 		argv = []string{"pr", "create", "--repo", repo, "--base", t.Base, "--head", branch, "--title", ghTitle, "--body-file", "-"}
 		input = body
 	case "ready":
@@ -127,6 +129,12 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		return "", fmt.Errorf("%w: hivemill pr create --title TITLE --body - | pr ready", ErrUsage)
 	}
 	rc, out, errs := r.Tools.GH(input, argv...)
+	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
+		// a retry in place continues the task's open PR: the push already updated it
+		if url := r.TaskPR(&Task{ID: tid, Branch: branch, GHRepo: repo}); url != "" {
+			return url + " is already open for " + branch + ": the push updated it\n", nil
+		}
+	}
 	if rc != 0 {
 		return out, fmt.Errorf("gh pr %s exited %d: %s", action, rc, strings.TrimSpace(errs))
 	}
