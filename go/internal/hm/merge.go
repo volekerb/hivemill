@@ -630,6 +630,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		data["unattended"] = true
 	}
 	_ = r.Log.Emit("pr.merged", run, Event{Data: data})
+	r.lessonsAfterMerge(run)
 	if !rejudging {
 		r.reportUnasked(run, pr.HeadRefOid)
 	}

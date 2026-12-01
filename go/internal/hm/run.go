@@ -620,6 +620,7 @@ func (r *Runner) Pass(startNew bool) error {
 			r.printf("%s: %s\n", x.Task, st)
 		}
 	}
+	r.reconcileLessonMerges(runs)
 	if err := r.RevertCheck(); err != nil {
 		r.printf("revert check: %v\n", err)
 	}
