@@ -2,7 +2,6 @@
  "test_advisor_deny.py": 0.1,
  "test_affected.py": 10.2,
  "test_boss_mail.py": 4.8,
- "test_changelog.py": 0.9,
  "test_ci_concurrency.py": 0.0,
  "test_ci_policy.py": 0.0,
  "test_ci_wait_guard.py": 0.2,
