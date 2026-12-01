@@ -117,13 +117,23 @@ func TestBlockerAlertText(t *testing.T) {
 		"T-0001: 2 todo waiting; judging for 12m " + url,
 		"T-0004: 1 todo waiting; local CI running for 50m",
 		"hivemill run stop T-0004",
-		"then: hivemill run T-0004",
+		"after resolving the cause: hivemill task retry T-0004",
 		"T-0006: 1 todo waiting; blocked, no run",
 		"T-0007: 1 todo waiting; blocked, no run",
 		"T-0008: 1 todo waiting; blocked, no run",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("text:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	put(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Gated,
+		MergeHold: "local CI running since " + ago(50*time.Minute) + " (" + ciRequeued + ")"})
+	if text := r.blockerText(now, now, blocked); !strings.Contains(text, "local CI running for 50m") {
+		t.Fatalf("retry suffix hid age: %s", text)
+	}
+	put(&Run{Task: "T-0004", State: Cancelled, HeldStop: true, Ended: ago(time.Hour)})
+	if text := r.blockerText(now, now, blocked); !strings.Contains(text, "held for the owner for 1h00m") || strings.Contains(text, "run stop") {
+		t.Fatalf("stopped hold: %s", text)
 	}
 
 	// inside both limits: no stop line

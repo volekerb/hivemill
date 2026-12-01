@@ -91,8 +91,8 @@ func (r *Runner) blockerText(now, since time.Time, blocked []BlockedTask) string
 		state, stop := r.blockerState(id, now)
 		lines = append(lines, fmt.Sprintf("%s: %d todo waiting; %s", id, waiting[id], state))
 		if stop {
-			// a pass skips a task with a cancelled run: only an explicit run starts it again
-			lines = append(lines, "hivemill run stop "+id, "then: hivemill run "+id)
+			// Retry preserves holds and failure budgets; never bypass it with a fresh run.
+			lines = append(lines, "hivemill run stop "+id, "after resolving the cause: hivemill task retry "+id)
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -116,7 +116,7 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 	}
 	local := "" // "queued" or "running"
 	switch {
-	case heldForOwner(run):
+	case heldForOwner(run) || stoppedOwnerHold(run):
 		state = "held for the owner"
 		if flow.State == FlowHeldOwner {
 			since = flow.Since
@@ -146,7 +146,7 @@ func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool)
 		done := run.LocalCI != nil && run.LocalCI.Head == run.Head
 		if hold, ok := strings.CutPrefix(run.MergeHold, errLocalCIRunning.Error()+" "); ok && !done {
 			if what, at, ok := strings.Cut(hold, " since "); ok {
-				state, since, local = "local CI "+what, at, what
+				state, since, local = "local CI "+what, strings.TrimSuffix(at, " ("+ciRequeued+")"), what
 			}
 		}
 	}
