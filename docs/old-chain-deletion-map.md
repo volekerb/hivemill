@@ -428,3 +428,21 @@ remain intentional: task `done` alone is not merge evidence, native failed/eval
 runs block historical fallback, apply updates are atomic, and linking applied
 lessons requires reopening. Roles, settings, skills and native inbox remain;
 retiring hierarchy notification tests does not delete those retained assets.
+
+### Retired tick mailbox and serve-reaper tests
+
+Removed `test_boss_mail.py` (4 tick-only cases) and `test_serve_reap.py` (20
+cases), plus timing entries. No remaining test imports their fixtures. The
+mailbox tests checked tick-driven pane badges and boss/director/lead nudges;
+native inbox reading and acknowledgement remain covered by `internal/inbox`
+and the native boss hook tests. Role templates and settings are retained.
+
+The serve tests exercised the old Python `factory serve` TTL, stray-server
+attribution, termination/escalation, live-home/MainPID/cgroup exclusions, PID
+reuse and scan throttling. Native runner has neither that server nor the tick
+reaper, so these are retired behavior, not claimed native parity. Current cleanup
+protections remain in `hm/clean_test.go` (live or uninspectable processes, dirty
+worktrees, unsaved commits and dry-run) and `hm/localjob_test.go` (owned job groups,
+restart adoption, leftovers, unreaped wrapper and reused PID safety). These suites
+are validated for this retirement. `docs/demo-data.md` is explicitly historical;
+it must not direct operators to removed seed tools or old tick cleanup.
