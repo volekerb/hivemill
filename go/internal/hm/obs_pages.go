@@ -294,8 +294,9 @@ type SpendPage struct {
 	Daily               []SpendDay    `json:"daily"`
 	Rows                []SpendRow    `json:"rows"`
 	Chart               template.HTML `json:"-"`
-	// Polling is the polling $ by tool call (spendpolling.go); nil while the transcripts are still being read.
-	Polling *PollingReport `json:"polling"`
+	// Polling is the polling $ by tool call (spendpolling.go); when nil, PollingNote says why.
+	Polling     *PollingReport `json:"polling"`
+	PollingNote string         `json:"polling_note,omitempty"`
 }
 
 // Summary is the chart in one line of text: the highest day, the earliest of equals.

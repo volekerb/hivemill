@@ -135,7 +135,8 @@ func ToolLabel(name, command string) string {
 }
 
 // commandWord is the first word of a shell command that does something: comments, leading `cd` steps and variable
-// assignments are skipped, and a path is cut to its base name. A word that is no plain program name gives "".
+// assignments are skipped, and a path is cut to its base name. A word that is no plain program name gives "", and so
+// does an assignment whose quoted or substituted value runs over several words.
 func commandWord(command string) string {
 	for _, line := range strings.Split(command, "\n") {
 		words := strings.Fields(line)
@@ -149,7 +150,11 @@ func commandWord(command string) string {
 				for i < len(words) && !endsStep(words[i]) {
 					i++
 				}
-			case w == "&&" || w == ";" || isAssignment(w):
+			case w == "&&" || w == ";":
+			case isAssignment(w):
+				if !wholeWord(w) {
+					return ""
+				}
 			default:
 				return programName(w)
 			}
@@ -161,9 +166,13 @@ func commandWord(command string) string {
 func endsStep(w string) bool { return w == "&&" || strings.HasSuffix(w, ";") }
 
 func isAssignment(w string) bool {
-	name, value, ok := strings.Cut(w, "=")
-	// a substitution runs over several words: not an assignment to skip, so the command gets no word
-	return ok && name != "" && !strings.ContainsAny(name, `/$("'-`) && !strings.HasPrefix(value, "$(")
+	name, _, ok := strings.Cut(w, "=")
+	return ok && name != "" && !strings.ContainsAny(name, `/$("'-`)
+}
+
+// wholeWord reports that the word holds all of its value: no open quote or substitution that later words close.
+func wholeWord(w string) bool {
+	return strings.Count(w, `"`)%2 == 0 && strings.Count(w, `'`)%2 == 0 && !strings.Contains(w, "$(") && !strings.Contains(w, "`")
 }
 
 func programName(w string) string {

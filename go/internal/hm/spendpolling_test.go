@@ -113,11 +113,14 @@ func TestPollingAttributionByTool(t *testing.T) {
 		t.Errorf("another project = %+v %v", none, err)
 	}
 	for cmd, want := range map[string]string{
-		"hivemill affected --quick":      "Bash hivemill",
-		"set -e; cat a.txt":              "Bash cat",
-		"export A=1 && /opt/x/go test .": "Bash go",
-		"X=$(date) echo hi":              "Bash",
-		"":                               "Bash",
+		"hivemill affected --quick":       "Bash hivemill",
+		"set -e; cat a.txt":               "Bash cat",
+		"export A=1 && /opt/x/go test .":  "Bash go",
+		"X=$(date) echo hi":               "Bash",
+		`H="$(git rev-parse HEAD)"; gh x`: "Bash",
+		`MSG="fix the bug" git commit`:    "Bash",
+		`D="$HOME/a" gh pr view`:          "Bash gh",
+		"":                                "Bash",
 	} {
 		if got := spend.ToolLabel("Bash", cmd); got != want {
 			t.Errorf("label of %q = %q, want %q", cmd, got, want)
@@ -171,6 +174,9 @@ func TestSpendPollingJSON(t *testing.T) {
 	if code, body = obsGet(t, h, "/spend"); code != 200 || !strings.Contains(body, "Polling by tool call") || !strings.Contains(body, "<td>Bash gh</td>") {
 		t.Errorf("/spend = %d, no polling table: %s", code, body)
 	}
+	if code, body = obsGet(t, h, "/spend?harness=codex"); code != 200 || !strings.Contains(body, "not shown for this filter") {
+		t.Errorf("/spend of another harness = %d: %s", code, body)
+	}
 }
 
 func TestWriteStatus(t *testing.T) {
@@ -193,5 +199,18 @@ func TestWriteStatus(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil || s.Mergeable != "CONFLICTING" || s.Head != "abc" || s.CI != "red" ||
 		len(s.FailedChecks) != 1 || s.FailedChecks[0] != "unit" || len(s.GateProblems) != 1 || s.Round != 2 {
 		t.Errorf("status = %s %v", b, err)
+	}
+}
+
+func TestWriteStatusUnreadablePR(t *testing.T) {
+	r, _ := testRunner(t, "")
+	wt := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(wt, ".hivemill"), 0o755)
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 1, "", "rate limited" }
+	if note := r.writeStatus(&Run{Task: "T-0001", Worktree: wt}, "https://example.test/pr/1", nil); note != "" {
+		t.Errorf("unreadable PR: note %q", note)
+	}
+	if _, err := os.Stat(filepath.Join(wt, statusFile)); !os.IsNotExist(err) {
+		t.Errorf("unreadable PR: %s written (%v)", statusFile, err)
 	}
 }

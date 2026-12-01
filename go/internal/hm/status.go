@@ -29,29 +29,32 @@ type sessionStatus struct {
 	GateProblems []string `json:"gate_problems,omitempty"`
 }
 
-// writeStatus writes the file into the run's worktree and returns statusNote, or "" when there is no PR to describe or
-// the write fails: the message then says nothing about the file. A PR not read in this pass is read once here.
+// writeStatus writes the file into the run's worktree and returns statusNote, or "" when the PR cannot be read or the
+// write fails: the message then says nothing about the file. A PR not read in this pass is read once here.
 func (r *Runner) writeStatus(run *Run, prURL string, problems []string) string {
 	prURL = or(prURL, run.PRURL)
 	if run.Worktree == "" || prURL == "" {
 		return ""
 	}
-	s := sessionStatus{Updated: nowISO(), Task: run.Task, Branch: run.Branch, Base: run.Base, Round: run.Round,
-		PRURL: prURL, GateProblems: problems}
 	pr := run.pr
 	if pr == nil {
-		pr, _ = PRView(r.Tools, prURL)
+		read, err := PRView(r.Tools, prURL)
+		if err != nil {
+			r.printf("%s: %s not written: %v\n", run.Task, statusFile, err)
+			return ""
+		}
+		read.Checks = maskRows(run.Rerun, read)
+		pr = read
 	}
-	if pr != nil {
-		s.PRState, s.Head, s.Mergeable = pr.State, pr.HeadRefOid, pr.Mergeable
-		if r.ciNone(run.Project) {
-			s.CI, s.FailedChecks = run.LocalCI.verdict(pr.HeadRefOid)
-		} else {
-			verdict, failed := ciRows(pr.Checks)
-			s.CI = verdict
-			for _, c := range failed {
-				s.FailedChecks = append(s.FailedChecks, checkName(c))
-			}
+	s := sessionStatus{Updated: nowISO(), Task: run.Task, Branch: run.Branch, Base: run.Base, Round: run.Round,
+		PRURL: prURL, PRState: pr.State, Head: pr.HeadRefOid, Mergeable: pr.Mergeable, GateProblems: problems}
+	if r.ciNone(run.Project) {
+		s.CI, s.FailedChecks = run.LocalCI.verdict(pr.HeadRefOid)
+	} else {
+		verdict, failed := ciRows(pr.Checks)
+		s.CI = verdict
+		for _, c := range failed {
+			s.FailedChecks = append(s.FailedChecks, checkName(c))
 		}
 	}
 	b, err := json.MarshalIndent(s, "", " ")

@@ -131,14 +131,15 @@ const (
 
 // pollRead is the cached table of one window and project, and the read that refreshes it.
 type pollRead struct {
-	rep  *PollingReport // the last finished read
-	at   time.Time
-	done chan struct{} // closed when the running read ends; nil when none runs
+	rep  *PollingReport // the last successful read
+	err  error          // of the last read
+	at   time.Time      // when the last read ended
+	done chan struct{}  // closed when the running read ends; nil when none runs
 }
 
 // pollingByTool is SpendPolling for the page: reading a month of transcripts can take minutes, so it runs in the
-// background and a request that cannot wait gets the previous table, or nil before the first one.
-func (s *obsServer) pollingByTool(since time.Time, project string) *PollingReport {
+// background, one at a time, and a request that cannot wait gets the previous table. With no table the note says why.
+func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingReport, string) {
 	key := since.UTC().Format(time.RFC3339) + " " + project
 	s.pollMu.Lock()
 	if s.polls == nil {
@@ -146,6 +147,11 @@ func (s *obsServer) pollingByTool(since time.Time, project string) *PollingRepor
 	}
 	p := s.polls[key]
 	if p == nil {
+		for k, old := range s.polls { // the window moves every day: drop what no page asks for any more
+			if old.done == nil && time.Since(old.at) > 24*time.Hour {
+				delete(s.polls, k)
+			}
+		}
 		p = &pollRead{}
 		s.polls[key] = p
 	}
@@ -153,14 +159,17 @@ func (s *obsServer) pollingByTool(since time.Time, project string) *PollingRepor
 		done := make(chan struct{})
 		p.done = done
 		go func() {
+			s.pollScan.Lock()
 			rep, err := s.r.SpendPolling(since, project, pollingTools)
+			s.pollScan.Unlock()
 			s.pollMu.Lock()
 			defer s.pollMu.Unlock()
 			if err == nil {
-				p.rep, p.at = rep, time.Now()
+				p.rep = rep
 			} else {
 				s.r.printf("obs: polling by tool: %v\n", err)
 			}
+			p.err, p.at = err, time.Now() // a failed read waits the same TTL before the next one
 			p.done = nil
 			close(done)
 		}()
@@ -175,7 +184,13 @@ func (s *obsServer) pollingByTool(since time.Time, project string) *PollingRepor
 	}
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
-	return p.rep
+	switch {
+	case p.rep != nil:
+		return p.rep, ""
+	case p.err != nil:
+		return nil, "Could not read the polling data; the server log has the error."
+	}
+	return nil, "Still reading the transcripts. Reload in a minute."
 }
 
 // PrintPolling writes the report as JSON or as one line per tool with its most expensive sessions.

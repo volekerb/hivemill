@@ -87,8 +87,9 @@ type obsServer struct {
 	sumAt time.Time
 	sum   *Summary // the last /api/obs/v1/summary, served for summaryTTL
 
-	pollMu sync.Mutex
-	polls  map[string]*pollRead // the polling table per window and project
+	pollMu   sync.Mutex
+	pollScan sync.Mutex           // one transcript scan at a time
+	polls    map[string]*pollRead // the polling table per window and project
 
 	hub *Hub // set when config obs_peers lists other factories
 }
@@ -614,7 +615,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
-		p.SpendPg.Polling = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
+		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
+			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
+		} else {
+			p.SpendPg.PollingNote = "Only this machine's Claude Code transcripts are read: not shown for this filter."
+		}
 		if req.URL.Path == "/api/obs/spend" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
 			return

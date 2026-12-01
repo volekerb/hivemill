@@ -541,7 +541,6 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	} else if pr.HeadRefOid != rec.Head {
 		add("pushed", false, fmt.Sprintf("PR head %.9s != local HEAD %.9s: push first", pr.HeadRefOid, rec.Head))
 	}
-	run.pr = pr
 	// fresh: HEAD holds origin/base, or a merge of it is clean
 	if rc, _, _ := g(wt, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); rc == 0 {
 		rec.Checks["fresh"] = "HEAD contains origin/" + base

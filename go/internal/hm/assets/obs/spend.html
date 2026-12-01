@@ -22,13 +22,13 @@
 <tr class="total"><td>total</td>{{if eq .By "goal"}}<td></td>{{end}}<td></td><td class="num">{{usd .Total}}</td><td colspan="4"></td></tr>
 </table></div>
 <h2>Polling by tool call</h2>
-{{with .Polling}}<p class="summary muted">{{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions on this machine).</p>
+{{with .Polling}}<p class="summary muted">{{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read).</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Polling by tool call"><table class="groups">
 <tr><th scope="col">tool call</th><th scope="col" class="num">requests</th><th scope="col" class="num">$</th><th scope="col" class="num">share</th><th scope="col">most expensive sessions</th></tr>
 {{range .Tools}}<tr><td>{{.Tool}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td class="num">{{printf "%.1f" .Share}}%</td><td>{{range $i, $s := .Top}}{{if $i}}, {{end}}{{$s.Task}} {{$s.Role}} <code>{{printf "%.8s" $s.Session}}</code> {{usd $s.USD}}{{end}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">no tiny-output requests in this range</td></tr>{{end}}
 </table></div>
-{{else}}<p class="muted">Still reading the transcripts. Reload in a minute.</p>
+{{else}}<p class="muted">{{.PollingNote}}</p>
 {{end -}}
 <p class="muted">The same session costs as <code>hivemill report</code> (transcripts on this machine, session.ended lines of pulled machines). A task row opens that task's sessions.</p>
 {{end}}{{end}}
