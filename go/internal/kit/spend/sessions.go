@@ -1,6 +1,8 @@
 package spend
 
 import (
+	"context"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -22,13 +24,39 @@ func subagentOf(parts []string) (session string, workflow, ok bool) {
 // SessionCosts is the cost at API prices of each given session id, its subagent and Workflow agent transcripts
 // (see subagentOf) included. It reads only those files under root (~/.claude/projects).
 func SessionCosts(root string, sessions []string) map[string]Bucket {
+	out, _ := sessionCosts(context.Background(), root, sessions, false)
+	return out
+}
+
+// SessionCostsComplete reads usage and API-price estimates for accounting. Unlike
+// SessionCosts, it returns no totals on cancellation, traversal/read errors,
+// malformed JSON, oversized lines, or a requested session with no transcript.
+// A valid empty transcript is zero usage. Callers must retain previous totals on
+// error. This is a local-file scan, not proof that remote usage has been synced.
+func SessionCostsComplete(ctx context.Context, root string, sessions []string) (map[string]Bucket, error) {
+	return sessionCosts(ctx, root, sessions, true)
+}
+
+func sessionCosts(ctx context.Context, root string, sessions []string, strict bool) (map[string]Bucket, error) {
 	want := map[string]bool{}
 	for _, s := range sessions {
 		want[s] = true
 	}
 	out := map[string]Bucket{}
 	seen := map[string]bool{}
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(want) == 0 {
+		return out, nil
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if strict && err != nil {
+			return err
+		}
 		if err != nil || d.Type()&fs.ModeSymlink != 0 || d.IsDir() || !isTranscript(path) {
 			return nil
 		}
@@ -47,9 +75,28 @@ func SessionCosts(root string, sessions []string) map[string]Bucket {
 		if workflow && strings.HasPrefix(parts[len(parts)-1], "agent-") {
 			b.WorkflowAgents++
 		}
-		_ = readFile(path, func(string) bool { return false }, func(r Request) { b.add(r) }, nil, seen)
+		if strict {
+			if err := readFileContext(ctx, path, nil, func(r Request) { b.add(r) }, nil, seen, true); err != nil {
+				return fmt.Errorf("session %q transcript: %w", owner, err)
+			}
+		} else {
+			_ = readFile(path, nil, func(r Request) { b.add(r) }, nil, seen)
+		}
 		out[owner] = b
 		return nil
 	})
-	return out
+	if strict {
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for _, id := range sessions {
+			if _, ok := out[id]; !ok {
+				return nil, fmt.Errorf("session %q has no transcript", id)
+			}
+		}
+	}
+	return out, nil
 }
