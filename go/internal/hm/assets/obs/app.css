@@ -58,6 +58,7 @@ a:hover { text-decoration:underline; text-underline-offset:2px; }
 @keyframes fade-out { to { opacity:0; } }
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation:auto; }
+  html { scroll-behavior:smooth; }
   a, button, select, input, summary, summary::before, tr, li { transition:color var(--d1) var(--ease), background-color var(--d1) var(--ease), border-color var(--d1) var(--ease), transform var(--d1) var(--ease); }
   .view { view-transition-name:screen; }
   ::view-transition-old(root) { display:none; }
@@ -199,10 +200,51 @@ svg.chart .hit:hover { fill:var(--line); fill-opacity:.4; }
 .board p { margin:0; padding:0 3px 6px; font-size:var(--t-xs); }
 .board summary { padding:0 3px; font-size:var(--t-xs); }
 
-/* Run on a task's page: steps under their phase; a prompt's text opens in place. */
-table.run tr.phase th, table.run tr.phase td { height:32px; color:var(--fg); font-size:var(--t-s); font-weight:600; border-top:1px solid var(--edge); }
-table.run td.wrap { width:100%; }
-table.run pre { margin:0 0 var(--sp2); padding:var(--sp2) 10px; max-height:420px; max-width:90ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); border:1px solid var(--line); line-height:1.5; }
+/* A task's page. Head: the id and title, the state in one sentence, the PR as the one button, quiet metadata, the
+   key facts and the links down the page. Then phases (time as a thin bar), steps under their attempt (the latest
+   open, a prompt's text and a long step opening in place), sessions and the reference data. */
+.task { margin-top:var(--sp4); overflow-wrap:anywhere; }
+.task .ttl { max-width:76ch; margin:0; font-size:1rem; line-height:1.35; font-weight:600; text-wrap:balance; }
+.task .ttl code { margin-right:6px; font-size:var(--t-s); font-weight:400; color:var(--muted); }
+.task .state { max-width:76ch; margin:6px 0 0; font-size:var(--t-l); }
+.task .state b { font-weight:600; }
+.task .state .more { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+.task .act { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp1) var(--sp4); max-width:none; margin:var(--sp3) 0 0; color:var(--muted); font-size:var(--t-s); }
+.task .act .btn { color:var(--fg); font-weight:500; }
+.task .facts { max-width:76ch; margin:var(--sp4) 0 0; padding-top:var(--sp3); border-top:1px solid var(--line2); }
+.toc { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--sp4); margin-top:var(--sp3); font-size:var(--t-s); }
+.toc span { color:var(--muted); }
+.toc a { display:inline-flex; align-items:center; min-height:24px; }
+table.phases { width:auto; min-width:min(100%,560px); }
+table.phases th[scope="row"] { font-weight:600; }
+table.phases td.bar { width:120px; min-width:72px; }
+table.phases td.bar progress { margin:0; }
+table.phases td.wrap { min-width:200px; }
+table.phases tr.now progress { color:var(--honey); }
+table.phases tr.now progress::-webkit-progress-value { background:var(--honey); }
+table.phases tr.now progress::-moz-progress-bar { background:var(--honey); }
+details.att { border-bottom:1px solid var(--line); }
+details.att > summary { flex-wrap:wrap; gap:0 var(--sp4); width:auto; min-height:32px; color:var(--muted); font-variant-numeric:tabular-nums; }
+details.att > summary::before { margin-right:-6px; }
+details.att > summary b { font-size:var(--t-m); font-weight:600; color:var(--fg); }
+details.att > summary:hover { background:var(--head); }
+details.att[open] > summary { border-bottom:1px solid var(--line2); }
+details.att .scroll { margin-bottom:var(--sp3); }
+table.steps th { height:22px; }
+table.steps td { vertical-align:top; padding-top:4px; padding-bottom:4px; line-height:19px; }
+table.steps td.ph { width:56px; color:var(--muted); font-size:var(--t-s); }
+table.steps tr.np td { border-top:1px solid var(--line); }
+table.steps td.wrap { width:100%; max-width:96ch; }
+table.steps details { display:block; }
+table.steps details.long > summary { align-items:flex-start; width:auto; color:inherit; font-size:inherit; }
+table.steps details.long > summary::before { margin-top:6px; }
+table.steps details.long > summary span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+table.steps details.long[open] > summary span { display:block; }
+table.steps pre { margin:0 0 var(--sp2); padding:var(--sp2) 10px; max-height:420px; max-width:80ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); border:1px solid var(--line); border-radius:4px; color:var(--fg); line-height:1.5; }
+tr:target td, details.att:target > summary { background:var(--sel); }
+details.raw { margin-top:var(--sp2); }
+table.fit { width:auto; min-width:min(100%,720px); }
+table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 
 /* Overview, top: what waits for the owner, the factory in one line, what is worth a look. */
 .lead { font-size:1rem; line-height:1.35; font-weight:600; margin:var(--sec) 0 var(--sp2); max-width:none; }

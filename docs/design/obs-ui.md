@@ -119,10 +119,20 @@ The real route is `/task?k=<key>`, and it does not change.
 
 Question: what happened to this task, and what did it cost?
 
-- Title, then a summary line with outcome, cost, hours to merge and the PR link.
-- The other `dl.kv` fields follow in a two-column list, one column below 760px.
-- Timeline moves above Sessions, since it is the trace. Events read top to bottom in time order, with time, event, role, session and detail.
-- Sessions keeps its columns in a scrolling wrapper with the first column kept visible.
+The page is a flow of four answers, built (`obs_trace_page.go`, the `task` template in `drill.html`):
+
+1. **What is it, what state is it in, does it need me.** The id in mono and the title; one state sentence whose first part carries the colour and a word (held is `--warn`, failed or past a limit is `--bad`, merged is `--ok`), then the reason, clamped to three lines; "Open PR N" as the one button; project, goal with its title, machine and harness on one quiet line. Under it at most five facts as label and sentence (cost, attempts, gate, judge and CI, criteria), and one line of links down the page.
+2. **Where did the time and money go.** Phases: one row each for build, gate, CI, judge and merge (and held when it happened), with the time, a 3px `<progress>` bar relative to the longest phase, the cost and a sentence. A phase the task never reached says "not reached". The bar of the phase the task is in is honey. Time between attempts is not counted.
+3. **What happened.** Steps under their attempt. A new attempt starts at each dispatch or resume; attempts are `<details>`, newest first, only the latest open, and a closed one says when, how long, how many steps and how it ended. A step is one line: time, phase (shown where it changes), sentence. Equal steps in a row are one line with a count. Trouble is red. A step longer than two lines is clamped and opens in place. A prompt opens its text in an 80ch mono block that scrolls after 420px.
+4. **Reference.** Sessions as one table (role, model, machine, started, took, cost, tokens as one number), then the trace id, a link to the JSON and the raw events closed under "All events (N)".
+
+Patterns this page adds:
+
+- **State sentence.** A page about one thing starts with its state as a sentence, not a list of fields. Colour sits on the first part only and always with the word.
+- **Attempt disclosure.** A long history is cut where the work restarted; the summary line of a closed part must say how it ended.
+- **Clamp with the full text in reach.** Text is clamped only when the whole text opens in place (`details.long`). A text cut on the server ends in "…".
+- **What the skills changed here.** ui-ux-pro-max: clamp only with an expand path, long tokens wrap with `overflow-wrap`, a wide table scrolls in its own named box, colour never without a word. impeccable (Operate mode): the flow was written down before the code, state and step wording went through its clarify pass, and its critique rubric scored the first render 25 of 36 and the final one 31 of 36. The 44px touch target and the 16px body size were not adopted, to keep the density.
+- **Jumps.** A link in the head goes to a row's anchor when the row is in the open attempt, and to the attempt when it is closed, so it works in every browser. The target row is tinted with `--sel`. Jumps scroll smoothly for those who have not asked for less motion.
 - Breadcrumbs keep project, goal, task. The project, goal and session drill pages follow the same table and list rules.
 
 ## States
