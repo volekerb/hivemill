@@ -369,11 +369,19 @@ func (r *Runner) findPR(run *Run, t *Task) string {
 }
 
 // openPR is the open PR of the run's branch ("": none, or gh failed).
-func (r *Runner) openPR(run *Run) string { return r.branchPR(run, "open") }
+func (r *Runner) openPR(run *Run) string {
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "open", "--json", "url", "-q", ".[0].url")
+	if rc != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
 
-// branchPR is the URL of the newest PR of the run's branch in a state, or "".
-func (r *Runner) branchPR(run *Run, state string) string {
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", state, "--json", "url", "-q", ".[0].url")
+// headPR is the URL of the run's branch PR, open or not, that is at head, or "". Task branches are used again by later
+// runs, so a merged or closed PR counts only at that head.
+func (r *Runner) headPR(run *Run, head string) string {
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json", "url,headRefOid",
+		"-q", fmt.Sprintf(`[.[] | select(.headRefOid == %q)][0].url // empty`, head))
 	if rc != 0 {
 		return ""
 	}

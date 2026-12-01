@@ -460,7 +460,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		switch st {
 		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
-			if r.requeueTimedOut(j, rc) {
+			if r.requeueTimedOut(j, rc) && j.Started.IsZero() {
 				queued = append(queued, j)
 			}
 		case jobRunning:
@@ -477,14 +477,14 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			_ = r.saveCIJob(j)
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
-			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) {
+			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
 				queued = append(queued, j)
 			}
 		case jobGone:
 			if j.TimedOut { // killed at its limit, and 124 did not get written then: never a restart
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
-				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) {
+				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
 					queued = append(queued, j)
 				}
 				continue
@@ -577,11 +577,13 @@ func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
 	if !j.TimedOut || rc != 124 || j.Timeouts > 0 {
 		return false
 	}
+	was := *j
 	j.Timeouts, j.TimedOut, j.Started, j.PID = 1, false, time.Time{}, 0
 	r.scrubJobLog(j) // the job may wait a long time with this log
 	if err := r.saveCIJob(j); err != nil {
 		r.printf("%s: %v\n", j.Task, err)
-		return true // still not a result: the record on disk is the timeout, and the next look queues it again
+		*j = was
+		return true // still not a result: the job stays the timeout it is on disk, and a later look queues it again
 	}
 	r.printf("%s: %s (head %.12s)\n", j.Task, ciRequeued, j.Head)
 	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": ciRequeued}})

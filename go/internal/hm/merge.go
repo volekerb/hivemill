@@ -525,7 +525,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
 	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.TimedOut {
-		run.PRURL = r.branchPR(run, "all") // not found when it was held; it may be merged or closed by now
+		run.PRURL = r.headPR(run, run.LocalCI.Head) // not found when it was held; it may be merged or closed by now
 	}
 	if run.PRURL == "" {
 		return

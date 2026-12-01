@@ -620,8 +620,12 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		if len(tail) > 1500 {
 			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
 		}
-		q = fmt.Sprintf("%s is held for you: %s. PR %s. The factory does not run this head's gate again: merge it by hand, or close it to drop the change (the run fails). The log ends:\n%s",
-			x.Task, why, or(x.PRURL, "-"), tail)
+		pr := "PR " + x.PRURL
+		if x.PRURL == "" {
+			pr = "It has no open PR: open one from " + x.Branch + " first"
+		}
+		q = fmt.Sprintf("%s is held for you: %s. %s. The factory does not run this head's gate again: merge the PR by hand, or close it to drop the change (the run fails). The log ends:\n%s",
+			x.Task, why, pr, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
