@@ -610,6 +610,7 @@ func (r *Runner) Pass(startNew bool) error {
 			if l := r.lock(x.Task, false); l != nil {
 				if run, _ := r.Store.Run(x.Task); run != nil && heldForOwner(run) {
 					r.checkHeld(run)
+					r.answerHeld(run, list, ok)
 					r.trackFlow(run)
 					_ = r.Store.PutRun(run)
 				}
