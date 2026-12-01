@@ -65,6 +65,7 @@ an unresolvable task/worktree refuses.
 """
 import collections
 import fnmatch
+import functools
 import glob
 import json
 import os
@@ -1721,17 +1722,18 @@ def case_heredoc_word(raw):
     return "".join(out)
 
 
-# nesting of lists, double quotes and $ expansions, the scan's recursive paths; past it the scan gives up, as the Go
+# nesting of lists, double quotes, $ expansions and arrays, the scan's recursive paths; past it the scan gives up, as the Go
 # guard does at the same depth
 _CASE_MAX_DEPTH = 64
 
 
 def _case_nested(fn):
-    def wrapped(self, *a):
+    @functools.wraps(fn)
+    def wrapped(self, *a, **kw):
         self.depth += 1
         try:
             self.need(self.depth <= _CASE_MAX_DEPTH)
-            return fn(self, *a)
+            return fn(self, *a, **kw)
         finally:
             self.depth -= 1
     return wrapped
@@ -2162,20 +2164,24 @@ class _CaseScan:
                 quoted = True
                 self.dollar()
             elif c == "=" and self.at(1) == "(":  # name=( ... ): an array assignment
-                self.i += 2
-                while True:
-                    self.gaps()
-                    self.need(self.i < len(self.r))
-                    if self.at() == ")":
-                        self.i += 1
-                        break
-                    self.need(self.at() not in CASE_META)
-                    self.word()
+                self.array()
             else:
                 self.need(not (c in "@!?*+" and self.at(1) == "("))  # extglob
                 self.i += 1
         self.need(self.i <= len(self.r) and self.i > ws)
         return quoted
+
+    @_case_nested
+    def array(self):  # an array assignment's ( ... ) from its =; its words may nest arrays
+        self.i += 2
+        while True:
+            self.gaps()
+            self.need(self.i < len(self.r))
+            if self.at() == ")":
+                self.i += 1
+                return
+            self.need(self.at() not in CASE_META)
+            self.word()
 
 
 def mask_case_patterns(text):

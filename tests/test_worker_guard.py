@@ -807,8 +807,12 @@ class CasePatternTests(unittest.TestCase):
 
         def quo(n):
             return 'case x in y) echo "' + '${a:-"' * n + "z" + '"}' * n + '" ;; esac'
+
+        def arr(n):
+            return "case x in y) a=" + "b=( " * n + "c" + " )" * n + " ;; esac"
         for text, masked in ((sub(62), True), (sub(63), False), (sub(200), False), (quo(30), True),
-                             (quo(31), False), (quo(20000), False)):
+                             (quo(31), False), (quo(20000), False), (arr(62), True), (arr(63), False),
+                             (arr(2000), False)):
             self.assertEqual(wg.mask_case_patterns(text) != text, masked, text[:60])
         for cmd in ("bash " + rel + " --dry-run", "bash " + rel + " --help"):
             with self.subTest(cmd=cmd):

@@ -23,7 +23,7 @@ type caseScan struct {
 	depth   int
 }
 
-// caseMaxDepth caps the nesting of lists, double quotes and $ expansions, the scan's recursive paths; past it the
+// caseMaxDepth caps the nesting of lists, double quotes, $ expansions and arrays, the scan's recursive paths; past it the
 // scan gives up, as worker-guard.py does at the same depth. It also bounds the work per char.
 const caseMaxDepth = 64
 
@@ -705,21 +705,8 @@ func (s *caseScan) word() (quoted bool, ok bool) {
 				return quoted, false
 			}
 		case c == '=' && s.at(1) == '(': // name=( ... ): an array assignment
-			s.i += 2
-			for {
-				if !s.gaps() || s.i >= len(s.r) {
-					return quoted, false
-				}
-				if s.at(0) == ')' {
-					s.i++
-					break
-				}
-				if caseMeta(s.at(0)) {
-					return quoted, false
-				}
-				if _, ok := s.word(); !ok {
-					return quoted, false
-				}
+			if !s.array() {
+				return quoted, false
 			}
 		case strings.ContainsRune("@!?*+", c) && s.at(1) == '(': // extglob
 			return quoted, false
@@ -732,4 +719,27 @@ func (s *caseScan) word() (quoted bool, ok bool) {
 		return quoted, false
 	}
 	return quoted, s.i > ws
+}
+
+// array scans an array assignment's ( ... ) from its =; its words may nest arrays, so it counts a depth level.
+func (s *caseScan) array() bool {
+	if !s.enter() {
+		return false
+	}
+	defer s.leave()
+	for s.i += 2; ; {
+		if !s.gaps() || s.i >= len(s.r) {
+			return false
+		}
+		if s.at(0) == ')' {
+			s.i++
+			return true
+		}
+		if caseMeta(s.at(0)) {
+			return false
+		}
+		if _, ok := s.word(); !ok {
+			return false
+		}
+	}
 }

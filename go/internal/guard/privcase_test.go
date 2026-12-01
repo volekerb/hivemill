@@ -115,10 +115,14 @@ func TestMaskCaseNestedBounded(t *testing.T) {
 	quo := func(n int) string {
 		return `case x in y) echo "` + strings.Repeat(`${a:-"`, n) + "z" + strings.Repeat(`"}`, n) + `" ;; esac`
 	}
+	arr := func(n int) string {
+		return "case x in y) a=" + strings.Repeat("b=( ", n) + "c" + strings.Repeat(" )", n) + " ;; esac"
+	}
 	for _, c := range []struct {
 		text   string
 		masked bool
-	}{{sub(62), true}, {sub(63), false}, {sub(200), false}, {quo(30), true}, {quo(31), false}} {
+	}{{sub(62), true}, {sub(63), false}, {sub(200), false}, {quo(30), true}, {quo(31), false},
+		{arr(62), true}, {arr(63), false}, {arr(2000), false}} {
 		if got := MaskCasePatterns(c.text); (got != c.text) != c.masked {
 			t.Errorf("masked=%v, want %v: %.60q", got != c.text, c.masked, c.text)
 		}
