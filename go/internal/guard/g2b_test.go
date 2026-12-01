@@ -1047,7 +1047,7 @@ func TestG2UvWrapperAllowedForNoPushRoles(t *testing.T) {
 
 func TestG2UvWrapperRealFilesExist(t *testing.T) {
 	root := g2RepoRoot(t)
-	for _, rel := range []string{"ci/affected.py", "tests/test_worker_guard_uv_wrapper.py", "roles/hooks/worker-guard.py", "bin/factory"} {
+	for _, rel := range []string{"ci/affected.py", "go/internal/guard/uvcheck.go", "roles/hooks/worker-guard", "go/cmd/worker-guard/main.go"} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Errorf("%s: %v", rel, err)
 		}
