@@ -1,19 +1,12 @@
-"""G-014 on-demand leads 4/5: workers live vs leads live/parked in res, scorecard, digest and the web views."""
+"""G-014 on-demand leads 4/5: workers live vs leads live/parked in res, scorecard and digest."""
 import datetime as dt
-import json
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from harness import FactoryTestCase  # noqa: E402
-from web import db as wdb  # noqa: E402
-from web.views import agents as web_agents  # noqa: E402
-from web.views import resources  # noqa: E402
 
 FROZEN = dt.datetime(2026, 10, 24, 12, 0).astimezone()
 FROZEN_ENV = {"FACTORY_NOW": FROZEN.isoformat()}
@@ -90,32 +83,6 @@ class DigestTests(LeadVisibilityBase):
         out = self.ok("digest", extra_env=FROZEN_ENV).stdout
         self.assertIn("Leads: 2 live, 0 parked, 1 queued; workers live 3", out)
         self.assertNotIn(" parked since ", out)
-
-
-class WebTests(LeadVisibilityBase):
-    def ctx(self):
-        con = wdb.connect(self.env.db_path)
-        self.addCleanup(con.close)
-        return SimpleNamespace(db=con, now=FROZEN, usage_fn=None, mem_fn=None, tokens=None, defaults={},
-                               factory_home=None, query={})
-
-    def test_gate_check_matches_cli(self):
-        self.assertIn("workers live 3 · leads live 2/4 (parked 1)", resources.derive_gate(self.ctx())["checks"])
-        self.assertIn("workers live 3 · leads live 2/4 (parked 1, wake-queued 1)", self.ok("res").stdout)
-
-    def test_gate_check_uses_config_cap(self):
-        self.ok("config", "max_live_leads", "6")
-        self.assertIn("workers live 3 · leads live 2/6 (parked 1)", resources.derive_gate(self.ctx())["checks"])
-
-    def test_agents_page_lead_state(self):
-        c = self.ctx()
-        d = web_agents.data(c)
-        json.dumps(d)
-        self.assertEqual({t["id"]: t["lead_state"] for t in d["teams"]},
-                         {"g-001-a": "live", "g-001-b": "parked", "g-001-c": "queued", "g-001-d": "-"})
-        html = str(web_agents.render(c, d))
-        self.assertIn("Parked", html)   # B3: the lead state shows the human label
-        self.assertIn('st fg-neutral', html)   # B3: status() replaces the muted badge
 
 
 if __name__ == "__main__":

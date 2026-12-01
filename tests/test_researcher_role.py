@@ -6,9 +6,7 @@ import unittest
 from pathlib import Path
 
 from harness import REPO, FactoryTestCase, rendered_settings
-from test_sandbox_spawn import prep
-
-from scout import orgs
+from sandbox_prep import prep
 
 PROMPT = REPO / "roles" / "researcher.md"
 COMMON = REPO / "roles" / "_common.md"
@@ -29,13 +27,6 @@ class PromptTests(unittest.TestCase):
     def test_prompt_budget(self):
         self.assertLessEqual(len(PROMPT.read_bytes()), 4300)
         self.assertLessEqual(len(PROMPT.read_bytes()) + len(COMMON.read_bytes()), 12000)
-
-
-class OrgModelTests(unittest.TestCase):
-    def test_model_per_org(self):
-        self.assertEqual(orgs.model("claude", "researcher"), "claude-opus-5-5")
-        self.assertEqual(orgs.model("cursor", "researcher"), "grok-4.7-high")
-        self.assertIn("researcher", orgs.JUDGEMENT_ROLES)
 
 
 class SettingsTests(unittest.TestCase):

@@ -63,6 +63,13 @@ func (r *Runner) MayHavePR(t *Task) bool {
 // stoppedRun: run stop ended the run and nothing had failed (a failed run that was stopped keeps its FailReason).
 func stoppedRun(x *Run) bool { return x.State == Cancelled && x.FailReason == "" }
 
+// stoppedOwnerHold also recognizes evidence retained by binaries predating HeldStop.
+// A retained merge block is ambiguous after stop, so leave it for the owner.
+func stoppedOwnerHold(x *Run) bool {
+	return x.HeldStop || (x.State == Cancelled && (x.MergeHold != "" ||
+		(strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))))
+}
+
 // Retry sets a failed task back to todo, or restarts a stopped run of a todo task, so the next pass starts it again on
 // its branch and PR. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
 // held run, a PR the owner closed, a failed run past retry_max retries, and criteria that fail the spec gate.
@@ -77,7 +84,7 @@ func (r *Runner) Retry(id, note string) (string, error) {
 		return "", fmt.Errorf("%w: %s has never run: a todo task starts on its own", ErrRefused, id)
 	case Active(old.State):
 		return "", fmt.Errorf("%w: %s has an active run (%s)", ErrRefused, id, old.State)
-	case old.HeldStop:
+	case stoppedOwnerHold(old):
 		return "", fmt.Errorf("%w: %s was held for the owner when run stop ended it: ask the owner", ErrRefused, id)
 	case old.State == Cancelled && old.Eval:
 		return "", fmt.Errorf("%w: %s's stopped run is an eval run, which is never merged: start the eval again", ErrRefused, id)

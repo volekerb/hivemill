@@ -38,7 +38,7 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 		if old, _ := r.Store.Run(t.ID); old != nil && !r.retryPending(t.ID, old) {
 			why := "has a run (`hivemill task retry` starts a failed one again)"
 			switch {
-			case old.HeldStop:
+			case stoppedOwnerHold(old):
 				why = "stopped by run stop while held for the owner: ask the owner"
 			case old.State == Cancelled && old.Eval:
 				why = "has a stopped eval run"

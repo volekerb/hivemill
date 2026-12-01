@@ -62,7 +62,10 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 	// judge runs on the local core, except for a clone-mode run
 	down := run.Machine != "" && (name == run.Agent || run.cloned()) && machineDown(r.Tools, run.Machine)
 	if name != "" && listed && !down && !alive(list, true, name) {
-		if run.Resumes >= cfgInt(r.Store, "resume_max") {
+		if c := run.LocalCI; run.State == Working && c != nil && c.TimedOut && r.atHead(run, c.Head) {
+			r.holdGateTimeout(run) // a head that timed out twice sends no session back, a lost one included
+			fixed = append(fixed, "session lost after a second gate timeout, run held")
+		} else if run.Resumes >= cfgInt(r.Store, "resume_max") {
 			r.fail(run, fmt.Sprintf("session lost: %s is gone after %d resumes", name, run.Resumes))
 			fixed = append(fixed, "session lost, run failed")
 		} else if err := r.resumeSession(run, name, ""); err != nil {

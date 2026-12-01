@@ -206,18 +206,26 @@ func TestRunViewGroupsStepsIntoPhasesAndFoldsRepeats(t *testing.T) {
 	for _, p := range v.Phases {
 		names = append(names, p.Name)
 	}
-	if strings.Join(names, ",") != "Build,Gate,Merge" {
-		t.Fatalf("phases: %v", names)
+	// every phase has its row, reached or not; the time of a phase is the time the task spent in that stage
+	if strings.Join(names, ",") != "Build,Gate,CI,Judge,Merge" || len(v.Attempts) != 1 {
+		t.Fatalf("phases: %v, attempts: %d", names, len(v.Attempts))
 	}
-	b, g := v.Phases[0], v.Phases[1]
-	if b.Sec != 1800 || b.USD != 0.5 || b.Rows[1].Text != "First prompt to the task session" || b.Rows[1].Prompt == nil {
-		t.Errorf("build: %+v", b)
+	b, g, j := v.Phases[0], v.Phases[1], v.Phases[3]
+	if b.Sec != 2400 || b.USD != 0.5 || b.Text != "1 session, 1 prompt sent." || j.Reached {
+		t.Errorf("build: %+v, judge: %+v", b, j)
 	}
-	if len(g.Rows) != 3 || g.Rows[0].Times != 2 || g.Rows[0].Bad || !g.Rows[1].Bad || g.Sec != 3600 {
+	if g.Sec != 1200 || g.Text != "Blocked once, passed once, deferred twice." || v.Phases[2].Sec != 1800 || v.MaxSec != 2400 {
 		t.Errorf("gate: %+v", g)
 	}
-	if v.Lede != "Merged after 1h 30m: 1 session, 2 gate rounds, 1 prompt." {
-		t.Errorf("lede: %q", v.Lede)
+	rows := v.Attempts[0].Rows
+	if len(rows) != 7 || rows[1].Text != "First prompt to the task session" || rows[1].Prompt == nil || rows[1].Phase != "build" {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if d := rows[3]; d.Times != 2 || d.Bad || d.Phase != "gate" || !d.NewPhase || !rows[4].Bad || rows[4].NewPhase {
+		t.Errorf("gate rows: %+v %+v", d, rows[4])
+	}
+	if v.State != "Merged after 1h 30m." || v.StateClass != "ok" || v.Lede != "1h 30m in 1 attempt, 1 session, 1 prompt." {
+		t.Errorf("state %q, lede %q", v.State, v.Lede)
 	}
 }
 
@@ -230,7 +238,7 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 	writeEvents(t, r.Log.Path,
 		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
 	body := pageBody(t, r, "/task?k=box-a%2FT-4")
-	for _, want := range []string{"<h2>Run</h2>", `<tr class="phase">`, "First prompt to the task session",
+	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Steps</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
 		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("task page lacks %q", want)

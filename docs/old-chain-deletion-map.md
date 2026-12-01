@@ -24,7 +24,7 @@ The kept set still reaches the old chain by seven other routes. These are the ed
 | 6 | `ci/guard_diff.py` and `tests/test_guard_diff.py` | Diff the allow, deny and hook rules in `roles/settings/*.json.in` and derive `--roles all` from them | About 150 lines; `roles/settings` cannot go first |
 | 7 | `go/internal/tokens`, `go/internal/kit/spend/findings.go` | strings and comments name `web/prices.py`, `web/tokens.py`, `web/dbpath.py` | About 30 lines |
 
-Also coupled: `launchd/hivemill.serve.plist.in` runs `{{.FactoryBin}} serve`, and the `herdr-server`, `tick` and `up` plists in `launchd/` start old-chain commands. The `hivemill launchd` command (`go/cmd/hivemill/admin.go`) is kept; `go/internal/launchd` is dead code (only its own test imports it). `go/internal/install/bootunits_test.go` reads the `launchd/` templates. `tests/harness.py` runs `bin/factory` as a subprocess and copies `scout/__init__.py`; 44 kept-code test files name `bin/factory`, `factory_cli` or `systemd` (list under "Tests" below).
+Also coupled (done: the launchd templates of the `serve`, `herdr-server`, `tick` and `up` jobs, which started old-chain commands, are deleted): the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) is kept; `go/internal/launchd` is dead code (only its own test imports it). `go/internal/install/bootunits_test.go` reads the `launchd/` templates. `tests/harness.py` runs `bin/factory` as a subprocess and copies `scout/__init__.py`; 44 kept-code test files name `bin/factory`, `factory_cli` or `systemd` (list under "Tests" below).
 
 ### Literal strings: kept, or a one-line edit
 
@@ -61,19 +61,19 @@ These name the old chain only as text. They do not import or run it.
 ### `scout/` (19 files), `go/internal/scout` (27 files)
 
 - Imported by: `bin/factory_cli.py`, `web/`, `tests/harness.py`, `ci/release_check.py`; in Go `cli`, `cursorharness`, `retro`, `skilleval`, `factorytest/cursor`, `factorytest/s2cli/msgs`, `factorytest/scout`, `factorytest/skilleval1` and `skilleval2`.
-- Tested by: 21 Python tests (`test_scout_*`, `test_cursor_*`, `test_nsbox_*`, `test_orgs`, `test_research*`, `test_testbox`, `test_workerbox*`) and 11 fixture files under `tests/fixtures` (scout and skilleval together).
+- Tested by: no tests of its own since step 6b (see "Deletion steps"). Some kept tests still reach it through `bin/factory` or `tests/harness.py`.
 - Kept set depends on it: route 3 (`release_check`, `releasecheck.go`, `test_release_check`) and `tests/harness.py`.
 
 ### `skilleval/` (27 files), `go/internal/skilleval` (9 files)
 
 - Imported by: `bin/factory_cli.py`; in Go `cli` and `factorytest/skilleval1`, `skilleval2`.
-- Tested by: 10 Python tests, plus the entries in `ci/scrub_allowlist.txt` and `scrub_history_allowlist.txt` for `tests/test_skilleval_vendor.py`.
-- Kept set depends on it: nothing except the scrub allowlist entries.
+- Tested by: no Python tests since step 6b.
+- Kept set depends on it: nothing.
 
 ### `retro/` (3 files), `go/internal/retro` (5 files)
 
 - Imported by: `bin/factory_cli.py`, `go/internal/cli`, `go/internal/tick`.
-- Tested by: `tests/test_retro_role.py`, `tests/test_retro_schedule.py`; `roles/retro.md` and `roles/hooks/worker-guard.py` mirror tests (`test_worker_guard_retro_mirror`).
+- Tested by: no tests of its own since step 6b; `roles/retro.md` and `roles/hooks/worker-guard.py` mirror tests (`test_worker_guard_retro_mirror`) stay.
 - Kept set depends on it: `pythonRuleDirs` (route 3); the mirror test is a kept-edit.
 
 ### `go/cmd/factory` (3 files) and `go/internal/cli` (4,365 files, mostly testdata)
@@ -100,9 +100,9 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 - They import `cli`, `tick`, `spawn`, `web` and `scout`. `cli`, `tick`, `holdexpiry` and `spendalert` tests import them back, which makes a test-import cycle: these packages go in one step.
 - Kept set depends on it: **coverage only**. `guard1`, `guard2`, `guardtools` and `installer` are Go ports of Python tests for `internal/guard` and `internal/install`, run through the `cmd/factory` harness. Deleting them removes that coverage for the kept guard and installer. Their useful cases must be moved into `go/internal/guard` and `go/internal/install` tests first, or accepted as lost. This is the largest judgement call in the plan.
 
-### `systemd/` (15 files) and `launchd/` (7 files)
+### `systemd/` (15 files) and `launchd/` (4 files)
 
-- Delete: `factory-serve.service`, `factory-tests.service`, `factory-tests.slice`, `factory-tick.service`, `factory-tick.timer`, `factory-up.service`, `herdr-server.service` (7 files); `launchd/hivemill.serve.plist.in`, `hivemill.herdr-server.plist.in` (and, once checked, `tick` and `up`).
+- Delete: `factory-serve.service`, `factory-tests.service`, `factory-tests.slice`, `factory-tick.service`, `factory-tick.timer`, `factory-up.service`, `herdr-server.service` (7 files). The `serve`, `herdr-server`, `tick` and `up` templates in `launchd/` are already deleted.
 - Keep: `hivemill.service`, `hivemill-digest.service` and `.timer`, `hivemill-health.service` and `.timer`, `hivemill-litestream.service`, `litestream.yml.in`, `install.sh`.
 - `install.sh` stays as a file but loses the factory unit lines. Its kept consumers: the guard `install_dry_run` rule (T-0331), `ci/guard_diff.py`, `ci/remote_gate_driver.sh`, `tests.yml`, `install.yml`, `test_install`, `test_hivemill_install`, `test_worker_guard`.
 
@@ -114,7 +114,9 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 
 ### Tests (`tests/`, 407 Python files)
 
-150 files name an old unit. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
+150 files named an old unit before step 6b, which deleted the scout, skilleval and retro groups. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
+
+**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retains files that also assert something else (`tests/harness.py`, files under `roles/`) or that a kept test imports or lists. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
 
 ## Deletion steps
 
@@ -122,11 +124,66 @@ Each step leaves `main` green: it deletes a layer only after everything that imp
 
 1. **Leaves.** Delete `go/cmd/factory-forward`, `go/internal/forward`, `go/cmd/factory-go-version`, `go/internal/buildinfo`. Files: 10. Edits: about 20 (drop the forward cases from `test_spawn_precheck`, `test_worker_gate`, `worker_gate_test.go`). Workflows: no.
 2. **Cut the kept set from `bin/factory` and `scout/`.** Remove `bin/factory` from `tests.yml` (py-compile, `--help`), `remote_gate.sh` and `remote_gate_driver.sh`; replace the `BIN` constants in `ci/affected.py`, `ci/ci_tier.py`, `tier.go`, `affected.go`, `risktier` and the three `tier_rules.json` copies; cut `scout` out of `ci/release_check.py`, `releasecheck.go` and its tests, `tests/harness.py` and `test_release_check`; edit `tests/harness.py`'s `FACTORY_IMPL` switch. Files: about 20 edited, 0 deleted. Edits: about 220. Workflows: **yes, T3** (`.github/workflows/tests.yml`).
-3. **Rewrite `hivemill-install`.** Remove the `factory` symlink, the `factory init|config|project|serve|up|agents` calls and the old unit starts from `go/internal/install/install.go` and `plugins/hivemill/scripts/install.py`; remove the factory unit lines from `systemd/install.sh`; fix `install.yml` triggers; adjust `test_install`, `test_hivemill_install`, `ci/freshbox_test.py`, `ci/install_container_test.py`, and `go/internal/install/bootunits_test.go` (it copies the `launchd/` templates, so it must stop reading the plists step 5 deletes). Files: about 10 edited. Edits: about 280. Split in two if it passes 300: (3a) Go install and its tests, (3b) the shell, Python shim and CI scripts. Workflows: **yes, T3** (`install.yml`).
+3. **Rewrite `hivemill-install`.** Remove the `factory` symlink, the `factory init|config|project|serve|up|agents` calls and the old unit starts from `go/internal/install/install.go` and `plugins/hivemill/scripts/install.py`; remove the factory unit lines from `systemd/install.sh`; fix `install.yml` triggers; adjust `test_install`, `test_hivemill_install`, `ci/freshbox_test.py`, `ci/install_container_test.py`, and `go/internal/install/bootunits_test.go`. Files: about 10 edited. Edits: about 280. Split in two if it passes 300: (3a) Go install and its tests, (3b) the shell, Python shim and CI scripts. Workflows: **yes, T3** (`install.yml`).
 4. **Go outer layer.** Delete `go/cmd/factory` (3), `go/internal/cli` (4,365), `go/internal/factorytest` (221) and `go/internal/web` (215, imported only by `factorytest/scout`). Before this step, move or drop the `guard1`, `guard2`, `guardtools` and `installer` coverage as decided above. Files: 4,804. Edits: about 40 (`test_guard_build`'s `CLI_GO_CMDS_KNOWN`, `tests/test_tmp_leftover_sweep.py`). Workflows: no (`go build ./...` and `go test ./...` need no edit).
-5. **Go inner packages.** Delete `go/internal/tick` (123), `spawn` (112), `scout` (27), `skilleval` (9), `retro` (5), `factorydb` (4), `store` (10), `digest` (7), `schedule` (6), `herdr` (4), `holdexpiry` (4), `identity` (3), `stuckpr` (3), `spendalert` (2), `agentruntime` (2), `cursorharness` (2), `sandbox` (26), `kit/clean` (24) and `launchd` (2; dead code, only its own test imports it). Keep the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) and the `launchd/` daemon, digest and health plist templates. Delete the serve, herdr-server, tick and up plists once step 3 has fixed the install boot-unit tests. Files: about 375 plus 4 plists. Edits: about 30 (`macbox/envlist_test.go`). Workflows: no.
-6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the 106 old-chain tests (web 35, scout 21, skilleval 10, retro 2, other 38), the web and scout/skilleval fixtures (39), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
+5. **Go inner packages.** Delete `go/internal/tick` (123), `spawn` (112), `scout` (27), `skilleval` (9), `retro` (5), `factorydb` (4), `store` (10), `digest` (7), `schedule` (6), `herdr` (4), `holdexpiry` (4), `identity` (3), `stuckpr` (3), `spendalert` (2), `agentruntime` (2), `cursorharness` (2), `sandbox` (26), `kit/clean` (24) and `launchd` (2; dead code, only its own test imports it). Keep the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) and the `launchd/` daemon, digest, health and obs plist templates (the serve, herdr-server, tick and up templates are already deleted). Files: about 375. Edits: about 30 (`macbox/envlist_test.go`). Workflows: no.
+6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the remaining old-chain tests (steps 6a and 6b retired the web, scout, skilleval and retro tests and fixtures), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
+   - **6a, retired web tests and their obsolete visual-QA tool.** Deleted: the tests whose only subject is `web/` or `ci/{screenshots,visual_qa,web_render_bench,demo_seed,profile_baseline}.py` (36 files) and the web fixtures `tests/fixtures/{web,web_tokens,adoption,context}` (28 files); edited 10 kept tests that imported `web`. The obsolete `ci/visual_qa.py` tool is also removed because it imported a deleted test module; other sources stay for step 6. Some deleted files also tested old-chain code in `bin/` that still ships until step 6: `test_utilization.py` (`factory res` utilization lines, tick sampling), `test_web_server.py` (the `factory serve` bind refusal) and the `web/tokens.py` tests (goal token tallies). Until then `web/` and these tools have no tests of their own, `ci/affected.py` (`QUICK_SKIP`) and the scrub allowlists still name deleted files.
+   **6b (done early, T-2247).** The Python tests whose only subject was `scout/`, `skilleval/` or `retro/`, their fixtures, and their `ci/shard_timings.json`, scrub allowlist and lint-list entries are gone, so CI is shorter before the source goes. The source trees stay until step 6. Shared sandbox test setup moved to `tests/sandbox_prep.py`.
 7. **Settings templates.** Delete `roles/settings/*.json.in` (14) after replacing the `--roles all` derivation in `ci/guard_diff.py` and its tests (route 6). Files: 14 deleted, about 4 edited. Edits: about 150. Workflows: no (check the `tests.yml` guard jobs that call `guard_diff`; if one lists a `roles/settings` path, mark this step **T3**).
 8. **Docs.** Delete or archive the pages under "Legacy pipeline (paused)" in `docs/README.md` and fix the index. A separate pass; it does not change code.
 
 Order is forced by: delete a layer only after its importers; delete `factorytest` as one unit (test-import cycle); do steps 2 and 3 before `bin/` and the units go (step 6); step 4 before step 5. Step 1 is independent.
+
+## Step 5b completion
+
+The unused `go/internal/spawn` and `go/internal/sandbox` packages are removed.
+The guard suite still renders every retained role settings template using a test-only
+renderer in `go/internal/guard/settings_render_test.go`, including JSON escaping,
+invalid-JSON refusal and unknown-token refusal. No role templates or guard rules
+were removed. The current runner owns session launch and isolation.
+
+## Retained validation callers (T-2249)
+
+The release checker now builds and tests the Go runner and Go public-text guard.
+The old demo seeder, screenshot/video tools, web renderer benchmark and Python release
+checker are retired with their dedicated tests. Current observability screenshots use
+`ci/obs_screens.sh`; the browser release pin remains independently recorded under
+`go/internal/cdp/testdata/`. The retained environment helper still has its own tests.
+The Go inbox-hook tests use explicit outcomes rather than the Python reference.
+
+T-2249 continuation: `hivemill affected --run` now executes Go tests directly;
+its runtime no longer imports the Python load gate or unittest runner. The
+optional legacy tier smoke configuration is read through the Go SQLite driver.
+Legacy source-selection helpers and their parity coverage remain until their
+classification consumers migrate. This does not yet complete T-2249.
+
+T-2249 continuation: the Go test-count command no longer imports Python unittest
+modules. Its count/check tests use native fixtures and explicit expected verdicts;
+the legacy Python script remains until the old gate harness callers are removed.
+
+T-2249 continuation: removed `go/cmd/ci-shard` and its private implementation and
+Python-parity tests. No current source, workflow, installer, or runtime caller
+remained; only the historical changelog named the command. Current CI and remote
+gates run Go packages directly. The Python shard harness is a separate remaining
+cleanup item, not an active dependency of a Go executable.
+
+T-2249 continuation: CI planning no longer reads Python test names, source
+mentions, imports, or smoke configuration. Removed the unreferenced Python
+module selector and its obsolete tests. The CI classifier uses native Go plans
+and expected-outcome tests, including its trusted-base build. Shared Python
+source parsing remains only for the separate risk classifier and must still be
+addressed before declaring the migration complete.
+
+T-2249 continuation: default risk rules now explicitly protect native gate,
+merge, judge, configuration, state, installer, and CI-tool paths. Go and plugin
+Markdown cannot take the docs-only tier. All existing sensitive paths,
+definitions, thresholds, and test rules remain intact; removing obsolete
+source-level rules is still a separate migration step. Repository, embedded,
+and test-fixture rule copies are checked together.
+
+T-2249 continuation: retired the Python PR gate and its five dedicated tests.
+Neither live factory project configuration nor repository runtime/workflow code
+called it. Native validation tests include a dependency change whose consumer
+test fails; full-package execution replaces the old selective algorithm. The
+local-gate guide now points to native validation and the owner-installed gate.

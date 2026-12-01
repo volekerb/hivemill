@@ -1,5 +1,10 @@
 # Launch demo video
 
+Historical demo assets for the retired multi-role/Python factory. The `ci/demo_*`,
+`ci/screenshots.py` and legacy web benchmark commands described below are retired.
+Use `ci/obs_screens.sh --out DIR` for current Go observability screenshots.
+These storyboards and media remain as archival assets, not an executable demo pipeline.
+
 A silent 60-90 s product demo (1080p, burned-in captions) and a 10-15 s README hero loop. Everything is built from
 this repository and the demo seed data, so it can be regenerated after any UI change.
 

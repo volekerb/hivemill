@@ -254,3 +254,30 @@ func TestRetryRefusesCancelledTask(t *testing.T) {
 		t.Fatalf("mark %+v", m)
 	}
 }
+
+func TestRetryPreservesLegacyStoppedHold(t *testing.T) {
+	for _, run := range []Run{
+		{State: Cancelled, MergeHold: "owner review required"},
+		{State: Cancelled, FailReason: "merge blocked: tier high; the owner merges"},
+	} {
+		r, s, _ := plannerRunner(t, "")
+		id := refileAdd(t, s, "zz-test legacy hold", "todo", "[]")
+		run.Task, run.Dispatched = id, "2026-11-27T01:00:00Z"
+		if err := s.PutRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "held") {
+			t.Fatalf("legacy hold: %v", err)
+		}
+		if readyIDs(t, r)[id] {
+			t.Fatal("legacy hold became ready")
+		}
+		if err := r.Stop(id); err != nil {
+			t.Fatal(err)
+		}
+		saved, _ := s.Run(id)
+		if !saved.HeldStop {
+			t.Fatal("second stop lost legacy hold")
+		}
+	}
+}
