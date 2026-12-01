@@ -1,0 +1,134 @@
+package hm
+
+import (
+	"fmt"
+	"html/template"
+)
+
+// The shell of every obs page (assets/obs/page.html): the rail with this factory's projects, the other factories and
+// the machines, and the top bar's count of what waits for the owner. It reads the cached summary and the hub's last
+// answers, so a page probes no machine and waits for no peer. Design: docs/design/obs-ui.md.
+
+// railProject is one project of this factory in the rail.
+type railProject struct {
+	Name  string
+	Open  int  // running and held runs
+	Waits bool // a held run or an open question waits for the owner
+}
+
+// railPeer is another factory: a link to its own dashboard.
+type railPeer struct {
+	Label string
+	Href  template.URL
+	Known bool // it has answered at least once
+	Open  int
+	Waits bool
+}
+
+type obsRail struct {
+	Open     int // this factory's open runs
+	Needs    int // what waits for the owner (a hub with no factory: over all factories)
+	Waits    bool
+	Projects []railProject
+	Peers    []railPeer
+	Machines []SummaryMachine
+	Cap      int
+}
+
+// railPeers are the page's other factories, in the hub's order.
+func railPeers(rows []HubRow) []railPeer {
+	var out []railPeer
+	for _, row := range rows {
+		if row.Self {
+			continue
+		}
+		p := railPeer{Label: row.Label, Href: peerHref(row.URL, "/"), Known: row.Summary != nil}
+		if s := row.Summary; s != nil {
+			p.Open = s.Counts.Working + s.Counts.CI + s.Counts.Merge + s.Counts.Held
+			p.Waits = row.State == "" && s.NeedsCount > 0
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// rail builds the page's rail. Without a summary it still lists the projects, with no counts.
+func (s *obsServer) rail(p *obsPage) *obsRail {
+	rl := &obsRail{}
+	sum, err := s.summary()
+	if err != nil {
+		sum = nil
+	}
+	waits := map[string]bool{}
+	if sum != nil {
+		c := sum.Counts
+		rl.Open, rl.Needs, rl.Machines, rl.Cap = c.Working+c.CI+c.Merge+c.Held, sum.NeedsCount, sum.Machines, sum.Cap
+		for _, n := range sum.NeedsYou {
+			if n.Act {
+				waits[or(n.Project, NoProject)] = true
+			}
+		}
+	}
+	for _, name := range p.Projects {
+		pr := railProject{Name: name, Waits: waits[name]}
+		if sum != nil {
+			pr.Open = sum.open[name]
+		}
+		rl.Projects = append(rl.Projects, pr)
+	}
+	if s.hub != nil {
+		rl.Peers = railPeers(BuildHubPage(s.hub.Last(sum)).Rows)
+	}
+	rl.Waits = rl.Needs > 0
+	for _, x := range rl.Peers {
+		rl.Waits = rl.Waits || x.Waits
+	}
+	return rl
+}
+
+// Scoped reports whether the page reads the project filter: the rail's project links keep such a page.
+func (p *obsPage) Scoped() bool {
+	return p.Top() && p.Kind != "machines" && p.Kind != "hub"
+}
+
+// ProjectQ is a rail project's link ("" = all projects): this screen narrowed to the project, or the board from a
+// page that has no project filter.
+func (p *obsPage) ProjectQ(project string) string {
+	q := *p
+	q.PFilter = project
+	if !p.Scoped() {
+		return q.Q("/board")
+	}
+	if by := p.Sel.Get("by"); by != "" {
+		return q.Q(p.path, "by", by)
+	}
+	return q.Q(p.path)
+}
+
+// Home is the first screen with no filter, keeping only the theme: the count in the top bar is the whole factory's.
+func (p *obsPage) Home() string {
+	path := "/"
+	if p.HubOnly {
+		path = "/all"
+	}
+	if p.Theme != "" {
+		return path + "?theme=" + p.Theme
+	}
+	return path
+}
+
+// waitsLine is the top bar's link text.
+func waitsLine(n int) string {
+	if n == 1 {
+		return "1 thing waits for you"
+	}
+	return fmt.Sprintf("%d things wait for you", n)
+}
+
+// memGB is a machine's available memory for the rail.
+func memGB(mb *int) string {
+	if mb == nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%.1f GB", float64(*mb)/1024)
+}
