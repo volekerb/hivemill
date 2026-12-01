@@ -115,18 +115,6 @@ func adapterEnv(t *testing.T, extra ...string) []string {
 	return append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "FACTORY_HOME=" + t.TempDir()}, extra...)
 }
 
-func pythonAdapter(t *testing.T) string {
-	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed: the parity test needs the Python reference")
-	}
-	p, err := filepath.Abs("../../../roles/hooks/cursor-guard-adapter.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 // Outcomes through the real binary: item 3 (blocked and allowed) and item 4 (malformed input fails closed).
 func TestCursorAdapterOutcomes(t *testing.T) {
 	bin := guardBinary(t)
@@ -151,60 +139,28 @@ func TestCursorAdapterOutcomes(t *testing.T) {
 	}
 }
 
-// Every fixture through the Python adapter and the Go mode: equal stdout and exit.
-func TestCursorAdapterParity(t *testing.T) {
-	py := pythonAdapter(t)
-	bin := guardBinary(t)
-	for _, c := range loadAdapterCases(t) {
-		t.Run(c.Name, func(t *testing.T) {
-			env := adapterEnv(t)
-			want := runCmd(t, env, c.Stdin, "python3", append([]string{py}, c.args()...)...)
-			got := runCmd(t, env, c.Stdin, bin, append([]string{"--cursor-adapter"}, c.args()...)...)
-			if got.stdout != want.stdout || got.code != want.code {
-				t.Errorf("go: exit %d %q\npython: exit %d %q", got.code, got.stdout, want.code, want.stdout)
-			}
-		})
+// Verify the decision log independently of another implementation.
+func TestCursorAdapterDecisionLog(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "decisions.log")
+	runCmd(t, adapterEnv(t, "FACTORY_CURSOR_HOOK_LOG="+log, "FACTORY_AGENT=a1", "FACTORY_ROLE=coder"), `{"command":"git push origin main","cwd":"/tmp"}`, guardBinary(t), "--cursor-adapter", "--role", "coder", "--event", "beforeShellExecution")
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// The decision log (FACTORY_CURSOR_HOOK_LOG) holds the same record apart from the timestamp.
-func TestCursorAdapterLogParity(t *testing.T) {
-	py := pythonAdapter(t)
-	bin := guardBinary(t)
-	in := `{"command": "git push origin main", "cwd": "/tmp"}`
-	read := func(name string, run func(env []string) runResult) map[string]string {
-		log := filepath.Join(t.TempDir(), name+".log")
-		run(adapterEnv(t, "FACTORY_CURSOR_HOOK_LOG="+log, "FACTORY_AGENT=a1", "FACTORY_ROLE=coder"))
-		raw, err := os.ReadFile(log)
-		if err != nil {
-			t.Fatalf("%s wrote no log: %v", name, err)
-		}
-		var rec map[string]string
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := time.Parse("2006-01-02T15:04:05-07:00", rec["ts"]); err != nil {
-			t.Errorf("%s ts %q: %v", name, rec["ts"], err)
-		}
-		delete(rec, "ts")
-		return rec
+	var rec map[string]string
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
 	}
-	a := read("py", func(env []string) runResult {
-		return runCmd(t, env, in, "python3", py, "--role", "coder", "--event", "beforeShellExecution")
-	})
-	b := read("go", func(env []string) runResult {
-		return runCmd(t, env, in, bin, "--cursor-adapter", "--role", "coder", "--event", "beforeShellExecution")
-	})
-	if len(a) != 4 || len(a) != len(b) {
-		t.Fatalf("records differ: py %v go %v", a, b)
+	if _, err := time.Parse("2006-01-02T15:04:05-07:00", rec["ts"]); err != nil {
+		t.Fatal(err)
 	}
-	for k, v := range a {
-		if b[k] != v {
-			t.Errorf("log %s: go %q, python %q", k, b[k], v)
+	for k, want := range map[string]string{"agent": "a1", "role": "coder", "event": "beforeShellExecution", "decision": "deny"} {
+		if rec[k] != want {
+			t.Errorf("%s=%q want %q", k, rec[k], want)
 		}
 	}
-	if a["decision"] != "deny" || a["agent"] != "a1" || a["role"] != "coder" {
-		t.Errorf("unexpected record %v", a)
+	if len(rec) != 5 {
+		t.Errorf("unexpected log fields: %v", rec)
 	}
 }
 
@@ -221,19 +177,24 @@ func TestCursorAdapterBadArgsExit2(t *testing.T) {
 
 // A flag-looking token is never an option value (argparse): "--role --hq" is exit 2 like the Python adapter, while
 // a plain value, a negative number and "--role=--hq" still parse.
-func TestCursorAdapterFlagAsValueParity(t *testing.T) {
-	py := pythonAdapter(t)
+func TestCursorAdapterFlagValues(t *testing.T) {
 	bin := guardBinary(t)
 	in := `{"command":"git status","hook_event_name":"beforeShellExecution"}`
-	for _, args := range [][]string{
+	for i, args := range [][]string{
 		{"--role", "--hq"}, {"--event", "--hq"}, {"--py-hook", "--role"}, {"--role", "-x"},
 		{"--role", "coder"}, {"--role", "-1"}, {"--role=--hq"}, {"--role", "-"},
 	} {
 		env := adapterEnv(t)
-		want := runCmd(t, env, in, "python3", append([]string{py}, args...)...)
+		want := 0
+		if i < 4 {
+			want = 2
+		}
 		got := runCmd(t, env, in, bin, append([]string{"--cursor-adapter"}, args...)...)
-		if got.code != want.code || got.stdout != want.stdout {
-			t.Errorf("%v: go exit %d %q, python exit %d %q", args, got.code, got.stdout, want.code, want.stdout)
+		if got.code != want {
+			t.Errorf("%v: exit %d want %d: %s", args, got.code, want, got.stdout)
+		}
+		if want == 0 && !strings.Contains(got.stdout, `"permission": "allow"`) {
+			t.Errorf("%v: not allowed: %s", args, got.stdout)
 		}
 	}
 	r := runCmd(t, adapterEnv(t), in, bin, "--cursor-adapter", "--role", "--hq")

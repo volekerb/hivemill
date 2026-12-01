@@ -12,9 +12,8 @@ import unittest
 from pathlib import Path
 
 LIVE_HOME = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "factory")  # T-0212
-from guard_impl import hook_run
+from go_guard import hook_run
 from harness import FACTORY, REPO, FactoryEnv, FactoryTestCase, rendered_settings_dir
-from test_worker_guard_reads import AGENT, OWN, OTHER, ReadsBase
 
 # one command, also printed in docs/db-layout.md
 DROP_TRIGGERS = ("import sqlite3,sys;c=sqlite3.connect(sys.argv[1],isolation_level=None);"
@@ -419,28 +418,6 @@ class MigrationTests(LegacyCase):
         con.close()
 
 
-class GuardLayoutTests(ReadsBase):
-    """The real hook resolves the DB like bin/factory: db/, then legacy; FACTORY_DB is ignored."""
-    def decide(self):
-        self.blocked(f"factory goal show {OTHER}")
-        self.allowed(f"factory goal show {OWN}")
-
-    def test_new_layout(self):
-        self.assertTrue(os.path.isfile(os.path.join(self.home, "db", "factory.db")))
-        self.assertFalse(os.path.exists(os.path.join(self.home, "factory.db")))
-        self.decide()
-
-    def test_legacy_layout(self):
-        shutil.move(os.path.join(self.home, "db", "factory.db"), os.path.join(self.home, "factory.db"))
-        self.decide()
-
-    def test_factory_db_env_is_ignored(self):
-        elsewhere = os.path.join(self.home, "elsewhere.db")
-        shutil.move(os.path.join(self.home, "db", "factory.db"), elsewhere)
-        self.blocked(f"factory goal show {OWN}")  # no DB at the default paths: fail closed
-        os.environ["FACTORY_DB"] = elsewhere
-        self.addCleanup(os.environ.pop, "FACTORY_DB", None)
-        self.blocked(f"factory goal show {OWN}")  # FACTORY_DB does not point the hook at another DB
 
 
 if __name__ == "__main__":

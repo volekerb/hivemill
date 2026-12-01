@@ -22,7 +22,7 @@ PILOT_ROLES = CURSOR_ROLES
 HQ_ROLES = frozenset({"boss", "director", "lead"})
 
 ADAPTER_NAME = "cursor-guard-adapter.py"
-GUARD_NAME = "worker-guard.py"
+GUARD_NAME = "worker-guard"
 
 
 def parse_pilot_roles(value: str) -> list[str]:

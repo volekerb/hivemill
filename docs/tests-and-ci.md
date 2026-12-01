@@ -1,5 +1,7 @@
 # Tests & CI
 
+The active worker guard is Go-only. The Python implementation and comparison tools are retired; see [the Go corpus checks](guard-diff.md).
+
 **Since T-2255 the tests workflow and remote gate invoke Go checks instead of Python unittest shards.**
 Go guard tests remain mandatory. Repository conflict-marker and role-budget checks run through `ci-hygiene`;
 generic secret/public-text scanning runs through `ci-scrub-scan` with the committed allowlist, including docs-only changes.

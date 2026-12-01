@@ -7,7 +7,7 @@ import unittest
 
 import harness
 from harness import REPO
-from guard_impl import hook_run
+from go_guard import hook_run
 
 SCRIPT = REPO / "roles" / "workflows" / "guard-probe.js"
 HOOK = REPO / "roles" / "hooks" / "worker-guard.py"

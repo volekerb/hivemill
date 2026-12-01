@@ -53,7 +53,7 @@ SHARD_TEST = "test_shard.py"
 # tests/ allowlist entries).
 # Not listed on purpose: test_shard (stale-module check is rule 1b; its balance tests run over unknown modules with a default
 # weight) and test_slots (only a lower bound on the module count; adding a module cannot fail it). Found by grepping tests/ for listdir/glob/rglob/walk/ls-files/discover over the tests dir. Any tests/ change selects them.
-TEST_TREE_LINTS = ("test_guard_impl_coverage.py", "test_git_env_hermetic.py", "test_repo_hygiene.py",
+TEST_TREE_LINTS = ("test_git_env_hermetic.py", "test_repo_hygiene.py",
                    "test_no_duplicate_defs.py", "test_scrub_clean.py")
 
 
