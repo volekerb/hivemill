@@ -2172,6 +2172,9 @@ def mask_case_patterns(text):
         return text
     if s.i != len(text) or s.pending or not s.spans:
         return text
+    # a backslash-newline joins lines for bash; masked, its newline would stay and could end a heredoc line early
+    if any("\\\n" in text[a:b] for a, b in s.spans):
+        return text
     out = list(text)
     for a, b in s.spans:
         for k in range(a, b):

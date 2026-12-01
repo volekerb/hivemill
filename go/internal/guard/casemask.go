@@ -3,6 +3,7 @@ package guard
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // T-2223: the pattern list of a `case W in` arm (`*)`, `--a|--b)`) is data to bash, yet the analyzer's lexer reads
@@ -30,12 +31,19 @@ type caseHeredoc struct {
 // a ;, or text unchanged
 // when the scan does not complete.
 func MaskCasePatterns(text string) string {
-	if !strings.Contains(text, "case") || !strings.Contains(text, "esac") {
+	// invalid UTF-8 would come back from []rune as U+FFFD and change text outside the spans
+	if !strings.Contains(text, "case") || !strings.Contains(text, "esac") || !utf8.ValidString(text) {
 		return text
 	}
 	s := &caseScan{r: []rune(text)}
 	if !s.list(0) || s.i != len(s.r) || len(s.pending) > 0 || len(s.spans) == 0 {
 		return text
+	}
+	for _, sp := range s.spans {
+		// a backslash-newline joins lines for bash; masked, its newline would stay and could end a heredoc line early
+		if strings.Contains(string(s.r[sp[0]:sp[1]]), "\\\n") {
+			return text
+		}
 	}
 	out := append([]rune(nil), s.r...)
 	for _, sp := range s.spans {

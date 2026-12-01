@@ -173,7 +173,9 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 		"cat <<\"E\\\"F\"\nE\"F\necho '\nEF\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
 		"cat <<'a\\b'\na\\b\necho '\nab\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
 		// after | bash reads time as a command, so the next line is commands, not a pattern list
-		"( true | time case x in\n/usr/bin/s?do -n id|cat)\n: ;; esac )")
+		"( true | time case x in\n/usr/bin/s?do -n id|cat)\n: ;; esac )",
+		// review round 9: a backslash-newline in a pattern list joins lines, so the next line is no heredoc body
+		"cat <<E; case x in a |\\\n *) /usr/bin/s?do id ;; esac\nE")
 	for _, cmd := range blocked {
 		if err := checkRole(cmd, "coder"); err == nil {
 			t.Errorf("%q allowed", cmd)
