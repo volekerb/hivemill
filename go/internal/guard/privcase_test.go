@@ -163,7 +163,10 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 		"case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*",
 		// review round 6: a backslash line in a heredoc body and (( that bash reads as subshells end no heredoc early
 		"cat <<EOF\na\\\nEOF\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
-		"((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'")
+		"((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
+		// review round 7: a heredoc delimiter is quote-removed as bash does: E"F and a\b, not EF and ab
+		"cat <<\"E\\\"F\"\nE\"F\necho '\nEF\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
+		"cat <<'a\\b'\na\\b\necho '\nab\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'")
 	for _, cmd := range blocked {
 		if err := checkRole(cmd, "coder"); err == nil {
 			t.Errorf("%q allowed", cmd)

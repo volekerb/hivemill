@@ -810,7 +810,9 @@ class CasePatternTests(unittest.TestCase):
                     "case x in $(/usr/bin/s?do id)) : ;; esac", "case x in a) : ;; esac\n( /usr/bin/s?do )",
                     "case a in *) s?do id ;; esac", "case a in\n x) : ;;\nesac\n*",
                     "cat <<EOF\na\\\nEOF\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
-                    "((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'"):
+                    "((cat <<EOF); (true))\ncase x in '\nEOF\nsudo -c id; : ') : ;; esac #'",
+                    "cat <<\"E\\\"F\"\nE\"F\necho '\nEF\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'",
+                    "cat <<'a\\b'\na\\b\necho '\nab\ncase x in x'|/usr/bin/s?do id;') : ;; esac #'"):
             with self.subTest(cmd=cmd):
                 p = case_hook(cmd)
                 self.assertEqual(p.returncode, 2, p.stderr)

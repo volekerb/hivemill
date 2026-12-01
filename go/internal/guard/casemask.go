@@ -326,7 +326,7 @@ func (s *caseScan) redirect() bool {
 		if strings.ContainsAny(raw, "$`") {
 			return false
 		}
-		d := strings.NewReplacer("'", "", "\"", "", "\\", "").Replace(raw)
+		d := heredocWord(raw)
 		if d == "" {
 			return false
 		}
@@ -338,6 +338,29 @@ func (s *caseScan) redirect() bool {
 		s.i++
 	}
 	return s.target()
+}
+
+// heredocWord is a heredoc delimiter word after bash's quote removal: a backslash keeps its next char outside quotes,
+// is plain inside single quotes, and inside double quotes escapes only $ ` " and \.
+func heredocWord(raw string) string {
+	var b strings.Builder
+	r := []rune(raw)
+	var q rune
+	for k := 0; k < len(r); k++ {
+		c := r[k]
+		switch {
+		case q == 0 && (c == '\'' || c == '"'):
+			q = c
+		case q != 0 && c == q:
+			q = 0
+		case c == '\\' && k+1 < len(r) && (q == 0 || (q == '"' && strings.ContainsRune("$`\"\\", r[k+1]))):
+			k++
+			b.WriteRune(r[k])
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
 }
 
 // caseStmt scans from after the case keyword to after its esac.

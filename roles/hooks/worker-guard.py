@@ -1702,6 +1702,25 @@ CASE_META = " \t\n;&|()<>"
 CASE_WORD = re.compile(r"(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)")
 
 
+def case_heredoc_word(raw):
+    """A heredoc delimiter word after bash's quote removal: a backslash keeps its next char outside quotes, is plain
+    inside single quotes, and inside double quotes escapes only $ ` " and backslash."""
+    out, q, k = [], "", 0
+    while k < len(raw):
+        c = raw[k]
+        if not q and c in "'\"":
+            q = c
+        elif q and c == q:
+            q = ""
+        elif c == "\\" and k + 1 < len(raw) and (not q or (q == '"' and raw[k + 1] in "$`\"\\")):
+            k += 1
+            out.append(raw[k])
+        else:
+            out.append(c)
+        k += 1
+    return "".join(out)
+
+
 class _CaseScanFail(Exception):
     pass
 
@@ -1890,7 +1909,7 @@ class _CaseScan:
             self.word()
             raw = self.r[ws:self.i]
             self.need("$" not in raw and "`" not in raw)
-            d = raw.replace("'", "").replace('"', "").replace("\\", "")
+            d = case_heredoc_word(raw)
             self.need(d != "")
             self.pending.append((d, strip))
             return
