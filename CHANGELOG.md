@@ -11,17 +11,31 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **`hivemill obs` has a new page shell.** A compact rail lists the factory's projects with their open runs, the other factories of the hub, the screens and each machine's running sessions and available memory, with a honey dot on what waits for you. A slim top bar has the breadcrumb, "N things wait for you", the render time, the filters behind "Filters" and the theme links. Type is Inter and JetBrains Mono where the machine has them, a screen change cross-fades, and the first screen is now called Overview. No URL changed. See [docs/design/obs-ui.md](docs/design/obs-ui.md).
+
 - **Failed tasks are retried in place, not filed again.** `hivemill task retry T-x [--note TEXT]` sets a failed task back to todo; the next pass starts a fresh session on its own branch, which updates its open PR, and the kickoff carries the failure reason and the note. `retry_max` (default 2) bounds the retries. `task add --refile-of T-x` is refused while T-x's PR is open, and `task cancel` closes the cancelled task's open PR (branch kept). `hivemill pr create` on a branch whose PR is already open answers with that PR. The planner retries by default; a split is the rare exception.
 
 - **The Herdr app dashboard reads each factory's obs API.** One headline for the runs that wait for you, the factories as one table, a Resources table per machine, and a Spend view, and no number shown as live after its source stopped answering. The spawn gate, lanes and the old server's address are gone. `install.py --herdr-app` takes `--factory [LABEL=]URL` in place of `--factory-url`, `--factory-machine`, `--factory-web-url` and `--orgs`, and drops the old settings keys with a note. See [docs/herdr-app-dashboard.md](docs/herdr-app-dashboard.md) and [docs/design/multi-factory.md](docs/design/multi-factory.md).
 
 ### Fixed
 
+- **The obs board took seconds to load on a busy factory.** `/api/obs/v1/board` and `/board` read the spending caps (a sum over the week's session transcripts) on every request. They are now read only when a task is ready to start, at most once a minute, and a board is served from memory for 10 seconds.
+
+- **The Herdr dashboard's Board opened on an idle factory.** Board and Traces now open on the factory with the most open runs, each factory's chip shows its open count, and an empty board says so in a sentence with a link to the busy factory.
+
 - **Runs with a finished PR land by themselves.** A run that would fail as stalled, timed out or with the gate finding no PR goes to CI and the judge when its branch has an open PR; a running Stop gate hook no longer counts as an idle session (a hook past its timeout fails as `gate hook timed out`); and answering a held run's question with `approved` or `merge it` counts as the judge's MERGE for the held head (T-2188).
 
 - **`hivemill proofs touched --ios-dir` no longer passes on a mistyped directory.** An iOS directory that is missing under the root, or differs in letter case from the real one, is now a usage error (exit 2) that names it, not `SKIP xcodebuild: no iOS change` (T-2074).
 
 ### Added
+
+- **The obs API lists the factory's limits.** `GET /api/obs/v1/limits` gives the spending caps, usage stops, capacity, patience, models and housekeeping settings with their defaults, the current reading against each, and the `hivemill config` command that changes it. Read only; keys that can hold a command or an address are left out.
+
+- **The Now page of `hivemill obs` opens with what waits for the owner.** A count, each held run and open question with its title, reason and PR button, the factory in one line, and a list of failed and stuck runs worth a look. The Running table shows task titles. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
+
+- **A task's page in `hivemill obs` shows its run by phase.** Build, gate, CI, judge and merge each have their time and cost; steps that repeat are one row with a count; a prompt step opens the prompt's text in place. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
+
+- **A Board page in `hivemill obs`.** `/board` shows a factory's tasks as cards in six columns (queued, working, in CI, to merge, held for you, done today), grouped by the reason they wait, with the title on every card and a link to the task. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
 
 - **A PR flow controller keeps runner PRs moving.** Each pass reads all open runner PRs with one batched GraphQL query, gives every flow state a time budget with a fixed action when it runs out, merges a train of PRs that share no file, and emits `pr.stale` for a PR that stops changing. New config keys: `ci_queue_max_min`, `merge_train`, `stale_pr_min`. See [docs/pr-flow.md](https://github.com/volekerb/hivemill/blob/main/docs/pr-flow.md) (T-2079).
 

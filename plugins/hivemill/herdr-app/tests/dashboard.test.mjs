@@ -548,3 +548,13 @@ test("oneRead: data() reuses one copy inside a render, reads fresh outside it, a
   assert.equal(D.data().mark, 2);
   stub.S.shared = real;
 });
+
+test("a tab opens on the factory with the most open runs, not on an idle one", () => {
+  const idle = { key: "a", counts: { working: 0, ci: 0, merge: 0, held: 0 } };
+  const busy = { key: "b", counts: { working: 6, ci: 5, merge: 0, held: 2 } };
+  assert.equal(D.openRuns(busy), 13);
+  assert.equal(D.openRuns({ key: "loading" }), 0);
+  assert.equal(D.busiest([idle, busy]).key, "b");
+  assert.equal(D.busiest([idle, { key: "c", counts: idle.counts }]).key, "a");
+  assert.equal(D.busiest([]), null);
+});
