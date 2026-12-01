@@ -31,7 +31,7 @@ mismatch, unreadable count). A project is in local mode once `gate_cmd` is set.
 6. `projects.gate_cmd` (from the DB, never from a script in the PR tree) runs through `bash -c` in that worktree in its own
    process group, output to `logs/gate/<id>.log`. After `gate_timeout_s` (default 3600) the whole group is killed: status
    `error`. The child gets no `FACTORY_AGENT`, no gh/ssh credentials, a scratch empty `FACTORY_HOME`, `FACTORY_MAIN` (the checkout
-   running `bin/factory`, for `$FACTORY_MAIN/ci/test_count_gate.py`) and `FACTORY_TEST_SLOT_HELD=1` (the suite must not take a
+   running the gate, for trusted tools and configuration) and `FACTORY_TEST_SLOT_HELD=1` (the suite must not take a
    second slot).
 7. If `gate_count_cmd` is set, it prints the test count as its last line; it runs on the head and on the verified main (a second
    worktree; cached per main sha). An unreadable count is `error`, never `pass`. Without it, `gate show` says "not counted".
@@ -93,7 +93,7 @@ In local mode:
 
 - `factory judge --merge` (`local_gate_problems`): the latest `gate_runs` row of this exact PR head decides. No row, `queued`,
   `running`, `fail`, `error` refuse; a pass never carries across a head change. A pass is also refused when its test count is below
-  main's and the PR body has no `tests-removed: <reason>` line (same bypass line as `ci/test_count_gate.py`). GitHub checks
+  main's and the PR body has no `tests-removed: <reason>` line (same bypass line as `ci-test-count-gate check`). GitHub checks
   are read with `local_checks_problems` (T-1634), not `checks_ok`; see "GitHub checks in local mode" below. With no run yet
   the judge enqueues one and waits (`judge_ci_wait_s`) for it, like it waits for CI.
 - A stale head is refreshed by the judge as before; it then enqueues a gate run for the new head and exits `REQUEUED` without

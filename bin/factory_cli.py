@@ -17080,7 +17080,7 @@ def cmd_gate(a):
 
 # ── gate integration (T-0516): the judge, judge_pr_ready and the tick read gate_runs ──
 # A project is in local mode iff projects.gate_cmd is non-empty; every other project keeps the GitHub-checks path.
-TESTS_REMOVED = re.compile(r"(?im)^[ \t]*tests-removed:[ \t]*(\S.*)$")  # same bypass line as ci/test_count_gate.py
+TESTS_REMOVED = re.compile(r"(?im)^[ \t]*tests-removed:[ \t]*(\S.*)$")  # same bypass line as ci-test-count-gate check
 
 
 def gate_project_for(con, pr_url):

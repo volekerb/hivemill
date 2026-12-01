@@ -297,7 +297,7 @@ class RemoteGate(unittest.TestCase):
     def test_passing_run_exits_zero_and_removes_the_run_dir(self):
         # a main checkout whose driver passes: the run dir still goes (cleanup on success, not only on failure)
         main = self.tmp / "main"
-        for f in ("ci/remote_gate.sh", "ci/test_count_gate.py", "tests/gate_shards.py"):
+        for f in ("ci/remote_gate.sh", "tests/gate_shards.py"):
             (main / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / f, main / f)
         (main / "ci" / "remote_gate_driver.sh").write_text(
