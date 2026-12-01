@@ -56,6 +56,7 @@ func (r *Runner) PlannerStart(now time.Time) error {
 		_ = r.Store.SetMeta("planner", "on")
 		_ = r.Store.SetMeta("planner_lost", "")
 		_ = r.Store.SetMeta("planner_resumes", "")
+		_ = r.Store.SetMeta("planner_busy_since", "")
 		// a started planner reads the state itself (its kickoff): the event log's history is not news
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(fileSize(r.Log.Path), 10))
 		_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the kickoff is a wake
@@ -120,8 +121,8 @@ func (r *Runner) plannerKickoff() string {
 		"State now: " + or(strings.Join(levels, " "), "nothing below the queue minimum")
 }
 
-// PlannerPass is the daemon's planner step: file an owner question for each held run, keep the planner alive and wake it
-// when something changed (DecideWake). It is a no-op for the session while the planner is off.
+// PlannerPass is the daemon's planner step: file an owner question for each held run, keep the planner alive, restart a
+// stuck one (plannerStuck) and wake it when something changed (DecideWake). It is a no-op for the session while the planner is off.
 func (r *Runner) PlannerPass(now time.Time) {
 	r.syncHeldAsks()
 	if r.Store.Meta("planner") != "on" {
@@ -143,24 +144,110 @@ func (r *Runner) PlannerPass(now time.Time) {
 		}
 	}
 	if t == nil {
-		r.plannerRevive(now)
+		r.plannerRevive(now, "session lost")
 		return
 	}
-	r.plannerWake(now, t.Status == "idle" || t.Status == "done", false, "")
+	idle := t.Status == "idle" || t.Status == "done"
+	if idle {
+		_ = r.Store.SetMeta("planner_busy_since", "")
+	} else if r.Store.Meta("planner_busy_since") == "" {
+		_ = r.Store.SetMeta("planner_busy_since", strconv.FormatInt(now.Unix(), 10))
+	}
+	r.plannerWake(now, idle, false, "")
 }
 
-// plannerRevive restarts a dead planner with `claude --resume` of its last session, at most resume_max times in 24 h;
-// after that it opens one owner alert and stops trying until `hivemill planner start`.
-func (r *Runner) plannerRevive(now time.Time) {
-	if r.Store.Meta("planner_lost") != "" {
-		return
-	}
+// plannerRestarts are the restart times (unix seconds) of the last 24 h.
+func (r *Runner) plannerRestarts(now time.Time) []string {
 	var recent []string
 	for _, x := range csv(r.Store.Meta("planner_resumes")) {
 		if ts, err := strconv.ParseInt(x, 10, 64); err == nil && now.Sub(time.Unix(ts, 0)) < 24*time.Hour {
 			recent = append(recent, x)
 		}
 	}
+	return recent
+}
+
+// plannerMaxAttempts is how often a work row is typed before a planner that leaves it open counts as stuck.
+const plannerMaxAttempts = 3
+
+// plannerStuck restarts a live planner that no longer works its queue: a row typed plannerMaxAttempts times is still open
+// planner_ack_s after the last time, or the planner has not been idle for over planner_busy_max_s (0 or less: no limit)
+// while a row is due. Past the restart limit the planner is left running and the owner is alerted once per row. It
+// reports whether it restarted the planner.
+func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool {
+	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, false, nil)
+	var stuck []PlannerWork
+	var why string
+	for _, w := range due {
+		if w.Attempts >= plannerMaxAttempts && w.Delivered != "" { // a row to be typed again gets its ack time first
+			stuck = append(stuck, w)
+		}
+	}
+	if len(stuck) > 0 {
+		why = fmt.Sprintf("work #%d %s %s still open after %d deliveries", stuck[0].ID, stuck[0].Kind, stuck[0].Ref, stuck[0].Attempts)
+	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && len(due) > 0 {
+		max := time.Duration(cfgInt(r.Store, "planner_busy_max_s")) * time.Second
+		if busy := now.Sub(time.Unix(ts, 0)); max > 0 && busy > max {
+			stuck, why = due, fmt.Sprintf("busy for %s with work due", busy.Round(time.Second))
+		}
+	}
+	if len(stuck) == 0 {
+		return false
+	}
+	if r.Store.Meta("planner_lost") != "" || len(r.plannerRestarts(now)) >= cfgInt(r.Store, "resume_max") {
+		r.alertStuckRows(s, work, stuck, why)
+		return false
+	}
+	// the restarted planner is typed these rows again; they count as stuck only planner_ack_s after that
+	for _, w := range stuck {
+		if err := s.RedeliverPlannerWork(w.Kind, w.Ref); err != nil {
+			r.printf("planner: work queue: %v\n", err)
+			return false
+		}
+	}
+	r.Close(PlannerName) // a launch adopts a terminal that still runs
+	r.plannerRevive(now, why)
+	return true
+}
+
+// alertStuckRows raises one hivemill-planner owner alert for each stuck row that had none. The meta planner_alerted keeps
+// the ids of the open rows already told.
+func (r *Runner) alertStuckRows(s *SQLite, work, stuck []PlannerWork, why string) {
+	told := map[string]bool{}
+	for _, x := range csv(r.Store.Meta("planner_alerted")) {
+		told[x] = true
+	}
+	for _, w := range stuck {
+		id := strconv.FormatInt(w.ID, 10)
+		if told[id] {
+			continue
+		}
+		what := fmt.Sprintf("planner stuck on work #%d %s %s, restart limit reached", w.ID, w.Kind, w.Ref)
+		if err := s.AlertFeed("hivemill-planner", what, "hivemill planner status"); err != nil {
+			r.printf("planner: alert: %v\n", err)
+			continue
+		}
+		told[id] = true
+		r.ownerAlert("hivemill-planner", what+" ("+why+"). See `hivemill planner status`.")
+		r.printf("%s; owner alerted\n", what)
+	}
+	var keep []string
+	for _, w := range work {
+		if id := strconv.FormatInt(w.ID, 10); told[id] {
+			keep = append(keep, id)
+		}
+	}
+	_ = r.Store.SetMeta("planner_alerted", strings.Join(keep, ","))
+}
+
+// plannerRevive starts a planner that is not running (why: lost, or closed as stuck) with `claude --resume` of its last
+// session, at most resume_max times in 24 h; after that it opens one owner alert and stops trying until
+// `hivemill planner start`.
+func (r *Runner) plannerRevive(now time.Time, why string) {
+	if r.Store.Meta("planner_lost") != "" {
+		return
+	}
+	recent := r.plannerRestarts(now)
 	if max := cfgInt(r.Store, "resume_max"); len(recent) >= max {
 		_ = r.Store.SetMeta("planner_lost", now.Format(time.RFC3339))
 		what := fmt.Sprintf("planner lost after %d restarts in 24h", len(recent))
@@ -172,6 +259,7 @@ func (r *Runner) plannerRevive(now time.Time) {
 	}
 	recent = append(recent, strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_resumes", strings.Join(recent, ","))
+	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
 	sid := r.Store.Meta("planner_sid")
 	kick := "The factory restarted your session after it was lost. Re-read the state and continue your role steps."
 	if sid == "" {
@@ -179,7 +267,7 @@ func (r *Runner) plannerRevive(now time.Time) {
 	}
 	err := r.launchPlanner(sid, kick)
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the restart kickoff counts as a wake
-	data := map[string]any{"resumed": sid, "restarts_24h": len(recent)}
+	data := map[string]any{"resumed": sid, "restarts_24h": len(recent), "why": why}
 	if err != nil {
 		data["error"] = firstLine(err.Error())
 	}
@@ -229,6 +317,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	work, err := s.OpenPlannerWork()
 	if err != nil {
 		r.printf("planner: work queue: %v\n", err)
+		return false
+	}
+	if !force && r.plannerStuck(s, now, work) { // before the delivery, which would mark an unacked row as just typed
 		return false
 	}
 	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current))
