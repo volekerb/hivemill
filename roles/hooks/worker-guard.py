@@ -1201,6 +1201,25 @@ def priv_word(w, globs=False):
     return None
 
 
+def is_priv_name(w):
+    """T-2223: w names a PRIV word without globbing."""
+    return priv_word(w) is not None
+
+
+def case_start(toks, seg, at):
+    """T-2223: bash reads toks[at] as the case keyword. From the command start seg only reserved words come before
+    it, none that makes case a name (`for case in`, `select case in`), and no `((` opens arithmetic around it
+    (`(( (case x in y) ))` is a runtime error to bash, never a case statement)."""
+    if any(w not in RESERVED or w in ("for", "select", "function", "case", "in") for w in toks[seg:at]):
+        return False
+    j = seg - 1
+    while j >= 0 and is_punct(toks[j]) and toks[j].endswith("("):
+        if "((" in toks[j]:
+            return False
+        j -= 1
+    return True
+
+
 def priv_subst(w):
     """The PRIV word named literally inside a $( ) / backtick command word, else None."""
     if not (w.startswith("$(") or w.startswith("`")):
@@ -2300,6 +2319,7 @@ class Analyzer:
         # seg_start: the token the current command starts at; a case word only after reserved words from there (not
         # after a redirect, here-string or $( ), where bash reads case as a plain word).
         case_pat, case_off, case_depth, pat_start, pat_words, seg_start = False, quotes_case_word(text), 0, 0, 0, 0
+        pat_last = False  # the last pattern token was a word: a `|` or `)` comes next, never a second word
         while i < len(toks) or case_pat:
             if i >= len(toks):
                 case_pat, case_off, i = False, True, pat_start
@@ -2314,24 +2334,27 @@ class Analyzer:
                     cur.append(tok)
                     i += 1
                     continue
-                if quoted or not is_punct(tok) and not tok.endswith("$") and not tok.startswith("$("):
+                if ((quoted or not is_punct(tok) and not tok.endswith("$") and not tok.startswith("$("))
+                        and not pat_last and not is_priv_name(tok)):  # `w | w )`; a PRIV word: the list is commands
                     pat_words += 1
+                    pat_last = True
                     i += 1
                     continue
-                if tok in (";", "(") and pat_words == 0 or tok == "|" and pat_words > 0:
+                if tok in (";", "(") and pat_words == 0 or tok == "|" and pat_last:
+                    pat_last = False
                     i += 1
                     continue
-                if tok == ")" and pat_words > 0:  # the arm's commands start: segment like any `)`
+                if tok == ")" and pat_last:  # the arm's commands start: segment like any `)`
                     case_pat = False
                     cmds.append((cur, piped, hs))
                     cur, piped, hs = [], False, []
                     seg_start = i + 1
                     i += 1
                     continue
-                if tok in (");;", ");&", ");;&") and pat_words > 0:  # `*);;`: an empty arm
+                if tok in (");;", ");&", ");;&") and pat_last:  # `*);;`: an empty arm
                     cmds.append((cur, piped, hs))
                     cur, piped, hs = [], False, []
-                    pat_start, pat_words, seg_start = i + 1, 0, i + 1
+                    pat_start, pat_words, pat_last, seg_start = i + 1, 0, False, i + 1
                     i += 1
                     continue
                 case_pat, case_off, i = False, True, pat_start
@@ -2367,7 +2390,7 @@ class Analyzer:
             if is_punct(tok) and not case_off and not stack and case_depth > 0 and tok in (";;", ";&", ";;&"):
                 cmds.append((cur, piped, hs))  # the arm ends; the next pattern list starts
                 cur, piped, hs = [], False, []
-                case_pat, pat_start, pat_words, seg_start = True, i + 1, 0, i + 1
+                case_pat, pat_start, pat_words, pat_last, seg_start = True, i + 1, 0, False, i + 1
                 dollar = False
                 i += 1
                 continue
@@ -2410,8 +2433,8 @@ class Analyzer:
             else:
                 cur.append(tok)
                 if not case_off and not stack and tok == "in" and len(cur) >= 3 and cur[-3] == "case" and \
-                        i - 2 >= seg_start and toks[i - 2] == "case" and all(w in RESERVED for w in toks[seg_start:i - 2]):
-                    case_pat, case_depth, pat_start, pat_words = True, case_depth + 1, i + 1, 0
+                        i - 2 >= seg_start and toks[i - 2] == "case" and case_start(toks, seg_start, i - 2):
+                    case_pat, case_depth, pat_start, pat_words, pat_last = True, case_depth + 1, i + 1, 0, False
                 elif not case_off and case_depth > 0 and tok == "esac" and all(w in RESERVED for w in cur[:-1]):
                     case_depth -= 1
             i += 1
@@ -5527,8 +5550,30 @@ def quotes_case_word(text):
     """T-2223: shlex drops quote state, so `"case" x in` or `c""ase x in` reads like a case statement although bash
     runs it as a command. True when a word (words end at whitespace outside quotes) that holds a quote or a backslash
     has case, in or esac between its punctuation, or holds a `;` (a quoted `';;'` would read as an arm end):
-    Analyzer.script's case tracking then stays off."""
+    Analyzer.script's case tracking then stays off. So does a `;` inside ${...} or backquotes: no operator to bash,
+    yet the lexer cuts there."""
     i, n = 0, len(text)
+    while i < n:
+        if text[i] == "`":
+            i += 1
+            while i < n and text[i] != "`":
+                if text[i] == ";":
+                    return True
+                i += 1
+        elif text.startswith("${", i):
+            depth = 0
+            while i + 1 < n:
+                i += 1
+                if text[i] == ";":
+                    return True
+                if text[i] == "{":
+                    depth += 1
+                elif text[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+        i += 1
+    i = 0
     while i < n:
         if text[i] in " \t\r\n":
             i += 1

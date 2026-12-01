@@ -97,6 +97,13 @@ func TestPrivWordsStillBlocked(t *testing.T) {
 			"case x in x) ( echo \";;\" ; "+run+" | cat ) ;; esac",
 			"case x in x) ( echo \\;\\& ; ( ("+run+") ) ) ;; esac",
 			"find . -name x; case x in x) ( echo ';;&' ; "+run+" ) ;; esac",
+			// nor is a `;;` inside ${...} or backquotes; a pattern list is `w | w )` and never names a PRIV word
+			"case a in a) echo ${x//;;/} | "+run+" | cat \")\" ;; esac",
+			"case a in a) echo ${x%;;}|"+w+"|cat \\) ;; esac",
+			"case a in a) echo `echo ;;`|"+w+"|cat \\) ;; esac",
+			// `case` inside arithmetic or as a loop variable opens no case
+			"(( (case x in y) )); echo ${x//;;/} | "+run+" | cat \")\"",
+			"for case in a b; do "+run+"; done",
 		)
 		// hq allows a substitution as the command word; it is no case start either
 		if err := Check("( $(true) case x in a | "+run+" )", "", "", true); !IsPrivBlock(err) {

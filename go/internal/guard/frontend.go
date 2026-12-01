@@ -900,9 +900,32 @@ func MarkPunctWords(text string) (string, map[string]string) {
 // QuotesCaseWord is worker-guard.py:quotes_case_word (T-2223): the lexer drops quote state, so `"case" x in` or
 // `c""ase x in` reads like a case statement although bash runs it as a command. True when a word that holds a quote
 // or a backslash has case, in or esac between its punctuation, or holds a `;` (a quoted `';;'` would read as an arm
-// end): the analyzer's case tracking then stays off.
+// end), and when a `;` stands inside ${...} or backquotes: the analyzer's case tracking then stays off.
 func QuotesCaseWord(text string) bool {
 	r := []rune(text)
+	for i := 0; i < len(r); i++ { // a `;` inside ${...} or `...` is no operator to bash, yet the lexer cuts there
+		switch {
+		case r[i] == '`':
+			for i++; i < len(r) && r[i] != '`'; i++ {
+				if r[i] == ';' {
+					return true
+				}
+			}
+		case r[i] == '$' && i+1 < len(r) && r[i+1] == '{':
+			for depth := 0; i+1 < len(r); {
+				i++
+				if r[i] == ';' {
+					return true
+				} else if r[i] == '{' {
+					depth++
+				} else if r[i] == '}' {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+		}
+	}
 	isSpace := func(c rune) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
 	for i, n := 0, len(r); i < n; {
 		if isSpace(r[i]) {

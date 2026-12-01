@@ -789,7 +789,12 @@ class CasePatternTests(unittest.TestCase):
                         "case x in x) ( echo ';;' ; " + run + " ) ;; esac",
                         'case x in x) ( echo ";;" ; ' + run + " | cat ) ;; esac",
                         "case x in x) ( echo \\;\\& ; ( (" + run + ") ) ) ;; esac",
-                        "find . -name x; case x in x) ( echo ';;&' ; " + run + " ) ;; esac"):
+                        "find . -name x; case x in x) ( echo ';;&' ; " + run + " ) ;; esac",
+                        'case a in a) echo ${x//;;/} | ' + run + ' | cat ")" ;; esac',
+                        "case a in a) echo ${x%;;}|" + w + "|cat \\) ;; esac",
+                        "case a in a) echo `echo ;;`|" + w + "|cat \\) ;; esac",
+                        '(( (case x in y) )); echo ${x//;;/} | ' + run + ' | cat ")"',
+                        "for case in a b; do " + run + "; done"):
                 with self.subTest(cmd=cmd):
                     p = case_hook(cmd)
                     self.assertEqual(p.returncode, 2, p.stderr)
