@@ -25,6 +25,7 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
+	HeldAnswer                                                int64 `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Judges                                                    []string
 	State                                                     string // working | gated | judging | judged | merging | merged | failed | reverted | cancelled
@@ -70,11 +71,13 @@ type Run struct {
 	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
 	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
 	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
-	LongPct        int    `json:",omitempty"`
-	LongResumed    string `json:",omitempty"`
-	LongSendFailed string `json:",omitempty"` // the first time that message could not be sent
-	HookStarted    string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
-	RescuedHead    string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	LongPct           int    `json:",omitempty"`
+	LongResumed       string `json:",omitempty"`
+	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
+	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
+	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
+	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -119,6 +122,7 @@ type Store interface {
 	AddSession(s Session) error
 	Sessions(task string) ([]Session, error)
 	RedMain(slug string) (map[string]any, bool)
+	SetRedMain(slug string, st map[string]any) error
 	SetRedMainFix(slug, task string) error
 	Close() error
 }
@@ -131,6 +135,7 @@ type SQLite struct {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS hm_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_run_history (task TEXT NOT NULL, dispatched TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task,dispatched));
 CREATE TABLE IF NOT EXISTS hm_runs (task TEXT PRIMARY KEY, state TEXT NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_sessions (sid TEXT PRIMARY KEY, task TEXT NOT NULL, role TEXT NOT NULL, agent TEXT, model TEXT,
   effort TEXT, started TEXT NOT NULL);
@@ -168,6 +173,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addCIGate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
+	}
+	if err := addGoalTokenLimit(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
 	}
 	if err := closeSentPlannerWork(db); err != nil {
 		db.Close()
@@ -558,6 +567,21 @@ func (s *SQLite) RedMain(slug string) (map[string]any, bool) {
 		return map[string]any{"run": "?"}, true // unreadable keeps the freeze (fail closed)
 	}
 	return m, true
+}
+
+// SetRedMain stores the repo's red-main record; nil clears it.
+func (s *SQLite) SetRedMain(slug string, st map[string]any) error {
+	if st == nil {
+		_, err := s.db.Exec(`DELETE FROM config WHERE key=?`, "red_main:"+slug)
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"red_main:"+slug, string(b))
+	return err
 }
 
 // SetRedMainFix names the task that may merge while the repo's main is red (what `factory redmain fix` does).

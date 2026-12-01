@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from harness import FactoryTestCase, git
-from guard_impl import hook_run
+from go_guard import hook_run
 
 HOOK = str(Path(__file__).resolve().parent.parent / "roles" / "hooks" / "worker-guard.py")
 

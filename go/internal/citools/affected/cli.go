@@ -1,17 +1,19 @@
 package affected
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// DefaultRoot is the repository the tool works on when --root is not given: the git top level of the current
-// directory (ci/affected.py uses the checkout the script lives in), else ".".
 func DefaultRoot() string {
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
@@ -20,71 +22,19 @@ func DefaultRoot() string {
 	return strings.TrimSpace(string(out))
 }
 
-// gateSnippet is the load gate of ci/affected.py main(): tests/_slot.py local_run_gate, which prints its refusal.
-const gateSnippet = `import sys
-sys.path.insert(0, sys.argv[1])
-import _slot
-refused = _slot.local_run_gate()
-if refused:
-    print("affected: %s" % refused, file=sys.stderr)
-    sys.exit(EXIT_LOAD)
-`
-
-// loadGate applies the slot gate before anything else when --run is set (as ci/affected.py does, so exit code and
-// stdout match under load). It returns the exit code to stop with, or -1 to go on.
-func loadGate(root string, stderr io.Writer) int {
-	cmd := exec.Command("python3", "-c", strings.Replace(gateSnippet, "EXIT_LOAD", fmt.Sprint(ExitLoad), 1), filepath.Join(root, "tests"))
-	cmd.Dir = root
-	cmd.Stderr = stderr
-	err := cmd.Run()
-	if err == nil {
-		return -1
-	}
-	if ee, ok := err.(*exec.ExitError); ok {
-		return ee.ExitCode()
-	}
-	fmt.Fprintf(stderr, "affected: cannot run python3 for the load gate: %v; install python3 or rely on CI\n", err)
-	return 2
-}
-
-// runSnippet runs the selection through ci/affected.py of the same checkout: affected.run (in process, no cap) or run_quick (child process groups, hard budget). The argument is JSON.
-const runSnippet = `import json, os, sys
-a = json.loads(sys.argv[1])
-sys.path.insert(0, a["ci"])
-sys.path.insert(0, a["tests"])
-import affected
-sys.exit(affected.run(a["mods"], a["tests"], a["budget"]))
-`
-
-func runPython(root string, mods []string, budget *int, stdout, stderr io.Writer) int {
-	arg, _ := json.Marshal(map[string]any{
-		"ci": filepath.Join(root, "ci"), "tests": filepath.Join(root, "tests"), "mods": mods, "budget": budget,
-	})
-	cmd := exec.Command("python3", "-c", strings.Replace(runSnippet, "EXIT_LOAD", fmt.Sprint(ExitLoad), 1), string(arg))
-	cmd.Dir = root
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		fmt.Fprintf(stderr, "affected: cannot run python3 for the test run: %v; install python3 or rely on CI\n", err)
-		return 2
-	}
-	return 0
-}
-
-// Main is the ci-affected command: flags, stdout and exit codes as ci/affected.py.
+// Main validates a Go checkout. Until package dependency selection is available,
+// every changed tree runs all packages: no Python selector and no deferred pass.
 func Main(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ci-affected", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	base := fs.String("base", "", "base ref (required)")
-	head := fs.String("head", "HEAD", "head ref")
-	list := fs.Bool("list", false, "print the selection (default)")
-	run := fs.Bool("run", false, "run the selection")
-	quick := fs.Bool("quick", false, "role mode: affected modules only, never FULL (rely on CI)")
-	budget := fs.Int("budget", 0, "--quick with this time budget in seconds (default 120)")
-	root := fs.String("root", "", "repository root (default: git top level of the current directory)")
-	if err := fs.Parse(args); err != nil {
+	head := fs.String("head", "HEAD", "head ref (must be checked out for --run)")
+	list := fs.Bool("list", false, "print packages without running")
+	run := fs.Bool("run", false, "run Go tests")
+	quick := fs.Bool("quick", false, "limit execution to 120 seconds; incomplete runs fail")
+	budget := fs.Int("budget", 1200, "execution deadline in seconds")
+	root := fs.String("root", "", "repository root")
+	if fs.Parse(args) != nil {
 		return 2
 	}
 	budgetSet := false
@@ -93,60 +43,129 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			budgetSet = true
 		}
 	})
-	if *base == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "ci-affected: usage: ci-affected --base REF [--head REF] [--list|--run] [--quick] [--budget SECONDS]")
+	if *base == "" || fs.NArg() != 0 || (*list && *run) || *budget < 1 || *budget > 86400 {
+		fmt.Fprintln(stderr, "affected: require --base REF, --list or --run, and budget 1..86400 seconds")
 		return 2
 	}
-	if *list && *run {
-		fmt.Fprintln(stderr, "ci-affected: argument --run: not allowed with argument --list")
-		return 2
-	}
-	if budgetSet && *budget < 1 {
-		fmt.Fprintln(stderr, "ci-affected: --budget must be at least 1 second")
-		return 2
+	if *quick && !budgetSet {
+		*budget = QuickBudgetS
 	}
 	if *root == "" {
 		*root = DefaultRoot()
 	}
-	if *run {
-		if code := loadGate(*root, stderr); code != -1 {
-			return code
-		}
+	resolve := func(ref string) (string, error) {
+		s, err := Git(*root, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		return strings.TrimSpace(s), err
 	}
-	isQuick := *quick || budgetSet
-	var b *int
-	if isQuick {
-		v := QuickBudgetS
-		if budgetSet {
-			v = *budget
-		}
-		b = &v
-	}
-	sel, err := Select(*root, *base, *head, "")
+	b, err := resolve(*base)
 	if err != nil {
-		fmt.Fprintf(stderr, "affected: %v\n", err)
+		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	testsDir := filepath.Join(*root, "tests")
-	if sel.Full {
-		if isQuick {
-			fmt.Fprintf(stdout, "FULL needed: rely on CI (%s)\n", sel.Note)
-			return 0
+	h, err := resolve(*head)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if *run {
+		current, e := resolve("HEAD")
+		if e != nil || current != h {
+			fmt.Fprintln(stderr, "affected: --head must match the checkout HEAD")
+			return 2
 		}
-		fmt.Fprintf(stdout, "FULL (%s)\n", sel.Note)
-		if *run {
-			all, err := AllModules(testsDir)
-			if err != nil {
-				fmt.Fprintf(stderr, "affected: %v\n", err)
-				return 2
+		dirty, e := Git(*root, "diff", "--name-only", "HEAD", "--")
+		untracked, ue := Git(*root, "ls-files", "--others", "--exclude-standard", "-z")
+		// Gate evidence is written after the reviewed commit; it is not test source.
+		for _, name := range strings.Split(untracked, "\x00") {
+			if name != "" && !strings.HasPrefix(name, ".hivemill/") {
+				dirty += name
 			}
-			return runPython(*root, all, nil, stdout, stderr)
 		}
+		if e != nil || ue != nil || strings.TrimSpace(dirty) != "" {
+			fmt.Fprintln(stderr, "affected: commit or remove uncommitted changes before --run")
+			return 2
+		}
+	}
+	// Verify a Go module even for empty diffs: other projects need an explicit gate_cmd.
+	dir := *root
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		dir = filepath.Join(dir, "go")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		fmt.Fprintln(stderr, "affected: no Go module; configure the project's gate_cmd")
+		return 2
+	}
+	changed, err := Git(*root, "diff", "--name-only", b+"..."+h, "--")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if strings.TrimSpace(changed) == "" {
+		fmt.Fprintln(stdout, "no tests: unchanged tree")
 		return 0
 	}
-	fmt.Fprintln(stdout, strings.Join(sel.Modules, "\n"))
-	if *run {
-		return runPython(*root, sel.Modules, b, stdout, stderr)
+	fmt.Fprintln(stdout, "./...")
+	if !*run {
+		return 0
 	}
+	return runGoTests(dir, time.Duration(*budget)*time.Second, stdout, stderr)
+}
+
+func runGoTests(dir string, budget time.Duration, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-mod=readonly", "-p", "2", "-count=1", "-timeout", budget.String(), "./...")
+	cmd.Dir, cmd.Stderr = dir, stderr
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	cmd.WaitDelay = time.Second
+	isolateTests(cmd)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	tests, packages := 0, 0
+	scanner := bufio.NewScanner(pipe)
+	scanner.Buffer(make([]byte, 4096), 16<<20)
+	malformed := false
+	for scanner.Scan() {
+		var e struct{ Action, Test, Output string }
+		if json.Unmarshal(scanner.Bytes(), &e) != nil {
+			malformed = true
+			continue
+		}
+		if e.Output != "" {
+			fmt.Fprint(stdout, e.Output)
+		}
+		if e.Action == "pass" {
+			if e.Test != "" {
+				tests++
+			} else {
+				packages++
+			}
+		}
+	}
+	scanErr := scanner.Err()
+	if scanErr != nil {
+		cancel()
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "affected: test execution incomplete (deadline or output failure)")
+		return ExitBudget
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
+		return 1
+	}
+	if malformed || scanErr != nil || tests == 0 || packages == 0 {
+		fmt.Fprintln(stderr, "affected: no verified Go test result")
+		return 2
+	}
+	fmt.Fprintf(stdout, "Ran %d tests in %d packages: OK\n", tests, packages)
 	return 0
 }

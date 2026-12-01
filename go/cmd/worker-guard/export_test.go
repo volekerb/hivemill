@@ -52,7 +52,7 @@ func TestDecisionsFromExportMatchPythonWithoutSpawn(t *testing.T) {
 	env := []string{"FACTORY_HOME=" + home, "FACTORY_AGENT=coder-t-9"}
 	for _, c := range cases {
 		payload := []byte(`{"tool_name":"Bash","tool_input":{"command":` + jsonString(c.cmd) + `},"cwd":` + jsonString(c.cwd) + `}`)
-		if code, stderr := same(t, hook, payload, env, c.role); code != c.code {
+		if code, stderr := runGuard(t, hook, payload, env, c.role); code != c.code {
 			t.Errorf("%s: exit %d %q, want %d", c.name, code, stderr, c.code)
 		}
 		code, stderr := call(t, payload, env, "--role", c.role, "--py-hook", noPy)
@@ -67,7 +67,7 @@ func TestDecisionsFromExportMatchPythonWithoutSpawn(t *testing.T) {
 		if strings.Contains(p, "owner-terms") {
 			want = 2
 		}
-		if code, stderr := same(t, hook, []byte(p), env, "coder"); code != want {
+		if code, stderr := runGuard(t, hook, []byte(p), env, "coder"); code != want {
 			t.Errorf("%s: exit %d %q, want %d", p, code, stderr, want)
 		}
 		if code, stderr := call(t, []byte(p), env, "--role", "coder", "--py-hook", noPy); code != want {

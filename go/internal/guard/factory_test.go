@@ -3,7 +3,6 @@ package guard
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -506,22 +505,7 @@ func TestCfgHelpers(t *testing.T) {
 
 // ── derive_live_homes (acceptance 3: the Go function and the Python one print the same homes for the same input) ──
 
-const pyDeriveScript = `
-import importlib.machinery, importlib.util, json, pwd, sys, types
-base, hook = sys.argv[1], sys.argv[2]
-loader = importlib.machinery.SourceFileLoader("wg", hook)
-mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("wg", loader))
-loader.exec_module(mod)
-pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=base)
-primary, homes = mod.derive_live_homes()
-print(json.dumps([primary, sorted(homes)]))
-`
-
-func TestDeriveLiveHomesMatchesPython(t *testing.T) {
-	hook, err := filepath.Abs("../../../roles/hooks/worker-guard.py")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDeriveLiveHomes(t *testing.T) {
 	mk := func(live string, perm os.FileMode) string {
 		base, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
@@ -552,37 +536,36 @@ func TestDeriveLiveHomesMatchesPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name string
-		base string
+		name   string
+		base   string
+		custom bool
 	}{
-		{"no file", mk("-", 0)},
-		{"valid", mk(other+"\n", 0o600)},
-		{"valid without a newline", mk(other, 0o644)},
-		{"symlinked target resolves", mk(link+"\n", 0o600)},
-		{"group writable", mk(other+"\n", 0o620)},
-		{"other writable", mk(other+"\n", 0o602)},
-		{"relative", mk("rel/path\n", 0o600)},
-		{"two lines", mk(other+"\n"+other+"\n", 0o600)},
-		{"empty", mk("", 0o600)},
-		{"nul", mk(other+"\x00x\n", 0o600)},
-		{"not utf-8", mk("\xff"+other+"\n", 0o600)},
-		{"cr line end", mk(other+"\r\n", 0o600)},
-		{"default only", mk(filepath.Join(mkTmpFactory(t), "factory")+"\n", 0o600)},
+		{"no file", mk("-", 0), false},
+		{"valid", mk(other+"\n", 0o600), true},
+		{"valid without a newline", mk(other, 0o644), true},
+		{"symlinked target resolves", mk(link+"\n", 0o600), true},
+		{"group writable", mk(other+"\n", 0o620), false},
+		{"other writable", mk(other+"\n", 0o602), false},
+		{"relative", mk("rel/path\n", 0o600), false},
+		{"two lines", mk(other+"\n"+other+"\n", 0o600), false},
+		{"empty", mk("", 0o600), false},
+		{"nul", mk(other+"\x00x\n", 0o600), false},
+		{"not utf-8", mk("\xff"+other+"\n", 0o600), false},
+		{"cr line end", mk(other+"\r\n", 0o600), true},
 	} {
-		out, err := exec.Command("python3", "-I", "-c", pyDeriveScript, c.base, hook).Output()
-		if err != nil {
-			t.Fatalf("%s: python: %v", c.name, err)
-		}
-		var py []any
-		if err := json.Unmarshal(out, &py); err != nil {
-			t.Fatalf("%s: %v (%s)", c.name, err, out)
-		}
 		primary, homes := LiveHomesOf(c.base)
-		got, _ := json.Marshal([]any{primary, homes})
-		want, _ := json.Marshal(py)
-		if string(got) != string(want) {
-			t.Errorf("%s: go %s, python %s", c.name, got, want)
+		want := filepath.Join(c.base, "factory")
+		expected := []string{want}
+		if c.custom {
+			want = other
+			expected = append(expected, other)
 		}
+		got, _ := json.Marshal([]any{primary, homes})
+		wantJSON, _ := json.Marshal([]any{want, sortedCopy(expected)})
+		if string(got) != string(wantJSON) {
+			t.Errorf("%s: got %s want %s", c.name, got, wantJSON)
+		}
+
 	}
 }
 

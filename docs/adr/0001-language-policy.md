@@ -107,7 +107,7 @@ toolchains; a missing `go` is reported to the lead.
 | fuzz | `go test -fuzz` for parsers; for the guard the oracle is only no-panic and no-hang (differential checks cover correctness) |
 | differential | for ports: `python3 ci/guard_diff.py --impl go` ([docs/guard-diff.md](../guard-diff.md)); zero loosened AND zero tightened against Python |
 | guard unittests | `GUARD_IMPL=go` runs the existing guard unittests against the Go binary (T-0352) |
-| test-count rule | the test count on the branch is at least that on `origin/main` (`ci/test_count_gate.py`); a run with 0 tests fails |
+| test-count rule | the test count on the branch is at least that on `origin/main` (`go/cmd/ci-test-count-gate`); a run with 0 tests fails |
 
 Hook and settings changes also follow [docs/test-first-pilot.md](../test-first-pilot.md).
 

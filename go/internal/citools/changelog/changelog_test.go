@@ -2,6 +2,7 @@ package changelog
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,16 +51,15 @@ func gitIn(t *testing.T, dir string, env []string, args ...string) {
 	}
 }
 
-// fixture is a factory checkout (VERSION, ci/ with the Python reference copied in, release notes) whose git
-// history holds squash-style commits; the history is the same repo, so Python and Go read the same thing.
+// fixture is a checkout with version, scrub allowlist, release notes and squash-style history.
 func fixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	src := repoRoot(t)
-	for _, f := range []string{"changelog.py", "scrub_scan.py", "scrub_allowlist.txt"} {
+	for _, f := range []string{"scrub_allowlist.txt"} {
 		data, err := os.ReadFile(filepath.Join(src, "ci", f))
 		if err != nil {
-			t.Skipf("ci/%s not readable (%v): parity not checked", f, err)
+			t.Fatalf("ci/%s not readable: %v", f, err)
 		}
 		mustWrite(t, filepath.Join(root, "ci", f), string(data))
 	}
@@ -93,28 +93,6 @@ type result struct {
 	err string
 }
 
-func runPython(t *testing.T, root string, args ...string) result {
-	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found: parity with ci/changelog.py not checked")
-	}
-	cmd := exec.Command(py, append([]string{"-I", filepath.Join(root, "ci", "changelog.py")}, args...)...)
-	cmd.Dir = root
-	cmd.Env = envWithoutTerms()
-	var o, e bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &e
-	rc := 0
-	if err := cmd.Run(); err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatal(err)
-		}
-		rc = ee.ExitCode()
-	}
-	return result{rc, o.String(), e.String()}
-}
-
 func runGo(t *testing.T, root string, args ...string) result {
 	t.Helper()
 	t.Setenv(termsEnv, "")
@@ -128,38 +106,40 @@ func runGo(t *testing.T, root string, args ...string) result {
 	return result{rc, o.String(), e.String()}
 }
 
-// TestChangelogParity runs ci/changelog.py and the Go port over the same fixture history and compares stdout,
-// stderr and the exit code for every mode.
-func TestChangelogParity(t *testing.T) {
+// TestChangelogContract checks all CLI modes against recorded reference outputs.
+func TestChangelogContract(t *testing.T) {
 	root := fixture(t)
-	cases := [][]string{
-		{"--repo", root, "--ref", "HEAD"},
-		{"--repo", root, "--ref", "HEAD", "--check", "--file", filepath.Join(root, "CHANGELOG.md")},
-		{"--release-notes", "0.4.0"},
-		{"--release-notes", "9.9.9"},
-		{"--prerelease", "0.4.0"},
-		{"--prerelease", "1.0.0"},
-		{"--prerelease", "1.0.0-rc1"},
-		{"--check-version", "0.4.0"},
-		{"--check-version", "0.5.0"},
-		{"--repo", root, "--ref", "no-such-ref"},
+	b, err := os.ReadFile("testdata/cli.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, args := range cases {
-		t.Run(strings.Join(args[len(args)-min(len(args), 2):], " "), func(t *testing.T) {
-			want, got := runPython(t, root, args...), runGo(t, root, args...)
-			if want != got {
-				t.Fatalf("args %v differ\npython: %+v\ngo:     %+v", args, want, got)
+	var cases []struct {
+		Args     []string
+		RC       int
+		Out, Err string
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 12 {
+		t.Fatalf("want 12 contract cases, got %d", len(cases))
+	}
+	for i, c := range cases {
+		if i == 10 {
+			if r := runGo(t, root, "--repo", root, "--ref", "HEAD", "--write", "--file", filepath.Join(root, "CHANGELOG.md")); r.rc != 0 {
+				t.Fatalf("write: %+v", r)
 			}
-		})
-	}
-	// --write then --check: both tools agree the file is current.
-	file := filepath.Join(root, "CHANGELOG.md")
-	if r := runGo(t, root, "--repo", root, "--ref", "HEAD", "--write", "--file", file); r.rc != 0 {
-		t.Fatalf("write: %+v", r)
-	}
-	for _, args := range [][]string{{"--repo", root, "--ref", "HEAD", "--check", "--file", file}, {"--check-version", "0.4.0"}} {
-		if w, g := runPython(t, root, args...), runGo(t, root, args...); w != g || g.rc != 0 {
-			t.Fatalf("after write, args %v: python %+v go %+v", args, w, g)
+		}
+		args := make([]string, len(c.Args))
+		for j, a := range c.Args {
+			args[j] = strings.ReplaceAll(a, "<ROOT>", root)
+		}
+		got := runGo(t, root, args...)
+		got.out = strings.ReplaceAll(got.out, root, "<ROOT>")
+		got.err = strings.ReplaceAll(got.err, root, "<ROOT>")
+		want := result{c.RC, c.Out, c.Err}
+		if got != want {
+			t.Errorf("case %d %v: got %+v, want %+v", i, c.Args, got, want)
 		}
 	}
 }

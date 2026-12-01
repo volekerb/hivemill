@@ -745,15 +745,15 @@ func TestObsSpendUnattributed(t *testing.T) {
 	if api.Spend["usd"] != 4.0 || api.Spend["unattributed_usd"] != 1.0 || api.Spend["unattributed_pct"] != 25.0 {
 		t.Fatalf("unattributed: %s", body)
 	}
-	row := regexp.MustCompile(`of which unattributed \(no task\): 25\.0%</td>(<td></td>)+<td class="num">\$1\.00</td>`)
+	note := `<p class="note unattributed">Sessions that belong to no task cost $1.00, 25.0% of the total.`
 	for _, by := range SpendGroups {
-		if _, page := obsGet(t, h, "/spend?by="+by); !row.MatchString(page) {
-			t.Fatalf("by %s: no unattributed row:\n%s", by, page)
+		if _, page := obsGet(t, h, "/spend?by="+by); !strings.Contains(page, note) {
+			t.Fatalf("by %s: no unattributed note:\n%s", by, page)
 		}
 	}
 	// A session with no task and no cost yet is marked, so the share is not read as complete.
 	writeEvents(t, r.Log.Path, ev(ts, "session.started", "", "", "", "s-live", "planner", nil))
-	if _, page := obsGet(t, h, "/spend"); !strings.Contains(page, `$1.00 <span class="warn">+1 pending</span></td><td colspan="4">`) {
+	if _, page := obsGet(t, h, "/spend"); !strings.Contains(page, `cost $1.00, 25.0% of the total <span class="warn">(1 with no cost yet)</span>.`) {
 		t.Fatalf("no pending marker:\n%s", page)
 	}
 }

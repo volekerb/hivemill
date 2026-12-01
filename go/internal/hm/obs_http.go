@@ -282,6 +282,7 @@ type obsPage struct {
 	Tasks     []*ObsTask
 	Task      *ObsTask
 	TaskTitle string
+	Foreign   bool // the task is from another machine's log: its title and prompt texts are not here
 	Run       *RunView
 	Head      *NowTop  // the Overview page's top, from the summary
 	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
@@ -292,6 +293,21 @@ type obsPage struct {
 	NotFound  string
 	obs       *Obs
 	path      string
+}
+
+// ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
+// page's own selection (task, goal, session, grouping).
+func (p *obsPage) ResetQ() string {
+	v := url.Values{}
+	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by"} {
+		if x := p.Sel.Get(k); x != "" {
+			v.Set(k, x)
+		}
+	}
+	if len(v) == 0 {
+		return p.path
+	}
+	return p.path + "?" + v.Encode()
 }
 
 // Q is a link that keeps the filters: {{$.Q "/goal" "g" .Goal}}.
@@ -352,7 +368,7 @@ func (p *obsPage) Path() string { return p.path }
 func (p *obsPage) SessionsOf(t *ObsTask) []*ObsSession { return p.obs.TaskSessions(t) }
 
 var obsFuncs = template.FuncMap{
-	"usd":         func(f float64) string { return fmt.Sprintf("$%.2f", f) },
+	"usd":         usd,
 	"dur":         dur,
 	"spendGroups": func() []string { return SpendGroups },
 	"fp":          fp,
@@ -364,6 +380,8 @@ var obsFuncs = template.FuncMap{
 	},
 	"tokens": func(n int64) string {
 		switch {
+		case n >= 1_000_000_000:
+			return fmt.Sprintf("%.1fB", float64(n)/1e9)
 		case n >= 1_000_000:
 			return fmt.Sprintf("%.1fM", float64(n)/1e6)
 		case n >= 1000:
@@ -398,6 +416,14 @@ var obsFuncs = template.FuncMap{
 		return time.Unix(t.Unix(), 0).Format("15:04") // local time
 	},
 	"traceID": TraceID,
+	"plural":  plural,
+	"took": func(start, end string) string { // how long a session ran; "" while it runs
+		a, b := parseTS(start), parseTS(end)
+		if a.IsZero() || b.IsZero() || b.Before(a) {
+			return ""
+		}
+		return dur(int64(b.Sub(a).Seconds()))
+	},
 	"outcomeClass": func(o string) string {
 		switch {
 		case o == "merged":
@@ -628,6 +654,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
 			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
 		} else {
@@ -723,13 +750,16 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		t := p.Task
 		p.Title = "Task " + t.Task
-		if t.Origin == s.r.Machine() {
+		p.Foreign = t.Origin != s.r.Machine()
+		if !p.Foreign {
 			if x, err := s.r.Store.Task(t.Task); err == nil && x != nil {
 				p.TaskTitle = x.Title
 			}
+			p.GoalTitle = s.goalTitle(t.Goal)
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
-		p.Run = runView(s.traceV1(o, t), o.Now)
+		p.Run = runViewLimits(s.traceV1(o, t), o.Now, StuckLimits(s.r.Store))
+		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
@@ -802,4 +832,30 @@ func (s *obsServer) goalTitle(id string) string {
 		return g.Title
 	}
 	return ""
+}
+
+// spendTitles gives the Spend rows their goal or task titles with one query. Goal and task ids are per factory DB, so
+// only a row whose tasks this machine logged gets a title.
+func (s *obsServer) spendTitles(p *SpendPage) {
+	sq, err := s.r.sq()
+	if err != nil || p.By != "goal" && p.By != "task" {
+		return
+	}
+	titles, me := map[string]string{}, s.r.Machine()
+	if p.By == "goal" {
+		goals, _ := sq.Goals("")
+		for _, g := range goals {
+			titles[g.ID] = g.Title
+		}
+	} else {
+		tasks, _ := sq.Tasks("", "")
+		for _, t := range tasks {
+			titles[t.ID] = t.Title
+		}
+	}
+	for i, r := range p.Rows {
+		if r.origins[me] {
+			p.Rows[i].Title = titles[or(r.GoalID, r.taskID)]
+		}
+	}
 }

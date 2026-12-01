@@ -24,7 +24,7 @@ The kept set still reaches the old chain by seven other routes. These are the ed
 | 6 | `ci/guard_diff.py` and `tests/test_guard_diff.py` | Diff the allow, deny and hook rules in `roles/settings/*.json.in` and derive `--roles all` from them | About 150 lines; `roles/settings` cannot go first |
 | 7 | `go/internal/tokens`, `go/internal/kit/spend/findings.go` | strings and comments name `web/prices.py`, `web/tokens.py`, `web/dbpath.py` | About 30 lines |
 
-Also coupled: `launchd/hivemill.serve.plist.in` runs `{{.FactoryBin}} serve`, and the `herdr-server`, `tick` and `up` plists in `launchd/` start old-chain commands. The `hivemill launchd` command (`go/cmd/hivemill/admin.go`) is kept; `go/internal/launchd` is dead code (only its own test imports it). `go/internal/install/bootunits_test.go` reads the `launchd/` templates. `tests/harness.py` runs `bin/factory` as a subprocess and copies `scout/__init__.py`; 44 kept-code test files name `bin/factory`, `factory_cli` or `systemd` (list under "Tests" below).
+Also coupled (done: the launchd templates of the `serve`, `herdr-server`, `tick` and `up` jobs, which started old-chain commands, are deleted): the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) is kept; `go/internal/launchd` is dead code (only its own test imports it). `go/internal/install/bootunits_test.go` reads the `launchd/` templates. `tests/harness.py` runs `bin/factory` as a subprocess and copies `scout/__init__.py`; 44 kept-code test files name `bin/factory`, `factory_cli` or `systemd` (list under "Tests" below).
 
 ### Literal strings: kept, or a one-line edit
 
@@ -61,19 +61,19 @@ These name the old chain only as text. They do not import or run it.
 ### `scout/` (19 files), `go/internal/scout` (27 files)
 
 - Imported by: `bin/factory_cli.py`, `web/`, `tests/harness.py`, `ci/release_check.py`; in Go `cli`, `cursorharness`, `retro`, `skilleval`, `factorytest/cursor`, `factorytest/s2cli/msgs`, `factorytest/scout`, `factorytest/skilleval1` and `skilleval2`.
-- Tested by: 21 Python tests (`test_scout_*`, `test_cursor_*`, `test_nsbox_*`, `test_orgs`, `test_research*`, `test_testbox`, `test_workerbox*`) and 11 fixture files under `tests/fixtures` (scout and skilleval together).
+- Tested by: no tests of its own since step 6b (see "Deletion steps"). Some kept tests still reach it through `bin/factory` or `tests/harness.py`.
 - Kept set depends on it: route 3 (`release_check`, `releasecheck.go`, `test_release_check`) and `tests/harness.py`.
 
 ### `skilleval/` (27 files), `go/internal/skilleval` (9 files)
 
 - Imported by: `bin/factory_cli.py`; in Go `cli` and `factorytest/skilleval1`, `skilleval2`.
-- Tested by: 10 Python tests, plus the entries in `ci/scrub_allowlist.txt` and `scrub_history_allowlist.txt` for `tests/test_skilleval_vendor.py`.
-- Kept set depends on it: nothing except the scrub allowlist entries.
+- Tested by: no Python tests since step 6b.
+- Kept set depends on it: nothing.
 
 ### `retro/` (3 files), `go/internal/retro` (5 files)
 
 - Imported by: `bin/factory_cli.py`, `go/internal/cli`, `go/internal/tick`.
-- Tested by: `tests/test_retro_role.py`, `tests/test_retro_schedule.py`; `roles/retro.md` and `roles/hooks/worker-guard.py` mirror tests (`test_worker_guard_retro_mirror`).
+- Tested by: no tests of its own since step 6b; `roles/retro.md` and `roles/hooks/worker-guard.py` mirror tests (`test_worker_guard_retro_mirror`) stay.
 - Kept set depends on it: `pythonRuleDirs` (route 3); the mirror test is a kept-edit.
 
 ### `go/cmd/factory` (3 files) and `go/internal/cli` (4,365 files, mostly testdata)
@@ -100,9 +100,9 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 - They import `cli`, `tick`, `spawn`, `web` and `scout`. `cli`, `tick`, `holdexpiry` and `spendalert` tests import them back, which makes a test-import cycle: these packages go in one step.
 - Kept set depends on it: **coverage only**. `guard1`, `guard2`, `guardtools` and `installer` are Go ports of Python tests for `internal/guard` and `internal/install`, run through the `cmd/factory` harness. Deleting them removes that coverage for the kept guard and installer. Their useful cases must be moved into `go/internal/guard` and `go/internal/install` tests first, or accepted as lost. This is the largest judgement call in the plan.
 
-### `systemd/` (15 files) and `launchd/` (7 files)
+### `systemd/` (15 files) and `launchd/` (4 files)
 
-- Delete: `factory-serve.service`, `factory-tests.service`, `factory-tests.slice`, `factory-tick.service`, `factory-tick.timer`, `factory-up.service`, `herdr-server.service` (7 files); `launchd/hivemill.serve.plist.in`, `hivemill.herdr-server.plist.in` (and, once checked, `tick` and `up`).
+- Delete: `factory-serve.service`, `factory-tests.service`, `factory-tests.slice`, `factory-tick.service`, `factory-tick.timer`, `factory-up.service`, `herdr-server.service` (7 files). The `serve`, `herdr-server`, `tick` and `up` templates in `launchd/` are already deleted.
 - Keep: `hivemill.service`, `hivemill-digest.service` and `.timer`, `hivemill-health.service` and `.timer`, `hivemill-litestream.service`, `litestream.yml.in`, `install.sh`.
 - `install.sh` stays as a file but loses the factory unit lines. Its kept consumers: the guard `install_dry_run` rule (T-0331), `ci/guard_diff.py`, `ci/remote_gate_driver.sh`, `tests.yml`, `install.yml`, `test_install`, `test_hivemill_install`, `test_worker_guard`.
 
@@ -114,7 +114,9 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 
 ### Tests (`tests/`, 407 Python files)
 
-150 files name an old unit. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
+150 files named an old unit before step 6b, which deleted the scout, skilleval and retro groups. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
+
+**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retains files that also assert something else (`tests/harness.py`, files under `roles/`) or that a kept test imports or lists. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
 
 ## Deletion steps
 
@@ -122,11 +124,440 @@ Each step leaves `main` green: it deletes a layer only after everything that imp
 
 1. **Leaves.** Delete `go/cmd/factory-forward`, `go/internal/forward`, `go/cmd/factory-go-version`, `go/internal/buildinfo`. Files: 10. Edits: about 20 (drop the forward cases from `test_spawn_precheck`, `test_worker_gate`, `worker_gate_test.go`). Workflows: no.
 2. **Cut the kept set from `bin/factory` and `scout/`.** Remove `bin/factory` from `tests.yml` (py-compile, `--help`), `remote_gate.sh` and `remote_gate_driver.sh`; replace the `BIN` constants in `ci/affected.py`, `ci/ci_tier.py`, `tier.go`, `affected.go`, `risktier` and the three `tier_rules.json` copies; cut `scout` out of `ci/release_check.py`, `releasecheck.go` and its tests, `tests/harness.py` and `test_release_check`; edit `tests/harness.py`'s `FACTORY_IMPL` switch. Files: about 20 edited, 0 deleted. Edits: about 220. Workflows: **yes, T3** (`.github/workflows/tests.yml`).
-3. **Rewrite `hivemill-install`.** Remove the `factory` symlink, the `factory init|config|project|serve|up|agents` calls and the old unit starts from `go/internal/install/install.go` and `plugins/hivemill/scripts/install.py`; remove the factory unit lines from `systemd/install.sh`; fix `install.yml` triggers; adjust `test_install`, `test_hivemill_install`, `ci/freshbox_test.py`, `ci/install_container_test.py`, and `go/internal/install/bootunits_test.go` (it copies the `launchd/` templates, so it must stop reading the plists step 5 deletes). Files: about 10 edited. Edits: about 280. Split in two if it passes 300: (3a) Go install and its tests, (3b) the shell, Python shim and CI scripts. Workflows: **yes, T3** (`install.yml`).
+3. **Rewrite `hivemill-install`.** Remove the `factory` symlink, the `factory init|config|project|serve|up|agents` calls and the old unit starts from `go/internal/install/install.go` and `plugins/hivemill/scripts/install.py`; remove the factory unit lines from `systemd/install.sh`; fix `install.yml` triggers; adjust `test_install`, `test_hivemill_install`, `ci/freshbox_test.py`, `ci/install_container_test.py`, and `go/internal/install/bootunits_test.go`. Files: about 10 edited. Edits: about 280. Split in two if it passes 300: (3a) Go install and its tests, (3b) the shell, Python shim and CI scripts. Workflows: **yes, T3** (`install.yml`).
 4. **Go outer layer.** Delete `go/cmd/factory` (3), `go/internal/cli` (4,365), `go/internal/factorytest` (221) and `go/internal/web` (215, imported only by `factorytest/scout`). Before this step, move or drop the `guard1`, `guard2`, `guardtools` and `installer` coverage as decided above. Files: 4,804. Edits: about 40 (`test_guard_build`'s `CLI_GO_CMDS_KNOWN`, `tests/test_tmp_leftover_sweep.py`). Workflows: no (`go build ./...` and `go test ./...` need no edit).
-5. **Go inner packages.** Delete `go/internal/tick` (123), `spawn` (112), `scout` (27), `skilleval` (9), `retro` (5), `factorydb` (4), `store` (10), `digest` (7), `schedule` (6), `herdr` (4), `holdexpiry` (4), `identity` (3), `stuckpr` (3), `spendalert` (2), `agentruntime` (2), `cursorharness` (2), `sandbox` (26), `kit/clean` (24) and `launchd` (2; dead code, only its own test imports it). Keep the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) and the `launchd/` daemon, digest and health plist templates. Delete the serve, herdr-server, tick and up plists once step 3 has fixed the install boot-unit tests. Files: about 375 plus 4 plists. Edits: about 30 (`macbox/envlist_test.go`). Workflows: no.
-6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the 106 old-chain tests (web 35, scout 21, skilleval 10, retro 2, other 38), the web and scout/skilleval fixtures (39), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
+5. **Go inner packages.** Delete `go/internal/tick` (123), `spawn` (112), `scout` (27), `skilleval` (9), `retro` (5), `factorydb` (4), `store` (10), `digest` (7), `schedule` (6), `herdr` (4), `holdexpiry` (4), `identity` (3), `stuckpr` (3), `spendalert` (2), `agentruntime` (2), `cursorharness` (2), `sandbox` (26), `kit/clean` (24) and `launchd` (2; dead code, only its own test imports it). Keep the `hivemill launchd` command (`go/cmd/hivemill/admin.go`) and the `launchd/` daemon, digest, health and obs plist templates (the serve, herdr-server, tick and up templates are already deleted). Files: about 375. Edits: about 30 (`macbox/envlist_test.go`). Workflows: no.
+6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the remaining old-chain tests (steps 6a and 6b retired the web, scout, skilleval and retro tests and fixtures), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
+   - **6a, retired web tests and their obsolete visual-QA tool.** Deleted: the tests whose only subject is `web/` or `ci/{screenshots,visual_qa,web_render_bench,demo_seed,profile_baseline}.py` (36 files) and the web fixtures `tests/fixtures/{web,web_tokens,adoption,context}` (28 files); edited 10 kept tests that imported `web`. The obsolete `ci/visual_qa.py` tool is also removed because it imported a deleted test module; other sources stay for step 6. Some deleted files also tested old-chain code in `bin/` that still ships until step 6: `test_utilization.py` (`factory res` utilization lines, tick sampling), `test_web_server.py` (the `factory serve` bind refusal) and the `web/tokens.py` tests (goal token tallies). Until then `web/` and these tools have no tests of their own, `ci/affected.py` (`QUICK_SKIP`) and the scrub allowlists still name deleted files.
+   **6b (done early, T-2247).** The Python tests whose only subject was `scout/`, `skilleval/` or `retro/`, their fixtures, and their `ci/shard_timings.json`, scrub allowlist and lint-list entries are gone, so CI is shorter before the source goes. The source trees stay until step 6. Shared sandbox test setup moved to `tests/sandbox_prep.py`.
 7. **Settings templates.** Delete `roles/settings/*.json.in` (14) after replacing the `--roles all` derivation in `ci/guard_diff.py` and its tests (route 6). Files: 14 deleted, about 4 edited. Edits: about 150. Workflows: no (check the `tests.yml` guard jobs that call `guard_diff`; if one lists a `roles/settings` path, mark this step **T3**).
 8. **Docs.** Delete or archive the pages under "Legacy pipeline (paused)" in `docs/README.md` and fix the index. A separate pass; it does not change code.
 
 Order is forced by: delete a layer only after its importers; delete `factorytest` as one unit (test-import cycle); do steps 2 and 3 before `bin/` and the units go (step 6); step 4 before step 5. Step 1 is independent.
+
+## Step 5b completion
+
+The unused `go/internal/spawn` and `go/internal/sandbox` packages are removed.
+The guard suite still renders every retained role settings template using a test-only
+renderer in `go/internal/guard/settings_render_test.go`, including JSON escaping,
+invalid-JSON refusal and unknown-token refusal. No role templates or guard rules
+were removed. The current runner owns session launch and isolation.
+
+## Retained validation callers (T-2249)
+
+The release checker now builds and tests the Go runner and Go public-text guard.
+The old demo seeder, screenshot/video tools, web renderer benchmark and Python release
+checker are retired with their dedicated tests. Current observability screenshots use
+`ci/obs_screens.sh`; the browser release pin remains independently recorded under
+`go/internal/cdp/testdata/`. The retained environment helper still has its own tests.
+The Go inbox-hook tests use explicit outcomes rather than the Python reference.
+
+T-2249 continuation: `hivemill affected --run` now executes Go tests directly;
+its runtime no longer imports the Python load gate or unittest runner. The
+optional legacy tier smoke configuration is read through the Go SQLite driver.
+Legacy source-selection helpers and their parity coverage remain until their
+classification consumers migrate. This does not yet complete T-2249.
+
+T-2249 continuation: the Go test-count command no longer imports Python unittest
+modules. Its count/check tests use native fixtures and explicit expected verdicts;
+the legacy Python script remains until the old gate harness callers are removed.
+
+T-2249 continuation: removed `go/cmd/ci-shard` and its private implementation and
+Python-parity tests. No current source, workflow, installer, or runtime caller
+remained; only the historical changelog named the command. Current CI and remote
+gates run Go packages directly. The Python shard harness is a separate remaining
+cleanup item, not an active dependency of a Go executable.
+
+T-2249 continuation: CI planning no longer reads Python test names, source
+mentions, imports, or smoke configuration. Removed the unreferenced Python
+module selector and its obsolete tests. The CI classifier uses native Go plans
+and expected-outcome tests, including its trusted-base build. Shared Python
+source parsing remains only for the separate risk classifier and must still be
+addressed before declaring the migration complete.
+
+T-2249 continuation: default risk rules now explicitly protect native gate,
+merge, judge, configuration, state, installer, and CI-tool paths. Go and plugin
+Markdown cannot take the docs-only tier. All existing sensitive paths,
+definitions, thresholds, and test rules remain intact; removing obsolete
+source-level rules is still a separate migration step. Repository, embedded,
+and test-fixture rule copies are checked together.
+
+T-2249 continuation: retired the Python PR gate and its five dedicated tests.
+Neither live factory project configuration nor repository runtime/workflow code
+called it. Native validation tests include a dependency change whose consumer
+test fails; full-package execution replaces the old selective algorithm. The
+local-gate guide now points to native validation and the owner-installed gate.
+
+### Legacy gate-run test retirement
+
+The retained `test_gate_run.py` suite has been removed. Its 38 cases exercised
+`factory gate run/show/list`, director-role project updates, `gate_runs`, legacy
+slot acquisition and Python fast-gate selection. These are legacy command and
+storage contracts, not the current `hivemill gate` interface. No other test
+imported its `GateBase` helper.
+
+Current gate behavior remains covered by Go runner tests in `localjob_test.go`
+and `cigate_test.go`: background execution, restart adoption, concurrency limits,
+command/head changes, exit codes, bounded timeout retries, infrastructure holds
+and owner escalation. The native affected-runner and baseline-helper suites
+cover the current validation commands. This retirement does not claim one-to-one
+compatibility with the old gate database or CLI. The remaining Python harness
+and its callers still need retirement before deleting the legacy runtime.
+
+### Legacy hierarchy and spawn tests
+
+Retired `test_orgs.py` (36 collected cases), `test_lead_visibility.py` (7),
+`test_model_routing.py` (11), and `test_cursor_pane_limits.py` (3). These exercised
+legacy org-prefixed role spawning, hierarchy message routing, parked leads,
+role-specific spawn/relaunch configuration and tick-to-director pane alerts.
+No kept tests import their helper classes or functions. Roles, settings, skills
+and their separate tests remain available for experimentation.
+
+This does not remove current model or resource protections: Go runner tests
+retain model/Fable refusal, planner settings, usage caps and multi-machine usage
+selection. `go/internal/tokens/cursorlimits_test.go` retains the native pane-limit
+parser cases. These native contracts replace the old orchestration path; they
+do not promise compatibility with its org commands or team tables.
+
+### Changelog CLI retirement
+
+`ci/changelog.py` and its dedicated 16-test suite are retired. Native changelog
+contracts retain CLI outputs and Unicode behavior; `release_test.go` covers
+version/notes/upgrade/header rejection, range selection, modified/missing output,
+private-path filtering, release-note links and release-workflow ordering. Ten
+Python version/workflow tests moved to those native cases; the six legacy
+`factory --version`/VERSION tests remain until that runtime is retired.
+The unittest import probe now uses the retained scrub test module, and the
+hermetic-Git probe no longer tries to import the deleted changelog module.
+Historical risk-classification filenames are fixtures, not executable callers.
+
+### State loader retirement
+
+`ci/state_load.py` and its 14-test Python suite are retired. Native stateload
+tests retain load/output, malformed input, live-home/line-ending and Unicode
+contracts without Python subprocesses or skips. Additional checks preserve
+existing modern/legacy DB bytes, refuse a live-home symlink, verify actual
+event row counts including empty exports, and reject SQL-shaped column keys
+without leaving a database. QA instructions and their prompt fixture now name
+the native loader. The macOS fixture resolves its temporary-directory symlink
+to match the loader's existing canonical-path output.
+The loader now shares the exporter's dangling-link-aware resolver and refuses
+resolution errors; a regression covers symlink loops as well.
+
+### Publishing helper retirement
+
+`ci/publish_repo.py` and its 25-test Python suite are retired. Native publishing
+contracts retain all six request bodies/order and reference refusals. Additional
+Go tests cover pre-call refusals, malformed frozen configuration/corrupt DB,
+masked scrub errors, idempotent application, failure after the first write,
+dry-run isolation and required-context names matching actual workflow jobs.
+The optional docs-only check is not required protection metadata; a renamed
+required Go job is detected. No metadata or live branch protection is changed.
+Owner publishing instructions and the guard's diagnostic name the native tool.
+
+### Fresh exporter retirement
+
+`ci/fresh_export.py` and its 61-test Python suite are retired. Native coverage
+now includes recorded output/commit/tree contracts; committed-ref/source
+isolation; structure checks; published leak surfaces; unsafe names/gitlinks;
+symlink containment; overlay collision; private-origin parsing and masking;
+slug boundaries; exact history allowlists and owner-term precedence; identity
+masking; Git working-tree encoding; usage and post-extraction cleanup.
+Python-specific monkeypatch tests are replaced by actual refusal/cleanup cases
+and direct structure mutations, not claimed as one-to-one implementation parity.
+The full-source export check is an integration acceptance command: clone HEAD
+locally, give that clone a synthetic private origin, then run `ci-fresh-export`
+with a synthetic public slug and the committed history allowlist. It must report
+zero unallowlisted hits; never publish the temporary result. This runs separately
+from package tests so source-only release archives do not silently skip coverage.
+Historical scanner allowlist entries remain for historical commits; no scanner
+rule or protection is relaxed. Owner docs now use the native command.
+
+### Retained mailbox reader
+
+`hivemill inbox` reads an existing `messages` table without initializing either
+runner or recreating legacy tables. It supports `--all`, `--peek`, `--full`,
+`--limit`, `--show M123`, and privileged `--agent` inspection. Displayed messages
+are acknowledged only for the caller's own mailbox; peek, show and another
+recipient's mailbox never acknowledge. Stale STOP orders retain their earlier-pane
+warning and acknowledgement audit in one transaction. Invalid timestamps remain
+current orders. Missing identity is silent, ambiguous panes are not owners, and
+registered panes cannot claim owner identity. Unlike the legacy command, reading
+another recipient's mailbox explicitly requires owner, boss or director access.
+
+This is preservation of existing mail, not a restored message-routing or agent
+hierarchy. Fresh databases have no messages table and return an empty inbox;
+missing databases are not created. The boss hook now uses this command through the source-validated Go guard.
+
+### Boss inbox hook retirement
+
+The Python boss hook and six dedicated Python hook/settings tests are retired.
+The retained role template invokes a small shell wrapper around the Go hook.
+Native outcome cases preserve empty/failure/Unicode/truncation/bad-input behavior;
+wrapper tests cover missing/stale/crashing binaries and preserve the independent
+permission shim's fail-closed behavior. A real Go hook-to-CLI-to-SQLite test checks
+message injection, acknowledgement and a silent subsequent empty read. The four
+legacy tick badge/nudge tests remain until their old orchestration is retired.
+
+### Cursor adapter retirement
+
+The Python Cursor adapter and its four dedicated suites (27 test methods) are
+retired. The retained shell wrapper invokes the source-validated Go adapter;
+legacy pilot/provisioning callers now generate `sh` commands to that wrapper.
+Missing, stale, crashed, malformed-output or partial-allow failures produce a
+Cursor denial and exit 2. Valid native decisions retain their event-specific
+status and explanation. Permissions and source-stamp checks are unchanged.
+
+The native 40-case corpus preserves payload/decision behavior. Additional tests
+cover wrapper failures and real-binary dispatch; allow/deny/early-deny logs
+without command content; absent/unwritable log invariance; boss-only MCP and
+one forwarding call carrying role/HQ/path; and StrReplace/EditNotebook decoy
+paths. This replaces Python subprocess and monkeypatch tests with native
+protocol and integration checks. Role prompts and skills remain retained.
+
+### Native lesson reads (lifecycle transition in progress)
+
+`hivemill lesson list [--status open|applied|verified] [--role ROLE] [--json]`
+and `hivemill lesson show L-001 [--json]` read the existing lessons, links and
+history. Summaries retain link and recurrence counts; details include rules,
+sources, application and verification metadata, evidence and ordered history.
+Reads neither create legacy lesson tables nor change lesson state. A fresh
+runner returns an empty list; malformed existing tables report an error.
+Workers and the planner may list/show; this grants no lesson mutation commands.
+
+This completes only the read path. Native add/edit/link/apply/verify/reopen and
+post-merge lifecycle integration remain required before deleting the legacy
+lesson implementation or its lifecycle tests. The historical schema fixture
+records the source revision so migration tests can validate existing data.
+
+### Native lesson creation and state changes
+
+The native CLI now supports `lesson add --title TEXT --roles LIST --rule TEXT`,
+`edit ID` with explicit title/roles/what/rule/source fields, `verify ID --evidence
+TEXT`, and `reopen ID --reason TEXT [--source LIST]`. Rule, what, evidence and
+reason also accept their corresponding `--*-file PATH` option (`-` reads stdin;
+only one field may use stdin). Sources are validated and deduplicated; editing
+appends sources and refuses no-op updates. Existing IDs and records are retained.
+
+Owner, boss and director identities can mutate lessons; leads can add/edit/reopen
+but cannot verify. Planner/task identities remain read-only, and unidentified
+agent sessions or sessions claiming owner are refused. Each mutation and its
+audit event commit together; an audit failure rolls back the state change.
+Verification requires an applied lesson and evidence. Reopening increments
+recurrences, clears verification fields and retains the prior application date.
+Only a valid authorized add initializes missing lesson tables.
+
+Link/apply and automatic post-merge application are still pending. There is no
+native command to mark a lesson applied without the forthcoming merged-link
+checks. Legacy lesson lifecycle tests remain until that integration is complete.
+
+### Native lesson links and application
+
+`hivemill lesson link ID (--task TASK|--pr URL) [--via METHOD]` and `lesson apply
+ID [--note TEXT]` now validate application evidence. A task's done flag is not
+proof: a successful non-evaluation native merged run supplies its PR and merge
+time; only tasks with no native run may use a historical judge merge verdict.
+Direct PR links query GitHub and require a matching canonical URL plus a valid
+merge timestamp. Every link must be merged before application.
+
+Application checks the lesson and link snapshot again inside its transaction,
+then commits link stamps, applied state and audit together. Failures leave state
+unchanged. Duplicate links are refused; adding new work to an applied or verified
+lesson requires reopening first (stricter than the legacy CLI). Worker and planner
+mutation restrictions remain; lead access includes link/apply but not verify.
+Automatic post-merge application is still pending. Legacy lifecycle coverage is
+retained until that integration and its failure/retry behavior are validated.
+
+### Automatic post-merge lessons
+
+Confirmed native merges stamp matching pending task or PR links and apply an
+open lesson only when all its links have valid merge timestamps. Stamping,
+application and the lesson audit event share a transaction. An error rolls back
+the lesson update, logs `lesson.merge_failed`, and leaves the confirmed PR merge
+unchanged. A subsequent runner pass finds pending links and persisted merged
+runs, locks the task, rereads its current state and retries without GitHub calls
+or new agents. Interrupted processes need no in-memory retry marker.
+
+Replay is idempotent: only newly stamped links can trigger auto-application, so
+an owner reopening a lesson is not undone by replaying the old merge. Multiple
+links wait for the final confirmed merge; mismatched PRs and evaluation runs
+cannot provide automatic proof. Existing completed links are not processed again.
+Fresh databases without lessons remain untouched. Remaining legacy lesson tests
+still cover old orchestration and should be audited before retirement.
+
+### Native lesson digest
+
+The native daily digest now includes new, applied and verified lessons, linked
+PRs, verification evidence and current open/awaiting-verification counts. Both
+Markdown and JSON expose this section. Unlike the old rolling-window digest,
+changes use the native digest's selected local calendar day (inclusive start,
+exclusive next midnight); backlog counts describe current state. Application
+and verification dates are retained record fields, not a reconstruction of every
+historical recurrence. Missing or empty lesson storage omits the section without
+creating tables; malformed storage returns an error rather than hiding lessons.
+Native tests cover date boundaries with timezone conversion, evidence formatting,
+PR links, JSON counts, read-only behavior, empty storage and schema errors.
+Legacy role-relaunch notifications are separate old-orchestration behavior; this
+change does not recreate persistent-role dispatch or remove role templates.
+
+The two old `DigestTests` methods and their date helper are removed in favor of
+`TestDigestLessonsDayAndBacklog` and `TestDigestLessonsAbsentEmptyAndMalformed`.
+The old `--goal` digest exclusion is not recreated: native digest has no goal
+filter. The lifecycle, merge-hook and role-notification tests remain for their
+separate coverage audit.
+
+### Legacy lesson harness retirement
+
+Removed the remaining 29 methods in `tests/test_lessons_flow.py` and its timing
+entry after native lifecycle, merge reconciliation and digest coverage landed.
+No kept tests import this file's helpers. Coverage mapping:
+
+| Retired group | Native coverage or retirement reason |
+| --- | --- |
+| LifecycleTests (8) | `lesson_change_test.go`, `lesson_links_test.go`, and CLI `lesson_test.go`: help/usage, historical records, links/merge evidence, apply/verify/reopen, validation and permissions. |
+| JudgeHookTests lesson cases (5) | `lesson_merge_test.go`: multi-link application, unrelated merges, output stability, rollback, preserved merge outcome and restart retry. Native failure tests inject audit failure, not the retired role-files query failure. |
+| JudgeHookTests role notices (8) | Retired old judge-to-director/boss persistent-role relaunch notifications, including hook-versus-prompt file classification. Native runner does not run that hierarchy. |
+| CollapseTests (8) | Retired old mailbox notice coalescing, unread/read distinction, relaunch-line preservation and notification helper failure. No equivalent hierarchy messaging is recreated. |
+
+New native permission matrices exercise six mutation actions across 13 worker
+and planner roles, both through the CLI and directly through Runner. Denials
+leave lesson data unchanged and make no GitHub calls. Successful unrelated merges
+leave a fully linked but unapplied lesson open. CLI help succeeds through the
+global help handler; invalid arguments still fail. Current safety differences
+remain intentional: task `done` alone is not merge evidence, native failed/eval
+runs block historical fallback, apply updates are atomic, and linking applied
+lessons requires reopening. Roles, settings, skills and native inbox remain;
+retiring hierarchy notification tests does not delete those retained assets.
+
+### Retired tick mailbox and serve-reaper tests
+
+Removed `test_boss_mail.py` (4 tick-only cases) and `test_serve_reap.py` (20
+cases), plus timing entries. No remaining test imports their fixtures. The
+mailbox tests checked tick-driven pane badges and boss/director/lead nudges;
+native inbox reading and acknowledgement remain covered by `internal/inbox`
+and the native boss hook tests. Role templates and settings are retained.
+
+The serve tests exercised the old Python `factory serve` TTL, stray-server
+attribution, termination/escalation, live-home/MainPID/cgroup exclusions, PID
+reuse and scan throttling. Native runner has neither that server nor the tick
+reaper, so these are retired behavior, not claimed native parity. Current cleanup
+protections remain in `hm/clean_test.go` (live or uninspectable processes, dirty
+worktrees, unsaved commits and dry-run) and `hm/localjob_test.go` (owned job groups,
+restart adoption, leftovers, unreaped wrapper and reused PID safety). These suites
+are validated for this retirement. `docs/demo-data.md` is explicitly historical;
+it must not direct operators to removed seed tools or old tick cleanup.
+
+### Researcher role contracts without the legacy harness
+
+`guard/researcher_role_test.go` preserves all three prompt/settings tests from
+`test_researcher_role.py`: exact-once safety/source instructions, byte budgets,
+and rendered settings for repository write/merge/spawn restrictions, web access,
+research-directory editing and the researcher hook identity. The original three
+Python checks passed before replacement; native tests use the existing Go
+settings-template test renderer. Role and settings files are unchanged.
+
+The seven old spawn/relaunch cases are retired with that hierarchy: per-task
+research-directory allocation, spawn-time directory validation, explicit cwd,
+relaunch and task requirements. This does not claim that native runner recreates
+that role-specific allocation workflow. Retained native researcher guard cases
+in `g2b_test.go` continue to exercise public clones, path confinement, symlink
+escapes, write/secret restrictions and other-role isolation. The obsolete test
+file and timing entry are removed; `sandbox_prep` stays because other tests still
+import it. Researcher prompts, settings and research skills remain available.
+
+### Staff-engineer role contracts without on-demand spawning
+
+Retired `test_staff_engineer.py` (23 methods) and its timing entry. Four retained
+settings/prompt methods passed in Python before replacement. Native
+`guard/staff_role_test.go` preserves deny permissions, role identity, socket
+matching, hook equivalence with reviewer except the role argument, no PR-comment
+instructions, report/message guidance, prompt length and common escalation rules.
+The old common-rule test also inspected `ON_DEMAND_CALLERS`; that source assertion
+is retired with the old dispatcher, while the prompt restriction is retained.
+
+Native `cmd/hivemill/staff_role_test.go` replaces the command-refusal safety check
+with owner-operation denials and unchanged-data assertions. The other eighteen
+methods cover retired spawn/model selection, on-demand messages, pane reuse,
+queue claims, tick retries, persistence classification and claim-window timing.
+Those mechanisms are not recreated. Current native role authorization applies
+before command dispatch, including refusals of old spawn/judge/verdict commands.
+No kept tests import this file's helpers. Retained role/settings/skill files and
+production code are unchanged; native guard and CLI suites validate this change.
+
+### Scout/evaluator native assets and guard contracts
+
+Native `guard/scout_evaluator_role_test.go` preserves prompt existence/budgets,
+common role-table entries, settings deny/allow baselines, role identity, socket
+isolation and hook binding. The four original asset tests passed before their
+replacement. The native hook cases preserve all five old guard-test groups:
+agent-control refusal, scout command permissions, evaluator temporary-home
+requirements, all 22 environment-token denial spellings and allowed temporary
+home overrides, plus other-role isolation. These test guard decisions only;
+allowing a historical command does not claim that its old runtime still exists.
+No production guard rule, role, setting or skill changes.
+
+Eleven methods are removed from `test_roles_scout_evaluator.py`: four asset and
+five guard methods have native coverage; two old role/model-table and persistent
+classification methods are retired with the old dispatcher. The eight remaining
+spawn, command-refusal and evaluator runtime-home tests are deliberately retained
+for a separate audit. In particular, guard coverage does not replace the runtime's
+pre-database-access evaluator-home restriction. The Python helper's direct hook
+invocation is no longer needed; native cases invoke HookMain with isolated
+account/home fixtures and restore the environment after each call.
+
+### Native evaluator home tripwire
+
+The native CLI now checks `FACTORY_ROLE=evaluator` before command dispatch or
+opening a database, including the early inbox path. It refuses unset/blank
+`FACTORY_HOME`, default or trusted configured live homes and their resolved
+aliases, and path-resolution errors. Live homes come from the account record,
+not caller-controlled `HOME`. This is the old runtime's second-layer tripwire;
+it is not a substitute for sandboxing or trusted role identity.
+
+Evaluator calls never forward to a coordinator, because clone forwarding can
+replace the temporary home with the live coordinator home. They run locally
+through the same check. Evaluators also cannot use init, machine, launchd or
+local entry points that bypass normal database-backed role checks or select a
+different destination. Explicit non-live homes remain usable for permitted reads;
+other roles retain their existing behavior.
+
+Native tests cover default/configured live homes, dangling aliases, trailing
+slashes, dot segments, loops, spoofed HOME, early inbox/init/local refusal,
+no destination creation, no forwarding, temporary-home reads, and scout/evaluator
+owner-operation refusals. The remaining eight Python role methods and timing
+entry are removed: three runtime-home cases and one refusal matrix have native
+coverage; three old spawn cases and scout completion-to-director messaging are
+retired. Role assets and guard policies remain unchanged.
+
+### Retained prompt assets without the old renderer
+
+Removed `test_cursor_workspace.py` (5 methods), `test_cursor_harness.py` (1)
+and their timing entries. All six original tests passed before replacement.
+Native `guard/role_prompt_contract_test.go` checks the same Cursor coder required
+and forbidden strings, relative length and ordered steps; shared roles exclude
+Cursor-layer references, required roles exist and role/golden filename sets match.
+Every retained common-plus-role byte is compared to its existing golden section.
+No role or golden fixture changes are included.
+
+Old `cursor_prompt` v1/v2 renderer selection, kickoff construction and its mocked
+mutation case are retired with the old spawn path. Golden kickoff prefixes and
+org suffixes remain historical context, not native runtime promises. The updated
+Cursor document labels the old workflow historical and gives native checks for
+intentional asset edits. Removing these tests eliminates one `AlertCase` consumer;
+`test_goal_tokens.py` still imports that helper and needs its own budget audit.
+
+### Native goal token-limit administration
+
+`hivemill goal edit G-001 --token-limit N` edits the existing advisory token limit;
+zero stores NULL and clears it. `goal show` displays a positive limit as advisory.
+Owner outside an agent session, boss and director identities may edit; leads,
+workers, planner and unknown agent sessions may not. Limit changes and their
+audit event commit together. Negative/missing/malformed values are refused.
+Older databases without `goals.token_limit` gain that nullable column; existing
+limits are preserved. Native tests cover permissions, migration idempotence,
+validation, display/clear and rollback on audit failure.
+
+This completes administration only: per-goal token accounting and the 80% warning
+still require native integration. No legacy goal-token tests are removed yet.
+Task, project-day and weekly USD caps are separate existing controls; a displayed
+token limit is not a new hard stop or a claim that its warning is already active.

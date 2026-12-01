@@ -179,19 +179,16 @@ func TestRiskyPathsAreLarge(t *testing.T) {
 	}
 }
 
-func TestJudgeDefIsLarge(t *testing.T) {
+func TestNativeGuardIsLarge(t *testing.T) {
 	r := newRepo(t)
-	r.write("bin/factory_cli.py", "x = 1\n")
+	r.write("go/internal/guard/check.go", "package guard\n")
 	r.commit()
 	r.base = r.git("rev-parse", "HEAD")
-	r.write("bin/factory", "#!/usr/bin/env python3\n")
-	r.commit()
-	r.base = r.git("rev-parse", "HEAD")
-	r.write("bin/factory", "#!/usr/bin/env python3\ndef judge_merge():\n    pass\n")
+	r.write("go/internal/guard/check.go", "package guard\n// tighten check\n")
 	r.commit()
 	res := Select(r.dir, r.base, "HEAD")
-	if res.Class != "large" || res.Checks != "full" || res.Lines > 40 || !strings.Contains(res.Reason, "judge_merge") {
-		t.Fatalf("judge_ def: got %+v, want large/full on a small diff", res)
+	if res.Class != "large" || res.Checks != "full" || res.Lines > 40 || !strings.Contains(res.Reason, "risky path") {
+		t.Fatalf("native guard: got %+v, want large/full on a small diff", res)
 	}
 }
 
