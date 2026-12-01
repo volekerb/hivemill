@@ -132,3 +132,22 @@ precedence over a stale task status. Ready work or an active goal needing planni
 still makes starvation observable. Specific CI, held-question, and queue-blocker
 alerts remain responsible for why waiting work has not progressed; their timing
 and delivery are unchanged. No roles, settings, skills, or resource caps change.
+
+## Remaining legacy test slots
+
+While the Python harness still has callers, its complete runs must continue to
+hold a host-wide slot. The former fixed threshold of 50 factory-test modules
+outlived the shrinking suite. `tests/_slot.py` now derives a conservative threshold
+from remaining top-level `FactoryTestCase` modules, capped at 50 and below the
+remaining count. It inspects syntax without importing tests. An unreadable or
+invalid inventory takes a slot from the first module. Existing CI and parent-held
+slot exemptions, load checks, wait behavior, and flock ownership are unchanged.
+
+Fifteen tests of retired `factory res`, spawn/relaunch load gates, the old prcheck
+loop, and deleted `ci/guard_diff.py` were removed from the mixed slot/load modules.
+The 24 remaining tests cover the still-used helper, affected-selection caller,
+and shrinking-suite safeguard. This is temporary protection, not a new Python
+runtime dependency: `tests/harness.py`, `tests/gate_shards.py`, `ci/affected.py`,
+and the legacy CLI still call the helper. Remove it only with those consumers.
+Native runner controls remain independent: `local_ci_jobs` bounds jobs per machine;
+placement and proof fallback use native load readings and have their own Go tests.
