@@ -21,7 +21,7 @@ func openSchedTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "factory.db")
-	base, err := os.ReadFile(filepath.Join("..", "cli", "testdata", "golden", "base.sql"))
+	base, err := os.ReadFile(filepath.Join("..", "tick", "testdata", "golden", "base.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
