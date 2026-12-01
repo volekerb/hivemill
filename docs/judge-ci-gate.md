@@ -55,4 +55,6 @@ Under `none`, after a run merges, `hivemill` runs the project's `gate_cmd` on th
 - Exit 0 clears the repo's red-main record when that record is for this head or an older one.
 - Any other exit sets the record (`by: main_ci`), emits `main_ci.red` and alerts the owner with the head and the PRs merged since the last green main head. A first timeout is queued again.
 - `red_main_freeze=1` is what holds merges on that record. The Python tick leaves a `by: main_ci` record alone: only a green main job clears it.
+- The `factory redmain fix <OWNER/NAME> <T-id>` task may merge while main is red. `auto_revert` does not act on a `by: main_ci` record.
+- If the project leaves `ci_gate none` or empties `gate_cmd`, the record is handed to the Python tick (`by: main_ci_off`).
 - A job that is lost twice, or whose worktree cannot be made, alerts the owner and says nothing about main.

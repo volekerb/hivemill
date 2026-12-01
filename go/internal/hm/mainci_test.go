@@ -95,7 +95,8 @@ func TestMainCIRedSetsRedMain(t *testing.T) {
 	f.r.sweepLocalCI() // green: PR 7 is not blamed later
 	git := f.r.Tools.Git
 	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
-		if args[0] == "merge-base" && args[2] != headA {
+		rank := map[string]int{headA: 1, headC: 2, headD: 3}
+		if args[0] == "merge-base" && rank[args[2]] > rank[args[3]] {
 			return 1, "", ""
 		}
 		return git(dir, args...)
@@ -120,6 +121,21 @@ func TestMainCIRedSetsRedMain(t *testing.T) {
 		t.Errorf("alert feed %q %v", ref, err)
 	}
 
+	// a stale result of an older head changes nothing once a newer one passed
+	m, err := f.r.readMainCI("www")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Green = headD
+	f.r.saveMainCI(m)
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if n := len(mainEvents(t, f.r, "main_ci.red")); n != 1 || len(f.r.ciJobs()) != 0 {
+		t.Fatalf("stale head: %d red events, jobs %v", n, f.mainJobs())
+	}
+	m.Green = headA
+	f.r.saveMainCI(m)
+
 	// the named fix task stays, and the PRs add up until main is green again
 	if err := f.s.SetRedMainFix("zz-test/www", "T-0009"); err != nil {
 		t.Fatal(err)
@@ -131,6 +147,19 @@ func TestMainCIRedSetsRedMain(t *testing.T) {
 	if st["sha"] != headD || st["task"] != "T-0009" || !strings.Contains(string(b), `"prs":[8,9]`) {
 		t.Errorf("record %v, event %s", st, b)
 	}
+
+	// with ci_gate switched off main_ci, the push-run monitor gets the record
+	ciGate := func(v string) {
+		if _, err := f.s.db.Exec(`UPDATE projects SET ci_gate=? WHERE id='www'`, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ciGate("pr")
+	f.r.sweepLocalCI()
+	if st, red := f.s.RedMain("zz-test/www"); !red || st["by"] != "main_ci_off" {
+		t.Errorf("handed over: %v", st)
+	}
+	ciGate("none")
 
 	// a first timeout is queued again, a second one is red
 	if err := f.s.SetRedMain("zz-test/www", nil); err != nil {
@@ -189,6 +218,14 @@ func TestMainCIGreenClearsRedMain(t *testing.T) {
 func TestMainCINewerHeadReplacesQueued(t *testing.T) {
 	f, dir := jobFake(t)
 	f.factoryCfg(t, "local_ci_jobs", "3")
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		rank := map[string]int{headA: 1, headC: 2, headD: 3}
+		if args[0] == "merge-base" && rank[args[2]] > rank[args[3]] {
+			return 1, "", ""
+		}
+		return git(dir, args...)
+	}
 	f.mergeRun("1", headA)
 	waitFor(t, "gate_cmd", func() bool { return started(dir) == "main-www" })
 	f.mergeRun("2", headC)

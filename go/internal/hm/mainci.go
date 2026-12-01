@@ -142,7 +142,7 @@ func (r *Runner) queueMainCI(m *mainCI) {
 		case x.Main != m.Project:
 		case x.key() == j.key() && !x.Dropped && x.Cmd == cmd && x.LimitS == j.LimitS:
 			queued = true
-		case x.Started.IsZero() || x.key() == j.key():
+		case x.Started.IsZero() && x.Failed == "" || x.key() == j.key(): // a failed one is reported first
 			r.dropCIJob(x)
 		}
 	}
@@ -192,12 +192,26 @@ func (r *Runner) sweepMainCI() {
 				r.adoptMainCI(m, j)
 			}
 		}
+		r.handOverRed(m)
 		if m.Want {
 			r.queueMainCI(m)
 		}
 		r.saveMainCI(m)
 	}
 	r.scheduleMainCI()
+}
+
+// handOverRed: with no main job any more nothing here would ever clear the record, so the push-run monitor gets it.
+func (r *Runner) handOverRed(m *mainCI) {
+	if _, _, ok, err := r.mainGate(m.Project); err != nil || ok {
+		return
+	}
+	if st, red := r.Store.RedMain(m.Slug); red && st["by"] == mainCIBy {
+		st["by"] = mainCIBy + "_off"
+		if err := r.Store.SetRedMain(m.Slug, st); err != nil {
+			r.printf("main CI %s: %v\n", m.Project, err)
+		}
+	}
 }
 
 func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
@@ -219,9 +233,13 @@ func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
 		r.dropCIJob(j)
 		return
 	}
+	if m.Green != "" && m.Green != j.Head && r.covers(m.Repo, j.Head, m.Green) {
+		r.dropCIJob(j) // a newer head already passed
+		return
+	}
 	if r.requeueMainTimeout(j, rc) {
-		// a newer head already waits: it replaces this one
-		if slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == j.Main && x.key() != j.key() && x.Started.IsZero() }) {
+		// a job for a newer head replaces this one
+		if slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == j.Main && x.key() != j.key() && x.Queued.After(j.Queued) }) {
 			r.dropCIJob(j)
 		}
 		return
@@ -284,6 +302,9 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 	prs := []int{}
 	var names []string
 	for _, x := range m.Merged {
+		if x.SHA != "" && !r.covers(m.Repo, x.SHA, j.Head) {
+			continue // merged after the tested head
+		}
 		prs = append(prs, x.PR)
 		names = append(names, "#"+strconv.Itoa(x.PR))
 	}
@@ -293,8 +314,8 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 	if len(names) > 0 {
 		merged = strings.Join(names, ", ")
 	}
-	text := fmt.Sprintf("red main %s: gate_cmd exit %d on head %.12s; merged since the last green main head: %s; log %s",
-		m.Slug, rc, j.Head, merged, log)
+	text := fmt.Sprintf("red main %s: gate_cmd exit %d on head %.12s; merged since the last green main head: %s; log %s; `factory redmain fix %s <T-id>` names the task that may merge",
+		m.Slug, rc, j.Head, merged, log, m.Slug)
 	if err := r.Store.AlertFeed("red-main", fmt.Sprintf("%s@%.12s", m.Slug, j.Head), ""); err != nil {
 		r.printf("main CI %s: %v\n", m.Project, err)
 	}

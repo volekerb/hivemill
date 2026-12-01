@@ -9087,7 +9087,8 @@ def red_main_refusal(con, slugs, task_id=None):
     for slug in slugs:
         st = red_main_state(con, slug)
         if st and not (task_id and st.get("task") == task_id):
-            return f"red main: run {st.get('run')} on {slug} failed ({st.get('url') or 'no url'}); merges wait for a green push run"
+            wait = ("a green gate_cmd run on main or the `factory redmain fix` task" if st.get("by") == "main_ci" else "a green push run")
+            return f"red main: run {st.get('run')} on {slug} failed ({st.get('url') or 'no url'}); merges wait for {wait}"
     return None
 
 
@@ -9249,7 +9250,8 @@ def red_main_check(con):
     try:
         t = time.time()
         last = con.execute("SELECT ts FROM throttle WHERE key='red-main'").fetchone()
-        any_red = con.execute("SELECT 1 FROM config WHERE key GLOB 'red_main:*' AND value!='' LIMIT 1").fetchone()
+        # a main_ci record is not polled here, so it must not lift the interval
+        any_red = con.execute("""SELECT 1 FROM config WHERE key GLOB 'red_main:*' AND value!='' AND value NOT LIKE '%"main_ci"%' LIMIT 1""").fetchone()
         if not any_red and last and t - float(last["ts"]) < float(cfg(con, "red_main_interval_s")):
             return
         con.execute("INSERT INTO throttle(key,ts) VALUES('red-main',?) ON CONFLICT(key) DO UPDATE SET ts=excluded.ts", (str(t),))

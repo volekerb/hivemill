@@ -29,8 +29,9 @@ type MergeInput struct {
 	BehindOK       bool     `json:"behind_ok"` // stale_policy behind_ok holds: merge behind main without a refresh (docs/stale-policy.md)
 	Frozen         bool     `json:"frozen"`
 	RedMain        bool     `json:"red_main"`
-	FixTask        bool     `json:"fix_task"` // this task is the named red-main fix task
-	MainRun        string   `json:"main_run"` // newest main push run for main's head: green | red | pending | none | unknown
+	FixTask        bool     `json:"fix_task"`          // this task is the named red-main fix task
+	MainCI         bool     `json:"main_ci,omitempty"` // the red-main record is from gate_cmd on main
+	MainRun        string   `json:"main_run"`          // newest main push run for main's head: green | red | pending | none | unknown
 	IdentityOK     bool     `json:"identity_ok"`
 	PublicTextOK   bool     `json:"public_text_ok"`
 	PublicTextNote string   `json:"public_text_note,omitempty"`
@@ -84,6 +85,9 @@ func Decide(in MergeInput) MergeDecision {
 	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && in.T3Auto):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
+		if in.MainCI {
+			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `factory redmain fix` task"}
+		}
 		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
@@ -129,6 +133,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	if st, red := r.Store.RedMain(slug); red && r.Store.FactoryCfg("red_main_freeze") == "1" {
 		in.RedMain = true
 		in.FixTask = fmt.Sprint(st["task"]) == run.Task
+		in.MainCI = st["by"] == mainCIBy
 	}
 	wt, base := run.coordWT(), run.Base
 	r.Tools.Git(wt, "fetch", "-q", "origin", base)
@@ -682,7 +687,8 @@ func (r *Runner) RevertCheck() error {
 			continue
 		}
 		st, red := r.Store.RedMain(strings.ToLower(x.Repo))
-		if !red || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
+		// a record of the main gate job ("by" set) is not auto-reverted: it may cover several merges, or a flake
+		if !red || st["by"] != nil || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
 			continue
 		}
 		newer := false
