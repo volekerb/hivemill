@@ -19,7 +19,6 @@
  "test_git_env_hermetic.py": 6.6,
  "test_git_hardening.py": 20.7,
  "test_goal_plugin_content.py": 0.0,
- "test_goal_tokens.py": 1.6,
  "test_guard_build.py": 14.8,
  "test_guard_factory_cli.py": 2.5,
  "test_guard_golden.py": 1.5,
