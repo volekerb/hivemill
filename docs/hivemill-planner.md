@@ -29,6 +29,12 @@ The daemon runs `PlannerPass` after every pass:
    - At most one wake per `planner_wake_gap_s` (600). It never types into a working planner. A deferred reason stays pending: the cursor moves only after a delivered wake, so the next wake coalesces everything (`task.failed:T-1,T-2`).
 4. The wake is one line: `hivemill-wake v1 at=<utc> asks_open=<n> reasons=<reason> ...`.
 
+## Stuck-session recovery
+
+A work item still open after three deliveries and another `planner_ack_s` (default 900 seconds) triggers a planner restart. A continuously busy planner also restarts when work is due after `planner_busy_max_s` (default 1800 seconds; 0 disables this busy limit). An idle observation or a gap longer than ten minutes resets the busy timer.
+
+The old terminal must be confirmed stopped before a replacement is launched. A failed kill or unavailable terminal listing preserves the restart budget and delivery history for the next pass. Successful termination resumes the planner session and marks open work for redelivery. These recoveries share the `resume_max` rolling 24-hour budget with crash recovery. At the limit the live planner stays running and the owner is alerted once per stuck work item. `planner.restarted` records the cause. The planner acknowledges handled items with `hivemill planner done`; reopening work without resolving its cause can exhaust this budget.
+
 ## Owner queue
 
 ```

@@ -872,6 +872,38 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		}
 	}
 
+	for _, mode := range []string{"kill failed", "still live", "list unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s, f := setup(t, "idle")
+			deliver(t, s, 3, t0)
+			base := r.Tools.HC
+			killed := false
+			r.Tools.HC = func(args ...string) (int, string, string) {
+				if args[0] == "kill" {
+					killed = true
+					if mode == "kill failed" {
+						return 1, "", "unavailable"
+					}
+					if mode == "still live" {
+						return 0, "", ""
+					}
+				}
+				if killed && mode == "list unavailable" && args[0] == "ls" {
+					return 1, "", "unavailable"
+				}
+				return base(args...)
+			}
+			r.PlannerPass(t0.Add(901 * time.Second))
+			if !killed || f.count("run") != 0 || s.Meta("planner_resumes") != "" {
+				t.Fatalf("unconfirmed stop consumed restart: killed=%v runs=%d resumes=%q", killed, f.count("run"), s.Meta("planner_resumes"))
+			}
+			work, err := s.OpenPlannerWork()
+			if err != nil || len(work) != 1 || work[0].Attempts != 3 || work[0].Delivered == "" {
+				t.Fatalf("unconfirmed stop changed deliveries: %+v %v", work, err)
+			}
+		})
+	}
+
 	t.Run("attempts 3", func(t *testing.T) {
 		r, s, f := setup(t, "idle")
 		deliver(t, s, 2, t0)

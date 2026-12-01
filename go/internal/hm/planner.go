@@ -212,7 +212,18 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 		r.alertStuckRows(s, work, stuck, why)
 		return false
 	}
-	r.Close(PlannerName) // a launch adopts a terminal that still runs
+	// StartSession adopts a live terminal. Do not spend a restart or clear work
+	// delivery evidence unless the old terminal is confirmed gone.
+	if rc, _, errText := r.Tools.HC("kill", PlannerName); rc != 0 {
+		r.printf("planner: cannot stop stuck session: %s\n", firstLine(errText))
+		return true
+	}
+	if list, ok := Terminals(r.Tools); !ok || alive(list, true, PlannerName) {
+		r.printf("planner: waiting to confirm stuck session stopped\n")
+		return true
+	}
+	_ = r.Store.AgentEnded(PlannerName)
+	_ = os.RemoveAll(filepath.Join(sessionTmpRoot(r.Env.UserHome), PlannerName))
 	r.plannerRevive(now, why)
 	return true
 }
