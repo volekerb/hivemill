@@ -235,6 +235,9 @@ class GuardBuildTests(FactoryTestCase):
         self.env.sql("INSERT OR REPLACE INTO config(key,value) VALUES('guard_impl','python')")
         with self.factory() as f:
             self.assertEqual(f.write_guard_impl(f.db()), f"go {h}")
+        self.assertEqual(self.env.run("config", "guard_impl").stdout.strip(), "go")  # the old row is moved to go
+        p = self.env.run("config", "--check")
+        self.assertNotIn("guard_impl", p.stdout + p.stderr)
 
     def test_tick_rewrites_the_file(self):
         h = self.commit_go()

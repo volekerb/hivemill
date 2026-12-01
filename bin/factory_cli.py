@@ -3877,16 +3877,26 @@ def build_guard_go(src=None, lib=None, tick=False, go=None, name="worker-guard",
 
 def _build_failed_tail(name):
     """What a failed build leaves running: the shim blocks without a current worker-guard; factory-go falls back."""
-    return "the guard shim blocks until a build succeeds" if name == "worker-guard" else "the guard stays on Python"
+    if name == "worker-guard":
+        return "the guard shim blocks until a build succeeds"
+    if name == CLI_GO_BIN:
+        return "bin/factory stays on Python"
+    return "it is retried after the backoff"
 
 
 def write_guard_impl(con, src=None):
     """Rewrite $FACTORY_HOME/run/guard_impl: "go <srchash>", or "go -" when go/ has no tree (the shim then blocks).
-    The shim reads only the srchash. guard_impl can only be go (G-048), so the DB value is not consulted."""
+    The shim reads only the srchash. guard_impl can only be go (G-048), so the DB value is not consulted; a row
+    left at python or shadow by a factory set up before G-048 is moved to go here (the tick and `factory up`)."""
     srchash = guard_srchash(src)
     line = f"go {srchash or '-'}"
     RUN.mkdir(parents=True, exist_ok=True)
     _write_atomic(RUN / "guard_impl", line + "\n")
+    try:  # after the file, so a busy DB never leaves the flag stale
+        if con.execute("UPDATE config SET value='go' WHERE key='guard_impl' AND value IN ('python','shadow')").rowcount:
+            con.commit()
+    except sqlite3.Error as e:
+        print(f"guard_impl: could not move the old value to go ({e})", file=sys.stderr)
     return line
 
 
