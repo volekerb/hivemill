@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Defaults and pins carried over from install.py.
+// Defaults and pins carried over from the Python installer.
 const (
 	DefaultRepoURL = "https://github.com/volekerb/hivemill.git"
 	DefaultPort    = 8765

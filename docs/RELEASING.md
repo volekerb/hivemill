@@ -68,7 +68,7 @@ Later merges to main do not invalidate the candidate: the tag points at the SHA.
 ## Release steps
 
 1. The director files the release PR task. The coder bumps `VERSION`, writes `ci/release-notes/<version>.md` from `ci/release-notes/TEMPLATE.md`, updates the CHANGELOG header constants in `go/internal/citools/changelog/changelog.go` and, while `ci/changelog.py` still exists, in `ci/changelog.py` too (update both), and runs `GOTOOLCHAIN=local go run ./cmd/ci-changelog --write --file ../CHANGELOG.md` from `go/`.
-   The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the last ref that still carries `plugins/hivemill/scripts/install.py`, the rollback target.
+   The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the previous release tag, the rollback target (v0.5.0 is the last release that carries the Python installer).
 2. The release PR goes through the normal review, QA and judge merge.
 3. The director runs `python3 ci/release_check.py <merge sha>`.
    Or, from G-048 P5c: `go run ./cmd/ci-release-check <merge sha>` from `go/`.
@@ -79,6 +79,8 @@ Later merges to main do not invalidate the candidate: the tag points at the SHA.
 8. The owner closes the released milestone and creates the next one, with the commands the director sends (see [ISSUES.md](ISSUES.md)).
 
 ## Installer binaries
+
+From a source checkout, `plugins/hivemill/scripts/install.sh` builds and runs the current Go installer, so Go must be on PATH. In a packaged plugin without the Go source tree, it delegates to the adjacent verifier and uses the pinned published binary. Source builds never rewrite the published checksums.
 
 `go/cmd/hivemill-install` is the installer that `plugins/hivemill/scripts/install` downloads and runs. The shim refuses any binary whose sha256 is not the one written into it, so the release process must produce byte-identical binaries twice: once locally for the release PR and once in `release.yml`. The build is reproducible with the toolchain pinned in `go/go.mod`:
 
@@ -91,7 +93,7 @@ done
 sha256sum ../dist/hivemill-install-*
 ```
 
-1. In the release PR, run the loop above and write the three hashes into `SHA_LINUX_AMD64`, `SHA_LINUX_ARM64` and `SHA_DARWIN_ARM64` of `plugins/hivemill/scripts/install`, and the version into its `VERSION` line. Until then the lines hold 64 zeros and the shim fails closed.
+1. In the release PR, run the loop above and write the three hashes into `SHA_LINUX_AMD64`, `SHA_LINUX_ARM64` and `SHA_DARWIN_ARM64` of `plugins/hivemill/scripts/install`, and the version into its `VERSION` line. Between releases, retain the hashes of the last published assets; do not replace them with hashes of unpublished development builds. Run `HIVEMILL_VERIFY_RELEASE_PINS=1 go test ./cmd/hivemill-install -run TestShimPinsMatchReproducibleBuild` from `go/` when preparing the release. The release workflow independently enforces the comparison before uploading binaries.
 2. `release.yml` builds the same three binaries with the same flags, prints their sha256, fails if one differs from the value in the shim, and attaches them to the release as `hivemill-install-<os>-<arch>`.
 3. After the tag push, the director checks that the three assets are on the release page and that `sha256sum` of a downloaded asset equals the shim's value.
 

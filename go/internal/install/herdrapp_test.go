@@ -248,6 +248,31 @@ func TestHerdrAppRefusals(t *testing.T) {
 	})
 }
 
+func TestHerdrAppUsageErrorsAndBrokenConfig(t *testing.T) {
+	f, app := herdrFixture(t, mainLayout)
+	for _, args := range [][]string{
+		{"--herdr-app", "--check"},
+		{"--yes", "--factory", "http://x"},
+		{"--dry-run", "--no-sidebar"},
+		{"--herdr-app", "--yes", "--factory", "ftp://x"},
+		{"--herdr-app", "--yes", "--factory", "=http://x"},
+		{"--herdr-app", "--yes", "--factory", "Name=not a url"},
+	} {
+		if rc, out, _ := runMain(t, f, args...); rc != 2 {
+			t.Errorf("%v: rc=%d %s", args, rc, out)
+		}
+	}
+	cfgDir := filepath.Join(f.HomeDir, ".config", "hivemill")
+	mustMkdir(t, cfgDir)
+	mustWrite(t, filepath.Join(cfgDir, "dashboard.json"), "{not json")
+	if rc, out, _ := runMain(t, f, "--yes", "--herdr-app"); rc != 1 || !strings.Contains(out, "RESULT FAIL step=herdr-app-preflight") {
+		t.Errorf("rc=%d %s", rc, out)
+	}
+	if _, err := os.Stat(filepath.Join(app, "layouts", "hivemill.json")); err == nil {
+		t.Error("a broken dashboard.json must stop before anything is written")
+	}
+}
+
 func TestOrderedJSONRoundTrip(t *testing.T) {
 	in := `{"b":1,"a":[true,false,null,"x\n\t\u0001\u007f\u20ac"],"b":2,"n":-0,"f":1e22,"g":1.5e-7,"h":0.0001,"i":-0.0,"e":{},"l":[]}`
 	v, err := decodeOrdered([]byte(in))
