@@ -464,3 +464,22 @@ in `g2b_test.go` continue to exercise public clones, path confinement, symlink
 escapes, write/secret restrictions and other-role isolation. The obsolete test
 file and timing entry are removed; `sandbox_prep` stays because other tests still
 import it. Researcher prompts, settings and research skills remain available.
+
+### Staff-engineer role contracts without on-demand spawning
+
+Retired `test_staff_engineer.py` (23 methods) and its timing entry. Four retained
+settings/prompt methods passed in Python before replacement. Native
+`guard/staff_role_test.go` preserves deny permissions, role identity, socket
+matching, hook equivalence with reviewer except the role argument, no PR-comment
+instructions, report/message guidance, prompt length and common escalation rules.
+The old common-rule test also inspected `ON_DEMAND_CALLERS`; that source assertion
+is retired with the old dispatcher, while the prompt restriction is retained.
+
+Native `cmd/hivemill/staff_role_test.go` replaces the command-refusal safety check
+with owner-operation denials and unchanged-data assertions. The other eighteen
+methods cover retired spawn/model selection, on-demand messages, pane reuse,
+queue claims, tick retries, persistence classification and claim-window timing.
+Those mechanisms are not recreated. Current native role authorization applies
+before command dispatch, including refusals of old spawn/judge/verdict commands.
+No kept tests import this file's helpers. Retained role/settings/skill files and
+production code are unchanged; native guard and CLI suites validate this change.
