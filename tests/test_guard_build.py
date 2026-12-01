@@ -661,6 +661,12 @@ class CliImplTests(FactoryTestCase):
         self.cfg("cli_impl", "shadow")
         want = self.python_answer("whoami")
         log = self.env.home_dir / "logs" / "cli-shadow.log"
+        same = self.lib / "same.out"
+        same.write_text(want.stdout)
+        (self.lib / "factory-go").write_text(f'#!/bin/sh\ncat "{same}"\n')
+        p = self.call("whoami")
+        self.assertEqual((self.impl(p), p.stdout), ("impl=shadow", want.stdout))
+        self.assertFalse(log.exists(), "Go agreed with Python: nothing to log")
         (self.lib / "factory-go").write_text("#!/bin/sh\necho SECRET-GO-TEXT\n")
         (self.lib / "factory-go").chmod(0o755)
         p = self.call("whoami")
