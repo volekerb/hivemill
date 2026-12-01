@@ -50,8 +50,8 @@ Or, from G-048 P5c: `go run ./cmd/ci-release-check <sha> [--version X.Y.Z] [--re
 2. `version`: the version is `X.Y.Z` and equals `VERSION` at the SHA.
 3. `ci-green`: a completed, successful `tests.yml` push run exists for the SHA (push runs on main run the full suite).
 4. `notes`: `GOTOOLCHAIN=local go run ./cmd/ci-changelog --check-version <version>` (from `go/`) passes and the release notes contain 0 placeholders (the FAIL line names each hit with its line number).
-5. `fresh-install-smoke`: from a detached checkout of the SHA, with a temporary `HOME` and `FACTORY_HOME`, `factory --version` prints `hivemill <version>`, `ci/demo_seed.py` succeeds and `factory serve` on the demo home answers HTTP 200. The live factory is never touched.
-6. `public-text`: the public-text guard passes on the release notes. Without owner terms the guard exits 2 and the check fails; it is never skipped.
+5. `fresh-install-smoke`: build the Go runner from the detached candidate checkout, initialize a temporary `HOME` and `FACTORY_HOME` with `hivemill init --no-service`, validate `hivemill obs --json`, then require HTTP 200 from loopback `hivemill obs`. The test server is stopped afterward. The separate version check verifies `VERSION`; no live factory or service is changed.
+6. `public-text`: build `ci-public-text-guard` from the candidate and check the release notes with that Go binary. Without owner terms the guard exits 2 and the check fails; it is never skipped.
 7. `tag-free`: `v<version>` is not on origin yet.
 8. `cursor-runtime`: `scout/cursor_harness.py`, `roles/hooks/cursor-guard-adapter.py` and `scout/agent_runtime.py` exist at the SHA, and runtime resolution matches the contract (empty `agent_runtimes` → pm is Claude; `*=cursor` → coder is Cursor; evaluator stays Claude).
 
