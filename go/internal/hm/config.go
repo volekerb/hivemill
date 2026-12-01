@@ -24,17 +24,18 @@ var Defaults = map[string]string{
 	"task_workflows":       "large", // off | large (4+ criteria, 6+ scope paths or T3) | all
 	"task_workflow_agents": "6",     // at most this many agents per workflow, as the request says
 	// /goal (goal.go): a task session keeps working until its acceptance criteria pass
-	"task_goal":        "1",    // 1: the first prompt of a claude-code task session starts with /goal; 0: no prefix
-	"task_goal_turns":  "60",   // the goal stops after this many turns
-	"gate_max_blocks":  "3",    // Stop-hook blocks per round, then the stop is allowed and the task is FAIL for the owner
-	"gate_wait_s":      "900",  // wait for a test slot before leaving the affected tests to CI
-	"judge_rounds_max": "2",    // judge REJECT rounds before FAIL
-	"ci_rounds_max":    "3",    // red-CI rounds sent back to the session before FAIL
-	"local_ci_jobs":    "1",    // ci_gate none: gate_cmd background jobs running at once per machine; the rest queue
-	"ci_poll_s":        "60",   // a gated run reads its PR at most this often (and once per pass)
-	"ci_timeout_s":     "2700", // checks still pending after this: one owner alert, the run stays
-	"auto_revert":      "off",  // on: a runner merge that turns main red is reverted through a PR
-	"t3_auto_merge":    "on",   // a T3 PR with a judge MERGE merges unless a hard limit holds it (merguard.go); off = held
+	"task_goal":          "1",    // 1: the first prompt of a claude-code task session starts with /goal; 0: no prefix
+	"task_goal_turns":    "60",   // the goal stops after this many turns
+	"gate_max_blocks":    "3",    // Stop-hook blocks per round, then the stop is allowed and the task is FAIL for the owner
+	"gate_wait_s":        "900",  // wait for a test slot before leaving the affected tests to CI
+	"judge_rounds_max":   "2",    // judge REJECT rounds before FAIL
+	"ci_rounds_max":      "3",    // red-CI rounds sent back to the session before FAIL
+	"local_ci_timeout_s": "3600", // fallback when a project has no positive gate_timeout_s
+	"local_ci_jobs":      "1",    // ci_gate none: gate_cmd background jobs running at once per machine; the rest queue
+	"ci_poll_s":          "60",   // a gated run reads its PR at most this often (and once per pass)
+	"ci_timeout_s":       "2700", // checks still pending after this: one owner alert, the run stays
+	"auto_revert":        "off",  // on: a runner merge that turns main red is reverted through a PR
+	"t3_auto_merge":      "on",   // a T3 PR with a judge MERGE merges unless a hard limit holds it (merguard.go); off = held
 	// dispatch caps: active runs may finish; only new runs wait
 	"max_five_hour_pct":        "92",   // plan 5-hour usage at or over this (fresh reading) holds new runs
 	"max_seven_day_pct":        "95",   // plan 7-day usage at or over this holds new runs
@@ -64,9 +65,12 @@ var Defaults = map[string]string{
 	"planner_effort":     "medium",          // its --effort
 	"planner_wake_gap_s": "600",             // at most one wake per this many seconds; reasons in between are coalesced
 	"planner_ack_s":      "900",             // a delivered work item still open after this many seconds is delivered again
-	"idle_alert_min":     "20",              // `health --alert`: no dispatch for this many minutes while an active goal exists
-	"idle_alert_h":       "2",               // used in hours instead when idle_alert_min is 0
-	"ask_alert_h":        "1",               // `health --alert`: open owner questions older than this go out in one digest
+	// a level (queue_low, none_startable, ...) in a wake this recently does not wake again when it flaps away and back; 0 = off
+	"planner_level_quiet_s": "3600",
+	"planner_busy_max_s":    "1800", // a planner not idle for longer while a work item is due is restarted; 0 = no limit
+	"idle_alert_min":        "20",   // `health --alert`: no dispatch for this many minutes while an active goal exists
+	"idle_alert_h":          "2",    // used in hours instead when idle_alert_min is 0
+	"ask_alert_h":           "1",    // `health --alert`: open owner questions older than this go out in one digest
 	// session placement (placement.go, docs/hivemill-machines.md): task sessions on other hc machines
 	"session_machines":     "",     // hc machines for task sessions in order, e.g. worker1,local; empty = local core only
 	"machine_mem_floor_mb": "2500", // a listed machine needs this much MemAvailable to take a new task session

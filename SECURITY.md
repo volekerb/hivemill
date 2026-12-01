@@ -1,5 +1,7 @@
 # Security
 
+The active worker guard is Go-only. The Python implementation and comparison tools are retired; see [the Go corpus checks](docs/guard-diff.md).
+
 This document says what the factory protects, what it does not, and how to report a problem. It is a tripwire-and-guardrails design, not a sandbox. Read the [Known limits](#known-limits) before you run it on a machine you care about.
 
 ## Reporting

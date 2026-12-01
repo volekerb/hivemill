@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import FACTORY_SRC  # noqa: E402
-from test_worker_guard import run_hook  # noqa: E402
+from go_guard import run_hook  # noqa: E402
 
 
 class GuardFactoryCli(unittest.TestCase):

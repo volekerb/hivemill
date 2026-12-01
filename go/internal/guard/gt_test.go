@@ -15,8 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"factory/go/internal/spawn"
 )
 
 // ---- hook runs (main_test.go of guardtools) ---------------------------------------------------------------------
@@ -676,7 +674,7 @@ func gtRenderedSettings(t testing.TB) map[string]gtSettingsFile {
 	out := map[string]gtSettingsFile{}
 	for _, f := range files {
 		role := strings.TrimSuffix(filepath.Base(f), ".json.in")
-		text, ref := spawn.SettingsFromDir(rolesDir, role, spawn.SettingsTokens(gtLiveHome, "/zz", "/zz/.config"))
+		text, ref := gtSettingsFromDir(rolesDir, role, gtLiveHome, "/zz", "/zz/.config")
 		if ref != nil {
 			t.Fatalf("render %s: %v", role, ref)
 		}
@@ -735,7 +733,7 @@ func TestGTPrivGuardSettingsHqRolesRunHqMode(t *testing.T) {
 			continue
 		}
 		// T-1803: the boss hook also passes --role boss (hq_deny_hit needs the role); --hq stays
-		want := "roles/hooks/worker-guard.py --hq"
+		want := "roles/hooks/worker-guard --hq"
 		if role == "boss" {
 			want += " --role boss"
 		}
@@ -809,7 +807,7 @@ func TestGTPrivGuardSettingsHookPathsExist(t *testing.T) {
 	for role, s := range gtRenderedSettings(t) {
 		want := "sh " + gtLiveHome + "/roles/hooks/worker-guard "
 		if gtContains(gtHqRoles, role) {
-			want = "python3 " + gtLiveHome + "/roles/hooks/worker-guard.py"
+			want = "sh " + gtLiveHome + "/roles/hooks/worker-guard "
 		}
 		for _, cmd := range s.bashHookCommands() {
 			if !strings.HasPrefix(cmd, want) {

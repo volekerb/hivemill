@@ -2,9 +2,8 @@ package guard
 
 import (
 	"bytes"
-	"encoding/json"
+	"database/sql"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,22 +21,28 @@ func seedFactoryDB(t *testing.T, stmts ...string) string {
 	if err := os.MkdirAll(filepath.Join(home, "db"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := "import sqlite3, sys\ncon = sqlite3.connect(sys.argv[1])\nfor s in sys.argv[2:]:\n    con.execute(s)\ncon.commit()\ncon.close()\n"
-	out, err := exec.Command("python3", append([]string{"-I", "-c", script, filepath.Join(home, "db", "factory.db")}, stmts...)...).CombinedOutput()
+	db, err := sql.Open("sqlite", filepath.Join(home, "db/factory.db"))
 	if err != nil {
-		t.Fatalf("seeding the DB: %v\n%s", err, out)
+		t.Fatal(err)
 	}
+	defer db.Close()
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	return home
 }
 
 func hookPath(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs("../../../roles/hooks/worker-guard.py")
+	p, err := filepath.Abs("../../../roles/hooks/worker-guard")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); err != nil {
-		t.Fatalf("the Python hook is needed: %v", err)
+		t.Fatalf("the checkout marker is needed: %v", err)
 	}
 	return p
 }
@@ -51,22 +56,6 @@ func exitThroughBinaryPath(t *testing.T, cmd, role string) int {
 func exitThroughBinaryPathCwd(t *testing.T, cmd, cwd, role string) int {
 	t.Helper()
 	return exitOf(Check(cmd, cwd, role, false))
-}
-
-func pythonExit(t *testing.T, cmd, role string) int {
-	t.Helper()
-	payload, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
-	c := exec.Command("python3", hookPath(t), "--role", role)
-	c.Stdin = bytes.NewReader(payload)
-	c.Env = os.Environ()
-	err := c.Run()
-	if ee, ok := err.(*exec.ExitError); ok {
-		return ee.ExitCode()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return 0
 }
 
 func TestUvRunnersSeededTestSandbox(t *testing.T) {
@@ -89,12 +78,12 @@ func TestUvRunnersSeededTestSandbox(t *testing.T) {
 		for _, c := range blocked {
 			c = withTestPath(c)
 			t.Setenv("FACTORY_HOME", on)
-			if got, want := exitThroughBinaryPath(t, c, role), pythonExit(t, c, role); got != 2 || want != 2 {
-				t.Errorf("%s %q with test_sandbox=1: go path exit %d, python exit %d, want 2", role, c, got, want)
+			if got := exitThroughBinaryPath(t, c, role); got != 2 {
+				t.Errorf("%s %q with test_sandbox=1: exit %d, want 2", role, c, got)
 			}
 			t.Setenv("FACTORY_HOME", off)
-			if got, want := exitThroughBinaryPath(t, c, role), pythonExit(t, c, role); got != 0 || want != 0 {
-				t.Errorf("%s %q without test_sandbox: go path exit %d, python exit %d, want 0", role, c, got, want)
+			if got := exitThroughBinaryPath(t, c, role); got != 0 {
+				t.Errorf("%s %q without test_sandbox: exit %d, want 0", role, c, got)
 			}
 		}
 		for _, c := range allowed {

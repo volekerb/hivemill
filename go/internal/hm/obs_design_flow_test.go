@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -107,8 +108,9 @@ func TestObsFlowDesignChartAccessible(t *testing.T) {
 	if !regexp.MustCompile(`<svg [^>]*role="img" aria-label="[^"]+"`).MatchString(sec) {
 		t.Errorf("the svg has no role and name:\n%s", sec)
 	}
-	if !regexp.MustCompile(`<rect class="s0"[^>]*/><text class="lg"[^>]*>merged</text>`).MatchString(sec) {
-		t.Error("no legend")
+	// One series needs no legend: the heading names it.
+	if strings.Contains(sec, `class="key"`) || !regexp.MustCompile(`<path class="s0"`).MatchString(sec) {
+		t.Error("one series in the first series colour, with no legend")
 	}
 	summary := regexp.MustCompile(`<p>(\d+) merged in the last 30 days; the most in one day: (\d+) on (\d{4}-\d\d-\d\d)\.</p>`).FindStringSubmatch(sec)
 	if summary == nil {
@@ -121,19 +123,31 @@ func TestObsFlowDesignChartAccessible(t *testing.T) {
 	var cells []string
 	total, top := 0, 0
 	for _, m := range regexp.MustCompile(`<tr><th scope="row">([^<]+)</th><td class="num">(\d+)</td></tr>`).FindAllStringSubmatch(table, -1) {
-		cells = append(cells, m[1]+": merged "+m[2])
+		day, _ := time.Parse("2006-01-02", m[1])
+		cells = append(cells, day.Format("2 Jan 2006")+": "+m[2]+" merged")
 		n, _ := strconv.Atoi(m[2])
 		total += n
 		top = max(top, n)
 	}
 	var bars []string
-	for _, m := range regexp.MustCompile(`<title>([^<]+)</title></rect>`).FindAllStringSubmatch(sec, -1) {
+	for _, m := range regexp.MustCompile(`<g class="day"><title>([^<]+)</title><rect class="hit"`).FindAllStringSubmatch(sec, -1) {
 		bars = append(bars, m[1])
 	}
-	if len(cells) != 30 || strings.Join(cells, "|") != strings.Join(bars, "|") {
+	// The table has every day; the chart leaves out the days before the first merge and says so.
+	skipped := len(cells) - len(bars)
+	if len(cells) != 30 || len(bars) < chartMinDays || strings.Join(cells[skipped:], "|") != strings.Join(bars, "|") {
 		t.Errorf("table cells %q do not match the chart %q", cells, bars)
 	}
-	if total == 0 || summary[1] != strconv.Itoa(total) || summary[2] != strconv.Itoa(top) || !strings.Contains(strings.Join(cells, "|"), summary[3]+": merged "+summary[2]) {
+	for _, c := range cells[:skipped] {
+		if !strings.HasSuffix(c, ": 0 merged") {
+			t.Errorf("the chart left out a day with merges: %s", c)
+		}
+	}
+	if note := fmt.Sprintf("the %d days before it had no merge.</p>", skipped); skipped > 1 && !strings.Contains(sec, note) {
+		t.Errorf("no note %q", note)
+	}
+	peak, _ := time.Parse("2006-01-02", summary[3])
+	if total == 0 || summary[1] != strconv.Itoa(total) || summary[2] != strconv.Itoa(top) || !strings.Contains(strings.Join(cells, "|"), peak.Format("2 Jan 2006")+": "+summary[2]+" merged") {
 		t.Errorf("summary %q, table total %d and top %d", summary[0], total, top)
 	}
 }

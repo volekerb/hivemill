@@ -1,6 +1,6 @@
-// Package install is the Go port of plugins/hivemill/scripts/install.py: the non-interactive Hivemill installer.
-// Behaviour (flags, step order, dry-run plan text, exit codes, RESULT line) matches the Python reference; the
-// Python str semantics that the reference relies on (Unicode whitespace and digits) are reproduced explicitly here.
+// Package install is the non-interactive Hivemill installer, ported from the Python installer that releases up to
+// v0.5.0 carried. Behaviour (flags, step order, dry-run plan text, exit codes, RESULT line) matches that reference;
+// the Python str semantics it relied on (Unicode whitespace and digits) are reproduced explicitly here.
 package install
 
 import (

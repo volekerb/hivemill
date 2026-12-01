@@ -1,0 +1,14 @@
+# Risk classification expectations
+
+`classifications.json` records the tiers and complete reason strings from
+`ci/risk_tier.py` at commit `790742bc4a3967c17b9bdeaf8c67e745831bf3fc`.
+Both original parity suites passed before capture: 17 git-range scenarios and
+15 pure-classifier cases. The native tests retain every scenario and compare
+against these fixed outputs without executing Python or skipping for a missing
+interpreter. The git-range tests also check the expected tier independently and
+verify the CLI's printed tier and reasons.
+
+The fixture is a regression oracle, not the production rules. Intentional rule
+changes require reviewing changed expectations. Do not regenerate it from the
+implementation under test merely to make a failure pass. `tier_rules.json`
+remains synchronized with repository and embedded production rules by tests.

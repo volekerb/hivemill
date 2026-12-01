@@ -243,7 +243,7 @@ func scrubCheck(ciDir string, m Meta) error {
 	if err := os.WriteFile(f, []byte(pretty), 0o600); err != nil {
 		return err
 	}
-	out, stderr, rc, err := freshexport.ScanPython(ciDir, false, "--path", f)
+	out, stderr, rc, err := freshexport.ScanGo(ciDir, false, "--path", f)
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func scrubCheck(ciDir string, m Meta) error {
 	if len(tail) > 300 {
 		tail = tail[len(tail)-300:]
 	}
-	return refuse("ci/scrub_scan.py failed (exit %d): %s. Fix the scanner error and rerun.", rc, tail)
+	return refuse("Go scrub scanner failed (exit %d): %s. Fix the scanner error and rerun.", rc, tail)
 }
 
 // Plan is the six calls, in order. The URL above each names the REST page it was checked against.
@@ -459,7 +459,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fl.StringVar(&o.gh, "gh", "gh", "gh executable (default: gh); tests pass a stub")
 	fl.StringVar(&o.privateRepo, "private-repo", "", "the private repository OWNER/NAME, refused as --repo")
 	fl.StringVar(&o.metadata, "metadata", "", "metadata file (default ci/publish_metadata.json)")
-	fl.StringVar(&o.ciDir, "ci-dir", "", "directory holding scrub_scan.py and publish_metadata.json (default: found from the working directory)")
+	fl.StringVar(&o.ciDir, "ci-dir", "", "directory holding scrub_allowlist.txt and publish_metadata.json (default: found from the working directory)")
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

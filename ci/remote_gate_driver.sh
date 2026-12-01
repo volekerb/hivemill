@@ -6,23 +6,21 @@
 #   remote_gate_driver.sh --sandbox-note                            print whether the nsbox sandbox exists here (no work)
 #   remote_gate_driver.sh --pick-root <socket tail> <dir>...        print the run root (no work; remote_gate.sh pipes this
 #                                                                   file into `bash -s` before the run dir exists)
-# <run dir> holds head/ (the tracked files of HEAD), base/ (git archive of the base) and trusted/ (this file, gate_shards.py,
-# test_count_gate.py). Everything the run writes stays under <run dir>, which is removed on every exit path; only the
+# <run dir> holds head/ (the tracked files of HEAD), base/ (git archive of the base) and trusted/ (this file).
+# Everything the run writes stays under <run dir>, which is removed on every exit path; only the
 # shared Go module and build caches live outside it (~/go/pkg/mod, ~/.cache/factory-gate/go-build).
 # One run at a time: flock on ~/factory-gate/.lock (a second run waits). At most 8 CPUs: taskset -c 0-7, GOMAXPROCS.
-# Job cap (T-1679), for GATE_SHARDS, go test -p and the parallel guard jobs: min(shards, cores, MemAvailable / 2048 MiB,
+# Job cap (T-1679), for go test -p: min(shards (GATE_SHARDS), cores, MemAvailable / 2048 MiB,
 # MemTotal / 2560 MiB), at least 1, read at the start of the run: 4 on an 8-CPU / 12 GB host, so swap does not fill.
 set -euo pipefail
 
-# Keep in run order and in step with the step map in ci/remote_gate.sh (tests/test_gate_shards.py checks both).
-PLAN="toolchain unittest go-modules go-gofmt go-vet go-test go-build guard-build
-guard-unittest-1 guard-unittest-2 guard-unittest-3 guard-equiv-rest guard-equiv-1 guard-equiv-2 guard-equiv-3
-guard-equiv-4 guard-diff guard-self-compare guard-home-loosen docs-check"
+# Keep in run order and in step with the step map in ci/remote_gate.sh. No Python tests run here (T-2255).
+PLAN="toolchain go-modules go-gofmt go-vet go-test go-build guard-build docs-check hygiene scrub"
 if [ "${1-}" = --plan ]; then
   for s in $PLAN; do echo "$s"; done
   exit 0
 fi
-# sandbox_note: the nsbox-dependent tests (tests/test_testbox.py etc.) skip themselves when user namespaces are absent;
+# sandbox_note: the nsbox-dependent tests skip themselves when user namespaces are absent;
 # say so in the step log with the reason, so a skip is never silent (T-1773). Probe: unshare -Ur true.
 sandbox_note() {
   local why host
@@ -173,10 +171,10 @@ export FACTORY_TEST_SLOT_HELD=1 GATE_SHARDS="$shards" GOMAXPROCS="$cores" GOTOOL
 export GOPATH="$real_home/go" GOMODCACHE="$real_home/go/pkg/mod" GOCACHE="$real_home/.cache/factory-gate/go-build"
 export PATH="${go_root:+$go_root/bin:}/usr/local/bin:/usr/bin:/bin"
 mkdir -p "$HOME/.local" "$TMPDIR" "$FACTORY_HOME" "$GATE_REPORT_DIR" "$GOCACHE" "$run/logs"
-# Traverse-only for others (mktemp made the run dir 0700): the subuid sandbox tests (tests/test_testbox.py SubuidBox)
-# run as another host uid that must reach their temp dirs under TMPDIR by other-x, as under CI's /tmp (1777).
+# Traverse-only for others (mktemp made the run dir 0700): the subuid sandbox tests run as another host uid that must
+# reach their temp dirs under TMPDIR by other-x, as under CI's /tmp (1777).
 chmod 0711 "$run" "$TMPDIR"
-# tests/test_guard_build.py trusts only ~/.local/go/bin/go (CI symlinks the setup-go root the same way).
+# Some tests trust only ~/.local/go/bin/go (CI symlinks the setup-go root the same way).
 [ -n "$go_root" ] && ln -sfn "$go_root" "$HOME/.local/go"
 git_id=(-c user.name=remote-gate -c user.email=gate@example.invalid -c commit.gpgsign=false)
 
@@ -194,10 +192,9 @@ export GATE_HEAD_SHA="$head_sha" GATE_BASE_SHA="$base_sha"
   git update-ref refs/remotes/origin/main gate-base
   [ -z "$(git status --porcelain --ignored)" ] || { echo "remote-gate-driver: rebuilt head repo is not clean" >&2; exit 1; } )
 B=gate-base
-T="$run/trusted"
 cd "$run/head"
 
-declare -A RC SECS PID
+declare -A RC SECS
 order=()
 show() {  # show NAME: the result line, the full log on failure, else its last 3 lines
   echo "===== $1: exit ${RC[$1]}, ${SECS[$1]} s ====="
@@ -213,39 +210,16 @@ step() {
   RC[$name]=$r; SECS[$name]=$((SECONDS - s)); order+=("$name")
   show "$name"
 }
-# bg NAME DIR CMD...: start a job in DIR (its own tree copy), at most $jobs jobs at once. rc and seconds go to a
-# file: a job reaped by `wait -n` cannot be waited for again.
-bg() {
-  local name=$1 dir=$2; shift 2
-  while [ "$(find "$run/logs" -name '*.running' | wc -l)" -ge "$jobs" ]; do wait -n || :; done
-  : > "$run/logs/$name.running"
-  ( s=$SECONDS; r=0; cd "$dir" && "$@" || r=$?
-    echo "$r $((SECONDS - s))" > "$run/logs/$name.done"; rm -f "$run/logs/$name.running"; exit "$r"
-  ) >"$run/logs/$name.log" 2>&1 &
-  PID[$name]=$!
-  order+=("$name")
-}
-collect() {
-  local name r s
-  for name in "$@"; do
-    wait "${PID[$name]}" || :
-    if read -r r s < "$run/logs/$name.done"; then RC[$name]=$r; SECS[$name]=$s; else RC[$name]=99; SECS[$name]=0; fi
-    show "$name"
-  done
-}
-
 echo "remote-gate-driver: $(hostname) cpus $ncpu, using $cores ($(taskset -cp $$ 2>&1 || :)), jobs $jobs" \
   "($(awk '/^MemAvailable/{a=$2} /^MemTotal/{t=$2} END{printf "%d of %d MiB available", a/1024, t/1024}' /proc/meminfo))," \
   "swap used $swap0 of $swap_total MiB, head $head_sha base $base_sha"
 
 toolchain() {
-  local want_go py
+  local want_go
   want_go=$(awk '/^toolchain /{print $2}' go/go.mod)
-  py=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-  echo "python3 $py (CI: 3.13)"; echo "go: $(go version 2>&1) (CI: $want_go from go/go.mod)"; echo "zsh: $(zsh --version 2>&1)"
+  echo "go: $(go version 2>&1) (CI: $want_go from go/go.mod)"; echo "zsh: $(zsh --version 2>&1)"
   echo "gcc: $(gcc --version 2>&1 | head -1)"; echo "git: $(git --version)"
   sandbox_note
-  [ "$py" = 3.13 ] || { echo "python3 is $py, CI uses 3.13"; return 1; }
   [ "$(go env GOVERSION)" = "$want_go" ] || { echo "go is $(go env GOVERSION), go.mod pins $want_go"; return 1; }
   command -v zsh >/dev/null || { echo "zsh missing (CI installs it)"; return 1; }
   command -v gcc >/dev/null || { echo "gcc missing (go test -race needs cgo)"; return 1; }
@@ -255,122 +229,27 @@ gofmt_check() {
   if [ -n "$u" ]; then echo "gofmt: unformatted files (run gofmt -w):"; echo "$u"; return 1; fi
   echo "gofmt: clean"
 }
-corpus_real() {
-  local lines; lines=$(wc -l < ci/guard_corpus.json); echo "corpus: ci/guard_corpus.json has $lines lines"
-  [ "$lines" -gt 100 ] || { echo "corpus has $lines lines (<= 100): not the real corpus"; return 1; }
-}
-guard_diff_job() {  # tests.yml guard-diff, tool and base corpus from the base tree
-  set -o pipefail
-  corpus_real || return 1
-  local gd=ci/guard_diff.py corpus=(--corpus ci/guard_corpus.json) allow=() rc=0 files
-  if [ -f "$run/base/ci/guard_diff.py" ] && [ -f "$run/base/tests/_slot.py" ] && [ -f "$run/base/systemd/install.sh" ]; then
-    mkdir -p "$TMPDIR/base-tool/ci" "$TMPDIR/base-tool/tests" "$TMPDIR/base-tool/systemd"
-    cp "$run/base/ci/guard_diff.py" "$TMPDIR/base-tool/ci/"; cp "$run/base/tests/_slot.py" "$TMPDIR/base-tool/tests/"
-    cp "$run/base/systemd/install.sh" "$TMPDIR/base-tool/systemd/"
-    gd="$TMPDIR/base-tool/ci/guard_diff.py"; echo "tool: ci/guard_diff.py from base $GATE_BASE_SHA"
-  else
-    echo "tool: base lacks ci/guard_diff.py, tests/_slot.py or systemd/install.sh, using the PR copy"
-  fi
-  if [ -f "$run/base/ci/guard_corpus.json" ]; then
-    corpus=(--corpus "$run/base/ci/guard_corpus.json" --corpus ci/guard_corpus.json)
-  fi
-  files=$(git diff --name-only --diff-filter=AM "$B" HEAD -- 'ci/allow_loosen_*.json')
-  if [ -n "$files" ]; then
-    echo "PLANNED LOOSENING listed by this PR:"; for f in $files; do echo "--- $f"; cat "$f"; done
-    python3 -I -c 'import json,sys; print(json.dumps([e for p in sys.argv[1:] for e in json.load(open(p))]))' $files \
-      > "$TMPDIR/allow_loosen.json"
-    allow=(--allow-loosen "$TMPDIR/allow_loosen.json")
-  fi
-  python3 "$gd" --base "$B" --repo . "${corpus[@]}" --mode both "${allow[@]}" | tee "$TMPDIR/gd-both.txt" || rc=1
-  python3 "$gd" --base "$B" --repo . "${corpus[@]}" --mode worker --role evaluator "${allow[@]}" | tee "$TMPDIR/gd-eval.txt" || rc=1
-  grep -E '^(LOOSENED|SETTINGS-LOOSENED|TIMEOUT)' "$TMPDIR/gd-both.txt" "$TMPDIR/gd-eval.txt" || echo "no LOOSENED/TIMEOUT lines"
-  echo "guard_diff failing runs: $rc"; return "$rc"
-}
-self_compare_job() {  # tests.yml guard-self-compare
-  set -o pipefail
-  corpus_real || return 1
-  git diff --exit-code -- roles/hooks/worker-guard.py || return 1
-  local rc=0 out="$TMPDIR/gd-self-$$.txt"
-  python3 ci/guard_diff.py --base HEAD --repo . --corpus ci/guard_corpus.json --mode worker --role evaluator | tee "$out" || rc=1
-  grep -F ' 0 loosened, 0 tightened' "$out" || { echo "expected ' 0 loosened, 0 tightened'"; rc=1; }
-  echo "guard_diff evaluator self-compare: rc=$rc"; return "$rc"
-}
-home_loosen_job() {  # tests.yml guard-evaluator-home-loosen (edits worker-guard.py: runs on its own tree copy)
-  corpus_real || return 1
-  python3 - <<'PY' || return 1
-from pathlib import Path
-p = Path("roles/hooks/worker-guard.py")
-src = p.read_text()
-old = '        if not ok:\n            raise Block("the evaluator may run factory'
-new = '        if False:\n            raise Block("the evaluator may run factory'
-n = src.count(old)
-if n != 1:
-    raise SystemExit(f"expected one evaluator home-check if-not-ok block, got {n}")
-p.write_text(src.replace(old, new, 1))
-PY
-  local rc=0 out="$TMPDIR/gd-home-loosen-$$.txt"
-  python3 ci/guard_diff.py --base HEAD --repo . --corpus ci/guard_corpus.json --mode worker --role evaluator >"$out" 2>&1 || rc=$?
-  cat "$out"
-  [ "$rc" -ne 0 ] || { echo "expected non-zero exit from guard_diff"; return 1; }
-  grep -F 'LOOSENED base=2 pr=0 worker' "$out" || { echo "expected LOOSENED base=2 pr=0 worker"; return 1; }
-  echo "home-check loosen probe: rc=$rc (expected non-zero)"
-}
-equiv_rest_job() {  # tests.yml guard-equiv-rest
-  set -o pipefail
-  local rc=0
-  python3 ci/guard_impl_unittest.py list --routed-rest
-  GUARD_IMPL=diff python3 ci/guard_impl_unittest.py run --routed-rest || rc=1
-  python3 -m unittest discover -s tests -p test_guard_build.py -v 2>&1 | tee "$TMPDIR/real-go-$$.txt" || rc=1
-  python3 -m unittest tests.test_guard_impl.SeedGuardExportTests.test_go_binary_accepts_the_seeded_export -v 2>&1 \
-    | tee -a "$TMPDIR/real-go-$$.txt" || rc=1
-  echo "REAL_GO skipped: $(grep -c 'skipped' "$TMPDIR/real-go-$$.txt" || :)"
-  return "$rc"
-}
 docs_job() {  # tests.yml docs-check, tool from the base tree
-  if [ -f "$run/base/ci/ci_tier.py" ]; then
-    mkdir -p "$TMPDIR/docs-tool/ci"; cp "$run/base/ci/ci_tier.py" "$run/base/ci/affected.py" "$TMPDIR/docs-tool/ci/"
-    python3 "$TMPDIR/docs-tool/ci/ci_tier.py" docs-check --root . --base "$B" --head HEAD || return 1
-  else
-    echo "base has no ci/ci_tier.py: using the PR copy"; python3 ci/ci_tier.py docs-check --root . --base "$B" --head HEAD || return 1
-  fi
-  python3 -m unittest discover -s tests -p test_docs_index.py
+  local src="$run/base/go"
+  [ -d "$src/cmd/ci-tier" ] || { echo "base has no go/cmd/ci-tier: using the PR copy"; src="$run/head/go"; }
+  ( cd "$src" && go build -o "$TMPDIR/ci-tier" ./cmd/ci-tier ) || return 1
+  "$TMPDIR/ci-tier" docs-check --root . --base "$B" --head HEAD
 }
 
-# Phase 1 (serial, each step uses up to $cores): CI's unittest-shard and go jobs.
+# Serial steps, each uses up to $cores: CI's go and docs-check jobs.
 step toolchain toolchain
-step unittest python3 "$T/tests/gate_shards.py"
 step go-modules bash -c 'cd go && go mod download'
 step go-gofmt gofmt_check
 step go-vet bash -c 'cd go && go vet ./...'
 step go-test bash -c "cd go && go test -race -count=1 -p $jobs -timeout 30m ./..."
 step go-build bash -c 'cd go && go build ./...'
-
-# Phase 2 (parallel, <= $jobs jobs, each in its own copy of the head repo): the guard jobs, GOPROXY off as in CI.
 export GOFLAGS=-mod=readonly GOPROXY=off
 mkdir -p "$TMPDIR/bin"
 step guard-build bash -c "cd go && go build -o '$TMPDIR/bin/worker-guard' ./cmd/worker-guard"
-export GUARD_GO_BIN="$TMPDIR/bin/worker-guard"
-export -f corpus_real guard_diff_job self_compare_job home_loosen_job equiv_rest_job
-export run B
-tree() { cp -a "$run/head" "$run/trees/$1"; echo "$run/trees/$1"; }
-mkdir -p "$run/trees"
-# Longest first (CI: a guard-unittest shard ~20 min).
-for i in 1 2 3; do
-  bg "guard-unittest-$i" "$(tree gu$i)" env GUARD_IMPL=diff python3 ci/guard_impl_unittest.py run --shard "$i" --shards 3
-done
-bg guard-equiv-rest "$(tree ger)" bash -c equiv_rest_job
-for i in 1 2 3 4; do
-  m=worker; [ "$i" = 1 ] && m=both
-  bg "guard-equiv-$i" "$(tree ge$i)" python3 ci/guard_diff.py --impl go --go-bin "$GUARD_GO_BIN" --roles all \
-    --role-shard "$i" --role-shards 4 --mode "$m" --strict
-done
-bg guard-diff "$(tree gd)" bash -c guard_diff_job
-bg guard-self-compare "$(tree gsc)" bash -c self_compare_job
-bg guard-home-loosen "$(tree ghl)" bash -c home_loosen_job
-collect guard-unittest-1 guard-unittest-2 guard-unittest-3 guard-equiv-rest guard-equiv-1 guard-equiv-2 guard-equiv-3 \
-  guard-equiv-4 guard-diff guard-self-compare guard-home-loosen
 unset GOFLAGS GOPROXY
 step docs-check docs_job
+step hygiene bash -c 'cd go && go run ./cmd/ci-hygiene ..'
+step scrub bash -c 'cd go && go run ./cmd/ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt'
 
 kill "$mon_pid" 2>/dev/null || :
 wait "$mon_pid" 2>/dev/null || :
@@ -383,6 +262,5 @@ done
 if [ -s "$mon" ]; then
   awk 'BEGIN{c=0;m=0;l=0;s=0} {if($1>c)c=$1; if($2>m)m=$2; if($3>l)l=$3; if($4>s)s=$4} END{printf "peak cpu busy %d%% of %d cpus, peak used ram %d MiB, peak load1 %s, peak swap used %d of %d MiB (at start %d)\n", c, '"$ncpu"', m, l, s, '"$swap_total"', '"$swap0"'}' "$mon"
 fi
-echo "unittest summary: $(cat "$GATE_REPORT_DIR/summary.json" 2>/dev/null || echo missing)"
 echo "remote-gate-driver: $([ "$fail" = 0 ] && echo PASS || echo FAIL), wall ${SECONDS} s"
 exit "$fail"
