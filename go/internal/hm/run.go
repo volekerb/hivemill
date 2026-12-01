@@ -938,8 +938,9 @@ func (r *Runner) failUnlessRescued(run *Run, reason string) {
 }
 
 // idleWatch nudges a task session that sits idle with no PR for 15 minutes (it stopped mid-work, e.g. while a
-// background review was running); after a second idle spell the run is FAIL "stalled". A running gate hook is not
-// idleness: a session whose hook passed its timeout without a result fails as "gate hook timed out" instead.
+// background review was running); after a second idle spell the run is FAIL "stalled". A session with a running
+// workflow or background job, or a fresh transcript, is busy. A running gate hook is not idleness: a session whose hook
+// passed its timeout without a result fails as "gate hook timed out" instead.
 func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	idle := false
 	for _, t := range list {
@@ -955,7 +956,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		run.IdleSince = ""
 		return
 	}
-	if !idle || r.workflowBusy(run, time.Now().Add(-15*time.Minute)) {
+	quiet := time.Now().Add(-15 * time.Minute)
+	if !idle || r.workflowBusy(run, quiet) || err != nil && r.backgroundBusy(run, quiet) { // err == nil: a hung gate hook
 		run.IdleSince = ""
 		return
 	}

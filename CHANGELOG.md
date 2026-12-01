@@ -13,6 +13,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **A session with a background job is not stalled.** The stall check also treats a task session as busy while its transcript shows a background task, background shell, background skill or monitor that has not completed and is younger than the project's gate timeout, or was written in the last 15 minutes.
+
 - Retire the unused Go `ci-shard` wrapper around Python unittest shards. CI and remote gates run native Go tests directly.
 
 - **`hivemill task show` says why a run failed.** After the `run:` line it prints `fail:` with the run's failure reason and `last gate block:` with the time and the problems of the newest block of that run. `hivemill run status T-x` prints only that run, with its failure reason; without an id it still lists every run.
