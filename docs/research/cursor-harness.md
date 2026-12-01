@@ -13,10 +13,10 @@ Multi-runtime harness landed (`docs/runtimes.md`). Claude path unchanged when `a
 | Piece | Path |
 |---|---|
 | Runtime registry | `scout/agent_runtime.py` |
-| Cursor policy + adapter | `scout/cursor_harness.py`, `roles/hooks/cursor-guard-adapter.py` |
+| Cursor policy + adapter | `scout/cursor_harness.py`, `roles/hooks/cursor-guard-adapter` |
 | CLI | `factory cursor-pilot status\|prepare\|probe\|run` |
 | Config | `agent_runtimes=pm=cursor` (legacy: `cursor_pilot_roles=pm`) |
-| Tests | `tests/test_cursor_pilot.py` |
+| Tests | `go/internal/guard/adapter_cursor_test.go`, `cursor_hook_test.go` |
 
 Operators: auth (`agent login` or `CURSOR_API_KEY`), config, probe, spawn, and org/runtime rules are in **`docs/runtimes.md`** (including `factory spawn` via `herdr agent start --kind cursor` on main since PR #242).
 
@@ -80,7 +80,7 @@ Every worker template wires Claude Code `hooks.PreToolUse` → `python3 <live>/r
 - `Read|Grep` (terms / scrub paths where applicable)
 - `Edit|Write|MultiEdit|NotebookEdit` (persist / repo-config / path denies)
 
-HQ templates use `--hq` (PRIV + mutating systemd only). Boss also has `boss-inbox.py` on a separate matcher.
+HQ templates use `--hq` (PRIV + mutating systemd only). Boss also has `boss-inbox` on a separate matcher.
 
 **Other settings keys**
 

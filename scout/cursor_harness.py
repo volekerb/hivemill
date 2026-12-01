@@ -21,7 +21,7 @@ CURSOR_ROLES = frozenset({
 PILOT_ROLES = CURSOR_ROLES
 HQ_ROLES = frozenset({"boss", "director", "lead"})
 
-ADAPTER_NAME = "cursor-guard-adapter.py"
+ADAPTER_NAME = "cursor-guard-adapter"
 GUARD_NAME = "worker-guard"
 
 
@@ -84,7 +84,7 @@ def hooks_dir_for_repo(repo_root: Path) -> Path:
 
 def adapter_command(hooks_dir: Path, role: str, event: str, hq: bool = False) -> str:
     adapter = hooks_dir / ADAPTER_NAME
-    parts = ["python3", str(adapter.resolve())]
+    parts = ["sh", str(adapter.resolve())]
     if hq:
         parts.append("--hq")
     # HQ hooks pass --role so worker-guard can enforce lead goal-show scope (T-0822); MCP needs role for boss-only MCP.
@@ -449,7 +449,7 @@ def works_needs_work() -> list[dict]:
         {"item": "Materialize .cursor/hooks.json + cli.json + role rule", "status": "WORKS",
          "detail": "scout.cursor_harness.materialize_cursor_policy; HQ and worktrees → STATE/factory/cursor/<name>"},
         {"item": "Shell gate via beforeShellExecution → worker-guard", "status": "WORKS",
-         "detail": "cursor-guard-adapter.py; require failClosed:true"},
+         "detail": "cursor-guard-adapter; require failClosed:true"},
         {"item": "Write gate via preToolUse → worker-guard", "status": "WORKS",
          "detail": "adapter remaps Write/Delete path keys to file_path"},
         {"item": "Permission deny translation Bash→Shell Edit→Write", "status": "WORKS",

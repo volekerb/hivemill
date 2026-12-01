@@ -13648,7 +13648,7 @@ def cmd_cursor_pilot(a):
         return
 
     if action == "probe":
-        adapter = _cursor_hooks_dir() / "cursor-guard-adapter.py"
+        adapter = _cursor_hooks_dir() / "cursor-guard-adapter"
         cases = [
             ("beforeShellExecution", {"command": "echo ok", "cwd": str(HOME)}, 0, True),
             ("beforeShellExecution", {"command": "herdr server stop", "cwd": str(HOME)}, 0, False),
@@ -13664,7 +13664,7 @@ def cmd_cursor_pilot(a):
         failed = 0
         for event, payload, expect_rc, expect_allow in cases:
             r = subprocess.run(
-                [sys.executable, str(adapter), "--role", role, "--event", event],
+                ["sh", str(adapter), "--role", role, "--event", event],
                 input=json.dumps(payload), capture_output=True, text=True, timeout=60,
             )
             try:

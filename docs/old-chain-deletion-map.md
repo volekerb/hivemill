@@ -298,3 +298,19 @@ wrapper tests cover missing/stale/crashing binaries and preserve the independent
 permission shim's fail-closed behavior. A real Go hook-to-CLI-to-SQLite test checks
 message injection, acknowledgement and a silent subsequent empty read. The four
 legacy tick badge/nudge tests remain until their old orchestration is retired.
+
+### Cursor adapter retirement
+
+The Python Cursor adapter and its four dedicated suites (27 test methods) are
+retired. The retained shell wrapper invokes the source-validated Go adapter;
+legacy pilot/provisioning callers now generate `sh` commands to that wrapper.
+Missing, stale, crashed, malformed-output or partial-allow failures produce a
+Cursor denial and exit 2. Valid native decisions retain their event-specific
+status and explanation. Permissions and source-stamp checks are unchanged.
+
+The native 40-case corpus preserves payload/decision behavior. Additional tests
+cover wrapper failures and real-binary dispatch; allow/deny/early-deny logs
+without command content; absent/unwritable log invariance; boss-only MCP and
+one forwarding call carrying role/HQ/path; and StrReplace/EditNotebook decoy
+paths. This replaces Python subprocess and monkeypatch tests with native
+protocol and integration checks. Role prompts and skills remain retained.
