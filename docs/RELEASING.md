@@ -34,12 +34,12 @@ A release candidate is a full 40-character SHA on origin/main (first-parent hist
 
 1. has a green `tests.yml` push run (push runs on main run the full suite);
 2. contains the release PR for that version;
-3. passes `python3 ci/release_check.py <sha>` with exit 0.
+3. passes `go -C go run ./cmd/ci-release-check <sha>` with exit 0.
 
 Usage, run by the director from the factory checkout:
 
 ```
-python3 ci/release_check.py <sha> [--version X.Y.Z] [--repo OWNER/NAME]
+go -C go run ./cmd/ci-release-check <sha> [--version X.Y.Z] [--repo OWNER/NAME]
 ```
 
 `<sha>` is any commit-ish; it is resolved to the full 40-character SHA. `--version` defaults to `VERSION` at that SHA, `--repo` to the origin remote. The script prints one `PASS <name>` or `FAIL <name>` line per check and runs all of them even after a failure:
@@ -70,7 +70,7 @@ Later merges to main do not invalidate the candidate: the tag points at the SHA.
 1. The director files the release PR task. The coder bumps `VERSION`, writes `ci/release-notes/<version>.md` from `ci/release-notes/TEMPLATE.md`, updates the CHANGELOG header constants in `go/internal/citools/changelog/changelog.go` and, while `ci/changelog.py` still exists, in `ci/changelog.py` too (update both), and runs `GOTOOLCHAIN=local go run ./cmd/ci-changelog --write --file ../CHANGELOG.md` from `go/`.
    The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the previous release tag, the rollback target (v0.5.0 is the last release that carries the Python installer).
 2. The release PR goes through the normal review, QA and judge merge.
-3. The director runs `python3 ci/release_check.py <merge sha>`.
+3. The director runs `go -C go run ./cmd/ci-release-check <merge sha>`.
    Or, from G-048 P5c: `go run ./cmd/ci-release-check <merge sha>` from `go/`.
 4. The boss sends the owner the exact commands the check printed.
 5. The owner pushes the tag (see the next section).

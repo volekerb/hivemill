@@ -142,3 +142,12 @@ The guard suite still renders every retained role settings template using a test
 renderer in `go/internal/guard/settings_render_test.go`, including JSON escaping,
 invalid-JSON refusal and unknown-token refusal. No role templates or guard rules
 were removed. The current runner owns session launch and isolation.
+
+## Retained validation callers (T-2249)
+
+The release checker now builds and tests the Go runner and Go public-text guard.
+The old demo seeder, screenshot/video tools, web renderer benchmark and Python release
+checker are retired with their dedicated tests. Current observability screenshots use
+`ci/obs_screens.sh`; the browser release pin remains independently recorded under
+`go/internal/cdp/testdata/`. The retained environment helper still has its own tests.
+The Go inbox-hook tests use explicit outcomes rather than the Python reference.
