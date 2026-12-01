@@ -15,7 +15,7 @@ import (
 
 // G-048 P2a: the Cursor adapter and boss-inbox modes of the worker-guard binary. The Python references are
 // roles/hooks/cursor-guard-adapter.py (tests/test_cursor_guard_adapter.py, test_cursor_pilot.py, test_cursor_mcp.py)
-// and roles/hooks/boss-inbox.py (tests/test_boss_mail.py).
+// and the retired Python boss inbox hook; its native contracts are retained below.
 
 type adapterCase struct {
 	Name       string  `json:"name"`
@@ -237,7 +237,7 @@ func TestBossInboxOutcomes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "factory"), []byte("#!/bin/sh\n"+c.script+"\n"), 0755); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "hivemill"), []byte("#!/bin/sh\n"+c.script+"\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
 			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
@@ -263,7 +263,7 @@ func TestBossInboxOutcomes(t *testing.T) {
 				}
 				expected := "Factory inbox (read automatically with this owner message; act on it and report in this same reply):\n" + c.want
 				if chars := []rune(expected); len(chars) > 8000 {
-					expected = string(chars[:8000]) + "\n(truncated; run factory inbox --all)"
+					expected = string(chars[:8000]) + "\n(truncated; run hivemill inbox --all)"
 				}
 				if body.Hook.Event != "UserPromptSubmit" || body.Hook.Context != expected {
 					t.Errorf("unexpected context for %q: %s", stdin, got.stdout)

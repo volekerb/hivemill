@@ -241,7 +241,7 @@ class JudgeHookTests(FlowBase):
         self.assertEqual(self.env.sql("SELECT * FROM events WHERE action='roles-changed'"), [])
 
     def test_hook_only_merge_marks_nobody_stale(self):  # T-0992: hooks run from disk per call
-        self.merge_with_files("roles/hooks/worker-guard.py", "roles/hooks/boss-inbox.py", "tests/test_x.py")
+        self.merge_with_files("roles/hooks/worker-guard", "roles/hooks/boss-inbox", "tests/test_x.py")
         self.assertEqual(self.msgs(), [])
         self.assertEqual(self.env.sql("SELECT * FROM events WHERE action='roles-changed'"), [])
 
