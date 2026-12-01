@@ -12,7 +12,7 @@ import (
 func TestShimModeRouting(t *testing.T) {
 	bin := guardBinary(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "factory"), []byte("#!/bin/sh\n[ \"$*\" = 'inbox --limit 1000' ] || exit 7\necho 'M1 fixture mail'\n"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hivemill"), []byte("#!/bin/sh\n[ \"$*\" = 'inbox --limit 1000' ] || exit 7\necho 'M1 fixture mail'\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}

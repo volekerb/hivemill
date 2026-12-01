@@ -287,5 +287,14 @@ another recipient's mailbox explicitly requires owner, boss or director access.
 
 This is preservation of existing mail, not a restored message-routing or agent
 hierarchy. Fresh databases have no messages table and return an empty inbox;
-missing databases are not created. The boss hook must switch to this command
-before deleting the old CLI; that hook switch is a separate change.
+missing databases are not created. The boss hook now uses this command through the source-validated Go guard.
+
+### Boss inbox hook retirement
+
+The Python boss hook and six dedicated Python hook/settings tests are retired.
+The retained role template invokes a small shell wrapper around the Go hook.
+Native outcome cases preserve empty/failure/Unicode/truncation/bad-input behavior;
+wrapper tests cover missing/stale/crashing binaries and preserve the independent
+permission shim's fail-closed behavior. A real Go hook-to-CLI-to-SQLite test checks
+message injection, acknowledgement and a silent subsequent empty read. The four
+legacy tick badge/nudge tests remain until their old orchestration is retired.
