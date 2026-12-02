@@ -1395,3 +1395,17 @@ both roughly 400 KB slash-token inputs retain the one-second limit. These are
 bounded regression checks, not a proof of asymptotic complexity. Remaining
 pattern, file, usage and repository-asset tests stay in Python; the scanner
 module drops from 52 to 38 tests. Runtime scanner code is unchanged.
+
+### Native scanner I/O and usage failures
+
+The eight methods in `HistoryPipeTests`, `PathTests` and `UsageTests` are retired.
+`go/cmd/ci-scrub-scan/io_contracts_test.go` runs a fake Git executable that emits
+300 KB to stderr before failing; the native scanner must report `git log failed`
+and exit 2 within a 30-second deadline. File contracts cover clean and leaking
+HTML, mixed path lists, missing files and the explicit binary-skip diagnostic.
+
+The existing `TestScrubParityErrors` already covers absent modes, unknown flags
+and missing path arguments; it now also checks simultaneous tree/history modes.
+Those existing assertions are reused rather than duplicated. The retained Python
+scanner suite falls from 38 to 30 tests. Runtime scanner code is unchanged;
+remaining pattern and repository-asset checks stay in Python.
