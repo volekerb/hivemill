@@ -105,6 +105,17 @@ Files under `roles/plugins/` that are not covered by a section below are written
 - Licence: SIL Open Font License 1.1. Copyright: The Inter Project Authors.
 - Compatibility with MIT: as above, the OFL allows bundling the unmodified fonts with software; they stay under the OFL with the licence text next to them.
 
+## Inter and JetBrains Mono (`hivemill obs` dashboard, `go/internal/hm/assets/obs/fonts/`)
+
+- Path: `go/internal/hm/assets/obs/fonts/` (woff2 files embedded in the binary and referenced by `@font-face` in `go/internal/hm/assets/obs/app.css`; licence texts `OFL-Inter.txt` and `OFL-JetBrainsMono.txt`, the upstream `LICENSE.txt` and `OFL.txt` unmodified).
+- Sources: the same two release zips as above (Inter v4.1, zip sha256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`; JetBrains Mono v2.304, zip sha256 `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`).
+- Modified: these files are subsets, not the upstream files. Made with fonttools 4.69.1 (with brotli 1.2.1) `pyftsubset --flavor=woff2 --no-hinting --desubroutinize` and the characters `U+0020-007E, U+00A0-00FF, U+2010-2015, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2032, U+2033, U+2039, U+203A, U+20AC, U+2122, U+2190-2193, U+2212, U+2248, U+2260, U+2264, U+2265, U+2713`.
+  - `inter-latin-var.woff2` (26,544 bytes, sha256 `8cb45d3e36d0caf6be09fb04b4fb0d548361b1e9b6a1b6cb37962c01d3eb8c2b`): from `web/InterVariable.woff2` (sha256 `693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3`), first narrowed with `fonttools varLib.instancer opsz=14 wght=400:600`, then subset with `--layout-features=kern,mark,mkmk,ccmp,locl,calt,tnum,case`.
+  - `jetbrains-mono-latin-400.woff2` (8,544 bytes, sha256 `20e2c520faa16f8fddfd0cd507ed2692e891f117f57773e7c82e08aaa6fc351a`): from `fonts/webfonts/JetBrainsMono-Regular.woff2` (sha256 `a9cb1cd82332b23a47e3a1239d25d13c86d16c4220695e34b243effa999f45f2`), `--layout-features=mark,mkmk,ccmp,locl,zero` (no ligatures).
+  - `jetbrains-mono-latin-500.woff2` (8,680 bytes, sha256 `0a33685086a2f9cb34b63dba1c79edce229aec01aad99d2232804c53284a060f`): from `fonts/webfonts/JetBrainsMono-Medium.woff2` (sha256 `086c48dfbea9ddaff1320f7e09399b8e2924e88ce67453721255db3bdbb5a353`), same options.
+- Licence: SIL Open Font License 1.1 (both). Copyright: The Inter Project Authors; The JetBrains Mono Project Authors.
+- Compatibility with MIT: the OFL allows modified versions and bundling with software. Neither licence text declares a Reserved Font Name, so the subsets may keep the family names. The font files stay under the OFL, with the licence texts next to them.
+
 ## Other third-party content
 
 None found outside the sections above. Searches run on the tracked files (`git ls-files` and `git grep`):

@@ -499,7 +499,7 @@ func eventSummary(e Event) string {
 // a Host that is not loopback (or, bound wide, an IP literal). false: the answer is written.
 func obsGuard(w http.ResponseWriter, req *http.Request, wide bool) bool {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")
@@ -530,6 +530,34 @@ func serveObsCSS(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodGet {
 		_, _ = w.Write(b)
 	}
+}
+
+// obsFonts are the bundled font files (assets/obs/fonts), by the name in their address.
+var obsFonts = map[string]bool{"inter-latin-var.woff2": true, "jetbrains-mono-latin-400.woff2": true, "jetbrains-mono-latin-500.woff2": true}
+
+// serveObsAsset answers the stylesheet and the bundled fonts; false: the path is not an asset. A font's address in
+// app.css carries the start of the file's hash, so a font alone may be cached, for a year.
+func serveObsAsset(w http.ResponseWriter, req *http.Request) bool {
+	name, font := strings.CutPrefix(req.URL.Path, "/assets/obs/fonts/")
+	switch {
+	case req.URL.Path == "/assets/obs/app.css":
+		serveObsCSS(w, req)
+	case font && obsFonts[name]:
+		b, err := obsFS.ReadFile("assets/obs/fonts/" + name)
+		if err != nil {
+			http.NotFound(w, req)
+			return true
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+		w.Header().Set("Cache-Control", "max-age=31536000, immutable")
+		if req.Method == http.MethodGet {
+			_, _ = w.Write(b)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // renderObs writes one page of the shell.
@@ -591,8 +619,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
-	if req.URL.Path == "/assets/obs/app.css" {
-		serveObsCSS(w, req)
+	if serveObsAsset(w, req) {
 		return
 	}
 	jsonOut := func(v any) {

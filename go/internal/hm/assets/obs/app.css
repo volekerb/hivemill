@@ -1,6 +1,11 @@
 /* hivemill obs: honey on graphite, hairlines, no shadows. Tokens and rules: docs/design/obs-ui.md.
    Light and dark; the system setting unless ?theme= is set (data-theme on <html>).
    Honey is for links, what waits for the owner, the current screen and the focus ring. Red is trouble only. */
+/* Bundled faces, Latin only: Inter 400 to 600 as one variable file, JetBrains Mono 400 and 500. Licences: fonts/OFL-*.txt.
+   ?v= is the start of the file's sha256 (a test holds it), so a changed file gets a new address and the year-long cache is safe. */
+@font-face { font-family:"Inter"; font-style:normal; font-weight:400 600; font-display:swap; src:url("fonts/inter-latin-var.woff2?v=8cb45d3e") format("woff2"); }
+@font-face { font-family:"JetBrains Mono"; font-style:normal; font-weight:400; font-display:swap; src:url("fonts/jetbrains-mono-latin-400.woff2?v=20e2c520") format("woff2"); }
+@font-face { font-family:"JetBrains Mono"; font-style:normal; font-weight:500; font-display:swap; src:url("fonts/jetbrains-mono-latin-500.woff2?v=0a336850") format("woff2"); }
 :root {
   --bg:#f7f7f5; --panel:#ffffff; --head:#eeeeeb; --rail:#eeeeeb; --col:#eeeeeb; --card:#ffffff; --sel:#e3e3df;
   --fg:#1c1c1a; --muted:#5f5f58; --line:#dcdcd7; --line2:#e9e9e5; --edge:#85857d;
@@ -25,8 +30,8 @@
 :root[data-theme="dark"] { color-scheme:dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme:dark; } }
 
-/* Fonts: Inter for text, JetBrains Mono for ids, times and code, where the machine has them; the system faces
-   otherwise. Bundling them is two font-face rules here for these same family names; the stacks stay as they are.
+/* Fonts: Inter for text, JetBrains Mono for ids, times and code, both bundled (the font-face rules at the top);
+   the system faces follow as the fallback while a file loads and for a character outside Latin.
    Type: xs 11px (labels, table heads), s 12px, m 13px (body), l 14px (names, the breadcrumb). Mono runs at 11px.
    Spacing: 4 8 12 16 24 32px; --gut is the page gutter and --sec the space above a section, one step less below 1200px.
    Motion: one curve; 100ms for hover and focus, 160ms for a screen change. Only colours, opacity and transform move. */
@@ -375,3 +380,6 @@ table.limits code { -webkit-user-select:all; user-select:all; }
   .tpanel { position:static; max-height:none; order:-1; }
   .board .col, .has-panel .board .col { min-width:200px; }
 }
+
+/* Bundled fonts: Inter's tabular figures also widen the hyphen, so names inside a tabular block keep normal figures. */
+.mc b, .machine h2 { font-variant-numeric:normal; }
