@@ -35,7 +35,7 @@ func plannerMay(args []string) bool {
 		return sub == "add" || sub == "list" || sub == "answer" || sub == "withdraw"
 	case "config":
 		return hm.PlannerConfigRefused(args[1:]) == ""
-	case "drain", "resume":
+	case "drain": // resume stays the owner's: a pause the owner set is never lifted by the planner
 		return true
 	}
 	return false

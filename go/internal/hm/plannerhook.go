@@ -202,7 +202,7 @@ var (
 		"issue": {"list": true, "view": true}, "run": {"list": true, "view": true}, "repo": {"view": true}}
 	hmPlanner = map[string]map[string]bool{"goal": nil, "task": nil, "report": nil, "health": nil,
 		"lesson": {"list": true, "show": true}, "run": {"status": true}, "planner": {"done": true, "wake": true}, "ask": {"add": true, "list": true, "answer": true, "withdraw": true},
-		"config": nil, "drain": nil, "resume": nil}
+		"config": nil, "drain": nil}
 )
 
 func plannerCommand(argv []string) string {
@@ -217,7 +217,7 @@ func plannerCommand(argv []string) string {
 		}
 		subs, ok := hmPlanner[argv[1]]
 		if !ok {
-			return fmt.Sprintf("the planner may run hivemill goal, task, run status, report, health and ask add|list|answer|withdraw, config, drain and resume, not %q", argv[1])
+			return fmt.Sprintf("the planner may run hivemill goal, task, run status, report, health and ask add|list|answer|withdraw, config and drain, not %q", argv[1])
 		}
 		if argv[1] == "config" {
 			return PlannerConfigRefused(argv[2:])

@@ -511,8 +511,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
-	// the planner's approval covers a judge HOLD; a T3 hard limit or a tier above the mechanical maximum is the owner's alone
-	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits") || OwnerMerges(run.MergeHold)
+	// the planner's approval covers a judge HOLD and a tier hold (owner 2026-12-02: the planner acts like the old boss);
+	// a T3 hard limit is the owner's alone
+	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits")
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
@@ -919,10 +920,10 @@ func (r *Runner) refreshHolder(run *Run) string {
 	return ""
 }
 
-// reopenOwnerOnly puts a planner approval of an owner-only hold (a T3 hard limit, a tier above the mechanical maximum)
+// reopenOwnerOnly puts a planner approval of an owner-only hold (a T3 hard limit)
 // back in the owner's queue: the planner may not settle it, and a closed question would strand the run.
 func (r *Runner) reopenOwnerOnly(run *Run) {
-	if run.State != Held || !(strings.HasPrefix(run.MergeHold, "T3 hard limits") || OwnerMerges(run.MergeHold)) {
+	if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		return
 	}
 	s, err := r.sq()

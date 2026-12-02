@@ -23,7 +23,8 @@ func TestHeldMergePlannerApproval(t *testing.T) {
 }
 
 func TestHeldMergePlannerNotForOwnerOnlyHolds(t *testing.T) {
-	for _, hold := range []string{"T3 hard limits: guard path", "tier above the mechanical maximum, the owner merges"} {
+	// a tier hold is the planner's to approve (owner 2026-12-02); only a T3 hard limit stays the owner's
+	for _, hold := range []string{"T3 hard limits: guard path"} {
 		r, s, run := held(t, landHead, "not yet")
 		run.MergeHold = hold
 		if err := s.Verdict(run.Task, landPR, landHead, "pass", "judge pass", "judge"); err != nil { // owner-only holds follow a pass
@@ -94,13 +95,13 @@ func TestPlannerSettingsBossAuthority(t *testing.T) {
 		t.Skip("no repo checkout around this package")
 	}
 	s := string(b)
-	for _, want := range []string{`"Bash(hivemill ask answer:*)"`, `"Bash(hivemill config:*)"`, `"Bash(hivemill planner wake:*)"`, `"Bash(hivemill drain:*)"`, `"Bash(hivemill resume:*)"`,
+	for _, want := range []string{`"Bash(hivemill ask answer:*)"`, `"Bash(hivemill config:*)"`, `"Bash(hivemill planner wake:*)"`, `"Bash(hivemill drain:*)"`,
 		`"Bash(git push:*)"`, `"Bash(git merge:*)"`, `"Bash(sqlite3:*)"`, `"Bash(gh pr merge:*)"`, `"Edit"`, `"Write"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("planner settings miss %s", want)
 		}
 	}
-	for _, cmd := range []string{"hivemill ask answer 3 approved", "hivemill config planner_queue_min 4", "hivemill drain", "hivemill resume", "hivemill planner wake"} {
+	for _, cmd := range []string{"hivemill ask answer 3 approved", "hivemill config planner_queue_min 4", "hivemill drain", "hivemill planner wake"} {
 		if why := PlannerBash(cmd); why != "" {
 			t.Errorf("%s: %s", cmd, why)
 		}

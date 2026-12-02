@@ -98,9 +98,9 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 	}
 }
 
-// Acknowledgement, wake, drain, resume, config and ask answer are the planner lifecycle commands delegated to the planner.
+// Acknowledgement, wake, drain, config and ask answer are the planner lifecycle commands delegated to the planner.
 func TestPlannerAcknowledgementPermission(t *testing.T) {
-	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}, {"resume"}} {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}} {
 		if !plannerMay(args) {
 			t.Errorf("refused %v", args)
 		}
