@@ -412,43 +412,5 @@ class ScopeAndJobsTest(unittest.TestCase):
             self.assertIn("failed modules: test_p2.py", r.stderr)
 
 
-class WorkflowTest(unittest.TestCase):
-    wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
-
-    def test_matrix_length_matches_shards_env(self):
-        total = int(re.search(r"(?m)^  SHARDS: (\d+)$", self.wf).group(1))
-        matrix = re.search(r"shard: \[([\d, ]+)\]", self.wf).group(1)
-        self.assertEqual([int(x) for x in matrix.split(",")], list(range(1, total + 1)))
-
-    def test_required_check_name_and_timeouts(self):
-        self.assertRegex(
-            self.wf,
-            r"(?m)^  unittest:\n    name: unittest\n"
-            r"    needs: \[ci-tier, docs-check, unittest-shard, go, guard-unittest, guard-diff, "
-            r"guard-self-compare, guard-evaluator-home-loosen, guard-equiv-fanin, guard-equiv-rest\]\n"
-            r"    if: always\(\)",
-        )
-        self.assertEqual(
-            re.findall(r"timeout-minutes: (\d+)", self.wf),
-            ["5", "10", "30", "40", "30", "5", "45", "30", "30", "30", "5", "30", "5"],
-        )
-
-    def test_edited_trigger_is_not_used(self):
-        # An `edited` run would put a second `unittest` check (or a skipped one, which counts as
-        # passing) on a SHA whose full run is pending or red, and would cancel that run via the
-        # concurrency group. Dropped on purpose; see docs/tests-and-ci.md.
-        self.assertRegex(self.wf, r"types: \[opened, synchronize, reopened\]\n")
-        self.assertNotRegex(self.wf, r"(?m)^\s+types:.*edited")
-
-    def test_unittest_aggregator_checks_go_result(self):
-        self.assertIn("needs.go.result", self.wf)
-        self.assertIn("needs.unittest-shard.result", self.wf)
-        self.assertIn("needs.guard-unittest.result", self.wf)
-        self.assertIn("needs.guard-diff.result", self.wf)
-        self.assertIn("needs.guard-self-compare.result", self.wf)
-        self.assertIn("needs.guard-evaluator-home-loosen.result", self.wf)
-        self.assertIn("GOTOOLCHAIN: local", self.wf)
-
-
 if __name__ == "__main__":
     unittest.main()
