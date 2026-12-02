@@ -56,6 +56,10 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 
 ## Operate it
 
+- [cursor-session-audit.md](cursor-session-audit.md): read-only native session diagnostics.
+- [daily-usage-cap.md](daily-usage-cap.md): daily plan-usage limits and baseline behavior.
+- [native-freshbox.md](native-freshbox.md): disposable native installation validation.
+
 ### Runner and shared
 
 - [risk-tiers.md](risk-tiers.md): the T0 to T3 risk classifier and its stored, raise-only tier.

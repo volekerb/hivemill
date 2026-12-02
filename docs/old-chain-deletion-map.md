@@ -1512,3 +1512,16 @@ per-PR groups, cancellation of superseded PR runs but not running main checks,
 and push triggers restricted to main. Exact group expressions also exclude
 per-SHA and per-run identifiers. No workflow configuration or activation state
 is changed; these assertions do not prove hosted execution.
+
+### Native documentation structure contracts
+
+The eleven methods in `test_docs_index.py` and `test_readme_sections.py` are
+replaced by `TestDocumentationIndexContracts`, `TestReadmeSectionContracts` and
+`TestDocumentationStartsWithHeading` in the native tier suite. Both Python
+modules and timing entries are removed. Tests retain exactly-once index links,
+dangling-link detection, the four index groups, README section ordering,
+approved section reasons, fenced-heading exclusion and top-level doc headings.
+Mutation checks still exercise missing/duplicate links and extra/missing README
+sections. Section reasons are explicit nonempty data rather than Python source
+comments. The migration also restores three missing index links found by the
+unchanged Python tests; it does not relax the index requirement.
