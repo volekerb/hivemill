@@ -144,7 +144,7 @@ func TestTrustConfigConcurrentUpdate(t *testing.T) {
 				}
 				return os.Lstat(p)
 			}
-			err := updateTrustJSON(path, clone, check)
+			err := updateTrustJSON(path, clone, true, check)
 			if (err != nil) != (rewrites == 2) {
 				t.Fatalf("rewrites=%d err=%v", rewrites, err)
 			}
@@ -165,5 +165,28 @@ func TestTrustConfigConcurrentUpdate(t *testing.T) {
 				t.Fatalf("temp files leaked: %v", temps)
 			}
 		})
+	}
+}
+
+type trustForeignOwner struct {
+	os.FileInfo
+	stat syscall.Stat_t
+}
+
+func (f trustForeignOwner) Sys() any { return &f.stat }
+
+func TestTrustConfigRejectsForeignOwner(t *testing.T) {
+	_, _, path := trustFixture(t)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTrustFile(info); err != nil {
+		t.Fatal(err)
+	}
+	stat := *info.Sys().(*syscall.Stat_t)
+	stat.Uid++
+	if err := validateTrustFile(trustForeignOwner{info, stat}); err == nil {
+		t.Fatal("foreign ownership accepted")
 	}
 }
