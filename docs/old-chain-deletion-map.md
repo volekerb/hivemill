@@ -1103,3 +1103,28 @@ helper classification, transcript-only records, first-user agent names, privacy,
 UTC date filtering, text escaping, JSON fields and summary ordering. They also
 cover output-write failures. The old shard-timing entry is removed; no other
 repository runtime callers were found. No live logs were read during migration.
+
+### Native fresh-box interruption and cleanup contracts
+
+The 18 methods in `tests/test_freshbox_test.py::Cleanup` are retired in favor of
+native coverage. Account commands remain mocked; no test creates a system user.
+
+- `TestTrialAlwaysCleansOwnedAccount` covers success, install/login failure, panic,
+  creation failure/race/timeout and cleanup failure. Native failure exit is 1;
+  the legacy interrupt exit 130 and boss/director result labels are not retained.
+- `TestSignalsCancelTrialAndVerifyCleanup` sends real SIGINT, SIGTERM and SIGHUP
+  in isolated subprocesses through the same `RunInterruptible` entry point used
+  by `ci-freshbox`. Each verifies account, scratch and process cleanup, including
+  a surviving-UID failure. Signal registration is released after the trial.
+- `TestTrialCancellationNeverPassesAndCleansOwnedResources` covers cancellation
+  at eight setup/probe boundaries; the final response cannot produce false PASS.
+- `TestCleanupRetriesAndVerifies`, `TestCleanupIdleCommandsAreNotFailures`,
+  `TestCleanupLeftoversFail` and `TestCleanupUnownedAndAbsent` cover retries,
+  closed output, idle commands, remaining accounts/processes and ownership.
+  `TestCleanupRefusesReplacement` additionally protects replacement accounts.
+- `TestClosedOutputDoesNotTerminateBeforeCleanup` covers the command's SIGPIPE
+  handling; private results-file tests separately verify durable output errors.
+
+The remaining legacy fresh-box tests and utility stay until their login,
+preflight, download and reporting contracts are mapped. These synthetic tests do
+not constitute a real authenticated installation or task-to-merge acceptance run.

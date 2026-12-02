@@ -181,3 +181,18 @@ func TestProcessVerificationFailsClosed(t *testing.T) {
 		t.Fatal("missing procfs accepted")
 	}
 }
+
+func TestCleanupIdleCommandsAreNotFailures(t *testing.T) {
+	h, o := owned()
+	h.run = func(args []string) (int, error) {
+		if args[0] == "userdel" {
+			delete(h.users, o.User)
+			return 0, nil
+		}
+		return 1, nil // already logged out or no remaining process/session
+	}
+	var out strings.Builder
+	if err := Cleanup(h, o, nil, true, &out); err != nil || strings.Contains(out.String(), "command failed") {
+		t.Fatalf("idle cleanup reported failure: %v output=%s", err, &out)
+	}
+}
