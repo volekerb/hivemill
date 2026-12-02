@@ -87,7 +87,12 @@ def _build_export(db):
         for k, v in _rows(con, "SELECT key, value FROM config"):
             if k in config:
                 config[k] = v
+        lead_goals = {}
+        for lead, goal in _rows(con, "SELECT DISTINCT lead_agent, goal_id FROM teams ORDER BY lead_agent, goal_id"):
+            if lead and goal:
+                lead_goals.setdefault(lead, []).append(goal)
         doc = {
+            "lead_goals": lead_goals,
             "version": EXPORT_VERSION,
             "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "config": config,

@@ -609,6 +609,16 @@ func (a *Analyzer) priv(words []string, depth int, piped bool, hstrs []string) e
 			}
 		}
 	}
+	if a.HQ && a.Role == "lead" {
+		if strings.Contains(w, "/") {
+			if err := a.soft(a.execPath(w, depth)); err != nil {
+				return err
+			}
+		}
+		if err := a.leadGoalRead(name, rest); err != nil {
+			return err
+		}
+	}
 	if a.hqDeny {
 		if what := hqDenyHit(w, name, rest, a.Role); what != "" {
 			return &HqDenyBlock{Msg: what}

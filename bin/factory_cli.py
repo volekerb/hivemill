@@ -20033,7 +20033,13 @@ def write_guard_export(con, path=None):
     when the file is missing, unparsable or older than guard.GuardExportMaxAge. It lives in run/ (git-ignored), not
     state/, which is committed and pushed: a timestamp that changes every tick would add a commit per tick."""
     path = path or RUN / "guard-export.json"
+    lead_goals = {}
+    for lead, goal in con.execute("SELECT DISTINCT lead_agent, goal_id FROM teams "
+                                  "WHERE lead_agent IS NOT NULL AND lead_agent != '' "
+                                  "AND goal_id IS NOT NULL AND goal_id != '' ORDER BY lead_agent, goal_id"):
+        lead_goals.setdefault(lead, []).append(goal)
     doc = {
+        "lead_goals": lead_goals,
         "version": GUARD_EXPORT_VERSION,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "config": {k: cfg(con, k) for k in GUARD_EXPORT_KEYS},
