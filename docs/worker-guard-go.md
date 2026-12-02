@@ -29,6 +29,16 @@ coder's `git push` (`git_push_pin`), the `scrub_terms_file` row (`terms_paths`) 
 
 ### The guard export (T-0767)
 
+Lead sessions in HQ mode may show their own goal and goals assigned through
+`teams.lead_agent`. The export includes `lead_goals`, a map from lead names to
+goal ID lists. Missing team tables produce an empty map; query errors abort the
+export. A lead goal read fails closed when this field is absent (an older writer),
+when identity or ownership is missing, or when the export is stale. Update the
+writer and refresh the export before using the new guard. Goal list and other HQ
+operations retain their existing policy. Shell wrappers, trap and Git payloads,
+and local shell scripts receive the same goal check.
+
+
 hivemill writes `<FACTORY_HOME>/run/guard-export.json` (mode 0600, replaced atomically): the daemon at start and every
 minute, every runner pass and session start, and `hivemill guard export` on demand
 (`go/internal/hm/guardexport.go`).

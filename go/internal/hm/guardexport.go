@@ -86,12 +86,37 @@ func (s *SQLite) GuardExportDoc(now time.Time) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	leadGoals := map[string][]string{}
+	var teams int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='teams'`).Scan(&teams); err != nil {
+		return nil, err
+	}
+	if teams > 0 {
+		rows, err := s.db.Query(`SELECT DISTINCT lead_agent, goal_id FROM teams WHERE lead_agent IS NOT NULL AND lead_agent != '' AND goal_id IS NOT NULL AND goal_id != '' ORDER BY lead_agent, goal_id`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var lead, goal string
+			if err := rows.Scan(&lead, &goal); err != nil {
+				return nil, err
+			}
+			leadGoals[lead] = append(leadGoals[lead], goal)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
 	wts, err := pairs(`SELECT id, worktree FROM tasks WHERE worktree IS NOT NULL AND worktree != ''`)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"version": 1, "generated_at": now.UTC().Format("2006-01-02T15:04:05+00:00"), "config": cfg,
-		"agent_goals": goals, "task_worktrees": wts}, nil
+		"lead_goals": leadGoals, "agent_goals": goals, "task_worktrees": wts}, nil
 }
 
 // WriteGuardExport writes <home>/run/guard-export.json (mode 0600, atomic rename) and gives the home its ci/ files

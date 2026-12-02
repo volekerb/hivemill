@@ -443,3 +443,38 @@ func TestPlannerOwnerAlertsGoThroughAlertCmd(t *testing.T) {
 		t.Errorf("alert_cmd calls: %q", calls)
 	}
 }
+
+func TestGuardExportLeadMembership(t *testing.T) {
+	_, s := testRunner(t, "")
+	// The native runner supports homes both with and without legacy team rows.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS teams(id TEXT PRIMARY KEY, goal_id TEXT, lead_agent TEXT, created TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO teams(id,goal_id,lead_agent) VALUES ('a','G-027','lead-a'),('b','G-028','lead-a'),('c','G-028','lead-a'),('d','G-001','lead-b'),('e',NULL,'lead-a')`); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.GuardExportDoc(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	goals := doc["lead_goals"].(map[string][]string)
+	if strings.Join(goals["lead-a"], ",") != "G-027,G-028" || strings.Join(goals["lead-b"], ",") != "G-001" {
+		t.Fatalf("membership: %v", goals)
+	}
+	if _, err := s.db.Exec(`DROP TABLE teams`); err != nil {
+		t.Fatal(err)
+	}
+	doc, err = s.GuardExportDoc(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc["lead_goals"].(map[string][]string)) != 0 {
+		t.Fatal("absent teams must export an empty map")
+	}
+	if _, err := s.db.Exec(`CREATE TABLE teams(id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GuardExportDoc(time.Now()); err == nil {
+		t.Fatal("broken membership query must not export partial authority")
+	}
+}

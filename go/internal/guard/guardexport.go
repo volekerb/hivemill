@@ -36,11 +36,12 @@ const guardExportVersion = 1
 var guardNow = time.Now
 
 type guardExport struct {
-	Version     int               `json:"version"`
-	GeneratedAt string            `json:"generated_at"`
-	Config      map[string]string `json:"config"`
-	AgentGoals  map[string]string `json:"agent_goals"`
-	Worktrees   map[string]string `json:"task_worktrees"`
+	LeadGoals   map[string][]string `json:"lead_goals"`
+	Version     int                 `json:"version"`
+	GeneratedAt string              `json:"generated_at"`
+	Config      map[string]string   `json:"config"`
+	AgentGoals  map[string]string   `json:"agent_goals"`
+	Worktrees   map[string]string   `json:"task_worktrees"`
 }
 
 var cachedExport struct {
