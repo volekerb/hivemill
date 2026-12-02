@@ -1,6 +1,6 @@
 // Package gitx is the Go port of git_run (bin/factory_cli.py, git_overrides, git_argv, live_checkout_head_refusal):
 // every git call runs through argv exec (never a shell) with hooks, fsmonitor, non-https transports and the system
-// config off, no prompts, and no GIT_DIR / GIT_WORK_TREE / GIT_COMMON_DIR from the parent env.
+// config off, canonical history (no replacement objects or grafts), no prompts, and no repository redirects from the parent env.
 package gitx
 
 import (
@@ -142,7 +142,7 @@ func (o Options) liveHeadRefusal(repo string, args []string) (why string, needKe
 	return "", false
 }
 
-// scrubEnv drops the redirecting GIT_* variables and forces no prompts and no system config.
+// scrubEnv drops repository redirects and forces canonical history, no prompts and no system config.
 func scrubEnv(env []string) []string {
 	if env == nil {
 		env = os.Environ()
@@ -156,15 +156,15 @@ func scrubEnv(env []string) []string {
 				drop = true
 			}
 		}
-		// the two forced keys are appended last so they win
-		if k == "GIT_TERMINAL_PROMPT" || k == "GIT_CONFIG_NOSYSTEM" {
+		// Forced keys are appended last so inherited values cannot weaken them.
+		if k == "GIT_TERMINAL_PROMPT" || k == "GIT_CONFIG_NOSYSTEM" || k == "GIT_NO_REPLACE_OBJECTS" || k == "GIT_GRAFT_FILE" {
 			drop = true
 		}
 		if !drop {
 			out = append(out, kv)
 		}
 	}
-	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull)
 }
 
 func exec1(argv []string, env []string, input string, timeout time.Duration) (Result, error) {
