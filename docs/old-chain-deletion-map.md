@@ -907,3 +907,26 @@ The remaining harness callers still use the legacy Python CLI until their own
 contracts are migrated. Its subprocess/in-process execution, temporary homes,
 Git isolation, cleanup and restoration checks remain in place. Historical
 release notes retain the description of the former parity feature.
+
+
+### Retired Python affected-test selection suite
+
+Removed the 38-method `test_affected.py` suite after reviewing its contracts
+against `go/internal/citools/affected`. Twenty-eight methods describe retired
+Python-specific behavior: module/import selection, smoke sets, shard selection,
+40-percent FULL thresholds, one process per module, and quick-mode deferred or
+skipped modules. Those policies are not ported: native validation runs all Go
+packages and incomplete execution does not pass.
+
+The ten remaining general contracts are covered by native validation tests:
+checkout preservation (now refusal before execution for dirty trees), recovery
+hints for missing refs, successful test counts, test failures, full-package
+execution, deadlines, zero verified tests, and positive budgets. New tests
+check staged, unstaged and untracked bytes plus the index before/after refusal
+and read-only listing, and the missing-base hint. Existing tests execute real
+Go tests including a failing dependent package and a zero-test package.
+
+The legacy Git-environment injection suite still exercises `test_scrub_clean`;
+its reference to the removed selector suite is dropped. The old Python selector
+itself remains temporarily because the legacy CLI and risk classifier still
+call it. Removing those consumers is required before deleting that tool.
