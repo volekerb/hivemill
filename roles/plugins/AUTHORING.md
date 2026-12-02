@@ -11,7 +11,7 @@ Factory-authored guide. Follow it when you add or change a skill under `roles/pl
 
 ## 2. Front matter
 
-Every SKILL.md starts with a `---` block. `tests/test_skill_authoring.py` checks it.
+Every SKILL.md starts with a `---` block. `TestSkillAuthoringRepository` in `go/internal/guard/skill_authoring_test.go` checks it.
 
 - `name`: lowercase letters, digits and single hyphens, at most 64 characters, equal to the skill's directory name.
 - `description`: at most 1024 characters. Say what the skill does, then give trigger phrases that start with "Use when" (or "Use whenever") and name the concrete situations, commands or words that should load it.
@@ -62,7 +62,7 @@ Values may be bare, quoted on one line, or a `>` / `|` block scalar.
 1. Create the directories.
 2. Write the front matter.
 3. Write the steps.
-4. Run `python3 -m unittest discover -s tests -p "test_plugins.py"` and the same with `-p "test_skill_authoring.py"`.
+4. Run `python3 -m unittest discover -s tests -p "test_plugins.py"` and `cd go && go test ./internal/guard -run TestSkillAuthoring`.
 5. If it is a new role tree, add the expected child list in `tests/test_plugins.py`.
 6. Open the PR. It goes through reviewer, QA and judge.
 7. Link the lesson it applies with `factory lesson link` when that command exists.

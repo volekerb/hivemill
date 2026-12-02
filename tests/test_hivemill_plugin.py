@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from harness import REPO
-from test_skill_authoring import lint_skill
+from _skill_lint import lint_skill
 
 MARKETPLACE = REPO / ".claude-plugin" / "marketplace.json"
 PLUGIN = REPO / "plugins" / "hivemill"

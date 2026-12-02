@@ -605,3 +605,19 @@ The three native tests in `guard/research_skills_test.go` retain every contract:
 
 Historical command phrases are checked as retained asset text, not executed or
 claimed as native commands. This removes one direct legacy harness import.
+
+
+### Native skill-authoring validation
+
+Removed `test_skill_authoring.py` (17 methods) after its original suite passed.
+`guard/skill_authoring_test.go` preserves its scalar front-matter parser, quoted
+and block descriptions, name/directory/length rules, trigger rules, and vendored
+trigger exception. `TestSkillAuthoringFixtures` covers all fifteen former fixture
+methods plus a Unicode character-count case. `TestSkillAuthoringRepository` scans
+every role skill and requires at least one authored skill. `TestSkillAuthoringGuide`
+preserves the guide-content checks with the new native test reference.
+
+The remaining setup/iOS plugin tests import the same unchanged Python linter
+from `_skill_lint.py`; it has no harness import. That helper must remain until
+those callers migrate. Only test-command references in the authoring guide and
+goal-plugin README change; no SKILL.md, role prompt, or vendored content changes.

@@ -65,7 +65,6 @@
  "test_settings_templates.py": 3.3,
  "test_shard.py": 0.3,
  "test_shlex_golden.py": 1.1,
- "test_skill_authoring.py": 0.0,
  "test_slots.py": 1.8,
  "test_unblock.py": 9.0,
  "test_unittest_dotted.py": 4.8,
