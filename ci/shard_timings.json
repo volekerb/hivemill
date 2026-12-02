@@ -35,7 +35,6 @@
  "test_prompt_rules_staleness.py": 0.0,
  "test_prompt_rules_testcount.py": 0.0,
  "test_public_repo_safety.py": 33.2,
- "test_public_text_guard.py": 6.8,
  "test_readme_sections.py": 0.0,
  "test_remote_url_check.py": 0.4,
  "test_repo_hygiene.py": 2.6,

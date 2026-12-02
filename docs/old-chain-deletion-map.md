@@ -1063,3 +1063,21 @@ scanned. Missing or dangling remote refs scan the complete range. A symbolic
 `origin/HEAD` supports a non-main default but cannot exclude a local branch.
 The exclusion resolves to a commit ID before invoking Git log. This closes a
 native behavior gap rather than deleting the old contracts without replacement.
+
+### Final public-text Python test retirement
+
+`TestNativePushCommandContracts` replaces the remaining 16 `PushModeTests` methods
+with 19 real-repository scenarios. It checks clean/error exits, commit identities
+and messages, paths and line numbers, intermediate additions later removed,
+allowlist scope, merge-base exclusions, branch additions, merge-only additions,
+and API pattern order. The token fixture is first blocked, then explicitly
+allowlisted; private IP and owner-term cases remain blocked.
+
+`TestNativeTextDottedRuns` replaces both robustness methods, covering three 200 KB
+dotted runs and a zero-padded IP. Its fifteen-second ceiling accommodates race
+instrumentation (the initial five-second race ceiling failed; all three scans
+together completed in 0.77 seconds without instrumentation on the validation
+host). This is a bounded regression check, not a proof of asymptotic complexity.
+The full Python test module and its shard-timing entry are removed. Earlier
+image, corpus, text/ref and published-history replacements are recorded above.
+The Python runtime guard remains for its existing callers and required push check.
