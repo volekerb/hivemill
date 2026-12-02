@@ -19,6 +19,9 @@ func shellSection(t *testing.T, body, from, to string) string {
 }
 
 func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
+	oldMem := MemAvailableMB
+	MemAvailableMB = func() int { return 10240 } // 10.0 GB must not match the absent-reading assertion.
+	t.Cleanup(func() { MemAvailableMB = oldMem })
 	r, _ := summaryRunner(t) // project www: four open runs, one of them held, and one open question
 	writeEvents(t, r.Log.Path, ev(time.Now().UTC().Add(-time.Minute).Format(time.RFC3339), "task.dispatched", "T-9", "G-2", "docs", "", "", nil))
 	h, err := r.ObsHandler()
@@ -42,7 +45,7 @@ func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
 	if !regexp.MustCompile(`Machines<span class="n">(\d+) of (\d+) sessions?</span></p>\s*<progress max="(\d+)" value="(\d+)" aria-label="Sessions running on all machines"></progress>\s*<div class="mc">\s*<p><b>Bench 1</b><span>(\d+) running</span></p>`).MatchString(mach) {
 		t.Errorf("the machines block: the factory's sessions of the cap once with a meter, then what runs on the machine:\n%s", mach)
 	}
-	if strings.Count(mach, "session") != 1 || strings.Contains(mach, "unknown") || strings.Contains(mach, "0.0 GB") {
+	if strings.Count(mach, "session") != 1 || strings.Contains(mach, "unknown") || strings.Contains(mach, `<dd>0.0 GB</dd>`) {
 		t.Errorf("the cap is said once, and a reading that was not taken is left out:\n%s", mach)
 	}
 	if !strings.Contains(body, `<a class="you" href="/"><i class="dot"></i>2 things wait for you</a>`) {
