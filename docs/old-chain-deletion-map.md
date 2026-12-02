@@ -748,3 +748,38 @@ The old CLI source-text check for `ROLES_DIR` and `--plugin-dir` is retired,
 not ported: native task/planner sessions have a different launch path. This
 does not claim that retained historical workflows are loaded by that runner.
 No role settings, skill contents, or workflow script is changed.
+
+
+### Retired Python/Go dual-runtime build tests
+
+Removed `test_guard_build.py` (63 methods) and its timing entry. This is
+retirement of obsolete behavior, not a 63-test native port:
+
+- `GuardBuildTests` (14): old Python tick build stamps and `guard_impl` DB/flag
+  dispatch, including default/fallback-to-Python behavior.
+- `GuardBuildHardeningTests` (18): the old tick's build path, source hashes,
+  flags, offline environment, timeout/backoff, and Python/shadow mode matrix.
+- `CliImplTests` (24): `bin/factory` dispatch, `cli_impl`/`tick_impl`, schedule
+  handback, old schema version, and shadow comparison without duplicate writes.
+- `CliGoDepsTests` (7): six old Python dependency-fetch/build and test-helper
+  cases retired; worker-guard's no-external-dependency invariant already lives
+  in `TestGTGuardBuildWorkerGuardHasNoDependencyOutsideThisModule`.
+
+The native runner and installer do not consume those dispatch keys, stamps, or
+Python build functions. The current installer downloads a pinned release asset
+and checks its checksum before execution, including cached downloads; native
+`TestShim*` tests cover that separate path. These are not claimed as equivalents
+of every old tick-build hardening assertion. Legacy runtime sources still ship
+until their remaining consumers are removed; this deletion ends coverage for
+that obsolete build/dispatch implementation.
+
+No test imports this module. The name in `test_shard.py` is synthetic input for
+shard classification, not a module import or runtime dependency. No role, skill,
+settings, live factory configuration, or release pin changes. This intentionally
+exceeds the usual small-diff size because the removed module is one unit.
+
+The metadata audit also repairs a trailing comma left by the workflow-test
+retirement and removes an already-stale installer-container timing entry.
+`TestLegacyShardTimingMetadata` now checks JSON syntax, nonempty timing data,
+valid module names/durations, and existing regular test files in native guard
+validation. This remains a compatibility check until the legacy suite is gone.
