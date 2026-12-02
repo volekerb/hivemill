@@ -137,3 +137,20 @@ func TestBaselineBudgetIncludesSetupAndCleanup(t *testing.T) {
 		t.Fatalf("got %v calls %d duration %s", got, calls, time.Since(began))
 	}
 }
+
+func TestBoundedDottedProofUsesSingleTransport(t *testing.T) {
+	r, _ := testRunner(t, "")
+	calls := 0
+	r.SSH = func(_ string, _ string, limit time.Duration, _ string) (int, string, string) {
+		calls++
+		if limit > time.Second {
+			t.Errorf("preparation exceeded proof deadline: %s", limit)
+		}
+		return 0, "", ""
+	}
+	task := &Run{Task: "T-0001", Worktree: t.TempDir(), RemoteHome: "/tmp/proof-home"}
+	r.rerunProofs(place{r: r, machine: "w1"}, task, []Criterion{{ID: 1, Kind: "test", Proof: "tests.test_example"}}, t.TempDir(), map[int]time.Duration{1: time.Second})
+	if calls != 1 {
+		t.Fatalf("transports %d, want one bounded call", calls)
+	}
+}

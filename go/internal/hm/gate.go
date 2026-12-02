@@ -334,7 +334,13 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			out = append(out, x)
 			continue
 		case "test":
-			argv, dir = testArgv(at, wt, c.Proof)
+			if len(limits) > 0 && limits[0][c.ID] > 0 && !strings.ContainsAny(strings.TrimSpace(c.Proof), " \t") && !strings.HasSuffix(c.Proof, ".py") {
+				// Check the baseline test directory inside the bounded command,
+				// rather than spending another SSH timeout before it starts.
+				argv = []string{"bash", "-c", `cd "$1/tests" || exit 125; exec python3 -m unittest "$2"`, "proof", wt, strings.TrimPrefix(c.Proof, "tests.")}
+			} else {
+				argv, dir = testArgv(at, wt, c.Proof)
+			}
 			if argv == nil {
 				f := false
 				x.OK, x.Note = &f, "no Python tests/ dir: write the proof as the project's test command (test:pnpm test) or as cmd:"
