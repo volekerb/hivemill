@@ -57,11 +57,16 @@ Or, from G-048 P5c: `go run ./cmd/ci-release-check <sha> [--version X.Y.Z] [--re
 
 Exit 0: all checks passed, and the script prints the exact owner commands (fetch, `git tag -a`, `git push` of the tag). Exit 1: a check failed, no commands are printed. Exit 2: usage error or the SHA does not resolve. The script only reads; it never tags, pushes or creates a release.
 
-For a MINOR (patch 0) release it also prints a reminder that the owner runs `ci/freshbox_test.py` (needs `sudo`) before tagging. The automated smoke in check 5 runs for every release; the fresh-box test is for MINOR releases only. The fresh-box run includes `factory cursor-pilot probe --role pm` (hook policy only; it does not launch the Cursor agent binary).
+For a MINOR or MAJOR release (patch 0), the checker prints native `ci-freshbox`
+build/run commands. The owner runs this interactive Linux startup test before
+tagging; see [Test a fresh install](SETUP.md#test-a-fresh-install). It checks native
+planner-hook policy, planner/daemon/obs startup and owned-account cleanup. It does
+not launch a Cursor agent or prove an authenticated task-to-merge lifecycle. A
+`RESULT PLAN` dry run is not release acceptance evidence.
 
 ## Cursor runtime owner step
 
-After a fresh install, validating a real Cursor agent session (`cursor-pilot run` or a live pm spawn) may require `agent login` or `CURSOR_API_KEY`. That is normal: the owner performs it when they want Cursor on the box. It is not part of `ci/freshbox_test.py` and does not block release when the probe and release gate pass.
+After a fresh install, validating a real Cursor agent session (`cursor-pilot run` or a live pm spawn) may require `agent login` or `CURSOR_API_KEY`. That is normal: the owner performs it when they want Cursor on the box. It is not part of native `ci-freshbox` and does not block release when the probe and release gate pass.
 
 Later merges to main do not invalidate the candidate: the tag points at the SHA.
 

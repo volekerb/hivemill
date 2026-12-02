@@ -281,40 +281,64 @@ The `HOME=` prefix is mandatory: some pages read `~/.claude`, and without it the
 
 ## Test a fresh install
 
-`ci/freshbox_test.py` proves that this document works on a clean machine, in one command. It is for you and for contributors who change install or setup. **Not run in CI.**
+Use the native `ci-freshbox` command for installation changes. It verifies native
+installation, planner/daemon/observability startup and cleanup under a disposable
+Linux account. **It does not prove that a task can reach merge.** This interactive
+owner test is not run in CI; a dry run is only a plan, not installation evidence.
 
+From the repository root:
+
+```sh
+mkdir -p run
+go -C go build -o ../run/ci-freshbox ./cmd/ci-freshbox
+./run/ci-freshbox --dry-run --go-bin "$(command -v go)"
+sudo ./run/ci-freshbox --go-bin "$(command -v go)" --repo https://github.com/volekerb/hivemill.git --ref main
 ```
-sudo python3 ci/freshbox_test.py --repo https://github.com/<you>/factory.git --ref <branch>
-```
 
-Run it in your own terminal (it needs a TTY) on a Linux box with `sudo`. What it does, in order:
+Run the last command in your own Linux terminal. The selected Go binary and its
+parent directories must be accessible to the disposable account; pass a different
+absolute `--go-bin` path if your own home is private. Test the intended branch or
+commit with `--ref`, and your fork with `--repo`.
 
-1. Refuses to start unless it runs as root with a TTY, the throwaway user does not exist yet (default `fbtest`; it never touches an existing user and never uses your own account) and the port is free.
-2. Creates the user, installs herdr (the pinned release, size and sha256 verified, or the binary you pass with `--herdr-bin`) and Claude Code (the official installer, downloaded to a file, sha256 logged, run as that user, never piped into a shell).
-3. Checks the prerequisites above as that user. Linger is not enabled: `factory up` does not need it, only the boot units do.
-4. Pauses for **two interactive logins**: Claude Code (`/login`, then `/exit`), then `gh auth login` and `gh auth setup-git`. Their output is never logged. With `--gh-token-file` the GitHub login is not interactive: the token goes to `gh auth login --with-token` on stdin.
-5. Follows this document: clones `--repo` at `--ref`, links the CLI, `factory init`, checks the role settings exist, adds a throwaway demo project (a fresh git repo in the user's home), sets `max_total_claude`, starts the herdr server, runs `factory up` and waits for the boss and director, then starts `factory serve` and checks that `/` and `/goals` answer HTTP 200.
-6. **Always** cleans up, also after a failure, Ctrl-C or an error: stops serve, herdr and the user's processes, ends the user's session, deletes the user and its home (only a user this run created), checks that the user is gone and removes its own temp directory.
+1. Preflight requires Linux, root through sudo, a TTY, a free loopback port and an
+   absent disposable account, home and mailbox. Existing accounts are refused.
+2. The tool creates its account and private results file, stages its native
+   executable, and installs dependencies through the native installer.
+3. Complete isolated Claude login (`/login`, then `/exit`) and GitHub login.
+   Interactive login output is not recorded. `--gh-token-file PATH` supplies the
+   GitHub token on stdin; `-` requests hidden terminal input.
+4. The installer clones/builds the requested ref. Startup checks require live
+   owned processes, a planner terminal, daemon health, `/`, `/flow` and native
+   `/api/obs/now` data. Installed planner-hook probes check allowed and denied input.
+5. Cleanup logs out, stops owned processes/core, removes only the account created
+   by this run, verifies no processes remain for its UID, and removes owned scratch.
+   Failure or interruption still runs cleanup; cleanup failure prevents PASS.
 
-> **Warning: never revoke the GitHub CLI OAuth app on a box where `gh` is also logged in for the same account.** GitHub keeps one authorization per app per user, so revoking it revokes every `gh` token of that account, including your own. The tool logs the test user out itself; there is nothing to revoke. Prefer `--gh-token-file` with a fine-grained token: it creates no OAuth grant at all.
+This starts real software and a planner session, so it consumes account usage.
+Do not revoke the shared GitHub CLI OAuth app afterward; the tool logs out its
+isolated account. The report defaults to `~/hivemill-freshbox-<UTC timestamp>.log`,
+mode 600 and owned by the invoking user. Share only reviewed, scrubbed evidence.
 
-**Costs and side effects.** It starts real Claude agents for about two minutes and so uses your Claude usage. It creates and deletes a Linux user. The tool logs the test user out of GitHub itself (`gh auth logout`) before it deletes the user. It writes nothing to your home except the results file, and talks to nothing of your own factory or herdr.
-
-**Results file.** `~/factory-freshbox-<UTC timestamp>.log` (override with `--out`), mode 600, owned by you. It has one `[PASS|FAIL|INCONCLUSIVE] <n> <name>: <detail>` line per step, the tail of each step's output with token-shaped strings redacted, and a last line `RESULT PASS|FAIL|INCONCLUSIVE steps=<n> failed=<names>` (plus `inconclusive=<names>`). Exit code: 0 PASS, 1 FAIL, 3 INCONCLUSIVE (the host was too busy to decide; re-run). Paste that line into your pull request.
+A successful real run ends with `RESULT PASS native startup and cleanup`; failure
+ends with `RESULT FAIL native fresh-box test`. Exit 0 means success (or a plan when
+`--dry-run` was requested), 1 means trial failure, and 2 means usage/preflight
+refusal. The legacy `INCONCLUSIVE` result and legacy process-cap flags do not apply.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--repo URL` | the project's public repository | What to clone. A private repository works through `gh auth setup-git`. |
-| `--ref REF` | the remote default branch | Branch, tag, sha or `refs/pull/N/head` to test. |
-| `--user NAME` | `fbtest` | Throwaway user to create and delete. |
-| `--port N` | `8799` | Web UI port for the check. |
-| `--out PATH` | `~/factory-freshbox-<ts>.log` | Results file. |
-| `--herdr-bin PATH` | pinned download | Copy this binary instead of downloading v0.9.5. It is not checked against the pin (its sha256 is logged). Required on an architecture other than x86_64 and aarch64. |
-| `--max-total-claude N` | Claude processes running right before `factory up`, plus 4 | The `max_total_claude` set for the test factory. If the box is busy and `factory up` is queued on the claude cap, the step reports `INCONCLUSIVE (host busy)`, not `FAIL`; re-run when the box is quieter or pass a larger N. |
-| `--gh-token-file PATH` | interactive `gh auth login` | Recommended. File with a short-lived token for the test user (`-` reads stdin, which must still be your terminal: paste the token, press Enter; input is hidden; a piped stdin is refused because the Claude login needs the TTY). It is fed to `gh auth login --with-token` on stdin only and never logged. Use a fine-grained personal access token with read access to the repository and a short expiry, and delete it afterwards. |
-| `--dry-run` | off | Needs no root and no TTY. Prints the ordered plan with the exact command of every step and of the cleanup; creates, downloads and runs nothing. |
+| `--repo URL` | public Hivemill repository | Repository for native installation. |
+| `--ref REF` | `main` | Branch, tag or commit to install. |
+| `--user NAME` | `fbtest` | New disposable account. |
+| `--port N` | `8799` | Loopback observability port. |
+| `--out PATH` | invoking user's timestamped log | New private results file outside the disposable home. |
+| `--go-bin PATH` | `go` on PATH | Absolute Go executable accessible to the test account. |
+| `--gh-token-file PATH` | interactive login | Token file, or `-` for hidden terminal input. |
+| `--login-timeout N` | `900` | Seconds allowed for each interactive login. |
+| `--dry-run` | off | Print a plan without account creation, installs or logins. |
 
-Every command for the test user runs as `runuser -u <user> -- env -i HOME=... XDG_RUNTIME_DIR=...`: a clean environment, no `FACTORY_HOME`, so it cannot reach your factory. `runuser` is enough because nothing here needs a user systemd session.
+The native lifecycle uses an isolated environment and the disposable factory home.
+The Python fresh-box utility remains only for legacy test migration; do not use
+it to validate native releases.
 
 ## systemd
 

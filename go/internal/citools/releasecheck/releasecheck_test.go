@@ -311,8 +311,14 @@ func TestPatchReleaseHasNoFreshboxReminder(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 	g.Version = "1.0.0"
-	if got := strings.Join(g.OwnerCommands(), "\n"); !strings.Contains(got, "cd '/r r' && sudo python3 ci/freshbox_test.py") {
-		t.Fatalf("the root must be shell-quoted: %s", got)
+	got := strings.Join(g.OwnerCommands(), "\n")
+	for _, want := range []string{"cd '/r r' && mkdir -p run && go -C go build -o ../run/ci-freshbox ./cmd/ci-freshbox", "sudo ./run/ci-freshbox --go-bin", "--ref " + sha, "does not prove a task can merge"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in owner instructions: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "python3") || strings.Contains(got, "freshbox_test.py") {
+		t.Fatal("legacy fresh-box command retained")
 	}
 }
 

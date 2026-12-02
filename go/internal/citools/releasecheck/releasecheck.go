@@ -466,8 +466,10 @@ func (g *Gate) OwnerCommands() []string {
 	v := g.Version
 	var lines []string
 	if parts := strings.Split(v, "."); parts[2] == "0" {
-		lines = append(lines, fmt.Sprintf("Reminder: v%s is a MINOR (or MAJOR) release. Before tagging, the owner also runs the full fresh-box test:", v),
-			fmt.Sprintf("  cd %s && sudo python3 ci/freshbox_test.py --repo %s --ref %s", shellQuote(g.Root), shellQuote(g.originURL()), g.SHA))
+		lines = append(lines, fmt.Sprintf("Reminder: v%s is a MINOR (or MAJOR) release. Before tagging, the owner also runs the native fresh-box startup test:", v),
+			fmt.Sprintf("  cd %s && mkdir -p run && go -C go build -o ../run/ci-freshbox ./cmd/ci-freshbox", shellQuote(g.Root)),
+			fmt.Sprintf("  cd %s && sudo ./run/ci-freshbox --go-bin \"$(command -v go)\" --repo %s --ref %s", shellQuote(g.Root), shellQuote(g.originURL()), shellQuote(g.SHA)),
+			"Use a Go binary accessible to the disposable account. This verifies native startup and cleanup; it does not prove a task can merge.")
 	}
 	return append(lines, fmt.Sprintf("Release v%s is ready. Owner, run:", v),
 		"  git -C ~/factory fetch origin",

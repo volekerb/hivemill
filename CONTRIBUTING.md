@@ -38,7 +38,7 @@ Read these before opening a PR. They are linked, not copied, so they stay curren
 - One change per PR. No drive-by refactors; list unrelated problems you notice in the PR body.
 - Document a feature in `docs/<feature>.md` (a new file, or that feature's existing file), not as a new README section.
 - Your branch must not run fewer tests than `main`.
-- Before opening a PR that touches install or setup, run `sudo python3 ci/freshbox_test.py --repo <your fork> --ref <your branch>` (see [Test a fresh install](docs/SETUP.md#test-a-fresh-install)) and paste its `RESULT` summary line.
+- Before opening a PR that touches install or setup, run the native `ci-freshbox` startup test against your fork and branch (see [Test a fresh install](docs/SETUP.md#test-a-fresh-install)) and paste its `RESULT` summary line.
 
 ## Guard changes
 
