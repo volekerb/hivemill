@@ -46,3 +46,7 @@ ci/scrub_allowlist.txt:generic-secret:.  # allowlist entries name the pattern id
 ci/scrub_history_allowlist.txt:generic-secret:test_web_tokens  # history allowlist entry: file name plus a line hash, no secret value
 tests/test_public_repo_safety.py:email:git@github\.com:acme/pub\.git  # fake acme remote URL form in public-repo safety fixture
 ci/scrub_history_allowlist.txt:generic-secret:^[\w./-]+:generic-secret:[0-9a-f]{64}  # history-allowlist entry lines naming the pattern id; the line is the allowlist syntax, not data
+# Public contact links: exact reviewed markup, anchored so a second address cannot hide on the same line.
+work-with-me/index.html:email:^[ \t]*<a class="btn btn--primary" href="mailto:hello[@]hivemill[.]dev">Discuss a pilot<span aria-hidden="true">↗</span></a>[ \t]*$  # public site's primary contact link; exact address and line
+work-with-me/index.html:email:^[ \t]*<a class="ed-link" href="mailto:hello[@]hivemill[.]dev">hello[@]hivemill[.]dev<span aria-hidden="true">↗</span></a>[ \t]*$  # public site's footer contact link; exact address and line
+work-with-me/index.html:email:^[ \t]*<a href="mailto:hello[@]hivemill[.]dev">Email hello[@]hivemill[.]dev</a>[ \t]*$  # simple public contact link retained from the original task

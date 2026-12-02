@@ -119,3 +119,17 @@ The email pattern is bounded (local part up to 64 characters, labels up to 63), 
 | 0 | no hits |
 | 1 | at least one hit |
 | 2 | usage or runtime error (no mode, bad argument, unreadable file or terms file, not a git repository) |
+
+### Public contact links
+
+The `work-with-me/index.html` email exceptions match only the reviewed primary,
+footer and simple contact-link markup, with optional indentation. They match
+whole lines: the generic allowlist suppresses a pattern for an entire line, so
+an unanchored address expression could also hide another email on that line.
+Changing link markup requires review of the exception; do not broaden it to a
+domain or address substring. Owner-term matches remain unsuppressible.
+
+The patterns spell punctuation with character classes, so the allowlist data
+itself needs no email self-exception or history exemption. These entries apply
+only when the scanner uses this repository's allowlist. Standalone homes keep
+their own reviewed allowlist; installation does not overwrite that file.
