@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -523,12 +525,12 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 	}
 	r.sortQueuedCIJobs(queued)
-	limit := max(1, cfgInt(r.Store, "local_ci_jobs"))
 	for _, j := range queued {
 		if err := down[j.Machine]; err != nil {
 			errs[j.key()] = err
 			continue
 		}
+		limit := r.localCIJobs(j.Machine)
 		if running[j.Machine] >= limit || (j.Main != "" && mainBusy[j.Main]) {
 			continue
 		}
@@ -555,6 +557,94 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 	}
 	return errs
+}
+
+// localCIFallbackJobs is the slot count of a machine that auto could not read.
+const localCIFallbackJobs = 1
+
+// localCISizeTTL is how long one reading of a machine's cpus and free memory stays in use.
+const localCISizeTTL = time.Minute
+
+type machineSize struct {
+	at        time.Time
+	cpus, kib int
+	failed    bool
+}
+
+var (
+	machineSizeMu    sync.Mutex
+	machineSizeCache = map[string]machineSize{}
+	// readMachineSize reads the cpu count and the available memory (KiB) of a machine ("" = this one). Tests replace it.
+	readMachineSize = func(r *Runner, machine string) (int, int, error) {
+		const script = `if [ "$(uname)" = Darwin ]; then c=$(sysctl -n hw.ncpu) || exit 1; ps=$(sysctl -n hw.pagesize) || exit 1; ` +
+			`p=$(vm_stat | awk '/^Pages (free|inactive|speculative):/{gsub(/\./,"",$NF); s+=$NF} END{print s+0}'); echo "$c $((p*ps/1024))"; ` +
+			`else echo "$(getconf _NPROCESSORS_ONLN) $(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"; fi`
+		var out string
+		if machine == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "-c", script)
+			cmd.WaitDelay = time.Second
+			b, err := cmd.Output()
+			if err != nil {
+				return 0, 0, err
+			}
+			out = string(b)
+		} else {
+			var err error
+			if out, err = r.rshOK(machine, "", 5*time.Second, script); err != nil {
+				return 0, 0, err
+			}
+		}
+		f := strings.Fields(out)
+		if len(f) != 2 {
+			return 0, 0, fmt.Errorf("unreadable machine size %q", firstLine(out))
+		}
+		cpus, err1 := strconv.Atoi(f[0])
+		kib, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || cpus < 1 || kib < 0 {
+			return 0, 0, fmt.Errorf("unreadable machine size %q", firstLine(out))
+		}
+		return cpus, kib, nil
+	}
+)
+
+// autoJobSlots is clamp(min(cpus/perCPU, free GB/perGB), 1, max).
+func autoJobSlots(cpus, freeKiB, perCPU, perGB, maxJobs int) int {
+	n := cpus / max(1, perCPU)
+	if g := freeKiB / (1 << 20) / max(1, perGB); g < n {
+		n = g
+	}
+	return min(max(n, 1), max(1, maxJobs))
+}
+
+// localCIJobs is how many gate jobs may run at once on a machine: local_ci_jobs as a number, or with "auto" a size from
+// the machine's cpus and free memory, read at most once per minute (one slot when it cannot be read).
+func (r *Runner) localCIJobs(machine string) int {
+	v := strings.TrimSpace(r.Store.Cfg("local_ci_jobs"))
+	if !strings.EqualFold(v, "auto") {
+		return max(1, cfgInt(r.Store, "local_ci_jobs"))
+	}
+	perCPU, perGB, maxJobs := cfgInt(r.Store, "local_ci_job_cpus"), cfgInt(r.Store, "local_ci_job_mem_gb"), cfgInt(r.Store, "local_ci_jobs_max")
+	// the reading is cached, not the slot count, so a changed config applies at once; a failed read is tried again after 15 seconds
+	key := r.Env.Home + "\x00" + machine
+	machineSizeMu.Lock()
+	c, ok := machineSizeCache[key]
+	machineSizeMu.Unlock()
+	if ttl := localCISizeTTL; !ok || time.Since(c.at) >= map[bool]time.Duration{false: ttl, true: 15 * time.Second}[c.failed] {
+		cpus, kib, err := readMachineSize(r, machine)
+		c = machineSize{at: time.Now(), cpus: cpus, kib: kib, failed: err != nil}
+		if err != nil {
+			r.printf("local CI slots on %q: %v; using %d\n", machine, err, localCIFallbackJobs)
+		}
+		machineSizeMu.Lock()
+		machineSizeCache[key] = c
+		machineSizeMu.Unlock()
+	}
+	if c.failed {
+		return localCIFallbackJobs
+	}
+	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
 }
 
 // sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
