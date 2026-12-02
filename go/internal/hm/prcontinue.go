@@ -305,9 +305,13 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 		} else if pr.State != "OPEN" {
 			continue
 		}
-		_ = r.Store.SetMeta(prClosedKey+url, "")
+		if err := r.Store.TaskPR(t.ID, url, ""); err != nil {
+			return err
+		}
+		if err := r.Store.SetMeta(prClosedKey+url, ""); err != nil {
+			return err
+		}
 		run.PRURL, run.RescuedHead = url, pr.HeadRefOid // the old head is not this run's work to rescue
-		_ = r.Store.TaskPR(t.ID, url, "")
 		if old != "" {
 			if body := withNote(pr.Body, refileNote(t.ID, old)); body != pr.Body {
 				if rc, _, errs := r.Tools.GH(body, "pr", "edit", url, "--body-file", "-"); rc != 0 {
@@ -321,8 +325,12 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 	if t.PRURL == "" {
 		return nil
 	}
-	if pr, err := PRView(r.Tools, t.PRURL); err == nil && (pr.State == "CLOSED" || (pr.HeadRefName != "" && pr.HeadRefName != run.Branch)) {
-		_ = r.Store.TaskPR(t.ID, "", "")
+	pr, err := PRView(r.Tools, t.PRURL)
+	if err != nil {
+		return err
+	}
+	if pr.State == "CLOSED" || (pr.HeadRefName != "" && pr.HeadRefName != run.Branch) {
+		return r.Store.TaskPR(t.ID, "", "")
 	}
 	return nil
 }
@@ -550,7 +558,9 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		return called, "", nil
 	}
 	// a PR found by its branch only: recorded, so that a re-file or a retry finds and reopens it
-	_ = r.Store.TaskPR(run.Task, url, "")
+	if err := r.Store.TaskPR(run.Task, url, ""); err != nil {
+		return called, "", err
+	}
 	comment := "hivemill closed this PR: " + why
 	// the fail reason is free text: a public repo gets it only when the public-text check passes
 	if public, err := r.publicTextRepo(run.Repo); err != nil || (public && r.prTextHits(comment, "", run.Branch) != "") {

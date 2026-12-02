@@ -796,3 +796,36 @@ func TestUnreadableCloseIdentityDefersAdoption(t *testing.T) {
 		t.Fatalf("adoption changed task or PR: %+v %v %v", got, err, f.calls)
 	}
 }
+
+type failedTaskPRStore struct{ Store }
+
+func (s failedTaskPRStore) TaskPR(string, string, string) error {
+	return fmt.Errorf("task PR write unavailable")
+}
+
+func TestPRAdoptionDoesNotStartAfterTaskWriteFailure(t *testing.T) {
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	newFakePRs(r, p)
+	if err := s.TaskPR("T-0001", p.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMeta(prClosedKey+p.URL, "event:previous"); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Store = failedTaskPRStore{r.Store}
+	run := endedRun(task.ID, Working, "", 0)
+	if err := r.saveStarted(run, task); err == nil {
+		t.Fatal("started without persisting PR adoption")
+	}
+	if got, err := s.Run(task.ID); err != nil || got != nil {
+		t.Fatalf("run persisted: %+v %v", got, err)
+	}
+	if run.PRURL != "" {
+		t.Fatalf("in-memory adoption advanced on failed write: %s", run.PRURL)
+	}
+}

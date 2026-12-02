@@ -304,7 +304,9 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	if rc != 0 {
 		return pr, fmt.Errorf("gh pr close %s exited %d: %s", pr, rc, strings.TrimSpace(errs))
 	}
-	_ = r.Store.TaskPR(t.ID, pr, "")
+	if err := r.Store.TaskPR(t.ID, pr, ""); err != nil {
+		return pr, fmt.Errorf("PR closed remotely but task metadata could not be saved: %w", err)
+	}
 	if err := r.rememberPRClose(pr, t.GHRepo, taskBranch(t), before); err != nil {
 		return pr, err
 	}
