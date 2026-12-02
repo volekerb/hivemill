@@ -155,7 +155,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 			return "", err
 		}
 	} else if old.State == Cancelled { // no pass watches a stopped run, so its PR may have been closed or merged since
-		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", taskBranch(t), "--state", "all", "--json", "state",
+		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", r.workBranch(t), "--state", "all", "--json", "state",
 			"-q", ".[0].state")
 		if rc != 0 {
 			return "", fmt.Errorf("%w: cannot read %s's PR (gh exited %d: %s): try again", ErrRefused, id, rc, strings.TrimSpace(errs))
@@ -202,7 +202,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	_ = r.Log.Emit("task.retried", old, Event{Data: map[string]any{"attempt": m.N + 1, "failed": truncate(old.FailReason, 300),
 		"note": truncate(m.Note, 300), "stopped": stopped}})
 	if stopped {
-		on := taskBranch(t)
+		on := r.workBranch(t)
 		if pr == "OPEN" {
 			on += " and its open PR"
 		}
