@@ -1042,3 +1042,13 @@ unique case IDs, valid expectations, and allow/block coverage for every register
 scanner pattern. The three Python `CorpusTests` methods and their template
 expander are retired; command subprocess tests still exercise the built native
 binary. Remaining Python text, ref, robustness and history tests are retained.
+
+### Public text and ref command contracts
+
+The 12 `TextModeTests` and three `RefModeTests` Python methods are replaced by
+`TestNativeTextAndRefContracts` and `TestNativeTextLargeInput`. Native tests cover
+command exit codes, stdin and file line numbers, masked findings and ref locations,
+term loading through environment and explicit options, and fail-closed missing,
+empty, or unreadable inputs. The 200 KB clean-input scan uses a five-second ceiling
+to accommodate race instrumentation rather than the old interpreter timing limit.
+Python robustness and Git history tests remain until separately accounted for.

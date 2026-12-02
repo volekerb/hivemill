@@ -54,86 +54,6 @@ class Base(unittest.TestCase):
         self.terms = [TERM, TERMHOST]
 
 
-class TextModeTests(Base):
-    def test_allowed_ids_exit_0(self):
-        r = guard("text", "-", env_terms=self.terms_file,
-                  stdin="Fixes T-0515, see M8698, G-021, L-048, PR #309, v1.2.3, 127.0.0.1, 192.0.2.7, /home/user/x, a@example.com\n")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "0 hits"))
-
-    def test_blocked_exit_1_and_masked(self):
-        r = guard("text", "-", env_terms=self.terms_file,
-                  stdin=f"host 10{D}1{D}2{D}3 and box{D}tail1234{D}ts{D}net and {TERM}\n")
-        self.assertEqual(r.returncode, 1)
-        lines = r.stdout.splitlines()
-        for pid in ("rfc1918 ", "private-host ", "owner-term "):
-            self.assertTrue(any(l.startswith(pid) for l in lines), r.stdout)
-        self.assertEqual(lines[-1], "4 hits")  # the private IP is both rfc1918 and ipv4
-        for secret in (TERM, "10" + D + "1" + D + "2" + D + "3", "tail1234", "box" + D + "tail1234" + D + "ts" + D + "net"):
-            self.assertNotIn(secret, r.stdout + r.stderr)
-
-    def test_terms_count_only(self):
-        r = guard("text", "-", env_terms=self.terms_file, stdin="hi\n")
-        self.assertIn("2 owner term(s) loaded", r.stderr)
-        self.assertNotIn(TERM, r.stderr)
-
-    def test_file_argument(self):
-        f = self.tmp / "t.txt"
-        f.write_text("ok\nip 10" + D + "9" + D + "8" + D + "7\n")
-        r = guard("text", f, env_terms=self.terms_file)
-        self.assertEqual(r.returncode, 1)
-        self.assertTrue(r.stdout.startswith("rfc1918 line 2 "), r.stdout)
-
-    def test_missing_file_exit_2(self):
-        r = guard("text", self.tmp / "nope.txt", env_terms=self.terms_file)
-        self.assertEqual(r.returncode, 2)
-
-    def test_no_terms_fails_closed(self):
-        r = guard("text", "-", stdin="hi\n")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("public-text-guard: no owner terms loaded", r.stderr)
-
-    def test_empty_terms_file_fails_closed(self):
-        empty = self.tmp / "empty.txt"
-        empty.write_text("\n")
-        r = guard("text", "-", stdin="hi\n", env_terms=empty)
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("no owner terms loaded", r.stderr)
-
-    def test_no_terms_flag(self):
-        for args in (("--no-terms", "text", "-"), ("text", "-", "--no-terms")):
-            r = guard(*args, stdin="hi\n")
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, "0 hits"), args)
-
-    def test_terms_file_option(self):
-        r = guard("--terms-file", self.terms_file, "text", "-", stdin=f"x {TERM}\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertNotIn(TERM, r.stdout)
-
-    def test_unreadable_terms_file_exit_2(self):
-        r = guard("--terms-file", self.tmp / "missing.txt", "text", "-", stdin="hi\n")
-        self.assertEqual(r.returncode, 2)
-
-    def test_load_terms_or_fail_api(self):
-        mod = load_guard()
-        self.assertEqual(sorted(mod.load_terms_or_fail({"SCRUB_TERMS_FILE": str(self.terms_file)})), sorted(self.terms))
-        self.assertEqual(sorted(mod.load_terms_or_fail({}, self.terms_file)), sorted(self.terms))
-        with self.assertRaises(mod.NoTermsError):
-            mod.load_terms_or_fail({}, None)
-
-    def test_200kb_timing(self):
-        mod = load_guard()
-        text = ("Fixes T-0515 in the worker guard, version 1.2.3, see PR #309 and mail a@example.com\n" * 2500)[:200_000]
-        self.assertGreaterEqual(len(text), 200_000)
-        t = time.monotonic()
-        hits = mod.check_text(text, self.terms)
-        self.assertLess(time.monotonic() - t, 1.0)
-        self.assertEqual(hits, [])
-        t = time.monotonic()
-        r = guard("text", "-", stdin=text, env_terms=self.terms_file)
-        self.assertEqual(r.returncode, 0)
-        self.assertLess(time.monotonic() - t, 1.0 + 0.5)  # includes interpreter start
-
-
 class RobustnessTests(Base):
     def test_long_dotted_runs_scan_in_linear_time(self):
         mod = load_guard()
@@ -146,23 +66,6 @@ class RobustnessTests(Base):
     def test_zero_padded_address_is_a_hit(self):
         mod = load_guard()
         self.assertEqual([p for p, _ in mod.check_text("ip 010" + D + "1" + D + "1" + D + "1", self.terms)], ["ipv4"])
-
-
-class RefModeTests(Base):
-    def test_clean_ref(self):
-        r = guard("--no-terms", "ref", "factory/t-0527", "v1.2.3")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "0 hits"))
-
-    def test_ip_ref_blocked(self):
-        r = guard("--no-terms", "ref", "factory/10" + D + "0" + D + "0" + D + "5")
-        self.assertEqual(r.returncode, 1)
-        self.assertTrue(r.stdout.startswith("rfc1918 ref:"), r.stdout)
-        self.assertNotIn("10" + D + "0" + D + "0" + D + "5", r.stdout)
-
-    def test_owner_term_ref_blocked_and_masked(self):
-        r = guard("ref", f"factory/{TERM}-fix", env_terms=self.terms_file)
-        self.assertEqual(r.returncode, 1)
-        self.assertNotIn(TERM, r.stdout)
 
 
 class PushBase(Base):
