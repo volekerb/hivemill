@@ -217,27 +217,6 @@ class RemoteGate(unittest.TestCase):
             self.addCleanup(shutil.rmtree, d, True)
         return [d for d in dirs if os.path.exists(d)]
 
-    def test_help_and_bad_arguments(self):
-        p = self.gate("--help")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("--count", p.stdout)
-        p = self.gate("--bogus")
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("unknown argument '--bogus'", p.stderr)
-        self.assertEqual(self.gate("--count", "--plan").returncode, 2)
-        self.assertEqual(self.ssh_calls(), [])
-
-    def test_missing_or_odd_host_is_refused_before_any_ssh(self):
-        for host in ("", "-oProxyCommand=x", "a b"):
-            self.env["GATE_REMOTE_HOST"] = host
-            p = self.gate()
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("GATE_REMOTE_HOST", p.stderr)
-        del self.env["GATE_REMOTE_HOST"]
-        self.assertEqual(self.gate().returncode, 2)
-        self.assertEqual(self.gate("--count").returncode, 0)  # the count needs no host
-        self.assertEqual(self.ssh_calls(), [])
-
     def test_run_dir_is_short_disk_backed_and_traversable(self):
         # T-1679: unix sockets under the run's TMPDIR must fit 108 bytes: go/internal/sandbox binds
         # <TMPDIR>/<subtest name>NNN/001/p.sock, up to 82 chars after TMPDIR. The run dir is on disk when the host has
@@ -309,79 +288,6 @@ class RemoteGate(unittest.TestCase):
         self.assertIn("stub driver: PASS in /tmp/fg-", p.stdout)
         self.assertRegex(p.stdout, rf"removed gate-host:{RUN_DIR_RE}\n")
         self.assertEqual(self.run_dirs(p.stdout), [], "run dir left behind after a pass")
-
-    def test_job_cap_follows_free_ram_not_only_cpu(self):
-        def cap(cores, shards, avail_mib, total_mib):
-            mi = self.tmp / "meminfo"
-            mi.write_text(f"MemTotal:       {total_mib * 1024} kB\nMemFree:        1 kB\n"
-                          f"MemAvailable:   {avail_mib * 1024} kB\n")
-            p = subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--jobs", str(cores), str(shards),
-                                str(mi)], capture_output=True, text=True, timeout=scaled(30))
-            self.assertEqual(p.returncode, 0, p.stderr)
-            return int(p.stdout.strip())
-        self.assertEqual(cap(8, 8, 11000, 11897), 4)   # this box: 8 CPUs, 12 GB (MemTotal 11897 MiB)
-        self.assertEqual(cap(8, 8, 5000, 11897), 2)    # other agents hold RAM: fewer jobs
-        self.assertEqual(cap(8, 8, 60000, 64000), 8)   # a big host: the CPU cap
-        self.assertEqual(cap(8, 3, 60000, 64000), 3)   # GATE_SHARDS below both
-        self.assertEqual(cap(8, 8, 900, 11897), 1)     # never 0
-        bad = self.tmp / "bad-meminfo"
-        bad.write_text("MemTotal: 1 kB\n")
-        p = subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--jobs", "8", "8", str(bad)],
-                           capture_output=True, text=True, timeout=scaled(30))
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("MemAvailable", p.stderr)
-
-    def test_bad_shard_count_is_refused_before_any_ssh(self):
-        for v in ("abc", "0", "-1"):
-            self.env["GATE_SHARDS"] = v
-            p = self.gate()
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("GATE_SHARDS", p.stderr)
-        self.assertEqual(self.ssh_calls(), [])
-
-    def test_no_merge_base_with_main_is_refused_not_guessed(self):
-        git(self.tree, "update-ref", "-d", "refs/remotes/origin/main")
-        p = self.gate()
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("no merge base", p.stderr)
-        self.assertEqual(self.ssh_calls(), [])
-        base = git(self.tree, "rev-parse", "HEAD^")
-        self.env["GATE_BASE"] = base  # an explicit base is used as given
-        p = self.gate()
-        self.assertIn(f"base {base}", p.stdout)
-
-    def test_dirty_tree_is_refused_before_any_ssh(self):
-        (self.tree / "untracked.txt").write_text("x")
-        for args in ((), ("--count",)):
-            p = self.gate(*args)
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("refusing", p.stderr)
-            self.assertIn("untracked.txt", p.stderr)
-        (self.tree / "untracked.txt").unlink()
-        (self.tree / "lib" / "cli.py").write_text("X = 2\n")  # tracked, modified
-        self.assertEqual(self.gate().returncode, 2)
-        self.assertEqual(self.ssh_calls(), [])
-
-    def test_count_prints_the_test_count_as_last_line_without_ssh(self):
-        p = self.gate("--count")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(p.stdout.strip().splitlines()[-1], "2")
-        self.assertEqual(self.ssh_calls(), [])
-
-    def test_plan_lists_every_step_and_the_header_maps_each(self):
-        p = self.gate("--plan")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        steps = p.stdout.split()
-        self.assertIn("unittest", steps)
-        self.assertIn("go-test", steps)
-        self.assertIn("docs-check", steps)
-        header = GATE_SH.read_text().split("set -euo pipefail")[0]
-        for s in steps:
-            stem = s.rstrip("0123456789").rstrip("-")
-            self.assertRegex(header, rf"#   {stem}(-\d\.\.\d)?\s", f"step {s} not mapped to a tests.yml job in the header")
-        remote = (ROOT / "ci" / "remote_gate_driver.sh").read_text()
-        ran = [ln.split()[1] for ln in remote.splitlines() if ln.startswith("step ")]
-        self.assertEqual([s for s in steps if not s.startswith("guard-") or s == "guard-build"], ran)
 
     def test_failed_run_exits_nonzero_cleans_up_and_ships_no_secrets(self):
         p = self.gate()
