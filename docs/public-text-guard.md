@@ -1,23 +1,39 @@
 # Public text guard
 
-`ci/public_text_guard.py` refuses private data in text that is about to become public: PR titles and bodies, comments,
-commit messages, branch names and pushed diffs. It reuses `ci/scrub_scan.py` (imported by path, never copied) and adds
-only what text in public needs. Python 3 stdlib, no network. Exit codes: 0 clean, 1 hits, 2 usage or runtime error.
+The native Go public-text guard refuses private data in PR titles and bodies,
+comments, commit messages, branch names and pushed diffs. It uses the scanner in
+`go/internal/guard`, makes no network calls, and returns 0 for clean input, 1 for
+findings, or 2 for usage/runtime errors.
 
 ## Usage
 
-```
-public_text_guard.py text [FILE|-]                 # scan a file or stdin
-public_text_guard.py ref NAME...                   # scan branch/tag names
-public_text_guard.py push [--repo DIR] BASE HEAD   # scan what pushing HEAD publishes beyond BASE
+Build from a trusted checkout, then run from its root:
+
+```sh
+go -C go build -o bin/ci-public-text-guard ./cmd/ci-public-text-guard
+./go/bin/ci-public-text-guard text [FILE|-]
+./go/bin/ci-public-text-guard ref NAME...
+./go/bin/ci-public-text-guard push [--repo DIR] BASE HEAD
 ```
 
-Options (before or after the mode): `--terms-file FILE` (repeatable), `--no-terms` (tests/CI only), and for `push`
-`--allowlist FILE` (default `ci/scrub_allowlist.txt`).
+Owner terms come from the inherited `SCRUB_TERMS_FILE` or repeatable
+`--terms-file FILE`. `--no-terms` is for tests/CI only. Do not clear the terms
+variable exported to a worker. A local instruction requiring a particular
+pre-push command still applies; these examples do not override it.
+
+For `push`, `--allowlist FILE` selects an explicit trusted policy. Without it,
+the native tool finds `ci/scrub_allowlist.txt` above its executable. A relocated
+binary must receive a policy explicitly if none is available there; discovery
+never trusts the current directory or an environment override. Missing policy
+fails closed. Building into the checkout's ignored `go/bin/` keeps the shipped
+policy discoverable.
+
+The legacy Python entry point remains for old CLI callers. Some native help and
+error strings retain its name for compatibility; the examples above run Go.
 
 Output is one line per hit, `<pattern-id> <location> <masked>`, then `N hits`. Locations: `line N` (text),
 `ref:<name>`, `commit:<sha8>:message|author|committer|path`, `<path>:<line>` (added diff line). Hits are masked with
-`scrub_scan.mask` (at most the first 4 characters). Owner terms are never printed; only their count goes to stderr.
+the native masking routine (at most the first 4 characters). Owner terms are never printed; only their count goes to stderr.
 
 `push` scans every commit in `BASE..HEAD`: message, author and committer name and email, every changed path name and
 every added diff line of each commit (a line added in one commit and removed in the next is still published, so it
@@ -38,7 +54,7 @@ skipped, because random bytes can match an owner term by chance. Its text-bearin
 metadata chunks. The decision comes from the content, never the extension; anything malformed, unknown or not an image
 is scanned as text, as before. Hits name the path and the part, never the term.
 
-Importable API (for the worker-guard hook and `bin/factory`): `check_text(text, terms)` and `check_ref(name, terms)`
+Legacy Python importable API (still used by `bin/factory_cli.py`): `check_text(text, terms)` and `check_ref(name, terms)`
 return `[(pattern_id, masked)]`; `check_push(repo, base, head, terms, allowlist=None)` returns
 `[(pattern_id, location, masked)]`; `load_terms_or_fail(env, config_path)` returns the terms or raises `NoTermsError`.
 
@@ -89,7 +105,7 @@ Every push to a `public_text_repos` remote is checked at push time, not only at 
 For each pushed ref it scans the destination ref name and every new commit (messages, identities, paths, added lines): the
 range is the remote's old sha, else the merge-base with `origin/main`. A delete pushes nothing and is skipped. A remote that
 is not in `public_text_repos` is unaffected; with the list empty the hook does nothing. It fails closed: unreadable factory
-DB, missing or empty terms file, unloadable checker, or no base all refuse the push.
+DB, missing or empty terms file, scanner failure, or no base all refuse the push.
 An unparsable remote URL is scanned when a public repo is configured; it never bypasses the scan. Output is `pre-push: refused (public text: N hits: <pattern ids>)`; the term is never printed. Tests:
 `go/cmd/hivemill/standalone_test.go` exercises real pushes and installed-hook input;
 `go/internal/hm/cowclone_test.go` checks hook installation and restoration.
