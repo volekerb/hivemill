@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// Test helpers: the Go tool is built once and run as a subprocess; the Python original (ci/*.py of the checkout) is
-// the parity reference and its tests skip with a message when python3 or the script is absent.
+// Test helpers build the native tool once and run it against real Git repositories
+// and SQLite config. Expected reference results require no Python runtime.
 
 // syntheticTerms are made-up owner terms: a long one (substring match) and a short one (whole word only).
 const syntheticTerms = "Zorbulonic\nqux\n"
@@ -45,18 +45,6 @@ func repoRoot(t *testing.T) string {
 		t.Fatal("cannot locate the test file")
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-}
-
-func needPython(t *testing.T, script string) string {
-	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not found: parity tests compare against the Python reference and need it")
-	}
-	p := filepath.Join(repoRoot(t), script)
-	if _, err := os.Stat(p); err != nil {
-		t.Skipf("reference script %s not found: parity tests need the Python original", script)
-	}
-	return p
 }
 
 func goBin(t *testing.T, name string) string {
@@ -137,17 +125,4 @@ func write(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// compare runs the Python script and the Go tool with the same arguments and requires equal exit code and stdout
-// (stderr too when sameStderr: it holds the term count and the warnings).
-func compare(t *testing.T, py, bin, dir string, environ []string, stdin string, sameStderr bool, args ...string) result {
-	t.Helper()
-	p := run(t, dir, environ, stdin, append([]string{"python3", "-I", py}, args...)...)
-	g := run(t, dir, environ, stdin, append([]string{bin}, args...)...)
-	if p.code != g.code || p.stdout != g.stdout || (sameStderr && p.err != g.err) {
-		t.Errorf("args %v differ:\npython: exit %d\nstdout:\n%s\nstderr:\n%s\ngo: exit %d\nstdout:\n%s\nstderr:\n%s",
-			args, p.code, p.stdout, p.err, g.code, g.stdout, g.err)
-	}
-	return g
 }

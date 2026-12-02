@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -22,21 +24,28 @@ const NoTool = "(no tool)"
 type PollingCall struct {
 	Session, Tool string
 	USD           float64
+	Unpriced      bool
 }
 
 var toolUseKey = []byte(`"tool_use"`)
 
 // PollingCalls returns every tiny-output request of the given sessions (subagent files included), labelled with the
 // tool call in its response. The requests and their prices are the ones Bucket.PollingCost sums.
-func PollingCalls(root string, sessions []string) []PollingCall {
+func PollingCalls(ctx context.Context, root string, sessions []string) ([]PollingCall, error) {
 	want := map[string]bool{}
 	for _, s := range sessions {
 		want[s] = true
 	}
 	var out []PollingCall
 	seen := map[string]bool{}
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !isTranscript(path) || d.Type()&fs.ModeSymlink != 0 {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() || !isTranscript(path) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -49,48 +58,56 @@ func PollingCalls(root string, sessions []string) []PollingCall {
 			return nil
 		}
 		var tiny []Request
-		_ = readFile(path, nil, func(r Request) {
+		if err := readFileContext(ctx, path, nil, func(r Request) {
 			if !r.First && r.Usage.Output < TinyOutput {
 				tiny = append(tiny, r)
 			}
-		}, nil, seen)
+		}, nil, seen, true); err != nil {
+			return fmt.Errorf("read transcript %s: %w", path, err)
+		}
 		if len(tiny) == 0 {
 			return nil
 		}
-		tools := toolCalls(path)
+		tools, err := toolCalls(ctx, path)
+		if err != nil {
+			return err
+		}
 		for _, r := range tiny {
 			tool := tools[r.Key]
 			if tool == "" {
 				tool = NoTool
 			}
-			usd, _ := tokens.Cost(r.Model, r.Usage, r.Speed) // an unknown model costs 0, as in Bucket.add
-			out = append(out, PollingCall{Session: owner, Tool: tool, USD: usd})
+			usd, priced := tokens.Cost(r.Model, r.Usage, r.Speed)
+			out = append(out, PollingCall{Session: owner, Tool: tool, USD: usd, Unpriced: !priced})
 		}
 		return nil
 	})
-	return out
+	return out, err
 }
 
 // toolCalls maps each message of a transcript to the label of its first tool call. One message spans several lines,
 // one per content block, so the call is usually not on the line that first reports the usage.
-func toolCalls(path string) map[string]string {
+func toolCalls(ctx context.Context, path string) (map[string]string, error) {
 	out := map[string]string{}
 	f, err := os.Open(path)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer f.Close()
 	var in io.Reader = f
 	if strings.HasSuffix(path, ".gz") {
 		z, err := gzip.NewReader(f)
 		if err != nil {
-			return out
+			return nil, err
 		}
 		defer z.Close()
 		in = z
 	}
 	br := bufio.NewReaderSize(in, 1<<20)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		raw, err := br.ReadBytes('\n')
 		if len(raw) <= maxLineBytes && bytes.Contains(raw, toolUseKey) {
 			var l struct {
@@ -117,8 +134,11 @@ func toolCalls(path string) map[string]string {
 				}
 			}
 		}
+		if err == io.EOF {
+			return out, nil
+		}
 		if err != nil {
-			return out
+			return nil, err
 		}
 	}
 }

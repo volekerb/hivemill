@@ -5,6 +5,7 @@ package hm
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,12 +41,14 @@ type PollingTool struct {
 // PollingReport covers the sessions of the runs that ended since Since. Requests and USD are totals over every tool,
 // also those a --top cut leaves out of Tools.
 type PollingReport struct {
-	Since    string        `json:"since"`
-	Runs     int           `json:"runs"`
-	Sessions int           `json:"sessions"`
-	Requests int           `json:"requests"`
-	USD      float64       `json:"usd"`
-	Tools    []PollingTool `json:"tools"`
+	Estimated        bool          `json:"estimated"`
+	UnpricedRequests int           `json:"unpriced_requests"`
+	Since            string        `json:"since"`
+	Runs             int           `json:"runs"`
+	Sessions         int           `json:"sessions"`
+	Requests         int           `json:"requests"`
+	USD              float64       `json:"usd"`
+	Tools            []PollingTool `json:"tools"`
 }
 
 // SpendPolling attributes the polling $ of the runs that ended since since (project "" = every project) to tool
@@ -55,7 +58,7 @@ func (r *Runner) SpendPolling(since time.Time, project string, top int) (*Pollin
 	if err != nil {
 		return nil, err
 	}
-	rep := &PollingReport{Since: since.UTC().Format(time.RFC3339), Tools: []PollingTool{}}
+	rep := &PollingReport{Estimated: true, Since: since.UTC().Format(time.RFC3339), Tools: []PollingTool{}}
 	sessions := map[string]Session{}
 	var ids []string
 	for i := range runs {
@@ -80,7 +83,16 @@ func (r *Runner) SpendPolling(since time.Time, project string, top int) (*Pollin
 	rep.Sessions = len(sessions)
 	tools := map[string]*PollingTool{}
 	bySession := map[string]map[string]*PollingSession{}
-	for _, c := range spend.PollingCalls(filepath.Join(r.Env.UserHome, ".claude", "projects"), ids) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	calls, err := spend.PollingCalls(ctx, filepath.Join(r.Env.UserHome, ".claude", "projects"), ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range calls {
+		if c.Unpriced {
+			rep.UnpricedRequests++
+		}
 		t := tools[c.Tool]
 		if t == nil {
 			t = &PollingTool{Tool: c.Tool}
@@ -188,6 +200,8 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 	switch {
+	case p.done != nil && p.rep != nil:
+		return p.rep, "This is an earlier read: refreshing the transcript estimates."
 	case busy && p.rep != nil:
 		return p.rep, "This is an earlier read: another read of the transcripts is running. Reload in a minute."
 	case busy:
@@ -209,8 +223,11 @@ func PrintPolling(w io.Writer, rep *PollingReport, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(rep)
 	}
-	fmt.Fprintf(w, "polling since %s: $%.2f in %d tiny-output requests (%d ended runs, %d sessions)\n",
+	fmt.Fprintf(w, "estimated polling since %s: $%.2f in %d tiny-output requests (%d ended runs, %d sessions)\n",
 		rep.Since, rep.USD, rep.Requests, rep.Runs, rep.Sessions)
+	if rep.UnpricedRequests > 0 {
+		fmt.Fprintf(w, "%d requests have unknown model prices and are excluded from the dollar estimate.\n", rep.UnpricedRequests)
+	}
 	if len(rep.Tools) == 0 {
 		return nil
 	}

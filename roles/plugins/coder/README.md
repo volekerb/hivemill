@@ -12,4 +12,4 @@ All text here is factory-authored; nothing is copied from third parties.
 
 ## Adding a skill
 Add `coder-skills/skills/<name>/SKILL.md` with front matter `name:` (equal to the directory name) and `description:` (what it does, plus a "Use when ..." trigger).
-Text only: no hooks, MCP config, scripts, executables or HTML. `tests/test_plugins.py` enforces this.
+Text only: no hooks, MCP config, scripts, executables or HTML. `go/internal/guard/role_plugins_test.go` enforces this.

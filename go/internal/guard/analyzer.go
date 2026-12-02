@@ -298,6 +298,7 @@ func (a *Analyzer) script(text string, depth int) error {
 	}
 	seen := len(*nbodies)
 	var slots []HeredocSlot
+	text = MaskCasePatterns(text) // T-2223: case pattern lists are data, not command words
 	text, extras, err := Preprocess(text, a.HQ, nbodies, &slots)
 	if err != nil {
 		return err

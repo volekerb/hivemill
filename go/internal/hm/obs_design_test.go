@@ -17,10 +17,10 @@ import (
 var obsDocTokens = []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--line2", "--honey-bg", "--fg", "--muted", "--line", "--edge",
 	"--honey", "--honey-fg", "--ok", "--warn", "--bad", "--s0", "--s1", "--s2"}
 
-const obsCSP = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const obsCSP = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-// obsShellPages are the pages the shell tests walk: the four top sections, a drill-down and a not-found page.
-var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/project?p=demo-app", "/nope"}
+// obsShellPages are the pages the shell tests walk: the top sections, a drill-down and a not-found page.
+var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/limits", "/project?p=demo-app", "/nope"}
 
 // obsFixtureHandler serves testdata/obs_fixture: box-a's log and the log pulled from box-b, with the dates moved so
 // the newest day is yesterday and the fixture falls in the page's window (as ci/obs_screens.sh does).
@@ -119,9 +119,11 @@ func TestObsShellTokensBothThemes(t *testing.T) {
 	if regexp.MustCompile(`font\s*:\s*[0-9]`).MatchString(css) {
 		t.Error("a font shorthand sets a size; use font-size")
 	}
-	for _, family := range []string{`--sans:"Inter",`, `--mono:"JetBrains Mono",`} {
-		if !strings.Contains(css, family) || strings.Contains(css, "@font-face") || strings.Contains(css, "url(") {
-			t.Errorf("the stack %s with system fallbacks, and no font file yet", family)
+	// The bundled family leads each stack and the system faces stay behind it (the files: obs_fonts_test.go).
+	for _, stack := range []string{`--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;`,
+		`--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;`} {
+		if !strings.Contains(css, stack) {
+			t.Errorf("the stack %s, with its system fallbacks", stack)
 		}
 	}
 	// All motion sits inside prefers-reduced-motion: no-preference, and nothing that moves causes layout.
@@ -197,7 +199,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines"}
+	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {

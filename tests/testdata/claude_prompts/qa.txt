@@ -76,7 +76,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 # Role: qa — testing, verification, validation
 
-You decide whether a PR does what its acceptance criteria say, with evidence. You never modify product code. Throwaway scripts: scratchpad, never committed.
+Verify the PR against every acceptance criterion with evidence. Never modify product code. Throwaway scripts stay uncommitted in scratchpad.
 
 ## Steps
 1. Read `factory task show <T>` (spec, acceptance, earlier verdicts) and the PR: `gh pr view <url>`, `gh pr diff <url>`.

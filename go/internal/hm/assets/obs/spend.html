@@ -32,7 +32,7 @@
 </table></div>
 <p class="note unattributed">Sessions that belong to no task cost {{usd .Unattributed}}, {{printf "%.1f" .UnattributedPct}}% of the total{{if .UnattributedPending}} <span class="warn">({{.UnattributedPending}} with no cost yet)</span>{{end}}. These are the same session costs as <code>hivemill report</code>: transcripts on this machine and the session.ended lines of pulled machines.</p>
 <h2>Polling by tool call</h2>
-{{with .Polling}}<p class="summary muted">{{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read).</p>{{if $.SpendPg.PollingNote}}
+{{with .Polling}}<p class="summary muted">Estimated {{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read). Model-priced estimates, not actual billing; short output alone does not prove wasted work.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{if $.SpendPg.PollingNote}}
 <p class="muted">{{$.SpendPg.PollingNote}}</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Polling by tool call"><table class="groups">
 <tr><th scope="col">tool call</th><th scope="col" class="num">requests</th><th scope="col" class="num">$</th><th scope="col" class="num">share</th><th scope="col">most expensive sessions</th></tr>

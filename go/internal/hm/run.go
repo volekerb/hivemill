@@ -522,7 +522,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	if !run.Eval {
 		r.endSessions(run) // the $ and tokens of a failed run reach the event log too (evalFinish writes its own)
 	}
-	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900)}})
+	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900), "attempt": run.Dispatched}})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
 		return
@@ -967,6 +967,9 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 			idle = t.Status == "idle" || t.Status == "done"
 		}
 	}
+	if idle && r.failBlocked(run) {
+		return
+	}
 	if !idle { // a session that works on has left its hook behind; its next stop records a new start
 		run.HookStarted = ""
 	}
@@ -1003,6 +1006,15 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	// is there it is nudged again before it can count as stalled
 	if run.CIRounds > 0 && r.localCIPending(run) {
 		run.IdleNudges = 0
+		return
+	}
+	if block, identity := r.guardBlock(run); block != "" && !r.guardAlreadyHandled(run, block, identity) {
+		if prompt := r.onGuardBlock(run, block, identity); prompt != "" {
+			if r.Prompt(run.Agent, prompt) == nil {
+				r.recordGuardBlock(run, block, identity)
+				r.recordPrompt(run, "task", "nudge", prompt)
+			}
+		}
 		return
 	}
 	if run.IdleNudges >= 1 {

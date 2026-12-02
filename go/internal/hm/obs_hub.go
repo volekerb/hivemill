@@ -309,8 +309,7 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
-	if req.URL.Path == "/assets/obs/app.css" {
-		serveObsCSS(w, req)
+	if serveObsAsset(w, req) {
 		return
 	}
 	switch req.URL.Path {
