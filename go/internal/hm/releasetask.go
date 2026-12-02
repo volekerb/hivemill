@@ -52,16 +52,22 @@ func (r *Runner) releasePgid(task string) string {
 	return filepath.Join(r.releaseDir(task), "pgid")
 }
 
-// releaseOrphaned is true while the release_cmd of a dead job still has processes: they may still upload. A file older
-// than releaseTimeout no longer counts, so a reused process group id cannot hold a release forever.
+// releaseOrphaned keeps a release live until the recorded process group is known gone.
+// Age and unreadable metadata are not evidence that an upload has stopped. A reused
+// group can require operator recovery; it never authorizes an overlapping release.
 func (r *Runner) releaseOrphaned(task string) bool {
-	fi, err := os.Stat(r.releasePgid(task))
-	if err != nil || time.Since(fi.ModTime()) > releaseTimeout {
+	b, err := os.ReadFile(r.releasePgid(task))
+	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	b, err := os.ReadFile(r.releasePgid(task))
-	pgid, perr := strconv.Atoi(string(b))
-	return err == nil && perr == nil && pgid > 1 && syscall.Kill(-pgid, 0) == nil
+	if err != nil {
+		return true
+	}
+	pgid, err := strconv.Atoi(string(b))
+	if err != nil || pgid <= 1 {
+		return true
+	}
+	return !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
 }
 
 // HoldRelease takes the task lock of a release task whose release is neither queued nor running, so that a status change
@@ -393,7 +399,11 @@ func (r *Runner) release(t *Task) releaseResult {
 		return failed("refused: %v", err)
 	}
 
-	env := cleanEnv()
+	env := slices.DeleteFunc(cleanEnv(), func(kv string) bool {
+		return strings.HasPrefix(kv, "HIVEMILL_RELEASE_BUILD=") || strings.HasPrefix(kv, "HIVEMILL_NO_SUBMIT=")
+	})
+	// The dry run always forbids submission, even when the daemon inherited controls.
+	env = append(env, "HIVEMILL_NO_SUBMIT=1")
 	step := func(args ...string) (int, map[string]any) {
 		full := append(slices.Clone(argv), args...)
 		// release_cmd as configured: what its variables expand to may be a secret
@@ -419,10 +429,7 @@ func (r *Runner) release(t *Task) releaseResult {
 	}
 	approved := "" // the build number the owner allowed to submit; the real run may cut no other
 	if submit || external {
-		build := ""
-		if n, ok := dry["build"].(float64); ok {
-			build = fmt.Sprintf("%.0f", n)
-		}
+		build := releaseBuildNumber(dry["build"])
 		if !ReleaseAllowed(asks, build) {
 			what := "the config sets submitExternal true"
 			if submit {
@@ -435,16 +442,14 @@ func (r *Runner) release(t *Task) releaseResult {
 				"then `hivemill task update %s --status todo`", what, build, build, t.ID)
 		}
 		approved = build
+		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "HIVEMILL_NO_SUBMIT=") })
 		env = append(env, "HIVEMILL_RELEASE_BUILD="+approved)
-	} else {
-		// a wrapper script can name a config the runner cannot see: release.sh must not submit then
-		env = append(env, "HIVEMILL_NO_SUBMIT=1")
-	}
+	} // Otherwise keep the dry-run no-submit restriction for wrappers too.
 	rc, sum := step()
-	if rc != 0 || sum["ok"] != true || sum["build"] == nil {
+	if rc != 0 || sum["ok"] != true || releaseBuildNumber(sum["build"]) == "" {
 		return stepFailed("the release", rc, sum)
 	}
-	if n, _ := sum["build"].(float64); approved != "" && fmt.Sprintf("%.0f", n) != approved {
+	if approved != "" && releaseBuildNumber(sum["build"]) != approved {
 		return releaseResult{why: fmt.Sprintf("the owner allowed build %s but release_cmd cut build %v; check App Store Connect",
 			approved, sum["build"]), exit: rc, tail: lastLines(all.String(), releaseTailLines), summary: sum}
 	}
@@ -580,7 +585,9 @@ func releaseSummary(out string) map[string]any {
 	lines := strings.Split(out, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		var m map[string]any
-		if json.Unmarshal([]byte(strings.TrimSpace(lines[i])), &m) == nil {
+		dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(lines[i])))
+		dec.UseNumber() // Build identities must never pass through floating-point rounding.
+		if dec.Decode(&m) == nil && dec.Decode(new(any)) == io.EOF {
 			if _, ok := m["ok"]; ok {
 				return m
 			}
@@ -615,4 +622,19 @@ func redactRelease(text string) string {
 		}
 	}
 	return text
+}
+
+// releaseBuildNumber accepts the exact decimal build identity from numeric or string JSON.
+func releaseBuildNumber(v any) string {
+	var n string
+	switch v := v.(type) {
+	case json.Number:
+		n = v.String()
+	case string:
+		n = v
+	}
+	if n == "" || strings.Trim(n, "0123456789") != "" {
+		return ""
+	}
+	return n
 }

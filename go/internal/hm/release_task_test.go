@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const releaseJWT = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJ6ei10ZXN0In0.c2lnbmF0dXJl"
@@ -78,7 +79,7 @@ func newReleaseRig(t *testing.T, config, body string) *releaseRig {
 
 	calls := filepath.Join(root, "calls")
 	script := "#!/bin/sh\n" +
-		`echo "args=$* dir=$(pwd -P) head=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD) dirty=$(git status --porcelain | wc -l)" >> '` +
+		`echo "args=$* dir=$(pwd -P) head=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD) dirty=$(git status --porcelain | wc -l | tr -d '[:space:]')" >> '` +
 		calls + "'\n" + body
 	writeT(t, filepath.Join(r.Env.UserHome, "release.sh"), script, 0o700)
 	if err := s.SetReleaseCmd("www", "~/release.sh"); err != nil {
@@ -280,7 +281,7 @@ func TestReleaseTaskRefusesSubmit(t *testing.T) {
 	}
 
 	// submitExternal true in the config: the dry run only, until the owner names the build
-	g =newReleaseRig(t, `{"submitExternal": true}`, releaseOK)
+	g = newReleaseRig(t, `{"submitExternal": true}`, releaseOK)
 	g.start(t)
 	g.want(t, "blocked", releaseFailed)
 	q = g.openAsk(t)
@@ -414,6 +415,113 @@ func TestReleaseTaskOrphanAndOutcome(t *testing.T) {
 		x.apply(Event{Event: event, Data: map[string]any{"why": "no"}})
 		if x.Outcome != outcome || terminalEvents[event] != (event != "release.started") {
 			t.Errorf("%s: outcome %q, terminal %v", event, x.Outcome, terminalEvents[event])
+		}
+	}
+}
+
+func TestReleaseBuildIdentityIsExact(t *testing.T) {
+	for _, c := range []struct {
+		build, approval string
+		pass            bool
+	}{
+		{`"42"`, "42", true},
+		{`42.4`, "42", false},
+		{`9007199254740993`, "9007199254740992", false},
+		{`9007199254740993`, "9007199254740993", true},
+	} {
+		t.Run(c.build+"/"+c.approval, func(t *testing.T) {
+			g := newReleaseRig(t, `{"submitExternal":true}`, `echo '{"ok":true,"build":`+c.build+`}'`+"\n")
+			id, _, err := g.s.AddAsk(Ask{Project: "www", Task: g.task, Question: "approve build?", AskedBy: "runner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.s.CloseAsk(id, "answered", "release build "+c.approval, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			g.start(t)
+			if c.pass {
+				g.want(t, "done", releaseDone)
+			} else {
+				g.want(t, "blocked", releaseFailed)
+				if got := len(g.lines(t)); got != 1 {
+					t.Fatalf("unapproved real command ran: %d calls", got)
+				}
+			}
+		})
+	}
+}
+
+func TestReleaseOrphanDoesNotExpireWhileAlive(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if err := os.MkdirAll(g.r.releaseDir(g.task), 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sleep", "60")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	p := g.r.releasePgid(g.task)
+	writeT(t, p, strconv.Itoa(child.Process.Pid), 0600)
+	old := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !g.r.releaseOrphaned(g.task) {
+		t.Fatal("live upload treated as gone solely because its record is old")
+	}
+	writeT(t, p, "incomplete", 0600)
+	if !g.r.releaseOrphaned(g.task) {
+		t.Fatal("unreadable identity treated as proof the upload ended")
+	}
+}
+
+func TestReleaseEnvironmentCannotSupplyApproval(t *testing.T) {
+	t.Setenv("HIVEMILL_RELEASE_BUILD", "999")
+	t.Setenv("HIVEMILL_NO_SUBMIT", "0")
+	for _, approved := range []bool{false, true} {
+		t.Run(strconv.FormatBool(approved), func(t *testing.T) {
+			config := `{"submitExternal":false}`
+			if approved {
+				config = `{"submitExternal":true}`
+			}
+			body := `if [ "$1" = --dry-run ]; then
+ [ "$HIVEMILL_NO_SUBMIT" = 1 ] && [ -z "$HIVEMILL_RELEASE_BUILD" ] || exit 91
+else
+`
+			if approved {
+				body += ` [ "$HIVEMILL_RELEASE_BUILD" = 42 ] && [ "$HIVEMILL_NO_SUBMIT" != 1 ] || exit 92`
+			} else {
+				body += ` [ "$HIVEMILL_NO_SUBMIT" = 1 ] && [ -z "$HIVEMILL_RELEASE_BUILD" ] || exit 93`
+			}
+			body += "\nfi\n" + releaseOK
+			g := newReleaseRig(t, config, body)
+			if approved {
+				id, _, err := g.s.AddAsk(Ask{Project: "www", Task: g.task, Question: "approve build?", AskedBy: "runner"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.s.CloseAsk(id, "answered", "release build 42", "owner"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.start(t)
+			g.want(t, "done", releaseDone)
+		})
+	}
+}
+
+func TestReleaseSummaryRejectsTrailingDataAndNonintegerBuild(t *testing.T) {
+	for _, out := range []string{`{"ok":true,"build":42} trailing`, `{"ok":true,"build":42}{"ok":true}`} {
+		if got := releaseSummary(out); got != nil {
+			t.Fatalf("accepted trailing data: %v", got)
+		}
+	}
+	for _, build := range []string{`42.4`, `4.2e1`, `null`, `true`, `"42.0"`, `"-42"`} {
+		sum := releaseSummary(`{"ok":true,"build":` + build + `}`)
+		if n := releaseBuildNumber(sum["build"]); n != "" {
+			t.Fatalf("accepted %s as build %s", build, n)
 		}
 	}
 }
