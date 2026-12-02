@@ -96,3 +96,44 @@ func TestProjectPassDoesNotReleaseAnotherProject(t *testing.T) {
 		t.Fatal("app pass executed www release")
 	}
 }
+
+func TestProjectPassLeavesSharedMaintenanceToCoordinator(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if _, err := g.s.db.Exec(`INSERT INTO projects(id,name) VALUES('app','app')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.SetRelease(g.task, releaseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(g.r.Env.Home, "run", "guard-export.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("coordinator export"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.PassProject("app", false); err != nil {
+		t.Fatal(err)
+	}
+	state, _, err := g.s.Release(g.task)
+	if err != nil || state != releaseRunning {
+		t.Errorf("other project's release swept: %s %v", state, err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "coordinator export" {
+		t.Errorf("shared export rewritten: %q %v", b, err)
+	}
+}
+
+func TestStableHardlinkDoesNotDelegateToItself(t *testing.T) {
+	r, _, bin := promotedTestRunner(t)
+	alias := filepath.Join(t.TempDir(), "stable-alias")
+	if err := os.Link(bin, alias); err != nil {
+		t.Fatal(err)
+	}
+	old := SelfBinary
+	SelfBinary = func() (string, error) { return alias, nil }
+	t.Cleanup(func() { SelfBinary = old })
+	if got := r.Delegate("www"); got != "" {
+		t.Fatalf("stable alias delegates back to %s", got)
+	}
+}

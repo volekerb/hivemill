@@ -115,11 +115,11 @@ func (r *Runner) Delegate(project string) string {
 	if bin == "" {
 		return ""
 	}
-	self, err := SelfBinary()
+	_, err := SelfBinary()
 	if err != nil {
 		return "" // cannot tell who we are: run here rather than start a loop
 	}
-	if p, err := filepath.EvalSymlinks(bin); err == nil && p == self {
+	if r.runningStable() {
 		return "" // this process is the stable binary
 	}
 	return bin

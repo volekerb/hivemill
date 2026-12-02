@@ -724,11 +724,13 @@ func (r *Runner) pass(only string, startNew bool) error {
 	if only == "" {
 		r.stablePasses(startNew) // first: nothing that fails below holds a stable project back
 	}
-	if err := r.WriteGuardExport(time.Now()); err != nil { // a standalone home: the guard fails closed on a stale export
-		r.printf("hivemill: %v\n", err)
-	}
-	r.pushGuardExports(time.Now()) // and so does the guard on a clone-mode machine (pushGuardExport)
 	if only == "" {
+		// The coordinator owns shared maintenance. A project child must not
+		// rewrite another binary's export or clean another project's jobs.
+		if err := r.WriteGuardExport(time.Now()); err != nil {
+			r.printf("hivemill: %v\n", err)
+		}
+		r.pushGuardExports(time.Now())
 		defer r.removeRemoteWorktrees() // after the runs advanced: an ended one gives its worktree back
 	}
 	list, ok := Terminals(r.Tools)
@@ -737,11 +739,14 @@ func (r *Runner) pass(only string, startNew bool) error {
 		return err
 	}
 	defer r.countGH()() // the gh calls of this pass, for the digest
-	r.sweepLocalCI()    // results first: they free job slots, and the runs below read them
-	r.sweepReleases()
+	if only == "" {
+		r.sweepLocalCI() // shared queue and orphan recovery belong to the coordinator
+		r.sweepReleases()
+	}
 	if runs, err = r.Store.Runs(); err != nil {
 		return err
 	}
+	runs = slices.DeleteFunc(runs, func(x Run) bool { return !mine(x.Project) })
 	r.poll = r.pollPRs(runs)
 	defer func() { r.poll, r.queueSlow = nil, false }()
 	r.queueSlow = r.queuedTooLong(runs)
@@ -771,11 +776,13 @@ func (r *Runner) pass(only string, startNew bool) error {
 		}
 	}
 	r.reconcileLessonMerges(runs)
-	if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
-		r.printf("goal token tally incomplete; cached totals retained\n")
-	}
-	if err := r.WarnGoalTokens(time.Now()); err != nil {
-		r.printf("goal token warning delivery incomplete; retry pending\n")
+	if only == "" {
+		if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
+			r.printf("goal token tally incomplete; cached totals retained\n")
+		}
+		if err := r.WarnGoalTokens(time.Now()); err != nil {
+			r.printf("goal token warning delivery incomplete; retry pending\n")
+		}
 	}
 	if err := r.revertCheck(mine); err != nil {
 		r.stepErrs++
@@ -789,11 +796,18 @@ func (r *Runner) pass(only string, startNew bool) error {
 			r.printf("unstartable tasks: %v\n", err)
 		}
 	}
-	if err := r.blockerAlert(time.Now()); err != nil {
-		r.printf("blocker alert: %v\n", err)
+	paused := ""
+	if only == "" {
+		if err := r.blockerAlert(time.Now()); err != nil {
+			r.printf("blocker alert: %v\n", err)
+		}
+		paused = r.waitingBlock()
+	} else {
+		_, waits := r.runCounts()
+		if limit := cfgInt(r.Store, "max_waiting"); waits >= limit {
+			paused = fmt.Sprintf("max_waiting=%d", limit)
+		}
 	}
-	// every pass records a waiting pause that starts or ends, also one that dispatches nothing below
-	paused := r.waitingBlock()
 	if !startNew || r.Draining() {
 		return nil
 	}
