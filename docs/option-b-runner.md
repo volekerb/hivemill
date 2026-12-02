@@ -84,6 +84,10 @@ None of these guards changes a config key.
 | `gate_wait_s` | `900` | wait for a test slot before leaving affected tests to CI |
 | `judge_rounds_max` | `2` | judge REJECT rounds before FAIL |
 | `ci_rounds_max` | `3` | red-CI rounds before FAIL |
+| `local_ci_jobs` | `1` | local gate jobs at once per machine: a number, or `auto` (sized from cpus and free memory) |
+| `local_ci_job_cpus` | `2` | `auto`: cpus per job |
+| `local_ci_job_mem_gb` | `4` | `auto`: free memory (GB) per job |
+| `local_ci_jobs_max` | `6` | `auto`: most slots per machine |
 | `ci_poll_s` | `60` | a gated run's PR checks are read at most this often (and once per pass) |
 | `ci_timeout_s` | `2700` | checks still pending after this: one owner alert; the run stays gated and is still polled |
 | `auto_revert` | `off` | `on` turns on the mechanical revert |

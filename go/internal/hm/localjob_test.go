@@ -878,3 +878,53 @@ func TestCIQueueRankAndStableTies(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalCIJobsAuto(t *testing.T) {
+	f, _ := jobFake(t)
+	if err := f.s.SetCfg("local_ci_jobs", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old })
+	cases := []struct {
+		cpus, gb, want int
+	}{{16, 64, 6}, {8, 64, 4}, {16, 12, 3}, {1, 1, 1}, {64, 512, 6}}
+	for _, c := range cases {
+		machineSizeCache = map[string]machineSize{}
+		readMachineSize = func(*Runner, string) (int, int, error) { return c.cpus, c.gb << 20, nil }
+		if got := f.r.localCIJobs(""); got != c.want {
+			t.Errorf("cpus %d mem %dGB: %d slots, want %d", c.cpus, c.gb, got, c.want)
+		}
+	}
+	// one read per machine inside the cache time
+	machineSizeCache = map[string]machineSize{}
+	reads := 0
+	readMachineSize = func(*Runner, string) (int, int, error) { reads++; return 8, 64 << 20, nil }
+	f.r.localCIJobs("m1")
+	f.r.localCIJobs("m1")
+	f.r.localCIJobs("m2")
+	if reads != 2 {
+		t.Errorf("%d reads, want 2", reads)
+	}
+	// a read error gives 2
+	machineSizeCache = map[string]machineSize{}
+	readMachineSize = func(*Runner, string) (int, int, error) { return 0, 0, errors.New("no") }
+	if got := f.r.localCIJobs("m3"); got != 2 {
+		t.Errorf("read error: %d, want 2", got)
+	}
+}
+
+func TestLocalCIJobsNumber(t *testing.T) {
+	f, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old })
+	readMachineSize = func(*Runner, string) (int, int, error) { t.Fatal("a number reads no machine"); return 0, 0, nil }
+	for v, want := range map[string]int{"3": 3, "1": 1, "0": 1} {
+		if err := f.s.SetCfg("local_ci_jobs", v); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.r.localCIJobs("m1"); got != want {
+			t.Errorf("local_ci_jobs %s: %d, want %d", v, got, want)
+		}
+	}
+}
