@@ -46,11 +46,15 @@ esac
 printf 'DRIVER_PROBE_BEGIN\n'
 env | sort
 stat -c 'MODE %%a %%n' "$HOME/.." "$TMPDIR"
+find "$HOME/../head" -mindepth 1 -maxdepth 1 -printf 'SHIPPED %%f\n'
 printf 'DRIVER_PROBE_END\n'
 exit 7
 `, filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
 			for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "FACTORY_AGENT"} {
 				f.vars[key] = "driver-secret-fixture"
+			}
+			for _, name := range []string{".ssh/private", ".claude/private", "factory.db"} {
+				f.write(filepath.Join(f.repo, name), "untracked-private-fixture", 0600)
 			}
 			f.vars["GATE_REMOTE_HOST"], f.vars["GATE_SHARDS"] = host, "12"
 			out, rc := f.gate()
@@ -65,6 +69,23 @@ exit 7
 				t.Fatalf("missing run directory: %s", out)
 			}
 			run := match[1]
+			fs, status := f.command("stat", "-f", "-c", "%T", "/var/tmp")
+			if status == 0 && strings.TrimSpace(fs) != "tmpfs" && strings.TrimSpace(fs) != "ramfs" && !strings.HasPrefix(run, "/var/tmp/") {
+				t.Fatalf("disk-backed root not selected: %s (%s)", run, fs)
+			}
+			allowed := map[string]bool{".git": true, "base.txt": true, "go": true, "tests": true}
+			seen := map[string]bool{}
+			for _, line := range strings.Split(out, "\n") {
+				if name, ok := strings.CutPrefix(line, "SHIPPED "); ok {
+					if !allowed[name] {
+						t.Fatalf("unexpected shipped entry %q", name)
+					}
+					seen[name] = true
+				}
+			}
+			if len(seen) != len(allowed) {
+				t.Fatalf("incomplete shipped tree inspection: %v", seen)
+			}
 			if len(run+"/tmp")+82 > 107 {
 				t.Fatalf("socket path too long: %s", run)
 			}
