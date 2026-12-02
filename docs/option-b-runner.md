@@ -111,7 +111,7 @@ None of these guards changes a config key.
 | `project_daily_budget_usd` | `off` | per project, sessions started today; once reached, no new run in that project and one `budget.reached` event |
 | `weekly_budget_usd` | `off` | all runs, sessions started in the last 7 days; once reached, no new run and one `budget.reached` event |
 | `alert_cmd` | empty | owner alerts run `sh -c "$alert_cmd" hivemill-alert TITLE TEXT` (also `HIVEMILL_ALERT_TITLE`/`_TEXT`); empty = the alert log only, plus a notification on macOS (see Health and alerts) |
-| `planner_queue_min`, `planner_model`, `planner_effort`, `planner_wake_gap_s`, `idle_alert_h`, `ask_alert_h` | see [hivemill-planner.md](hivemill-planner.md) | the planner, its wakes and the owner alerts |
+| `planner_queue_min`, `planner_model`, `planner_effort`, `planner_min_gap_s`, `idle_alert_h`, `ask_alert_h` | see [hivemill-planner.md](hivemill-planner.md) | the planner, its wakes and the owner alerts |
 | `machine_name`, `obs_port`, `otel_endpoint` | see [hivemill-observability.md](hivemill-observability.md) | the `machine` of every event, the `hivemill obs` page, the OpenTelemetry export |
 | `clean_every_min` | 60 | the daemon runs `hivemill clean` this often; `0` or `off` = never (see Disk cleanup) |
 | `worktree_keep_h` | 24 | a done or cancelled task keeps its worktree this long |

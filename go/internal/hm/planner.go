@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -356,7 +357,21 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: %v\n", err)
 		return false
 	}
-	evs, cursor := r.wakeEvents()
+	evs, evFPs, cursor := r.wakeEvents()
+	if red, _ := s.AnyRedMain(); red {
+		// a red main is the owner's news, not the planner's: a short queue is no reason to wake it
+		var kept []string
+		for _, x := range levels {
+			if kind, _ := levelRow(x); kind != "queue_low" && kind != "none_startable" {
+				kept = append(kept, x)
+			}
+		}
+		if len(kept) < len(levels) {
+			r.noteSkip(now, "main is red: queue_low and none_startable do not wake the planner")
+		}
+		levels = kept
+	}
+	r.observeState(evFPs, levels)
 	if manual != "" {
 		// no spaces or commas: both separate things in the wake line
 		evs = append(evs, "manual:"+strings.ReplaceAll(strings.Join(strings.Fields(manual), "_"), ",", ";"))
@@ -409,7 +424,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	}
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
 		LastHeard: heard, Quiet: quiet,
-		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
+		MinGap: time.Duration(cfgInt(r.Store, "planner_min_gap_s")) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
 	if strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") {
@@ -451,6 +466,17 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// noteSkip emits planner.wake_skipped for a reason at most once an hour, so the obs page shows why without a line per pass.
+func (r *Runner) noteSkip(now time.Time, why string) {
+	seen := r.metaMap("planner_skipped")
+	if at, err := strconv.ParseInt(seen[why], 10, 64); err == nil && now.Sub(time.Unix(at, 0)) < time.Hour {
+		return
+	}
+	seen[why] = strconv.FormatInt(now.Unix(), 10)
+	r.setMetaMap("planner_skipped", seen)
+	_ = r.Log.Emit("planner.wake_skipped", nil, Event{Role: "planner", Data: map[string]any{"why": why}})
 }
 
 // quietLast moves the rows of quiet levels (never delivered, key heard within quiet) behind the others, so they cannot
@@ -593,6 +619,25 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 		return false
 	}
 	ok := true
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_state")
+	changed := false
+	// a state the planner closed with `planner done` stays closed until the state changes
+	unchanged := func(kind, ref string) bool {
+		k := kind + ":" + ref
+		if fp, was := closed[k]; was {
+			if fp == state[k] {
+				return true
+			}
+			delete(closed, k)
+			changed = true
+		}
+		return false
+	}
+	defer func() {
+		if changed {
+			r.setMetaMap("planner_closed", closed)
+		}
+	}()
 	add := func(kind, ref string) {
 		if err := s.EnqueuePlannerWork(kind, ref); err != nil {
 			r.printf("planner: work queue: %v\n", err)
@@ -601,6 +646,9 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	}
 	for _, x := range events {
 		kind, ref, _ := strings.Cut(x, ":")
+		if stateKinds[kind] && unchanged(kind, ref) {
+			continue
+		}
 		add(kind, ref)
 		if err := s.RedeliverPlannerWork(kind, ref); err != nil { // a repeat of an open event is news again
 			r.printf("planner: work queue: %v\n", err)
@@ -613,8 +661,17 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	live := map[string]bool{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
-		add(kind, ref)
 		live[kind+":"+ref] = true
+		if unchanged(kind, ref) {
+			continue
+		}
+		add(kind, ref)
+	}
+	for k := range closed {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(closed, k) // the level is gone: its next appearance is news
+			changed = true
+		}
 	}
 	open, err := s.OpenPlannerWork()
 	if err != nil {
@@ -638,9 +695,18 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 	if err != nil {
 		return err
 	}
+	open, _ := s.OpenPlannerWork()
 	if err := s.ClosePlannerWork(ids, "done"); err != nil {
 		return err
 	}
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_state")
+	for _, w := range open {
+		k := w.Kind + ":" + w.Ref
+		if fp, ok := state[k]; ok && (stateKinds[w.Kind] || plannerLevelKinds[w.Kind]) && slices.Contains(ids, w.ID) {
+			closed[k] = fp
+		}
+	}
+	r.setMetaMap("planner_closed", closed)
 	_ = r.Log.Emit("planner.work_done", nil, Event{Role: r.Env.Actor, Data: map[string]any{"ids": ids, "note": note}})
 	return nil
 }
@@ -699,7 +765,11 @@ func DecideWake(in WakeInput) WakeDecision {
 	})
 	d.Reasons = Coalesce(in.Events, levels)
 	if !in.Force {
-		if !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
+		answered := false // an owner's answer is never held back by the gap
+		for _, e := range in.Events {
+			answered = answered || strings.HasPrefix(e, "ask.answered")
+		}
+		if !answered && !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
 			d.Why = fmt.Sprintf("debounce: next wake after %s", in.LastWake.Add(in.MinGap).Format(time.RFC3339))
 			return d
 		}
@@ -836,20 +906,21 @@ var wakeKinds = map[string]bool{"task.failed": true, "run.held": true, "budget.r
 
 // wakeEvents reads the event log from the planner's byte cursor: the wake reasons in it, and the offset after its last
 // complete line. A log shorter than the cursor was replaced, so it is read from the start.
-func (r *Runner) wakeEvents() ([]string, int64) {
+func (r *Runner) wakeEvents() ([]string, map[string]string, int64) {
 	cur, _ := strconv.ParseInt(r.Store.Meta("planner_cursor"), 10, 64)
 	f, err := os.Open(r.Log.Path)
 	if err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err == nil && fi.Size() < cur {
 		cur = 0
 	}
 	if _, err := f.Seek(cur, io.SeekStart); err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	var out []string
+	fps := map[string]string{}
 	rd := bufio.NewReaderSize(f, 1<<16)
 	for {
 		line, err := rd.ReadBytes('\n')
@@ -859,9 +930,59 @@ func (r *Runner) wakeEvents() ([]string, int64) {
 		cur += int64(len(line))
 		if reason := wakeReason(line); reason != "" {
 			out = append(out, reason)
+			if fp := wakeFingerprint(line); fp != "" {
+				fps[reason] = fp
+			}
 		}
 	}
-	return out, cur
+	return out, fps, cur
+}
+
+// stateKinds are the event kinds whose row the planner closes with `planner done` and that stay closed while the run's
+// state (the event data: hold reason, PR, failure reason) is unchanged.
+var stateKinds = map[string]bool{"run.held": true, "task.failed": true}
+
+// wakeFingerprint is the state a run.held or task.failed line reports (its data, session and task), "" for other kinds.
+func wakeFingerprint(line []byte) string {
+	var e Event
+	if json.Unmarshal(line, &e) != nil || !stateKinds[e.Event] {
+		return ""
+	}
+	b, _ := json.Marshal(e.Data) // map keys are sorted: the same state is the same text
+	return e.Session + "|" + string(b)
+}
+
+// metaMap reads a meta key holding a JSON object of strings.
+func (r *Runner) metaMap(key string) map[string]string {
+	m := map[string]string{}
+	_ = json.Unmarshal([]byte(r.Store.Meta(key)), &m)
+	return m
+}
+
+func (r *Runner) setMetaMap(key string, m map[string]string) {
+	b, _ := json.Marshal(m)
+	_ = r.Store.SetMeta(key, string(b))
+}
+
+// observeState records the current state of each event and level row (meta planner_state), so a `planner done` can
+// remember it (planner_closed) and a repeat of the same state does not open the row again.
+func (r *Runner) observeState(evFPs map[string]string, levels []string) {
+	st := r.metaMap("planner_state")
+	for k, v := range evFPs {
+		st[k] = v
+	}
+	live := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		st[kind+":"+ref] = x
+		live[kind+":"+ref] = true
+	}
+	for k := range st {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(st, k)
+		}
+	}
+	r.setMetaMap("planner_state", st)
 }
 
 func wakeReason(line []byte) string {

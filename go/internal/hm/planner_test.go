@@ -63,6 +63,9 @@ func plannerRunner(t *testing.T, actor string) (*Runner, *SQLite, *fakeHC) {
 	if err := s.SetCfg("planner_ack_s", "86400"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetCfg("planner_min_gap_s", "600"); err != nil { // the tests step the clock in 10-minute units
+		t.Fatal(err)
+	}
 	if err := s.AddProject(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +507,7 @@ func TestAskQueue(t *testing.T) {
 	if err := r.AskClose(id1, true, "again"); err == nil {
 		t.Error("answered twice")
 	}
-	if evs, _ := r.wakeEvents(); !contains(evs, "ask.answered:#1") {
+	if evs, _, _ := r.wakeEvents(); !contains(evs, "ask.answered:#1") {
 		t.Errorf("wake events: %v", evs)
 	}
 	if err := r.AskClose(2, false, "moot"); err != nil {
@@ -801,8 +804,9 @@ func TestPlannerWorkRedelivers(t *testing.T) {
 	}
 }
 
-// A level row closed while its level holds is opened again by the next pass; once the level is gone it closes as cleared.
-func TestPlannerWorkLevelReopens(t *testing.T) {
+// A level row closed while its level holds stays closed; it opens again only when its counts change, and once the level
+// is gone it closes as cleared.
+func TestPlannerLevelReopensOnChange(t *testing.T) {
 	r, s, f := plannerRunner(t, "runner")
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetCfg("projects", "www")
@@ -817,23 +821,85 @@ func TestPlannerWorkLevelReopens(t *testing.T) {
 	if err := r.PlannerDone([]int64{first}, ""); err != nil {
 		t.Fatal(err)
 	}
-	r.PlannerPass(t0.Add(time.Minute))
-	work, _ = s.OpenPlannerWork()
-	if len(work) != 1 || work[0].ID == first || work[0].Kind != "queue_low" || work[0].Attempts != 0 || len(f.sent()) != 1 {
-		t.Fatalf("want a new undelivered row inside the gap, got %+v, %d wakes", work, len(f.sent()))
-	}
 	r.PlannerPass(t0.Add(11 * time.Minute))
-	if got := f.sent(); len(got) != 2 || !strings.HasSuffix(got[1], fmt.Sprintf(" items=%d:queue_low:www", work[0].ID)) {
-		t.Fatalf("reopened row not delivered: %q", got)
+	if work, _ = s.OpenPlannerWork(); len(work) != 0 || len(f.sent()) != 1 {
+		t.Fatalf("unchanged level reopened: %+v, %d wakes", work, len(f.sent()))
+	}
+	addReady(t, s, 1) // queue_low:www=0/3 becomes 1/3
+	r.PlannerPass(t0.Add(22 * time.Minute))
+	work, _ = s.OpenPlannerWork()
+	if len(work) != 1 || work[0].ID == first || work[0].Kind != "queue_low" || len(f.sent()) != 2 ||
+		!strings.Contains(f.sent()[1], "queue_low:www=1/3") {
+		t.Fatalf("changed level: %+v, %q", work, f.sent())
 	}
 	addReady(t, s, 3)
-	r.PlannerPass(t0.Add(12 * time.Minute))
+	r.PlannerPass(t0.Add(33 * time.Minute))
 	var why string
 	if err := s.db.QueryRow(`SELECT close_reason FROM planner_work WHERE id=?`, work[0].ID).Scan(&why); err != nil || why != "cleared" {
 		t.Fatalf("close reason %q, %v", why, err)
 	}
 	if left, _ := s.OpenPlannerWork(); len(left) != 0 || len(f.sent()) != 2 {
 		t.Fatalf("cleared level: open %+v, %d wakes", left, len(f.sent()))
+	}
+}
+
+// A held run the planner closed is not delivered again while its state is unchanged, and is after the hold reason changes.
+func TestPlannerHeldNotRedelivered(t *testing.T) {
+	r, s, f := plannerRunner(t, "runner")
+	_ = s.SetMeta("planner", "on")
+	_ = s.SetCfg("projects", "www")
+	addReady(t, s, 3)
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www"}
+	held := func(why string) {
+		_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": "u/1"}})
+	}
+	t0 := time.Now()
+	held("owner merges")
+	r.PlannerPass(t0)
+	work, _ := s.OpenPlannerWork()
+	if len(work) != 1 || work[0].Kind != "run.held" || len(f.sent()) != 1 {
+		t.Fatalf("first: %+v, %q", work, f.sent())
+	}
+	if err := r.PlannerDone([]int64{work[0].ID}, ""); err != nil {
+		t.Fatal(err)
+	}
+	held("owner merges") // the daemon repeats the event for the same state
+	r.PlannerPass(t0.Add(20 * time.Minute))
+	if work, _ = s.OpenPlannerWork(); len(work) != 0 || len(f.sent()) != 1 {
+		t.Fatalf("repeat redelivered: %+v, %d wakes", work, len(f.sent()))
+	}
+	held("ci red")
+	r.PlannerPass(t0.Add(40 * time.Minute))
+	if work, _ = s.OpenPlannerWork(); len(work) != 1 || len(f.sent()) != 2 || !strings.Contains(f.sent()[1], "run.held:T-0001") {
+		t.Fatalf("changed state: %+v, %q", work, f.sent())
+	}
+}
+
+// While main is red a short queue does not wake the planner, an owner answer still does at once, and the skip is emitted
+// once.
+func TestPlannerQuietWhileMainRed(t *testing.T) {
+	r, s, f := plannerRunner(t, "runner")
+	_ = s.SetMeta("planner", "on")
+	_ = s.SetCfg("projects", "www")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	if err := s.SetRedMain("www", map[string]any{"run": "main-ci:abc"}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	r.PlannerPass(t0)
+	r.PlannerPass(t0.Add(time.Minute))
+	if len(f.sent()) != 0 {
+		t.Fatalf("woken on a red main: %q", f.sent())
+	}
+	b, _ := os.ReadFile(r.Log.Path)
+	if n := strings.Count(string(b), "planner.wake_skipped"); n != 1 {
+		t.Fatalf("%d wake_skipped events, want 1", n)
+	}
+	_ = r.Log.Emit("ask.answered", nil, Event{Data: map[string]any{"id": 7}})
+	r.PlannerPass(t0.Add(2 * time.Minute))
+	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "ask.answered:#7") || strings.Contains(got[0], "queue_low") {
+		t.Fatalf("answer wake: %q", got)
 	}
 }
 
