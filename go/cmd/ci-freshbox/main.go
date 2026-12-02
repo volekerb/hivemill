@@ -25,9 +25,7 @@ func main() {
 		}
 		os.Exit(install.Main(os.Args[2:], host, os.Stdout, os.Stderr))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-	code := freshbox.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	os.Exit(freshbox.RunInterruptible(func(ctx context.Context) int {
+		return freshbox.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}))
 }
