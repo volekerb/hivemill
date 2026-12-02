@@ -874,3 +874,57 @@ func TestReleaseManualClosureDoesNotClaimUpload(t *testing.T) {
 		t.Fatalf("closure outcome=%q terminal=%v", row.Outcome, terminalEvents["release.closed"])
 	}
 }
+
+func TestReleaseNormalExitStopsBackgroundGroup(t *testing.T) {
+	dir := t.TempDir()
+	childFile := filepath.Join(dir, "child")
+	rc, _, stderr := runReleaseCmd(10*time.Second, dir, os.Environ(), []string{"sh", "-c", `sleep 60 & echo $! > child; exit 7`}, filepath.Join(dir, "pgid"))
+	if rc != 7 {
+		t.Fatalf("lost command exit code: %d %s", rc, stderr)
+	}
+	b, err := os.ReadFile(childFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	waitFor(t, "release background child exit", func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH || zombie(pid) })
+}
+
+func TestReleaseOrphanRecoveryIsVisibleAndDeduplicated(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if err := g.s.SetRelease(g.task, releaseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.TaskStatus(g.task, "in_progress", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(g.r.releaseDir(g.task), 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sleep", "60")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill() })
+	writeT(t, g.r.releasePgid(g.task), strconv.Itoa(child.Process.Pid), 0600)
+	g.r.sweepReleases()
+	g.r.sweepReleases()
+	q := g.openAsk(t)
+	if !strings.HasPrefix(q.Question, releaseRecoveryQuestion) {
+		t.Fatalf("missing recovery guidance: %s", q.Question)
+	}
+	g.want(t, "in_progress", releaseRunning)
+	_ = child.Process.Kill()
+	_ = child.Wait()
+	g.r.sweepReleases()
+	g.want(t, "blocked", releaseFailed)
+	q = g.openAsk(t)
+	if strings.HasPrefix(q.Question, releaseRecoveryQuestion) {
+		t.Fatal("stale process-recovery question left open")
+	}
+}

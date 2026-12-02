@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -265,7 +265,17 @@ func (r *Runner) sweepReleases() {
 		}
 		state, _, err := s.Release(id)
 		if t, terr := s.Task(id); err == nil && terr == nil && (state == releaseQueued || state == releaseRunning) &&
-			!lockHeld(r.releaseLock(id)) && !r.releaseOrphaned(id) {
+			!lockHeld(r.releaseLock(id)) {
+			if r.releaseOrphaned(id) {
+				if err := r.releaseRecoveryAsk(t, false); err != nil {
+					r.printf("%s: %v\n", id, err)
+				}
+				l.Close()
+				continue
+			}
+			if err := r.releaseRecoveryAsk(t, true); err != nil {
+				r.printf("%s: %v\n", id, err)
+			}
 			b, _ := os.ReadFile(r.ReleaseLog(id))
 			res := releaseResult{why: "the release job died; check App Store Connect for an uploaded build before a new release",
 				exit: -1, tail: lastLines(string(b), releaseTailLines)}
@@ -275,6 +285,35 @@ func (r *Runner) sweepReleases() {
 		}
 		l.Close()
 	}
+}
+
+const releaseRecoveryQuestion = "Release process recovery required: "
+
+func (r *Runner) releaseRecoveryAsk(t *Task, resolved bool) error {
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	asks, err := s.Asks("open")
+	if err != nil {
+		return err
+	}
+	for _, a := range asks {
+		if a.Task == t.ID && strings.HasPrefix(a.Question, releaseRecoveryQuestion) {
+			if resolved {
+				return s.CloseAsk(a.ID, "withdrawn", "process group no longer blocks reconciliation; verify the upload outcome separately", "runner")
+			}
+			return nil
+		}
+	}
+	if resolved {
+		return nil
+	}
+	id, added, err := s.AddAsk(Ask{Project: t.Project, Goal: t.Goal, Task: t.ID, AskedBy: "runner", Question: releaseRecoveryQuestion + t.ID + " still has processes, or their absence cannot be verified. Keep this release held. Inspect the release host and App Store Connect before stopping remaining processes or retrying. Log: " + r.ReleaseLog(t.ID)})
+	if err == nil && added {
+		err = r.Log.Emit("ask.added", nil, Event{TaskID: t.ID, Project: t.Project, Data: map[string]any{"id": id, "by": "runner", "task": t.ID}})
+	}
+	return err
 }
 
 // releaseResult is how one release ended: ok with the summary, or why not with the exit code and the last log lines.
@@ -314,6 +353,9 @@ func (r *Runner) RunRelease(id string) error {
 // item. The status changes only while the task is still in_progress: an owner's change stands.
 func (r *Runner) recordRelease(t *Task, res releaseResult) error {
 	if r.releaseOrphaned(t.ID) {
+		if err := r.releaseRecoveryAsk(t, false); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: %s release processes may still run; outcome remains pending and its worktree is preserved", ErrRefused, t.ID)
 	}
 	s, err := r.sq()
@@ -405,11 +447,15 @@ func (r *Runner) release(t *Task) (result releaseResult) {
 		return failed("%v", err)
 	}
 	defer logf.Close()
-	var all strings.Builder
-	logText := func(text string) {
+	var all releaseTail
+	var logMu sync.Mutex
+	logText := func(text string) error {
+		logMu.Lock()
+		defer logMu.Unlock()
 		text = redactRelease(strings.TrimRight(text, "\n")) + "\n"
-		all.WriteString(text)
-		_, _ = logf.WriteString(text)
+		all.Write([]byte(text))
+		_, err := logf.WriteString(text)
+		return err
 	}
 	cmd, err := s.ReleaseCmd(t.Project)
 	if err != nil {
@@ -486,11 +532,13 @@ func (r *Runner) release(t *Task) (result releaseResult) {
 		}
 		full := append(slices.Clone(argv), args...)
 		// release_cmd as configured: what its variables expand to may be a secret
-		logText("$ " + strings.Join(append([]string{cmd}, args...), " "))
-		rc, out, errs := runReleaseCmd(releaseTimeout, wt, env, full, r.releasePgid(t.ID))
-		logText(errs)
-		logText(out)
-		logText(fmt.Sprintf("exit %d", rc))
+		if err := logText("$ " + strings.Join(append([]string{cmd}, args...), " ")); err != nil {
+			return 127, map[string]any{"error": "release log unavailable; verify upload before retrying"}
+		}
+		rc, out, errs := runReleaseCmd(releaseTimeout, wt, env, full, r.releasePgid(t.ID), logText)
+		if err := logText(fmt.Sprintf("exit %d", rc)); err != nil || rc == 127 {
+			return 127, map[string]any{"error": "release command or log failed; verify upload before retrying: " + redactRelease(errs)}
+		}
 		return rc, releaseSummary(out) // the summary is on stdout; stderr is the log
 	}
 	stepFailed := func(name string, rc int, sum map[string]any) releaseResult {
@@ -537,7 +585,7 @@ func (r *Runner) release(t *Task) (result releaseResult) {
 }
 
 // runReleaseCmd runs release_cmd in its own process group, so a timeout also kills the build and upload it started.
-func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFile string) (int, string, string) {
+func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFile string, emit ...func(string) error) (int, string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	stopFile := filepath.Join(filepath.Dir(pgidFile), "stop-requested")
@@ -568,7 +616,22 @@ func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFi
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 30 * time.Second
-	var out, errb bytes.Buffer
+	var publish func(string)
+	var publishMu sync.Mutex
+	var publishErr error
+	if len(emit) > 0 && emit[0] != nil {
+		publish = func(line string) {
+			publishMu.Lock()
+			defer publishMu.Unlock()
+			if publishErr == nil {
+				if err := emit[0](line); err != nil {
+					publishErr = err
+					cancel()
+				}
+			}
+		}
+	}
+	out, errb := releaseOutput{emit: publish, cancel: cancel}, releaseOutput{emit: publish, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Start()
 	if err == nil {
@@ -576,6 +639,12 @@ func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFi
 			_ = cmd.Cancel() // without the file a dead job's processes could not be seen: do not go on
 			err = werr
 		}
+		// Keep the leader unreaped while stopping its group: its PID cannot be
+		// recycled into an unrelated process group during cleanup.
+		if waitErr := waitReleaseExit(cmd.Process.Pid); waitErr != nil {
+			err = errors.Join(err, waitErr)
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if werr := cmd.Wait(); err == nil {
 			err = werr
 		}
@@ -587,10 +656,28 @@ func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFi
 			err = errors.Join(err, errors.New("release process group still exists; operator recovery may be required"))
 		}
 	}
+	if outputErr := errors.Join(out.finish(), errb.finish()); outputErr != nil {
+		if publish != nil {
+			publish(outputErr.Error())
+		}
+		return 127, out.String(), outputErr.Error()
+	}
+	publishMu.Lock()
+	logFailed := publishErr != nil
+	publishMu.Unlock()
+	if logFailed {
+		return 127, out.String(), "release log write failed; verify upload before retrying"
+	}
 	if ctx.Err() == context.DeadlineExceeded {
+		if publish != nil {
+			publish(fmt.Sprintf("timed out after %s", timeout))
+		}
 		return 124, out.String(), errb.String() + fmt.Sprintf("\ntimed out after %s", timeout)
 	}
 	if ctx.Err() == context.Canceled {
+		if publish != nil {
+			publish("release stopped by owner")
+		}
 		return 143, out.String(), errb.String() + "\nrelease stopped by owner"
 	}
 	var ee *exec.ExitError
@@ -598,6 +685,9 @@ func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFi
 	case errors.As(err, &ee):
 		return ee.ExitCode(), out.String(), errb.String()
 	case err != nil: // A descendant holding a pipe open must not turn a failed wait into success.
+		if publish != nil {
+			publish(redactRelease(err.Error()))
+		}
 		return 127, out.String(), errb.String() + "\n" + err.Error()
 	}
 	return 0, out.String(), errb.String()
