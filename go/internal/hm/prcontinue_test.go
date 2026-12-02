@@ -549,3 +549,33 @@ func TestPRAdoptionRequiresCoordinationLock(t *testing.T) {
 		t.Fatalf("mutated PR without lock: %v", f.calls)
 	}
 }
+
+func TestPRCloseRechecksTaskAfterRemoteRead(t *testing.T) {
+	for _, change := range []string{"requeued", "refiled"} {
+		t.Run(change, func(t *testing.T) {
+			r, s := testRunner(t, "")
+			pr := openPRof(1, "factory/t-0001")
+			f := newFakePRs(r, pr)
+			run := endedRun("T-0001", Failed, pr.URL, time.Hour)
+			putRuns(t, s, run)
+			setStatus(t, s, run.Task, "blocked")
+			gh := r.Tools.GH
+			r.Tools.GH = func(in string, args ...string) (int, string, string) {
+				if args[1] == "view" {
+					if change == "requeued" {
+						setStatus(t, s, run.Task, "todo")
+					} else {
+						if _, err := s.AddTask("G-001", "zz-test again", "spec", "1. works - cmd:true => exit 0", "todo", "[]", 1, run.Task); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return gh(in, args...)
+			}
+			r.sweepPRs()
+			if len(f.did("close")) != 0 || f.prs[pr.URL].State != "OPEN" {
+				t.Fatalf("closed after %s: %v", change, f.calls)
+			}
+		})
+	}
+}

@@ -506,6 +506,17 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		comment, _, _ = strings.Cut(comment, "\n\nReason:")
 	}
 	comment = ScrubSecrets(comment) + "\n\nThe branch `" + run.Branch + "` is kept."
+	// Remote reads and public-text checks can take long enough for an owner to
+	// requeue or re-file this task. Do not act on the sweep's old snapshot.
+	if landedPR == "" {
+		fresh, readErr := r.readSweep()
+		if readErr != nil {
+			return called, "", readErr
+		}
+		if !fresh.gone(run.Task) || fresh.carried(run.Task) {
+			return called, "", nil
+		}
+	}
 	if rc, _, errs := r.Tools.GH("", "pr", "close", url, "--comment", comment); rc != 0 {
 		failed("close %s: %s", url, firstLine(errs))
 		return
