@@ -1488,3 +1488,17 @@ success, failure, skipped and cancelled job results. The obsolete matrix shape
 and timeouts for deleted jobs are intentionally not recreated. All 34 retained
 Python shard tests pass (38 before); native macOS inventory increases by one.
 This changes tests only, not the workflow or its remotely disabled state.
+
+### Native local validation policy
+
+Retired the four methods in `tests/test_local_fast_policy.py` and its timing entry.
+`TestNativeLocalValidationPolicy` retains the role/plugin prohibition on unscoped
+Python suites and the Git-routing/load-lesson safeguards, while asserting native
+focused validation and runner-owned full gates and CI watching.
+`TestCIWaitSkillContract` now also checks failure-log inspection and Git-routing
+protection for explicitly assigned legacy handoffs. Existing
+`TestRoleStandingRules` preserves lesson references and replacement-coverage rules.
+The old positive requirements for the Python selector, role-owned watchers and
+retired gate setting are intentionally replaced, not restored. The testing guide
+now has native-command, deadline, missing-check and external-project gate contracts.
+No role, skill, lesson or runtime setting is changed by this test migration.

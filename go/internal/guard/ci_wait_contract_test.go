@@ -48,5 +48,6 @@ func TestCIWaitCoderPermissions(t *testing.T) {
 func TestCIWaitSkillContract(t *testing.T) {
 	text := roleAsset(t, "roles/plugins/coder/coder-skills/skills/ci-wait/SKILL.md")
 	requirePluginText(t, text, "run_in_background: true", "gh pr checks <url> --watch --interval 60 --fail-fast",
-		"Do not poll", "sleep", "Never more than one watch per PR", "Kill only your own")
+		"Do not poll", "sleep", "Never more than one watch per PR", "Kill only your own",
+		"gh run view <run-id> --log-failed", "GIT_*", "must not watch or poll CI", "absence is not success")
 }
