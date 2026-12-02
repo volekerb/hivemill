@@ -217,3 +217,9 @@ permissions), `hm.TestFreshHomeIdlesAndIsHealthy`, and CLI tests
 `TestInitThenProjectGoalTask` and `TestInitGivesTheHomeItsFilesAndTheNoreplyIdentity`.
 The scratch-init guard allow/deny tests remain; no legacy command spelling is
 removed from the guard's protections.
+
+The pre-push command tests run the native executable without a Python reference
+process or availability skip. They retain ten push scenarios, four argument-error
+cases, two unreadable-config homes, missing-base refusal and 21 URL contracts.
+The ref-name refusal now uses a valid clean commit in the same repository and
+requires the owner-term hit, rather than accidentally passing on a missing base.
