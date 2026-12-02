@@ -234,7 +234,7 @@ func addCIGate(db *sql.DB) error {
 	return err
 }
 
-// addPRGateCmd adds projects.pr_gate_cmd (” = PR heads run gate_cmd) to a factory DB that has the table without it.
+// addPRGateCmd adds projects.pr_gate_cmd (empty = PR heads run gate_cmd) to a factory DB that has the table without it.
 func addPRGateCmd(db *sql.DB) error {
 	var cols, have int
 	const q = `SELECT COUNT(*), COALESCE(SUM(name='pr_gate_cmd'),0) FROM pragma_table_info('projects')`

@@ -49,6 +49,9 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 		return "", 0, err
 	}
 	if pr && strings.TrimSpace(prCmd) != "" {
+		if strings.TrimSpace(cmd) == "" {
+			return "", 0, errors.New("pr_gate_cmd requires a nonempty gate_cmd for main")
+		}
 		cmd = prCmd
 	}
 	if secs <= 0 {

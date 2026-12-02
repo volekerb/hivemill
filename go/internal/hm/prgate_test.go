@@ -91,3 +91,80 @@ func TestPRGateCmdChangeDropsJob(t *testing.T) {
 		t.Fatalf("run %+v %v, jobs %v", run.LocalCI, err, f.r.ciJobs())
 	}
 }
+
+func TestPRGateCachedResultRequiresCurrentCommand(t *testing.T) {
+	for _, change := range []string{"set", "edit", "clear", "timeout", "legacy"} {
+		t.Run(change, func(t *testing.T) {
+			f := newLocalCIFake(t, "none", "make test")
+			if change != "set" {
+				setPRGateCmd(t, f, "make pr")
+			}
+			ran := recordGateCmds(f)
+			if err := f.r.localCI(f.run, headA); err != nil {
+				t.Fatal(err)
+			}
+			if len(*ran) != 1 {
+				t.Fatal("initial job did not run")
+			}
+			switch change {
+			case "set", "edit":
+				setPRGateCmd(t, f, "make changed")
+			case "clear":
+				setPRGateCmd(t, f, "")
+			case "timeout":
+				if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=27 WHERE id='www'`); err != nil {
+					t.Fatal(err)
+				}
+			case "legacy":
+				f.run.LocalCI.Cmd = ""
+			}
+			in, _, err := f.r.gatherMerge(f.run)
+			if err != nil || in.CI != "pending" {
+				t.Fatalf("stale result accepted: %s %v", in.CI, err)
+			}
+			if len(*ran) != 1 {
+				t.Fatal("dry merge read launched a job")
+			}
+			if err := f.r.localCI(f.run, headA); err != nil {
+				t.Fatal(err)
+			}
+			if len(*ran) != 2 {
+				t.Fatal("changed gate was not tested")
+			}
+			if err := f.r.localCI(f.run, headA); err != nil || len(*ran) != 2 {
+				t.Fatal("current result was not reused")
+			}
+		})
+	}
+}
+func TestPRGateCannotReplaceMissingMainGate(t *testing.T) {
+	f := newLocalCIFake(t, "none", "")
+	setPRGateCmd(t, f, "make pr")
+	if _, _, err := f.r.readPRGate("www"); err == nil {
+		t.Fatal("PR-only testing silently disabled main gate")
+	}
+}
+
+func TestPRGateCommandChangeDoesNotReleaseOwnerHold(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 75, Blocked: "gate infrastructure failure"}
+	setPRGateCmd(t, f, "make changed")
+	ran := recordGateCmds(f)
+	if err := f.r.localCI(f.run, headA); err != nil || len(*ran) != 0 || !f.run.LocalCI.blocked(headA) {
+		t.Fatalf("owner hold lost: %v %+v", err, f.run.LocalCI)
+	}
+}
+func TestPRGateMigrationPreservesFullGate(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make full")
+	if _, err := f.s.db.Exec(`ALTER TABLE projects DROP COLUMN pr_gate_cmd`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := addPRGateCmd(f.s.db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cmd, _, err := f.r.readPRGate("www"); err != nil || cmd != "make full" {
+		t.Fatalf("migration changed default: %q %v", cmd, err)
+	}
+}

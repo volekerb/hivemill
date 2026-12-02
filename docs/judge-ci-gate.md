@@ -101,8 +101,10 @@ A successful result clears only this project's recorded failure, and only when i
 
 ## Separate PR gate: `pr_gate_cmd`
 
-An optional project setting, read where `gate_cmd` is (`projects.pr_gate_cmd`, stored beside it, same `gate_timeout_s`). Under `ci_gate none`, when it is set, the local CI job of a PR head (the pass, the merge step's request and the task session's gate) runs `pr_gate_cmd` instead of `gate_cmd`, so a PR head can run only the tests the change touches (`ci/pr_gate.py`). The main job after a merge always runs `gate_cmd`, the full gate. Empty `pr_gate_cmd`: PR heads run `gate_cmd` as before. `gate_cmd` stays required under `ci_gate none`: it is the main gate.
+An optional project setting, read where `gate_cmd` is (`projects.pr_gate_cmd`, stored beside it, same `gate_timeout_s`). Under `ci_gate none`, when it is set, the local CI job of a PR head (the pass, the merge step's request and the task session's gate) runs `pr_gate_cmd` instead of `gate_cmd`, so a PR head can run only the tests the change touches (a project-specific focused test command). The main job after a merge always runs `gate_cmd`, the full gate. Empty `pr_gate_cmd`: PR heads run `gate_cmd` as before. `gate_cmd` stays required under `ci_gate none`: it is the main gate.
 
 The job record keeps the command it ran. A result counts only for that command: changing `pr_gate_cmd` (setting, editing or clearing it) drops a queued, running or finished PR job the way a `gate_cmd` change does, and the next look queues a fresh one.
 
 It is off for every project until the owner switches it on after merge (see `docs/local-gate.md`).
+
+Cached local results include the tested command and timeout. Changing either makes the PR pending until the new command passes; older results without this provenance are tested again. Existing infrastructure and exhausted-timeout holds still require owner recovery.
