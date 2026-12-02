@@ -1303,3 +1303,18 @@ The two repository-specific shipped-allowlist checks remain in Python until
 native asset coverage is mapped. This leaves 87 tests in that module (102 before
 this batch). Runtime Python callers and the trusted default-allowlist lookup
 are unchanged; native tests explicitly supply their isolated fixture policy.
+
+### Native scrub basic-history contracts
+
+The eleven `HistoryTests` methods in `tests/test_scrub_scan.py` are replaced by
+three native command tests in `go/cmd/ci-scrub-scan/history_contracts_test.go`.
+They create real Git histories and check deleted secrets despite a clean current
+tree, masked author identities and owner names, commit messages, added and removed
+SQL-comment lines, clean histories, side-branch exclusion, rejection of exclusions
+outside history mode, and refusal of non-repositories. Raw commit objects exercise
+encoding, signature and merge-tag headers as well as a sensitive header name;
+assertions check the introducing commit and ensure values never appear in output.
+
+This reduces the Python scanner module from 87 to 76 tests. History-allowlist,
+repository-asset and other scanner contracts remain pending native mapping.
+Runtime Python callers and scanning policy are unchanged.
