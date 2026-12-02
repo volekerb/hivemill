@@ -20,7 +20,7 @@ import (
 )
 
 // `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
-// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines) and the machines
+// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines, Limits) and the machines
 // (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
 // owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
 
@@ -84,6 +84,8 @@ type obsServer struct {
 
 	probeMu sync.Mutex
 	probed  map[string]machineProbe // the Machines page's reading of each session machine
+	self    MachineReadings         // this machine's swap, disk and load, and when they were read
+	selfAt  time.Time
 
 	terms termsCache // the owner terms of scrub_terms_file, by modification time (obs_redact.go)
 
@@ -252,7 +254,7 @@ type sourceLine struct {
 
 type obsPage struct {
 	Kind       string
-	Section    string // sidebar entry: now, spend, flow, machines
+	Section    string // sidebar entry: now, spend, flow, machines, limits
 	Theme      string // light, dark or "" (follow the system)
 	PFilter    string // header project filter ("" = all)
 	Projects   []string
@@ -262,6 +264,8 @@ type obsPage struct {
 	FlowPg     *FlowPage
 	MachPg     *MachinesPage
 	BoardPg    *Board
+	LimitsPg   *Limits
+	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -288,6 +292,7 @@ type obsPage struct {
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
 	Head       *NowTop  // the Overview page's top, from the summary
+	Tab        string   // the Overview's open tab: needs, look, activity or results
 	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
@@ -304,7 +309,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by"} {
+	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -342,10 +347,10 @@ func (p *obsPage) Q(path string, kv ...string) string {
 	return path + "?" + v.Encode()
 }
 
-// ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by).
+// ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by"} {
+	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -411,6 +416,8 @@ var obsFuncs = template.FuncMap{
 	"doneLine":   doneLine,
 	"emptyCol":   func(id string) string { return boardEmpty[id] },
 	"causeName":  causeName,
+	"groupName":  groupName,
+	"holdsCard":  holdsCard,
 	"prNum":      func(u string) string { return u[strings.LastIndex(u, "/")+1:] },
 	"cardParts":  cardParts,
 	"clock": func(ts string) string {
@@ -495,7 +502,7 @@ func eventSummary(e Event) string {
 // a Host that is not loopback (or, bound wide, an IP literal). false: the answer is written.
 func obsGuard(w http.ResponseWriter, req *http.Request, wide bool) bool {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")
@@ -526,6 +533,34 @@ func serveObsCSS(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodGet {
 		_, _ = w.Write(b)
 	}
+}
+
+// obsFonts are the bundled font files (assets/obs/fonts), by the name in their address.
+var obsFonts = map[string]bool{"inter-latin-var.woff2": true, "jetbrains-mono-latin-400.woff2": true, "jetbrains-mono-latin-500.woff2": true}
+
+// serveObsAsset answers the stylesheet and the bundled fonts; false: the path is not an asset. A font's address in
+// app.css carries the start of the file's hash, so a font alone may be cached, for a year.
+func serveObsAsset(w http.ResponseWriter, req *http.Request) bool {
+	name, font := strings.CutPrefix(req.URL.Path, "/assets/obs/fonts/")
+	switch {
+	case req.URL.Path == "/assets/obs/app.css":
+		serveObsCSS(w, req)
+	case font && obsFonts[name]:
+		b, err := obsFS.ReadFile("assets/obs/fonts/" + name)
+		if err != nil {
+			http.NotFound(w, req)
+			return true
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+		w.Header().Set("Cache-Control", "max-age=31536000, immutable")
+		if req.Method == http.MethodGet {
+			_, _ = w.Write(b)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // renderObs writes one page of the shell.
@@ -587,8 +622,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
-	if req.URL.Path == "/assets/obs/app.css" {
-		serveObsCSS(w, req)
+	if serveObsAsset(w, req) {
 		return
 	}
 	jsonOut := func(v any) {
@@ -707,6 +741,13 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
 		p.BoardPg = s.board(o, p.PFilter)
+		if key := q.Get("t"); key != "" {
+			p.Panel = s.boardPanel(o, key)
+		}
+	case "/limits":
+		p.Kind, p.Section, p.Title = "limits", "limits", "Limits"
+		sum, _ := s.summary() // without it the settings still list; only the readings are missing
+		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)
@@ -715,7 +756,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title = "now", "Overview"
+		p.Kind, p.Title, p.Tab = "now", "Overview", overviewTab(q.Get("tab"))
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)

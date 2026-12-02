@@ -27,8 +27,8 @@ const localMachine = "local"
 // probeScript prints what a pick needs from a machine, in one hc exec: user home, OS, the marker it reads at the
 // coordinator's path, the coordinator its hivemill forwards to (asked only when the marker matched: a machine that
 // does not share the home may run hivemill against its own DB; under env -i, as sessions start, so only the worker's
-// coordinator file counts, not a variable of the hc exec environment), then its load average, CPU count and memory
-// (/proc/meminfo or vm_stat).
+// coordinator file counts, not a variable of the hc exec environment), then its load average, CPU count, swap in use
+// (macOS: vm.swapusage; Linux has it in /proc/meminfo), disk and memory (/proc/meminfo or vm_stat).
 const probeScript = `echo "home=$HOME"
 echo "os=$(uname -s)"
 printf 'marker='; cat "$1" 2>/dev/null; echo
@@ -39,6 +39,7 @@ printf 'load='
 if [ "$(uname -s)" = Darwin ]; then sysctl -n vm.loadavg 2>/dev/null; else cat /proc/loadavg 2>/dev/null; fi
 echo
 echo "cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null)"
+if [ "$(uname -s)" = Darwin ]; then echo "swap=$(sysctl -n vm.swapusage 2>/dev/null)"; fi
 printf 'disk='; df -Pk "$HOME" 2>/dev/null | tail -n 1
 echo
 echo '---mem'
@@ -55,13 +56,14 @@ type Probe struct {
 	MemMB                         int // -1 = unreadable
 	Load                          Load
 	DiskPct                       int // used share of the disk of the user home, -1 = unreadable
+	SwapMB                        int // swap in use, -1 = unreadable
 }
 
 // ParseProbe reads the output of probeScript.
 func ParseProbe(out string) Probe {
-	p := Probe{MemMB: -1, DiskPct: -1}
+	p := Probe{MemMB: -1, DiskPct: -1, SwapMB: -1}
 	head, mem, _ := strings.Cut(out, "---mem\n")
-	avg, cpus := "", 0
+	avg, cpus, swap := "", 0, ""
 	for _, line := range strings.Split(head, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -81,6 +83,8 @@ func ParseProbe(out string) Probe {
 			avg = v
 		case "cpus":
 			cpus, _ = strconv.Atoi(v)
+		case "swap":
+			swap = v
 		case "disk": // the data line of df -P: its capacity column is the one that ends in %
 			for _, f := range strings.Fields(v) {
 				if n, err := strconv.Atoi(strings.TrimSuffix(f, "%")); err == nil && strings.HasSuffix(f, "%") {
@@ -92,11 +96,36 @@ func ParseProbe(out string) Probe {
 	}
 	p.Load = parseLoad(avg, cpus)
 	if p.OS == "Darwin" {
-		p.MemMB = darwinMemMB(mem)
+		p.MemMB, p.SwapMB = darwinMemMB(mem), darwinSwapMB(swap)
 	} else {
-		p.MemMB = linuxMemMB(mem)
+		p.MemMB, p.SwapMB = linuxMemMB(mem), linuxSwapMB(mem)
 	}
 	return p
+}
+
+// linuxSwapMB is SwapTotal minus SwapFree of a /proc/meminfo text, in MB (-1 when either is absent).
+func linuxSwapMB(meminfo string) int {
+	kb := map[string]int{}
+	for _, line := range strings.Split(meminfo, "\n") {
+		if fs := strings.Fields(line); len(fs) >= 2 && (fs[0] == "SwapTotal:" || fs[0] == "SwapFree:") {
+			if n, err := strconv.Atoi(fs[1]); err == nil {
+				kb[fs[0]] = n
+			}
+		}
+	}
+	if len(kb) != 2 {
+		return -1
+	}
+	return max(0, kb["SwapTotal:"]-kb["SwapFree:"]) / 1024
+}
+
+// darwinSwapMB is the used figure of a `sysctl -n vm.swapusage` text, in MB (-1 when unreadable).
+func darwinSwapMB(text string) int {
+	mb, err := gate.ParseDarwinSwap(text)
+	if err != nil {
+		return -1
+	}
+	return int(mb)
 }
 
 // linuxMemMB is MemAvailable of a /proc/meminfo text, in MB (-1 when absent).

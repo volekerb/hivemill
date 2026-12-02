@@ -50,7 +50,7 @@ The series colours are chosen per theme and validated as a set (see Charts). In 
 
 ### Type scale
 
-Families: `--sans` is `"Inter"` and `--mono` is `"JetBrains Mono"`, each followed by the system faces. No font file ships yet, so a machine without the two fonts shows its system faces. Bundling them is two font-face rules for the same family names and `font-src 'self'` in the content security policy.
+Families: `--sans` is `"Inter"` and `--mono` is `"JetBrains Mono"`, each followed by the system faces. Both ship in the binary as Latin subsets (`assets/obs/fonts/`, about 44 KB together): Inter as one variable file for weights 400 to 600, JetBrains Mono at 400 and 500. The `@font-face` rules open `app.css` with `font-display: swap`, and the content security policy has `font-src 'self'`. The system faces show while a file loads and for characters outside Latin. A font's address carries the start of its hash, so it is cached for a year; everything else stays `no-store`.
 
 | Token | Size | Use |
 |---|---|---|
@@ -73,7 +73,7 @@ Nothing renders below 11px. Chart text stays 12px. Weights are 400, 500 for labe
 
 ### Shared shell
 
-- A 200px rail, fixed while the content scrolls, with three blocks. "Factories and projects": this factory (its `obs_label`, else "This factory") with its open runs, then its projects, each a link that narrows the current screen to it (or opens the board from a screen with no project filter) with its count of open runs. The hub's other factories follow as links to their own dashboards. A honey dot marks what has a held run or an open question. "Screens": Overview, Board, Spend, Flow, Machines, and All factories when there is a hub; the current one has a honey outline and `aria-current="page"`. "Machines", at the bottom: each machine's running sessions of `max_concurrent` as a meter, and its available memory.
+- A 200px rail, fixed while the content scrolls, with three blocks. "Factories and projects": this factory (its `obs_label`, else "This factory") with its open runs, then its projects, each a link that narrows the current screen to it (or opens the board from a screen with no project filter) with its count of open runs. The hub's other factories follow as links to their own dashboards. A honey dot marks what has a held run or an open question. "Screens": Overview, Board, Spend, Flow, Machines, Limits, and All factories when there is a hub; the current one has a honey outline and `aria-current="page"`. "Machines", at the bottom: each machine's running sessions of `max_concurrent` as a meter, and its available memory.
 - A 40px top bar: the breadcrumb (factory, then the project or "all projects", then the page's `h1`; a drill-down page lists its project and goal), "N things wait for you" in honey linking to Overview when the summary counts any, the render time, the filters and the light and dark links. The filters (project, range, machine, harness) are a `<details>` named "Filters" that shows the range and opens the same GET form as before.
 - The rail's numbers come from the cached summary (`/api/obs/v1/summary`) and the hub's last answers, so a page probes no machine and waits for no peer.
 - Below 900px the rail is a block above the content and the bar is not sticky. Wide tables and the board scroll inside their own box, never the whole page.
@@ -87,9 +87,9 @@ Nothing renders below 11px. Chart text stays 12px. Weights are 400, 500 for labe
 
 Question: what needs me, and what is running?
 
-- Order: Held for the owner and Open questions first, then Running, Planner, Projects, Machines.
-- Add one plain text line under the title with the counts of held, questions and running, each linking to its table.
-- Empty attention tables shrink to their one-line message.
+- Built as Overview: one sentence and six figures (working, in CI, held, needs you, spent today, planner), then four tabs as links with counts: Needs you (`/`), Worth a look (`?tab=look`), Activity (`?tab=activity`: Running, Planner, Machines) and Results (`?tab=results`: today's merges, Projects). The open tab has `aria-current="true"`.
+- With one row or none, Needs you also shows the first three Worth a look rows and a link to that tab.
+- An empty tab or table is one sentence: what is empty and what would show there.
 - Projects keeps its total row. Its explanatory footnote moves into a `<details>` block, and "(N pending)" gets a visible note, not only a `title` tooltip.
 
 ### Spend
@@ -189,7 +189,7 @@ Pages are rendered whole on the server, so the browser's own loading indicator i
 
 - Read-only: only GET and HEAD, loopback only, no action that writes. The filter form stays a GET.
 - Works without script where it does today, which is everywhere. Use links, forms and `<details>`.
-- The content security policy stays: no script, no inline style, nothing from another origin. Bundled fonts will need `font-src 'self'`.
+- The content security policy stays: no script, no inline style, nothing from another origin. The bundled fonts load under `font-src 'self'`.
 - Go `html/template` and the one embedded stylesheet. No framework, no build step, no icon library.
 - No new data collection. An addition that needs a value the page does not already load is a separate decision.
 

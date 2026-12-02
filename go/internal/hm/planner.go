@@ -1174,10 +1174,16 @@ func (r *Runner) syncHeldAsks() {
 	}
 }
 
+func tierHoldReason(why string) bool {
+	return why == "tier T3 is above "+MaxMechTier+"; the owner merges"
+}
+
 func heldRef(x *Run) string {
 	ref := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
 	if x.LocalCI != nil && x.LocalCI.blocked(x.LocalCI.Head) { // its own question: an earlier hold of the round may have had one
 		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
+	} else if tierHoldReason(x.MergeHold) {
+		ref += ":tier:" + x.JudgeHead
 	}
 	return ref
 }
@@ -1188,7 +1194,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
 	}
-	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. After a judge HOLD, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
 		if len(tail) > 1500 {

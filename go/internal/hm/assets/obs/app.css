@@ -1,6 +1,11 @@
 /* hivemill obs: honey on graphite, hairlines, no shadows. Tokens and rules: docs/design/obs-ui.md.
    Light and dark; the system setting unless ?theme= is set (data-theme on <html>).
    Honey is for links, what waits for the owner, the current screen and the focus ring. Red is trouble only. */
+/* Bundled faces, Latin only: Inter 400 to 600 as one variable file, JetBrains Mono 400 and 500. Licences: fonts/OFL-*.txt.
+   ?v= is the start of the file's sha256 (a test holds it), so a changed file gets a new address and the year-long cache is safe. */
+@font-face { font-family:"Inter"; font-style:normal; font-weight:400 600; font-display:swap; src:url("fonts/inter-latin-var.woff2?v=8cb45d3e") format("woff2"); }
+@font-face { font-family:"JetBrains Mono"; font-style:normal; font-weight:400; font-display:swap; src:url("fonts/jetbrains-mono-latin-400.woff2?v=20e2c520") format("woff2"); }
+@font-face { font-family:"JetBrains Mono"; font-style:normal; font-weight:500; font-display:swap; src:url("fonts/jetbrains-mono-latin-500.woff2?v=0a336850") format("woff2"); }
 :root {
   --bg:#f7f7f5; --panel:#ffffff; --head:#eeeeeb; --rail:#eeeeeb; --col:#eeeeeb; --card:#ffffff; --sel:#e3e3df;
   --fg:#1c1c1a; --muted:#5f5f58; --line:#dcdcd7; --line2:#e9e9e5; --edge:#85857d;
@@ -25,8 +30,8 @@
 :root[data-theme="dark"] { color-scheme:dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme:dark; } }
 
-/* Fonts: Inter for text, JetBrains Mono for ids, times and code, where the machine has them; the system faces
-   otherwise. Bundling them is two font-face rules here for these same family names; the stacks stay as they are.
+/* Fonts: Inter for text, JetBrains Mono for ids, times and code, both bundled (the font-face rules at the top);
+   the system faces follow as the fallback while a file loads and for a character outside Latin.
    Type: xs 11px (labels, table heads), s 12px, m 13px (body), l 14px (names, the breadcrumb). Mono runs at 11px.
    Spacing: 4 8 12 16 24 32px; --gut is the page gutter and --sec the space above a section, one step less below 1200px.
    Motion: one curve; 100ms for hover and focus, 160ms for a screen change. Only colours, opacity and transform move. */
@@ -107,7 +112,7 @@ header.top { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; al
 .crumb h1 { margin:0; font-size:inherit; line-height:inherit; }
 .crumb .sl { color:var(--muted); }
 .you { display:inline-flex; align-items:center; gap:6px; min-height:24px; font-size:var(--t-s); font-weight:600; }
-.rendered { color:var(--muted); font-size:var(--t-s); font-variant-numeric:tabular-nums; }
+.rendered { color:var(--muted); font-size:var(--t-s); }
 select, input, button { font:inherit; font-size:var(--t-s); min-height:24px; color:var(--fg); background:var(--panel); border:1px solid var(--edge); border-radius:4px; padding:0 8px; }
 button { cursor:pointer; }
 button:hover, .btn:hover { background:var(--sel); }
@@ -201,26 +206,6 @@ svg.chart .s0 { fill:var(--s0); } svg.chart .s1 { fill:var(--s1); } svg.chart .s
 svg.chart .hit { fill:var(--fg); fill-opacity:0; }
 svg.chart .day:hover .hit { fill-opacity:.07; }
 
-/* Board: six tinted columns of task cards under the reason they wait. The held column's name is honey. */
-.board { display:grid; grid-template-columns:repeat(6,minmax(136px,1fr)); gap:var(--sp2); overflow-x:auto; align-items:start; margin:var(--sp2) 0 var(--sp4); }
-.board .col { min-width:0; padding:0 6px var(--sp2); background:var(--col); border-radius:5px; }
-.board .col h2 { margin:0; padding:8px 2px 4px; border:0; font-size:var(--t-m); }
-.board .col[aria-labelledby="col-held"] h2, .board .col[aria-labelledby="col-held"] h2 .n { color:var(--honey-fg); }
-.board .n { font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; margin-left:4px; }
-.board h3 { display:flex; align-items:center; min-height:24px; margin:var(--sp1) 0 0; padding:0 3px; font-size:var(--t-xs); font-weight:500; color:var(--muted); }
-.board h3 .n { margin-left:auto; }
-.board h3.bad { color:var(--bad); font-weight:600; }
-.board ul { list-style:none; margin:0; padding:0; }
-.board li { display:flex; flex-direction:column; min-width:0; margin-bottom:6px; padding:5px 8px; background:var(--card); border:1px solid var(--line); border-radius:4px; }
-.board li:hover { border-color:var(--edge); }
-.board .t { color:var(--fg); line-height:18px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.board a.t:hover { color:var(--honey-fg); }
-.board .m { display:flex; gap:0 7px; overflow:hidden; white-space:nowrap; font-size:var(--t-xs); line-height:16px; color:var(--muted); font-variant-numeric:tabular-nums; }
-.board .m a { margin-left:auto; }
-.board .note { font-size:var(--t-xs); line-height:16px; color:var(--muted); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
-.board p { margin:0; padding:0 3px 6px; font-size:var(--t-xs); }
-.board summary { padding:0 3px; font-size:var(--t-xs); }
-
 /* A task's page. Head: the id and title, the state in one sentence, the PR as the one button, quiet metadata, the
    key facts and the links down the page. Then phases (time as a thin bar), steps under their attempt (the latest
    open, a prompt's text and a long step opening in place), sessions and the reference data. */
@@ -295,7 +280,6 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
   header.top { position:static; }
   details.filters[open] { flex-basis:100%; }
   details.filters form { position:static; margin-bottom:var(--sp2); }
-  .board { grid-template-columns:repeat(6,200px); }
   .needs li { flex-direction:column; align-items:flex-start; }
 }
 
@@ -313,3 +297,144 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 .tx details.tool h3 { margin:var(--sp2) 0 var(--sp1); color:var(--muted); font-size:var(--t-xs); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
 .tx details.tool pre { margin:0 0 var(--sp2); padding:var(--sp2); max-height:360px; overflow:auto; background:var(--bg); border:1px solid var(--line2); border-radius:3px; font-size:var(--mono-s); white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width:700px) { .tx .turn { grid-template-columns:minmax(0,1fr); gap:var(--sp1); } .tx .turn p { grid-column:1; } .tx details.tool { margin-left:0; } }
+
+/* Limits: one table per group with the same columns, so the page reads as one reference list. A changed value has a
+   square and the word; a reading near its limit has the word and the warning colour. The command selects in one click. */
+.lim-intro { margin:var(--sec) 0 0; max-width:none; }
+.toc .n, h2 > .n { margin-left:6px; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits { table-layout:fixed; min-width:680px; }
+table.limits th, table.limits td { white-space:normal; overflow-wrap:anywhere; }
+table.limits td, table.limits th[scope="row"] { vertical-align:top; padding-top:5px; padding-bottom:5px; line-height:17px; }
+table.limits th[scope="row"] { font-weight:600; }
+table.limits tr:hover th[scope="row"] { background:var(--head); }
+table.limits .c-set { width:31%; } table.limits .c-val { width:14%; } table.limits .c-def { width:12%; } table.limits .c-now { width:18%; }
+table.limits .help { display:block; font-size:var(--t-s); font-weight:400; line-height:16px; color:var(--muted); }
+table.limits td.val { font-weight:600; font-variant-numeric:tabular-nums; }
+table.limits td.def { color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits td.now { font-size:var(--t-s); color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits td.now .warn { display:block; font-weight:600; }
+table.limits progress { max-width:200px; margin:6px 0 3px; }
+table.limits progress.is-near { color:var(--warn); }
+table.limits progress.is-near::-webkit-progress-value { background:var(--warn); }
+table.limits progress.is-near::-moz-progress-bar { background:var(--warn); }
+table.limits code { -webkit-user-select:all; user-select:all; }
+.chg { display:inline-flex; align-items:center; gap:4px; margin-left:var(--sp2); font-size:var(--t-xs); color:var(--honey-fg); white-space:nowrap; }
+.chg::before { content:""; flex:none; width:6px; height:6px; background:var(--honey); }
+/* Board (design c4): six lanes of compact cards, folded by the reason they wait; the held lane's name is honey.
+   A card opens its task as a panel beside the lanes (/board?t=<key>); the lanes then scroll inside their own box. */
+.bwrap { display:grid; grid-template-columns:minmax(0,1fr); gap:0 var(--sp4); align-items:start; max-width:none; }
+.bwrap.has-panel { grid-template-columns:minmax(0,1fr) clamp(340px,30vw,440px); }
+.bmain { min-width:0; }
+.board { display:flex; align-items:flex-start; gap:6px; overflow-x:auto; margin:var(--sp2) 0 var(--sp3); padding:2px; }
+.board .col { flex:1 1 0; min-width:136px; padding:0 4px 2px; background:var(--col); border-radius:5px; }
+.board .col.is-empty { flex:0 1 112px; min-width:96px; }
+.has-panel .board .col { min-width:168px; }
+.has-panel .board .col.is-empty { min-width:96px; }
+.board .col h2 { margin:0; padding:8px 4px 4px; border:0; font-size:var(--t-m); }
+.board .col[aria-labelledby="col-held"] :is(h2, h2 .n, h3) { color:var(--honey-fg); }
+.board .n { margin-left:4px; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; }
+.board p { max-width:none; margin:0; padding:0 4px 6px; font-size:var(--t-xs); }
+.board summary { align-items:flex-start; width:auto; padding:4px 4px; min-height:0; line-height:16px; color:var(--muted); font-size:var(--t-xs); }
+.board summary::before { margin-top:4px; }
+.board summary:hover { color:var(--fg); }
+.board h3 { flex:1; display:flex; align-items:baseline; min-width:0; margin:0; font-size:inherit; font-weight:500; color:inherit; }
+.board h3 .n { margin-left:auto; padding-left:6px; }
+.board h3.bad { color:var(--bad); font-weight:600; }
+.board details.more > summary { margin-bottom:4px; color:var(--honey-fg); }
+.board ul { list-style:none; margin:0; padding:0; }
+.board li { position:relative; min-width:0; margin-bottom:4px; padding:5px 7px; background:var(--card); border:1px solid var(--line); border-radius:4px; scroll-margin:96px 8px 8px; }
+.board li:hover { border-color:var(--edge); }
+.board li.on { border-color:var(--honey); outline:1px solid var(--honey); }
+.board .t { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; color:var(--fg); line-height:17px; }
+.board a.t::after { content:""; position:absolute; inset:0; border-radius:3px; }
+.board a.t:hover { color:var(--honey-fg); text-decoration:none; }
+.board a.t:focus-visible { outline:none; }
+.board a.t:focus-visible::after { outline:2px solid var(--honey-fg); outline-offset:1px; }
+.board .m { display:flex; align-items:baseline; gap:0 6px; margin-top:1px; white-space:nowrap; font-size:var(--t-xs); line-height:16px; color:var(--muted); }
+.board .m > * { flex:none; }
+.board .m .note { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.board .m a { position:relative; margin-left:auto; }
+.tpanel { position:sticky; top:48px; max-height:calc(100vh - 56px); overflow:auto; margin:var(--sp3) 0 0; padding:var(--sp3) var(--sp4) var(--sp4); background:var(--panel); border:1px solid var(--line); border-radius:5px; }
+.tpanel .pbar { display:flex; justify-content:flex-end; gap:var(--sp2); max-width:none; margin:0 0 var(--sp3); }
+.tpanel .btn { color:var(--fg); font-weight:500; }
+.tpanel .ttl { font-size:var(--t-l); }
+.tpanel .state { font-size:var(--t-m); }
+.tpanel p { margin:var(--sp1) 0 0; }
+.tpanel h3 { margin:var(--sp4) 0 0; padding-top:var(--sp3); border-top:1px solid var(--line2); font-size:var(--t-xs); font-weight:500; color:var(--muted); }
+.tpanel .psteps { list-style:none; margin:var(--sp1) 0 0; padding:0; }
+.tpanel .psteps li { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--sp3); padding:3px 0; border-bottom:1px solid var(--line2); }
+.tpanel .psteps code { color:var(--muted); line-height:19.5px; }
+.tpanel .psteps li > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+@keyframes panel-in { from { opacity:0; transform:translateX(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tpanel { animation:panel-in 220ms var(--ease) both; view-transition-name:tpanel; }
+  .bmain { view-transition-name:board; }
+  ::view-transition-group(board), ::view-transition-group(tpanel) { animation:none; }
+  ::view-transition-old(board), ::view-transition-old(tpanel) { display:none; }
+  ::view-transition-new(board), ::view-transition-new(tpanel) { animation:none; mix-blend-mode:normal; }
+  ::view-transition-old(board):only-child { display:block; animation:fade-out 120ms var(--ease) both; }
+  ::view-transition-new(board):only-child { animation:rise var(--d2) var(--ease) both; }
+}
+@media (max-width:900px) {
+  .bwrap.has-panel { grid-template-columns:minmax(0,1fr); }
+  .tpanel { position:static; max-height:none; order:-1; }
+  .board .col, .has-panel .board .col { min-width:200px; }
+}
+
+/* Bundled fonts: Inter's tabular figures also widen the hyphen, so names inside a tabular block keep normal figures. */
+.mc b, .machine h2 { font-variant-numeric:normal; }
+/* Overview (c4), added after the rules above: the factory in one sentence and six figures, four tabs as links
+   (?tab=), then the open tab. Honey marks what waits for the owner; a tab's red count is trouble worth a look. */
+.ov { margin-top:var(--sec); }
+.ov .lead { margin:0 0 var(--sp3); }
+.nums { display:flex; flex-wrap:wrap; gap:var(--sp2) var(--sp6); margin:0; font-variant-numeric:tabular-nums; }
+.nums dt { font-size:var(--t-xs); font-weight:500; color:var(--muted); }
+.nums dd { margin:0; font-size:1rem; line-height:24px; font-weight:600; }
+.nums .txt dd { font-size:var(--t-m); font-weight:400; }
+.nums .you, .needs .age { color:var(--honey-fg); font-weight:600; }
+.ovnote { margin:var(--sec) 0 0; }
+.tabs { display:flex; flex-wrap:wrap; gap:0 var(--sp5); margin-top:var(--sp5); border-bottom:1px solid var(--line); }
+.tabs a { display:inline-flex; align-items:center; gap:6px; min-height:32px; margin-bottom:-1px; border-bottom:2px solid transparent; color:var(--muted); }
+.tabs a:hover { color:var(--fg); text-decoration:none; }
+.tabs a[aria-current] { color:var(--fg); font-weight:600; border-bottom-color:var(--honey); }
+.tabs a:focus-visible { outline-offset:-2px; }
+.tabs .n { font-size:var(--t-s); font-weight:400; font-variant-numeric:tabular-nums; }
+.tabs .n.you { color:var(--honey-fg); font-weight:600; }
+.tabs .n.bad { color:var(--bad); font-weight:600; }
+.tabs + .look { margin-top:var(--sp2); }
+.tabs + .summary { margin-top:var(--sp4); }
+.empty { margin:var(--sp4) 0 0; color:var(--muted); }
+h2.quiet { max-width:860px; margin-top:var(--sp6); font-size:var(--t-xs); font-weight:500; color:var(--muted); }
+.needs code, .look code { color:var(--muted); }
+/* Overview, "Needs you" rows (added at the end): groups by kind, a task id and title per row, the reason in two
+   lines, the whole question behind a disclosure, and rows past the first eight behind another. */
+.how { max-width:860px; margin:var(--sp4) 0 0; color:var(--muted); font-size:var(--t-s); }
+.how code { color:var(--fg); }
+.how + h2.quiet { margin-top:var(--sp4); }
+h2.quiet .n { margin-left:2px; font-weight:400; font-variant-numeric:tabular-nums; }
+.needs li { align-items:flex-start; padding:10px 0; }
+.needs .h { margin:0; font-size:var(--t-l); line-height:1.4; font-weight:600; overflow-wrap:anywhere; }
+.needs .h a { color:var(--fg); }
+.needs .h a:hover { color:var(--honey-fg); text-decoration:none; }
+.needs .h code { margin-right:2px; font-weight:500; color:var(--muted); }
+.needs .why { -webkit-line-clamp:2; }
+.needs .m code { color:inherit; }
+.needs div.m { align-items:center; margin-top:2px; }
+.needs details.full[open] { flex-basis:100%; }
+.needs details.full > p { max-width:76ch; margin:var(--sp1) 0 var(--sp2); padding-left:var(--sp3); border-left:2px solid var(--line); color:var(--fg); white-space:pre-wrap; overflow-wrap:anywhere; }
+details.more { max-width:860px; margin-top:var(--sp2); }
+details.more > summary { min-height:28px; }
+.fold { margin-top:var(--sp3); font-size:var(--t-s); }
+
+/* Rail machines (c4), added after the rules above: the factory's sessions against the one cap in the heading, then
+   per machine what runs there and its readings in two columns; a reading near its limit says so in words and colour. */
+.mach .grp { display:flex; align-items:baseline; max-width:none; }
+.mach > progress { grid-column:1 / -1; width:auto; margin:0 var(--sp3) var(--sp1); }
+.mc dl { display:grid; grid-template-columns:1.1fr 1fr; gap:3px var(--sp2); margin:2px 0 1px; }
+.mc dl div { position:relative; display:flex; justify-content:space-between; gap:var(--sp1); min-width:0; white-space:nowrap; }
+.mc dl .wide { grid-column:1 / -1; }
+.mc .warn, .mc .warn dt { color:var(--warn); font-weight:500; }
+.mc dd progress { position:absolute; left:0; right:0; bottom:-2px; height:2px; margin:0; }
+.mc .warn progress { color:var(--warn); }
+.mc .warn progress::-webkit-progress-value { background:var(--warn); }
+.mc .warn progress::-moz-progress-bar { background:var(--warn); }

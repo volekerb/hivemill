@@ -1,6 +1,6 @@
 # staff-engineer plugins
 
-`bin/factory spawn` passes `--plugin-dir roles/plugins/staff-engineer` to the **staff-engineer role only**. Claude loads each child folder here as a plugin. Everything is text: no hooks, no MCP servers, no scripts, no executables, no HTML. `tests/test_plugins.py` enforces this.
+`bin/factory spawn` passes `--plugin-dir roles/plugins/staff-engineer` to the **staff-engineer role only**. Claude loads each child folder here as a plugin. Everything is text: no hooks, no MCP servers, no scripts, no executables, no HTML. `go/internal/guard/role_plugins_test.go` enforces this.
 
 ## Vendored items (fetched 2026-10-23)
 
@@ -19,7 +19,7 @@
 ## Upstream parts NOT copied
 
 - `agents/` dirs (mattpocock `openai.yaml`, trailofbits agents other than `adversarial-modeler.md` as a reference file): the factory spawns agents itself, vendored text must not register agents.
-- `assets/`, HTML-REPORT.md, `find-polluter.sh`, the `.ts` example: executables, HTML and scripts are banned here (`tests/test_plugins.py`).
+- `assets/`, HTML-REPORT.md, `find-polluter.sh`, the `.ts` example: executables, HTML and scripts are banned here (`go/internal/guard/role_plugins_test.go`).
 - systematic-debugging CREATION-LOG.md and test-*.md: skill authoring and pressure-test scenarios, not guidance.
 - Other plugins and skills of the upstream repos: out of scope for T-0026.
 
@@ -32,4 +32,4 @@ The staff-engineer advises only. Of the vendored text it runs feature-dev phases
 1. Pick a new SHA per upstream repo (`gh api repos/<owner>/<repo>/commits/main --jq .sha`).
 2. Re-fetch each file with `gh api "repos/<owner>/<repo>/contents/<path>?ref=<SHA>" --jq .content | base64 -d`. Never git clone, never fetch without `?ref=`, never run a fetched file.
 3. Re-apply the modifications in the table, update the SHAs and date here and in the source comments.
-4. The reviewer reads the full diff, and `python3 -m unittest tests.test_plugins` must pass.
+4. The reviewer reads the full diff, and `cd go && go test ./internal/guard -run TestRolePlugin` must pass.
