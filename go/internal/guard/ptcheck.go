@@ -483,6 +483,31 @@ func ptBlob(repo, commit string, path []byte) ([]byte, bool) {
 	return b, err == nil
 }
 
+// ptPublicCommit resolves the locally known remote default branch to an immutable
+// commit. Missing or unusable refs exclude nothing. A symbolic origin/HEAD must
+// stay in origin's remote namespace, never point at an unpublished local branch.
+func ptPublicCommit(repo string) string {
+	ref := "refs/remotes/origin/main"
+	if raw, err := ptGit(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
+		ref = strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(ref, "refs/remotes/origin/") {
+			return ""
+		}
+	}
+	raw, err := ptGit(repo, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	sha := strings.TrimSpace(string(raw))
+	if len(sha) != 40 && len(sha) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(sha); err != nil {
+		return ""
+	}
+	return sha
+}
+
 // checkPush is public_text_guard.check_push: the pattern ids of the hits in what pushing head publishes beyond base.
 func checkPush(repo, base, head string, sc *scrubScanner, allowPath string) ([]string, error) {
 	for _, rev := range []string{base, head} {
@@ -501,7 +526,11 @@ func checkPush(repo, base, head string, sc *scrubScanner, allowPath string) ([]s
 	mark := "\x01" + hex.EncodeToString(rnd[:]) + "\x01"
 	format := "--format=" + mark + "H%H%n" + mark + "A%an <%ae>%n" + mark + "C%cn <%ce>%n" + mark + "M%n%B" + mark + "E"
 	args := append([]string{"log", "--cc"}, logFlags...)
-	args = append(args, base+".."+head, format, "--")
+	args = append(args, base+".."+head)
+	if public := ptPublicCommit(repo); public != "" {
+		args = append(args, "--not", public)
+	}
+	args = append(args, format, "--")
 	out, err := ptGit(repo, args...)
 	if err != nil {
 		return nil, err
