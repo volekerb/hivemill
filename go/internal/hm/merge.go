@@ -879,29 +879,6 @@ func behindSafe(mainFiles, prFiles []string) bool {
 	return true
 }
 
-// protectionNotStrict reads required_status_checks.strict of the base branch, cached 10 minutes; unknown = strict.
-func (r *Runner) protectionNotStrict(repo, base string) bool {
-	if r.poll != nil {
-		b := r.poll.bases[baseKey(repo, base)]
-		return b != nil && b.NotStrict
-	}
-	key := "stale_strict:" + strings.ToLower(repo) + ":" + base
-	if v := r.Store.Meta(key); v != "" {
-		if f := strings.SplitN(v, " ", 2); len(f) == 2 {
-			if t, err := time.Parse(time.RFC3339, f[1]); err == nil && time.Since(t) < 10*time.Minute {
-				return f[0] == "false"
-			}
-		}
-	}
-	rc, out, _ := r.Tools.GH("", "api", "repos/"+repo+"/branches/"+base+"/protection", "--jq", ".required_status_checks.strict")
-	v := strings.TrimSpace(out)
-	if rc != 0 || (v != "false" && v != "true") {
-		return false
-	}
-	_ = r.Store.SetMeta(key, v+" "+time.Now().UTC().Format(time.RFC3339))
-	return v == "false"
-}
-
 // rerunCancelled re-runs the cancelled Actions runs of the head, at most once per run per 10 minutes. A cancelled run is
 // not a failure (the task session is not resumed for it), and without a re-run the PR would wait on it forever.
 func (r *Runner) rerunCancelled(run *Run, checks []map[string]any) {

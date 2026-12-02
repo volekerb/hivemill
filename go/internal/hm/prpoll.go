@@ -37,8 +37,9 @@ func (p *prPoll) testsOff(t Tools, slug string) bool {
 }
 
 type basePoll struct {
-	NotStrict bool // the protection of the base requires status checks and is not strict
-	Commits   []baseCommit
+	NotStrict       bool // classic protection is absent or not strict; effective rules still need checking
+	ProtectionKnown bool
+	Commits         []baseCommit
 }
 
 // baseCommit is one commit of the base branch, newest first.
@@ -89,8 +90,11 @@ type gqlPR struct {
 }
 
 type gqlRef struct {
-	BranchProtectionRule *struct{ RequiresStatusChecks, RequiresStrictStatusChecks bool }
-	Target               struct {
+	BranchProtectionRule *struct {
+		RequiresStatusChecks       bool
+		RequiresStrictStatusChecks *bool
+	}
+	Target struct {
 		History struct {
 			Nodes []struct {
 				Oid         string
@@ -233,9 +237,16 @@ func (r *Runner) pollPRs(runs []Run) *prPoll {
 			if json.Unmarshal(got[fmt.Sprintf("b%d", j)], &n) != nil || n == nil {
 				continue
 			}
-			bp := &basePoll{}
+			// A null rule is confirmed absence only in a successful response
+			// that actually contains the requested field. Partial GraphQL errors
+			// can also turn a field null; do not treat those as permission.
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(got[fmt.Sprintf("b%d", j)], &fields)
+			_, present := fields["branchProtectionRule"]
+			bp := &basePoll{ProtectionKnown: rc == 0 && present, NotStrict: rc == 0 && present}
 			if rule := n.BranchProtectionRule; rule != nil {
-				bp.NotStrict = rule.RequiresStatusChecks && !rule.RequiresStrictStatusChecks
+				bp.ProtectionKnown = bp.ProtectionKnown && rule.RequiresStrictStatusChecks != nil
+				bp.NotStrict = bp.ProtectionKnown && !*rule.RequiresStrictStatusChecks
 			}
 			for _, c := range n.Target.History.Nodes {
 				bc := baseCommit{Oid: c.Oid, More: c.CheckSuites.PageInfo.HasNextPage}
