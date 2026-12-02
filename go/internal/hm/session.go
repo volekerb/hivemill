@@ -35,7 +35,12 @@ func renderSettings(e Env, role, stable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if text, err = standaloneGuard(text, e.Home); err != nil { // a home without the guard shim: `hivemill guard`
+	if stable != "" {
+		text, err = stableSettings(text, e, stable)
+	} else {
+		text, err = standaloneGuard(text, e.Home)
+	}
+	if err != nil {
 		return "", err
 	}
 	if !json.Valid([]byte(text)) {
@@ -47,9 +52,6 @@ func renderSettings(e Env, role, stable string) (string, error) {
 	}
 	dst := filepath.Join(dir, role+".json")
 	if stable != "" {
-		edge, _ := json.Marshal(filepath.Join(e.UserHome, ".local", "bin", "hivemill"))
-		to, _ := json.Marshal(stable)
-		text = strings.ReplaceAll(text, string(edge[1:len(edge)-1])+" ", string(to[1:len(to)-1])+" ")
 		dst = filepath.Join(dir, role+"-stable.json")
 	}
 	return dst, writeFile(dst, text, 0o644)

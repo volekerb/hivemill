@@ -241,9 +241,12 @@ func (r *Runner) Start(id string) error {
 	}
 	// one dispatch at a time across processes (the edge pass, a stable pass, a start by hand): the checks below hold
 	// until the run is saved
-	dl := r.lock("dispatch", false) // no wait: a slow start in one channel must not stall the pass of the other
-	if dl == nil {
+	dl, lockErr := r.lockErr("dispatch", false) // no wait: another channel may be preparing a start
+	if errors.Is(lockErr, errLockBusy) {
 		return fmt.Errorf("%w: another start is in progress; try again", ErrRefused)
+	}
+	if lockErr != nil {
+		return fmt.Errorf("dispatch lock: %w", lockErr)
 	}
 	dispatching := true
 	release := func() {

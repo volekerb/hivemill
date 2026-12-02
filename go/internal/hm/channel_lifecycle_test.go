@@ -137,3 +137,33 @@ func TestStableHardlinkDoesNotDelegateToItself(t *testing.T) {
 		t.Fatalf("stable alias delegates back to %s", got)
 	}
 }
+
+func TestDispatchLockFailureIsNotContention(t *testing.T) {
+	r, s := testRunner(t, "")
+	if err := s.TaskStatus("T-0001", "todo", ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r.Env.StateDir(), "locks", "dispatch.lock")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Start("T-0001")
+	if err == nil || errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "dispatch lock") {
+		t.Fatalf("broken lock reported as ordinary refusal: %v", err)
+	}
+}
+
+func TestDispatchLockContentionRefusesStart(t *testing.T) {
+	r, s := testRunner(t, "")
+	if err := s.TaskStatus("T-0001", "todo", ""); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := r.lockErr("dispatch", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err = r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "another start") {
+		t.Fatalf("contention: %v", err)
+	}
+}
