@@ -95,9 +95,12 @@ func inScratchpad(path string) bool {
 			return false
 		}
 	}
-	parts := strings.Split(path, "/")
-	return len(parts) >= 6 && parts[0] == "" && parts[1] == "tmp" && parts[2] == "claude-"+strconv.Itoa(os.Getuid()) &&
-		parts[4] == sid && parts[5] == "scratchpad" && parts[3] != "" && parts[3] != "." && parts[3] != ".."
+	// Callers canonicalize paths; /tmp may itself be a symlink (as on macOS).
+	base := pyRealpath("/tmp") + "/claude-" + strconv.Itoa(os.Getuid()) + "/"
+	rest, ok := strings.CutPrefix(path, base)
+	parts := strings.Split(rest, "/")
+	return ok && len(parts) >= 3 && parts[1] == sid && parts[2] == "scratchpad" &&
+		parts[0] != "" && parts[0] != "." && parts[0] != ".."
 }
 
 // dynamicDir is a port of Analyzer.dynamic_dir.
