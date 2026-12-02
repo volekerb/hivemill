@@ -843,3 +843,16 @@ not ported or claimed as native runtime equivalence. Native task/planner setting
 use `hm.RenderSettings`; existing `TestSettingsDenyRulesEffective` checks both
 on-disk and embedded templates. No templates, permissions or runtime settings
 are changed. Historical ADR references remain historical.
+
+
+### Native guard-probe contracts
+
+Removed `test_guard_probe.py` (nine methods) and its timing entry after all
+nine original tests passed. Three native tests preserve the workflow metadata,
+single-agent/no-parallel limits, exact probe command, return shape, sole QA
+symlink and tracked mode, absence from role allows and review skills, and the
+native hook's refusal for QA/reviewer/coder plus the allowed QA control. The QA
+refusal reason remains asserted. Probe commands are parsed, never executed.
+
+Symlink target checks now run in archives too; only Git-index inspection skips.
+No workflow, permission, skill, or runtime policy changes.
