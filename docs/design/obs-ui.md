@@ -171,7 +171,7 @@ Pages are rendered whole on the server, so the browser's own loading indicator i
 ### Error
 
 - Unknown page, task or session: keep the 404, show the message in `--bad` inside the shell, and link back to Overview.
-- Load failure: today a plain-text 500. Show the same shell with what failed and "reload to retry", without leaking more detail than today.
+- Load failure: built. An HTML page answers 500 in the same shell with what failed (the same `obs: <err>` text as before, in `--bad`), "reload to retry" and a link to Overview. A JSON route keeps its plain-text error, and a shell that cannot render falls back to the plain-text 500.
 - A render failure mid-page stays visible and is never styled to look like empty data.
 
 ## Accessibility

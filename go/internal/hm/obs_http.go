@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -287,6 +288,7 @@ type obsPage struct {
 	Events    []Event
 	AsksLocal bool
 	NotFound  string
+	LoadErr   string // a failed load: the message the plain-text 500 used to carry
 	obs       *Obs
 	path      string
 }
@@ -531,6 +533,36 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	}
 }
 
+// loadFail answers a page whose data did not load: the shell with the status 500, the same "obs: <err>" text the
+// plain answer had, and a way out. A JSON route keeps the plain text, and so does a shell that cannot render, so a
+// render failure is never hidden behind a half page.
+func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error) {
+	msg := "obs: " + err.Error()
+	if strings.HasPrefix(req.URL.Path, "/api/") {
+		http.Error(w, msg, http.StatusInternalServerError)
+		return
+	}
+	q := req.URL.Query()
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
+		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
+	if th := q.Get("theme"); th == "light" || th == "dark" {
+		p.Theme = th
+	}
+	p.Crumbs = []crumb{{"now", p.Q("/")}}
+	p.Rail = s.rail(p)
+	var buf bytes.Buffer
+	if xerr := s.tmpl.Execute(&buf, p); xerr != nil {
+		http.Error(w, msg, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusInternalServerError)
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(buf.Bytes())
+	}
+}
+
 // redactSources drops what another machine has no use for: where the logs lie on disk and where they were pulled
 // from. A pulled source keeps the word "pulled", so the page still tells it from a session machine.
 func redactSources(srcs []ObsSource) {
@@ -608,7 +640,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	o, srcs, err := s.load(f)
 	if err != nil {
-		http.Error(w, "obs: "+err.Error(), http.StatusInternalServerError)
+		s.loadFail(w, req, err)
 		return
 	}
 	if s.wide {
@@ -641,7 +673,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		sum, err := s.summary()
 		if err != nil {
-			http.Error(w, "obs: "+err.Error(), http.StatusInternalServerError)
+			s.loadFail(w, req, err)
 			return
 		}
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
