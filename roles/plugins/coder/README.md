@@ -3,11 +3,14 @@
 `coder-skills` is loaded (via `--plugin-dir roles/plugins/coder`) only for agents with role `coder`.
 `factory spawn` passes the directory when `roles/plugins/<role>/` exists.
 
+Native task sessions do not automatically load this legacy role plugin; their role prompt links the checklist file directly for Hivemill changes.
+
 All text here is factory-authored; nothing is copied from third parties.
 
 ## Skills
 - `guard-change`: fix the whole bypass class, add blocked and allowed corpus cases, and record the Go guard test results in the PR body.
-- `pre-pr-check`: before in_review, `factory done` or a retry push: evidence every spec and acceptance item in the PR body, measure numeric limits, 3x test runs plus the affected-tests run (ci/affected.py) on the merged tree, CI green, no duplicate defs.
+- `pre-pr-check`: acceptance evidence, targeted Go checks, native test counts and current-head checklist results; the native runner owns full validation and CI watching.
+- `diff-checklist`: run only matching items from origin/main and record actual results without repeating unchanged checks.
 - `pr-description`: concrete PR body in the five-section template (150-250 words, exact test command, risk/rollback); no Gates block.
 
 ## Adding a skill

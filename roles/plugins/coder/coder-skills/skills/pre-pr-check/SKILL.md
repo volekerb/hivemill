@@ -1,23 +1,16 @@
 ---
 name: pre-pr-check
-description: Self-check that catches the misses a reviewer or QA would otherwise find (unmet spec item, red CI, duplicate def, flaky test, missing PR-body item, unmeasured limit). Use when about to run factory task update --status in_review, before factory done, or before pushing a retry.
+description: Checks acceptance evidence, targeted tests and PR-body requirements before review. Use when preparing a PR, changing it after review, or completing a legacy coder handoff.
 ---
 
-Purpose: find cheaply, before the PR, the defects that cost a rejection round (G-013 class C5s, T-0147). Builds on coder.md C1-C10; does not restate them.
+Find defects before another review round. Native task sessions follow `roles/hivemill/task.md`: the runner owns the full project gate, CI watching and merge. Do not start a parallel watcher or use legacy `factory done` in that lane.
 
-Follow these steps in order.
+1. For every spec and acceptance item, record `N. <how met> - <command> -> <key output>` under `## Acceptance walk` inside a details block. Evidence must describe the current changes; fix an unmet item or report why it cannot be met.
+2. Measure the spec's numeric limits and include its required PR-body evidence. Follow `docs/pr-descriptions.md`: five sections, 150–250 words outside details, exact validation commands, risks and rollback.
+3. Run targeted tests for changed behavior and its callers. For Go, use package-scoped `go test` from the module. Repeat only when a failure, intermittent behavior or a subsequent change justifies it; never retry away a failure. Integrate current main before final review and revalidate affected behavior if it changed. The runner owns the full project gate; do not duplicate it or invoke a retired Python selector.
+4. For Hivemill changes, use native checks from `go/`: `go run ./cmd/ci-hygiene ..` and `go run ./cmd/ci-test-count-gate count ..` for this checkout. Compare with the recorded base gate count or count a separate base checkout directory. The argument is a filesystem directory, not `HEAD` or `origin/main`; never report an invalid-path zero as a test count. Record unavailable base evidence explicitly. Explain intentional removals and their replacement coverage in the PR body; never preserve obsolete tests solely to inflate the count. New runtime code and replacement tests are Go, not new Python modules.
+5. Run `coder-skills:diff-checklist` for Hivemill changes. Record the selected checks and actual results; a missing checklist is not a passed checklist.
+6. Finish the required code review and evidence files, push, then stop in the native task lane. The runner reports CI failures or judge findings to the same session. For an explicitly assigned legacy coder handoff, use `coder-skills:ci-wait` only when hosted checks actually run. Missing or disabled checks are not green; report the missing gate without starting a polling loop.
+7. On a retry, address the reported findings and re-run only checks affected by the fixes. Update the acceptance evidence and checklist for the new head.
 
-1. Acceptance walk: for EVERY numbered spec item and EVERY acceptance item, write one line `N. <how met> - <command> -> <key output>`. An item you cannot evidence means the PR is not ready: fix it or tell your lead. The lines go in the PR body under a heading that is exactly `## Acceptance walk` (`factory task update --status in_review` refuses a coder without it).
-   PR body size: `gh pr view <url> --json body -q .body | perl -0pe 's/<details.*?<\/details>//gs; s/<!--.*?-->//gs' | wc -w` must print at most 300 (target 150-250); `in_review` refuses more, and also refuses a body missing a template heading (.github/pull_request_template.md) or a walk outside <details>.
-2. Measure every quantitative limit in the spec (sentences, bytes, lines, counts, time) with a command such as `wc -c`, `wc -l`, `grep -c`, and quote the number in the PR body.
-3. Copy every "PR body must ..." requirement of the spec into the PR body. Then run `gh pr view <url> --json body -q .body | grep -n '<phrase>'` for each one and confirm a hit.
-4. Run each new or changed test file 3 times, one file per run: `python3 -m unittest discover -s tests -p test_<name>.py` (repeat 3x; a wildcard pattern is a full run and the guard refuses it). Then `git fetch origin && git merge origin/main` and run `python3 ci/affected.py --base origin/main --quick --run` on that tree and quote its output (under 2 min; `FULL needed: rely on CI` means CI runs the rest; never a full suite locally). Any intermittent failure is a bug (coder.md C2): fix it, do not retry it away. At load1 >= the load cap (gate_max_load_ratio x CPUs; exit 5 from the tool means the same) skip the local run and use the PR CI result instead (L-052/M16816): not a FAIL, not a blocker.
-   Test count: count `def test_` on the tree of `git merge-tree --write-tree origin/main HEAD` (the PR merged into current main) and on origin/main; the merged count must be >= the main count. Also confirm the PR removes or renames no `def test_` relative to its merge-base (run `git merge-base origin/main HEAD`, then `git diff <sha>..HEAD` with the literal sha). Put both numbers in the PR body.
-5. Run `python3 -m unittest discover -s tests -p test_no_duplicate_defs.py`. Fix a duplicate def or dead code you introduced.
-6. Before `factory task update <T> --status in_review`, wait for every check to be terminal and green with skill `coder-skills:ci-wait` (one background watch, no foreground polling). A red check on your head is yours until shown otherwise; check `gh pr view <url> --json mergeable` first (L-013).
-7. No new Python (G-041 SC4): `git diff --name-status origin/main...HEAD | grep -E '^(A|C[0-9]*)\s+\S*\.py[iwx]?$|^[RC][0-9]*\s+\S+\s+\S*\.py[iwx]?$'` must print nothing. If it prints a file, move the tests into an existing tests/test_*.py module (new code is Go).
-8. Repeat steps 1-7 before pushing a retry, and list which findings from the earlier round each line answers.
-
-Stop and tell your lead if a spec item is impossible or ambiguous, or if a check fails for a reason outside your diff (name the check and the output).
-
-Sources: T-0147 retro notes 1-4, L-013.
+A denied command stays denied. Record the command and reason using the lane's failure-reporting path; do not change wrappers to evade it. Preserve lessons and existing review requirements when replacing obsolete commands.

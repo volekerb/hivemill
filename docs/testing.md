@@ -38,7 +38,9 @@ are refused. An unchanged tree is reported explicitly. A changed tree with no
 completed Go tests fails rather than receiving a green result. Scheduling of
 factory CI jobs remains the runner's responsibility via `local_ci_jobs`.
 
-`go run ./cmd/ci-test-count-gate count <tree>` (from `go/`) prints one integer:
+`go run ./cmd/ci-test-count-gate count <directory>` (from `go/`) prints one integer.
+Use `..` for this checkout or the path to a separate base checkout; this argument
+is a filesystem directory, not a Git ref such as `HEAD` or `origin/main`:
 the number of Go tests and fuzz targets discovered in the root or nested `go/`
 module. It never imports Python tests. The retired `--python-only` flag is an
 error. `check --base N --pr M --body-file F` still rejects an unexplained count

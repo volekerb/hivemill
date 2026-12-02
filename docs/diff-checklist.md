@@ -2,7 +2,7 @@
 
 `diff-checklist` (Go, `go/cmd/diff-checklist`, logic in `go/internal/checklist`) matches reliability-checklist items to a diff. Each item is triggered by what the diff touches. A coder runs only the matching items before `in_review`, and the PR body lists them with results.
 
-Planned consumers: the coder skill runs `run`; the prcheck check runs `body`; the disprove pass and the false-positive review run `validate` and `body`.
+The coder `diff-checklist` skill runs `run` and verifies the PR body with `body`. Native task sessions read that skill directly for Hivemill changes; they still leave CI watching to the runner. Automated prcheck integration remains a separate consumer. No items file on the base means no configured checklist, not proof that checks passed.
 
 ## The rule that matters
 
