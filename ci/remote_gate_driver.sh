@@ -7,6 +7,7 @@
 #   remote_gate_driver.sh --pick-root <socket tail> <dir>...        print the run root (no work; remote_gate.sh pipes this
 #                                                                   file into `bash -s` before the run dir exists)
 # <run dir> holds head/ (the tracked files of HEAD), base/ (git archive of the base) and trusted/ (this file).
+#   remote_gate_driver.sh --rebuild-tree <run dir> <head sha> <base sha>  reconstruct shipped Git history
 # Everything the run writes stays under <run dir>, which is removed on every exit path; only the
 # shared Go module and build caches live outside it (~/go/pkg/mod, ~/.cache/factory-gate/go-build).
 # One run at a time: the native supervisor holds ~/factory-gate/.lock until the gate process group stops.
@@ -93,6 +94,26 @@ if [ "${1-}" = --jobs ]; then
   job_cap "$2" "$3" "$4"
   exit
 fi
+# Reconstruct the shipped trees without trusting their ignore rules. Kept in
+# this trusted driver so transport tests can exercise the exact production path.
+rebuild_tree() {
+  local git_id=(-c user.name=remote-gate -c user.email=gate@example.invalid -c commit.gpgsign=false)
+  ( cd "$1/head"
+    git init -q -b main .
+    git "${git_id[@]}" --work-tree="$1/base" add -A -f
+    git "${git_id[@]}" commit -q --no-verify -m "base $3"
+    git tag gate-base
+    git "${git_id[@]}" add -A -f
+    git "${git_id[@]}" commit -q --no-verify --allow-empty -m "head $2"
+    git update-ref refs/remotes/origin/main gate-base
+    [ -z "$(git status --porcelain --ignored)" ] || { echo "remote-gate-driver: rebuilt head repo is not clean" >&2; exit 1; } )
+}
+if [ "${1-}" = --rebuild-tree ]; then
+  [ "$#" -eq 4 ] || { echo "remote-gate-driver: usage: --rebuild-tree <run dir> <head sha> <base sha>" >&2; exit 2; }
+  [ -d "$2/head" ] && [ -d "$2/base" ] || { echo "remote-gate-driver: shipped trees missing" >&2; exit 2; }
+  rebuild_tree "$2" "$3" "$4"
+  exit
+fi
 if [ "$#" -ne 4 ]; then echo "remote-gate-driver: usage: remote_gate_driver.sh <run dir> <head> <base> <shards>" >&2; exit 2; fi
 run=$1 head_sha=$2 base_sha=$3 shards=$4
 case "$head_sha$base_sha" in *[!0-9a-f]*) echo "remote-gate-driver: head/base must be hex shas" >&2; exit 2 ;; esac
@@ -174,21 +195,9 @@ mkdir -p "$HOME/.local" "$TMPDIR" "$FACTORY_HOME" "$GATE_REPORT_DIR" "$GOCACHE" 
 chmod 0711 "$run" "$TMPDIR"
 # Some tests trust only ~/.local/go/bin/go (CI symlinks the setup-go root the same way).
 [ -n "$go_root" ] && ln -sfn "$go_root" "$HOME/.local/go"
-git_id=(-c user.name=remote-gate -c user.email=gate@example.invalid -c commit.gpgsign=false)
-
-# The shipped trees have no history: rebuild a two-commit repo (base, then head) so `git diff <base> HEAD` and
-# HEAD-relative tools work as in CI's fetch-depth 0 checkout. Commit shas differ from the real ones; the real ones
-# are in the log header and in the env as GATE_HEAD_SHA / GATE_BASE_SHA.
+# Real object identities remain separate from reconstructed local commits.
 export GATE_HEAD_SHA="$head_sha" GATE_BASE_SHA="$base_sha"
-( cd "$run/head"
-  git init -q -b main .
-  git "${git_id[@]}" --work-tree="$run/base" add -A -f
-  git "${git_id[@]}" commit -q --no-verify -m "base $base_sha"
-  git tag gate-base
-  git "${git_id[@]}" add -A -f
-  git "${git_id[@]}" commit -q --no-verify --allow-empty -m "head $head_sha"
-  git update-ref refs/remotes/origin/main gate-base
-  [ -z "$(git status --porcelain --ignored)" ] || { echo "remote-gate-driver: rebuilt head repo is not clean" >&2; exit 1; } )
+rebuild_tree "$run" "$head_sha" "$base_sha"
 B=gate-base
 cd "$run/head"
 

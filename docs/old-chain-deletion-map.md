@@ -944,3 +944,10 @@ changes after preflight, matching-host routing and remote-host routing. Seven
 transport/driver methods remain, including real-driver environment isolation,
 rebuilt Git diffs, cancellation and lock behavior; six old shard/report methods
 also remain. The inspecting driver does not prove those remaining contracts.
+
+T-2249 continuation: the trusted driver now exposes its production Git-history
+reconstruction as `--rebuild-tree`. A native test verifies ignored tracked files
+remain in the base-to-head diff, alongside additions, modifications, deletions,
+a clean reconstructed checkout, the base reference and unchanged base contents.
+This replaces the Python rebuilt-diff method; six transport/driver methods and
+six obsolete shard/report methods remain in `test_gate_shards.py`.
