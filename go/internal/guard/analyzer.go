@@ -59,6 +59,12 @@ func NewAnalyzer(cwd, role string, hq bool) (*Analyzer, error) {
 		if err != nil {
 			return nil, blockf("cannot determine the working directory: " + err.Error())
 		}
+		// Some platforms can return a cached pathname after the directory was
+		// removed. Never analyze relative paths from a nonexistent cwd.
+		st, err := os.Stat(wd)
+		if err != nil || !st.IsDir() {
+			return nil, blockf("cannot determine an existing working directory")
+		}
 		cwd = wd
 	}
 	return &Analyzer{Cwd: cwd, Role: role, HQ: hq, gcwd: cwd, vars: map[string]string{}, ccwd: cwd, ccwdKnown: true}, nil
