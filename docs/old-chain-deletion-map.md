@@ -1539,3 +1539,15 @@ in their skill rather than being duplicated in the role. The stale exact phrase
 “Never leave a placeholder” is replaced with the skill's current requirement to
 list only actually run commands with exact arguments and output; the template's
 explicit placeholder prohibition remains checked. No role or skill is edited.
+
+### Native planning, review, drift and staleness guidance
+
+Fourteen methods from `test_prompt_rules_{planning,review,drift,staleness}.py`
+move to four native guard tests in `prompt_guidance_contracts_test.go`.
+The four modules and timing entries are removed. Planning markers, lead steps,
+request channel/spec-change pointers, review/QA/judge rules and commands, ephemeral
+QA ports, drift-rule byte limits/placement and staleness guidance are retained.
+The acceptance check executes the actual documented deletion-filter pipeline
+against deleted bullets, empty lines, ordinary lines and an additions-only diff.
+The stale QA marker “0 tests ran” becomes the current no-tests/fewer-than-claimed
+failure rule. No role, skill, lesson, setting or runtime command is changed.
