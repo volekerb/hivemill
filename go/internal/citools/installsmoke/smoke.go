@@ -319,6 +319,11 @@ func Run(o Options, out io.Writer) (err error) {
 		h.must(e)
 		h.need(!st.IsDir() && st.Mode()&0111 != 0, name+" installed and executable", "")
 	}
+	if o.Mode == "head" {
+		h.need(regexp.MustCompile(`hc [0-9.]+ \(size\+sha256 verified\)`).MatchString(r.Output), "herdr-core download verified", r.Output)
+		core := asUser("hc", "--version")
+		h.need(core.Code == 0 && strings.HasPrefix(strings.TrimSpace(core.Output), "hc "), "native runner dependency executes", core.Output)
+	}
 	h.must(Health(asUser("hivemill", "health")))
 	target := filepath.Join(home, "factory", "bin", "hivemill")
 	before, e := os.Stat(target)
