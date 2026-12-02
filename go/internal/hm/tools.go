@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"factory/go/internal/ghx"
@@ -72,6 +73,10 @@ func run(timeout time.Duration, dir, input string, env []string, argv ...string)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	// Proofs and other bounded commands can spawn descendants that retain pipes.
+	// Cancel the whole command group, as release commands already do.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Dir = dir
 	if env != nil {
 		cmd.Env = env

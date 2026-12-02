@@ -36,3 +36,14 @@ func TestSpecDefectFailureDoesNotTrustOutputPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandTimeoutStopsDescendantPipes(t *testing.T) {
+	began := time.Now()
+	rc, _, _ := run(200*time.Millisecond, t.TempDir(), "", nil, "bash", "-c", "sleep 30 & wait")
+	if rc != 124 {
+		t.Fatalf("exit %d, want timeout", rc)
+	}
+	if elapsed := time.Since(began); elapsed > 3*time.Second {
+		t.Fatalf("descendant retained pipes for %s", elapsed)
+	}
+}
