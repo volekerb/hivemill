@@ -1,0 +1,15 @@
+{{define "limits"}}{{with .LimitsPg}}
+<p class="lim-intro">This page is read-only. To change a setting, run the command in its row on the factory's machine.</p>
+<nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}{{if .Changed}}<span class="n">{{.Changed}} changed</span>{{end}}</a>{{end}}</nav>
+{{range .Groups}}<section aria-labelledby="lim-{{.ID}}">
+<h2 id="lim-{{.ID}}">{{.Name}}<span class="n">{{len .Limits}} setting{{if ne (len .Limits) 1}}s{{end}}{{if .Changed}}, {{.Changed}} changed{{end}}</span></h2>
+<div class="scroll" tabindex="0" role="region" aria-label="{{.Name}} settings"><table class="limits">
+<tr><th scope="col" class="c-set">Setting</th><th scope="col" class="c-val">Value</th><th scope="col" class="c-def">Default</th><th scope="col" class="c-now">Right now</th><th scope="col" class="c-cmd">To change it</th></tr>
+{{range .Limits}}<tr><th scope="row">{{.Name}}{{if .Help}}<span class="help">{{.Help}}</span>{{end}}</th>
+<td class="val">{{.Value}}{{if .Changed}}<span class="chg">changed</span>{{end}}</td><td class="def">{{.Default}}</td>
+<td class="now">{{if .Pct}}<progress max="100" value="{{.Pct}}"{{if .Near}} class="is-near"{{end}} aria-label="{{.Name}}: share of the limit used"></progress>{{end}}{{.Now}}{{with .Near}} <span class="warn">{{.}}</span>{{end}}</td>
+<td class="cmd"><code>{{.Cmd}}</code></td></tr>
+{{end -}}
+</table></div>
+</section>
+{{end}}{{end}}{{end}}

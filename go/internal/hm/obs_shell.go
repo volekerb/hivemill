@@ -88,7 +88,7 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 
 // Scoped reports whether the page reads the project filter: the rail's project links keep such a page.
 func (p *obsPage) Scoped() bool {
-	return p.Top() && p.Kind != "machines" && p.Kind != "hub"
+	return p.Top() && p.Kind != "machines" && p.Kind != "limits" && p.Kind != "hub"
 }
 
 // ProjectQ is a rail project's link ("" = all projects): this screen narrowed to the project, or the board from a
