@@ -1286,3 +1286,20 @@ no Python. The explicit allowlist is necessary because a relocated binary must
 not discover a looser policy from its working directory. History and remaining
 allowlist/scanner contracts stay until their native coverage is mapped; runtime
 Python scanner callers are not removed by this test migration.
+
+### Native scrub allowlist behavioral contracts
+
+Fifteen behavioral methods from `AllowlistTests` in `tests/test_scrub_scan.py`
+are replaced by `TestScrubAllowlistScopeAndDiagnostics` in the native command
+suite. Its sixteen cases invoke the built scanner against disposable Git
+repositories, covering path and regex scope, history ignoring exceptions,
+absolute-path scanning, required reasons, deprecated entries, unused-entry
+attribution, modern-entry diagnostics, pattern-specific suppression, exact
+secret-token pattern IDs, and unsuppressible owner terms. Mixed findings retain
+both the reported and suppressed counts; allowing an email cannot hide a token
+on the same line, even with a legacy entry.
+
+The two repository-specific shipped-allowlist checks remain in Python until
+native asset coverage is mapped. This leaves 87 tests in that module (102 before
+this batch). Runtime Python callers and the trusted default-allowlist lookup
+are unchanged; native tests explicitly supply their isolated fixture policy.
