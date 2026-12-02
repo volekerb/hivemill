@@ -1181,3 +1181,30 @@ and cleanup phases without reading a token; its wording does not duplicate the
 old Python command transcript. Login trials use synthetic accounts and no
 external authentication. Actual owner login remains an installation acceptance
 step, not evidence supplied by these tests.
+
+### Native fresh-box download contracts
+
+The 11 legacy `Download` and `RealDownload` tests are retired. Fresh-box delegates
+installation to the native installer under its isolated disposable account:
+
+- `TestFetchVerifiedRefusesWrongSizeAndHash`,
+  `TestToolsAreInstalledOnlyWhenVerified`, `TestPinnedTablesMatchTheReference`
+  and `TestCoreLinuxVerifiedInstallAndRefusal` cover verified assets and pins.
+- `TestMissingNativeToolPinRefusesBeforeDownload` refuses an unavailable pin
+  before fetching anything. The old arbitrary `--herdr-bin` bypass is retired;
+  the native CLI explicitly refuses that flag.
+- `TestClaudeInstallerUsesDownloadedFileAndReportsDigest` proves the script is
+  downloaded before invoking `bash` with a file argument, records its digest,
+  and fails on download or script failure. The digest is an audit record, not
+  an independently trusted pin for the upstream installer script.
+- Native `TestDownloadWritesTheBody` checks the installer User-Agent;
+  `TestDownloadRefusesPlainHTTP` and redirect tests enforce HTTPS.
+  HTTP-status, connection-error and timeout tests preserve failure context.
+- Existing fresh-box trial, isolated-command and cleanup tests cover execution
+  as the disposable account and cleanup after failed installation.
+
+Legacy User-Agent and step-label strings are replaced by native installer
+labels. No external downloads or scripts are run by these regression tests;
+network tests use local TLS fixtures. Private-report tests and the legacy pin
+comparison in `test_hivemill_install.py` still block deletion of the Python
+utility until their native coverage is checked.

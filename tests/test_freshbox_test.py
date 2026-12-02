@@ -2,7 +2,6 @@
 results file. Every machine effect goes through a fake Host; nothing here creates a user or runs the real tools."""
 import ast
 import datetime
-import hashlib
 import importlib.util
 import io
 import os
@@ -161,116 +160,8 @@ class Base(unittest.TestCase):
 
 
 
-class Download(Base):
-    def pinned(self, content, sha=None, size=None):
-        url = "https://example.test/asset"
-        row = (url, len(content) if size is None else size, sha or hashlib.sha256(content).hexdigest())
-        patch = mock.patch.multiple(fb, HERDR_ASSETS={"x86_64": row, "aarch64": row})
-        return patch, {url: content}
-
-    def installs_pinned(self, h):
-        return [a for a in h.argvs("install") if a[-1].endswith(".local/bin/herdr")]
-
-    def test_sha256_mismatch_aborts_before_install(self):
-        patch, assets = self.pinned(b"evil", sha="0" * 64)
-        h = FakeHost(self.tmp, assets=assets)
-        with patch:
-            self.assertEqual(self.go(h), 1)
-        self.assertIn("[FAIL] 3 install-herdr", self.results())
-        self.assertIn("sha256 mismatch", self.results())
-        self.assertEqual(self.installs_pinned(h), [])
-        self.assertEqual(len(h.argvs("userdel")), 1)
-
-    def test_size_mismatch_aborts_before_install(self):
-        patch, assets = self.pinned(b"abcd", size=99)
-        h = FakeHost(self.tmp, assets=assets)
-        with patch:
-            self.assertEqual(self.go(h), 1)
-        self.assertIn("size mismatch", self.results())
-        self.assertEqual(self.installs_pinned(h), [])
-
-    def test_verified_download_installs(self):
-        patch, assets = self.pinned(b"good")
-        h = FakeHost(self.tmp, assets=assets)
-        with patch:
-            self.assertEqual(self.go(h), 0)
-        self.assertEqual(h.downloads[0], "https://example.test/asset")
-        self.assertEqual(self.installs_pinned(h)[0][:6], ["install", "-m", "755", "-o", "fbtest", "-g"])
-
-    def test_no_pinned_release_for_this_arch_fails_with_advice(self):
-        with mock.patch.multiple(fb, HERDR_ASSETS={}):
-            self.assertEqual(self.go(FakeHost(self.tmp)), 1)
-        self.assertIn("no pinned", self.results())
-
-    def test_pinned_constants(self):
-        self.assertEqual(fb.HERDR_VERSION, "v0.9.5")
-        for url, size, sha in fb.HERDR_ASSETS.values():
-            self.assertTrue(url.startswith("https://github.com/herdrdev/herdr/releases/download/v0.9.5/"))
-            self.assertRegex(sha, r"^[0-9a-f]{64}$")
-            self.assertGreater(size, 1000000)
-
-    def test_binary_flag_copies_instead_of_downloading(self):
-        h = FakeHost(self.tmp)
-        self.assertEqual(self.go_bin(h), 0)
-        self.assertNotIn("https://example.test/asset", h.downloads)
-        self.assertEqual(self.installs_pinned(h)[0][-2], __file__)
-
-    def test_claude_installer_is_a_file_run_as_the_user(self):
-        h = FakeHost(self.tmp)
-        self.go_bin(h)
-        self.assertEqual(h.downloads, [fb.CLAUDE_INSTALLER_URL])
-        run = [a for a in h.argvs("runuser") if "bash" in a][0]
-        self.assertEqual(run[:4], ["runuser", "-u", "fbtest", "--"])
-        self.assertTrue(run[-1].endswith("claude-install.sh"))
-        self.assertRegex(self.results(), r"installer sha256 [0-9a-f]{64}")
-
-    def test_non_https_download_is_refused(self):
-        with self.assertRaises(fb.StepFail):
-            fb.Host().download("http://example.test/x", os.path.join(self.tmp, "x"))
 
 
-class RealDownload(Base):
-    """Host.download as shipped, with only urlopen mocked (the network boundary)."""
-
-    class Fetching(FakeHost):
-        download = fb.Host.download
-
-    def test_every_download_sends_the_explicit_user_agent(self):
-        seen = []
-
-        def fake_urlopen(req, timeout=None):
-            seen.append((req.full_url, req.get_header("User-agent")))
-            return io.BytesIO(b"data")
-
-        h = self.Fetching(self.tmp)
-        with mock.patch.object(fb.urllib.request, "urlopen", fake_urlopen):
-            self.assertEqual(self.go(h), 1)  # the pinned release asset never matches b"data"
-            fb.Host().download(fb.CLAUDE_INSTALLER_URL, os.path.join(self.tmp, "inst.sh"))
-        self.assertGreaterEqual(len(seen), 2)
-        self.assertEqual({ua for _, ua in seen}, {"factory-freshbox/1.0"})
-        self.assertIn(fb.CLAUDE_INSTALLER_URL, [u for u, _ in seen])
-        self.assertTrue(any(u.startswith("https://github.com/herdrdev/") for u, _ in seen))
-
-    def test_http_error_names_step_and_url(self):
-        def fake_urlopen(req, timeout=None):
-            raise fb.urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
-
-        h = self.Fetching(self.tmp)
-        with mock.patch.object(fb.urllib.request, "urlopen", fake_urlopen):
-            self.assertEqual(self.go_bin(h), 1)
-        r = self.results()
-        self.assertIn("[FAIL] 4 install-claude: HTTP 403 for https://claude.ai/install.sh", r)
-        self.assertNotIn("unexpected", r)
-        self.assertEqual(len(h.argvs("userdel")), 1)
-
-    def test_url_error_names_step_and_url(self):
-        def fake_urlopen(req, timeout=None):
-            raise fb.urllib.error.URLError("name resolution failed")
-
-        h = self.Fetching(self.tmp)
-        with mock.patch.object(fb.urllib.request, "urlopen", fake_urlopen):
-            self.assertEqual(self.go_bin(h), 1)
-        self.assertIn("[FAIL] 4 install-claude: cannot fetch https://claude.ai/install.sh: name resolution failed", self.results())
 
 
 
