@@ -255,8 +255,9 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - `GATE_RUN_ROOTS="/var/tmp /tmp"` (space separated) overrides the run root candidates; the pick still needs a disk-backed,
   socket-short dir.
 - The `toolchain` step log has an `nsbox:` line: user namespaces available (nsbox-dependent tests run) or unavailable with
-  the reason (those tests skip with `user namespaces unavailable`). The Python tests of the gate scripts
-  (`tests/test_gate_shards.py`) still describe the pre-T-2255 plan and are not run.
+  the reason (those tests skip with `user namespaces unavailable`). Native preflight checks live in `go/internal/citools/remotegate`; process lifetime and locking are tested in
+  `go/cmd/gate-supervisor`. The remaining Python transport tests in `tests/test_gate_shards.py` still describe the
+  pre-T-2255 execution fixture and are not run. Invalid timeout values are rejected before contacting a host.
 
 ## Gate on push, the merge signal (T-1828, M41466)
 

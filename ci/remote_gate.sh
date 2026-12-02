@@ -28,6 +28,8 @@
 #   go-build              go: go build ./...
 #   guard-build           go build of cmd/worker-guard alone, with GOFLAGS=-mod=readonly GOPROXY=off
 #   docs-check            docs-check: ci-tier docs-check, the tool built from the base tree
+#   hygiene               native repository hygiene checks
+#   scrub                 native public-text scan
 # No Python tests and no Python-vs-Go guard comparison run here (T-2255).
 # Deliberately stronger than CI: no tier (CI skips go on some PRs and runs -race only in the deep run; here everything
 # runs every time).
@@ -87,6 +89,10 @@ shards=${GATE_SHARDS:-$MAX_CORES}
 case "$shards" in ''|*[!0-9]*) echo "remote-gate: GATE_SHARDS='$shards' is not a positive integer" >&2; exit 2 ;; esac
 if [ "$shards" -lt 1 ]; then echo "remote-gate: GATE_SHARDS=$shards must be >= 1" >&2; exit 2; fi
 if [ "$shards" -gt "$MAX_CORES" ]; then shards=$MAX_CORES; fi
+
+# Reject invalid limits before allocating or shipping anything to the gate host.
+limit=${GATE_TIMEOUT_S:-3600}
+case "$limit" in ''|0*|*[!0-9]*) echo "remote-gate: invalid GATE_TIMEOUT_S" >&2; exit 2 ;; esac
 
 base=
 if [ -n "${GATE_BASE-}" ]; then
@@ -185,8 +191,6 @@ tar -C "$main_root" -czf - ci/remote_gate_driver.sh go/cmd/gate-supervisor | rss
 echo "remote-gate: shipped in $(( $(date +%s) - t0 )) s"
 
 # Remote PATH: the host's own login PATH is not used; only system dirs plus the go toolchains the driver looks for.
-limit=${GATE_TIMEOUT_S:-3600}
-case "$limit" in ''|0*|*[!0-9]*) echo "remote-gate: invalid GATE_TIMEOUT_S" >&2; exit 2 ;; esac
 script_pid=
 if [ "$host" = local ]; then script_pid=$$; fi
 rc=0
