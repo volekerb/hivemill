@@ -973,3 +973,12 @@ real lock until the supervisor is running, verify no project step starts, then
 release it and verify work, stable lock identity and cleanup. The last two
 Python RemoteGate methods and their obsolete SSH/Python-step fixture are removed.
 Six shard/report tests remain for the separately retained legacy shard runner.
+
+T-2249: retire `tests/gate_shards.py`, its six remaining shard/report tests and
+timing entry. No repository executable calls the wrapper; native CI and the
+trusted remote driver run Go directly. The six tests describe retired Python
+module aggregation, zero-test handling and slowest-report formatting, not native
+Go execution contracts. Native gate coverage remains in `remotegate` and
+`gate-supervisor`. Old saved project commands must be migrated before use; see
+`docs/local-gate.md`. Keep `ci/shard.py`, `_slot.py` and the harness until their
+separate consumers are retired.

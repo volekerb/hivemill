@@ -234,7 +234,7 @@ DEFAULT_CONFIG = {
     "push_interval_s": "600",    # tick exports commit every change but push at most this often (a manual `factory export` pushes now)
     "required_checks": "",       # comma-separated check names the judge needs green before merging
     "gate_max_parallel": "1",    # local merge gate (T-0515): `factory gate run` processes at once; one test slot stays for workers
-    "gate_shards": "4",          # parallel shard processes tests/gate_shards.py runs inside one gate run (capped by free CPU, see gate_shard_count)
+    "gate_shards": "4",          # parallel jobs requested by legacy project gates (capped by free CPU, see gate_shard_count)
     "gate_fast_projects": "factory",  # space-separated project ids whose `gate run` is fast mode (lint + ci/affected.py --quick), CI is the full gate (T-0642); '' = off
     "gate_sandbox": "0",         # 1 = gate_cmd and gate_count_cmd run under scout/gatebox.py (ro tree, no net, no $HOME); no user namespaces = status error, never unsandboxed (T-0652)
     "test_sandbox": "0",         # 1 = `factory test <cmd>` runs under scout/testbox.py (rw cwd tree, ro git dir, no net, no $HOME); sandbox cannot be built = exit 3, never unsandboxed (T-0674)
@@ -16936,7 +16936,7 @@ def gate_execute(con, run_id, proj, kind, owner_repo, head, main_sha, note, repo
                 if counts["main_count"] is None:
                     raise RuntimeError(f"main test count: {why}")
     summary = wt_root / "reports" / "summary.json"
-    if summary.is_file():  # written by tests/gate_shards.py: the aggregate over all shards
+    if summary.is_file():  # legacy project-provided aggregate over all shards
         try:
             sm = json.loads(summary.read_text())
             note = "; ".join(x for x in (note, f"shards={sm['shards']} tests={sm['tests']} wall={sm['wall_s']}s cpu={sm['cpu_s']}s") if x)

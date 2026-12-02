@@ -268,7 +268,7 @@
    "key": "gate_shards",
    "kind": "setting",
    "default": "4",
-   "summary": "parallel shard processes tests/gate_shards.py runs inside one gate run",
+   "summary": "parallel jobs requested by legacy project gates",
    "goal": "",
    "doc": ""
   },

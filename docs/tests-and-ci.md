@@ -147,7 +147,7 @@ Fifteen tests of retired `factory res`, spawn/relaunch load gates, the old prche
 loop, and deleted `ci/guard_diff.py` were removed from the mixed slot/load modules.
 The 24 remaining tests cover the still-used helper, affected-selection caller,
 and shrinking-suite safeguard. This is temporary protection, not a new Python
-runtime dependency: `tests/harness.py`, `tests/gate_shards.py`, `ci/affected.py`,
+runtime dependency: `tests/harness.py`, `ci/affected.py`,
 and the legacy CLI still call the helper. Remove it only with those consumers.
 Native runner controls remain independent: `local_ci_jobs` bounds jobs per machine;
 placement and proof fallback use native load readings and have their own Go tests.
