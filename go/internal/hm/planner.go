@@ -128,6 +128,12 @@ func (r *Runner) plannerKickoff() string {
 // stuck one (plannerStuck) and wake it when something changed (DecideWake). It is a no-op for the session while the planner is off.
 func (r *Runner) PlannerPass(now time.Time) {
 	r.syncHeldAsks()
+	r.plannerKeep(now, true, true)
+}
+
+// plannerKeep restarts a dead planner (revive) and wakes a live one (wake). It reports whether it found the planner
+// dead and went to restart it.
+func (r *Runner) plannerKeep(now time.Time, revive, wake bool) (revived bool) {
 	if r.Store.Meta("planner") != "on" {
 		return
 	}
@@ -146,13 +152,16 @@ func (r *Runner) PlannerPass(now time.Time) {
 			t = &list[i]
 		}
 	}
-	if t == nil {
+	switch {
+	case t == nil && revive:
 		r.plannerRevive(now, "session lost")
-		return
+		return true
+	case t != nil && wake:
+		idle := t.Status == "idle" || t.Status == "done"
+		r.notePlannerBusy(now, idle)
+		r.plannerWake(now, idle, false, "")
 	}
-	idle := t.Status == "idle" || t.Status == "done"
-	r.notePlannerBusy(now, idle)
-	r.plannerWake(now, idle, false, "")
+	return
 }
 
 // plannerBusyGap is the longest time between two passes that still counts as one busy spell: after a longer one (the
