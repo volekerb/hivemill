@@ -873,3 +873,22 @@ on success). It uses stub agents, never real sessions or GitHub operations.
 Commands have a thirty-second deadline; Node is required in CI, while a missing
 local Node skips explicitly. Full `go test ./...` includes the integration;
 focused guard runs do not launch Node. No workflow or skill content changes.
+
+
+### Retired legacy remote-branch cleanup tests
+
+Removed `test_clean_remote_branch.py` (29 methods) and its timing entry. The
+retained hook-permission method passed against the Go guard and is preserved
+by `TestLegacyRemoteCleanGuardPermissions` (HQ/cleaner allowed, coder refused).
+The other 28 methods exercise the old Python `clean --remote-branch` mode:
+branch-name checks, PR/head/pull-ref evidence, in-use checks, lease deletion,
+stray ancestry, roles, dry runs, events, and local branch outcomes. They are
+retired, not claimed as native equivalents, and were not rerun as a baseline.
+
+Native `hivemill clean` accepts only `--dry-run`; it does not delete remote
+branches. `TestCleanPreservesRemoteRefs` verifies both dry-run and actual local
+worktree cleanup for origin-saved and merged-run cases using a temporary bare
+origin. Every remote ref is unchanged, including a newer branch tip and PR
+head. Existing native cleanup safety tests remain. No cleanup implementation,
+permissions, or live repository changes. The legacy runtime and its remaining
+credential tests stay until their separate consumers are audited.
