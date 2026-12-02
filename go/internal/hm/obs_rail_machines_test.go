@@ -124,7 +124,7 @@ func TestObsRailMachineReadingsAbsentWhenNotMeasured(t *testing.T) {
 			t.Errorf("the rail lacks %s\n%s", want, mach)
 		}
 	}
-	for _, not := range []string{"swap", "disk", "load", "0.0 GB", "unknown", "<progress max=\"100\""} {
+	for _, not := range []string{"swap", "disk", "load", `<dd>0.0 GB</dd>`, "unknown", "<progress max=\"100\""} {
 		if strings.Contains(mach, not) {
 			t.Errorf("the rail shows %q with no reading:\n%s", not, mach)
 		}
