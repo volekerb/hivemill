@@ -108,6 +108,10 @@ type SummaryMachine struct {
 	FreeSlots   int    `json:"free_slots"`
 	MemMB       *int   `json:"mem_available_mb"`
 	LastSeen    string `json:"last_seen"`
+	MachineReadings
+	MemLow   bool `json:"-"` // under the floor that holds new work on it
+	DiskHigh bool `json:"-"` // over disk_trim_pct
+	LoadHigh bool `json:"-"` // placement passes over it
 }
 
 // Summary is the answer of /api/obs/v1/summary.
@@ -395,7 +399,14 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 	out.Machines = []SummaryMachine{}
 	for _, c := range s.machinesPage(o).Cards {
 		m := SummaryMachine{Name: c.Name, Label: or(labels[c.Name], c.Name), Coordinator: c.Coordinator, Down: c.Down, Running: len(c.Running),
-			FreeSlots: c.FreeSlots, MemMB: c.MemMB, LastSeen: c.LastSeen}
+			FreeSlots: c.FreeSlots, MemMB: c.MemMB, LastSeen: c.LastSeen, MachineReadings: c.MachineReadings}
+		floor := cfgInt(r.Store, "machine_mem_floor_mb")
+		if c.Coordinator {
+			floor = cfgInt(r.Store, "mem_floor_mb")
+		}
+		m.MemLow = m.MemMB != nil && *m.MemMB < floor
+		m.DiskHigh = m.DiskPct != nil && *m.DiskPct > cfgInt(r.Store, "disk_trim_pct")
+		m.LoadHigh = m.Load1 != nil && Load{*m.Load1, m.CPUs}.overloaded()
 		out.Machines = append(out.Machines, m)
 		if c.Down {
 			add(Need{Kind: "system", Text: "machine " + m.Label + " is down", Href: "/machines"})

@@ -84,6 +84,8 @@ type obsServer struct {
 
 	probeMu sync.Mutex
 	probed  map[string]machineProbe // the Machines page's reading of each session machine
+	self    MachineReadings         // this machine's swap, disk and load, and when they were read
+	selfAt  time.Time
 
 	terms termsCache // the owner terms of scrub_terms_file, by modification time (obs_redact.go)
 

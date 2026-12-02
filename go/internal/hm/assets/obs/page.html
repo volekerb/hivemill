@@ -34,11 +34,17 @@
     {{end}}</ul>
   </nav>
   {{with .Rail}}{{if .Machines}}<section class="mach" aria-labelledby="rail-machines">
-    <p class="grp" id="rail-machines">Machines</p>
+    <p class="grp" id="rail-machines">Machines<span class="n">{{.Running}}{{if .Cap}} of {{.Cap}} session{{if ne .Cap 1}}s{{end}}{{else}} running{{end}}</span></p>
+    {{if .Cap}}<progress max="{{.Cap}}" value="{{.Running}}" aria-label="Sessions running on all machines"></progress>{{end}}
     {{range .Machines}}<div class="mc">
-      <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} of {{$.Rail.Cap}} session{{if ne $.Rail.Cap 1}}s{{end}}</span>{{end}}</p>
-      {{if $.Rail.Cap}}<progress max="{{$.Rail.Cap}}" value="{{.Running}}" aria-label="Sessions on {{.Label}}"></progress>{{end}}
-      <dl><dt>mem free</dt><dd>{{memGB .MemMB}}</dd></dl>
+      <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} running</span>{{end}}</p>
+      {{if .Measured}}<dl>
+        {{if .Pressed}}<div class="warn wide"><dt>mem</dt><dd>under pressure</dd></div>
+        {{else if .MemMB}}<div{{if .MemLow}} class="warn"{{end}}><dt>mem {{if .MemLow}}low{{else}}free{{end}}</dt><dd>{{memGB .MemMB}}</dd></div>
+        {{end}}{{if .SwapMB}}<div><dt>swap</dt><dd>{{memGB .SwapMB}}</dd></div>
+        {{end}}{{if .DiskPct}}<div{{if .DiskHigh}} class="warn"{{end}}><dt>disk{{if .DiskHigh}} high{{end}}</dt><dd>{{.DiskPct}}%<progress max="100" value="{{.DiskPct}}" aria-label="Disk used on {{.Label}}"></progress></dd></div>
+        {{end}}{{if .Load1}}<div{{if .LoadHigh}} class="warn"{{end}}><dt>load{{if .LoadHigh}} high{{end}}</dt><dd>{{.LoadText}}</dd></div>
+        {{end}}</dl>{{end}}
     </div>
     {{end}}</section>{{end}}{{end}}
 </aside>
