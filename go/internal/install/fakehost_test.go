@@ -178,6 +178,16 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 		return 0, "Cloning"
 	case argv[0] == "git" && f.tools["git"]:
 		return 0, ""
+	case name == "hivemill" && len(argv) > 1 && argv[1] == "init":
+		return 0, ""
+	case name == "env" && len(argv) >= 5 && filepath.Base(argv[2]) == "hivemill" && argv[3] == "config":
+		if len(argv) == 6 {
+			return 0, ""
+		}
+		if argv[4] == "obs_port" {
+			return 0, "7461\n"
+		}
+		return 0, "127.0.0.1\n"
 	case name == "hivemill" && len(argv) == 2 && argv[1] == "health": // a new install: no database yet
 		return 1, "hivemill: cannot open database /x/factory.db: no such file\n"
 	case name == "herdr" && len(argv) == 3 && argv[1] == "workspace":
