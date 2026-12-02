@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -83,6 +84,8 @@ type obsServer struct {
 
 	probeMu sync.Mutex
 	probed  map[string]machineProbe // the Machines page's reading of each session machine
+
+	terms termsCache // the owner terms of scrub_terms_file, by modification time (obs_redact.go)
 
 	sumMu sync.Mutex
 	sumAt time.Time
@@ -239,56 +242,62 @@ type crumb struct{ Label, Href string }
 type sourceLine struct {
 	ObsSource
 	Last string
+	// age of the newest event and of the pull, and whether each is past obsStaleAfter; empty when the row has no time
+	LastAge, PulledAge     string `json:"-"`
+	LastStale, PulledStale bool   `json:"-"`
 	// the gate proofs the machine ran in the page's window, and their wall time (gate.proof_run)
 	Proofs   int     `json:"proof_runs,omitempty"`
 	ProofMin float64 `json:"proof_minutes,omitempty"`
 }
 
 type obsPage struct {
-	Kind      string
-	Section   string // sidebar entry: now, spend, flow, machines
-	Theme     string // light, dark or "" (follow the system)
-	PFilter   string // header project filter ("" = all)
-	Projects  []string
-	Sel       url.Values // the request query, for links that keep the page's selection
-	NowPg     *NowPage
-	SpendPg   *SpendPage
-	FlowPg    *FlowPage
-	MachPg    *MachinesPage
-	BoardPg   *Board
-	HubPg     *HubPage
-	HubOnly   bool   // a hub with no factory behind it: no factory pages to link
-	HasHub    bool   // this server has the All factories page
-	HubURL    string // another server's All factories page (config obs_hub_url)
-	Label     string // this factory's display name (config obs_label)
-	Title     string
-	Crumbs    []crumb
-	F         ObsFilter
-	Days      int
-	Machines  []string
-	Harnesses []string
-	Now       string
-	Me        string
-	Portfolio []ProjectLine
-	Sources   []sourceLine
-	Project   string
-	Goals     []GoalLine
-	Goal      string
-	GoalTitle string
-	Tasks     []*ObsTask
-	Task      *ObsTask
-	TaskTitle string
-	Foreign   bool // the task is from another machine's log: its title and prompt texts are not here
-	Run       *RunView
-	Head      *NowTop  // the Overview page's top, from the summary
-	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
-	Sessions  []*ObsSession
-	Session   *ObsSession
-	Events    []Event
-	AsksLocal bool
-	NotFound  string
-	obs       *Obs
-	path      string
+	Kind       string
+	Section    string // sidebar entry: now, spend, flow, machines
+	Theme      string // light, dark or "" (follow the system)
+	PFilter    string // header project filter ("" = all)
+	Projects   []string
+	Sel        url.Values // the request query, for links that keep the page's selection
+	NowPg      *NowPage
+	SpendPg    *SpendPage
+	FlowPg     *FlowPage
+	MachPg     *MachinesPage
+	BoardPg    *Board
+	HubPg      *HubPage
+	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
+	HasHub     bool   // this server has the All factories page
+	HubURL     string // another server's All factories page (config obs_hub_url)
+	Label      string // this factory's display name (config obs_label)
+	Title      string
+	Crumbs     []crumb
+	F          ObsFilter
+	Days       int
+	Machines   []string
+	Harnesses  []string
+	Now        string
+	Me         string
+	Portfolio  []ProjectLine
+	Sources    []sourceLine
+	Project    string
+	Goals      []GoalLine
+	Goal       string
+	GoalTitle  string
+	Tasks      []*ObsTask
+	Task       *ObsTask
+	TaskTitle  string
+	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
+	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
+	Run        *RunView
+	Head       *NowTop  // the Overview page's top, from the summary
+	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
+	Sessions   []*ObsSession
+	Session    *ObsSession
+	Transcript *Transcript // the session page's transcript
+	Events     []Event
+	AsksLocal  bool
+	NotFound   string
+	LoadErr    string // a failed load: the message the plain-text 500 used to carry
+	obs        *Obs
+	path       string
 }
 
 // ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
@@ -531,6 +540,36 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	}
 }
 
+// loadFail answers a page whose data did not load: the shell with the status 500, the same "obs: <err>" text the
+// plain answer had, and a way out. A JSON route keeps the plain text, and so does a shell that cannot render, so a
+// render failure is never hidden behind a half page.
+func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error) {
+	msg := "obs: " + err.Error()
+	if strings.HasPrefix(req.URL.Path, "/api/") {
+		http.Error(w, msg, http.StatusInternalServerError)
+		return
+	}
+	q := req.URL.Query()
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
+		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
+	if th := q.Get("theme"); th == "light" || th == "dark" {
+		p.Theme = th
+	}
+	p.Crumbs = []crumb{{"now", p.Q("/")}}
+	p.Rail = s.rail(p)
+	var buf bytes.Buffer
+	if xerr := s.tmpl.Execute(&buf, p); xerr != nil {
+		http.Error(w, msg, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusInternalServerError)
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(buf.Bytes())
+	}
+}
+
 // redactSources drops what another machine has no use for: where the logs lie on disk and where they were pulled
 // from. A pulled source keeps the word "pulled", so the page still tells it from a session machine.
 func redactSources(srcs []ObsSource) {
@@ -586,7 +625,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "no task " + req.URL.Query().Get("k")})
 			return
 		}
-		jsonOut(s.traceV1(o, t))
+		jsonOut(s.redactor().trace(s.traceV1(o, t)))
 		return
 	case "/api/obs/v1/factories":
 		if s.hub == nil {
@@ -608,7 +647,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	o, srcs, err := s.load(f)
 	if err != nil {
-		http.Error(w, "obs: "+err.Error(), http.StatusInternalServerError)
+		s.loadFail(w, req, err)
 		return
 	}
 	if s.wide {
@@ -641,7 +680,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		sum, err := s.summary()
 		if err != nil {
-			http.Error(w, "obs: "+err.Error(), http.StatusInternalServerError)
+			s.loadFail(w, req, err)
 			return
 		}
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
@@ -650,6 +689,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
 		s.spendTitles(p.SpendPg)
 		if req.URL.Path == "/api/obs/spend" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
@@ -744,12 +784,14 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Foreign = t.Origin != s.r.Machine()
 		if !p.Foreign {
 			if x, err := s.r.Store.Task(t.Task); err == nil && x != nil {
-				p.TaskTitle = x.Title
+				p.TaskTitle = s.redactor().title(x.Title)
 			}
 			p.GoalTitle = s.goalTitle(t.Goal)
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
-		p.Run = runViewLimits(s.traceV1(o, t), o.Now, StuckLimits(s.r.Store))
+		rd := s.redactor()
+		p.TermsNote = rd.notice()
+		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
@@ -772,6 +814,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		x := p.Session
 		p.Title, p.Events = "Session "+x.ID, x.Events
+		rd := s.redactor()
+		p.TermsNote = rd.notice()
+		p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t
 			p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},

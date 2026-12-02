@@ -62,6 +62,12 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
+	if answered && by == PlannerName {
+		// the planner answers what the runner or another role asked, never its own question: that would be self-approval
+		if a, err := s.Ask(id); err != nil || a == nil || a.AskedBy == PlannerName {
+			return fmt.Errorf("%w: the planner does not answer its own question; the owner does", ErrRefused)
+		}
+	}
 	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
 		return err
 	}
@@ -71,6 +77,15 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		e.Project, e.Data["task"], e.Data["goal"] = a.Project, a.Task, a.Goal
 	}
 	_ = r.Log.Emit(kind, nil, e)
+	// the planner acts for the owner (it may approve held merges and judge HOLDs, never a release): each of its answers
+	// is told to the owner so it stays auditable.
+	if answered && by == PlannerName {
+		what := "question"
+		if a != nil {
+			what = fmt.Sprintf("question #%d (%s)", a.ID, or(strings.TrimSpace(a.Task+" "+a.Goal+" "+a.Project), "-"))
+		}
+		r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner answered %s: %s", what, strings.TrimSpace(text)))
+	}
 	return nil
 }
 

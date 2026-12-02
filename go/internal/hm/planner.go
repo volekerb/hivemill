@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -356,7 +357,22 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: %v\n", err)
 		return false
 	}
-	evs, cursor := r.wakeEvents()
+	evs, evFPs, cursor := r.wakeEvents()
+	// a red main is the owner's news, not the planner's: a short queue there is no reason to wake the planner. The levels stay
+	// live (their rows and fingerprints survive the red spell); only their wake is held back.
+	muted := map[string]bool{}
+	if reds, all := redProjects(s, csv(r.Store.Cfg("projects"))); len(reds) > 0 && !force {
+		for _, x := range levels {
+			kind, ref := levelRow(x)
+			if (kind == "none_startable" && all) || (kind == "queue_low" && reds[strings.ToLower(ref)]) { // none_startable names no project
+				muted[kind+":"+ref] = true
+			}
+		}
+		if len(muted) > 0 {
+			r.noteSkip(now, "main is red: queue_low and none_startable do not wake the planner")
+		}
+	}
+	r.observeState(evFPs, levels)
 	if manual != "" {
 		// no spaces or commas: both separate things in the wake line
 		evs = append(evs, "manual:"+strings.ReplaceAll(strings.Join(strings.Fields(manual), "_"), ",", ";"))
@@ -366,13 +382,22 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		kind, ref, _ := strings.Cut(x, ":")
 		current[kind+":"+ref] = true
 	}
-	if r.enqueuePlannerWork(evs, levels, true) { // the cursor moves only once the events are rows
+	if r.enqueuePlannerWork(evs, levels, true, muted) { // the cursor moves only once the events are rows
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 	}
 	work, err := s.OpenPlannerWork()
 	if err != nil {
 		r.printf("planner: work queue: %v\n", err)
 		return false
+	}
+	if len(muted) > 0 {
+		var kept []PlannerWork
+		for _, w := range work {
+			if !muted[w.Kind+":"+w.Ref] {
+				kept = append(kept, w)
+			}
+		}
+		work = kept
 	}
 	if !force && r.plannerStuck(s, now, work) { // before the delivery, which would mark an unacked row as just typed
 		return false
@@ -409,7 +434,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	}
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
 		LastHeard: heard, Quiet: quiet,
-		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
+		MinGap: time.Duration(r.plannerMinGap()) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
 	if strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") {
@@ -443,6 +468,15 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 			_ = r.Store.SetMeta("planner_fp", live["none_startable:"])
 		}
 	}
+	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
+	for _, w := range batch {
+		if k := w.Kind + ":" + w.Ref; stateKinds[w.Kind] || plannerLevelKinds[w.Kind] {
+			if fp := state[k]; fp != "" { // no observed state: nothing to compare against later
+				told[k] = fp
+			}
+		}
+	}
+	r.setMetaMap("planner_told", told)
 	if err := s.DeliverPlannerWork(ids, now); err != nil {
 		r.printf("planner: work queue: %v\n", err)
 	}
@@ -451,6 +485,63 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
+func (r *Runner) plannerMinGap() int {
+	if s, err := r.sq(); err == nil {
+		if _, set := s.CfgStored("planner_min_gap_s"); !set {
+			if v, old := s.CfgStored("planner_wake_gap_s"); old {
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+					return n
+				}
+			}
+		}
+	}
+	return cfgInt(r.Store, "planner_min_gap_s")
+}
+
+// redProjects are the projects among ps (by lowercased id) whose main is red; all says every one of them is. Red state is
+// kept per repo, so each project is looked up by its GitHub repo.
+func redProjects(s *SQLite, ps []string) (map[string]bool, bool) {
+	repo := map[string]string{}
+	if all, err := s.Projects(); err == nil {
+		for _, p := range all {
+			repo[strings.ToLower(p.ID)] = strings.ToLower(p.GHRepo)
+		}
+	}
+	out := map[string]bool{}
+	all, n := true, 0
+	for _, p := range ps {
+		id := strings.ToLower(strings.TrimSpace(p))
+		if id == "" {
+			continue
+		}
+		if _, dup := out[id]; dup {
+			continue
+		}
+		n++
+		_, red := s.RedMain(repo[id])
+		out[id] = red
+		all = all && red
+	}
+	for id, red := range out {
+		if !red {
+			delete(out, id)
+		}
+	}
+	return out, all && n > 0
+}
+
+// noteSkip emits planner.wake_skipped for a reason at most once an hour, so the obs page shows why without a line per pass.
+func (r *Runner) noteSkip(now time.Time, why string) {
+	seen := r.metaMap("planner_skipped")
+	if at, err := strconv.ParseInt(seen[why], 10, 64); err == nil && now.Sub(time.Unix(at, 0)) < time.Hour {
+		return
+	}
+	seen[why] = strconv.FormatInt(now.Unix(), 10)
+	r.setMetaMap("planner_skipped", seen)
+	_ = r.Log.Emit("planner.wake_skipped", nil, Event{Role: "planner", Data: map[string]any{"why": why}})
 }
 
 // quietLast moves the rows of quiet levels (never delivered, key heard within quiet) behind the others, so they cannot
@@ -587,12 +678,31 @@ func levelRow(level string) (kind, ref string) {
 // enqueuePlannerWork records wake reasons as open planner_work rows ("task.failed:T-1" is kind task.failed, ref T-1). A level
 // ("queue_low:www=0/3", kind queue_low, ref www) is a state: its row is open while it holds, a closed one is opened again,
 // and it is closed as cleared once the level no longer holds. It reports whether every row was recorded.
-func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bool {
+func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool, muted ...map[string]bool) bool {
 	s, err := r.sq()
 	if err != nil {
 		return false
 	}
 	ok := true
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_state")
+	changed := false
+	// a state the planner closed with `planner done` stays closed until the state changes
+	unchanged := func(kind, ref string) bool {
+		k := kind + ":" + ref
+		if fp, was := closed[k]; was {
+			if fp != "" && fp == state[k] {
+				return true
+			}
+			delete(closed, k)
+			changed = true
+		}
+		return false
+	}
+	defer func() {
+		if changed {
+			r.setMetaMap("planner_closed", closed)
+		}
+	}()
 	add := func(kind, ref string) {
 		if err := s.EnqueuePlannerWork(kind, ref); err != nil {
 			r.printf("planner: work queue: %v\n", err)
@@ -601,6 +711,9 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	}
 	for _, x := range events {
 		kind, ref, _ := strings.Cut(x, ":")
+		if stateKinds[kind] && unchanged(kind, ref) {
+			continue
+		}
 		add(kind, ref)
 		if err := s.RedeliverPlannerWork(kind, ref); err != nil { // a repeat of an open event is news again
 			r.printf("planner: work queue: %v\n", err)
@@ -613,8 +726,17 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	live := map[string]bool{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
-		add(kind, ref)
 		live[kind+":"+ref] = true
+		if unchanged(kind, ref) || (len(muted) > 0 && muted[0][kind+":"+ref]) {
+			continue
+		}
+		add(kind, ref)
+	}
+	for k := range closed {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(closed, k) // the level is gone: its next appearance is news
+			changed = true
+		}
 	}
 	open, err := s.OpenPlannerWork()
 	if err != nil {
@@ -638,9 +760,21 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 	if err != nil {
 		return err
 	}
+	open, err := s.OpenPlannerWork()
+	if err != nil {
+		return err
+	}
 	if err := s.ClosePlannerWork(ids, "done"); err != nil {
 		return err
 	}
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_told") // the state the planner was told, not a newer one
+	for _, w := range open {
+		k := w.Kind + ":" + w.Ref
+		if fp, ok := state[k]; ok && (stateKinds[w.Kind] || plannerLevelKinds[w.Kind]) && slices.Contains(ids, w.ID) {
+			closed[k] = fp
+		}
+	}
+	r.setMetaMap("planner_closed", closed)
 	_ = r.Log.Emit("planner.work_done", nil, Event{Role: r.Env.Actor, Data: map[string]any{"ids": ids, "note": note}})
 	return nil
 }
@@ -699,7 +833,11 @@ func DecideWake(in WakeInput) WakeDecision {
 	})
 	d.Reasons = Coalesce(in.Events, levels)
 	if !in.Force {
-		if !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
+		answered := false // an owner's answer is never held back by the gap
+		for _, e := range in.Events {
+			answered = answered || strings.HasPrefix(e, "ask.answered")
+		}
+		if !answered && !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
 			d.Why = fmt.Sprintf("debounce: next wake after %s", in.LastWake.Add(in.MinGap).Format(time.RFC3339))
 			return d
 		}
@@ -836,20 +974,21 @@ var wakeKinds = map[string]bool{"task.failed": true, "run.held": true, "budget.r
 
 // wakeEvents reads the event log from the planner's byte cursor: the wake reasons in it, and the offset after its last
 // complete line. A log shorter than the cursor was replaced, so it is read from the start.
-func (r *Runner) wakeEvents() ([]string, int64) {
+func (r *Runner) wakeEvents() ([]string, map[string]string, int64) {
 	cur, _ := strconv.ParseInt(r.Store.Meta("planner_cursor"), 10, 64)
 	f, err := os.Open(r.Log.Path)
 	if err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err == nil && fi.Size() < cur {
 		cur = 0
 	}
 	if _, err := f.Seek(cur, io.SeekStart); err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	var out []string
+	fps := map[string]string{}
 	rd := bufio.NewReaderSize(f, 1<<16)
 	for {
 		line, err := rd.ReadBytes('\n')
@@ -859,9 +998,59 @@ func (r *Runner) wakeEvents() ([]string, int64) {
 		cur += int64(len(line))
 		if reason := wakeReason(line); reason != "" {
 			out = append(out, reason)
+			if fp := wakeFingerprint(line); fp != "" {
+				fps[reason] = fp
+			}
 		}
 	}
-	return out, cur
+	return out, fps, cur
+}
+
+// stateKinds are the event kinds whose row the planner closes with `planner done` and that stay closed while the run's
+// state (the event data: hold reason, PR, failure reason) is unchanged.
+var stateKinds = map[string]bool{"run.held": true, "task.failed": true}
+
+// wakeFingerprint is the state a run.held or task.failed line reports (its data, session and task), "" for other kinds.
+func wakeFingerprint(line []byte) string {
+	var e Event
+	if json.Unmarshal(line, &e) != nil || !stateKinds[e.Event] {
+		return ""
+	}
+	b, _ := json.Marshal(e.Data) // map keys are sorted: the same state is the same text
+	return e.Session + "|" + string(b)
+}
+
+// metaMap reads a meta key holding a JSON object of strings.
+func (r *Runner) metaMap(key string) map[string]string {
+	m := map[string]string{}
+	_ = json.Unmarshal([]byte(r.Store.Meta(key)), &m)
+	return m
+}
+
+func (r *Runner) setMetaMap(key string, m map[string]string) {
+	b, _ := json.Marshal(m)
+	_ = r.Store.SetMeta(key, string(b))
+}
+
+// observeState records the current state of each event and level row (meta planner_state), so a `planner done` can
+// remember it (planner_closed) and a repeat of the same state does not open the row again.
+func (r *Runner) observeState(evFPs map[string]string, levels []string) {
+	st := r.metaMap("planner_state")
+	for k, v := range evFPs {
+		st[k] = v
+	}
+	live := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		st[kind+":"+ref] = x
+		live[kind+":"+ref] = true
+	}
+	for k := range st {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(st, k)
+		}
+	}
+	r.setMetaMap("planner_state", st)
 }
 
 func wakeReason(line []byte) string {

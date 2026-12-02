@@ -389,6 +389,13 @@ func (s *SQLite) Cfg(key string) string {
 	return Defaults[key]
 }
 
+// CfgStored is the value set for key, without the default.
+func (s *SQLite) CfgStored(key string) (string, bool) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM hm_config WHERE key=?`, key).Scan(&v)
+	return v, err == nil
+}
+
 // CfgErr is Cfg for a gate that must fail closed: only a missing row falls back to Defaults, a read error is returned.
 func (s *SQLite) CfgErr(key string) (string, error) {
 	var v string
