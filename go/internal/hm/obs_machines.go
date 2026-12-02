@@ -35,6 +35,16 @@ type MachinesPage struct {
 	Cards []MachineCard `json:"machines"`
 }
 
+// AnySeen is true when some listed machine has sent an event.
+func (p *MachinesPage) AnySeen() bool {
+	for _, c := range p.Cards {
+		if c.LastSeen != "" {
+			return true
+		}
+	}
+	return false
+}
+
 type machineProbe struct {
 	down bool
 	mem  int // MB, -1 unknown

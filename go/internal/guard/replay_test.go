@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -271,21 +270,10 @@ func rpRun(t testing.TB, root string, args []string, payload string, env map[str
 	return rpResult{rc: rc, stderr: strings.ReplaceAll(se.String(), "worker-guard(go)", "worker-guard")}
 }
 
-// rpPythonOnPath reports whether python3 resolves on PATH: the Go guard hands an archive member list to the Python
-// hook.
-func rpPythonOnPath() bool {
-	_, err := exec.LookPath("python3")
-	return err == nil
-}
-
-// replay runs every recorded call of Python test id and requires the in-process Go guard to answer as the Python
-// guard did. needPython marks a test whose calls include a tar/unzip extraction: the Go guard delegates the archive
-// member list to the Python hook, so without python3 on PATH the test skips and says why.
-func replay(t *testing.T, module, id string, needPython bool) {
+// replay runs recorded hook calls against the native guard. Archive listing is
+// implemented in Go; no Python executable is needed even for extraction cases.
+func replay(t *testing.T, module, id string) {
 	t.Helper()
-	if needPython && !rpPythonOnPath() {
-		t.Skip("python3 is not on PATH: the Go guard delegates an archive member list to the Python hook (T-1001); runs where python3 exists")
-	}
 	calls := rpLoad(t, module)[id]
 	if len(calls) == 0 {
 		t.Fatalf("testdata/replay/%s.json has no calls for %s; copy the recording again", module, id)

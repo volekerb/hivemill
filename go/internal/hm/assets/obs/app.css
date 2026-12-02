@@ -130,6 +130,8 @@ button.primary:hover { background:var(--honey); filter:none; opacity:.9; }
 :where(.view) > :where(:not(.board)) { max-width:1280px; }
 .notfound { margin-top:var(--sec); }
 .notfound a { margin-left:8px; }
+.loaderr { margin-top:var(--sec); }
+.loaderr p { margin:0 0 8px; }
 footer { margin-top:var(--sp6); padding-top:var(--sp2); border-top:1px solid var(--line); font-size:var(--t-s); }
 
 /* Disclosure: a drawn chevron that turns when the block opens. */
@@ -296,3 +298,18 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
   .board { grid-template-columns:repeat(6,200px); }
   .needs li { flex-direction:column; align-items:flex-start; }
 }
+
+/* Session transcript: text turns in the open, each tool call a closed disclosure. Tokens only, so light and dark follow. */
+.tx { display:grid; gap:var(--sp2); }
+.tx .turn { display:grid; grid-template-columns:72px minmax(0,1fr); gap:var(--sp3); padding:var(--sp2) var(--sp3); border-left:2px solid var(--line); }
+.tx .turn.user { border-left-color:var(--honey); background:var(--honey-bg); }
+.tx .who { color:var(--muted); font-size:var(--t-xs); text-transform:uppercase; letter-spacing:.04em; padding-top:2px; }
+.tx .say { white-space:pre-wrap; overflow-wrap:anywhere; max-width:90ch; font-size:var(--t-m); }
+.tx .turn p { grid-column:2; margin:0; }
+.tx details.tool { margin-left:84px; border:1px solid var(--line2); border-radius:4px; background:var(--panel); padding:0 var(--sp3); }
+.tx details.tool summary { max-width:100%; min-height:28px; overflow:hidden; }
+.tx details.tool summary b { flex:none; color:var(--fg); font-weight:600; }
+.tx details.tool summary code { color:var(--muted); font-size:var(--mono-s); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.tx details.tool h3 { margin:var(--sp2) 0 var(--sp1); color:var(--muted); font-size:var(--t-xs); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
+.tx details.tool pre { margin:0 0 var(--sp2); padding:var(--sp2); max-height:360px; overflow:auto; background:var(--bg); border:1px solid var(--line2); border-radius:3px; font-size:var(--mono-s); white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:700px) { .tx .turn { grid-template-columns:minmax(0,1fr); gap:var(--sp1); } .tx .turn p { grid-column:1; } .tx details.tool { margin-left:0; } }

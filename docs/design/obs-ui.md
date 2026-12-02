@@ -114,7 +114,7 @@ Question: what is stuck, and which stage is slow?
 Question: is the data fresh from every machine?
 
 - It stays a section of Now at `/#machines`; no new route.
-- Columns stay: machine, source, newest event, pulled. Add an age beside each timestamp and the word "stale" past a limit the build task sets.
+- Columns stay: machine, source, newest event, pulled. Add an age beside each timestamp and the word "stale" (in `--warn`, next to the age) past a limit of 30 minutes (`obsStaleAfter`). A row with no time shows neither.
 
 ### The /task/T-x trace page
 
@@ -162,7 +162,7 @@ Say what is empty and why, in one muted line where the content would be. Keep to
 
 - Tables: "no task in this range" plus a link to a wider range.
 - Charts: a message in place of an empty frame.
-- Machines and Timeline have no empty message today; add one.
+- Machines (the Now section and the page) and Timeline: one muted line that says what is empty and why, with the next step (built).
 
 ### Loading
 
@@ -171,7 +171,7 @@ Pages are rendered whole on the server, so the browser's own loading indicator i
 ### Error
 
 - Unknown page, task or session: keep the 404, show the message in `--bad` inside the shell, and link back to Overview.
-- Load failure: today a plain-text 500. Show the same shell with what failed and "reload to retry", without leaking more detail than today.
+- Load failure: built. An HTML page answers 500 in the same shell with what failed (the same `obs: <err>` text as before, in `--bad`), "reload to retry" and a link to Overview. A JSON route keeps its plain-text error, and a shell that cannot render falls back to the plain-text 500.
 - A render failure mid-page stays visible and is never styled to look like empty data.
 
 ## Accessibility

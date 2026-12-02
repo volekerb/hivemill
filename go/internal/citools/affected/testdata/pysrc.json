@@ -1,0 +1,629 @@
+[
+  {
+    "name": "empty",
+    "source": "",
+    "units": {},
+    "calls": {}
+  },
+  {
+    "name": "comments",
+    "source": "# call()\n\n# def fake():\n",
+    "units": {},
+    "calls": {}
+  },
+  {
+    "name": "functions",
+    "source": "def first(x):\n    return helper(x)\n\ndef second():\n    return first(2)\n",
+    "units": {
+      "first": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def first(x):\n    return helper(x)"
+      },
+      "second": {
+        "Start": 4,
+        "End": 5,
+        "Text": "def second():\n    return first(2)"
+      }
+    },
+    "calls": {
+      "helper": 1,
+      "first": 1
+    }
+  },
+  {
+    "name": "decorators",
+    "source": "@decorate(arg())\n@other\ndef task(x=default()):\n    return run(x)\n",
+    "units": {
+      "task": {
+        "Start": 1,
+        "End": 4,
+        "Text": "@decorate(arg())\n@other\ndef task(x=default()):\n    return run(x)"
+      }
+    },
+    "calls": {
+      "decorate": 1,
+      "default": 1,
+      "run": 1,
+      "arg": 1
+    }
+  },
+  {
+    "name": "async",
+    "source": "@decorate()\nasync def task():\n    await run()\n",
+    "units": {
+      "task": {
+        "Start": 1,
+        "End": 3,
+        "Text": "@decorate()\nasync def task():\n    await run()"
+      }
+    },
+    "calls": {
+      "decorate": 1,
+      "run": 1
+    }
+  },
+  {
+    "name": "class",
+    "source": "class Example(Base):\n    def run(self):\n        return helper()\n\nresult = Example().run()\n",
+    "units": {
+      "Example": {
+        "Start": 1,
+        "End": 3,
+        "Text": "class Example(Base):\n    def run(self):\n        return helper()"
+      },
+      "result": {
+        "Start": 5,
+        "End": 5,
+        "Text": "result = Example().run()"
+      }
+    },
+    "calls": {
+      "helper": 1,
+      "Example": 1
+    }
+  },
+  {
+    "name": "assignments",
+    "source": "a = b = make()\nx: int = value()\na += extra()\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 1,
+        "Text": "a = b = make()"
+      },
+      "x": {
+        "Start": 2,
+        "End": 2,
+        "Text": "x: int = value()"
+      },
+      "<stmt@3>": {
+        "Start": 3,
+        "End": 3,
+        "Text": "a += extra()"
+      }
+    },
+    "calls": {
+      "make": 1,
+      "value": 1,
+      "extra": 1
+    }
+  },
+  {
+    "name": "imports",
+    "source": "import os\nfrom package import (\n    first,\n    second,\n)\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 1,
+        "Text": "import os"
+      },
+      "<stmt@2>": {
+        "Start": 2,
+        "End": 5,
+        "Text": "from package import (\n    first,\n    second,\n)"
+      }
+    },
+    "calls": {}
+  },
+  {
+    "name": "branches",
+    "source": "if check():\n    yes()\nelif other():\n    maybe()\nelse:\n    no()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 6,
+        "Text": "if check():\n    yes()\nelif other():\n    maybe()\nelse:\n    no()"
+      }
+    },
+    "calls": {
+      "check": 1,
+      "yes": 1,
+      "other": 1,
+      "maybe": 1,
+      "no": 1
+    }
+  },
+  {
+    "name": "try",
+    "source": "try:\n    work()\nexcept Error as e:\n    recover(e)\nelse:\n    success()\nfinally:\n    finish()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 8,
+        "Text": "try:\n    work()\nexcept Error as e:\n    recover(e)\nelse:\n    success()\nfinally:\n    finish()"
+      }
+    },
+    "calls": {
+      "work": 1,
+      "success": 1,
+      "finish": 1,
+      "recover": 1
+    }
+  },
+  {
+    "name": "loops",
+    "source": "for x in values():\n    run(x)\nelse:\n    done()\nwhile check():\n    run()\nelse:\n    finish()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 4,
+        "Text": "for x in values():\n    run(x)\nelse:\n    done()"
+      },
+      "<stmt@5>": {
+        "Start": 5,
+        "End": 8,
+        "Text": "while check():\n    run()\nelse:\n    finish()"
+      }
+    },
+    "calls": {
+      "values": 1,
+      "check": 1,
+      "run": 2,
+      "done": 1,
+      "finish": 1
+    }
+  },
+  {
+    "name": "with",
+    "source": "with opened() as f, lock():\n    use(f)\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 2,
+        "Text": "with opened() as f, lock():\n    use(f)"
+      }
+    },
+    "calls": {
+      "opened": 1,
+      "lock": 1,
+      "use": 1
+    }
+  },
+  {
+    "name": "nested",
+    "source": "def outer():\n    def inner():\n        return call()\n    return inner()\n",
+    "units": {
+      "outer": {
+        "Start": 1,
+        "End": 4,
+        "Text": "def outer():\n    def inner():\n        return call()\n    return inner()"
+      }
+    },
+    "calls": {
+      "inner": 1,
+      "call": 1
+    }
+  },
+  {
+    "name": "lambda",
+    "source": "f = lambda x: call(x)\ny = f(value())\n",
+    "units": {
+      "f": {
+        "Start": 1,
+        "End": 1,
+        "Text": "f = lambda x: call(x)"
+      },
+      "y": {
+        "Start": 2,
+        "End": 2,
+        "Text": "y = f(value())"
+      }
+    },
+    "calls": {
+      "f": 1,
+      "call": 1,
+      "value": 1
+    }
+  },
+  {
+    "name": "comprehensions",
+    "source": "x = [transform(a) for a in values() if valid(a)]\ny = {key(a): value(a) for a in values()}\nz = (run(a) for a in values())\n",
+    "units": {
+      "x": {
+        "Start": 1,
+        "End": 1,
+        "Text": "x = [transform(a) for a in values() if valid(a)]"
+      },
+      "y": {
+        "Start": 2,
+        "End": 2,
+        "Text": "y = {key(a): value(a) for a in values()}"
+      },
+      "z": {
+        "Start": 3,
+        "End": 3,
+        "Text": "z = (run(a) for a in values())"
+      }
+    },
+    "calls": {
+      "transform": 1,
+      "key": 1,
+      "value": 1,
+      "run": 1,
+      "values": 3,
+      "valid": 1
+    }
+  },
+  {
+    "name": "methods",
+    "source": "obj.run()\nrun()\npkg.obj.run()\nfactory()()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 1,
+        "Text": "obj.run()"
+      },
+      "<stmt@2>": {
+        "Start": 2,
+        "End": 2,
+        "Text": "run()"
+      },
+      "<stmt@3>": {
+        "Start": 3,
+        "End": 3,
+        "Text": "pkg.obj.run()"
+      },
+      "<stmt@4>": {
+        "Start": 4,
+        "End": 4,
+        "Text": "factory()()"
+      }
+    },
+    "calls": {
+      "run": 1,
+      "factory": 1
+    }
+  },
+  {
+    "name": "semicolons",
+    "source": "a = first(); b = second()\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 1,
+        "Text": "a = first(); b = second()"
+      },
+      "b": {
+        "Start": 1,
+        "End": 1,
+        "Text": "a = first(); b = second()"
+      }
+    },
+    "calls": {
+      "first": 1,
+      "second": 1
+    }
+  },
+  {
+    "name": "continuation",
+    "source": "a = first() + \\\n    second()\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 2,
+        "Text": "a = first() + \\\n    second()"
+      }
+    },
+    "calls": {
+      "first": 1,
+      "second": 1
+    }
+  },
+  {
+    "name": "brackets",
+    "source": "a = (\n    first(),\n    second(),\n)\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 4,
+        "Text": "a = (\n    first(),\n    second(),\n)"
+      }
+    },
+    "calls": {
+      "first": 1,
+      "second": 1
+    }
+  },
+  {
+    "name": "strings",
+    "source": "a = \"fake() # no\"\nb = 'also_fake()'\nc = \"\"\"multi\ncall()\n\"\"\"\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 1,
+        "Text": "a = \"fake() # no\""
+      },
+      "b": {
+        "Start": 2,
+        "End": 2,
+        "Text": "b = 'also_fake()'"
+      },
+      "c": {
+        "Start": 3,
+        "End": 5,
+        "Text": "c = \"\"\"multi\ncall()\n\"\"\""
+      }
+    },
+    "calls": {}
+  },
+  {
+    "name": "rawbytes",
+    "source": "a = r\"call()\\n\"\nb = b\"call()\"\nc = br\"call()\\n\"\n",
+    "units": {
+      "a": {
+        "Start": 1,
+        "End": 1,
+        "Text": "a = r\"call()\\n\""
+      },
+      "b": {
+        "Start": 2,
+        "End": 2,
+        "Text": "b = b\"call()\""
+      },
+      "c": {
+        "Start": 3,
+        "End": 3,
+        "Text": "c = br\"call()\\n\""
+      }
+    },
+    "calls": {}
+  },
+  {
+    "name": "fstrings",
+    "source": "x = f\"{call()} {other()!r} {{literal()}}\"\n",
+    "units": {
+      "x": {
+        "Start": 1,
+        "End": 1,
+        "Text": "x = f\"{call()} {other()!r} {{literal()}}\""
+      }
+    },
+    "calls": {
+      "call": 1,
+      "other": 1
+    }
+  },
+  {
+    "name": "formats",
+    "source": "x = f\"{value():{width()}.{precision()}f}\"\n",
+    "units": {
+      "x": {
+        "Start": 1,
+        "End": 1,
+        "Text": "x = f\"{value():{width()}.{precision()}f}\""
+      }
+    },
+    "calls": {
+      "value": 1,
+      "width": 1,
+      "precision": 1
+    }
+  },
+  {
+    "name": "fstring_literal",
+    "source": "x = f\"literal fake() {{escaped()}}\"\n",
+    "units": {
+      "x": {
+        "Start": 1,
+        "End": 1,
+        "Text": "x = f\"literal fake() {{escaped()}}\""
+      }
+    },
+    "calls": {}
+  },
+  {
+    "name": "unicode",
+    "source": "def café():\n    return résumé()\nx = café()\n",
+    "units": {
+      "café": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def café():\n    return résumé()"
+      },
+      "x": {
+        "Start": 3,
+        "End": 3,
+        "Text": "x = café()"
+      }
+    },
+    "calls": {
+      "café": 1,
+      "résumé": 1
+    }
+  },
+  {
+    "name": "crlf",
+    "source": "def run():\r\n    return call()\r\n",
+    "units": {
+      "run": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def run():\n    return call()"
+      }
+    },
+    "calls": {
+      "call": 1
+    }
+  },
+  {
+    "name": "no_final_newline",
+    "source": "def run():\n    return call()",
+    "units": {
+      "run": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def run():\n    return call()"
+      }
+    },
+    "calls": {
+      "call": 1
+    }
+  },
+  {
+    "name": "comments_in_body",
+    "source": "def task():\n    run() # fake()\n    # ignore()\n\n    return done()\n# trailing\n",
+    "units": {
+      "task": {
+        "Start": 1,
+        "End": 5,
+        "Text": "def task():\n    run() # fake()\n    # ignore()\n\n    return done()"
+      }
+    },
+    "calls": {
+      "run": 1,
+      "done": 1
+    }
+  },
+  {
+    "name": "duplicate_defs",
+    "source": "def same():\n    first()\ndef same():\n    second()\n",
+    "units": {
+      "same": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def same():\n    first()"
+      },
+      "same'": {
+        "Start": 3,
+        "End": 4,
+        "Text": "def same():\n    second()"
+      }
+    },
+    "calls": {
+      "first": 1,
+      "second": 1
+    }
+  },
+  {
+    "name": "annotated",
+    "source": "def f(x: Type = default()) -> Return:\n    return helper(x)\n",
+    "units": {
+      "f": {
+        "Start": 1,
+        "End": 2,
+        "Text": "def f(x: Type = default()) -> Return:\n    return helper(x)"
+      }
+    },
+    "calls": {
+      "default": 1,
+      "helper": 1
+    }
+  },
+  {
+    "name": "async_loop",
+    "source": "async def f():\n    async for x in stream():\n        await use(x)\n    async with opened():\n        await done()\n",
+    "units": {
+      "f": {
+        "Start": 1,
+        "End": 5,
+        "Text": "async def f():\n    async for x in stream():\n        await use(x)\n    async with opened():\n        await done()"
+      }
+    },
+    "calls": {
+      "stream": 1,
+      "opened": 1,
+      "use": 1,
+      "done": 1
+    }
+  },
+  {
+    "name": "match",
+    "source": "match value():\n    case [x, y]:\n        use(x, y)\n    case _:\n        fallback()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 5,
+        "Text": "match value():\n    case [x, y]:\n        use(x, y)\n    case _:\n        fallback()"
+      }
+    },
+    "calls": {
+      "value": 1,
+      "use": 1,
+      "fallback": 1
+    }
+  },
+  {
+    "name": "walrus",
+    "source": "if (x := value()):\n    use(x)\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 2,
+        "Text": "if (x := value()):\n    use(x)"
+      }
+    },
+    "calls": {
+      "value": 1,
+      "use": 1
+    }
+  },
+  {
+    "name": "global",
+    "source": "def f():\n    global x\n    x = update()\n",
+    "units": {
+      "f": {
+        "Start": 1,
+        "End": 3,
+        "Text": "def f():\n    global x\n    x = update()"
+      }
+    },
+    "calls": {
+      "update": 1
+    }
+  },
+  {
+    "name": "docstring",
+    "source": "\"\"\"Module docs fake()\"\"\"\ndef f():\n    \"\"\"Function docs fake()\"\"\"\n    return real()\n",
+    "units": {
+      "<stmt@1>": {
+        "Start": 1,
+        "End": 1,
+        "Text": "\"\"\"Module docs fake()\"\"\""
+      },
+      "f": {
+        "Start": 2,
+        "End": 4,
+        "Text": "def f():\n    \"\"\"Function docs fake()\"\"\"\n    return real()"
+      }
+    },
+    "calls": {
+      "real": 1
+    }
+  },
+  {
+    "name": "yield",
+    "source": "def f():\n    yield from values()\n    yield next_value()\n",
+    "units": {
+      "f": {
+        "Start": 1,
+        "End": 3,
+        "Text": "def f():\n    yield from values()\n    yield next_value()"
+      }
+    },
+    "calls": {
+      "values": 1,
+      "next_value": 1
+    }
+  }
+]

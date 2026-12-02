@@ -61,11 +61,11 @@ var Defaults = map[string]string{
 	"standby_check_days":       "30",   // daemon `standby check` of standby_from every this many days; 0 = off
 	"alert_cmd":                "",     // owner alerts: run as sh -c "$alert_cmd" hivemill-alert TITLE TEXT; empty = log, plus a notification on macOS
 	// planner (planner.go): one long-lived session that keeps the ready queues full and turns failures into a next step
-	"planner_queue_min":  "3",               // lint-passing ready tasks wanted per project with an active goal
-	"planner_model":      "claude-opus-5-5", // the planner session's model (never Fable)
-	"planner_effort":     "medium",          // its --effort
-	"planner_wake_gap_s": "600",             // at most one wake per this many seconds; reasons in between are coalesced
-	"planner_ack_s":      "900",             // a delivered work item still open after this many seconds is delivered again
+	"planner_queue_min": "3",               // lint-passing ready tasks wanted per project with an active goal
+	"planner_model":     "claude-opus-5-5", // the planner session's model (never Fable)
+	"planner_effort":    "medium",          // its --effort
+	"planner_min_gap_s": "900",             // at most one wake per this many seconds (not for an owner answer or a manual wake)
+	"planner_ack_s":     "900",             // a delivered work item still open after this many seconds is delivered again
 	// a level (queue_low, none_startable, ...) in a wake this recently does not wake again when it flaps away and back; 0 = off
 	"planner_level_quiet_s": "3600",
 	"planner_busy_max_s":    "1800", // a planner not idle for longer while a work item is due is restarted; 0 = no limit

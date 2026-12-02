@@ -5,9 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
+	"encoding/json"
 	"math/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -72,16 +73,23 @@ func gzBytes(t *testing.T, raw []byte) []byte {
 	return b.Bytes()
 }
 
-// bz2Bytes compresses with python3's bz2 (Go has no bzip2 writer); nil when python3 is not installed.
-func bz2Bytes(t *testing.T, raw []byte) []byte {
+// Fixed GNU tar fixtures compressed with Python bz2 during migration. The tests
+// decode them without a Python dependency; missing or corrupt fixtures fail.
+func bz2Fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	py, err := exec.LookPath("python3")
+	raw, err := os.ReadFile("testdata/archive_bzip2.json")
 	if err != nil {
-		return nil
+		t.Fatal(err)
 	}
-	cmd := exec.Command(py, "-I", "-c", "import bz2,sys; sys.stdout.buffer.write(bz2.compress(sys.stdin.buffer.read()))")
-	cmd.Stdin = bytes.NewReader(raw)
-	out, err := cmd.Output()
+	var fixtures map[string]string
+	if err := json.Unmarshal(raw, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	encoded, ok := fixtures[name]
+	if !ok {
+		t.Fatalf("missing bzip2 fixture %q", name)
+	}
+	out, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,10 +140,8 @@ func TestPortedArchiveMembers(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(s, "fifo.tar"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if b := bz2Bytes(t, clean); b != nil {
-		put("clean.tbz", b)
-		put("git.tbz", bz2Bytes(t, tarBytes(t, tarEnt{name: ".git/config"})))
-	}
+	put("clean.tbz", bz2Fixture(t, "clean"))
+	put("git.tbz", bz2Fixture(t, "git"))
 	x := func(arch string) string { return "tar -xf " + arch + " -C " + o }
 	cases := []struct {
 		cmd, want string // want "" allows; otherwise a substring of the block message
@@ -170,10 +176,9 @@ func TestPortedArchiveMembers(t *testing.T) {
 		{"wc -l q; " + x("gone.tar"), "does not exist yet; an earlier command on this line may create it"},
 		{x(s + "/n"), "is not a regular file under 256 MB"},
 	}
-	if _, err := os.Stat(filepath.Join(s, "clean.tbz")); err == nil {
-		cases = append(cases, struct{ cmd, want string }{"tar -xjf clean.tbz -C " + o, ""},
-			struct{ cmd, want string }{"tar -xjf git.tbz -C " + o, "has a member '.git/config' under a .git path"})
-	}
+	cases = append(cases, struct{ cmd, want string }{"tar -xjf clean.tbz -C " + o, ""},
+		struct{ cmd, want string }{"tar -xjf git.tbz -C " + o, "has a member '.git/config' under a .git path"})
+
 	run := func(cmd, want string) {
 		t.Helper()
 		err := a.check(cmd, s, "qa")

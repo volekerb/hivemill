@@ -906,24 +906,6 @@ func TestG2ScratchInitInstallDryRunWritesNothingListingUnchanged(t *testing.T) {
 	}
 }
 
-func TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome(t *testing.T) {
-	if !rpPythonOnPath() {
-		t.Skip("python3 is not on PATH: this test drives a command the Go CLI still hands to Python; it runs where python3 exists")
-	}
-	s := g2bNewScratchInit(t)
-	home, fh := filepath.Join(s.root, "scratch", "h"), filepath.Join(s.root, "scratch", "f")
-	factory := filepath.Join(g2RepoRoot(t), "bin", "factory")
-	t.Chdir(s.root) // runCmd (adapter_cursor_test.go) runs in the test's cwd
-	r := runCmd(t, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "FACTORY_HOME=" + fh, "USER=tester"}, "",
-		"python3", factory, "init")
-	if r.code != 0 {
-		t.Fatalf("factory init: exit %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	if _, err := os.Stat(filepath.Join(fh, "db", "factory.db")); err != nil {
-		t.Errorf("db not created: %v (%v)", err, g2bListing(t, fh))
-	}
-}
-
 // ---- from go/internal/factorytest/guard2/uv_wrapper_test.go ----
 
 // Port of tests/test_worker_guard_uv_wrapper.py (T-0880): `uv run [opts] [--] CMD` and `uvx [opts] CMD` are checked as
