@@ -84,3 +84,34 @@ func TestConfigMutationRequiresPrivilegedRole(t *testing.T) {
 		}
 	}
 }
+
+func TestDailyUsageConfigOwnerOnly(t *testing.T) {
+	c, home := standalone(t)
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, role := range []string{"planner", "director", "boss", "coder"} {
+		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("FACTORY_AGENT", role)
+		for _, kv := range [][2]string{{"max_day_pct", "10"}, {"day_start_hour", "9"}} {
+			if code, _, errs := c.run("", "config", kv[0], kv[1]); code != 3 {
+				t.Fatalf("%s: %d %s", role, code, errs)
+			}
+		}
+	}
+	t.Setenv("FACTORY_AGENT", "owner")
+	c.ok("config", "max_day_pct", "10")
+	if got := c.ok("config", "max_day_pct"); got != "10\n" {
+		t.Fatal(got)
+	}
+	if code, _, _ := c.run("", "config", "max_day_pct", "NaN"); code == 0 {
+		t.Fatal("NaN accepted")
+	}
+	if got := c.ok("config", "max_day_pct"); got != "10\n" {
+		t.Fatal("invalid write replaced cap", got)
+	}
+}

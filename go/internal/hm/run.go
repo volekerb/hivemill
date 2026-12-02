@@ -260,6 +260,9 @@ func (r *Runner) Start(id string) error {
 	if old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
+	if err := r.recordDailyUsage(time.Now()); err != nil {
+		return fmt.Errorf("%w: %s", ErrRefused, err)
+	}
 	retry := r.retryPending(id, old)
 	if why := r.runCapBlock(); why != "" {
 		return fmt.Errorf("%w: %s", ErrRefused, why)
@@ -751,6 +754,9 @@ func (r *Runner) pass(only string, startNew bool) error {
 		return nil
 	}
 	defer l.Close()
+	if err := r.recordDailyUsage(time.Now()); err != nil {
+		r.printf("daily usage accounting: %s\n", err)
+	}
 	if only == "" {
 		r.stablePasses(startNew) // first: nothing that fails below holds a stable project back
 	}
