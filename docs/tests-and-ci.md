@@ -197,3 +197,9 @@ and `.git/config` bzip2 fixtures are stored as base64 in
 `go/internal/guard/testdata/archive_bzip2.json` (GNU tar entries compressed with
 Python's bz2 during migration); tests decode them in Go and always execute both
 allow/block cases. No extraction-policy checks or expected replay results change.
+
+Guard allowlist and text-scanner tests compare the unchanged corpus against
+recorded reference results without launching Python: 350 Unicode allowlist cases,
+seven invalid-UTF-8 errors, the existing text corpus and 2,500 deterministic mixes.
+Input digests bind every record to the exact cases. The separate real-Git
+push-range oracle remains pending migration; no push assertions are removed.
