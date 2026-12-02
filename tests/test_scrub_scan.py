@@ -1,11 +1,8 @@
-"""ci/scrub_scan.py through its real CLI, against throwaway git repos under a temp dir.
-
-Token-shaped fixtures are assembled at runtime so this file never holds a whole token."""
+"""Remaining repository-asset checks for the legacy scanner and shipped allowlist."""
 import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 import _gitenv  # noqa: F401  (hermetic git: tests/_gitenv.py)
@@ -14,22 +11,6 @@ import harness
 ROOT = Path(__file__).resolve().parent.parent
 SCAN = ROOT / "ci" / "scrub_scan.py"
 
-GHP = "gh" + "p_" + "A1b2C3d4E5" * 3 + "A1b2C3"
-PAT = "github" + "_pat_" + "A1b2C3d4E5F6g7H8i9J0k1"
-ANT = "sk" + "-ant-" + "api03-" + "A1b2C3d4E5F6g7H8i9J0"
-AWS = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
-PEM = "-----" + "BEGIN RSA " + "PRIVATE " + "KEY-----"
-ALL = {
-    "home-path": "cfg=/home/alice/work\n",
-    "rfc1918": "host 192.168.0.7\n",
-    "email": "mail alice@corp.test\n",
-    "github-token": f"t={GHP}\n",
-    "github-pat": f"t={PAT}\n",
-    "anthropic-key": f"t={ANT}\n",
-    "aws-access-key-id": f"k={AWS}\n",
-    "private-key": f"{PEM}\n",
-}
-CLEAN = "\n".join(["/home/user/x", "host 8.8.8.8", "version 10.0.0", "user@example.com", "noreply@anthropic.com", "noreply@github.com"]) + "\n"
 
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -73,11 +54,6 @@ class Base(unittest.TestCase):
         git(d, "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg, env=env)
         return git(d, "rev-parse", "HEAD")
 
-    def terms(self, *terms):
-        f = self.tmp / "terms.txt"
-        f.write_text("\n".join(terms) + "\n")
-        return f
-
 
 class AllowlistTests(Base):
     def test_shipped_allowlist_parses(self):
@@ -88,105 +64,6 @@ class AllowlistTests(Base):
     def test_shipped_allowlist_uses_new_form_only(self):
         r = scan("--path", SCAN)  # loads the shipped file; a legacy entry would warn
         self.assertNotIn("deprecated", r.stderr)
-
-
-def pids(r):
-    return [ln.split()[0] for ln in r.stdout.splitlines() if ln and not ln.startswith(" ") and " hits" not in ln]
-
-
-class NewPatternTests(Base):
-    """T-0526: private networks, OAuth/Railway/generic secrets, .env files, owner-term index output."""
-
-    def hits(self, text, name="a.txt", **kw):
-        self.n = getattr(self, "n", 0) + 1
-        d = self.repo(f"r{self.n}", files={name: text})
-        self.commit(d)
-        return scan("--tree", d, **kw)
-
-    def test_private_nets_rfc1918_10_and_172(self):  # spec 1
-        for ip in ("10." + "1.2.3", "172." + "16.0.1", "172." + "31.255.9", "192." + "168.1.1"):
-            r = self.hits(f"host {ip}\n")
-            self.assertEqual(pids(r), ["rfc1918"], (ip, r.stdout))
-            self.assertNotIn(ip, r.stdout)
-
-    def test_private_nets_negative(self):  # spec 1: version-like, out-of-range and out-of-block
-        for text in ("v" + "10.0.0", "10." + "0.0.256", "172." + "32.0.1", "172." + "15.0.1", "110." + "1.2.3", "1.10." + "1.2.3"):
-            self.assertEqual(self.hits(text + "\n").returncode, 0, text)
-
-    def test_cgnat_positive_and_negative(self):  # spec 1
-        for ip in ("100." + "64.0.1", "100." + "100.5.5", "100." + "127.255.255"):
-            r = self.hits(f"ts {ip}\n")
-            self.assertEqual(pids(r), ["cgnat"], (ip, r.stdout))
-        for ip in ("100." + "63.0.1", "100." + "128.0.1", "100." + "64.0", "100." + "64.0.300"):
-            self.assertEqual(self.hits(f"ts {ip}\n").returncode, 0, ip)
-
-    def test_gho_token_is_github_token(self):  # spec 2
-        r = self.hits("t=" + "gh" + "o_" + "A1b2C3d4E5" * 3 + "A1b2C3\n")
-        self.assertEqual(pids(r), ["github-token"])
-
-    def test_railway_token_assignment(self):  # spec 2
-        val = "rw" + "Tok" + "A1b2C3d4E5F6g7"
-        r = self.hits("RAILWAY_" + "TOKEN=" + val + "\n")
-        self.assertIn("railway-token", pids(r))
-        self.assertNotIn(val, r.stdout)
-        self.assertIn("railway-token", pids(self.hits("export RAILWAY_API_" + "TOKEN: '" + val + "'\n")))
-
-    def test_railway_token_negative(self):  # spec 2
-        self.assertEqual(self.hits("RAILWAY_" + "TOKEN=short\n").returncode, 0)
-        self.assertEqual(self.hits("RAILWAY_" + "TOKEN=<your-railway-token-here>\n").returncode, 0)
-        self.assertEqual(self.hits("RAILWAY_" + "TOKEN=${RAILWAY_TOKEN_FROM_CI}\n").returncode, 0)
-
-    def test_railway_uuid_only_with_railway_on_the_line(self):  # spec 2
-        uuid = "12345678-" + "abcd-4abc-8abc-" + "0123456789ab"
-        self.assertEqual(pids(self.hits("Railway id " + uuid + "\n")), ["railway-token"])
-        self.assertEqual(pids(self.hits("RAILWAY id " + uuid + "\n")), ["railway-token"])
-        self.assertEqual(self.hits("session id " + uuid + "\n").returncode, 0)
-
-    def test_oauth_secret_positive_and_negative(self):  # spec 2
-        val = "Ab1" + "Cd2Ef3Gh4Ij5Kl6Mn7Op"
-        for key in ("client_" + "secret", "refresh_" + "token", "access_" + "token"):
-            r = self.hits(f'{key} = "{val}"\n')
-            self.assertIn("oauth-secret", pids(r), (key, r.stdout))
-            self.assertNotIn(val, r.stdout)
-        self.assertNotIn("oauth-secret", pids(self.hits("access_" + "token = abc123\n")))  # < 20 chars
-        self.assertNotIn("oauth-secret", pids(self.hits("access_" + "token_url = " + val + "\n")))  # not the key
-
-    def test_generic_secret_positive_and_negative(self):  # spec 2
-        val = "Zx9" + "Qw8Er7Ty6Ui5Op4"
-        for key in ("db_" + "password", "API_" + "KEY", "my-api-" + "key", "private_" + "key", "SESSION_" + "SECRET"):
-            r = self.hits(f"{key}={val}\n")
-            self.assertIn("generic-secret", pids(r), (key, r.stdout))
-            self.assertNotIn(val, r.stdout)
-        for bad in ("pass" + "word=<a-long-placeholder-value>", "to" + "ken=${SOME_LONG_VARIABLE_NAME}", "to" + "ken=$SOME_LONG_VARIABLE_NAME",
-                    "api_" + "key=xxxxxxxxxxxxxxxxxxxx", "sec" + "ret=changeme-changeme-x", "to" + "ken=example-example-ex",
-                    "pass" + "word=dummy-dummy-dummy", "sec" + "ret=test-value-long-enough",
-                    "pass" + "word=short", "name=" + val, "to" + "kens = api.session_tokens_for_everyone"):
-            self.assertEqual(self.hits(bad + "\n").returncode, 0, bad)
-
-
-    @staticmethod
-    def mod():
-        sys.path.insert(0, str(ROOT / "ci"))
-        try:
-            import scrub_scan
-        finally:
-            sys.path.pop(0)
-        return scrub_scan
-
-    def test_long_word_run_scans_in_linear_time(self):
-        sc = self.mod().Scanner([])
-        start = time.monotonic()
-        list(sc.scan_line("a" * 20000))
-        self.assertLess(time.monotonic() - start, 2.0)
-
-    def test_generic_secret_with_long_key_prefix_still_hit(self):
-        hits = list(self.mod().Scanner([]).scan_line("MY_APP_SERVICE_API" + "_TOKEN = " + "q7Lm2Xz9" * 3))
-        self.assertIn("generic-secret", [h[0] for h in hits])
-
-    def test_192_168_needs_valid_octets(self):
-        sc = self.mod().Scanner([])
-        self.assertEqual([h[0] for h in sc.scan_line("host 192.168." + "999.1")], [])
-        self.assertEqual([h[0] for h in sc.scan_line("host 192.168." + "1.20")], ["rfc1918"])
 
 
 class RepoTests(unittest.TestCase):

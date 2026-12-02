@@ -1438,3 +1438,21 @@ its documented network and secret pattern identifiers.
 The now-unused Python allowlist helper is removed. The retained Python scanner
 suite falls from 21 to 16 tests; remaining pattern and repository-asset checks
 stay until native coverage is mapped. Scanner runtime behavior is unchanged.
+
+### Final native network and credential pattern contracts
+
+The twelve remaining `NewPatternTests` methods move to three core tests in
+`go/internal/guard/scanner_patterns_test.go`. They cover private-network and
+CGNAT boundaries, invalid octets/version-like strings, GitHub OAuth tokens,
+Railway assignments and contextual UUIDs, OAuth key names and minimum lengths,
+generic secret keys, placeholder/code-reference exemptions and long key prefixes.
+Expected pattern IDs and counts are independent assertions; positive findings
+must mask their credential values. Existing command contracts exercise the
+scanner's CLI integration.
+
+The 20,000-character word input retains its two-second scan ceiling with scanner
+construction outside the timer. This is a bounded regression check, not a proof
+of linear complexity. Removed Python helpers and token fixtures no longer have
+callers. Only four repository-specific tests remain in `tests/test_scrub_scan.py`
+(16 before this batch): shipped-allowlist parsing/form and legacy scanner source
+checks. Runtime Python callers remain pending migration.
