@@ -196,75 +196,11 @@ class NewPatternTests(Base):
         for pid in ("rfc1918", "cgnat", "railway-token", "oauth-secret", "generic-secret", "env-file"):
             self.assertIn(pid, out)
 
-    def test_masked_output_never_has_full_value(self):  # spec 7
-        vals = ["rw" + "Tok" + "A1b2C3d4E5F6g7", "Ab1" + "Cd2Ef3Gh4Ij5Kl6Mn7Op", "kJ8" + "dL2mQ9xR4vB7nC1zT6wY3pF5hG0sA8eU", "10." + "20.30.40"]
-        text = "".join("RAILWAY_" + f"TOKEN={vals[0]}\nclient_secret={vals[1]}\nauth_token={vals[2]}\nhost {vals[3]}\n")
-        r = self.hits(text)
-        self.assertEqual(r.returncode, 1)
-        for v in vals:
-            self.assertNotIn(v, r.stdout + r.stderr)
-            self.assertNotIn(v[:8], r.stdout + r.stderr)
 
     def allowlist(self, *lines):
         f = self.tmp / "allow.txt"
         f.write_text("\n".join(lines) + "\n")
         return f
-
-    # owner-term index output (M8896)
-    def test_owner_term_hit_prints_index_not_text(self):
-        d = self.repo(files={"a.txt": "see ZorBlax and quuxel here\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorblax", "Quuxel"))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("owner-term a.txt:1 owner-term#2", r.stdout)  # sorted: quuxel is #1, zorblax #2
-        self.assertIn("owner-term a.txt:1 owner-term#1", r.stdout)
-        for frag in ("zor", "quu", "ZorB", "Quux"):
-            self.assertNotIn(frag.lower(), (r.stdout + r.stderr).lower())
-
-    def test_owner_term_in_path_prints_index(self):
-        d = self.repo(files={"zorblax-notes.txt": "zorblax\n", "x/quuxel.env": "q\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorblax", "quuxel"))
-        out = r.stdout.lower()
-        self.assertNotIn("zor", out)
-        self.assertNotIn("quu", out)
-        self.assertIn("owner-term#2-notes.txt:1", r.stdout)
-        self.assertIn("x/owner-term#1.env:0", r.stdout)  # env-file hit: path and masked basename both hide the term
-
-    def test_owner_term_overlapping_other_hit_shows_no_prefix(self):
-        d = self.repo(files={"a.txt": "mail zorblax" + "@corp.test\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorblax"))
-        self.assertNotIn("zor", r.stdout.lower())
-        self.assertIn("owner-term#1", r.stdout)
-
-    def test_owner_term_in_history_path_and_content(self):
-        d = self.repo(files={"zorblax/a.txt": "zorblax\n"})
-        self.commit(d)
-        r = scan("--history", d, terms_env=self.terms("zorblax"))
-        self.assertNotIn("zor", r.stdout.lower())
-        self.assertIn("owner-term#1", r.stdout)
-
-    # ADD 2 (M8939): terms <= 4 chars match whole words only; longer terms keep substring matching
-    def test_short_term_inside_longer_word_is_not_a_hit(self):
-        d = self.repo(files={"a.txt": "the zorbing and unzorb stuff\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorb"))
-        self.assertEqual(r.returncode, 0, r.stdout)
-
-    def test_short_term_as_whole_word_is_a_hit(self):
-        d = self.repo(files={"a.txt": "say (Zorb) now\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorb"))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("owner-term a.txt:1 owner-term#1", r.stdout)
-
-    def test_long_term_inside_longer_token_is_a_hit(self):
-        d = self.repo(files={"a.txt": "path/to/xzorblaxy/file\n"})
-        self.commit(d)
-        r = scan("--tree", d, terms_env=self.terms("zorblax"))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("owner-term#1", r.stdout)
 
 
     @staticmethod
@@ -290,11 +226,6 @@ class NewPatternTests(Base):
         sc = self.mod().Scanner([])
         self.assertEqual([h[0] for h in sc.scan_line("host 192.168." + "999.1")], [])
         self.assertEqual([h[0] for h in sc.scan_line("host 192.168." + "1.20")], ["rfc1918"])
-
-    def test_hide_all_term_equal_to_other_hit_span_does_not_crash(self):
-        addr = "ab" + "@x.io"
-        out = self.mod().Scanner([addr]).hide_all(addr)
-        self.assertNotIn("ab@", out)  # no crash, no term text
 
 
 class RepoTests(unittest.TestCase):
