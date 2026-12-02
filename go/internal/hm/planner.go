@@ -358,7 +358,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		return false
 	}
 	evs, evFPs, cursor := r.wakeEvents()
-	if red, _ := s.AnyRedMain(); red {
+	if red, _ := s.AnyRedMain(csv(r.Store.Cfg("projects"))); red {
 		// a red main is the owner's news, not the planner's: a short queue is no reason to wake it
 		var kept []string
 		for _, x := range levels {
@@ -454,6 +454,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	ids := make([]int64, len(batch))
 	for i, w := range batch {
 		ids[i] = w.ID
+		told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
+		told[w.Kind+":"+w.Ref] = state[w.Kind+":"+w.Ref]
+		r.setMetaMap("planner_told", told)
 		if w.Kind == "none_startable" {
 			_ = r.Store.SetMeta("planner_fp", live["none_startable:"])
 		}
@@ -699,7 +702,7 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 	if err := s.ClosePlannerWork(ids, "done"); err != nil {
 		return err
 	}
-	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_state")
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_told") // the state the planner was told, not a newer one
 	for _, w := range open {
 		k := w.Kind + ":" + w.Ref
 		if fp, ok := state[k]; ok && (stateKinds[w.Kind] || plannerLevelKinds[w.Kind]) && slices.Contains(ids, w.ID) {
