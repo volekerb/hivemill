@@ -2,13 +2,13 @@ package hm
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -21,11 +21,6 @@ import (
 // blockedPrefix starts the fail reason of a session that wrote .hivemill/blocked.md; the planner re-files such a task.
 const blockedPrefix = "blocked by policy: "
 
-var guardMarkers = []string{"worker-guard: block", "worker-guard(go): blocked"}
-
-// guardNote starts the run history entry of a block; the entries are the run's block count.
-const guardNote = "stopped on a guard block: "
-
 const (
 	guardDenial    = "worker-guard: blocked"
 	transcriptTail = 256 << 10
@@ -34,13 +29,8 @@ const (
 // isGuardBlock reports whether an error result is a block: it starts with a marker (a hook of another tool starts with
 // "PreToolUse:<tool> hook error" and names the guard). A failed command that only prints a marker further down is not.
 func isGuardBlock(text string) bool {
-	text = strings.TrimSpace(text)
-	for _, m := range guardMarkers {
-		if strings.HasPrefix(text, m) {
-			return true
-		}
-	}
-	return strings.HasPrefix(text, "PreToolUse:") && strings.Contains(text, "worker-guard")
+	line := guardLine(text)
+	return strings.HasPrefix(line, "worker-guard: blocked") || strings.HasPrefix(line, "worker-guard(go): blocked")
 }
 
 // guardClasses is the remediation per block class, first match wins. A text-file block is also a public-text block, so
@@ -94,12 +84,14 @@ func guardLine(block string) string {
 }
 
 // lastToolResult is the text of the last tool result in the transcript's tail and whether it was an error.
-func lastToolResult(path string) (text string, isError bool, err error) {
-	tail, err := readTail(path, transcriptTail)
+func lastToolResult(path string) (text string, isError bool, identity string, err error) {
+	tail, offset, err := readTailAt(path, transcriptTail)
 	if err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
 	for _, raw := range bytes.Split(tail, []byte("\n")) {
+		position := offset
+		offset += int64(len(raw) + 1)
 		var d struct {
 			Sidechain bool `json:"isSidechain"`
 			Message   struct {
@@ -111,17 +103,23 @@ func lastToolResult(path string) (text string, isError bool, err error) {
 		}
 		var blocks []struct {
 			Type    string          `json:"type"`
+			ID      string          `json:"tool_use_id"`
 			IsError bool            `json:"is_error"`
 			Content json.RawMessage `json:"content"`
 		}
 		if json.Unmarshal(d.Message.Content, &blocks) != nil {
 			continue // a plain text message
 		}
-		for _, b := range blocks {
+		for i, b := range blocks {
 			if b.Type != "tool_result" {
 				continue
 			}
 			isError, text = b.IsError, ""
+			key := fmt.Sprintf("%s:%d:%d", filepath.Base(path), position, i)
+			if b.ID != "" {
+				key = filepath.Base(path) + ":" + b.ID
+			}
+			identity = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 			if json.Unmarshal(b.Content, &text) == nil {
 				continue
 			}
@@ -136,53 +134,59 @@ func lastToolResult(path string) (text string, isError bool, err error) {
 			text = strings.Join(s, "\n")
 		}
 	}
-	return text, isError, nil
+	return text, isError, identity, nil
 }
 
 // readTail returns at most the last n bytes of the file. A line cut at the start does not parse and is skipped.
 func readTail(path string, n int64) ([]byte, error) {
+	b, _, err := readTailAt(path, n)
+	return b, err
+}
+
+// Read the offset and bytes from the same open file, so an append cannot shift result identities.
+func readTailAt(path string, n int64) ([]byte, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if st.Size() > n {
-		if _, err := f.Seek(-n, io.SeekEnd); err != nil {
-			return nil, err
-		}
+	offset := max(int64(0), st.Size()-n)
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, 0, err
 	}
-	return io.ReadAll(io.LimitReader(f, n))
+	b, err := io.ReadAll(io.LimitReader(f, st.Size()-offset))
+	return b, offset, err
 }
 
 // stoppedOnGuard is the block a Stop hook's session stopped on, or "". Without a readable transcript it looks for a
 // denial line in the last assistant message.
-func stoppedOnGuard(h HookInput) string {
-	text, isError, err := lastToolResult(h.TranscriptPath)
+func stoppedOnGuard(h HookInput) (string, string) {
+	text, isError, identity, err := lastToolResult(h.TranscriptPath)
 	if err != nil {
 		for _, l := range strings.Split(h.LastAssistantMessage, "\n") {
-			if strings.HasPrefix(l, guardDenial) {
-				return l
+			if isGuardBlock(l) {
+				return l, fmt.Sprintf("fallback:%x", sha256.Sum256([]byte(l)))
 			}
 		}
-		return ""
+		return "", ""
 	}
 	if !isError || !isGuardBlock(text) {
-		return ""
+		return "", ""
 	}
-	return text
+	return text, identity
 }
 
 // guardBlock is the block that the run's task session stopped on, or "" when its last tool result is not one. It reads
 // the newest transcript of the run's task sessions (remote machines share ~/.claude/projects). Only an error result
 // counts: a command that merely prints a marker was not blocked.
-func (r *Runner) guardBlock(run *Run) string {
+func (r *Runner) guardBlock(run *Run) (string, string) {
 	sess, err := r.Store.Sessions(run.Task)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	newest, at := "", time.Time{}
 	for _, s := range sess {
@@ -197,37 +201,61 @@ func (r *Runner) guardBlock(run *Run) string {
 		}
 	}
 	if newest == "" {
-		return ""
+		return "", ""
 	}
-	text, isError, _ := lastToolResult(newest)
+	text, isError, identity, _ := lastToolResult(newest)
 	if !isError || !isGuardBlock(text) {
-		return ""
+		return "", ""
 	}
-	return text
+	return text, identity
 }
 
-// onGuardBlock records a block of the run. For the first one it returns the prompt that resumes the session with the
-// block and its fix; a later one fails the run, and it returns "".
-func (r *Runner) onGuardBlock(run *Run, block string) string {
-	class, fix := guardRemedy(block)
-	again := slices.ContainsFunc(run.History, func(h string) bool {
-		_, entry, _ := strings.Cut(h, ": ")
-		return strings.HasPrefix(entry, guardNote)
-	})
-	line := truncate(guardLine(block), 300)
-	run.History = append(run.History, fmt.Sprintf("round %d: %s%s", run.Round, guardNote, line))
-	_ = r.Log.Emit("run.guard_block", run, Event{Role: "task", Data: map[string]any{"class": class}})
-	if again {
-		r.fail(run, "guard block: "+line)
+// onGuardBlock prepares the first remedy; only successful delivery records it. A new denial
+// after that fails the run. Re-observing the handled result does neither.
+func (r *Runner) onGuardBlock(run *Run, block, identity string) string {
+	if r.guardAlreadyHandled(run, block, identity) {
+		return ""
+	}
+	_, fix := guardRemedy(block)
+	if run.GuardBlocks > 0 {
+		r.recordGuardBlock(run, block, identity)
+		r.fail(run, "guard block: "+truncate(guardLine(block), 300))
 		return ""
 	}
 	return "You stopped after a command was blocked:\n\n" + truncate(strings.TrimSpace(block), 1500) + "\n\n" + fix +
-		"\n\nThen continue your role steps until the PR is open and CI is green, and stop."
+		"\n\nContinue the remaining steps of your assigned role and stop; the runner watches CI."
+}
+
+// A fallback report has no tool-call identity. Do not turn improved observation into a second denial.
+func (r *Runner) guardAlreadyHandled(run *Run, block, identity string) bool {
+	if identity == run.LastGuardBlock {
+		return true
+	}
+	if run.GuardBlocks > 0 && (strings.HasPrefix(identity, "fallback:") || strings.HasPrefix(run.LastGuardBlock, "fallback:")) && run.LastGuardText == guardTextHash(block) {
+		if !strings.HasPrefix(identity, "fallback:") {
+			run.LastGuardBlock = identity
+		}
+		return true
+	}
+	return false
+}
+
+func guardTextHash(block string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(guardLine(block))))
+}
+
+// Count only delivered remedies or a genuinely new denial that terminates the run.
+func (r *Runner) recordGuardBlock(run *Run, block, identity string) {
+	run.LastGuardBlock = identity
+	run.LastGuardText = guardTextHash(block)
+	run.GuardBlocks++
+	class, _ := guardRemedy(block)
+	_ = r.Log.Emit("run.guard_block", run, Event{Role: "task", Data: map[string]any{"class": class}})
 }
 
 // failBlocked fails the run when its session wrote .hivemill/blocked.md.
 func (r *Runner) failBlocked(run *Run) bool {
-	b, err := os.ReadFile(filepath.Join(run.Worktree, ".hivemill", "blocked.md"))
+	b, err := r.at(run).read(filepath.Join(run.Worktree, ".hivemill", "blocked.md"))
 	if err != nil {
 		return false
 	}

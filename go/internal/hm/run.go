@@ -1006,10 +1006,12 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		run.IdleNudges = 0
 		return
 	}
-	if block := r.guardBlock(run); block != "" {
-		if prompt := r.onGuardBlock(run, block); prompt != "" {
-			run.IdleNudges++
-			r.nudge(run, prompt)
+	if block, identity := r.guardBlock(run); block != "" && !r.guardAlreadyHandled(run, block, identity) {
+		if prompt := r.onGuardBlock(run, block, identity); prompt != "" {
+			if r.Prompt(run.Agent, prompt) == nil {
+				r.recordGuardBlock(run, block, identity)
+				r.recordPrompt(run, "task", "nudge", prompt)
+			}
 		}
 		return
 	}
@@ -1024,13 +1026,6 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}
 	_ = r.Log.Emit("session.nudged", run, Event{Role: "task"})
-}
-
-// nudge types text into the run's task session and records it.
-func (r *Runner) nudge(run *Run, text string) {
-	if r.Prompt(run.Agent, text) == nil {
-		r.recordPrompt(run, "task", "nudge", text)
-	}
 }
 
 // usageAlert tells the owner once (until the gate opens again) that dispatch is held on usage and no probe can help:

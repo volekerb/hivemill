@@ -45,7 +45,7 @@ func guardResume(t *testing.T, block, class string, want ...string) {
 	t.Helper()
 	r, run, sent := stoppedOn(t, block, true)
 	r.idleWatch(run, []Terminal{{Name: "a", Status: "idle"}})
-	if len(*sent) != 1 || run.IdleNudges != 1 || run.State != Working {
+	if len(*sent) != 1 || run.IdleNudges != 0 || run.State != Working {
 		t.Fatalf("sent %q nudges %d state %s", *sent, run.IdleNudges, run.State)
 	}
 	for _, w := range append(want, block) {

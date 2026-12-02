@@ -721,16 +721,20 @@ func (r *Runner) noteSession(run *Run, sid, agent string) {
 // answerGuardStop handles a stop on a worker-guard block: it keeps the session going with the remedy (the run's first
 // block) or fails the run (onGuardBlock). false: the session did not stop on a block.
 func (r *Runner) answerGuardStop(run *Run, h HookInput, out io.Writer) (bool, error) {
-	block := stoppedOnGuard(h)
+	block, identity := stoppedOnGuard(h)
 	if block == "" {
 		return false, nil
 	}
-	prompt := r.onGuardBlock(run, block)
+	prompt := r.onGuardBlock(run, block, identity)
 	if prompt == "" {
 		return true, nil
 	}
+	if err := json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": prompt}); err != nil {
+		return true, err
+	}
+	r.recordGuardBlock(run, block, identity)
 	r.recordPrompt(run, "task", "nudge", prompt)
-	return true, json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": prompt})
+	return true, nil
 }
 
 // gateHookTimeout is the timeout of the gate hook in assets/task.json.in: Claude Code ends the hook after it.

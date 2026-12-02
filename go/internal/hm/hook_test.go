@@ -383,7 +383,7 @@ func resumed(out string) bool {
 		strings.HasPrefix(d.Reason, "You stopped after a command was blocked:")
 }
 
-func TestGuardBlockFirstResumesSecondFails(t *testing.T) {
+func TestGuardBlockRepeatedObservationResumesOnlyOnce(t *testing.T) {
 	for _, hasPR := range []bool{false, true} {
 		line := toolResult(testDenial, true)
 		got, outs := guardStop(t, 1, hasPR, HookInput{}, line)
@@ -392,13 +392,13 @@ func TestGuardBlockFirstResumesSecondFails(t *testing.T) {
 			t.Errorf("first block (PR %v): run %s reason %q out %q", hasPR, got.State, got.FailReason, outs[0])
 		}
 		got, outs = guardStop(t, 2, hasPR, HookInput{}, line)
-		if got.State != Failed || got.FailReason != "guard block: "+testDenial || outs[1] != "" {
+		if got.State != Working || got.GuardBlocks != 1 || got.FailReason != "" || outs[1] != "" {
 			t.Errorf("second block (PR %v): run %s reason %q out %q", hasPR, got.State, got.FailReason, outs[1])
 		}
 	}
 }
 
-func TestGateHookGuardBlockFails(t *testing.T) {
+func TestGateHookGuardBlockRepeatedObservation(t *testing.T) {
 	hooked := "PreToolUse:Bash hook error: [sh /x/roles/hooks/worker-guard --role coder]: " + testDenial + "\n"
 	prose := `{"type":"assistant","message":{"content":[{"type":"text","text":"I stop here."}]}}`
 	// a line longer than the tail is read in front of the denial
@@ -416,8 +416,7 @@ func TestGateHookGuardBlockFails(t *testing.T) {
 		"very long denial": {false, HookInput{}, []string{toolResult(testDenial+strings.Repeat("y", 900), true)}},
 	} {
 		got, outs := guardStop(t, 2, c.hasPR, c.h, c.lines...)
-		if !resumed(outs[0]) || got.State != Failed || !strings.HasPrefix(got.FailReason, "guard block: "+guardDenial) ||
-			len(got.FailReason) > len("guard block: ")+300 {
+		if !resumed(outs[0]) || got.State != Working || got.GuardBlocks != 1 || got.FailReason != "" || outs[1] != "" {
 			t.Errorf("%s: first stop %q, run %s reason %q", name, outs[0], got.State, got.FailReason)
 		}
 	}
