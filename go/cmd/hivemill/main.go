@@ -83,7 +83,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
-		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run]"
+		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
+		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
 		return cmdGuard(args[1:], stdin, stdout, stderr)
 	}
@@ -392,6 +393,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdDigest(r, args[1:], stdout, stderr)
 	case "obs": // read-only page, JSON portfolio, pull other machines (docs/hivemill-observability.md)
 		return cmdObs(r, args[1:], stdout, stderr)
+	case "waste":
+		return cmdWaste(r, args[1:], stdout, stderr)
 	case "otel":
 		return cmdOtel(r, args[1:], stdout, stderr)
 	case "goal":
