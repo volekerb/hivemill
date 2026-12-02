@@ -32,6 +32,7 @@ type Run struct {
 	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
 	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
+	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
 	State                                                     string // working | gated | judging | judged | merging | merged | failed | reverted | cancelled
 	Round, GateBlocks, GateBlocksTotal, JudgeRounds, CIRounds int

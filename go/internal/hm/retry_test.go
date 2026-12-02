@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -109,12 +110,32 @@ func TestRetryBriefKeepsThePR(t *testing.T) {
 func TestCloseTaskPR(t *testing.T) {
 	r, s, _ := plannerRunner(t, "")
 	id := refileAdd(t, s, "zz-test task", "todo", "[]")
+	setStatus(t, s, id, "cancelled")
 	tk, _ := s.Task(id)
 	var calls []string
+	closed := false
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if args[0] == "api" {
+			if closed {
+				return 0, fakeTransitionJSON("CLOSED", 1), ""
+			}
+			return 0, fakeTransitionJSON("OPEN", 0), ""
+		}
 		calls = append(calls, strings.Join(args, " "))
 		if args[1] == "list" {
 			return 0, "https://github.com/zz-test/www/pull/9\n", ""
+		}
+		if args[1] == "view" {
+			p := openPRof(9, "factory/"+strings.ToLower(id))
+			if closed {
+				p.State = "CLOSED"
+				p.ClosedAt = nowISO()
+			}
+			b, _ := json.Marshal(p)
+			return 0, string(b), ""
+		}
+		if args[1] == "close" {
+			closed = true
 		}
 		return 0, "", ""
 	}
@@ -122,7 +143,7 @@ func TestCloseTaskPR(t *testing.T) {
 	if err != nil || pr != "https://github.com/zz-test/www/pull/9" {
 		t.Fatalf("close: %q %v", pr, err)
 	}
-	if len(calls) != 2 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[1], "pr close https://github.com/zz-test/www/pull/9") {
+	if len(calls) != 4 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[2], "pr close https://github.com/zz-test/www/pull/9") {
 		t.Fatalf("gh calls %q", calls)
 	}
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" }
@@ -159,9 +180,14 @@ func TestRetryRestartsStoppedRun(t *testing.T) {
 	}
 	tk, _ := s.Task(id)
 	prState := "OPEN\n"
-	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, prState, "" }
+	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if !strings.Contains(strings.Join(args, " "), "--head factory/zz-kept") {
+			t.Fatalf("retry checked a different branch: %v", args)
+		}
+		return 0, prState, ""
+	}
 	out, err := r.Retry(id, "zz-test slots are free")
-	if err != nil || !strings.Contains(out, id+" restarted: the stopped run starts on the next pass, on "+taskBranch(tk)+" and its open PR") {
+	if err != nil || !strings.Contains(out, id+" restarted: the stopped run starts on the next pass, on "+"factory/zz-kept and its open PR") {
 		t.Fatalf("restart: %q %v", out, err)
 	}
 	if m := r.retryMark(id); m.N != 0 || m.Note != "zz-test slots are free" {

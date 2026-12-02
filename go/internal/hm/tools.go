@@ -98,27 +98,29 @@ func run(timeout time.Duration, dir, input string, env []string, argv ...string)
 
 // PR is the part of `gh pr view --json` the runner reads.
 type PR struct {
-	Number      int              `json:"number"`
-	State       string           `json:"state"`
-	HeadRefOid  string           `json:"headRefOid"`
-	HeadRefName string           `json:"headRefName"`
-	BaseRefName string           `json:"baseRefName"`
-	Mergeable   string           `json:"mergeable"`
-	IsDraft     bool             `json:"isDraft"`
-	Body        string           `json:"body"`
-	Title       string           `json:"title"`
-	URL         string           `json:"url"`
-	Checks      []map[string]any `json:"statusCheckRollup"`
-	MergeCommit *struct {
+	IsCrossRepository *bool            `json:"isCrossRepository"`
+	Number            int              `json:"number"`
+	State             string           `json:"state"`
+	HeadRefOid        string           `json:"headRefOid"`
+	HeadRefName       string           `json:"headRefName"`
+	BaseRefName       string           `json:"baseRefName"`
+	Mergeable         string           `json:"mergeable"`
+	IsDraft           bool             `json:"isDraft"`
+	Body              string           `json:"body"`
+	Title             string           `json:"title"`
+	URL               string           `json:"url"`
+	Checks            []map[string]any `json:"statusCheckRollup"`
+	MergeCommit       *struct {
 		Oid string `json:"oid"`
 	} `json:"mergeCommit"`
 	MergedAt string `json:"mergedAt"`
+	ClosedAt string `json:"closedAt"`
 }
 
 // PRView reads one PR (one gh call).
 func PRView(t Tools, url string) (*PR, error) {
 	rc, out, errs := t.GH("", "pr", "view", url, "--json",
-		"number,state,headRefOid,headRefName,baseRefName,mergeable,isDraft,body,title,url,statusCheckRollup,mergeCommit,mergedAt")
+		"number,state,isCrossRepository,headRefOid,headRefName,baseRefName,mergeable,isDraft,body,title,url,statusCheckRollup,mergeCommit,mergedAt,closedAt")
 	if rc != 0 {
 		return nil, fmt.Errorf("gh pr view %s: exit %d: %s", url, rc, firstLine(errs))
 	}

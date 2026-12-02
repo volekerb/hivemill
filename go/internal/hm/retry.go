@@ -45,9 +45,17 @@ func taskBranch(t *Task) string {
 	return "factory/" + strings.ToLower(t.ID)
 }
 
+// workBranch is the branch the task's run works on (a re-file's run may continue an older task's), else the task's own.
+func (r *Runner) workBranch(t *Task) string {
+	if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval && run.Branch != "" {
+		return run.Branch
+	}
+	return taskBranch(t)
+}
+
 // TaskPR is the open PR of the task's branch ("": none, or gh failed).
 func (r *Runner) TaskPR(t *Task) string {
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", taskBranch(t), "--state", "open", "--json", "url", "-q", ".[0].url")
+	rc, out, _ := r.listOpenPR(t.GHRepo, r.workBranch(t))
 	if rc != 0 {
 		return ""
 	}
@@ -147,7 +155,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 			return "", err
 		}
 	} else if old.State == Cancelled { // no pass watches a stopped run, so its PR may have been closed or merged since
-		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", taskBranch(t), "--state", "all", "--json", "state",
+		rc, out, errs := r.Tools.GH("", "pr", "list", "-R", t.GHRepo, "--head", r.workBranch(t), "--state", "all", "--json", "state",
 			"-q", ".[0].state")
 		if rc != 0 {
 			return "", fmt.Errorf("%w: cannot read %s's PR (gh exited %d: %s): try again", ErrRefused, id, rc, strings.TrimSpace(errs))
@@ -194,14 +202,14 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	_ = r.Log.Emit("task.retried", old, Event{Data: map[string]any{"attempt": m.N + 1, "failed": truncate(old.FailReason, 300),
 		"note": truncate(m.Note, 300), "stopped": stopped}})
 	if stopped {
-		on := taskBranch(t)
+		on := r.workBranch(t)
 		if pr == "OPEN" {
 			on += " and its open PR"
 		}
 		return fmt.Sprintf("%s restarted: the stopped run starts on the next pass, on %s\n", id, on), nil
 	}
 	return fmt.Sprintf("%s retried: attempt %d of %d starts on the next pass, on %s and its open PR\n", id, m.N+1, max+1,
-		taskBranch(t)), nil
+		r.workBranch(t)), nil
 }
 
 func (r *Runner) saveRetry(id string, m retryMark) error {
@@ -231,16 +239,76 @@ func retryBrief(attempt int, old *Run, branch, pr, note string) string {
 	return b.String()
 }
 
-// CloseTaskPR closes the open PR of a cancelled task with a comment, keeping the branch ("" = none was open).
+// CloseTaskPR closes the open PR of a cancelled task with a comment, keeping the branch ("" = none was closed). The
+// close is recorded as the runner's own, so a re-file reopens that PR, and a PR another run works on stays open.
 func (r *Runner) CloseTaskPR(t *Task) (string, error) {
+	run, err := r.Store.Run(t.ID)
+	if err != nil {
+		return "", err
+	}
+	if run != nil {
+		if run.Eval {
+			return "", fmt.Errorf("%w: evaluation PR lifecycle is managed separately", ErrRefused)
+		}
+		_, closed, err := r.closePR(run, t.ID+" was cancelled.", "")
+		return closed, err
+	}
+	own := r.lock(t.ID, false)
+	if own == nil {
+		return "", fmt.Errorf("%w: cannot acquire task lock; PR left open", ErrRefused)
+	}
+	defer own.Close()
+	if current, err := r.Store.Run(t.ID); err != nil {
+		return "", err
+	} else if current != nil {
+		return "", fmt.Errorf("%w: run appeared during cancellation; retry after checking its state", ErrRefused)
+	}
 	pr := r.TaskPR(t)
 	if pr == "" {
 		return "", nil
+	}
+	l := r.lock(prLock, true)
+	if l == nil {
+		return "", fmt.Errorf("%w: cannot acquire PR coordination lock; PR left open", ErrRefused)
+	}
+	defer l.Close()
+	if user, err := r.branchUser(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || user != "" {
+		return "", err
+	}
+	view, err := PRView(r.Tools, pr)
+	if err != nil {
+		return "", err
+	}
+	if !ownedContinuationPR(view, t.GHRepo, taskBranch(t)) || view.State != "OPEN" {
+		return "", nil
+	}
+	current, err := r.Store.Task(t.ID)
+	if err != nil {
+		return "", err
+	}
+	if current.Status != "cancelled" || current.GHRepo != t.GHRepo || taskBranch(current) != taskBranch(t) {
+		return "", nil
+	}
+	before, err := readPRTransition(r.Tools, pr)
+	if err != nil {
+		return "", err
+	}
+	if before.State != "OPEN" {
+		return "", nil
+	}
+	if err := r.Store.SetMeta(prClosedKey+pr, ""); err != nil {
+		return "", err
 	}
 	rc, _, errs := r.Tools.GH("", "pr", "close", pr, "-R", t.GHRepo, "-c",
 		"Closing: task "+t.ID+" was cancelled in hivemill, so no run will merge this PR. The branch is kept.")
 	if rc != 0 {
 		return pr, fmt.Errorf("gh pr close %s exited %d: %s", pr, rc, strings.TrimSpace(errs))
+	}
+	if err := r.Store.TaskPR(t.ID, pr, ""); err != nil {
+		return pr, fmt.Errorf("PR closed remotely but task metadata could not be saved: %w", err)
+	}
+	if err := r.rememberPRClose(pr, t.GHRepo, taskBranch(t), before); err != nil {
+		return pr, err
 	}
 	return pr, nil
 }

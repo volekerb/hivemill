@@ -669,6 +669,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
+	r.closeSuperseded(run)
 	r.GoalCheck(run)
 }
 
