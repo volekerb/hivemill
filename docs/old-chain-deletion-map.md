@@ -586,3 +586,22 @@ Coverage mapping:
   option-like refs in both positions.
 
 No runtime code, rules, role assets, or guard policies change.
+
+
+### Native researcher skill contracts
+
+Removed `test_research_skills.py` (11 methods) and its timing entry after the
+original suite passed. No role, skill, plugin metadata, or golden asset changed.
+The three native tests in `guard/research_skills_test.go` retain every contract:
+
+- `TestResearchSkillStructure`: exact skill entries, six front-matter names and
+  triggers, ordered-step instruction, 60-line budget, evidence-review placement.
+- `TestResearchSkillSafetyAndRigor`: exact untrusted-content and no-install rules,
+  one occurrence of each rigor phrase, forbidden actions in all Markdown, and
+  Markdown/JSON-only plugin files.
+- `TestResearchSkillMethodsAndReport`: all delivery and benchmarking phrases,
+  comparison choices, authoring-guide reference, exact report-heading order,
+  and matching researcher prompt headings.
+
+Historical command phrases are checked as retained asset text, not executed or
+claimed as native commands. This removes one direct legacy harness import.
