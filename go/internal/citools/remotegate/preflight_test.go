@@ -52,16 +52,20 @@ func (f *fixture) write(p, s string, mode os.FileMode) {
 		f.t.Fatal(err)
 	}
 }
+func (f *fixture) environment() []string {
+	env := []string{"PATH=" + f.stub + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid", "SSH_CALL_LOG=" + f.log, "LC_ALL=C"}
+	for k, v := range f.vars {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
 func (f *fixture) command(name string, args ...string) (string, int) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = f.repo
-	c.Env = []string{"PATH=" + f.stub + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.invalid", "SSH_CALL_LOG=" + f.log, "LC_ALL=C"}
-	for k, v := range f.vars {
-		c.Env = append(c.Env, k+"="+v)
-	}
+	c.Env = f.environment()
 	out, err := c.CombinedOutput()
 	if ctx.Err() != nil {
 		f.t.Fatalf("command timed out: %s %s", name, out)

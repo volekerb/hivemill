@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+func runtimeFixture(t *testing.T) *fixture {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux driver uses /proc and native supervisor")
+	}
+	f := transportFixture(t, "0")
+	_, source, _, _ := runtime.Caller(0)
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
+	copyFile := func(src, dst string) {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.write(dst, string(b), 0700)
+	}
+	copyFile(filepath.Join(root, "ci/remote_gate_driver.sh"), filepath.Join(f.root, "ci/remote_gate_driver.sh"))
+	sources, err := filepath.Glob(filepath.Join(root, "go/cmd/gate-supervisor/*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range sources {
+		if !strings.HasSuffix(src, "_test.go") {
+			copyFile(src, filepath.Join(f.root, "go/cmd/gate-supervisor", filepath.Base(src)))
+		}
+	}
+	return f
+}
+
 // Run the actual trusted driver and supervisor. Only SSH and the proposed
 // project's Go commands are stand-ins; the supervisor uses the real toolchain.
 func TestDriverRuntimeEnvironment(t *testing.T) {
@@ -19,26 +47,7 @@ func TestDriverRuntimeEnvironment(t *testing.T) {
 	}
 	for _, host := range []string{"gate-host", "local"} {
 		t.Run(host, func(t *testing.T) {
-			f := transportFixture(t, "0")
-			_, source, _, _ := runtime.Caller(0)
-			root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
-			copyFile := func(src, dst string) {
-				b, err := os.ReadFile(src)
-				if err != nil {
-					t.Fatal(err)
-				}
-				f.write(dst, string(b), 0700)
-			}
-			copyFile(filepath.Join(root, "ci/remote_gate_driver.sh"), filepath.Join(f.root, "ci/remote_gate_driver.sh"))
-			sources, err := filepath.Glob(filepath.Join(root, "go/cmd/gate-supervisor/*.go"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, src := range sources {
-				if !strings.HasSuffix(src, "_test.go") {
-					copyFile(src, filepath.Join(f.root, "go/cmd/gate-supervisor", filepath.Base(src)))
-				}
-			}
+			f := runtimeFixture(t)
 			f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
 case "$*" in
  *gate-supervisor*) exec %q "$@" ;;
