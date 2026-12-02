@@ -24,26 +24,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// realpath resolves symlinks of the longest existing prefix of p, like Python's os.path.realpath.
-func realpath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return filepath.Clean(p)
-	}
-	rest := ""
-	cur := abs
-	for {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(r, rest)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-		cur = parent
-	}
-}
+// realpath shares the exporter's component-wise, dangling-link-aware resolution.
+func realpath(p string) string { resolved, _ := freshexport.ResolvePath(p); return resolved }
 
 // LiveHomes returns the live factory homes: <base>/factory plus the one absolute line of <base>/.config/factory/live_home.
 func LiveHomes(base string) map[string]bool {
@@ -63,7 +45,10 @@ func CheckHome(envHome string, homes map[string]bool) (string, string) {
 	if envHome == "" {
 		return "", "FACTORY_HOME is unset or empty: set it to a fresh temp dir"
 	}
-	home := realpath(envHome)
+	home, err := freshexport.ResolvePath(envHome)
+	if err != nil {
+		return "", "FACTORY_HOME cannot be resolved: " + err.Error()
+	}
 	if homes[home] {
 		return "", fmt.Sprintf("FACTORY_HOME %s is a live factory home: use a fresh temp dir", home)
 	}

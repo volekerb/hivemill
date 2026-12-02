@@ -1,22 +1,22 @@
 package main
 
 import (
-	"bytes"
+	"database/sql"
 	"encoding/json"
-	"errors"
+	_ "modernc.org/sqlite"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The rules of section 4 (Edit/Write persist rules, Read/Grep terms rule, the decisions that read the factory DB and
 // are the Python hook's), through the real binary. Each payload is also run through the Python hook and must give
 // the same exit and stderr.
 
-const pyHook = "../../../roles/hooks/worker-guard.py"
+const pyHook = "../../../roles/hooks/worker-guard"
 
 func hasEnv(env []string, name string) bool {
 	for _, e := range env {
@@ -34,7 +34,7 @@ func absHook(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); err != nil {
-		t.Fatalf("the Python hook is needed for the delegation tests: %v", err)
+		t.Fatalf("the checkout marker is needed: %v", err)
 	}
 	return p
 }
@@ -53,31 +53,6 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func callPython(t *testing.T, hook string, stdin []byte, env []string, args ...string) (int, string) {
-	t.Helper()
-	if !hasEnv(env, "FACTORY_HOME") {
-		env = append([]string{"FACTORY_HOME=" + t.TempDir()}, env...)
-	}
-	if !hasEnv(env, "PATH") {
-		env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
-	}
-	cmd := exec.Command("python3", append([]string{hook}, args...)...)
-	cmd.Env = env
-	cmd.Stdin = bytes.NewReader(stdin)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return 0, stderr.String()
-	case errors.As(err, &ee):
-		return ee.ExitCode(), stderr.String()
-	}
-	t.Fatal(err)
-	return -1, ""
-}
-
 // seedDB creates a factory DB in a new temp home with the given statements (sqlite is Python's: the Go binary
 // opens none) and returns the home.
 func seedDB(t *testing.T, stmts ...string) string {
@@ -86,32 +61,50 @@ func seedDB(t *testing.T, stmts ...string) string {
 	if err := os.MkdirAll(filepath.Join(home, "db"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// the statements seed the DB the Python hook reads; the same rows go to the export file the Go binary reads
-	// (what the tick's write_guard_export does on a real home), so both see one source
-	script := `import datetime, json, os, sqlite3, sys
-home = sys.argv[1]
-con = sqlite3.connect(os.path.join(home, "db", "factory.db"))
-for s in sys.argv[2:]:
-    con.execute(s)
-con.commit()
-def rows(q):
-    try:
-        return con.execute(q).fetchall()
-    except sqlite3.Error:
-        return []
-doc = {"version": 1, "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-       "config": {k: v for k, v in rows("SELECT key, value FROM config")},
-       "agent_goals": {n: g for n, g in rows("SELECT name, goal_id FROM agents") if g},
-       "task_worktrees": {i: w for i, w in rows("SELECT id, worktree FROM tasks") if w}}
-os.makedirs(os.path.join(home, "run"), exist_ok=True)
-with open(os.path.join(home, "run", "guard-export.json"), "w") as fh:
-    json.dump(doc, fh)
-con.close()
-`
-	out, err := exec.Command("python3", append([]string{"-I", "-c", script, home}, stmts...)...).CombinedOutput()
+	db, err := sql.Open("sqlite", filepath.Join(home, "db/factory.db"))
 	if err != nil {
-		t.Fatalf("seeding the DB: %v\n%s", err, out)
+		t.Fatal(err)
 	}
+	defer db.Close()
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(query string) map[string]string {
+		out := map[string]string{}
+		r, err := db.Query(query)
+		if err != nil {
+			return out
+		}
+		defer r.Close()
+		for r.Next() {
+			var k string
+			var v sql.NullString
+			if err := r.Scan(&k, &v); err != nil {
+				t.Fatal(err)
+			}
+			if v.Valid && v.String != "" {
+				out[k] = v.String
+			}
+		}
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	doc := map[string]any{"version": 1, "generated_at": time.Now().UTC().Format(time.RFC3339), "config": rows("SELECT key,value FROM config"), "agent_goals": rows("SELECT name,goal_id FROM agents"), "task_worktrees": rows("SELECT id,worktree FROM tasks")}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "run/guard-export.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	return home
 }
 
@@ -130,16 +123,10 @@ func withTerms(t *testing.T, env ...string) []string {
 	return append(env, "SCRUB_TERMS_"+"FILE="+f)
 }
 
-// same runs payload through the Go binary (with --py-hook) and through the Python hook and requires the same exit
-// and stderr; it returns the exit.
-func same(t *testing.T, hook string, payload []byte, env []string, role string) (int, string) {
+// runGuard checks a payload through the real Go entry point. Callers assert the expected verdict.
+func runGuard(t *testing.T, hook string, payload []byte, env []string, role string) (int, string) {
 	t.Helper()
-	code, stderr := call(t, payload, env, "--role", role, "--py-hook", hook)
-	pyCode, pyStderr := callPython(t, hook, payload, env, "--role", role)
-	if pyCode != code || pyStderr != stderr {
-		t.Errorf("%s as %s: go exit %d %q, python exit %d %q", payload, role, code, stderr, pyCode, pyStderr)
-	}
-	return code, stderr
+	return call(t, payload, env, "--role", role, "--py-hook", hook)
 }
 
 // Edit/Write payloads: a write to a shell init file is refused, a write under the worktree is allowed (acceptance 5).
@@ -170,7 +157,7 @@ func TestEditWriteThroughBinary(t *testing.T) {
 		if c.tool == "NotebookEdit" {
 			payload = `{"tool_name":"NotebookEdit","tool_input":{"notebook_path":` + jsonString(c.path) + `}}`
 		}
-		if code, stderr := same(t, hook, []byte(payload), nil, "coder"); code != c.code {
+		if code, stderr := runGuard(t, hook, []byte(payload), nil, "coder"); code != c.code {
 			t.Errorf("%s: exit %d %q, want %d", c.name, code, stderr, c.code)
 		}
 	}
@@ -198,7 +185,7 @@ func TestTermsToolThroughBinary(t *testing.T) {
 		{`{"tool_name":"Read","tool_input":{}}`, "coder", 2},
 		{`{"tool_name":"Read","tool_input":{"file_path":"/etc/hostname"}}`, "coder", 0},
 	} {
-		if code, stderr := same(t, hook, []byte(c.payload), env, c.role); code != c.code {
+		if code, stderr := runGuard(t, hook, []byte(c.payload), env, c.role); code != c.code {
 			t.Errorf("%s as %s: exit %d %q, want %d", c.payload, c.role, code, stderr, c.code)
 		}
 	}
@@ -225,7 +212,7 @@ func TestOwnGoalFromExport(t *testing.T) {
 		{"factory task show T-1", "coder-t-9", 0},
 	} {
 		env := withTerms(t, "FACTORY_HOME="+home, "FACTORY_AGENT="+c.agent)
-		if code, stderr := same(t, hook, bashPayload(c.cmd), env, "coder"); code != c.code {
+		if code, stderr := runGuard(t, hook, bashPayload(c.cmd), env, "coder"); code != c.code {
 			t.Errorf("%q as %s: exit %d %q, want %d", c.cmd, c.agent, code, stderr, c.code)
 		}
 		code, stderr := call(t, bashPayload(c.cmd), env, "--role", "coder", "--py-hook", missing)
@@ -299,7 +286,7 @@ func TestPmReadOnlyAllows(t *testing.T) {
 	} {
 		env := []string{"FACTORY_HOME=" + home, "FACTORY_AGENT=" + c.agent, "HOME=" + work, "SCRUB_TERMS_" + "FILE=" + terms}
 		payload := []byte(`{"tool_name":"Bash","tool_input":{"command":` + jsonString(c.cmd) + `},"cwd":` + jsonString(work) + `}`)
-		if code, stderr := same(t, hook, payload, env, c.role); code != c.code {
+		if code, stderr := runGuard(t, hook, payload, env, c.role); code != c.code {
 			t.Errorf("%q as %s/%s: exit %d %q, want %d", c.cmd, c.role, c.agent, code, stderr, c.code)
 		}
 	}
@@ -326,21 +313,21 @@ func TestUvRunnersWithSeededTestSandbox(t *testing.T) {
 				want int
 			}{{on, 2}, {off, 0}} {
 				env := withTerms(t, "FACTORY_HOME="+w.home)
-				if code, stderr := same(t, hook, bashPayload(c), env, role); code != w.want {
+				if code, stderr := runGuard(t, hook, bashPayload(c), env, role); code != w.want {
 					t.Errorf("%s %q (home %s): exit %d %q, want %d", role, c, w.home, code, stderr, w.want)
 				}
 			}
 		}
 		for _, c := range allowed {
 			env := withTerms(t, "FACTORY_HOME="+on)
-			if code, stderr := same(t, hook, bashPayload(c), env, role); code != 0 {
+			if code, stderr := runGuard(t, hook, bashPayload(c), env, role); code != 0 {
 				t.Errorf("%s %q: exit %d %q, want 0", role, c, code, stderr)
 			}
 		}
 	}
 	// other roles are not routed
 	env := withTerms(t, "FACTORY_HOME="+on)
-	if code, stderr := same(t, hook, bashPayload("uvx pytest"), env, "pm"); code != 0 {
+	if code, stderr := runGuard(t, hook, bashPayload("uvx pytest"), env, "pm"); code != 0 {
 		t.Errorf("pm uvx pytest: exit %d %q, want 0", code, stderr)
 	}
 }
@@ -361,7 +348,13 @@ func TestPublicTextAndPushPinDelegate(t *testing.T) {
 			"gh api repos/o/r/issues -f title=t", "git status", "git push origin HEAD:factory/t-9"} {
 			env := withTerms(t, "FACTORY_HOME="+home, "FACTORY_AGENT=coder-t-9")
 			payload := []byte(`{"tool_name":"Bash","tool_input":{"command":` + jsonString(cmd) + `},"cwd":` + jsonString(wt) + `}`)
-			same(t, hook, payload, env, "coder")
+			want := 0
+			if home == on && cmd == "git push origin HEAD:factory/t-9" {
+				want = 2
+			}
+			if code, stderr := runGuard(t, hook, payload, env, "coder"); code != want {
+				t.Errorf("%q: exit %d %s, want %d", cmd, code, stderr, want)
+			}
 		}
 	}
 }
@@ -390,7 +383,7 @@ func TestTermsFileKnownOnlyToTheDB(t *testing.T) {
 		{`{"tool_name":"Read","tool_input":{"file_path":"/etc/hostname"}}`, "qa", 0},
 		{`{"tool_name":"Grep","tool_input":{"pattern":"x","path":` + jsonString(dir) + `}}`, "reviewer", 2},
 	} {
-		if code, stderr := same(t, hook, []byte(c.payload), env, c.role); code != c.code {
+		if code, stderr := runGuard(t, hook, []byte(c.payload), env, c.role); code != c.code {
 			t.Errorf("%s as %s: exit %d %q, want %d", c.payload, c.role, code, stderr, c.code)
 		}
 	}

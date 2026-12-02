@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -63,45 +62,6 @@ func renderRole(srcHome string, e Env, role string) (string, error) {
 		return "", fmt.Errorf("%s has an unknown @FACTORY_ token", src)
 	}
 	return text, nil
-}
-
-// TrustClone pre-registers workspace trust for a clone under <home>/worktrees in ~/.claude.json, so no trust dialog
-// blocks the session. Only that project's entry is added; numbers keep their exact text.
-func TrustClone(e Env, clone string) error {
-	wt := filepath.Join(e.Home, "worktrees") + string(os.PathSeparator)
-	if !strings.HasPrefix(clone, wt) {
-		return fmt.Errorf("refused: %s is not under %s", clone, wt)
-	}
-	return trustPath(e, clone)
-}
-
-// trustPath adds one project entry with workspace trust to ~/.claude.json (nothing else changes).
-func trustPath(e Env, clone string) error {
-	path := filepath.Join(e.UserHome, ".claude.json")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	cur := map[string]any{}
-	if err := dec.Decode(&cur); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	projects, _ := cur["projects"].(map[string]any)
-	if projects == nil {
-		projects = map[string]any{}
-	}
-	if _, ok := projects[clone]; ok {
-		return nil
-	}
-	projects[clone] = map[string]any{"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}
-	cur["projects"] = projects
-	out, err := json.MarshalIndent(cur, "", " ")
-	if err != nil {
-		return err
-	}
-	return writeFile(path, string(out)+"\n", 0o600)
 }
 
 // Launch is one interactive Claude Code session started in an hc terminal (never `claude -p`).

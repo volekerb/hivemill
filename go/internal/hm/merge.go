@@ -29,14 +29,16 @@ type MergeInput struct {
 	BehindOK       bool     `json:"behind_ok"` // stale_policy behind_ok holds: merge behind main without a refresh (docs/stale-policy.md)
 	Frozen         bool     `json:"frozen"`
 	RedMain        bool     `json:"red_main"`
-	FixTask        bool     `json:"fix_task"` // this task is the named red-main fix task
-	MainRun        string   `json:"main_run"` // newest main push run for main's head: green | red | pending | none | unknown
+	FixTask        bool     `json:"fix_task"`          // this task is the named red-main fix task
+	MainCI         bool     `json:"main_ci,omitempty"` // the red-main record is from gate_cmd on main
+	MainRun        string   `json:"main_run"`          // newest main push run for main's head: green | red | pending | none | unknown
 	IdentityOK     bool     `json:"identity_ok"`
 	PublicTextOK   bool     `json:"public_text_ok"`
 	PublicTextNote string   `json:"public_text_note,omitempty"`
-	Train          bool     `json:"train,omitempty"`   // this merge may go out while main's push run is pending
-	Files          []string `json:"files,omitempty"`   // the files the PR changes, for the merge train
-	T3Auto         bool     `json:"t3_auto,omitempty"` // t3_auto_merge is on and the task has no manual: criterion
+	Train          bool     `json:"train,omitempty"`         // this merge may go out while main's push run is pending
+	Files          []string `json:"files,omitempty"`         // the files the PR changes, for the merge train
+	TierApproved   bool     `json:"tier_approved,omitempty"` // the owner approved the tier hold of this head
+	T3Auto         bool     `json:"t3_auto,omitempty"`       // t3_auto_merge is on and the task has no manual: criterion
 }
 
 // MergeDecision is what to do now.
@@ -81,9 +83,12 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"hold", "required checks missing: " + strings.Join(in.MissingChecks, ", ")}
 	case in.Tier == "":
 		return MergeDecision{"block", "the risk tier cannot be decided; the owner merges"}
-	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && in.T3Auto):
+	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved)):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
+		if in.MainCI {
+			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
+		}
 		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
@@ -116,7 +121,14 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 		return in, nil, err
 	}
 	if none {
-		in.CI, _ = run.LocalCI.verdict(pr.HeadRefOid) // read only: Merge runs gate_cmd, the dry run never does
+		cmd, limit, e := r.readPRGate(run.Project)
+		if e != nil {
+			return in, nil, e
+		}
+		in.CI = "pending"
+		if run.LocalCI.matches(pr.HeadRefOid, cmd, limit) || run.LocalCI.blocked(pr.HeadRefOid) {
+			in.CI, _ = run.LocalCI.verdict(pr.HeadRefOid)
+		} // read only: a changed command is pending; Merge requests its new job
 	} else {
 		in.CI, _ = CIVerdict(pr.Checks)
 		in.Required, in.MissingChecks = r.missingChecks(run.Task, pr.Checks) // required checks are PR checks
@@ -129,6 +141,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	if st, red := r.Store.RedMain(slug); red && r.Store.FactoryCfg("red_main_freeze") == "1" {
 		in.RedMain = true
 		in.FixTask = fmt.Sprint(st["task"]) == run.Task
+		in.MainCI = st["by"] == mainCIBy || st["main_failures"] != nil
 	}
 	wt, base := run.coordWT(), run.Base
 	r.Tools.Git(wt, "fetch", "-q", "origin", base)
@@ -145,6 +158,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 			in.BehindOK = r.behindOK(run.Repo, wt, base, pr.HeadRefOid)
 		}
 	}
+	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
 		in.Tier = r.tierOf(t.Project, wt, base, pr.HeadRefOid)
 		auto, err := r.Store.CfgErr("t3_auto_merge")
@@ -269,6 +283,7 @@ func (r *Runner) Merge(run *Run) {
 		run.MergeHold = err.Error()
 		return
 	}
+	run.pr, run.prRead = pr, true
 	d := Decide(in)
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
@@ -285,6 +300,10 @@ func (r *Runner) Merge(run *Run) {
 			r.endCIWait(run) // the result is in, whoever read it
 		}
 		r.postLocalCI(run)
+		if run.LocalCI.blocked(in.Head) {
+			r.holdGateTimeout(run)
+			return
+		}
 		if d.Why == ciPending {
 			return
 		}
@@ -330,7 +349,7 @@ func (r *Runner) Merge(run *Run) {
 			return
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
-		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+r.pushAndStop(run.Project)+".")
+		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
 	case "refresh":
 		// before the slot: a run that cannot refresh must not take it
 		if r.queueSlow {
@@ -384,7 +403,7 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return len(limits) > 0, limits, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
-	if in.Tier != "T3" || !in.T3Auto || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
+	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
 		return false, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}
@@ -468,7 +487,7 @@ func (r *Runner) hold(run *Run, why string) {
 	}
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-held", why)
-	_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": run.PRURL}})
+	_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": run.PRURL, "attempt": run.Dispatched}})
 }
 
 // heldForOwner: a held run, or a run failed by the older binary on an owner-only merge block.
@@ -485,8 +504,12 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if run.State != Held || head != run.JudgeHead {
 		return
 	}
-	// only a rejecting (HOLD) verdict needs the approval; once it is "pass" a run held again is not approved again
-	if v, _, err := r.Store.LaneVerdict(run.Task, head); err != nil || v != "fail" {
+	r.reopenOwnerOnly(run)
+	// a rejecting (HOLD) verdict needs the approval; so does a passing verdict held only for the tier. A run with a
+	// pass held for another reason is not approved here.
+	v, _, err := r.Store.LaneVerdict(run.Task, head)
+	tierHold := v == "pass" && tierHoldReason(run.MergeHold)
+	if err != nil || (v != "fail" && !tierHold) {
 		return
 	}
 	s, err := r.sq()
@@ -497,17 +520,27 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
-	since, _ := time.Parse(time.RFC3339, run.Dispatched)
+	since, err := time.Parse(time.RFC3339, run.Dispatched)
+	if err != nil {
+		return
+	}
+	// the planner's approval covers a judge HOLD and a tier hold (owner 2026-12-02: the planner acts like the old boss);
+	// a T3 hard limit is the owner's alone
+	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits")
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
-		if a.Ref != heldRef(run) || a.AnsweredBy != "owner" || !approvalRe.MatchString(a.Answer) || err != nil || at.Before(since) {
+		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
+		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (a.AnsweredBy == PlannerName && !ownerOnly)) || !approvalRe.MatchString(a.Answer) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
-		why := fmt.Sprintf("the owner approved the hold (question #%d, by %s)", a.ID, a.AnsweredBy)
+		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, "pass", why, a.AnsweredBy); err != nil {
 			r.printf("%s: %v\n", run.Task, err)
 			return
+		}
+		if tierHold {
+			run.TierApproved = head
 		}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -520,12 +553,19 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // checkHeld finishes a held run whose PR the owner merged, fails one whose PR was closed, and sends an approved one on
 // to the merge.
 func (r *Runner) checkHeld(run *Run) {
+	if run.PRURL == "" && run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		run.PRURL = r.headPR(run, run.LocalCI.Head) // not found when it was held; it may be merged or closed by now
+	}
 	if run.PRURL == "" {
 		return
 	}
+	r.reopenOwnerOnly(run)
 	pr, err := r.prView(run)
 	if err != nil {
 		return
+	}
+	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
+		r.postLocalCI(run) // posted once: this is for a post that failed, or had no PR yet
 	}
 	switch pr.State {
 	case "MERGED":
@@ -556,6 +596,7 @@ func (r *Runner) refresh(run *Run) {
 	}
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
+	// An approval authorizes only its exact head, not a clean merge of a newer base.
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)
@@ -620,10 +661,12 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		data["unattended"] = true
 	}
 	_ = r.Log.Emit("pr.merged", run, Event{Data: data})
+	r.lessonsAfterMerge(run)
 	if !rejudging {
 		r.reportUnasked(run, pr.HeadRefOid)
 	}
 	r.checkMergeCommit(run)
+	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
 	r.GoalCheck(run)
@@ -681,7 +724,8 @@ func (r *Runner) RevertCheck() error {
 			continue
 		}
 		st, red := r.Store.RedMain(strings.ToLower(x.Repo))
-		if !red || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
+		// a record of the main gate job ("by" set) is not auto-reverted: it may cover several merges, or a flake
+		if !red || st["by"] != nil || st["main_failures"] != nil || r.culprit(x.Repo, x.Base, fmt.Sprint(st["sha"])) != x.MergeSHA {
 			continue
 		}
 		newer := false
@@ -891,4 +935,33 @@ func (r *Runner) refreshHolder(run *Run) string {
 	}
 	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
 	return ""
+}
+
+// reopenOwnerOnly puts a planner approval of an owner-only hold (a T3 hard limit)
+// back in the owner's queue: the planner may not settle it, and a closed question would strand the run.
+func (r *Runner) reopenOwnerOnly(run *Run) {
+	if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
+		return
+	}
+	s, err := r.sq()
+	if err != nil {
+		return
+	}
+	asks, err := s.Asks("answered")
+	if err != nil {
+		return
+	}
+	since, err := time.Parse(time.RFC3339, run.Dispatched)
+	if err != nil {
+		return
+	}
+	for _, a := range asks {
+		asked, err := time.Parse(time.RFC3339, a.Asked)
+		if a.AnsweredBy != PlannerName || a.Ref != heldRef(run) || err != nil || asked.Before(since) || !approvalRe.MatchString(a.Answer) {
+			continue
+		}
+		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, PlannerName); e == nil {
+			r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner approved question #%d, but %s is owner-only: it is open again for the owner", a.ID, run.Task))
+		}
+	}
 }

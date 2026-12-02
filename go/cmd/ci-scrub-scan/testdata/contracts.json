@@ -1,0 +1,128 @@
+{
+  "TestScrubParityErrors/00": {
+    "Input": "a95abbe859bb6e1cb58b30bf86679ddde55cee9f040a1799ee23b9e4dd24f666",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityErrors/01": {
+    "Input": "359f735c45adf540da5a7e1eb013547c563011982cb0f7500e5a5c4c7a1e42ab",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityErrors/02": {
+    "Input": "cb00d828b79794dd92128c16bc9349b821a779352c9f3bc8a66a734a149e4040",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityErrors/03": {
+    "Input": "8cf581f4243038e8663f3b88718d9fbee1d7a638036b0545a190093dfd597db7",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityErrors/04": {
+    "Input": "ba6263c9cf3dc8668fa91453dc0d13e94a5223cb13f6bf2c4009b86b543a0db5",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityErrors/05": {
+    "Input": "c868d6230755527fae9059bbc70cb323ca9710e82227285cc4466e2282a246c2",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityHistory/00": {
+    "Input": "cd20663d1034ae450c4446a4502b002019d78f90c877f83f977f8b2cd084087d",
+    "Code": 1,
+    "Stdout": "owner-term <second-commit>:author owner-term#2\ngeneric-secret <second-commit>:README.md secr***\nowner-term <first-commit>:message owner-term#2\nrfc1918 <first-commit>:message 10.1***\nenv-file <first-commit>:.env (path name) .e***\nemail <first-commit>:README.md caro***\nowner-term <first-commit>:bin.dat owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt (path name) owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt owner-term#2\nowner-term ref:refs/heads/owner-term#2-branch owner-term#2\nowner-term tag:refs/tags/v1 owner-term#1\n  email: 1\n  env-file: 1\n  generic-secret: 1\n  owner-term: 7\n  rfc1918: 1\n11 hits\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\n"
+  },
+  "TestScrubParityHistory/01": {
+    "Input": "321acbd0f77b84e0592cb61f455aabf1ebce4be0c04583da9bc559153e57b93a",
+    "Code": 1,
+    "Stdout": "owner-term <second-commit>:author owner-term#2\ngeneric-secret <second-commit>:README.md secr*** sha256=7c4d8d5b68383fddb4915026c2bf52488c943d1b29874df54ae98652718098c0\nowner-term <first-commit>:message owner-term#2\nrfc1918 <first-commit>:message 10.1***\nenv-file <first-commit>:.env (path name) .e***\nemail <first-commit>:README.md caro*** sha256=1e33dd6cabc5f6b85e63fec37168ba5852fb28104d6869a4a8e004d3a39e56d1\nowner-term <first-commit>:bin.dat owner-term#2 sha256=f6a9fda3d2c918687951ab024980e33589f6e870a087fbe795f4e3ea6b68c43b\nowner-term <first-commit>:dir/owner-term#2 notes.txt (path name) owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt owner-term#2 sha256=c12dc6c01d8c6707ca3267e67f2c9938802f7363863676415252b66bd0522a9a\nowner-term ref:refs/heads/owner-term#2-branch owner-term#2\nowner-term tag:refs/tags/v1 owner-term#1\n  email: 1\n  env-file: 1\n  generic-secret: 1\n  owner-term: 7\n  rfc1918: 1\n11 hits\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\n"
+  },
+  "TestScrubParityHistory/02": {
+    "Input": "e14bce414034a682c9f13047ac99f12ec7f0ea221c2e3d8f5f5d046cc59cf1bd",
+    "Code": 1,
+    "Stdout": "owner-term <second-commit>:author owner-term#2\ngeneric-secret <second-commit>:README.md secr***\nowner-term <first-commit>:message owner-term#2\nrfc1918 <first-commit>:message 10.1***\nenv-file <first-commit>:.env (path name) .e***\nowner-term <first-commit>:bin.dat owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt (path name) owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt owner-term#2\nowner-term ref:refs/heads/owner-term#2-branch owner-term#2\nowner-term tag:refs/tags/v1 owner-term#1\n  env-file: 1\n  generic-secret: 1\n  owner-term: 7\n  rfc1918: 1\n10 hits not allowlisted, 1 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: unused history allowlist entry gone.txt:email:aaaaaaaaaaaa...\n"
+  },
+  "TestScrubParityHistory/03": {
+    "Input": "4fd7355cd7e04d2c391e72b827901268bee8695fd2c453c2d1777538e2649692",
+    "Code": 1,
+    "Stdout": "owner-term <second-commit>:author owner-term#2\ngeneric-secret <second-commit>:README.md secr***\nowner-term <first-commit>:message owner-term#2\nrfc1918 <first-commit>:message 10.1***\nenv-file <first-commit>:.env (path name) .e***\nemail <first-commit>:README.md caro***\nowner-term <first-commit>:bin.dat owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt (path name) owner-term#2\nowner-term <first-commit>:dir/owner-term#2 notes.txt owner-term#2\n  email: 1\n  env-file: 1\n  generic-secret: 1\n  owner-term: 5\n  rfc1918: 1\n9 hits\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\n"
+  },
+  "TestScrubParityHistory/04": {
+    "Input": "a4b4162ba8055139f47d752b6b1a92906c7724e81eb57db1907c270a590792c0",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityHistory/05": {
+    "Input": "a4b4162ba8055139f47d752b6b1a92906c7724e81eb57db1907c270a590792c0",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityHistory/06": {
+    "Input": "a4b4162ba8055139f47d752b6b1a92906c7724e81eb57db1907c270a590792c0",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityHistory/07": {
+    "Input": "e30a89b0e01749684dc088875208a4d9768109da2467a0e7891087d533657b41",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestScrubParityPath/00": {
+    "Input": "a71dc47fd7caefd261514c39485c001c193a8b359a81b63d6b84f47ac302245b",
+    "Code": 1,
+    "Stdout": "owner-term blocked.txt:2 owner-term#2\nowner-term blocked.txt:3 owner-term#1\nhome-path blocked.txt:4 /hom***\ncgnat blocked.txt:5 100.***\ngithub-token blocked.txt:7 ghp_***\nhigh-entropy-id blocked.txt:7 ghp_***\ngeneric-secret blocked.txt:8 api_***\nprivate-key blocked.txt:9 ----***\n  cgnat: 1\n  generic-secret: 1\n  github-token: 1\n  high-entropy-id: 1\n  home-path: 1\n  owner-term: 2\n  private-key: 1\n8 hits not allowlisted, 2 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: allow.txt:4: legacy 'path:regex' allowlist entry is deprecated; use 'path:pattern-id:regex'. See docs/scrub-scan.md.\n"
+  },
+  "TestScrubParityPath/01": {
+    "Input": "e73981ce984324c2276dae8e08d3c7cdea202d9aae15e2ba2f34ed74e93eb0c0",
+    "Code": 0,
+    "Stdout": "0 hits not allowlisted, 0 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: allow.txt:4: legacy 'path:regex' allowlist entry is deprecated; use 'path:pattern-id:regex'. See docs/scrub-scan.md.\nscrub-scan: skipped 1 binary file(s): not text-scannable\n"
+  },
+  "TestScrubParityPath/02": {
+    "Input": "b8ea5838a10606b2994d4e9dfe11301ce290147a4ff6bb12c0a984298324006a",
+    "Code": 1,
+    "Stdout": "owner-term <temp>/001/blocked.txt:2 owner-term#2\nowner-term <temp>/001/blocked.txt:3 owner-term#1\nhome-path <temp>/001/blocked.txt:4 /hom***\ncgnat <temp>/001/blocked.txt:5 100.***\ngithub-token <temp>/001/blocked.txt:7 ghp_***\nhigh-entropy-id <temp>/001/blocked.txt:7 ghp_***\ngeneric-secret <temp>/001/blocked.txt:8 api_***\nprivate-key <temp>/001/blocked.txt:9 ----***\n  cgnat: 1\n  generic-secret: 1\n  github-token: 1\n  high-entropy-id: 1\n  home-path: 1\n  owner-term: 2\n  private-key: 1\n8 hits not allowlisted, 2 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: allow.txt:4: legacy 'path:regex' allowlist entry is deprecated; use 'path:pattern-id:regex'. See docs/scrub-scan.md.\n"
+  },
+  "TestScrubParityPath/03": {
+    "Input": "0dc7a325139259108aaf5e114aef518f8c85c394944483166a29de4728d2a3bf",
+    "Code": 1,
+    "Stdout": "owner-term blocked.txt:2 owner-term#2\nowner-term blocked.txt:3 owner-term#1\nhome-path blocked.txt:4 /hom***\ncgnat blocked.txt:5 100.***\ngithub-token blocked.txt:7 ghp_***\nhigh-entropy-id blocked.txt:7 ghp_***\ngeneric-secret blocked.txt:8 api_***\nprivate-key blocked.txt:9 ----***\n  cgnat: 1\n  generic-secret: 1\n  github-token: 1\n  high-entropy-id: 1\n  home-path: 1\n  owner-term: 2\n  private-key: 1\n8 hits not allowlisted, 2 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: allow.txt:4: legacy 'path:regex' allowlist entry is deprecated; use 'path:pattern-id:regex'. See docs/scrub-scan.md.\n"
+  },
+  "TestScrubParityTree/00": {
+    "Input": "f524d1fa06be3c40df9655f2bf760b334eae6541ef7b29cc48aaa223a9a366b2",
+    "Code": 1,
+    "Stdout": "generic-secret README.md:3 secr***\nowner-term dir/owner-term#2 notes.txt:2 owner-term#2\n  generic-secret: 1\n  owner-term: 1\n2 hits not allowlisted, 2 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: unused allowlist entry unused:email:x\nscrub-scan: skipped 1 binary file(s): not text-scannable\n"
+  },
+  "TestScrubParityTree/01": {
+    "Input": "163268ff4bdae9e8a573ac1f6eb36f8dea8165bdea5f7a66ef3d22267e083a31",
+    "Code": 1,
+    "Stdout": "generic-secret README.md:3 secr***\nowner-term dir/owner-term#2 notes.txt:2 owner-term#2\n  generic-secret: 1\n  owner-term: 1\n2 hits not allowlisted, 2 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\nscrub-scan: warning: unused allowlist entry unused:email:x\nscrub-scan: skipped 1 binary file(s): not text-scannable\n"
+  },
+  "TestScrubParityUnicode/00": {
+    "Input": "26366ff8cdda1bc1fc82ba0684c80e85650a106962104aba469793e17e296f6e",
+    "Code": 1,
+    "Stdout": "rfc1918 u.txt:3 10.\u0663***\nrfc1918 u.txt:3 192.***\ngeneric-secret u.txt:4 secr***\nowner-term u.txt:5 owner-term#2\nowner-term u.txt:5 owner-term#1\nowner-term u.txt:6 owner-term#2\n  generic-secret: 1\n  owner-term: 3\n  rfc1918: 2\n6 hits not allowlisted, 0 allowlisted\n",
+    "Stderr": "scrub-scan: 2 owner term(s) loaded\n"
+  }
+}

@@ -201,7 +201,8 @@ var (
 	ghRead = map[string]map[string]bool{"pr": {"list": true, "view": true, "diff": true, "checks": true, "status": true},
 		"issue": {"list": true, "view": true}, "run": {"list": true, "view": true}, "repo": {"view": true}}
 	hmPlanner = map[string]map[string]bool{"goal": nil, "task": nil, "report": nil, "health": nil,
-		"run": {"status": true}, "ask": {"add": true, "list": true, "withdraw": true}}
+		"lesson": {"list": true, "show": true}, "run": {"status": true}, "planner": {"done": true, "wake": true}, "ask": {"add": true, "list": true, "answer": true, "withdraw": true},
+		"config": nil, "drain": nil}
 )
 
 func plannerCommand(argv []string) string {
@@ -216,7 +217,10 @@ func plannerCommand(argv []string) string {
 		}
 		subs, ok := hmPlanner[argv[1]]
 		if !ok {
-			return fmt.Sprintf("the planner may run hivemill goal, task, run status, report, health and ask add|list|withdraw, not %q", argv[1])
+			return fmt.Sprintf("the planner may run hivemill goal, task, run status, report, health and ask add|list|answer|withdraw, config and drain, not %q", argv[1])
+		}
+		if argv[1] == "config" {
+			return PlannerConfigRefused(argv[2:])
 		}
 		if subs != nil && (len(argv) < 3 || !subs[argv[2]]) {
 			return fmt.Sprintf("hivemill %s: the planner may only run %s", argv[1], strings.Join(keys(subs), ", "))
@@ -302,4 +306,36 @@ func keys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// plannerConfigSecret are the config keys whose values the planner may not even read: commands, hosts and files that
+// must not reach a task spec or question in a public repo.
+var plannerConfigSecret = map[string]bool{
+	"alert_cmd": true, "backup_target": true, "backup_dir": true, "standby_from": true, "otel_endpoint": true, "obs_listen": true, "scrub_terms_file": true,
+	"session_machines": true, "noreply_email": true, "public_text_repos": true,
+}
+
+// plannerConfigAllowed is all the planner may set: queue and scheduling knobs. Any other key (a limit, a budget, a model,
+// an alert, a retry or watchdog timing, a guard or merge key, a factory key) is the owner's.
+var plannerConfigAllowed = map[string]bool{
+	"projects": true, "max_concurrent": true, "planner_queue_min": true,
+}
+
+// PlannerConfigRefused says why the planner may not run `hivemill config ARGS` ("" = allowed). It may read a key that is
+// not secret, and set only the keys above.
+func PlannerConfigRefused(args []string) string {
+	if len(args) == 0 {
+		return "config without a key lists secret values: name the key (`hivemill config KEY`)"
+	}
+	k := args[0]
+	if len(args) < 2 {
+		if plannerConfigSecret[k] {
+			return fmt.Sprintf("config %s is owner-only: ask the owner (`hivemill ask add`)", k)
+		}
+		return ""
+	}
+	if !plannerConfigAllowed[k] {
+		return fmt.Sprintf("config %s is owner-reserved: ask the owner (`hivemill ask add`)", k)
+	}
+	return ""
 }

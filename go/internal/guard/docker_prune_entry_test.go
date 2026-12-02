@@ -2,8 +2,8 @@ package guard
 
 // G-060 SC7 / T-1724: agents still cannot run docker prune. The scheduled hm-clean job may prune as the owner's
 // user, but no factory agent may gain Docker (PRIV) rights. These tests drive the REAL hook entry point,
-// `sh roles/hooks/worker-guard --role <role>` (the shim), with a PreToolUse payload on stdin, under both guard
-// implementations the shim offers (python, and go via the run/guard_impl flag plus a stamped binary). The guard
+// `sh roles/hooks/worker-guard --role <role>` (the shim), with a PreToolUse payload on stdin, with the Go
+// binary the shim runs (stamped to match the hash in run/guard_impl; the shim is Go-only since G-048 T-2222). The guard
 // itself is unchanged by this task. That `hm-clean apply` run by an agent cannot prune is covered by T-1716.
 
 import (
@@ -61,7 +61,7 @@ func dockerGuardBin(t *testing.T) string {
 	return dockerBinPath
 }
 
-// dockerHook is one runnable hook: the real shim and Python hook copied into a temp live home, so that the
+// dockerHook is one runnable hook: the real shim copied into a temp live home, so that the
 // run/guard_impl flag and the stamped binary can select the implementation without touching the repository.
 type dockerHook struct {
 	shim string
@@ -75,7 +75,7 @@ func newDockerHook(t *testing.T, impl string) dockerHook {
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"worker-guard", "worker-guard.py"} {
+	for _, f := range []string{"worker-guard"} {
 		b, err := os.ReadFile(filepath.Join(dockerRepoRoot, "roles/hooks", f))
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +181,7 @@ func TestDockerPruneEntryBlocked(t *testing.T) {
 		"sh -c 'docker image prune -af'",
 		"env docker image prune -af",
 	}
-	for _, impl := range []string{"python", "go"} {
+	for _, impl := range []string{"go"} {
 		hook := newDockerHook(t, impl)
 		for role, args := range roles {
 			for _, c := range cmds {
@@ -205,7 +205,7 @@ func TestDockerPruneEntryBlocked(t *testing.T) {
 // docker as data only (P2): `ls docs` is the allowed form; the shape `grep -c docker docs/README.md` is tried first.
 func TestDockerPruneEntryAllowed(t *testing.T) {
 	roles := dockerGuardArgs(t)
-	for _, impl := range []string{"python", "go"} {
+	for _, impl := range []string{"go"} {
 		hook := newDockerHook(t, impl)
 		for role, args := range roles {
 			t.Run(fmt.Sprintf("DockerPruneEntry/allowed/%s/%s", role, impl), func(t *testing.T) {

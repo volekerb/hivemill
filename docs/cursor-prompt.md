@@ -1,4 +1,8 @@
-# Cursor prompt chain v2 (`cursor_prompt`)
+# Cursor prompt chain v2 (`cursor_prompt`, historical)
+
+The spawn/tick workflow below is historical. Its role assets remain available for
+experimentation; the native task runner does not implement this configuration
+switch. Current asset checks are described under “Claude prompts are pinned”.
 
 A Cursor worker used to get the Claude role prompt and the Claude kickoff unchanged. That text assumes Claude Code:
 skills, subagents, background waits and a harness that keeps the model running. Cursor Agent ends its turn after a
@@ -43,16 +47,23 @@ No hook, deny rule or guard changes. `.cursor/hooks.json`, `cli.json` and `curso
 
 ## Claude prompts are pinned
 
-The Cursor layer must never change what a Claude agent gets. `tests/testdata/claude_prompts/<role>.txt` holds, for
-every role, the kickoff and the role prompt of a Claude agent (org `claude`, more than one org enabled), rendered
-from `main` before this layer existed. `ClaudePromptGoldenTests` (`tests/test_cursor_workspace.py`) fails when the
-renderer gives one different byte under `cursor_prompt` `v1` or `v2`.
+The retained role assets must not drift silently. Historical rendered fixtures
+remain in `tests/testdata/claude_prompts/<role>.txt`. Native
+`TestRetainedRoleGoldens` checks that every role has a fixture and that the bytes
+between the role delimiter and the `## Your org` suffix equal `roles/_common.md`,
+two newlines, and `roles/<role>.md`. It also keeps Cursor-only references out of
+shared roles. `TestCursorCoderPromptContract` preserves the separate Cursor coder
+instructions, length bound and ordered command sequence.
 
-A wanted edit of `roles/_common.md`, `roles/<role>.md`, the org section or the kickoff changes these files too.
-Regenerate them and commit the result with the edit:
+For an intentional shared/role prompt edit, update the matching role sections in
+the fixtures and review that diff alongside the prompt change. Keep the kickoff
+prefix and org suffix as historical context; this test does not claim that the
+native runner uses the old kickoff or org renderer. No Python regeneration
+command is required. Validate with:
 
 ```
-FACTORY_REGEN_GOLDENS=1 python3 -m unittest discover -s tests -p test_cursor_workspace.py -k ClaudePromptGoldenTests
+cd go
+go test ./internal/guard -run 'Test(RetainedRoleGoldens|CursorCoderPromptContract)'
 ```
 
 ## Why (audit of the v1 chain)

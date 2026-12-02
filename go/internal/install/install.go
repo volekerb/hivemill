@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// Pinned tools. machine -> (url, size, sha256), kept equal to the Python reference, to the fresh-box test and to
+// Pinned tools. machine -> (url, size, sha256), kept equal to the fresh-box test and to
 // docs/SETUP.md.
 const (
 	claudeInstallerURL = "https://claude.ai/install.sh"
@@ -30,7 +30,7 @@ const (
 	xcodeHint          = "xcode-select --install"
 	darwinBootNote     = "boot units: launchd user agents (hivemill.*) in ~/Library/LaunchAgents"
 	darwinLingerNote   = "--linger: not applicable on macOS (launchd user agents run while you are logged in)"
-	aptHint            = "sudo apt-get install -y git python3"
+	aptHint            = "sudo apt-get install -y git"
 	goHint             = "install Go from https://go.dev/dl"
 )
 
@@ -75,7 +75,6 @@ type Ctx struct {
 	n       int
 	tmp     string
 	ref     string
-	port    int
 	version string
 }
 
@@ -84,7 +83,7 @@ func NewCtx(host Host, args *Args, out io.Writer, plan bool) *Ctx {
 	home := host.Home()
 	bindir := filepath.Join(home, ".local", "bin")
 	return &Ctx{host: host, args: args, out: out, plan: plan, home: home, fh: filepath.Join(home, "factory"),
-		bindir: bindir, port: args.Port}
+		bindir: bindir}
 }
 
 // emit prints one redacted line. A write error on the output stream cannot be reported anywhere else.
@@ -215,20 +214,7 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	darwin := h.GOOS() == "darwin"
 	var items []checkItem
 	add := func(status, name, detail string) { items = append(items, checkItem{status, name, detail}) }
-	rc, out := h.Run([]string{"python3", "--version"}, "", 0, false)
-	found, ok := false, false
-	if rc == 0 {
-		found, ok = pyAtLeast(out, 3, 11)
-	}
-	switch {
-	case !found:
-		add("missing", "python3>=3.11", "python3 not found")
-	case ok:
-		add("ok", "python3>=3.11", pyStrip(out))
-	default:
-		add("missing", "python3>=3.11", pyStrip(out)+" is too old; 3.11 or newer needed")
-	}
-	rc, out = h.Run([]string{"git", "--version"}, "", 0, false)
+	rc, out := h.Run([]string{"git", "--version"}, "", 0, false)
 	if rc == 0 {
 		add("ok", "git", pyStrip(out))
 	} else {
@@ -250,6 +236,12 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	} else {
 		add("missing", "gh", "not found")
 		add("missing", "gh-auth", "gh is not installed")
+	}
+	rc, out = h.Run([]string{"hc", "--version"}, "", 0, false)
+	if rc == 0 && coreVersionOK(out) {
+		add("ok", "hc", pyStrip(out))
+	} else {
+		add("missing", "hc", "herdr-core is required by the native runner")
 	}
 	rc, out = h.Run([]string{"herdr", "--version"}, "", 0, false)
 	if rc == 0 {
@@ -398,22 +390,14 @@ func resolveRef(c *Ctx) (string, error) {
 
 func checkPrereqs(c *Ctx) error {
 	var missing []string
-	rc, out := c.read([]string{"python3", "--version"}, 60*time.Second)
-	found, ok := false, false
-	if rc == 0 {
-		found, ok = pyAtLeast(out, 3, 11)
-	}
-	if !found || !ok {
-		missing = append(missing, "python3 3.11 or newer")
-	}
-	if rc, _ = c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"git", "--version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "git")
 	}
 	var hints []string
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if rc, _ = c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
+	if rc, _ := c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
 		missing = append(missing, "go")
 		hints = append(hints, goHint)
 	}
@@ -427,7 +411,7 @@ func stepPrereqs(c *Ctx) (string, error) {
 	if err := checkPrereqs(c); err != nil {
 		return "", err
 	}
-	return "python3>=3.11, git and go present (the installer itself needs no Python)", nil
+	return "git and go present (native installer and runner need no Python)", nil
 }
 
 func sha256File(path string) (string, error) {
@@ -504,7 +488,7 @@ func pinRefusal(h Host) error {
 	return stopf(2, "hivemill-install: no pinned release for %s/%s (Apple silicon only on macOS)", h.GOOS(), arch)
 }
 
-// hint is the command that installs git and python3 on this host.
+// hint is the command that installs git on this host.
 func (c *Ctx) hint() string {
 	if c.host.GOOS() == "darwin" {
 		return xcodeHint
@@ -526,6 +510,13 @@ func stepTools(c *Ctx) (string, error) {
 		}
 	}
 	goos := c.host.GOOS()
+	core, err := installCore(c)
+	if err != nil {
+		return "", err
+	}
+	if core != "" {
+		done = append(done, core)
+	}
 	if !have(c, "herdr", "--version") {
 		as, err := assetFor(HerdrAssets, goos, machine, "herdr")
 		if err != nil {
@@ -599,7 +590,7 @@ func stepTools(c *Ctx) (string, error) {
 		done = append(done, "claude installer sha256 "+digest)
 	}
 	if len(done) == 0 {
-		return "herdr, gh and claude already present", nil
+		return "hc, herdr, gh and claude already present", nil
 	}
 	return strings.Join(done, "; "), nil
 }
@@ -744,6 +735,17 @@ var builtBinaries = []string{"hivemill", "worker-guard"}
 
 func stepServices(c *Ctx) (string, error) {
 	a := c.args
+	if a.Port != 0 {
+		// Configure before starting either platform's service. Explicit initialization
+		// is needed on a new clone, but must not start a service under --no-systemd.
+		bin := filepath.Join(c.bindir, "hivemill")
+		if _, err := c.doDefault([]string{bin, "init", "--home", c.fh, "--no-service"}, "initialize dashboard configuration"); err != nil {
+			return "", err
+		}
+		if _, err := c.doDefault([]string{"env", "FACTORY_HOME=" + c.fh, bin, "config", "obs_port", strconv.Itoa(a.Port)}, "configure dashboard port"); err != nil {
+			return "", err
+		}
+	}
 	if c.host.GOOS() == "darwin" {
 		if a.Linger {
 			c.emit("    " + darwinLingerNote)
@@ -784,6 +786,11 @@ func stepServices(c *Ctx) (string, error) {
 	}
 	if _, err := c.doDefault(enable, "systemctl enable"); err != nil {
 		return "", err
+	}
+	if a.Port != 0 && !c.lacksObs(filepath.Join("systemd", obsUnit)) {
+		if _, err := c.doDefault([]string{"systemctl", "--user", "restart", obsUnit}, "restart dashboard after port change"); err != nil {
+			return "", err
+		}
 	}
 	return "hivemill systemd user units installed, enabled and started", setObsListen(c)
 }
@@ -1038,7 +1045,7 @@ func runSteps(c *Ctx) int {
 		c.emit("plan only: nothing was changed")
 		return 0
 	}
-	c.emit(fmt.Sprintf("RESULT PASS url=http://%s:%d/ version=%s", Loopback, c.port, c.version))
+	c.emit(fmt.Sprintf("RESULT PASS url=%s version=%s", dashboardURL(c), c.version))
 	return 0
 }
 
@@ -1073,8 +1080,51 @@ func Main(argv []string, host Host, out, errw io.Writer) int {
 		return runCheck(host, a, out)
 	}
 	c := NewCtx(host, a, out, a.DryRun)
-	if a.Port == 0 {
-		c.port = DefaultPort
-	}
 	return runSteps(c)
+}
+
+// dashboardURL reports configuration, not readiness. An unreadable existing
+// database must not produce an invented endpoint. Wildcard binds use loopback
+// as the local browser destination; a specific address is preserved.
+func dashboardURL(c *Ctx) string {
+	host, port := Loopback, DefaultPort
+	if c.args.ObsListen != "" {
+		host = c.args.ObsListen
+	}
+	if c.args.Port != 0 {
+		port = c.args.Port
+	}
+	if c.host.Exists(filepath.Join(c.fh, "db", "factory.db")) {
+		bin := filepath.Join(c.bindir, "hivemill")
+		for _, key := range []string{"obs_listen", "obs_port"} {
+			rc, out := c.read([]string{"env", "FACTORY_HOME=" + c.fh, bin, "config", key}, 60*time.Second)
+			if rc != 0 {
+				c.note("dashboard address unavailable; inspect `hivemill config obs_listen` and `hivemill config obs_port`")
+				return "unknown"
+			}
+			value := strings.TrimSpace(out)
+			if key == "obs_listen" {
+				host = value
+			} else {
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 || n > 65535 {
+					return "unknown"
+				}
+				port = n
+			}
+		}
+	}
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil {
+			return "unknown"
+		}
+		if ip.IsUnspecified() {
+			host = Loopback
+			if ip.To4() == nil {
+				host = "::1"
+			}
+		}
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
 }

@@ -198,18 +198,30 @@ func TestFindingsAndEvidence(t *testing.T) {
 	}
 }
 
-func TestAffectedFullNeededLeavesItToCI(t *testing.T) {
+func TestAffectedRequiresCompletedTests(t *testing.T) {
 	r, _ := testRunner(t, "")
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) {
-		return 0, "FULL needed: rely on CI (no test module mentions go/x.go; run the full suite)\n"
-	}
-	if ok, note := r.affected(t.TempDir(), "main"); !ok || !strings.Contains(note, "CI runs the full suite") {
-		t.Errorf("FULL needed must pass to CI: %v %q", ok, note)
-	}
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 0, "nothing\n" }
-	if ok, _ := r.affected(t.TempDir(), "main"); ok {
-		t.Error("exit 0 with no tests run must fail")
+	for _, c := range []struct {
+		rc     int
+		output string
+		ok     bool
+	}{
+		{0, "FULL needed: rely on CI", false},
+		{4, "Ran 2 tests in 1 packages: OK", false},
+		{5, "test slot busy", false},
+		{0, "nothing", false},
+		{0, "Ran 2 tests in 1 packages: OK", true},
+		{0, "no tests: unchanged tree", true},
+	} {
+		r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+			if len(argv) < 2 || argv[1] != "affected" || strings.Contains(strings.Join(argv, " "), "python") {
+				t.Fatalf("non-native command: %v", argv)
+			}
+			return c.rc, c.output
+		}
+		if ok, note := r.affected(t.TempDir(), "main"); ok != c.ok {
+			t.Errorf("rc=%d output=%q: %v %s", c.rc, c.output, ok, note)
+		}
 	}
 }
 
@@ -336,8 +348,9 @@ func toolResult(text string, isError bool) string {
 	return string(b)
 }
 
-// guardStop runs one Stop hook of a working run with the given transcript, without a PR or with a PR and no findings.
-func guardStop(t *testing.T, hasPR bool, h HookInput, lines ...string) *Run {
+// guardStop runs Stop hooks of a working run with the given transcript, without a PR or with a PR and no findings.
+// It returns the run after the last one and what each hook wrote.
+func guardStop(t *testing.T, stops int, hasPR bool, h HookInput, lines ...string) (got *Run, outs []string) {
 	t.Helper()
 	r, s := testRunner(t, "claude-task-t-0001")
 	if !hasPR {
@@ -352,15 +365,40 @@ func guardStop(t *testing.T, hasPR bool, h HookInput, lines ...string) *Run {
 		}
 	}
 	in, _ := json.Marshal(h)
-	var out bytes.Buffer
-	if err := r.GateHook(bytes.NewReader(in), &out); err != nil || out.Len() != 0 {
-		t.Fatalf("stop: %q %v", out.String(), err)
+	for range stops {
+		var out bytes.Buffer
+		if err := r.GateHook(bytes.NewReader(in), &out); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+		outs = append(outs, out.String())
 	}
-	got, _ := s.Run("T-0001")
-	return got
+	got, _ = s.Run("T-0001")
+	return got, outs
 }
 
-func TestGateHookGuardBlockFails(t *testing.T) {
+// resumed reports whether a Stop hook's output keeps the session going with the remedy.
+func resumed(out string) bool {
+	var d struct{ Decision, Reason string }
+	return json.Unmarshal([]byte(out), &d) == nil && d.Decision == "block" &&
+		strings.HasPrefix(d.Reason, "You stopped after a command was blocked:")
+}
+
+func TestGuardBlockRepeatedObservationResumesOnlyOnce(t *testing.T) {
+	for _, hasPR := range []bool{false, true} {
+		line := toolResult(testDenial, true)
+		got, outs := guardStop(t, 1, hasPR, HookInput{}, line)
+		_, fix := guardRemedy(testDenial)
+		if got.State != Working || got.FailReason != "" || !resumed(outs[0]) || !strings.Contains(outs[0], fix[:40]) {
+			t.Errorf("first block (PR %v): run %s reason %q out %q", hasPR, got.State, got.FailReason, outs[0])
+		}
+		got, outs = guardStop(t, 2, hasPR, HookInput{}, line)
+		if got.State != Working || got.GuardBlocks != 1 || got.FailReason != "" || outs[1] != "" {
+			t.Errorf("second block (PR %v): run %s reason %q out %q", hasPR, got.State, got.FailReason, outs[1])
+		}
+	}
+}
+
+func TestGateHookGuardBlockRepeatedObservation(t *testing.T) {
 	hooked := "PreToolUse:Bash hook error: [sh /x/roles/hooks/worker-guard --role coder]: " + testDenial + "\n"
 	prose := `{"type":"assistant","message":{"content":[{"type":"text","text":"I stop here."}]}}`
 	// a line longer than the tail is read in front of the denial
@@ -377,10 +415,9 @@ func TestGateHookGuardBlockFails(t *testing.T) {
 		"unreadable path":  {false, HookInput{TranscriptPath: "/nonexistent/s.jsonl", LastAssistantMessage: testDenial}, nil},
 		"very long denial": {false, HookInput{}, []string{toolResult(testDenial+strings.Repeat("y", 900), true)}},
 	} {
-		got := guardStop(t, c.hasPR, c.h, c.lines...)
-		if got.State != Failed || !strings.HasPrefix(got.FailReason, "guard block: "+guardDenial) ||
-			len(got.FailReason) > len("guard block: ")+300 {
-			t.Errorf("%s: run %s reason %q", name, got.State, got.FailReason)
+		got, outs := guardStop(t, 2, c.hasPR, c.h, c.lines...)
+		if !resumed(outs[0]) || got.State != Working || got.GuardBlocks != 1 || got.FailReason != "" || outs[1] != "" {
+			t.Errorf("%s: first stop %q, run %s reason %q", name, outs[0], got.State, got.FailReason)
 		}
 	}
 }
@@ -393,8 +430,8 @@ func TestGateHookGuardBlockThenWorkDefers(t *testing.T) {
 		"quoted, failed": toolResult("Exit code 1\n"+testDenial, true),
 	} {
 		for _, hasPR := range []bool{false, true} {
-			got := guardStop(t, hasPR, HookInput{LastAssistantMessage: testDenial}, toolResult(testDenial, true), last)
-			if got.State != Working || got.FailReason != "" {
+			got, outs := guardStop(t, 1, hasPR, HookInput{LastAssistantMessage: testDenial}, toolResult(testDenial, true), last)
+			if got.State != Working || got.FailReason != "" || outs[0] != "" {
 				t.Errorf("%s (PR %v): run %s reason %q", name, hasPR, got.State, got.FailReason)
 			}
 		}
@@ -404,7 +441,7 @@ func TestGateHookGuardBlockThenWorkDefers(t *testing.T) {
 func TestGateHookNoTranscriptDefers(t *testing.T) {
 	for _, h := range []HookInput{{}, {TranscriptPath: "/nonexistent/s.jsonl", LastAssistantMessage: "waiting for the review"}} {
 		for _, hasPR := range []bool{false, true} {
-			if got := guardStop(t, hasPR, h); got.State != Working || got.GateBlocksTotal != 0 {
+			if got, outs := guardStop(t, 1, hasPR, h); got.State != Working || got.GateBlocksTotal != 0 || outs[0] != "" {
 				t.Errorf("%+v (PR %v): run %s reason %q", h, hasPR, got.State, got.FailReason)
 			}
 		}

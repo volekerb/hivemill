@@ -1,5 +1,5 @@
 """T-0905 (owner M16816): while load1 >= gate_max_load_ratio x CPUs, at most one local suite box-wide. The shared load
-decision (tests/_slot.load_state), tests/_slot.acquire, ci/affected.py --run, ci/guard_diff.py and the prcheck slot loop."""
+decision (tests/_slot.load_state), tests/_slot.acquire, ci/affected.py --run."""
 import fcntl
 import os
 import subprocess
@@ -10,7 +10,6 @@ from unittest import mock
 from pathlib import Path
 
 import _slot
-from harness import FactoryTestCase
 
 REPO = Path(__file__).resolve().parent.parent
 MSG = "one local suite box-wide (M16816); rely on PR CI"
@@ -103,7 +102,7 @@ class AcquireUnderLoadTests(unittest.TestCase):
 
 
 class ToolGateTests(unittest.TestCase):
-    """ci/affected.py --run and ci/guard_diff.py as subprocesses, HOME and slots in a temp dir."""
+    """ci/affected.py --run as a subprocess, HOME and slots in a temp dir."""
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="zz-load-home-"))
@@ -135,25 +134,6 @@ class ToolGateTests(unittest.TestCase):
         self.assertIsNone(_slot.local_run_gate({}, self.slots, (CAP - 1, CAP, False)))
         self.assertIn(MSG, _slot.local_run_gate({}, self.slots, over))
 
-    def test_guard_diff_refused_locally_under_load(self):
-        p = self.run_tool("guard_diff.py", "--base", "HEAD")
-        self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
-        self.assertIn(MSG, p.stderr)
-
-    def test_guard_diff_help_not_gated_under_load(self):
-        p = self.run_tool("guard_diff.py", "--help")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("usage:", p.stdout)
-        self.assertNotIn(MSG, p.stderr)
-
-    def test_guard_diff_never_gated_in_ci(self):
-        p = self.run_tool("guard_diff.py", "--base", "HEAD", "--impl", "bogus", ci="true")
-        self.assertNotEqual(p.returncode, 5)
-        self.assertNotIn(MSG, p.stderr)
-
-    def test_guard_diff_below_cap_not_gated(self):
-        p = self.run_tool("guard_diff.py", "--base", "HEAD", "--impl", "bogus", load=CAP - 1)
-        self.assertNotIn(MSG, p.stderr)
 
     def test_first_suite_under_load_runs_and_a_second_is_refused(self):
         for f in self.files:
@@ -164,51 +144,6 @@ class ToolGateTests(unittest.TestCase):
         self.assertEqual(env.get("FACTORY_TEST_SLOT_HELD"), "1")
         self.addCleanup(_slot.release)
         self.assertIn(MSG, _slot.local_run_gate({}, self.slots, (CAP + 1, CAP, True)))
-
-
-class PrcheckRaceTests(FactoryTestCase):
-    def test_waiting_below_cap_then_load_climbs_with_a_slot_held_is_refused(self):
-        self.ok("config", "test_slots", "2")
-        d = self.env.user_home / ".cache" / "factory-test-slots"
-        files = hold(d, 2)  # both slots busy, load below the cap: the prcheck waits
-        self.addCleanup(lambda: [f.close() for f in files])
-        loads = iter([CAP - 2, CAP - 2, CAP + 3])  # third poll sees the load over the cap
-        sleeps = []
-        with self.env.load_factory() as mod:
-            mod.load1 = lambda: next(loads)
-            ticks = iter(range(0, 1000))
-            os.environ["FACTORY_PRCHECK_SLOT_WAIT_S"] = "500"
-            self.addCleanup(os.environ.pop, "FACTORY_PRCHECK_SLOT_WAIT_S", None)
-            # mod.time is the real time module: patch and restore it, never assign
-            with mock.patch.object(mod.time, "monotonic", lambda: float(next(ticks))), \
-                    mock.patch.object(mod.time, "sleep", sleeps.append):
-                got = mod.prcheck_take_slot(mod.db())
-        self.assertIsInstance(got, str)
-        self.assertIn(MSG, got)
-        self.assertEqual(len(sleeps), 2, "waited twice below the cap, then refused instead of a third wait")
-
-    def test_load_slot_cap_inserts_sys_path_once(self):
-        tests_dir = str(REPO / "tests")
-        saved = list(sys.path)
-        self.addCleanup(sys.path.__setitem__, slice(None), saved)
-        sys.path[:] = [p for p in sys.path if p != tests_dir]
-        with self.env.load_factory() as mod:
-            con = mod.db()
-            for _ in range(3):
-                mod.load_slot_cap(con)
-        self.assertEqual(sys.path.count(tests_dir), 1)
-
-    def test_effective_test_slots_reuses_one_reading(self):
-        self.ok("config", "test_slots", "3")
-        with self.env.load_factory() as mod:
-            reads = []
-            mod.load1 = lambda: reads.append(1) or CAP + 1
-            con = mod.db()
-            state = mod.load_slot_cap(con)
-            self.assertEqual(mod.effective_test_slots(con, 2, state), 1)
-            self.assertEqual(len(reads), 1)
-            mod.load1 = lambda: CAP - 1
-            self.assertEqual(mod.effective_test_slots(con, 2), 3)
 
 
 if __name__ == "__main__":

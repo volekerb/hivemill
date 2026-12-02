@@ -9,7 +9,7 @@ every factory agent, boss included (director M3599/M3625; G-011 may trial it lat
 - One flip point per role file in `roles/settings/<role>.json.in`: `env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL = "1"` (the documented Claude Code
   switch, found in the 2.1.310 binary; it removes the tool from the session). There is no `permissions.deny` entry: Claude Code reports
   that it matches no tool (T-2093). To trial it, remove that line from the role file under test.
-- `tests/test_advisor_deny.py` fails if any settings file lacks it.
+- `TestRetainedRoleAdvisorDisabled` in `go/internal/guard/legacy_cli_contracts_test.go` fails if any settings file lacks it.
 - Check a live agent: its tool list has no `advisor`.
 
 ### Audit of past use

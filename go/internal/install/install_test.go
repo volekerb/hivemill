@@ -232,7 +232,7 @@ func TestCheckAllPresentExitsZero(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc=%d out=%s", rc, out)
 	}
-	for _, want := range []string{"ok python3>=3.11 Python 3.13.5", "ok git ", "ok gh-auth logged in", "ok systemd-user", "ok ram 16.0 GiB", "ok cpu 8 CPU\n", "suggested-max-agents 6"} {
+	for _, want := range []string{"ok git ", "ok gh-auth logged in", "ok systemd-user", "ok ram 16.0 GiB", "ok cpu 8 CPU\n", "suggested-max-agents 6"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
@@ -281,19 +281,7 @@ func TestRefusals(t *testing.T) {
 		f := newFake(t)
 		f.tools = map[string]bool{}
 		rc, out, _ := runMain(t, f, "--dry-run")
-		if rc != 3 || !strings.Contains(out, "missing: git") || !strings.Contains(out, "sudo apt-get install -y git python3") {
-			t.Errorf("rc=%d out=%s", rc, out)
-		}
-	})
-	t.Run("old python", func(t *testing.T) {
-		f := newFake(t)
-		f.rules = func(a []string) (int, string, bool) {
-			if a[0] == "python3" {
-				return 0, "Python 3.9.1\n", true
-			}
-			return 0, "", false
-		}
-		if rc, out, _ := runMain(t, f, "--dry-run"); rc != 3 || !strings.Contains(out, "python3 3.11 or newer") {
+		if rc != 3 || !strings.Contains(out, "missing: git") || !strings.Contains(out, "sudo apt-get install -y git") {
 			t.Errorf("rc=%d out=%s", rc, out)
 		}
 	})
@@ -558,6 +546,17 @@ func TestInstallNoFactoryChain(t *testing.T) {
 	mustWrite(t, filepath.Join(linux.HomeDir, "factory", "db", "factory.db"), "x")
 	oldUnit := regexp.MustCompile(`factory-|herdr-server|hivemill\.(tick|serve|up)\b`)
 	for _, f := range []*fakeHost{linux, darwinWithTemplates(t)} {
+		delete(f.tools, "python3")
+		previousRules := f.rules
+		f.rules = func(a []string) (int, string, bool) {
+			if a[0] == "python3" {
+				t.Fatalf("native install invoked Python: %v", a)
+			}
+			if previousRules != nil {
+				return previousRules(a)
+			}
+			return 0, "", false
+		}
 		rc, out, _ := runMain(t, f, "--resume", "--yes", "--with-serve", "--port", "9100", "--max-agents", "3", "--no-scout",
 			"--project-id", "p", "--project-repo", "/x")
 		if rc != 0 || !strings.Contains(out, "RESULT PASS") {
@@ -614,7 +613,7 @@ func TestFetchVerifiedRefusesWrongSizeAndHash(t *testing.T) {
 func TestToolsAreInstalledOnlyWhenVerified(t *testing.T) {
 	f := newFake(t)
 	f.login(t)
-	f.tools = map[string]bool{"git": true, "python3": true, "claude": true, "go": true}
+	f.tools = map[string]bool{"git": true, "hc": true, "python3": true, "claude": true, "go": true}
 	f.assets[HerdrAssets["x86_64"].URL] = []byte("tampered")
 	rc, out, _ := runMain(t, f, "--yes", "--no-systemd")
 	if rc != 1 || !strings.Contains(out, "RESULT FAIL step=tools") || !strings.Contains(out, "size mismatch") {
@@ -642,6 +641,36 @@ func TestPinnedTablesMatchTheReference(t *testing.T) {
 		if len(as.SHA256) != 64 || as.Size <= 0 || !strings.HasPrefix(as.URL, "https://") {
 			t.Errorf("bad pin %+v", as)
 		}
+	}
+}
+
+// The installer never elevates, never binds wide and never takes a token as an argument.
+func TestSourceHasNoElevationWideBindOrTokenFlag(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sudo []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		if strings.Contains(src, "0.0.0."+"0") || regexp.MustCompile(`--(gh-)?token\b`).MatchString(src) {
+			t.Errorf("%s: wide bind or token flag", f)
+		}
+		for _, ln := range strings.Split(src, "\n") {
+			if regexp.MustCompile(`\bsudo\b`).MatchString(ln) {
+				sudo = append(sudo, strings.TrimSpace(ln))
+			}
+		}
+	}
+	if len(sudo) != 1 || !strings.HasPrefix(sudo[0], "aptHint ") {
+		t.Errorf("sudo only in the apt hint: %q", sudo)
 	}
 }
 
@@ -759,7 +788,7 @@ func TestDarwinCheck(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc=%d\n%s", rc, out)
 	}
-	for _, want := range []string{"ok python3>=3.11 ", "ok git ", "ok ram 16.0 GiB", darwinBootNote + "\n"} {
+	for _, want := range []string{"ok git ", "ok ram 16.0 GiB", darwinBootNote + "\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check lacks %q\n%s", want, out)
 		}
@@ -822,7 +851,7 @@ func TestDarwinMissingGitHintsXcode(t *testing.T) {
 func darwinToolsFake(t *testing.T, zb []byte) (*fakeHost, *Ctx) {
 	t.Helper()
 	f := newDarwin(t)
-	f.tools = map[string]bool{"git": true, "python3": true, "claude": true, "herdr": true, "go": true}
+	f.tools = map[string]bool{"git": true, "hc": true, "python3": true, "claude": true, "herdr": true, "go": true}
 	f.assets[GHAssets["darwin/aarch64"].URL] = zb
 	c := NewCtx(f, &Args{}, &bytes.Buffer{}, false)
 	c.tmp = t.TempDir()

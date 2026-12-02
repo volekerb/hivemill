@@ -1,6 +1,7 @@
 package install
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,4 +115,85 @@ func TestObsListenOption(t *testing.T) {
 			t.Errorf("%v\n%s", f.muts, out)
 		}
 	})
+}
+
+func TestExplicitObsPortBeforeServiceStart(t *testing.T) {
+	for _, noService := range []bool{false, true} {
+		t.Run(fmt.Sprint(noService), func(t *testing.T) {
+			f := unitsFake(t)
+			var out strings.Builder
+			if _, err := stepServices(NewCtx(f, &Args{Port: 9100, NoSystemd: noService}, &out, false)); err != nil {
+				t.Fatal(err)
+			}
+			joined := make([]string, 0, len(f.muts))
+			for _, c := range f.muts {
+				joined = append(joined, strings.Join(c, " "))
+			}
+			all := strings.Join(joined, "\n")
+			init := strings.Index(all, "init --home ")
+			set := strings.Index(all, "config obs_port 9100")
+			if init < 0 || set < init || !strings.Contains(all, "--no-service") {
+				t.Fatalf("configuration order: %s", all)
+			}
+			start := strings.Index(all, "enable --now")
+			if noService {
+				if strings.Contains(all, "systemctl") {
+					t.Fatal(all)
+				}
+			} else if start < set || !strings.Contains(all, "restart hivemill-obs.service") {
+				t.Fatal(all)
+			}
+		})
+	}
+}
+func TestObsPortFailurePreventsServiceStart(t *testing.T) {
+	for _, which := range []string{"init", "config"} {
+		t.Run(which, func(t *testing.T) {
+			f := unitsFake(t)
+			f.rules = func(a []string) (int, string, bool) {
+				if strings.Contains(strings.Join(a, " "), " "+which+" ") {
+					return 1, "refused", true
+				}
+				return 0, "", false
+			}
+			var out strings.Builder
+			if _, err := stepServices(NewCtx(f, &Args{Port: 9100}, &out, false)); err == nil {
+				t.Fatal("configuration failure ignored")
+			}
+			if f.mutated("systemctl") {
+				t.Fatal(f.muts)
+			}
+		})
+	}
+}
+func TestDashboardURLUsesNativeConfiguration(t *testing.T) {
+	f := newFake(t)
+	var out strings.Builder
+	c := NewCtx(f, &Args{}, &out, false)
+	if got := dashboardURL(c); got != "http://127.0.0.1:7461/" {
+		t.Fatal(got)
+	}
+	mustMkdir(t, filepath.Join(c.fh, "db"))
+	mustWrite(t, filepath.Join(c.fh, "db", "factory.db"), "fixture")
+	for _, tc := range []struct{ host, port, want string }{
+		{"192.0.2.7", "9100", "http://192.0.2.7:9100/"},
+		{"::1", "9100", "http://[::1]:9100/"},
+		{"0.0.0.0", "7461", "http://127.0.0.1:7461/"},
+		{"::", "7461", "http://[::1]:7461/"},
+		{"bad", "7461", "unknown"}, {"127.0.0.1", "0", "unknown"},
+	} {
+		f.rules = func(a []string) (int, string, bool) {
+			if a[len(a)-1] == "obs_port" {
+				return 0, tc.port, true
+			}
+			return 0, tc.host, true
+		}
+		if got := dashboardURL(c); got != tc.want {
+			t.Errorf("%+v: %s", tc, got)
+		}
+	}
+	f.rules = func([]string) (int, string, bool) { return 1, "unreadable", true }
+	if got := dashboardURL(c); got != "unknown" {
+		t.Fatal(got)
+	}
 }
