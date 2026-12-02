@@ -47,7 +47,7 @@ func TestObsMachinesFreshness(t *testing.T) {
 	}
 	clock := last[newer].Add(5 * time.Minute)
 	if last[older].After(clock.Add(-obsStaleAfter - time.Minute)) {
-		t.Skip("fixture logs are too close to tell fresh from stale")
+		t.Fatal("fixture logs are too close to tell fresh from stale")
 	}
 	srv.now = func() time.Time { return clock }
 	for _, theme := range []string{"light", "dark"} {
