@@ -879,6 +879,9 @@ func (r *Runner) Stop(task string) error {
 	if l != nil {
 		defer l.Close()
 	}
+	if t, err := r.Store.Task(task); err == nil && t.Kind == KindRelease {
+		return r.stopRelease(task)
+	}
 	run, err := r.Store.Run(task)
 	if err != nil || run == nil {
 		return fmt.Errorf("no run for %s", task)

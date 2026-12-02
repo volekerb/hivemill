@@ -525,3 +525,86 @@ func TestReleaseSummaryRejectsTrailingDataAndNonintegerBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseStopQueuedNeverRunsCommand(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if err := g.s.SetRelease(g.task, releaseQueued, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.TaskStatus(g.task, "in_progress", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.Stop(g.task); err != nil {
+		t.Fatal(err)
+	}
+	g.want(t, "in_progress", releaseQueued)
+	if err := g.r.RunRelease(g.task); err != nil {
+		t.Fatal(err)
+	}
+	g.want(t, "blocked", releaseFailed)
+	if len(g.lines(t)) != 0 {
+		t.Fatal("stopped queued release executed a command")
+	}
+}
+
+func TestReleaseStopCancelsOwnedCommand(t *testing.T) {
+	dir := t.TempDir()
+	pgid := filepath.Join(dir, "pgid")
+	done := make(chan int, 1)
+	go func() {
+		rc, _, _ := runReleaseCmd(time.Minute, dir, os.Environ(), []string{"sh", "-c", "exec sleep 60"}, pgid)
+		done <- rc
+	}()
+	waitFor(t, "release command start", func() bool { _, err := os.Stat(pgid); return err == nil })
+	b, err := os.ReadFile(pgid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	writeT(t, filepath.Join(dir, "stop-requested"), "stop", 0600)
+	select {
+	case rc := <-done:
+		if rc != 143 {
+			t.Fatalf("stop rc=%d", rc)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop ignored")
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("release process survived: %v", err)
+	}
+}
+
+func TestReleaseOutcomeWaitsForRemainingProcesses(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if err := g.s.SetRelease(g.task, releaseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.TaskStatus(g.task, "in_progress", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(g.r.releaseDir(g.task), 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sleep", "60")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	writeT(t, g.r.releasePgid(g.task), strconv.Itoa(child.Process.Pid), 0600)
+	task, err := g.s.Task(g.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []bool{false, true} {
+		if err := g.r.recordRelease(task, releaseResult{ok: ok, summary: map[string]any{"build": 42}}); err == nil {
+			t.Fatal("finalized outcome while release processes remain")
+		}
+		g.want(t, "in_progress", releaseRunning)
+	}
+}

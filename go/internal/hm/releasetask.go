@@ -47,6 +47,40 @@ func (r *Runner) ReleaseLog(task string) string {
 	return filepath.Join(r.releaseDir(task), "release.log")
 }
 
+func (r *Runner) releaseStopFile(task string) string {
+	return filepath.Join(r.releaseDir(task), "stop-requested")
+}
+
+// stopRelease requests cancellation without signalling a PID from persisted metadata.
+// The live release job observes the request and kills only the command it owns.
+// The task remains live until that job records its outcome.
+func (r *Runner) stopRelease(task string) error {
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	state, _, err := s.Release(task)
+	if err != nil {
+		return err
+	}
+	if state != releaseQueued && state != releaseRunning {
+		return fmt.Errorf("%w: %s has no live release", ErrRefused, task)
+	}
+	if err := os.MkdirAll(r.releaseDir(task), 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(r.releaseStopFile(task), []byte("owner stop requested\n"), 0600); err != nil {
+		return err
+	}
+	r.printf("%s: release stop requested; check its outcome before retrying an upload\n", task)
+	return nil
+}
+
+func releaseStopRequested(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // releasePgid holds the process group of the release_cmd that runs now.
 func (r *Runner) releasePgid(task string) string {
 	return filepath.Join(r.releaseDir(task), "pgid")
@@ -152,7 +186,7 @@ func (r *Runner) startRelease(t *Task) error {
 		return err
 	}
 	// a job that dies before it writes must not be reported with an earlier attempt's log or process group
-	for _, f := range []string{r.ReleaseLog(t.ID), r.releasePgid(t.ID)} {
+	for _, f := range []string{r.ReleaseLog(t.ID), r.releasePgid(t.ID), r.releaseStopFile(t.ID)} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -270,6 +304,9 @@ func (r *Runner) RunRelease(id string) error {
 // recordRelease writes the outcome; the caller holds the task lock. A failure asks the owner and gives the planner a work
 // item. The status changes only while the task is still in_progress: an owner's change stands.
 func (r *Runner) recordRelease(t *Task, res releaseResult) error {
+	if r.releaseOrphaned(t.ID) {
+		return fmt.Errorf("%w: %s release processes may still run; outcome remains pending and its worktree is preserved", ErrRefused, t.ID)
+	}
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -332,6 +369,9 @@ func (r *Runner) release(t *Task) releaseResult {
 	failed := func(why string, args ...any) releaseResult {
 		return releaseResult{why: fmt.Sprintf(why, args...), exit: -1}
 	}
+	if releaseStopRequested(r.releaseStopFile(t.ID)) {
+		return failed("release stopped by owner before execution")
+	}
 	s, err := r.sq()
 	if err != nil {
 		return failed("%v", err)
@@ -385,7 +425,11 @@ func (r *Runner) release(t *Task) releaseResult {
 	}
 	wt := filepath.Join(r.Env.Home, "worktrees", "release-"+t.ID)
 	r.dropReleaseWorktree(t) // what a job that died left behind
-	defer r.dropReleaseWorktree(t)
+	defer func() {
+		if !r.releaseOrphaned(t.ID) {
+			r.dropReleaseWorktree(t)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
 		return failed("%v", err)
 	}
@@ -405,6 +449,10 @@ func (r *Runner) release(t *Task) releaseResult {
 	// The dry run always forbids submission, even when the daemon inherited controls.
 	env = append(env, "HIVEMILL_NO_SUBMIT=1")
 	step := func(args ...string) (int, map[string]any) {
+		if releaseStopRequested(r.releaseStopFile(t.ID)) {
+			logText("release stopped by owner")
+			return 143, nil
+		}
 		full := append(slices.Clone(argv), args...)
 		// release_cmd as configured: what its variables expand to may be a secret
 		logText("$ " + strings.Join(append([]string{cmd}, args...), " "))
@@ -461,6 +509,29 @@ func (r *Runner) release(t *Task) releaseResult {
 func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFile string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	stopFile := filepath.Join(filepath.Dir(pgidFile), "stop-requested")
+	if releaseStopRequested(stopFile) {
+		return 143, "", "release stopped by owner"
+	}
+	watcherDone := make(chan struct{})
+	defer close(watcherDone)
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-watcherDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if releaseStopRequested(stopFile) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -477,16 +548,25 @@ func runReleaseCmd(timeout time.Duration, dir string, env, argv []string, pgidFi
 		if werr := cmd.Wait(); err == nil {
 			err = werr
 		}
-		_ = os.Remove(pgidFile)
+		// A successful leader exit does not prove its children have stopped.
+		// Retain the identity so reconciliation cannot release the project slot early.
+		if errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH) {
+			_ = os.Remove(pgidFile)
+		} else {
+			err = errors.Join(err, errors.New("release process group still exists; operator recovery may be required"))
+		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return 124, out.String(), errb.String() + fmt.Sprintf("\ntimed out after %s", timeout)
+	}
+	if ctx.Err() == context.Canceled {
+		return 143, out.String(), errb.String() + "\nrelease stopped by owner"
 	}
 	var ee *exec.ExitError
 	switch {
 	case errors.As(err, &ee):
 		return ee.ExitCode(), out.String(), errb.String()
-	case err != nil && !errors.Is(err, exec.ErrWaitDelay): // ErrWaitDelay: it exited 0, a child kept a pipe open
+	case err != nil: // A descendant holding a pipe open must not turn a failed wait into success.
 		return 127, out.String(), errb.String() + "\n" + err.Error()
 	}
 	return 0, out.String(), errb.String()
