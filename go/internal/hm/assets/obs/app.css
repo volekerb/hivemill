@@ -406,3 +406,22 @@ table.limits code { -webkit-user-select:all; user-select:all; }
 .empty { margin:var(--sp4) 0 0; color:var(--muted); }
 h2.quiet { max-width:860px; margin-top:var(--sp6); font-size:var(--t-xs); font-weight:500; color:var(--muted); }
 .needs code, .look code { color:var(--muted); }
+/* Overview, "Needs you" rows (added at the end): groups by kind, a task id and title per row, the reason in two
+   lines, the whole question behind a disclosure, and rows past the first eight behind another. */
+.how { max-width:860px; margin:var(--sp4) 0 0; color:var(--muted); font-size:var(--t-s); }
+.how code { color:var(--fg); }
+.how + h2.quiet { margin-top:var(--sp4); }
+h2.quiet .n { margin-left:2px; font-weight:400; font-variant-numeric:tabular-nums; }
+.needs li { align-items:flex-start; padding:10px 0; }
+.needs .h { margin:0; font-size:var(--t-l); line-height:1.4; font-weight:600; overflow-wrap:anywhere; }
+.needs .h a { color:var(--fg); }
+.needs .h a:hover { color:var(--honey-fg); text-decoration:none; }
+.needs .h code { margin-right:2px; font-weight:500; color:var(--muted); }
+.needs .why { -webkit-line-clamp:2; }
+.needs .m code { color:inherit; }
+.needs div.m { align-items:center; margin-top:2px; }
+.needs details.full[open] { flex-basis:100%; }
+.needs details.full > p { max-width:76ch; margin:var(--sp1) 0 var(--sp2); padding-left:var(--sp3); border-left:2px solid var(--line); color:var(--fg); white-space:pre-wrap; overflow-wrap:anywhere; }
+details.more { max-width:860px; margin-top:var(--sp2); }
+details.more > summary { min-height:28px; }
+.fold { margin-top:var(--sp3); font-size:var(--t-s); }
