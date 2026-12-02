@@ -1244,3 +1244,24 @@ Native installer pin checks also support the merged-tree proof containing only
 `go/`: compiled pin assertions always run, while setup-document assertions run
 when that document is present. If the source installer wrapper is present, a
 missing setup document fails instead of being treated as a Go-only proof.
+
+### Native installer-wrapper tests
+
+`tests/test_hivemill_install.py` is removed after migrating its last three
+shell-wrapper contracts. `TestInstallerWrapperRoutesArgumentsAndFailures` runs
+the shipped wrapper against fake tools in temporary directories, checking:
+
+- Packaged installs invoke the adjacent non-executable verifier through `/bin/sh`.
+- Both packaged and source routes preserve spaces, empty arguments, literal
+  globs, stdout/stderr and installer exit codes 0 through 4.
+- Source installs build in `go/` with cleared `GOFLAGS`, `GOWORK=off`, private
+  umask and the expected build arguments; the plugin root reaches the installer.
+- Missing Go and build failures do not run the installer. Owned build scratch is
+  removed on success, installer failure and build failure.
+
+The fixture `go/internal/install/testdata/install-wrapper` is checked byte for
+byte against `plugins/hivemill/scripts/install.sh` whenever the repository source
+is available; the shipped wrapper's executable mode is checked then too. This
+supports Go-only proofs without requiring Python or downloading release assets.
+The preceding native pin test migration retains the removed module's earlier
+pin/documentation contract.
