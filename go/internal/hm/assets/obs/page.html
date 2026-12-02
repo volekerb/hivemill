@@ -11,66 +11,82 @@
 <div class="app">
 <aside class="side">
   <div class="brand">hivemill{{if .Label}} <span class="label">{{.Label}}</span>{{end}}</div>
-  <nav aria-label="Sections">
-    {{if .HasHub}}<div class="grp">All</div>
-    <a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a>
-    {{else if .HubURL}}<div class="grp">All</div>
-    <a href="{{.HubURL}}">All factories</a>{{end}}
-    {{if .HubOnly}}<div class="grp">System</div>
-    <a href="/api/obs/v1/factories">JSON</a>
-    {{else}}<div class="grp">Now</div>
-    <a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Now</a>
-    <a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a>
-    <div class="grp">Analyze</div>
-    <a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a>
-    <a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a>
-    <div class="grp">Improve</div>
-    <span class="off">not built yet</span>
-    <div class="grp">System</div>
-    <a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a>
-    <a href="{{.Q "/api/obs/now"}}">JSON</a>{{end}}
+  {{with .Rail}}{{if or (not $.HubOnly) .Peers}}<nav aria-label="Factories and projects">
+    <p class="grp">Factories and projects</p>
+    <ul>
+    {{if not $.HubOnly}}<li><a class="fac" href="{{$.ProjectQ ""}}">{{if .Needs}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{or $.Label "This factory"}}<span class="n">{{.Open}} open</span></a></li>
+    {{range .Projects}}<li><a class="prj" href="{{$.ProjectQ .Name}}"{{if and $.Scoped (eq .Name $.PFilter)}} aria-current="true"{{end}}>{{if .Waits}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{.Name}}<span class="n">{{.Open}}</span></a></li>
+    {{end}}{{end}}{{range .Peers}}<li><a class="fac" href="{{.Href}}">{{if .Waits}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{.Label}}<span class="n">{{if .Known}}{{.Open}} open{{else}}no answer{{end}}</span></a></li>
+    {{end}}</ul>
+    {{if .Waits}}<p class="legend"><i class="dot"></i>something waits for you</p>{{end}}
+  </nav>{{end}}{{end}}
+  <nav aria-label="Screens">
+    <p class="grp">Screens</p>
+    <ul>
+    {{if not .HubOnly}}<li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Overview</a></li>
+    <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a></li>
+    <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a></li>
+    <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a></li>
+    <li><a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a></li>
+    <li><a href="{{.Q "/limits"}}"{{if .Current "limits"}} class="on" aria-current="page"{{end}}>Limits</a></li>
+    {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a></li>
+    {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a></li>
+    {{end}}</ul>
   </nav>
+  {{with .Rail}}{{if .Machines}}<section class="mach" aria-labelledby="rail-machines">
+    <p class="grp" id="rail-machines">Machines<span class="n">{{.Running}}{{if .Cap}} of {{.Cap}} session{{if ne .Cap 1}}s{{end}}{{else}} running{{end}}</span></p>
+    {{if .Cap}}<progress max="{{.Cap}}" value="{{.Running}}" aria-label="Sessions running on all machines"></progress>{{end}}
+    {{range .Machines}}<div class="mc">
+      <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} running</span>{{end}}</p>
+      {{if .Measured}}<dl>
+        {{if .Pressed}}<div class="warn wide"><dt>mem</dt><dd>under pressure</dd></div>
+        {{else if .MemMB}}<div{{if .MemLow}} class="warn"{{end}}><dt title="Memory free">mem{{if .MemLow}} low{{end}}</dt><dd>{{memGB .MemMB}}</dd></div>
+        {{end}}{{if .SwapMB}}<div><dt>swap</dt><dd>{{memGB .SwapMB}}</dd></div>
+        {{end}}{{if .DiskPct}}<div{{if .DiskHigh}} class="warn"{{end}}><dt>disk{{if .DiskHigh}} high{{end}}</dt><dd>{{.DiskPct}}%<progress max="100" value="{{.DiskPct}}" aria-label="Disk used on {{.Label}}"></progress></dd></div>
+        {{end}}{{if .Load1}}<div{{if .LoadHigh}} class="warn"{{end}}><dt>load{{if .LoadHigh}} high{{end}}</dt><dd>{{.LoadText}}</dd></div>
+        {{end}}</dl>{{end}}
+    </div>
+    {{end}}</section>{{end}}{{end}}
 </aside>
 <main id="main" tabindex="-1">
 <header class="top">
-  {{if or (eq .Kind "hub") .HubOnly}}<div class="where"><strong>all factories, now</strong> <span class="rendered">rendered {{.Now}}</span></div>
-  <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
-  {{else if eq .Kind "machines"}}<div class="where"><strong>all machines, now</strong> <span class="rendered">rendered {{.Now}}</span></div>
-  <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
-  {{else if eq .Kind "board"}}<div class="where"><strong>{{or .PFilter "all projects"}}, now</strong> <span class="rendered">rendered {{.Now}}</span></div>
-  <form class="filters" method="get" action="{{.Path}}">
-    {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
-    <label>project <select name="project"><option value="">all</option>{{range .Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <button type="submit">apply</button>
-    <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
-  </form>
-  {{else}}<div class="where"><strong>{{or .PFilter "all projects"}}, last {{.Days}} days</strong> <span class="rendered">rendered {{.Now}}</span></div>
-  <form class="filters" method="get" action="{{.Path}}">
+  <div class="crumb">
+    {{if not .HubOnly}}<nav aria-label="Breadcrumb"><a href="{{.Home}}">{{or .Label "This factory"}}</a><span class="sl">/</span>{{if .Scoped}}{{if .PFilter}}<span>{{.PFilter}}</span>{{else}}<span class="muted">all projects</span>{{end}}<span class="sl">/</span>{{end}}{{range $i, $c := .Crumbs}}{{if and $i $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a><span class="sl">/</span>{{end}}{{end}}</nav>{{end}}
+    <h1>{{or .Title "Not found"}}</h1>
+  </div>
+  {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
+  <span class="rendered">rendered {{.Now}}</span>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
+  <form method="get" action="{{.Path}}">
+    {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
     {{if eq .Kind "goal"}}<input type="hidden" name="g" value="{{.Goal}}">{{end}}
     {{if and (eq .Kind "task") .Task}}<input type="hidden" name="k" value="{{.Task.Key}}">{{end}}
     {{if and (eq .Kind "session") .Session}}<input type="hidden" name="s" value="{{.Session.ID}}">{{end}}
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
+    {{if and .Tab (ne .Tab "needs")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
-    <label>project <select name="project"><option value="">all</option>{{range .Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <label>range <select name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>{{.}} days</option>{{end}}</select></label>
-    <label>machine <select name="machine"><option value="">all</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <label>harness <select name="harness"><option value="">all</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-    <button type="submit">apply</button>
-    <span class="theme"><a href="{{.ThemeQ "light"}}">light</a> <a href="{{.ThemeQ "dark"}}">dark</a></span>
-  </form>{{end}}
+    <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
+    <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <label for="f-harness">Harness</label><select id="f-harness" name="harness"><option value="">All harnesses</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <p class="act">{{if or .F.Machine .F.Harness (ne .Days 30)}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
+    <p class="hint">The project is picked in the left rail.</p>
+  </form></details>
+  {{end}}<span class="theme"><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
-<h1>{{or .Title "Not found"}}</h1>
-{{if and (not .Top) (gt (len .Crumbs) 1)}}<nav class="crumbs" aria-label="Breadcrumb">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{else}}<span>{{$c.Label}}</span>{{end}}{{end}}</nav>{{end}}
-{{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Now</a>{{end}}</p>{{end}}
+<div class="view">
+{{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p>{{end}}
+{{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p></section>{{end}}
 {{if eq .Kind "hub"}}{{template "hub" .}}{{end}}
 {{if eq .Kind "now"}}{{template "now" .}}{{end}}
 {{if eq .Kind "spend"}}{{template "spend" .}}{{end}}
 {{if eq .Kind "flow"}}{{template "flow" .}}{{end}}
 {{if eq .Kind "machines"}}{{template "machines" .}}{{end}}
 {{if eq .Kind "board"}}{{template "board" .}}{{end}}
+{{if eq .Kind "limits"}}{{template "limits" .}}{{end}}
 {{if or (eq .Kind "project") (eq .Kind "goal") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
-<footer>{{if .HubOnly}}hivemill obs hub{{else}}hivemill obs on {{.Me}}{{end}}, read-only. Docs: docs/hivemill-observability.md.</footer>
+<footer>{{if .HubOnly}}hivemill obs hub, read-only. <a href="/api/obs/v1/factories">JSON</a>.{{else}}hivemill obs on {{.Me}}, read-only. <a href="{{.Q "/api/obs/now"}}">JSON</a>.{{end}} Docs: docs/hivemill-observability.md.</footer>
+</div>
 </main>
 </div>
 </body>

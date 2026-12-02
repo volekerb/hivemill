@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -196,6 +197,9 @@ func (r *Runner) Start(id string) error {
 	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
 		return fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`):\n  - %s", ErrRefused, id, id, strings.Join(probs, "\n  - "))
 	}
+	if why := r.taskBudgetReason(id); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	ciNone, err := r.ciMode(t.Project)
 	if err != nil {
 		return err
@@ -310,6 +314,11 @@ func (r *Runner) Start(id string) error {
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
 	kick := Kickoff(run, t)
+	if old == nil {
+		if m := r.retryMark(id); m.Of == "initial" && m.Note != "" {
+			kick += "\nThe task was requeued before its first attempt. Note: " + m.Note
+		}
+	}
 	if retry {
 		m := r.retryMark(id)
 		pr := t.PRURL
@@ -356,13 +365,9 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	return nil
 }
 
-// kickoffEnd is the last line of a kickoff; without PR checks there is no green CI to stop on.
+// kickoffEnd is the last line of a kickoff.
 func kickoffEnd(run *Run) string {
-	until := "the PR is open and CI is green"
-	if run.CINone {
-		until = "the PR is open"
-	}
-	return fmt.Sprintf("\nBranch %s, base %s. Follow your role steps; stop when %s.", run.Branch, run.Base, until)
+	return fmt.Sprintf("\nBranch %s, base %s. Follow your role steps: push, open the PR and stop; the runner watches CI.", run.Branch, run.Base)
 }
 
 // Kickoff is the first message of a task session: the task itself, so the session needs no lookup.
@@ -379,8 +384,7 @@ func Kickoff(run *Run, t *Task) string {
 		fmt.Fprintf(&b, "\n%s\n", workflowRequest(run.WorkflowAgents))
 	}
 	if run.CINone {
-		b.WriteString("\nThis project has no PR checks (ci_gate none): the factory runs the project's gate command as the CI. " +
-			"Skip the CI wait of your role steps (no `gh pr checks`): push, open the PR and stop.\n")
+		b.WriteString("\nThis project has no PR checks (ci_gate none): the factory runs the project's gate command as the CI.\n")
 	}
 	b.WriteString(kickoffEnd(run))
 	return b.String()
@@ -518,7 +522,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	if !run.Eval {
 		r.endSessions(run) // the $ and tokens of a failed run reach the event log too (evalFinish writes its own)
 	}
-	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900)}})
+	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900), "attempt": run.Dispatched}})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
 		return
@@ -611,6 +615,7 @@ func (r *Runner) Pass(startNew bool) error {
 			if l := r.lock(x.Task, false); l != nil {
 				if run, _ := r.Store.Run(x.Task); run != nil && heldForOwner(run) {
 					r.checkHeld(run)
+					r.answerHeld(run, list, ok)
 					r.trackFlow(run)
 					_ = r.Store.PutRun(run)
 				}
@@ -625,12 +630,22 @@ func (r *Runner) Pass(startNew bool) error {
 			r.printf("%s: %s\n", x.Task, st)
 		}
 	}
+	r.reconcileLessonMerges(runs)
+	if err := r.RefreshGoalTokens(context.Background(), time.Now()); err != nil {
+		r.printf("goal token tally incomplete; cached totals retained\n")
+	}
+	if err := r.WarnGoalTokens(time.Now()); err != nil {
+		r.printf("goal token warning delivery incomplete; retry pending\n")
+	}
 	if err := r.RevertCheck(); err != nil {
 		r.printf("revert check: %v\n", err)
 	}
 	r.repointRefiles() // a cancel by another tool, or a new dependency on an old id
 	if err := r.reportUnstartable(); err != nil {
 		r.printf("unstartable tasks: %v\n", err)
+	}
+	if err := r.blockerAlert(time.Now()); err != nil {
+		r.printf("blocker alert: %v\n", err)
 	}
 	// every pass records a waiting pause that starts or ends, also one that dispatches nothing below
 	paused := r.waitingBlock()
@@ -742,10 +757,13 @@ func (r *Runner) gated(run *Run) {
 		run.State = Merging
 	case pr.State == "CLOSED":
 		r.fail(run, "the PR was closed")
+	case run.LocalCI.blocked(pr.HeadRefOid) && r.ciNone(run.Project): // before the conflict resume: no session is sent back to this head
+		run.Head = pr.HeadRefOid
+		r.holdGateTimeout(run)
 	case pr.Mergeable == "CONFLICTING":
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR conflicts with %s", run.Round, run.Base))
 		r.resume(run, fmt.Sprintf("Your PR conflicts with %s. Run `git fetch origin && git merge origin/%s`, resolve, re-run the "+
-			"affected tests, %s.", run.Base, run.Base, r.pushAndStop(run.Project)))
+			"affected tests, %s.", run.Base, run.Base, pushAndStop))
 	default:
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
@@ -765,6 +783,10 @@ func (r *Runner) gated(run *Run) {
 				return
 			}
 			r.postLocalCI(run)
+			if run.LocalCI.blocked(pr.HeadRefOid) {
+				r.holdGateTimeout(run)
+				return
+			}
 			verdict, failed = run.LocalCI.verdict(pr.HeadRefOid)
 		} else {
 			verdict, rows = ciRows(pr.Checks)
@@ -832,7 +854,7 @@ func (r *Runner) judged(run *Run) {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
 		return
 	}
-	r.resumeAs(run, "judge", "The judge rejected the PR. Fix this, "+r.pushAndStop(run.Project)+":\n- "+strings.Join(v.Reasons, "\n- "))
+	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -852,6 +874,17 @@ func (r *Runner) Stop(task string) error {
 	}
 	if run.State == Merged { // the step waited for has merged it
 		return fmt.Errorf("%w: %s is merged already", ErrRefused, task)
+	}
+	// a stop must not lift an owner hold, and it revokes a retry that has not started yet
+	run.HeldStop = stoppedOwnerHold(run) || heldForOwner(run)
+	if m := r.retryMark(task); m.Of != "" {
+		if m.Of == run.Dispatched && (run.State == Failed || (run.State == Cancelled && !stoppedRun(run))) && m.N > 0 {
+			m.N-- // no session ran for the revoked retry
+		}
+		m.Of = ""
+		if err := r.saveRetry(task, m); err != nil {
+			return err
+		}
 	}
 	r.closeSessions(run)
 	r.endCIWait(run)
@@ -922,9 +955,9 @@ func (r *Runner) failUnlessRescued(run *Run, reason string) {
 }
 
 // idleWatch nudges a task session that sits idle with no PR for 15 minutes (it stopped mid-work, e.g. while a
-// background review was running); after a second idle spell the run is FAIL "stalled". A session that stopped on a
-// guard block is handled by onGuardBlock instead; one that wrote blocked.md fails at once. A running gate hook is not
-// idleness: a session whose hook passed its timeout without a result fails as "gate hook timed out" instead.
+// background review was running); after a second idle spell the run is FAIL "stalled". A session with a running
+// workflow or background job, or a fresh transcript, is busy. A running gate hook is not idleness: a session whose hook
+// passed its timeout without a result fails as "gate hook timed out" instead.
 func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	idle := false
 	for _, t := range list {
@@ -943,7 +976,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		run.IdleSince = ""
 		return
 	}
-	if !idle || r.workflowBusy(run, time.Now().Add(-15*time.Minute)) {
+	quiet := time.Now().Add(-15 * time.Minute)
+	if !idle || r.workflowBusy(run, quiet) || err != nil && r.backgroundBusy(run, quiet) { // err == nil: a hung gate hook
 		run.IdleSince = ""
 		return
 	}
@@ -961,6 +995,17 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	run.IdleSince = ""
+	// its head timed out twice and it has stopped: nothing for it to fix. Not before: a session at work is not closed
+	if c := run.LocalCI; c != nil && c.blocked(c.Head) && r.atHead(run, c.Head) {
+		r.holdGateTimeout(run)
+		return
+	}
+	// sent back for red CI, and the CI of its head is still out: the session has nothing to do but wait. Once the result
+	// is there it is nudged again before it can count as stalled
+	if run.CIRounds > 0 && r.localCIPending(run) {
+		run.IdleNudges = 0
+		return
+	}
 	if block := r.guardBlock(run); block != "" {
 		if prompt := r.onGuardBlock(run, block); prompt != "" {
 			run.IdleNudges++
@@ -973,12 +1018,11 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	run.IdleNudges++
-	wait := "wait for CI once, then stop"
-	if r.ciNone(run.Project) {
-		wait = "then stop (this project has no PR checks to wait for)"
+	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
+		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
+	if r.Prompt(run.Agent, nudge) == nil {
+		r.recordPrompt(run, "task", "nudge", nudge)
 	}
-	r.nudge(run, "You stopped before your task was finished. Continue your role steps from where you are: finish the "+
-		"review, write the .hivemill files, push, open the PR, "+wait+".")
 	_ = r.Log.Emit("session.nudged", run, Event{Role: "task"})
 }
 

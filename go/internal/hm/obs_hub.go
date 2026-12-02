@@ -55,6 +55,9 @@ type Hub struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	state   map[string]*hubPeerState
+	last    []HubPeer // the peers as Factories last returned them
+	lastAt  time.Time
+	asking  bool // a background round started by Last is running
 }
 
 // ParsePeers reads obs_peers: comma-separated http(s) URLs of other factories' obs servers, each a bare origin.
@@ -161,8 +164,37 @@ func (h *Hub) Factories(ctx context.Context, self *Summary) []HubPeer {
 		}()
 	}
 	wg.Wait()
+	h.mu.Lock()
+	h.last, h.lastAt = append([]HubPeer(nil), out...), h.now()
+	h.mu.Unlock()
 	if self != nil {
 		out = append([]HubPeer{{Self: true, Summary: self, FetchedAt: self.Now.UTC().Format(time.RFC3339)}}, out...)
+	}
+	return out
+}
+
+// Last is the peers as they last answered, without asking them: a page's rail never waits for a peer. Answers older
+// than hubTTL start one round in the background. self comes first, as in Factories.
+func (h *Hub) Last(self *Summary) []HubPeer {
+	h.mu.Lock()
+	out := append([]HubPeer(nil), h.last...)
+	if h.now().Sub(h.lastAt) >= hubTTL && !h.asking {
+		h.asking = true
+		go func() {
+			h.Factories(context.Background(), nil)
+			h.mu.Lock()
+			h.asking = false
+			h.mu.Unlock()
+		}()
+	}
+	h.mu.Unlock()
+	if len(out) == 0 {
+		for _, u := range h.Peers {
+			out = append(out, HubPeer{URL: u})
+		}
+	}
+	if self != nil {
+		out = append([]HubPeer{{Self: true, Summary: self}}, out...)
 	}
 	return out
 }
@@ -277,8 +309,7 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
-	if req.URL.Path == "/assets/obs/app.css" {
-		serveObsCSS(w, req)
+	if serveObsAsset(w, req) {
 		return
 	}
 	switch req.URL.Path {
@@ -287,6 +318,7 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/", "/all":
 		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: req.URL.Query(),
 			Now: s.hub.now().Format("2006-01-02 15:04 MST"), HubPg: BuildHubPage(s.hub.Factories(req.Context(), nil))}
+		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0}
 		if th := req.URL.Query().Get("theme"); th == "light" || th == "dark" {
 			p.Theme = th
 		}

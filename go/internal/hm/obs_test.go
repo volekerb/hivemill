@@ -382,15 +382,16 @@ func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w.Code, w.Body.String(), w.Header()
 	}
-	code, body, hdr := get("GET", "/", "127.0.0.1:7461")
+	_, activity, _ := get("GET", "/?tab=activity", "127.0.0.1:7461")
+	code, body, hdr := get("GET", "/?tab=results", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(body, `href="/project?p=www"`) || !strings.Contains(body, `href="/project?p=api"`) ||
-		!strings.Contains(body, "box-b") || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") {
+		!strings.Contains(activity, "box-b") || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatalf("portfolio %d:\n%s", code, body)
 	}
 	if strings.Contains(body, "<script") || regexp.MustCompile(`(src|href)="(https?:)?//`).MatchString(body) {
 		t.Fatal("no script and nothing from another origin")
 	}
-	_, body, _ = get("GET", "/?machine=box-b", "localhost:7461")
+	_, body, _ = get("GET", "/?machine=box-b&tab=results", "localhost:7461")
 	if strings.Contains(body, `href="/project?machine=box-b&amp;p=www"`) || !strings.Contains(body, `href="/project?machine=box-b&amp;p=api"`) {
 		t.Fatalf("machine filter:\n%s", body)
 	}
@@ -745,15 +746,15 @@ func TestObsSpendUnattributed(t *testing.T) {
 	if api.Spend["usd"] != 4.0 || api.Spend["unattributed_usd"] != 1.0 || api.Spend["unattributed_pct"] != 25.0 {
 		t.Fatalf("unattributed: %s", body)
 	}
-	row := regexp.MustCompile(`of which unattributed \(no task\): 25\.0%</td>(<td></td>)+<td class="num">\$1\.00</td>`)
+	note := `<p class="note unattributed">Sessions that belong to no task cost $1.00, 25.0% of the total.`
 	for _, by := range SpendGroups {
-		if _, page := obsGet(t, h, "/spend?by="+by); !row.MatchString(page) {
-			t.Fatalf("by %s: no unattributed row:\n%s", by, page)
+		if _, page := obsGet(t, h, "/spend?by="+by); !strings.Contains(page, note) {
+			t.Fatalf("by %s: no unattributed note:\n%s", by, page)
 		}
 	}
 	// A session with no task and no cost yet is marked, so the share is not read as complete.
 	writeEvents(t, r.Log.Path, ev(ts, "session.started", "", "", "", "s-live", "planner", nil))
-	if _, page := obsGet(t, h, "/spend"); !strings.Contains(page, `$1.00 <span class="warn">+1 pending</span></td><td colspan="4">`) {
+	if _, page := obsGet(t, h, "/spend"); !strings.Contains(page, `cost $1.00, 25.0% of the total <span class="warn">(1 with no cost yet)</span>.`) {
 		t.Fatalf("no pending marker:\n%s", page)
 	}
 }
@@ -1231,9 +1232,9 @@ func TestObsShowsThePlacementMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7461/", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7461/?tab=activity", nil))
 	for _, m := range []string{"box-c", "box-d", "box-e"} {
-		if !strings.Contains(w.Body.String(), `href="/?machine=`+m+`">`+m+`</a>`) {
+		if !strings.Contains(w.Body.String(), `href="/?machine=`+m+`&amp;tab=activity">`+m+`</a>`) {
 			t.Fatalf("machines table lacks %s: %s", m, w.Body.String())
 		}
 	}

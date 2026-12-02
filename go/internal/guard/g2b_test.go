@@ -684,20 +684,12 @@ func (s *g2bScratchInit) blocked(cmds []string, roles ...string) {
 	}
 }
 
-// noPushRoles is NO_PUSH_ROLES as the Python hook defines it, so a role added there is covered by default.
+// Use the production Go role table so every non-pushing role is exercised.
 func g2bNoPushRoles(t testing.TB) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(g2RepoRoot(t), "roles", "hooks", "worker-guard.py"))
-	if err != nil {
-		t.Fatalf("read hook: %v", err)
-	}
-	m := regexp.MustCompile(`(?m)^NO_PUSH_ROLES = \{([^}]*)\}`).FindSubmatch(b)
-	if m == nil {
-		t.Fatal("NO_PUSH_ROLES not found in roles/hooks/worker-guard.py")
-	}
 	var roles []string
-	for _, r := range regexp.MustCompile(`"([a-z-]+)"`).FindAllSubmatch(m[1], -1) {
-		roles = append(roles, string(r[1]))
+	for role := range noPushRoles {
+		roles = append(roles, role)
 	}
 	sort.Strings(roles)
 	return roles
@@ -914,24 +906,6 @@ func TestG2ScratchInitInstallDryRunWritesNothingListingUnchanged(t *testing.T) {
 	}
 }
 
-func TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome(t *testing.T) {
-	if !rpPythonOnPath() {
-		t.Skip("python3 is not on PATH: this test drives a command the Go CLI still hands to Python; it runs where python3 exists")
-	}
-	s := g2bNewScratchInit(t)
-	home, fh := filepath.Join(s.root, "scratch", "h"), filepath.Join(s.root, "scratch", "f")
-	factory := filepath.Join(g2RepoRoot(t), "bin", "factory")
-	t.Chdir(s.root) // runCmd (adapter_cursor_test.go) runs in the test's cwd
-	r := runCmd(t, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "FACTORY_HOME=" + fh, "USER=tester"}, "",
-		"python3", factory, "init")
-	if r.code != 0 {
-		t.Fatalf("factory init: exit %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	if _, err := os.Stat(filepath.Join(fh, "db", "factory.db")); err != nil {
-		t.Errorf("db not created: %v (%v)", err, g2bListing(t, fh))
-	}
-}
-
 // ---- from go/internal/factorytest/guard2/uv_wrapper_test.go ----
 
 // Port of tests/test_worker_guard_uv_wrapper.py (T-0880): `uv run [opts] [--] CMD` and `uvx [opts] CMD` are checked as
@@ -1055,7 +1029,7 @@ func TestG2UvWrapperAllowedForNoPushRoles(t *testing.T) {
 
 func TestG2UvWrapperRealFilesExist(t *testing.T) {
 	root := g2RepoRoot(t)
-	for _, rel := range []string{"ci/affected.py", "tests/test_worker_guard_uv_wrapper.py", "roles/hooks/worker-guard.py", "bin/factory"} {
+	for _, rel := range []string{"ci/affected.py", "go/internal/guard/uvcheck.go", "roles/hooks/worker-guard", "go/cmd/worker-guard/main.go"} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Errorf("%s: %v", rel, err)
 		}

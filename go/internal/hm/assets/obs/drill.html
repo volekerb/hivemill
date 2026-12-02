@@ -20,36 +20,7 @@
 </table></div>
 {{end}}
 
-{{if and (eq .Kind "task") .Task}}{{with .Task}}
-{{if $.TaskTitle}}<p>{{$.TaskTitle}}</p>{{end}}
-<dl class="kv">
-<dt>outcome</dt><dd class="{{outcomeClass .Row.Outcome}}">{{.Row.Outcome}}</dd>
-<dt>machine / harness</dt><dd>{{.Machine}} / {{.Harness}}</dd>
-<dt>$</dt><dd>{{usd .Row.USD}} (task {{usd .Row.USDTask}}, judge {{usd .Row.USDJudge}})</dd>
-<dt>rounds</dt><dd>{{.Rounds}} (judge {{len .Row.Judge}}, red CI {{.Row.CIRounds}}), gate blocks {{.Row.GateBlocks}}, refreshes {{.Row.Refreshes}}</dd>
-<dt>findings</dt><dd>{{.Row.Fixed}} fixed of {{.Row.Findings}}; criteria {{.Row.Proven}}/{{.Row.Criteria}} proven, {{.Row.Manual}} manual</dd>
-<dt>hours to merge</dt><dd>{{fp .Row.HoursToMerge}}</dd>
-{{if .PR}}<dt>PR</dt><dd>{{with safeURL .PR}}<a href="{{.}}" rel="noreferrer">{{$.Task.PR}}</a>{{else}}{{$.Task.PR}}{{end}}</dd>{{end}}
-<dt>trace id</dt><dd><code>{{traceID .Key}}</code></dd>
-</dl>
-{{end}}
-{{with .Run}}{{if .Phases}}<h2>Run</h2>
-<p class="summary">{{.Lede}}</p>
-<div class="scroll" tabindex="0" role="region" aria-label="run by phase"><table class="run">
-<tr><th scope="col">time</th><th scope="col">step</th><th scope="col" class="num">took</th><th scope="col" class="num">$</th></tr>
-{{range .Phases}}<tr class="phase"><td class="muted">{{.Day}}</td><th scope="row">{{.Name}}</th><td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td></tr>
-{{range .Rows}}<tr><td>{{clock .TS}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{.Text}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{with .Prompt}}
-<details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td><td></td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td></tr>
-{{end}}{{end}}</table></div>
-{{end}}{{end}}
-<h2>Sessions</h2>
-<div class="scroll"><table>
-<tr><th>session</th><th>role</th><th>model</th><th>effort</th><th>harness</th><th>machine</th><th>start</th><th>end</th><th class="num">$</th><th class="num">tokens in</th><th class="num">out</th><th class="num">cache read</th><th class="num">cache write</th></tr>
-{{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a></td><td>{{.Role}}</td><td>{{.Model}}</td><td>{{.Effort}}</td><td>{{.Harness}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td>{{if .End}}{{when .End}}{{else}}-{{end}}</td>
-<td class="num">{{if .CostKnown}}{{usd .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{tokens .Usage.Input}}</td><td class="num">{{tokens .Usage.Output}}</td><td class="num">{{tokens .Usage.CacheRead}}</td><td class="num">{{tokens .Usage.CacheWrite}}</td></tr>
-{{else}}<tr><td colspan="13" class="muted">no sessions</td></tr>{{end}}
-</table></div>
-{{end}}
+{{if and (eq .Kind "task") .Task}}{{template "task" .}}{{end}}
 
 {{if and (eq .Kind "session") .Session}}{{with .Session}}
 <dl class="kv">
@@ -59,13 +30,85 @@
 <dt>$</dt><dd>{{if .CostKnown}}{{usd .Usage.USD}}{{else}}pending{{end}}</dd>
 <dt>tokens</dt><dd>in {{tokens .Usage.Input}}, out {{tokens .Usage.Output}}, cache read {{tokens .Usage.CacheRead}}, cache write {{tokens .Usage.CacheWrite}}</dd>
 </dl>
+{{end}}
+<h2 id="transcript">Transcript</h2>
+{{if .TermsNote}}<p class="muted">{{.TermsNote}}</p>{{end}}
+{{with .Transcript}}{{if .Missing}}<p class="muted">{{.Missing}}</p>{{else}}
+{{if .Omitted}}<p class="muted">{{plural .Omitted "older turn is" "older turns are"}} left out. The newest {{len .Turns}} show.</p>{{end}}
+<div class="tx">
+{{range .Turns}}{{if eq .Kind "tool"}}<details class="tool"><summary><b>{{.Tool}}</b>{{if .Clip}} <code>{{.Clip}}</code>{{end}}</summary>
+<h3>Input</h3><pre>{{.Input}}</pre>{{if .InputCut}}<p class="muted">Input cut at 64 KB.</p>{{end}}
+<h3>Result</h3>{{if .HasResult}}<pre>{{.Result}}</pre>{{if .ResultCut}}<p class="muted">Result cut at 64 KB.</p>{{end}}{{else}}<p class="muted">No result recorded.</p>{{end}}
+</details>{{else}}<div class="turn {{.Kind}}"><span class="who">{{.Kind}}</span><div class="say">{{.Text}}</div>{{if .Cut}}<p class="muted">Cut at 64 KB.</p>{{end}}</div>{{end}}
+{{end}}</div>
+{{end}}{{end}}
+<h2>Timeline</h2>
+{{template "events" .}}
+{{end}}
+{{end}}
+
+{{/* The raw events of a task or a session: the task page keeps them closed, the session page shows them. */}}
+{{define "events"}}{{if .Events}}<div class="scroll" tabindex="0" role="region" aria-label="events"><table>
+<tr><th scope="col">time</th><th scope="col">event</th><th scope="col">role</th><th scope="col">session</th><th scope="col">detail</th></tr>
+{{range .Events}}<tr><td>{{when .TS}}</td><td>{{.Event}}</td><td>{{.Role}}</td><td>{{if .Session}}<a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a>{{end}}</td><td class="wrap"><code>{{summary .}}</code></td></tr>{{end}}
+</table></div>{{else}}<p class="muted">No event is recorded here, so there is nothing to show. Events appear once a session runs.</p>{{end}}{{end}}
+
+{{/* A task's page, top to bottom: what it is and its state in one sentence, where the time and the money went,
+     what happened (the latest attempt open), then the reference data. Built by obs_trace_page.go. */}}
+{{define "task"}}{{$run := .Run}}{{with .Task}}
+<section class="task" aria-label="Task">
+<p class="ttl"><code>{{.Task}}</code> {{if $.TaskTitle}}{{$.TaskTitle}}{{else}}<span class="muted">{{if $.Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
+<p class="state"><b{{if $run.StateClass}} class="{{$run.StateClass}}"{{end}}>{{$run.State}}</b>{{if $run.More}} <span class="more">{{$run.More}}</span>{{end}}</p>
+<p class="act">{{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR {{prNum $.Task.PR}}</a>{{end}}
+<span>project {{with index $.Crumbs 1}}<a href="{{.Href}}">{{.Label}}</a>{{end}}</span>
+<span>goal {{with index $.Crumbs 2}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $.GoalTitle}} {{$.GoalTitle}}{{end}}</span>
+<span>machine {{.Machine}}</span>{{if .Harness}}<span>harness {{.Harness}}</span>{{end}}</p>
+{{if and $.TermsNote (not $.Foreign)}}<p class="muted">{{$.TermsNote}}</p>{{end}}
+{{if $.Foreign}}<p class="muted">This task is from the log of {{.Origin}}. Its title and the texts of its prompts stay on that machine.</p>{{end}}
+{{if $run.Facts}}<dl class="kv facts">
+{{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
+{{end}}</dl>{{end}}
+<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Steps</a>{{end}}<a href="#sessions">Sessions</a><a href="#reference">All events</a></nav>
+</section>
+{{end}}
+{{if $run.Attempts}}
+<h2 id="phases">Phases</h2>
+<p class="summary">{{$run.Lede}}</p>
+<div class="scroll" tabindex="0" role="region" aria-label="time and cost by phase"><table class="phases">
+<tr><th scope="col">phase</th><th scope="col" class="num">time</th><th scope="col"><span class="vh">share of the longest phase</span></th><th scope="col" class="num">cost</th><th scope="col">what happened</th></tr>
+{{range $run.Phases}}<tr{{if .Now}} class="now"{{end}}><th scope="row">{{.Name}}</th>{{if .Reached}}<td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="bar">{{if and .Sec $run.MaxSec}}<progress max="{{$run.MaxSec}}" value="{{.Sec}}" aria-hidden="true"></progress>{{end}}</td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td><td class="wrap">{{.Text}}</td>{{else}}<td colspan="4" class="muted">not reached</td>{{end}}</tr>
+{{end}}</table></div>
+<details><summary>What the phases mean</summary>
+<p class="muted">Build: the agent works on the task, also after the judge rejects. Gate: it fixes what the gate blocked. CI: the gate passed and the PR waits for CI or repairs it. Judge: the judge session runs. Merge: the judge approved and the PR waits for the merge. Held: the run waits for you. Times come from the events, costs from the sessions.</p>
+</details>
+
+<h2 id="steps">Steps</h2>
+<p class="summary muted">{{if gt (len $run.Attempts) 1}}The latest attempt is open. A new attempt starts at each dispatch or resume.{{else}}One attempt so far, oldest step first.{{end}}</p>
+{{range $run.Attempts}}<details class="att" id="attempt-{{.N}}"{{if .Open}} open{{end}}>
+<summary><b>Attempt {{.N}}</b><span>{{.When}}</span>{{if .Sec}}<span>{{dur .Sec}}</span>{{end}}<span>{{plural .Steps "step" "steps"}}</span><span{{if .Bad}} class="bad"{{end}}>{{.End}}</span></summary>
+<div class="scroll" tabindex="0" role="region" aria-label="steps of attempt {{.N}}"><table class="steps">
+<tr><th scope="col">time</th><th scope="col">phase</th><th scope="col">what happened</th></tr>
+{{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.Q "/session" "s" .Session}}">Open the session</a></span>{{end}}{{with .Prompt}}
+<details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td></tr>
+{{end}}</table></div>
+</details>
 {{end}}{{end}}
 
-{{if or (and (eq .Kind "task") .Task) (and (eq .Kind "session") .Session)}}
-<h2>Timeline</h2>
-<div class="scroll"><table>
-<tr><th>time</th><th>event</th><th>role</th><th>session</th><th>detail</th></tr>
-{{range .Events}}<tr><td>{{when .TS}}</td><td>{{.Event}}</td><td>{{.Role}}</td><td>{{if .Session}}<a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a>{{end}}</td><td class="wrap"><code>{{summary .}}</code></td></tr>{{end}}
-</table></div>
-{{end}}
+<h2 id="sessions">Sessions</h2>
+{{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
+<tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
+{{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
+<td class="num">{{if .CostKnown}}{{usd .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if .Usage.Tokens}}{{tokens .Usage.Tokens}}{{end}}</td></tr>
+{{end}}</table></div>
+<p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
+{{else}}<p class="muted">No session has started for this task.</p>{{end}}
+
+<h2 id="reference">Reference</h2>
+<dl class="kv">
+<dt>Trace id</dt><dd><code>{{traceID .Task.Key}}</code></dd>
+<dt>Data</dt><dd><a href="{{.Q "/api/obs/v1/task" "k" .Task.Key}}">This page as JSON</a></dd>
+</dl>
+<details class="raw" id="events"><summary>All events ({{len .Events}})</summary>
+{{template "events" .}}
+</details>
 {{end}}

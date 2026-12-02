@@ -30,6 +30,11 @@ func stoppedOn(t *testing.T, result string, isError bool) (*Runner, *Run, *[]str
 	if err := os.WriteFile(filepath.Join(dir, "sid-g.jsonl"), append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// This fixture represents a genuinely idle session, not a freshly written transcript.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "sid-g.jsonl"), old, old); err != nil {
+		t.Fatal(err)
+	}
 	run := &Run{Task: "T-0001", Agent: "a", State: Working, Worktree: t.TempDir(),
 		IdleSince: time.Now().Add(-time.Hour).Format(time.RFC3339)}
 	return r, run, &sent

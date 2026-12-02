@@ -1,0 +1,58 @@
+[
+  {
+    "Name": "TestExportParityWithPython",
+    "RC": 0,
+    "Out": "fresh_export: note: the source repository has no GitHub origin; the private-slug comparison is skipped.\nfresh_export: public repo example-org/hivemill; substituted 2 occurrences in 1 files\n  docs/slug.md: 2\n== gate: scrub_scan --history <OUT> (blobs as committed, path names, author, committer, message, refs, tags)\n0 hits not allowlisted, 0 allowlisted\nfresh_export: ref=main out=<OUT> files=6 binary_blobs=1 commits=1 date=2026-03-04T00:00:00+0000 author=Example Dev <dev@example.com>\nfresh_export: history gate clean. Publish only with `git push <new-remote> main` from the export directory; never tar or copy it.\nfresh_export: OK - 0 hits. Nothing was pushed and no remote was added.\n",
+    "Err": "",
+    "Commit": "842b3df2bd8a405d4a8441915bcd8fb2ab541ec7",
+    "Tree": "100644 blob 4bf0ec3303784fe7803e32e59ce20aeeb206b9d9\tREADME.md\n100644 blob ce013625030ba8dba906f756967f9e9ca394464a\ta.txt\n100755 blob 4163036efa65bd4a469e752267498f01ea36a55c\tbin/run.sh\n100644 blob 20b5be91886d0b6f26dc98a225c0dac05fe2c86e\tblob.bin\n100644 blob f30a3501dac7ec78fa37f772db04150c32817266\tdocs/slug.md\n120000 blob 8d14cbf983b3fad683171c9418998d9f68340823\tlink"
+  },
+  {
+    "Name": "TestHitsFailTheGateLikePython",
+    "RC": 1,
+    "Out": "fresh_export: note: the source repository has no GitHub origin; the private-slug comparison is skipped.\nfresh_export: public repo example-org/hivemill; substituted 2 occurrences in 1 files\n  docs/slug.md: 2\n== gate: scrub_scan --history <OUT> (blobs as committed, path names, author, committer, message, refs, tags)\nrfc1918 41926c6184f4298de977904705e5fd7a236955b6:notes.md 192.***\n  rfc1918: 1\n1 hits not allowlisted, 0 allowlisted\nfresh_export: ref=main out=<OUT> files=7 binary_blobs=1 commits=1 date=2026-03-04T00:00:00+0000 author=Example Dev <dev@example.com>\nfresh_export: history gate HITS. Publish only with `git push <new-remote> main` from the export directory; never tar or copy it.\nfresh_export: FAIL - do not publish this export. Fix the hits in the source, then rerun into a new --out.\n",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  },
+  {
+    "Name": "TestRefusalsLeaveOutEmpty/bad_author",
+    "RC": 2,
+    "Out": "",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  },
+  {
+    "Name": "TestRefusalsLeaveOutEmpty/bad_public_repo",
+    "RC": 2,
+    "Out": "",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  },
+  {
+    "Name": "TestRefusalsLeaveOutEmpty/ref_looks_like_an_option",
+    "RC": 2,
+    "Out": "",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  },
+  {
+    "Name": "TestRefusalsLeaveOutEmpty/token_needs_public-repo",
+    "RC": 2,
+    "Out": "fresh_export: note: the source repository has no GitHub origin; the private-slug comparison is skipped.\n",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  },
+  {
+    "Name": "TestRefusalsLeaveOutEmpty/unknown_ref",
+    "RC": 2,
+    "Out": "fresh_export: note: the source repository has no GitHub origin; the private-slug comparison is skipped.\n",
+    "Err": "",
+    "Commit": "",
+    "Tree": ""
+  }
+]

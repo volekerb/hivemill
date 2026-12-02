@@ -25,6 +25,8 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
+	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
+	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Judges                                                    []string
 	State                                                     string // working | gated | judging | judged | merging | merged | failed | reverted | cancelled
@@ -69,11 +71,13 @@ type Run struct {
 	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
 	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
 	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
-	LongPct        int    `json:",omitempty"`
-	LongResumed    string `json:",omitempty"`
-	LongSendFailed string `json:",omitempty"` // the first time that message could not be sent
-	HookStarted    string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
-	RescuedHead    string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	LongPct           int    `json:",omitempty"`
+	LongResumed       string `json:",omitempty"`
+	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
+	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
+	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
+	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -118,6 +122,7 @@ type Store interface {
 	AddSession(s Session) error
 	Sessions(task string) ([]Session, error)
 	RedMain(slug string) (map[string]any, bool)
+	SetRedMain(slug string, st map[string]any) error
 	SetRedMainFix(slug, task string) error
 	Close() error
 }
@@ -130,6 +135,7 @@ type SQLite struct {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS hm_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_run_history (task TEXT NOT NULL, dispatched TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task,dispatched));
 CREATE TABLE IF NOT EXISTS hm_runs (task TEXT PRIMARY KEY, state TEXT NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_sessions (sid TEXT PRIMARY KEY, task TEXT NOT NULL, role TEXT NOT NULL, agent TEXT, model TEXT,
   effort TEXT, started TEXT NOT NULL);
@@ -167,6 +173,14 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addCIGate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
+	}
+	if err := addPRGateCmd(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add projects.pr_gate_cmd in %s: %w", path, err)
+	}
+	if err := addGoalTokenLimit(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
 	}
 	if err := closeSentPlannerWork(db); err != nil {
 		db.Close()
@@ -217,6 +231,20 @@ func addCIGate(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN ci_gate TEXT NOT NULL DEFAULT ''`)
 	if err != nil && strings.Contains(err.Error(), "duplicate column") {
 		return nil // another process added it first
+	}
+	return err
+}
+
+// addPRGateCmd adds projects.pr_gate_cmd (empty = PR heads run gate_cmd) to a factory DB that has the table without it.
+func addPRGateCmd(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='pr_gate_cmd'),0) FROM pragma_table_info('projects')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN pr_gate_cmd TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
 	}
 	return err
 }
@@ -360,6 +388,13 @@ func (s *SQLite) Cfg(key string) string {
 		return v
 	}
 	return Defaults[key]
+}
+
+// CfgStored is the value set for key, without the default.
+func (s *SQLite) CfgStored(key string) (string, bool) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM hm_config WHERE key=?`, key).Scan(&v)
+	return v, err == nil
 }
 
 // CfgErr is Cfg for a gate that must fail closed: only a missing row falls back to Defaults, a read error is returned.
@@ -559,6 +594,21 @@ func (s *SQLite) RedMain(slug string) (map[string]any, bool) {
 	return m, true
 }
 
+// SetRedMain stores the repo's red-main record; nil clears it.
+func (s *SQLite) SetRedMain(slug string, st map[string]any) error {
+	if st == nil {
+		_, err := s.db.Exec(`DELETE FROM config WHERE key=?`, "red_main:"+slug)
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"red_main:"+slug, string(b))
+	return err
+}
+
 // SetRedMainFix names the task that may merge while the repo's main is red (what `factory redmain fix` does).
 func (s *SQLite) SetRedMainFix(slug, task string) error {
 	m, ok := s.RedMain(slug)
@@ -677,7 +727,8 @@ CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, repo_path TEXT, gh_repo TEXT,
   base_branch TEXT NOT NULL DEFAULT 'main', auto_merge INTEGER NOT NULL DEFAULT 1,
   notes TEXT, created TEXT NOT NULL, required_checks TEXT NOT NULL DEFAULT '', gate_cmd TEXT NOT NULL DEFAULT '',
-  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '');
+  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '',
+  pr_gate_cmd TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS goals (
   id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), title TEXT NOT NULL,
   intent TEXT, success_criteria TEXT, status TEXT NOT NULL DEFAULT 'proposed',

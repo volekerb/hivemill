@@ -200,3 +200,21 @@ func TestRCDefaultTimeout(t *testing.T) {
 		t.Fatalf("RC without args = %d", rc)
 	}
 }
+
+func TestCanonicalHistoryEnvironment(t *testing.T) {
+	for _, supplied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "inherited", true: "explicit"}[supplied], func(t *testing.T) {
+			stubGit(t, `test "$GIT_NO_REPLACE_OBJECTS" = 1 && test "$GIT_GRAFT_FILE" = /dev/null`+"\n")
+			t.Setenv("GIT_NO_REPLACE_OBJECTS", "")
+			t.Setenv("GIT_GRAFT_FILE", "/untrusted/grafts")
+			opts := Options{}
+			if supplied {
+				opts.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_NO_REPLACE_OBJECTS=", "GIT_GRAFT_FILE=/untrusted/explicit"}
+			}
+			result, err := Run("/repo", opts, "merge-base", "a", "b")
+			if err != nil || result.ExitCode != 0 {
+				t.Fatalf("canonical environment: %+v %v", result, err)
+			}
+		})
+	}
+}

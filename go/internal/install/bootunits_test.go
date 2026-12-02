@@ -259,7 +259,7 @@ func TestLinuxNoBootUnitsAliasSkipsSystemd(t *testing.T) {
 	}
 }
 
-func TestDarwinTickPlistGolden(t *testing.T) {
+func TestDarwinPlistsMatchTemplates(t *testing.T) {
 	f := darwinWithTemplates(t)
 	if rc, out, _ := runMain(t, f, "--resume", "--yes"); rc != 0 {
 		t.Fatalf("rc=%d\n%s", rc, out)

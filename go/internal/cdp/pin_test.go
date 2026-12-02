@@ -1,40 +1,33 @@
 package cdp
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
 	"testing"
 )
 
-// TestBrowserPin: the pinned browser constants equal the ones in ci/screenshots.py (read as text).
+// TestBrowserPin checks the recorded browser release pin after retirement of the Python screenshot tool.
 func TestBrowserPin(t *testing.T) {
-	data, err := os.ReadFile("../../../ci/screenshots.py")
-	if errors.Is(err, fs.ErrNotExist) {
-		// Only go/ is present (merge gate extracts go/ alone): use the committed snapshot
-		// of the three constants. With the full repo the real file is read, so drift is caught.
-		data, err = os.ReadFile("testdata/screenshots_pins.txt")
-	}
+	data, err := os.ReadFile("testdata/screenshots_pins.txt")
 	if err != nil {
-		t.Fatalf("cannot read ci/screenshots.py or testdata/screenshots_pins.txt: %v", err)
+		t.Fatalf("cannot read recorded browser pins: %v", err)
 	}
 	grab := func(name string) string {
 		m := regexp.MustCompile(`(?m)^` + name + ` = "?([0-9a-f.]+)"?$`).FindSubmatch(data)
 		if m == nil {
-			t.Fatalf("no %s constant in ci/screenshots.py", name)
+			t.Fatalf("no %s constant in recorded browser pins", name)
 		}
 		return string(m[1])
 	}
 	if v := grab("VERSION"); v != BrowserVersion {
-		t.Errorf("VERSION: screenshots.py %s, browser pin %s", v, BrowserVersion)
+		t.Errorf("VERSION: recorded %s, browser pin %s", v, BrowserVersion)
 	}
 	if s := grab("SIZE"); s != strconv.Itoa(browserSize) {
-		t.Errorf("SIZE: screenshots.py %s, browser pin %d", s, browserSize)
+		t.Errorf("SIZE: recorded %s, browser pin %d", s, browserSize)
 	}
 	if h := grab("SHA256"); h != browserSHA256 {
-		t.Errorf("SHA256: screenshots.py %s, browser pin %s", h, browserSHA256)
+		t.Errorf("SHA256: recorded %s, browser pin %s", h, browserSHA256)
 	}
 }
 

@@ -177,10 +177,21 @@ func TestLocalCIJobsDefaultOne(t *testing.T) {
 	waitFor(t, "the second job", func() bool { return started(dir) == "T-0001 T-0002" })
 }
 
-func TestLocalCIJobCap(t *testing.T) {
+func TestLocalCIJobCap(t *testing.T)     { testLocalCIJobCap(t, false) }
+func TestLocalCIJobAutoCap(t *testing.T) { testLocalCIJobCap(t, true) }
+func testLocalCIJobCap(t *testing.T, auto bool) {
 	f, dir := jobFake(t)
 	if err := f.s.SetCfg("local_ci_jobs", "2"); err != nil {
 		t.Fatal(err)
+	}
+	if auto {
+		old := readMachineSize
+		t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+		machineSizeCache = map[string]machineSize{}
+		readMachineSize = func(*Runner, string) (int, int, error) { return 8, 8 << 20, nil }
+		if err := f.s.SetCfg("local_ci_jobs", "auto"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
 	add := func(task, state, gated, judged string) *Run {
@@ -532,5 +543,464 @@ func TestLocalCIJobOrphansOfReusedPID(t *testing.T) {
 	}
 	if time.Since(from) > 4*time.Second || zombie(pid) {
 		t.Fatalf("waited %s; killed %v", time.Since(from), zombie(pid))
+	}
+}
+
+// timeOut makes the running job of T-0001 look older than its limit and runs the pass's look at the jobs.
+func timeOut(t *testing.T, r *Runner) {
+	t.Helper()
+	j := theJob(t, r, "T-0001")
+	j.Started = time.Now().Add(-2 * time.Hour)
+	if err := r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	r.sweepLocalCI()
+}
+
+func TestLocalCITimeoutRequeuesNotRed(t *testing.T) {
+	f, dir := jobFake(t)
+	f.r.gated(f.run)
+	waitFor(t, "gate_cmd", func() bool { return started(dir) == "T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "the second start", func() bool { return started(dir) == "T-0001 T-0001" })
+	f.run.CI = nil // the next poll
+	f.r.gated(f.run)
+	if f.run.LocalCI != nil || f.run.State != Gated || f.run.CIRounds != 0 || len(f.comments) != 0 {
+		t.Fatalf("a first timeout is not red CI: %s %+v rounds %d comments %q", f.run.State, f.run.LocalCI, f.run.CIRounds, f.comments)
+	}
+	if !strings.HasSuffix(f.run.MergeHold, "(gate timed out, re-queued)") {
+		t.Fatalf("hold %q", f.run.MergeHold)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the result", ended(f.r, j))
+	f.run.CI = nil
+	f.r.gated(f.run)
+	if f.run.LocalCI == nil || f.run.LocalCI.RC != 0 || f.run.LocalCI.TimedOut || f.run.JudgeHead != headA {
+		t.Fatalf("local ci %+v, hold %q", f.run.LocalCI, f.run.MergeHold)
+	}
+}
+
+func TestLocalCISecondTimeoutAsksOwner(t *testing.T) {
+	// a Working run too: its gate left the job behind, and the owner is asked all the same
+	for _, state := range []string{Gated, Working} {
+		t.Run(state, func(t *testing.T) {
+			f, dir := jobFake(t)
+			f.run.State = state
+			if err := f.s.PutRun(f.run); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+				t.Fatal(err)
+			}
+			waitFor(t, "gate_cmd", func() bool { return started(dir) == "T-0001" })
+			timeOut(t, f.r)
+			waitFor(t, "the second start", func() bool { return started(dir) == "T-0001 T-0001" })
+			timeOut(t, f.r)
+			var list []Terminal
+			if state == Working { // held once its session has stopped
+				run, err := f.s.Run("T-0001")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+				if err := f.s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+				list = []Terminal{{Name: run.Agent, State: "live", Status: "idle"}}
+				f.r.idleWatch(run, list)
+				if err := f.s.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := f.r.Advance("T-0001", nil, false); err != nil {
+				t.Fatal(err)
+			}
+			run, err := f.s.Run("T-0001")
+			if err != nil || run.State != Held || run.CIRounds != 0 || run.Round != f.run.Round {
+				t.Fatalf("held, not resumed: %+v %v", run, err)
+			}
+			if started(dir) != "T-0001 T-0001" || len(f.r.ciJobs()) != 0 {
+				t.Fatalf("two runs only: %q", started(dir))
+			}
+			asks, err := f.s.Asks("open")
+			if err != nil || len(asks) != 1 || !strings.Contains(asks[0].Question, "timed out twice") ||
+				!strings.Contains(asks[0].Question, "zz-gate-output-line") {
+				t.Fatalf("asks %+v %v", asks, err)
+			}
+		})
+	}
+}
+
+func TestNoStallWhileLocalCIQueued(t *testing.T) {
+	f, dir := jobFake(t)
+	f.run.State, f.run.CIRounds, f.run.IdleNudges = Working, 1, 1
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	list := []Terminal{{Name: f.run.Agent, Status: "idle"}}
+	long := func() {
+		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		f.r.idleWatch(f.run, list)
+	}
+	j := theJob(t, f.r, "T-0001")
+	for _, queued := range []bool{false, true} {
+		if queued {
+			f.r.dropCIJob(j)
+			if err := f.r.saveCIJob(f.r.newCIJob(f.run, headA, j.Cmd, time.Hour, f.r.logDir(f.run))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		long()
+		if f.run.State != Working {
+			t.Fatalf("queued %v: stalled while CI is out: %s %q", queued, f.run.State, f.run.FailReason)
+		}
+	}
+	f.r.scheduleCIJobs()
+	j = theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 1)
+	waitFor(t, "the result", ended(f.r, j))
+	long() // the result is there: one more nudge first
+	if f.run.State != Working || f.run.IdleNudges != 1 {
+		t.Fatalf("not nudged again: %s %d", f.run.State, f.run.IdleNudges)
+	}
+	long()
+	if f.run.State != Failed || !strings.HasPrefix(f.run.FailReason, "stalled: ") {
+		t.Fatalf("with its CI done an idle session stalls: %s %q", f.run.State, f.run.FailReason)
+	}
+}
+
+func TestFinalTimeoutSurvivesStaleCallerAndOwnerRetry(t *testing.T) {
+	f, dir := jobFake(t)
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "first start", func() bool { return started(dir) == "T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "retry", func() bool { return started(dir) == "T-0001 T-0001" })
+	timeOut(t, f.r)
+	// The caller still has its original run, before adoption by the sweep.
+	f.run.LocalCI = nil
+	if _, err := f.r.requestCIJob(f.run, headA, "changed command", time.Minute, f.r.logDir(f.run), true); err != nil {
+		t.Fatal(err)
+	}
+	if !f.run.LocalCI.timedOut(headA) || len(f.r.ciJobs()) != 0 || started(dir) != "T-0001 T-0001" {
+		t.Fatal("a stale caller reset the timeout budget")
+	}
+	f.r.holdGateTimeout(f.run)
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Env.Actor = "planner"
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) {
+		t.Fatalf("planner retry: %v", err)
+	}
+	f.r.Env.Actor = ""
+	f.prHead = headC
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) {
+		t.Fatalf("changed head retry: %v", err)
+	}
+	f.prHead = headA
+	if err := f.r.RetryGate(f.run.Task); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.s.Run(f.run.Task)
+	if err != nil || run.State != Gated || run.LocalCI != nil || run.CIRounds != 0 {
+		t.Fatalf("retry: %+v %v", run, err)
+	}
+	if started(dir) != "T-0001 T-0001" {
+		t.Fatal("owner retry started work synchronously")
+	}
+}
+
+func TestLocalCISettingsChangeKeepsTimeoutBudget(t *testing.T) {
+	f, dir := jobFake(t)
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "first start", func() bool { return started(dir) == "T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "retry start", func() bool { return started(dir) == "T-0001 T-0001" })
+	old := theJob(t, f.r, "T-0001")
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd, 2*time.Hour, f.r.logDir(f.run), false); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	next := theJob(t, f.r, "T-0001")
+	if next.Timeouts != 1 || next.LimitS != 7200 {
+		t.Fatalf("settings reset retry budget: %+v", next)
+	}
+	waitFor(t, "replacement start", func() bool { return started(dir) == "T-0001 T-0001 T-0001" })
+	timeOut(t, f.r)
+	waitFor(t, "final timeout recorded", func() bool {
+		stored, err := f.s.Run("T-0001")
+		return err == nil && stored.LocalCI.timedOut(headA)
+	})
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd+"; :", 3*time.Hour, f.r.logDir(f.run), false); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.r.ciJobs()) != 0 {
+		t.Fatal("settings recreated a final timeout")
+	}
+
+}
+
+func TestLocalCIExpiredJobSettlesBeforeSettingsChange(t *testing.T) {
+	f, dir := jobFake(t)
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	waitFor(t, "start", func() bool { return started(dir) == "T-0001" })
+	old := theJob(t, f.r, "T-0001")
+	old.Started = time.Now().Add(-2 * time.Hour)
+	if err := f.r.saveCIJob(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.requestCIJob(f.run, headA, old.Cmd, 3*time.Hour, f.r.logDir(f.run), false); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	next := theJob(t, f.r, "T-0001")
+	if next.Timeouts != 1 || next.LimitS != old.LimitS {
+		t.Fatalf("expired job replaced before accounting: %+v", next)
+	}
+}
+
+func TestLocalCIJobDefaultLimit(t *testing.T) {
+	f, _ := jobFake(t)
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=0 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, limit, err := f.r.readProjectGate("www"); err != nil || limit != time.Hour {
+		t.Fatalf("default: %s %v", limit, err)
+	}
+	f.s.SetCfg("local_ci_timeout_s", "1234")
+	if err := f.r.localCI(f.run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, f.r, "T-0001"); j.LimitS != 1234 {
+		t.Fatalf("fallback ignored: %d", j.LimitS)
+	}
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_timeout_s=1800 WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, limit, err := f.r.readProjectGate("www"); err != nil || limit != 30*time.Minute {
+		t.Fatalf("project override: %s %v", limit, err)
+	}
+}
+
+// ciQueueSecond fills the one slot with T-0001, queues T-0002 and T-0003 behind it (T-0002 passed its gate first), makes
+// a todo task depend on dep and frees the slot. It returns the task that started second.
+func ciQueueSecond(t *testing.T, third, dep string) string {
+	t.Helper()
+	f, dir := jobFake(t)
+	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	add := func(task, state, gated string) *Run {
+		run := *f.run
+		run.Task, run.State, run.Gated = task, state, gated
+		if err := f.s.PutRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		return &run
+	}
+	if err := f.r.localCI(f.run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI running since ") {
+		t.Fatalf("first: %v", err)
+	}
+	waitFor(t, "the first job", func() bool { return started(dir) == "T-0001" })
+	for _, run := range []*Run{add("T-0002", Gated, at(1)), add("T-0003", Gated, at(2))} {
+		if err := f.r.localCI(run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI queued since ") {
+			t.Fatalf("%s: %v", run.Task, err)
+		}
+	}
+	if third != Gated { // queued at rank 1, then the run moved on: only the merging check can put it first
+		run := add("T-0003", third, at(2))
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES('T-0004','G-001','waits','todo',?)`, `["`+dep+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	var got string
+	waitFor(t, "the second start", func() bool {
+		fs := strings.Fields(started(dir))
+		if len(fs) < 2 {
+			return false
+		}
+		got = fs[1]
+		return true
+	})
+	return got
+}
+
+func TestCIQueueUnblockersFirst(t *testing.T) {
+	if got := ciQueueSecond(t, Gated, "T-0003"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want T-0003 (a todo task depends on it)", got)
+	}
+}
+
+func TestCIQueueMergingFirst(t *testing.T) {
+	// T-0002 has an earlier gate; T-0002 has a dependent, T-0003 is merging.
+	if got := ciQueueSecond(t, Merging, "T-0002"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want the merging T-0003", got)
+	}
+}
+
+func TestCIQueueDependentChains(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	for _, row := range []struct{ id, status, deps string }{
+		{"T-0101", "todo", `["T-0100","T-0100"]`},
+		{"T-0102", "todo", `["T-0100","T-0101"]`},
+		{"T-0103", "todo", `["T-0102","T-0104"]`},
+		{"T-0104", "todo", `["T-0103"]`},
+		{"T-0105", "done", `["T-0100"]`},
+		{"T-0106", "todo", `["T-0105"]`},
+	} {
+		if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES(?,'G-001','dependency',?,?)`, row.id, row.status, row.deps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := f.r.todoDependents()
+	for _, task := range []string{"T-0100", "T-0100", "T-0101", "T-0103", "T-0104", "T-9999"} {
+		want := map[string]int{"T-0100": 4, "T-0101": 3, "T-0103": 1, "T-0104": 1}[task]
+		if got := count(task); got != want {
+			t.Fatalf("%s: %d dependents, want %d", task, got, want)
+		}
+	}
+}
+
+func TestCIQueueRankAndStableTies(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	older := &ciJob{Task: "T-0100", Rank: 1, Order: now}
+	newer := &ciJob{Task: "T-0101", Rank: 1, Order: now.Add(time.Second)}
+	judged := &ciJob{Task: "T-0102", Rank: 0, Order: now.Add(time.Minute)}
+	retry := &ciJob{Task: "T-0103", Rank: -1, Order: now.Add(time.Hour)}
+	tie := &ciJob{Task: "T-0104", Rank: 1, Order: now}
+	queued := []*ciJob{newer, older, judged, retry, tie}
+	f.r.sortQueuedCIJobs(queued)
+	for i, want := range []*ciJob{retry, judged, older, tie, newer} {
+		if queued[i] != want {
+			t.Fatalf("position %d: %s, want %s", i, queued[i].Task, want.Task)
+		}
+	}
+}
+
+func TestLocalCIJobsAuto(t *testing.T) {
+	f, _ := jobFake(t)
+	if err := f.s.SetCfg("local_ci_jobs", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old })
+	cases := []struct {
+		cpus, gb, want int
+	}{{16, 64, 6}, {8, 64, 4}, {16, 12, 3}, {1, 1, 1}, {64, 512, 6}}
+	for _, c := range cases {
+		machineSizeCache = map[string]machineSize{}
+		readMachineSize = func(*Runner, string) (int, int, error) { return c.cpus, c.gb << 20, nil }
+		if got := f.r.localCIJobs(""); got != c.want {
+			t.Errorf("cpus %d mem %dGB: %d slots, want %d", c.cpus, c.gb, got, c.want)
+		}
+	}
+	// one read per machine inside the cache time
+	machineSizeCache = map[string]machineSize{}
+	reads := 0
+	readMachineSize = func(*Runner, string) (int, int, error) { reads++; return 8, 64 << 20, nil }
+	f.r.localCIJobs("m1")
+	f.r.localCIJobs("m1")
+	f.r.localCIJobs("m2")
+	if reads != 2 {
+		t.Errorf("%d reads, want 2", reads)
+	}
+	// a read error conservatively gives one slot
+	machineSizeCache = map[string]machineSize{}
+	readMachineSize = func(*Runner, string) (int, int, error) { return 0, 0, errors.New("no") }
+	if got := f.r.localCIJobs("m3"); got != 1 {
+		t.Errorf("read error: %d, want 1", got)
+	}
+}
+
+func TestLocalCIJobsNumber(t *testing.T) {
+	f, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old })
+	readMachineSize = func(*Runner, string) (int, int, error) { t.Fatal("a number reads no machine"); return 0, 0, nil }
+	for v, want := range map[string]int{"3": 3, "1": 1, "0": 1} {
+		if err := f.s.SetCfg("local_ci_jobs", v); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.r.localCIJobs("m1"); got != want {
+			t.Errorf("local_ci_jobs %s: %d, want %d", v, got, want)
+		}
+	}
+}
+
+func TestLocalCIJobsAutoFailureRespectsCap(t *testing.T) {
+	f, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+	machineSizeCache = map[string]machineSize{}
+	readMachineSize = func(*Runner, string) (int, int, error) { return 0, 0, errors.New("unavailable") }
+	f.s.SetCfg("local_ci_jobs", "auto")
+	f.s.SetCfg("local_ci_jobs_max", "1")
+	if got := f.r.localCIJobs(""); got != 1 {
+		t.Fatalf("failed probe allows %d jobs beyond configured cap 1", got)
+	}
+}
+
+func TestLocalCIJobsAutoCacheRefresh(t *testing.T) {
+	f, _ := jobFake(t)
+	other, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+	machineSizeCache = map[string]machineSize{}
+	calls := 0
+	fail := false
+	readMachineSize = func(*Runner, string) (int, int, error) {
+		calls++
+		if fail {
+			return 0, 0, errors.New("offline")
+		}
+		return 16, 64 << 20, nil
+	}
+	f.s.SetCfg("local_ci_jobs", "auto")
+	other.s.SetCfg("local_ci_jobs", "auto")
+	if f.r.localCIJobs("") != 6 || other.r.localCIJobs("") != 6 || calls != 2 {
+		t.Fatal("factory caches not isolated")
+	}
+	f.s.SetCfg("local_ci_jobs_max", "2")
+	if f.r.localCIJobs("") != 2 || calls != 2 {
+		t.Fatal("cached reading ignored cap change")
+	}
+	key := f.r.Env.Home + "\x00"
+	cached := machineSizeCache[key]
+	cached.at = time.Now().Add(-2 * time.Minute)
+	machineSizeCache[key] = cached
+	fail = true
+	if f.r.localCIJobs("") != 1 || calls != 3 {
+		t.Fatal("expired reading did not fail conservatively")
+	}
+	fail = false
+	if f.r.localCIJobs("") != 1 || calls != 3 {
+		t.Fatal("failed reading retried immediately")
+	}
+	cached = machineSizeCache[key]
+	cached.at = time.Now().Add(-16 * time.Second)
+	machineSizeCache[key] = cached
+	if f.r.localCIJobs("") != 2 || calls != 4 {
+		t.Fatal("failed reading did not recover")
+	}
+}
+
+func TestLocalCIResourceProbeLocal(t *testing.T) {
+	f, _ := jobFake(t)
+	cpus, kib, err := readMachineSize(f.r, "")
+	if err != nil || cpus < 1 || kib < 0 {
+		t.Fatalf("resource probe: cpus=%d KiB=%d err=%v", cpus, kib, err)
 	}
 }

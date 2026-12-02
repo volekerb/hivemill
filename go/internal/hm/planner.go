@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,8 @@ func (r *Runner) PlannerStart(now time.Time) error {
 		_ = r.Store.SetMeta("planner", "on")
 		_ = r.Store.SetMeta("planner_lost", "")
 		_ = r.Store.SetMeta("planner_resumes", "")
+		_ = r.Store.SetMeta("planner_busy_since", "")
+		_ = r.Store.SetMeta("planner_alerted", "")
 		// a started planner reads the state itself (its kickoff): the event log's history is not news
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(fileSize(r.Log.Path), 10))
 		_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the kickoff is a wake
@@ -68,6 +71,7 @@ func (r *Runner) PlannerStart(now time.Time) error {
 	if err := r.launchPlanner("", r.plannerKickoff()); err != nil {
 		return err
 	}
+	r.redeliverOpenWork() // only for a new session: one that already runs has its rows
 	on()
 	r.printf("planner started (%s)\n", r.Store.Meta("planner_sid"))
 	return nil
@@ -120,8 +124,8 @@ func (r *Runner) plannerKickoff() string {
 		"State now: " + or(strings.Join(levels, " "), "nothing below the queue minimum")
 }
 
-// PlannerPass is the daemon's planner step: file an owner question for each held run, keep the planner alive and wake it
-// when something changed (DecideWake). It is a no-op for the session while the planner is off.
+// PlannerPass is the daemon's planner step: file an owner question for each held run, keep the planner alive, restart a
+// stuck one (plannerStuck) and wake it when something changed (DecideWake). It is a no-op for the session while the planner is off.
 func (r *Runner) PlannerPass(now time.Time) {
 	r.syncHeldAsks()
 	if r.Store.Meta("planner") != "on" {
@@ -143,24 +147,158 @@ func (r *Runner) PlannerPass(now time.Time) {
 		}
 	}
 	if t == nil {
-		r.plannerRevive(now)
+		r.plannerRevive(now, "session lost")
 		return
 	}
-	r.plannerWake(now, t.Status == "idle" || t.Status == "done", false, "")
+	idle := t.Status == "idle" || t.Status == "done"
+	r.notePlannerBusy(now, idle)
+	r.plannerWake(now, idle, false, "")
 }
 
-// plannerRevive restarts a dead planner with `claude --resume` of its last session, at most resume_max times in 24 h;
-// after that it opens one owner alert and stops trying until `hivemill planner start`.
-func (r *Runner) plannerRevive(now time.Time) {
-	if r.Store.Meta("planner_lost") != "" {
-		return
+// plannerBusyGap is the longest time between two passes that still counts as one busy spell: after a longer one (the
+// daemon was down, hc did not answer) nobody knows what the planner did.
+const plannerBusyGap = 10 * time.Minute
+
+// notePlannerBusy keeps planner_busy_since, the first pass of the busy spell this pass belongs to.
+func (r *Runner) notePlannerBusy(now time.Time, idle bool) {
+	seen, _ := strconv.ParseInt(r.Store.Meta("planner_busy_seen"), 10, 64)
+	stamp := strconv.FormatInt(now.Unix(), 10)
+	_ = r.Store.SetMeta("planner_busy_seen", stamp)
+	if idle {
+		_ = r.Store.SetMeta("planner_busy_since", "")
+	} else if r.Store.Meta("planner_busy_since") == "" || now.Sub(time.Unix(seen, 0)) > plannerBusyGap {
+		_ = r.Store.SetMeta("planner_busy_since", stamp)
 	}
+}
+
+// plannerRestarts are the restart times (unix seconds) of the last 24 h.
+func (r *Runner) plannerRestarts(now time.Time) []string {
 	var recent []string
 	for _, x := range csv(r.Store.Meta("planner_resumes")) {
 		if ts, err := strconv.ParseInt(x, 10, 64); err == nil && now.Sub(time.Unix(ts, 0)) < 24*time.Hour {
 			recent = append(recent, x)
 		}
 	}
+	return recent
+}
+
+// plannerMaxAttempts is how often a work row is typed before a planner that leaves it open counts as stuck.
+const plannerMaxAttempts = 3
+
+// plannerStuck restarts a live planner that no longer works its queue: a row typed plannerMaxAttempts times is still open
+// planner_ack_s after the last time, or the planner has not been idle for over planner_busy_max_s (0 or less: no limit)
+// while a row is due. Past the restart limit the planner is left running and the owner is alerted once per row. It
+// reports whether it restarted the planner.
+func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool {
+	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, false, nil)
+	var stuck []PlannerWork
+	var why string
+	for _, w := range due {
+		if w.Attempts >= plannerMaxAttempts && w.Delivered != "" { // a row to be typed again gets its ack time first
+			stuck = append(stuck, w)
+		}
+	}
+	if len(stuck) > 0 {
+		why = fmt.Sprintf("work #%d %s %s still open after %d deliveries", stuck[0].ID, stuck[0].Kind, stuck[0].Ref, stuck[0].Attempts)
+	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && len(due) > 0 {
+		max := time.Duration(cfgInt(r.Store, "planner_busy_max_s")) * time.Second
+		if busy := now.Sub(time.Unix(ts, 0)); max > 0 && busy > max {
+			stuck, why = due, fmt.Sprintf("busy for %s with work due", busy.Round(time.Second))
+		}
+	}
+	if len(stuck) == 0 {
+		return false
+	}
+	if r.Store.Meta("planner_lost") != "" || len(r.plannerRestarts(now)) >= cfgInt(r.Store, "resume_max") {
+		r.alertStuckRows(s, work, stuck, why)
+		return false
+	}
+	// StartSession adopts a live terminal. Do not spend a restart or clear work
+	// delivery evidence unless the old terminal is confirmed gone.
+	if rc, _, errText := r.Tools.HC("kill", PlannerName); rc != 0 {
+		r.printf("planner: cannot stop stuck session: %s\n", firstLine(errText))
+		return true
+	}
+	if list, ok := Terminals(r.Tools); !ok || alive(list, true, PlannerName) {
+		r.printf("planner: waiting to confirm stuck session stopped\n")
+		return true
+	}
+	_ = r.Store.AgentEnded(PlannerName)
+	_ = os.RemoveAll(filepath.Join(sessionTmpRoot(r.Env.UserHome), PlannerName))
+	r.plannerRevive(now, why)
+	return true
+}
+
+// redeliverOpenWork marks every open row as not delivered, for a new planner session: it is typed them again, and they
+// count as stuck only planner_ack_s after that.
+func (r *Runner) redeliverOpenWork() {
+	// A replacement session has not heard the old session's levels.
+	_ = r.Store.SetMeta("planner_heard", "")
+	_ = r.Store.SetMeta("planner_gone", "")
+	s, err := r.sq()
+	if err != nil {
+		r.printf("planner: work queue: %v\n", err)
+		return
+	}
+	work, err := s.OpenPlannerWork()
+	if err != nil {
+		r.printf("planner: work queue: %v\n", err)
+		return
+	}
+	for _, w := range work {
+		if err := s.RedeliverPlannerWork(w.Kind, w.Ref); err != nil {
+			r.printf("planner: work queue: %v\n", err)
+		}
+	}
+}
+
+// alertStuckRows tells the owner about each stuck row once: one hivemill-planner alert for all the rows that are new to
+// it, as alert_cmd runs inside the pass. The meta planner_alerted keeps the ids of the open rows already told.
+func (r *Runner) alertStuckRows(s *SQLite, work, stuck []PlannerWork, why string) {
+	told := map[string]bool{}
+	for _, x := range csv(r.Store.Meta("planner_alerted")) {
+		told[x] = true
+	}
+	var fresh []PlannerWork
+	for _, w := range stuck {
+		if !told[strconv.FormatInt(w.ID, 10)] {
+			fresh = append(fresh, w)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	what := fmt.Sprintf("planner stuck on work #%d %s %s", fresh[0].ID, fresh[0].Kind, fresh[0].Ref)
+	if len(fresh) > 1 {
+		what += fmt.Sprintf(" and %d more", len(fresh)-1)
+	}
+	what += ", restart limit reached"
+	if err := s.AlertFeed("hivemill-planner", what, "hivemill planner status"); err != nil {
+		r.printf("planner: alert: %v\n", err)
+		return
+	}
+	r.ownerAlert("hivemill-planner", what+" ("+why+"). See `hivemill planner status`.")
+	r.printf("%s; owner alerted\n", what)
+	for _, w := range fresh {
+		told[strconv.FormatInt(w.ID, 10)] = true
+	}
+	var keep []string
+	for _, w := range work {
+		if id := strconv.FormatInt(w.ID, 10); told[id] {
+			keep = append(keep, id)
+		}
+	}
+	_ = r.Store.SetMeta("planner_alerted", strings.Join(keep, ","))
+}
+
+// plannerRevive starts a planner that is not running (why: lost, or closed as stuck) with `claude --resume` of its last
+// session, at most resume_max times in 24 h; after that it opens one owner alert and stops trying until
+// `hivemill planner start`.
+func (r *Runner) plannerRevive(now time.Time, why string) {
+	if r.Store.Meta("planner_lost") != "" {
+		return
+	}
+	recent := r.plannerRestarts(now)
 	if max := cfgInt(r.Store, "resume_max"); len(recent) >= max {
 		_ = r.Store.SetMeta("planner_lost", now.Format(time.RFC3339))
 		what := fmt.Sprintf("planner lost after %d restarts in 24h", len(recent))
@@ -172,14 +310,20 @@ func (r *Runner) plannerRevive(now time.Time) {
 	}
 	recent = append(recent, strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_resumes", strings.Join(recent, ","))
+	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
+	r.redeliverOpenWork()
 	sid := r.Store.Meta("planner_sid")
-	kick := "The factory restarted your session after it was lost. Re-read the state and continue your role steps."
+	cause := "it was lost"
+	if why != "session lost" {
+		cause = "it was stuck: " + why
+	}
+	kick := "The factory restarted your session after " + cause + ". Re-read the state and continue your role steps."
 	if sid == "" {
 		kick = r.plannerKickoff()
 	}
 	err := r.launchPlanner(sid, kick)
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the restart kickoff counts as a wake
-	data := map[string]any{"resumed": sid, "restarts_24h": len(recent)}
+	data := map[string]any{"resumed": sid, "restarts_24h": len(recent), "why": why}
 	if err != nil {
 		data["error"] = firstLine(err.Error())
 	}
@@ -213,7 +357,22 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: %v\n", err)
 		return false
 	}
-	evs, cursor := r.wakeEvents()
+	evs, evFPs, cursor := r.wakeEvents()
+	// a red main is the owner's news, not the planner's: a short queue there is no reason to wake the planner. The levels stay
+	// live (their rows and fingerprints survive the red spell); only their wake is held back.
+	muted := map[string]bool{}
+	if reds, all := redProjects(s, csv(r.Store.Cfg("projects"))); len(reds) > 0 && !force {
+		for _, x := range levels {
+			kind, ref := levelRow(x)
+			if (kind == "none_startable" && all) || (kind == "queue_low" && reds[strings.ToLower(ref)]) { // none_startable names no project
+				muted[kind+":"+ref] = true
+			}
+		}
+		if len(muted) > 0 {
+			r.noteSkip(now, "main is red: queue_low and none_startable do not wake the planner")
+		}
+	}
+	r.observeState(evFPs, levels)
 	if manual != "" {
 		// no spaces or commas: both separate things in the wake line
 		evs = append(evs, "manual:"+strings.ReplaceAll(strings.Join(strings.Fields(manual), "_"), ",", ";"))
@@ -223,7 +382,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		kind, ref, _ := strings.Cut(x, ":")
 		current[kind+":"+ref] = true
 	}
-	if r.enqueuePlannerWork(evs, levels, true) { // the cursor moves only once the events are rows
+	if r.enqueuePlannerWork(evs, levels, true, muted) { // the cursor moves only once the events are rows
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 	}
 	work, err := s.OpenPlannerWork()
@@ -231,12 +390,34 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		r.printf("planner: work queue: %v\n", err)
 		return false
 	}
-	batch, items := wakeBatch(dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current))
+	if len(muted) > 0 {
+		var kept []PlannerWork
+		for _, w := range work {
+			if !muted[w.Kind+":"+w.Ref] {
+				kept = append(kept, w)
+			}
+		}
+		work = kept
+	}
+	if !force && r.plannerStuck(s, now, work) { // before the delivery, which would mark an unacked row as just typed
+		return false
+	}
+	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, force, current)
 	live := map[string]string{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
 		live[kind+":"+ref] = x
 	}
+	var newLevels []string // due levels whose row was never delivered
+	for _, w := range due {
+		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] && w.Delivered == "" {
+			newLevels = append(newLevels, x)
+		}
+	}
+	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
+	heard := r.flappedHeard(levels, newLevels)
+	quietLast(due, live, parseHeard(heard), now, quiet)
+	batch, items := wakeBatch(due)
 	var dueEvents, dueLevels []string
 	for _, w := range batch {
 		if x, ok := live[w.Kind+":"+w.Ref]; ok && plannerLevelKinds[w.Kind] {
@@ -252,7 +433,8 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		last = time.Unix(ts, 0)
 	}
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
-		MinGap: time.Duration(cfgInt(r.Store, "planner_wake_gap_s")) * time.Second, Idle: idle, Force: force})
+		LastHeard: heard, Quiet: quiet,
+		MinGap: time.Duration(r.plannerMinGap()) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
 	if strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") {
@@ -260,6 +442,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	}
 	_ = r.Store.SetMeta("planner_fp", fp)
 	if !d.Wake {
+		if d.Advance {
+			_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), nil, now, quiet)) // expire old keys
+		}
 		pending := ""
 		if len(d.Reasons) > 0 {
 			pending = d.Why + ": " + strings.Join(d.Reasons, " ")
@@ -283,13 +468,142 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 			_ = r.Store.SetMeta("planner_fp", live["none_startable:"])
 		}
 	}
+	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
+	for _, w := range batch {
+		if k := w.Kind + ":" + w.Ref; stateKinds[w.Kind] || plannerLevelKinds[w.Kind] {
+			if fp := state[k]; fp != "" { // no observed state: nothing to compare against later
+				told[k] = fp
+			}
+		}
+	}
+	r.setMetaMap("planner_told", told)
 	if err := s.DeliverPlannerWork(ids, now); err != nil {
 		r.printf("planner: work queue: %v\n", err)
 	}
+	r.markDelivered(dueLevels, now, quiet)
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10))
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
+func (r *Runner) plannerMinGap() int {
+	if s, err := r.sq(); err == nil {
+		if _, set := s.CfgStored("planner_min_gap_s"); !set {
+			if v, old := s.CfgStored("planner_wake_gap_s"); old {
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+					return n
+				}
+			}
+		}
+	}
+	return cfgInt(r.Store, "planner_min_gap_s")
+}
+
+// redProjects are the projects among ps (by lowercased id) whose main is red; all says every one of them is. Red state is
+// kept per repo, so each project is looked up by its GitHub repo.
+func redProjects(s *SQLite, ps []string) (map[string]bool, bool) {
+	repo := map[string]string{}
+	if all, err := s.Projects(); err == nil {
+		for _, p := range all {
+			repo[strings.ToLower(p.ID)] = strings.ToLower(p.GHRepo)
+		}
+	}
+	out := map[string]bool{}
+	all, n := true, 0
+	for _, p := range ps {
+		id := strings.ToLower(strings.TrimSpace(p))
+		if id == "" {
+			continue
+		}
+		if _, dup := out[id]; dup {
+			continue
+		}
+		n++
+		_, red := s.RedMain(repo[id])
+		out[id] = red
+		all = all && red
+	}
+	for id, red := range out {
+		if !red {
+			delete(out, id)
+		}
+	}
+	return out, all && n > 0
+}
+
+// noteSkip emits planner.wake_skipped for a reason at most once an hour, so the obs page shows why without a line per pass.
+func (r *Runner) noteSkip(now time.Time, why string) {
+	seen := r.metaMap("planner_skipped")
+	if at, err := strconv.ParseInt(seen[why], 10, 64); err == nil && now.Sub(time.Unix(at, 0)) < time.Hour {
+		return
+	}
+	seen[why] = strconv.FormatInt(now.Unix(), 10)
+	r.setMetaMap("planner_skipped", seen)
+	_ = r.Log.Emit("planner.wake_skipped", nil, Event{Role: "planner", Data: map[string]any{"why": why}})
+}
+
+// quietLast moves the rows of quiet levels (never delivered, key heard within quiet) behind the others, so they cannot
+// push news past the cut of the wake line.
+func quietLast(due []PlannerWork, live map[string]string, heard map[string]time.Time, now time.Time, quiet time.Duration) {
+	isQuiet := func(w PlannerWork) bool {
+		x, ok := live[w.Kind+":"+w.Ref]
+		at, told := heard[levelKey(x)]
+		return ok && told && w.Delivered == "" && now.Sub(at) < quiet
+	}
+	sort.SliceStable(due, func(i, j int) bool { return !isQuiet(due[i]) && isQuiet(due[j]) })
+}
+
+// flappedHeard marks in meta planner_gone each heard key whose work row (kind and ref) no level has now. It returns planner_heard cut to the marked
+// keys of newLevels: those went away and came back. A row the planner closed while its level held is not marked, nor is
+// the redelivery of an unclosed row, so both are told again.
+func (r *Runner) flappedHeard(levels, newLevels []string) string {
+	present := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		present[kind+":"+ref] = true
+	}
+	was := map[string]bool{}
+	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
+		was[k] = true
+	}
+	heard := parseHeard(r.Store.Meta("planner_heard"))
+	var gone []string
+	for k := range heard {
+		kind, ref := levelRow(k)
+		if was[k] || !present[kind+":"+ref] {
+			was[k] = true
+			gone = append(gone, k)
+		}
+	}
+	sort.Strings(gone)
+	_ = r.Store.SetMeta("planner_gone", strings.Join(gone, " "))
+	var out []string
+	for _, x := range newLevels {
+		k := levelKey(x)
+		if at, ok := heard[k]; ok && was[k] {
+			out = append(out, fmt.Sprintf("%s=%d", k, at.Unix()))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// markDelivered records the levels of a delivered wake as heard now; no key of their rows is gone any more.
+func (r *Runner) markDelivered(levels []string, now time.Time, quiet time.Duration) {
+	_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), levels, now, quiet))
+	told := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		told[kind+":"+ref] = true
+	}
+	var gone []string
+	for _, k := range strings.Fields(r.Store.Meta("planner_gone")) {
+		if kind, ref := levelRow(k); !told[kind+":"+ref] {
+			gone = append(gone, k)
+		}
+	}
+	_ = r.Store.SetMeta("planner_gone", strings.Join(gone, " "))
 }
 
 // dueWork are the open rows to type now: never delivered, or delivered more than ack ago and still open (all: every open
@@ -364,12 +678,31 @@ func levelRow(level string) (kind, ref string) {
 // enqueuePlannerWork records wake reasons as open planner_work rows ("task.failed:T-1" is kind task.failed, ref T-1). A level
 // ("queue_low:www=0/3", kind queue_low, ref www) is a state: its row is open while it holds, a closed one is opened again,
 // and it is closed as cleared once the level no longer holds. It reports whether every row was recorded.
-func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bool {
+func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool, muted ...map[string]bool) bool {
 	s, err := r.sq()
 	if err != nil {
 		return false
 	}
 	ok := true
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_state")
+	changed := false
+	// a state the planner closed with `planner done` stays closed until the state changes
+	unchanged := func(kind, ref string) bool {
+		k := kind + ":" + ref
+		if fp, was := closed[k]; was {
+			if fp != "" && fp == state[k] {
+				return true
+			}
+			delete(closed, k)
+			changed = true
+		}
+		return false
+	}
+	defer func() {
+		if changed {
+			r.setMetaMap("planner_closed", closed)
+		}
+	}()
 	add := func(kind, ref string) {
 		if err := s.EnqueuePlannerWork(kind, ref); err != nil {
 			r.printf("planner: work queue: %v\n", err)
@@ -378,6 +711,9 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	}
 	for _, x := range events {
 		kind, ref, _ := strings.Cut(x, ":")
+		if stateKinds[kind] && unchanged(kind, ref) {
+			continue
+		}
 		add(kind, ref)
 		if err := s.RedeliverPlannerWork(kind, ref); err != nil { // a repeat of an open event is news again
 			r.printf("planner: work queue: %v\n", err)
@@ -390,8 +726,17 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	live := map[string]bool{}
 	for _, x := range levels {
 		kind, ref := levelRow(x)
-		add(kind, ref)
 		live[kind+":"+ref] = true
+		if unchanged(kind, ref) || (len(muted) > 0 && muted[0][kind+":"+ref]) {
+			continue
+		}
+		add(kind, ref)
+	}
+	for k := range closed {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(closed, k) // the level is gone: its next appearance is news
+			changed = true
+		}
 	}
 	open, err := s.OpenPlannerWork()
 	if err != nil {
@@ -415,9 +760,21 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 	if err != nil {
 		return err
 	}
+	open, err := s.OpenPlannerWork()
+	if err != nil {
+		return err
+	}
 	if err := s.ClosePlannerWork(ids, "done"); err != nil {
 		return err
 	}
+	closed, state := r.metaMap("planner_closed"), r.metaMap("planner_told") // the state the planner was told, not a newer one
+	for _, w := range open {
+		k := w.Kind + ":" + w.Ref
+		if fp, ok := state[k]; ok && (stateKinds[w.Kind] || plannerLevelKinds[w.Kind]) && slices.Contains(ids, w.ID) {
+			closed[k] = fp
+		}
+	}
+	r.setMetaMap("planner_closed", closed)
 	_ = r.Log.Emit("planner.work_done", nil, Event{Role: r.Env.Actor, Data: map[string]any{"ids": ids, "note": note}})
 	return nil
 }
@@ -427,7 +784,9 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 type WakeInput struct {
 	Now, LastWake   time.Time
 	Levels, Events  []string
-	LastFingerprint string // the levels the planner last heard about
+	LastFingerprint string        // the levels the planner last heard about
+	LastHeard       string        // when each level key was last in a delivered wake (markHeard)
+	Quiet           time.Duration // a level key heard this recently is no news
 	MinGap          time.Duration
 	Idle, Force     bool // Idle: the planner waits for input; Force: a manual wake (no debounce, no busy check)
 }
@@ -442,7 +801,8 @@ type WakeDecision struct {
 }
 
 // DecideWake is the pure wake rule: wake when there is an event or a level not in LastFingerprint, at most once per MinGap
-// and only while the planner is idle. The delivery pass gives it the due work rows only, so every one of them counts.
+// and only while the planner is idle. A level in LastHeard within Quiet is no news either; it wakes once if it still
+// holds after Quiet. The delivery pass gives it the due work rows only, and in LastHeard only those that flapped.
 func DecideWake(in WakeInput) WakeDecision {
 	levels := append([]string(nil), in.Levels...)
 	sort.Strings(levels)
@@ -452,10 +812,18 @@ func DecideWake(in WakeInput) WakeDecision {
 		heard[levelKey(x)] = true
 	}
 	changed := len(in.Events) > 0
-	for _, x := range levels {
-		changed = changed || !heard[levelKey(x)] // a level that went away (a refilled queue) is no news
+	last := parseHeard(in.LastHeard)
+	var known []string
+	for _, x := range levels { // a level that went away (a refilled queue) is no news
+		k := levelKey(x)
+		if heard[k] {
+			known = append(known, x)
+		} else if at, ok := last[k]; !ok || in.Now.Sub(at) >= in.Quiet {
+			changed = true
+		}
 	}
 	if !changed && !in.Force {
+		d.Fingerprint = strings.Join(known, " ")
 		d.Advance, d.Why = true, "nothing changed"
 		return d
 	}
@@ -465,7 +833,11 @@ func DecideWake(in WakeInput) WakeDecision {
 	})
 	d.Reasons = Coalesce(in.Events, levels)
 	if !in.Force {
-		if !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
+		answered := false // an owner's answer is never held back by the gap
+		for _, e := range in.Events {
+			answered = answered || strings.HasPrefix(e, "ask.answered")
+		}
+		if !answered && !in.LastWake.IsZero() && in.Now.Sub(in.LastWake) < in.MinGap {
 			d.Why = fmt.Sprintf("debounce: next wake after %s", in.LastWake.Add(in.MinGap).Format(time.RFC3339))
 			return d
 		}
@@ -522,6 +894,37 @@ func levelKey(level string) string {
 	return level
 }
 
+// parseHeard reads meta planner_heard: space-separated key=unix pairs. A key may hold "=" itself, so the last one splits.
+func parseHeard(s string) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, x := range strings.Fields(s) {
+		i := strings.LastIndex(x, "=")
+		if i < 0 {
+			continue
+		}
+		if ts, err := strconv.ParseInt(x[i+1:], 10, 64); err == nil {
+			out[x[:i]] = time.Unix(ts, 0)
+		}
+	}
+	return out
+}
+
+// markHeard is planner_heard with these levels (those of a delivered wake) heard now; keys older than quiet are dropped.
+func markHeard(prev string, levels []string, now time.Time, quiet time.Duration) string {
+	heard := parseHeard(prev)
+	for _, x := range levels {
+		heard[levelKey(x)] = now
+	}
+	var out []string
+	for k, at := range heard {
+		if now.Sub(at) < quiet {
+			out = append(out, fmt.Sprintf("%s=%d", k, at.Unix()))
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
 // maxUnstartableIDs keeps the unstartable reason inside the wake line.
 const maxUnstartableIDs = 20
 
@@ -571,20 +974,21 @@ var wakeKinds = map[string]bool{"task.failed": true, "run.held": true, "budget.r
 
 // wakeEvents reads the event log from the planner's byte cursor: the wake reasons in it, and the offset after its last
 // complete line. A log shorter than the cursor was replaced, so it is read from the start.
-func (r *Runner) wakeEvents() ([]string, int64) {
+func (r *Runner) wakeEvents() ([]string, map[string]string, int64) {
 	cur, _ := strconv.ParseInt(r.Store.Meta("planner_cursor"), 10, 64)
 	f, err := os.Open(r.Log.Path)
 	if err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err == nil && fi.Size() < cur {
 		cur = 0
 	}
 	if _, err := f.Seek(cur, io.SeekStart); err != nil {
-		return nil, cur
+		return nil, nil, cur
 	}
 	var out []string
+	fps := map[string]string{}
 	rd := bufio.NewReaderSize(f, 1<<16)
 	for {
 		line, err := rd.ReadBytes('\n')
@@ -594,9 +998,59 @@ func (r *Runner) wakeEvents() ([]string, int64) {
 		cur += int64(len(line))
 		if reason := wakeReason(line); reason != "" {
 			out = append(out, reason)
+			if fp := wakeFingerprint(line); fp != "" {
+				fps[reason] = fp
+			}
 		}
 	}
-	return out, cur
+	return out, fps, cur
+}
+
+// stateKinds are the event kinds whose row the planner closes with `planner done` and that stay closed while the run's
+// state (the event data: hold reason, PR, failure reason) is unchanged.
+var stateKinds = map[string]bool{"run.held": true, "task.failed": true}
+
+// wakeFingerprint is the state a run.held or task.failed line reports (its data, session and task), "" for other kinds.
+func wakeFingerprint(line []byte) string {
+	var e Event
+	if json.Unmarshal(line, &e) != nil || !stateKinds[e.Event] {
+		return ""
+	}
+	b, _ := json.Marshal(e.Data) // map keys are sorted: the same state is the same text
+	return e.Session + "|" + string(b)
+}
+
+// metaMap reads a meta key holding a JSON object of strings.
+func (r *Runner) metaMap(key string) map[string]string {
+	m := map[string]string{}
+	_ = json.Unmarshal([]byte(r.Store.Meta(key)), &m)
+	return m
+}
+
+func (r *Runner) setMetaMap(key string, m map[string]string) {
+	b, _ := json.Marshal(m)
+	_ = r.Store.SetMeta(key, string(b))
+}
+
+// observeState records the current state of each event and level row (meta planner_state), so a `planner done` can
+// remember it (planner_closed) and a repeat of the same state does not open the row again.
+func (r *Runner) observeState(evFPs map[string]string, levels []string) {
+	st := r.metaMap("planner_state")
+	for k, v := range evFPs {
+		st[k] = v
+	}
+	live := map[string]bool{}
+	for _, x := range levels {
+		kind, ref := levelRow(x)
+		st[kind+":"+ref] = x
+		live[kind+":"+ref] = true
+	}
+	for k := range st {
+		if kind, _, _ := strings.Cut(k, ":"); plannerLevelKinds[kind] && !live[k] {
+			delete(st, k)
+		}
+	}
+	r.setMetaMap("planner_state", st)
 }
 
 func wakeReason(line []byte) string {
@@ -724,11 +1178,39 @@ func (r *Runner) syncHeldAsks() {
 	}
 }
 
-func heldRef(x *Run) string { return fmt.Sprintf("held:%s:%d", x.Task, x.Round) }
+func tierHoldReason(why string) bool {
+	return why == "tier T3 is above "+MaxMechTier+"; the owner merges"
+}
+
+func heldRef(x *Run) string {
+	ref := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
+	if x.LocalCI != nil && x.LocalCI.blocked(x.LocalCI.Head) { // its own question: an earlier hold of the round may have had one
+		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
+	} else if tierHoldReason(x.MergeHold) {
+		ref += ":tier:" + x.JudgeHead
+	}
+	return ref
+}
 
 // fileHeldAsk files the one owner question of a held round; a second call for the round adds nothing.
 func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
-	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. After a judge HOLD, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
+		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
+		return
+	}
+	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
+		tail := c.Tail
+		if len(tail) > 1500 {
+			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
+		}
+		pr := "PR " + x.PRURL
+		if x.PRURL == "" {
+			pr = "It has no open PR: push that head if needed and open one from " + x.Branch + " first"
+		}
+		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. Repair the gate infrastructure, then run hivemill gate retry for this task to test the same head without a coding session. The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
+			x.Task, why, pr, tail)
+	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}

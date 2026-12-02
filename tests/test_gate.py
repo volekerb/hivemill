@@ -730,7 +730,6 @@ class UsageReadTests(FactoryTestCase):
         self.assertIn("spawn gate: OPEN", self.ok("res").stdout)
 
 
-
 # T-1568 (G-049 SC3): darwin branches in bin/factory_cli.py (sys.platform patched on Linux).
 import argparse
 import builtins
@@ -748,73 +747,6 @@ from harness import (
     FactoryTestCase,
     _darwin_cp,
 )
-
-class DetachedRun(FactoryTestCase):
-    def test_b7_detached_run_skips_systemd_run_on_darwin(self):
-        with self.darwin_platform(INVOCATION_ID="x") as (mod, runner):
-            popen = mock.Mock()
-            with mock.patch.object(mod, "mech_mode", return_value="on"), mock.patch.object(mod, "mech_candidates", return_value=[1]), \
-                    mock.patch.object(mod.subprocess, "Popen", popen):
-                mod.tick_mech_merge(None)
-        self.assertEqual(runner.named("systemd-run"), [])
-        self.assertEqual(popen.call_count, 1)
-        self.assertTrue(popen.call_args.kwargs["start_new_session"])
-
-    def test_b7_linux_still_uses_systemd_run(self):
-        with mock.patch.dict(os.environ, {"INVOCATION_ID": "x"}), self.env.load_factory() as mod:
-            run = mock.Mock()
-            with mock.patch.object(mod, "mech_mode", return_value="on"), mock.patch.object(mod, "mech_candidates", return_value=[1]), \
-                    mock.patch.object(mod.subprocess, "run", run):
-                mod.tick_mech_merge(None)
-        self.assertEqual(run.call_args.args[0][0], "systemd-run")
-
-
-class ServePid(FactoryTestCase):
-    def test_serve_pid_file_written_read_and_removed(self):
-        with self.darwin_platform() as (mod, _r):
-            runner = DarwinSubprocessRunner(ps=f"{os.getpid()} 1 501 {DARWIN_START_500} python3 factory serve\n")
-            with mock.patch.object(mod.subprocess, "run", runner):
-                seen = {}
-
-                def fake_run(**kw):
-                    seen["text"] = mod._serve_pidfile().read_text()
-                    seen["pid"] = mod._serve_mainpid()  # protection reads the file on darwin
-                    seen["unit"] = mod._serve_unit_pids()
-
-                import web.server as srv
-                with mock.patch.object(srv, "run", fake_run):
-                    mod.cmd_serve(argparse.Namespace(bind=None, port=None, ttl=None))
-                self.assertEqual(seen["text"], f"{os.getpid()} {DARWIN_START_500}\n")  # pid + start time
-                self.assertEqual(seen["pid"], os.getpid())
-                self.assertEqual(seen["unit"], {os.getpid()})
-                self.assertFalse(mod._serve_pidfile().exists())  # removed on clean exit
-                self.assertEqual(runner.named("systemctl"), [])
-
-    def test_serve_pid_file_removed_when_serve_raises(self):
-        with self.darwin_platform() as (mod, _r):
-            import web.server as srv
-            with mock.patch.object(srv, "run", side_effect=RuntimeError("boom")):
-                with self.assertRaises(RuntimeError):
-                    mod.cmd_serve(argparse.Namespace(bind=None, port=None, ttl=None))
-            self.assertFalse(mod._serve_pidfile().exists())
-
-    def test_serve_pid_reused_pid_is_not_the_serve(self):
-        with self.darwin_platform() as (mod, _r):
-            f = mod._serve_pidfile()
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(f"500 Sat Nov 15 01:00:00 2026\n")  # start time differs from ps: the pid was reused
-            self.assertIsNone(mod._serve_mainpid())
-            self.assertEqual(mod._serve_unit_pids(), set())
-            f.write_text(f"500 {DARWIN_START_500}\n")
-            self.assertEqual(mod._serve_mainpid(), 500)
-            f.write_text("garbage")
-            self.assertIsNone(mod._serve_mainpid())
-
-    def test_serve_pid_not_written_on_linux(self):
-        with self.env.load_factory() as mod:
-            import web.server as srv
-            with mock.patch.object(srv, "run", lambda **kw: self.assertFalse(mod._serve_pidfile().exists())):
-                mod.cmd_serve(argparse.Namespace(bind=None, port=None, ttl=None))
 
 
 class Memory(FactoryTestCase):
@@ -993,7 +925,6 @@ class ProcIdentity(FactoryTestCase):
         self.assertEqual(snap[os.getpid()]["ppid"], os.getppid())  # the real tree, not the forged ppid 1
 
 
-
 class NoProc(FactoryTestCase):
     def test_no_proc_read_on_the_darwin_path(self):
         real_open, real_readlink, real_iterdir = builtins.open, os.readlink, Path.iterdir
@@ -1066,64 +997,6 @@ class ResOutput(FactoryTestCase):
         with self.darwin_platform() as (mod, _r):
             with mock.patch.object(mod.Path, "read_bytes", side_effect=AssertionError("read")):
                 self.assertIsNone(mod.tick_serve_unit_drift(None))
-
-
-class NiceCheck(FactoryTestCase):
-    def test_r18_usr_bin_nice_existence_check_is_unchanged(self):
-        src = (Path(__file__).resolve().parent.parent / "bin" / "factory_cli.py").read_text()
-        for line in (l for l in src.splitlines() if "/usr/bin/nice" in l):
-            self.assertNotIn("darwin", line)  # no platform branch: /usr/bin/nice exists on macOS too
-
-
-class TickDeadline(FactoryTestCase):
-    def run_tick(self, deadline):
-        with self.env.load_factory() as mod:
-            clock = [100.0]
-            ran = []
-
-            def unit(name, cost):
-                def f(con, st):
-                    ran.append(name)
-                    clock[0] += cost
-                return f
-            mod._tick_u_slow = unit("slow", 5)
-            mod._tick_u_after = unit("after", 0)
-            mod._tick_u_emit = lambda con, st: ran.append("emit")
-            with mock.patch.object(mod, "TICK_WALK_UNITS", ["migrate_db", "slow", "after"]), \
-                    mock.patch.object(mod.time, "monotonic", lambda: clock[0]):
-                mod.cmd_tick(argparse.Namespace(phases=None, deadline=deadline))
-            ev = [dict(r) for r in mod.db().execute("SELECT action,detail FROM events WHERE action='tick-deadline'")]
-            return ran, ev
-
-    def test_deadline_aborts_remaining_phases_with_event_and_returns(self):
-        ran, ev = self.run_tick("1s")
-        self.assertEqual(ran, ["slow", "emit"])  # 'after' was not run; the phase timers are still emitted
-        self.assertEqual(len(ev), 1)
-        self.assertIn("before phase after", ev[0]["detail"])
-
-    def test_no_flag_no_event_all_phases_run(self):
-        ran, ev = self.run_tick(None)
-        self.assertEqual(ran, ["slow", "after", "emit"])
-        self.assertEqual(ev, [])
-
-    def test_deadline_not_reached_runs_everything(self):
-        ran, ev = self.run_tick("1h")
-        self.assertEqual(ran, ["slow", "after", "emit"])
-        self.assertEqual(ev, [])
-
-    def test_bad_deadline_is_refused_exit_2(self):
-        p = self.env.run("tick", "--deadline", "soon")
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("not a positive duration", p.stderr + p.stdout)
-
-    def test_deadline_with_phases_is_refused_exit_2(self):
-        p = self.env.run("tick", "--phases", "emit", "--deadline", "240s")
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("--deadline is not supported with --phases", p.stderr + p.stdout)
-
-    def test_deadline_flag_hidden_from_help_but_accepted(self):
-        p = self.env.run("tick", "--help")
-        self.assertNotIn("--deadline", p.stdout)
 
 
 class PlacementTests(FactoryTestCase):
