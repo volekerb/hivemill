@@ -958,3 +958,11 @@ root is forwarded to the real driver and refused before directory creation or
 shipping. This replaces `test_run_roots_come_from_the_env`; five legacy
 transport/driver methods and six shard/report methods remain. SSH is a local
 stand-in, so this is not live Linux acceptance.
+
+T-2249 continuation: a native Linux test now runs the actual trusted driver and
+supervisor through local and SSH-stand-in transport. It checks per-run HOME and
+temporary paths, disk-root preference, socket limits, traversal modes, capped
+jobs, credential exclusion, tracked-tree isolation, failure propagation and
+cleanup. This replaces three Python driver environment methods. Only two
+transport lifetime/lock methods and six old shard/report methods remain. Project
+Go commands are probes; this does not claim a real project build or factory run.
