@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -565,8 +566,9 @@ const localCIFallbackJobs = 2
 const localCISizeTTL = 10 * time.Minute
 
 type machineSize struct {
-	at   time.Time
-	jobs int
+	at        time.Time
+	cpus, kib int
+	failed    bool
 }
 
 var (
@@ -579,7 +581,9 @@ var (
 			`else echo "$(getconf _NPROCESSORS_ONLN) $(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"; fi`
 		var out string
 		if machine == "" {
-			b, err := exec.Command("sh", "-c", script).Output()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			b, err := exec.CommandContext(ctx, "sh", "-c", script).Output()
 			if err != nil {
 				return 0, 0, err
 			}
@@ -619,20 +623,25 @@ func (r *Runner) localCIJobs(machine string) int {
 	if !strings.EqualFold(v, "auto") {
 		return max(1, cfgInt(r.Store, "local_ci_jobs"))
 	}
-	machineSizeMu.Lock()
-	defer machineSizeMu.Unlock()
 	perCPU, perGB, maxJobs := cfgInt(r.Store, "local_ci_job_cpus"), cfgInt(r.Store, "local_ci_job_mem_gb"), cfgInt(r.Store, "local_ci_jobs_max")
-	if c, ok := machineSizeCache[machine]; ok && time.Since(c.at) < localCISizeTTL {
-		return c.jobs
+	// the reading is cached, not the slot count, so a changed config applies at once; a failed read is tried again after a minute
+	machineSizeMu.Lock()
+	c, ok := machineSizeCache[machine]
+	machineSizeMu.Unlock()
+	if ttl := localCISizeTTL; !ok || time.Since(c.at) >= map[bool]time.Duration{false: ttl, true: time.Minute}[c.failed] {
+		cpus, kib, err := readMachineSize(r, machine)
+		c = machineSize{at: time.Now(), cpus: cpus, kib: kib, failed: err != nil}
+		if err != nil {
+			r.printf("local CI slots on %q: %v; using %d\n", machine, err, localCIFallbackJobs)
+		}
+		machineSizeMu.Lock()
+		machineSizeCache[machine] = c
+		machineSizeMu.Unlock()
 	}
-	jobs := localCIFallbackJobs
-	if cpus, kib, err := readMachineSize(r, machine); err == nil {
-		jobs = autoJobSlots(cpus, kib, perCPU, perGB, maxJobs)
-	} else {
-		r.printf("local CI slots on %q: %v; using %d\n", machine, err, jobs)
+	if c.failed {
+		return localCIFallbackJobs
 	}
-	machineSizeCache[machine] = machineSize{time.Now(), jobs}
-	return jobs
+	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
 }
 
 // sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
