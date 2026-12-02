@@ -1525,3 +1525,17 @@ Mutation checks still exercise missing/duplicate links and extra/missing README
 sections. Section reasons are explicit nonempty data rather than Python source
 comments. The migration also restores three missing index links found by the
 unchanged Python tests; it does not relax the index requirement.
+
+### Native PR-template and role-pointer contracts
+
+The twelve methods in `test_pr_template.py` and three in
+`test_prompt_pointers.py` move to four native guard tests in
+`pr_role_contracts_test.go`; both modules and timing entries are removed.
+Coverage preserves ordered template sections, details placement, word guidance,
+real evidence and no footer, skill metadata/size/standard, role enforcement,
+12,000-byte role-pair budgets, provenance/examples and six skill pointers.
+Missing/extra template sections are still rejected. Moved procedures must live
+in their skill rather than being duplicated in the role. The stale exact phrase
+“Never leave a placeholder” is replaced with the skill's current requirement to
+list only actually run commands with exact arguments and output; the template's
+explicit placeholder prohibition remains checked. No role or skill is edited.
