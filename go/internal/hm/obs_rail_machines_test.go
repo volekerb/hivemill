@@ -74,11 +74,11 @@ func TestObsRailMachineReadingsWhenMeasured(t *testing.T) {
 		`<progress max="3" value="4" aria-label="Sessions running on all machines"></progress>`,
 		`<p><b>box-a</b><span>2 running</span></p>`,
 		// the coordinator is under mem_floor_mb, over disk_trim_pct and over 1.5 of load per CPU: words, not only colour
-		`<div class="warn"><dt>mem low</dt><dd>0.5 GB</dd></div>`,
+		`<div class="warn"><dt title="Memory free">mem low</dt><dd>0.5 GB</dd></div>`,
 		`<div><dt>swap</dt><dd>1.5 GB</dd></div>`,
 		`<div class="warn"><dt>disk high</dt><dd>90%<progress max="100" value="90" aria-label="Disk used on box-a"></progress></dd></div>`,
 		`<div class="warn"><dt>load high</dt><dd>9.00</dd></div>`,
-		`<div><dt>mem free</dt><dd>3.9 GB</dd></div>`,
+		`<div><dt title="Memory free">mem</dt><dd>3.9 GB</dd></div>`,
 		`<div><dt>swap</dt><dd>1.0 GB</dd></div>`,
 		`<div><dt>disk</dt><dd>41%<progress max="100" value="41" aria-label="Disk used on box-b"></progress></dd></div>`,
 		`<div><dt>load</dt><dd>0.50</dd></div>`,
@@ -118,7 +118,7 @@ func TestObsRailMachineReadingsAbsentWhenNotMeasured(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<div class="warn wide"><dt>mem</dt><dd>under pressure</dd></div>`, // 0 MB is the macOS pressure rule, not an amount
-		`<div><dt>mem free</dt><dd>3.9 GB</dd></div>`,
+		`<div><dt title="Memory free">mem</dt><dd>3.9 GB</dd></div>`,
 	} {
 		if !strings.Contains(mach, want) {
 			t.Errorf("the rail lacks %s\n%s", want, mach)
