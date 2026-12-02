@@ -560,10 +560,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 }
 
 // localCIFallbackJobs is the slot count of a machine that auto could not read.
-const localCIFallbackJobs = 2
+const localCIFallbackJobs = 1
 
 // localCISizeTTL is how long one reading of a machine's cpus and free memory stays in use.
-const localCISizeTTL = 10 * time.Minute
+const localCISizeTTL = time.Minute
 
 type machineSize struct {
 	at        time.Time
@@ -581,16 +581,18 @@ var (
 			`else echo "$(getconf _NPROCESSORS_ONLN) $(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"; fi`
 		var out string
 		if machine == "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			b, err := exec.CommandContext(ctx, "sh", "-c", script).Output()
+			cmd := exec.CommandContext(ctx, "sh", "-c", script)
+			cmd.WaitDelay = time.Second
+			b, err := cmd.Output()
 			if err != nil {
 				return 0, 0, err
 			}
 			out = string(b)
 		} else {
 			var err error
-			if out, err = r.rshOK(machine, "", 30*time.Second, script); err != nil {
+			if out, err = r.rshOK(machine, "", 5*time.Second, script); err != nil {
 				return 0, 0, err
 			}
 		}
@@ -617,25 +619,26 @@ func autoJobSlots(cpus, freeKiB, perCPU, perGB, maxJobs int) int {
 }
 
 // localCIJobs is how many gate jobs may run at once on a machine: local_ci_jobs as a number, or with "auto" a size from
-// the machine's cpus and free memory, read at most once in 10 minutes (2 when it cannot be read).
+// the machine's cpus and free memory, read at most once per minute (one slot when it cannot be read).
 func (r *Runner) localCIJobs(machine string) int {
 	v := strings.TrimSpace(r.Store.Cfg("local_ci_jobs"))
 	if !strings.EqualFold(v, "auto") {
 		return max(1, cfgInt(r.Store, "local_ci_jobs"))
 	}
 	perCPU, perGB, maxJobs := cfgInt(r.Store, "local_ci_job_cpus"), cfgInt(r.Store, "local_ci_job_mem_gb"), cfgInt(r.Store, "local_ci_jobs_max")
-	// the reading is cached, not the slot count, so a changed config applies at once; a failed read is tried again after a minute
+	// the reading is cached, not the slot count, so a changed config applies at once; a failed read is tried again after 15 seconds
+	key := r.Env.Home + "\x00" + machine
 	machineSizeMu.Lock()
-	c, ok := machineSizeCache[machine]
+	c, ok := machineSizeCache[key]
 	machineSizeMu.Unlock()
-	if ttl := localCISizeTTL; !ok || time.Since(c.at) >= map[bool]time.Duration{false: ttl, true: time.Minute}[c.failed] {
+	if ttl := localCISizeTTL; !ok || time.Since(c.at) >= map[bool]time.Duration{false: ttl, true: 15 * time.Second}[c.failed] {
 		cpus, kib, err := readMachineSize(r, machine)
 		c = machineSize{at: time.Now(), cpus: cpus, kib: kib, failed: err != nil}
 		if err != nil {
 			r.printf("local CI slots on %q: %v; using %d\n", machine, err, localCIFallbackJobs)
 		}
 		machineSizeMu.Lock()
-		machineSizeCache[machine] = c
+		machineSizeCache[key] = c
 		machineSizeMu.Unlock()
 	}
 	if c.failed {

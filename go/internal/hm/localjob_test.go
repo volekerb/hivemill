@@ -177,10 +177,21 @@ func TestLocalCIJobsDefaultOne(t *testing.T) {
 	waitFor(t, "the second job", func() bool { return started(dir) == "T-0001 T-0002" })
 }
 
-func TestLocalCIJobCap(t *testing.T) {
+func TestLocalCIJobCap(t *testing.T)     { testLocalCIJobCap(t, false) }
+func TestLocalCIJobAutoCap(t *testing.T) { testLocalCIJobCap(t, true) }
+func testLocalCIJobCap(t *testing.T, auto bool) {
 	f, dir := jobFake(t)
 	if err := f.s.SetCfg("local_ci_jobs", "2"); err != nil {
 		t.Fatal(err)
+	}
+	if auto {
+		old := readMachineSize
+		t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+		machineSizeCache = map[string]machineSize{}
+		readMachineSize = func(*Runner, string) (int, int, error) { return 8, 8 << 20, nil }
+		if err := f.s.SetCfg("local_ci_jobs", "auto"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
 	add := func(task, state, gated, judged string) *Run {
@@ -906,11 +917,11 @@ func TestLocalCIJobsAuto(t *testing.T) {
 	if reads != 2 {
 		t.Errorf("%d reads, want 2", reads)
 	}
-	// a read error gives 2
+	// a read error conservatively gives one slot
 	machineSizeCache = map[string]machineSize{}
 	readMachineSize = func(*Runner, string) (int, int, error) { return 0, 0, errors.New("no") }
-	if got := f.r.localCIJobs("m3"); got != 2 {
-		t.Errorf("read error: %d, want 2", got)
+	if got := f.r.localCIJobs("m3"); got != 1 {
+		t.Errorf("read error: %d, want 1", got)
 	}
 }
 
@@ -926,5 +937,70 @@ func TestLocalCIJobsNumber(t *testing.T) {
 		if got := f.r.localCIJobs("m1"); got != want {
 			t.Errorf("local_ci_jobs %s: %d, want %d", v, got, want)
 		}
+	}
+}
+
+func TestLocalCIJobsAutoFailureRespectsCap(t *testing.T) {
+	f, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+	machineSizeCache = map[string]machineSize{}
+	readMachineSize = func(*Runner, string) (int, int, error) { return 0, 0, errors.New("unavailable") }
+	f.s.SetCfg("local_ci_jobs", "auto")
+	f.s.SetCfg("local_ci_jobs_max", "1")
+	if got := f.r.localCIJobs(""); got != 1 {
+		t.Fatalf("failed probe allows %d jobs beyond configured cap 1", got)
+	}
+}
+
+func TestLocalCIJobsAutoCacheRefresh(t *testing.T) {
+	f, _ := jobFake(t)
+	other, _ := jobFake(t)
+	old := readMachineSize
+	t.Cleanup(func() { readMachineSize = old; machineSizeCache = map[string]machineSize{} })
+	machineSizeCache = map[string]machineSize{}
+	calls := 0
+	fail := false
+	readMachineSize = func(*Runner, string) (int, int, error) {
+		calls++
+		if fail {
+			return 0, 0, errors.New("offline")
+		}
+		return 16, 64 << 20, nil
+	}
+	f.s.SetCfg("local_ci_jobs", "auto")
+	other.s.SetCfg("local_ci_jobs", "auto")
+	if f.r.localCIJobs("") != 6 || other.r.localCIJobs("") != 6 || calls != 2 {
+		t.Fatal("factory caches not isolated")
+	}
+	f.s.SetCfg("local_ci_jobs_max", "2")
+	if f.r.localCIJobs("") != 2 || calls != 2 {
+		t.Fatal("cached reading ignored cap change")
+	}
+	key := f.r.Env.Home + "\x00"
+	cached := machineSizeCache[key]
+	cached.at = time.Now().Add(-2 * time.Minute)
+	machineSizeCache[key] = cached
+	fail = true
+	if f.r.localCIJobs("") != 1 || calls != 3 {
+		t.Fatal("expired reading did not fail conservatively")
+	}
+	fail = false
+	if f.r.localCIJobs("") != 1 || calls != 3 {
+		t.Fatal("failed reading retried immediately")
+	}
+	cached = machineSizeCache[key]
+	cached.at = time.Now().Add(-16 * time.Second)
+	machineSizeCache[key] = cached
+	if f.r.localCIJobs("") != 2 || calls != 4 {
+		t.Fatal("failed reading did not recover")
+	}
+}
+
+func TestLocalCIResourceProbeLocal(t *testing.T) {
+	f, _ := jobFake(t)
+	cpus, kib, err := readMachineSize(f.r, "")
+	if err != nil || cpus < 1 || kib < 0 {
+		t.Fatalf("resource probe: cpus=%d KiB=%d err=%v", cpus, kib, err)
 	}
 }
