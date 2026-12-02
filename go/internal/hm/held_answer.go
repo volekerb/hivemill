@@ -53,8 +53,8 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 			return
 		}
 	}
-	working, _ := r.runCounts()
-	if working >= cfgInt(r.Store, "max_concurrent") {
+	working, _, countErr := r.runCounts()
+	if countErr != nil || working >= cfgInt(r.Store, "max_concurrent") {
 		return
 	}
 	caps := r.ReadCaps(time.Now())

@@ -332,6 +332,19 @@ To upgrade:
 6. `hivemill init` (it adds the dashboard service where it is missing), then restart the dashboard: `systemctl --user restart hivemill-obs.service`, or on macOS `launchctl kickstart -k gui/$(id -u)/hivemill.obs`.
 7. `hivemill resume`.
 
+### Unreadable saved runs
+
+A malformed or null JSON record in `hm_runs` makes run reads fail with the task
+identifier, without printing its payload. The scheduler and direct starts refuse
+new work instead of treating the missing record as free capacity. Capacity and
+usage-probe decisions also refuse when run state cannot be read.
+
+This does not repair the database. Keep dispatch paused, preserve a database
+backup, and reconcile the affected record against verified history and PR state
+before resuming. Do not delete the record to make the error disappear: it can
+hold unfinished work and accounting evidence. SQLite integrity checks can pass
+while a stored JSON payload is invalid.
+
 ### Release channels
 
 One runner serves every project, so a bad new build must not stall all of them. A project is on the `edge` channel (default: the installed binary) or on `stable` (`hivemill config project.<id>.channel stable`).

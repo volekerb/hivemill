@@ -208,7 +208,7 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 	if why := caps.DispatchBlock(r.Store, ""); why != "" {
 		causes = append(causes, "dispatch held: "+why)
 	}
-	if _, waits := r.runCounts(); waits >= cfgInt(r.Store, "max_waiting") {
+	if _, waits, err := r.runCounts(); err == nil && waits >= cfgInt(r.Store, "max_waiting") {
 		causes = append(causes, fmt.Sprintf("dispatch paused: %d runs wait, max_waiting=%d (see why they wait: CI, a red main or held PRs)", waits, cfgInt(r.Store, "max_waiting")))
 	}
 	open := r.undrained(projects)

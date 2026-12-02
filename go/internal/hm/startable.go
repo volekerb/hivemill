@@ -126,8 +126,8 @@ func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	if len(ready) > 0 || len(blocked) == 0 {
 		return ""
 	}
-	working, waits := r.runCounts()
-	if r.Draining() || waits >= cfgInt(r.Store, "max_waiting") ||
+	working, waits, err := r.runCounts()
+	if err != nil || r.Draining() || waits >= cfgInt(r.Store, "max_waiting") ||
 		(working >= cfgInt(r.Store, "max_concurrent") && !strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") &&
 			!strings.Contains(r.Store.Meta("planner_heard"), "none_startable=")) {
 		return ""

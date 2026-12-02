@@ -161,8 +161,11 @@ func waiting(x *Run) bool {
 }
 
 // runCounts is the number of busy and of waiting runs.
-func (r *Runner) runCounts() (working, waits int) {
-	runs, _ := r.Store.Runs()
+func (r *Runner) runCounts() (working, waits int, err error) {
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return 0, 0, fmt.Errorf("run state unreadable: %w", err)
+	}
 	for i := range runs {
 		switch {
 		case busy(runs[i].State):
@@ -171,7 +174,7 @@ func (r *Runner) runCounts() (working, waits int) {
 			waits++
 		}
 	}
-	return working, waits
+	return working, waits, nil
 }
 
 // runCapBlock says why the run caps hold a new run now ("" = they do not).
@@ -179,7 +182,10 @@ func (r *Runner) runCapBlock() string {
 	if why := r.waitingBlock(); why != "" {
 		return why
 	}
-	working, _ := r.runCounts()
+	working, _, err := r.runCounts()
+	if err != nil {
+		return err.Error()
+	}
 	if limit := cfgInt(r.Store, "max_concurrent"); working >= limit {
 		return fmt.Sprintf("max_concurrent=%d runs are working", limit)
 	}
@@ -189,7 +195,10 @@ func (r *Runner) runCapBlock() string {
 // waitingBlock is the max_waiting part of runCapBlock. Reaching the cap emits one dispatch.paused_waiting event; the
 // next one comes only after the count has been seen below the cap again.
 func (r *Runner) waitingBlock() string {
-	_, waits := r.runCounts()
+	_, waits, err := r.runCounts()
+	if err != nil {
+		return err.Error()
+	}
 	if limit := cfgInt(r.Store, "max_waiting"); waits >= limit {
 		why := fmt.Sprintf("max_waiting=%d: %d runs wait for CI, a merge or the owner", limit, waits)
 		if r.Store.Meta("waiting_paused") == "" {
@@ -212,6 +221,9 @@ var ErrRefused = errors.New("refused")
 
 // Start creates the clone and launches the task session for one task.
 func (r *Runner) Start(id string) error {
+	if _, err := r.Store.Runs(); err != nil {
+		return fmt.Errorf("run state unreadable: %w", err)
+	}
 	t, err := r.Store.Task(id)
 	if err != nil {
 		return err
@@ -839,7 +851,10 @@ func (r *Runner) pass(only string, startNew bool) error {
 		}
 		paused = r.waitingBlock()
 	} else {
-		_, waits := r.runCounts()
+		_, waits, err := r.runCounts()
+		if err != nil {
+			return err
+		}
 		if limit := cfgInt(r.Store, "max_waiting"); waits >= limit {
 			paused = fmt.Sprintf("max_waiting=%d", limit)
 		}

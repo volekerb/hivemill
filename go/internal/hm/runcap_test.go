@@ -31,7 +31,7 @@ func TestDispatchIgnoresWaitingRuns(t *testing.T) {
 	_ = s.SetCfg("max_concurrent", "2")
 	putRuns(t, s, waitingRuns()...)
 	putRuns(t, s, &Run{Task: "T-0001", State: Working}, &Run{Task: "T-0002", State: Merged})
-	if working, waits := r.runCounts(); working != 1 || waits != 4 {
+	if working, waits, err := r.runCounts(); err != nil || working != 1 || waits != 4 {
 		t.Fatalf("working %d waiting %d, want 1 and 4", working, waits)
 	}
 	if why := r.runCapBlock(); why != "" {
