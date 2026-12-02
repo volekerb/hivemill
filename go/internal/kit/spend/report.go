@@ -445,7 +445,13 @@ func readFileContext(ctx context.Context, path string, user func(string) bool, e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		raw, err := br.ReadBytes('\n')
+		var raw []byte
+		var err error
+		if strict {
+			raw, err = readBoundedLine(ctx, br, maxLineBytes)
+		} else {
+			raw, err = br.ReadBytes('\n')
+		}
 		if strict && len(raw) > maxLineBytes {
 			return fmt.Errorf("transcript line exceeds %d bytes", maxLineBytes)
 		}

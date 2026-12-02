@@ -108,7 +108,7 @@ func toolCalls(ctx context.Context, path string) (map[string]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		raw, err := br.ReadBytes('\n')
+		raw, err := readBoundedLine(ctx, br, maxLineBytes)
 		if len(raw) <= maxLineBytes && bytes.Contains(raw, toolUseKey) {
 			var l struct {
 				RequestID string `json:"requestId"`

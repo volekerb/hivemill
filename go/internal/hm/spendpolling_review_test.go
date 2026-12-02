@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,5 +53,34 @@ func TestPollingUnknownModelIsUnpriced(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "unknown model prices") || !strings.Contains(out.String(), "estimated") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestPollingCacheIsBoundedWhileScanRuns(t *testing.T) {
+	r := pollingToolFixture(t)
+	s := &obsServer{r: r, polls: map[string]*pollRead{}}
+	for i := 0; i < 16; i++ {
+		s.polls[fmt.Sprint(i)] = &pollRead{at: time.Now(), rep: &PollingReport{}}
+	}
+	active := &pollRead{at: time.Now().Add(-time.Hour), done: make(chan struct{})}
+	s.polls["0"] = active
+	s.pollScan.Lock()
+	defer s.pollScan.Unlock()
+	for i := 0; i < 30; i++ {
+		s.pollingByTool(time.Now(), fmt.Sprint(i))
+	}
+	if len(s.polls) > 16 || s.polls["0"] != active {
+		t.Fatalf("cache size %d, active retained %v", len(s.polls), s.polls["0"] == active)
+	}
+}
+
+func TestPollingCacheDoesNotEvictInFlightReads(t *testing.T) {
+	s := &obsServer{polls: map[string]*pollRead{}}
+	for i := 0; i < 16; i++ {
+		s.polls[fmt.Sprint(i)] = &pollRead{done: make(chan struct{})}
+	}
+	rep, note := s.pollingByTool(time.Now(), "new")
+	if len(s.polls) != 16 || rep != nil || note == "" {
+		t.Fatalf("cache grew while full: %d %v %q", len(s.polls), rep, note)
 	}
 }

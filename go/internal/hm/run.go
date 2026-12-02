@@ -750,7 +750,7 @@ func (r *Runner) gated(run *Run) {
 	if r.poll != nil && pr.HeadRefOid != run.Head && run.Gated >= r.poll.at {
 		return // pushed and gated after the poll: the next pass reads the new head
 	}
-	run.pr = pr
+	run.pr, run.prRead = pr, true
 	run.MergeHold = "" // set again below by what still holds the run
 	switch {
 	case pr.State == "MERGED" && run.Eval:

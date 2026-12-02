@@ -86,9 +86,11 @@ Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.
 
 `hivemill spend polling [--since D] [--top N] [--json]` takes the sessions of the runs that ended in the window (default 24h) and labels every polling request with the first tool call of its response: the tool name, and for Bash the program (`Bash gh`, `Bash git`), or `(no tool)` for a text-only answer. Sessions are those of the whole task, also from earlier runs of it. It prints count, $, share and the 3 most expensive sessions per label (`--top` rows, default 10, 0 = all). The obs Spend page has the same table; it reads transcripts of this machine only.
 
-A first read of every task transcript on one machine (3691 sessions) showed that waiting is a small part: `sleep` and `Monitor` are under 1% each, while short work calls lead (`git` 21%, the factory CLI 13%, `sed` and `grep` 11% each, `gh` 9%).
+These are model-priced estimates, not actual billing. A short response is not evidence that the work was wasteful; the first tool label describes the response rather than proving what caused its cost. Requests with unknown prices are counted explicitly and excluded from dollars. Corrupt or unreadable local transcripts produce an error instead of a partial-success report.
 
-For the `gh` part the runner writes `.hivemill/status.json` in the worktree when it blocks a stop or sends a session back: PR URL and state, head, mergeable, CI verdict, failed checks and gate problems. The message names the file, so one read replaces asking `gh` again. It is a snapshot of that moment.
+The page keeps at most 16 filter results, scans one at a time without a queue, and refreshes after five minutes. Each scan has a five-minute cooperative deadline checked between reads, and each transcript line is bounded while reading. A page waits at most five seconds, then labels any previous result as an earlier read. A blocked filesystem read can outlast the cooperative deadline.
+
+For the `gh` part the runner writes `.hivemill/status.json` in the worktree when it blocks a stop or sends a session back: PR URL and state, head, mergeable, CI verdict, failed checks and gate problems. The message names the file, so one read replaces asking `gh` again. It is a snapshot of that moment, not a live feed. The writer reuses the gate's PR observation (including a failed read) and replaces the file atomically within the clone metadata directory.
 
 ## Native cached goal totals
 

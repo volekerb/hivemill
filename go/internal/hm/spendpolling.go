@@ -83,7 +83,7 @@ func (r *Runner) SpendPolling(since time.Time, project string, top int) (*Pollin
 	rep.Sessions = len(sessions)
 	tools := map[string]*PollingTool{}
 	bySession := map[string]map[string]*PollingSession{}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	calls, err := spend.PollingCalls(ctx, filepath.Join(r.Env.UserHome, ".claude", "projects"), ids)
 	if err != nil {
@@ -164,6 +164,21 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 			if old.done == nil && time.Since(old.at) > 24*time.Hour {
 				delete(s.polls, k)
 			}
+		}
+		// Arbitrary filters must not accumulate a day's worth of cached reports in memory.
+		if len(s.polls) >= 16 {
+			oldestKey := ""
+			var oldest *pollRead
+			for k, old := range s.polls {
+				if old.done == nil && (oldest == nil || old.at.Before(oldest.at)) {
+					oldestKey, oldest = k, old
+				}
+			}
+			if oldest == nil {
+				s.pollMu.Unlock()
+				return nil, "Another read of the transcripts is running. Reload in a minute."
+			}
+			delete(s.polls, oldestKey)
 		}
 		p = &pollRead{}
 		s.polls[key] = p
