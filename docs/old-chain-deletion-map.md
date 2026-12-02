@@ -1318,3 +1318,23 @@ assertions check the introducing commit and ensure values never appear in output
 This reduces the Python scanner module from 87 to 76 tests. History-allowlist,
 repository-asset and other scanner contracts remain pending native mapping.
 Runtime Python callers and scanning policy are unchanged.
+
+### Native history-allowlist boundaries
+
+Ten `HistoryAllowlistTests` methods (h1, h2–h6, h12 and h15–h17) are
+replaced by the three command tests in
+`go/cmd/ci-scrub-scan/history_allowlist_contracts_test.go`. They establish:
+
+- Exceptions match the exact path, pattern and raw line digest. A changed byte,
+  copied path or different finding on the same line remains reportable.
+- Content exceptions cannot hide messages, author names, file names or owner
+  terms; owner-term exceptions and malformed/duplicate entries are refused.
+- Added and removed occurrences share the reviewed digest. Unused exceptions
+  warn without making a clean scan fail.
+- Digests cover raw LF-split bytes, including invalid UTF-8, CR and embedded
+  vertical-tab/form-feed bytes. Removing CR invalidates the corresponding
+  exception. Hash output requires its history-only flag.
+
+The retained scanner Python suite falls from 76 to 66 tests. Remaining history
+surface and committed-policy-file tests are not retired by this change. Runtime
+scanner code, policy lookup and legacy callers remain unchanged.
