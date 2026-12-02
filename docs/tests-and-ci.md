@@ -58,7 +58,7 @@ Source: Repo hygiene tests: idea from gAmUssA/coding-policy @7a25169 (declares M
 
 ### Generic scrub check (T-0392)
 
-`tests/test_scrub_clean.py` runs `ci/scrub_scan.py --tree .` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
+The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt` from `go/` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
 
 ### Running tests on your-box (T-0284)
 
@@ -232,3 +232,10 @@ history IDs (resolved independently from Git) are normalized;
 complete outputs and the original stderr comparison policy remain checked. Input
 digests and per-test invocation counts reject missing or stale contracts. Neither
 package skips when Python is absent.
+
+`TestGenericTreeRejectsNewHomePath` runs the clean-to-blocked Git-tree regression
+without Python or owner terms. The two legacy `test_scrub_clean.py` methods still
+serve the old test selector and harness-isolation checks, but now build and run
+the native scanner instead of `ci/scrub_scan.py`. Keep this compatibility module
+until those callers are retired. Workflow activation is separate from this
+migration; a disabled workflow is not evidence that the repository scan passed.
