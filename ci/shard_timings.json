@@ -1,7 +1,6 @@
 {
  "test_cursor_lead_goals.py": 3.1,
  "test_db_layout.py": 9.0,
- "test_docs_index.py": 0.0,
  "test_envcheck.py": 0.0,
  "test_gate.py": 19.7,
  "test_git_env_hermetic.py": 6.6,
@@ -31,7 +30,6 @@
  "test_prompt_rules_staleness.py": 0.0,
  "test_prompt_rules_testcount.py": 0.0,
  "test_public_repo_safety.py": 33.2,
- "test_readme_sections.py": 0.0,
  "test_remote_url_check.py": 0.4,
  "test_repo_hygiene.py": 2.6,
  "test_research_flow.py": 0.0,
