@@ -363,7 +363,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		var kept []string
 		for _, x := range levels {
 			kind, ref := levelRow(x)
-			if kind == "none_startable" || (kind == "queue_low" && reds[ref]) {
+			if kind == "none_startable" || (kind == "queue_low" && reds[strings.ToLower(ref)]) {
 				continue
 			}
 			kept = append(kept, x)
@@ -463,7 +463,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
 	for _, w := range batch {
 		if k := w.Kind + ":" + w.Ref; stateKinds[w.Kind] || plannerLevelKinds[w.Kind] {
-			told[k] = state[k]
+			if fp := state[k]; fp != "" { // no observed state: nothing to compare against later
+				told[k] = fp
+			}
 		}
 	}
 	r.setMetaMap("planner_told", told)
@@ -496,7 +498,7 @@ func redProjects(s *SQLite, ps []string) map[string]bool {
 	out := map[string]bool{}
 	for _, p := range ps {
 		if _, red := s.RedMain(strings.ToLower(p)); red {
-			out[p] = true
+			out[strings.ToLower(p)] = true
 		}
 	}
 	return out
@@ -659,7 +661,7 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	unchanged := func(kind, ref string) bool {
 		k := kind + ":" + ref
 		if fp, was := closed[k]; was {
-			if fp == state[k] {
+			if fp != "" && fp == state[k] {
 				return true
 			}
 			delete(closed, k)
