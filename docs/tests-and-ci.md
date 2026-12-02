@@ -181,3 +181,12 @@ serve PID-file protocol, hidden tick deadline, or detached merge launcher surviv
 No runtime code, resource limits, process-identity checks, roles, or settings change.
 
 CI policy migration: the 35 methods in `tests/test_ci_policy.py` are retired. Native `cipolicy` preserves 54 frozen workflow/Dependabot cases from the 32 fixture methods and replaces the three repository/good-fixture checks with native repository checks plus the same clean fixture. The checker now also runs through `ci-hygiene`; runner routing and the hosted-only allowlist are unchanged.
+
+The native affected-source reader uses 36 fixed Python-AST contracts in
+`go/internal/citools/affected/testdata/pysrc.json`, replacing its optional live
+Python comparison across remaining repository sources. These contracts retain
+exact unit spans/text and bare-call counts while old source trees disappear.
+They do not require Python or silently skip without it; lexer-error and fuzz
+checks remain. This is representative syntax coverage, not exhaustive grammar
+validation. The still-used legacy `ci/affected.py` and its Python tests are not
+removed by this test migration.
