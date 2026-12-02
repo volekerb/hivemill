@@ -91,3 +91,44 @@ func TestWorkflowNativeRequiredCheckWiring(t *testing.T) {
 		t.Fatal("local Go toolchain constraint missing")
 	}
 }
+
+// Preserve T-1592: coalesce pending main runs without cancelling a running main
+// check; superseded PR heads share their PR's group and may be cancelled.
+func TestWorkflowConcurrencyPolicy(t *testing.T) {
+	for _, name := range []string{"tests", "install"} {
+		t.Run(name, func(t *testing.T) {
+			b, err := os.ReadFile(filepath.Join(repoRoot(t), ".github/workflows", name+".yml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(b)
+			block := regexp.MustCompile(`(?m)^concurrency:
+((?:[ ]+.*
+|
+)+)`).FindStringSubmatch(text)
+			if len(block) != 2 {
+				t.Fatal("workflow concurrency block missing")
+			}
+			value := func(key string) string {
+				t.Helper()
+				matches := regexp.MustCompile(`(?m)^  `+key+`:[ \t]*(.*)$`).FindAllStringSubmatch(block[1], -1)
+				if len(matches) != 1 {
+					t.Fatalf("expected one concurrency %s", key)
+				}
+				return strings.Trim(strings.TrimSpace(matches[0][1]), "\"")
+			}
+			want := name + "-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number || github.ref }}"
+			if got := value("group"); got != want {
+				t.Fatalf("group=%q, want stable main and per-PR groups %q", got, want)
+			}
+			if got := value("cancel-in-progress"); got != "${{ github.event_name != 'push' }}" {
+				t.Fatalf("running main checks must not be cancelled: %s", got)
+			}
+			if !regexp.MustCompile(`(?m)^  push:
+    branches: \[main\]
+`).MatchString(text) {
+				t.Fatal("shared main group requires push trigger limited to main")
+			}
+		})
+	}
+}

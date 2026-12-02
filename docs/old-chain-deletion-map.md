@@ -1502,3 +1502,13 @@ The old positive requirements for the Python selector, role-owned watchers and
 retired gate setting are intentionally replaced, not restored. The testing guide
 now has native-command, deadline, missing-check and external-project gate contracts.
 No role, skill, lesson or runtime setting is changed by this test migration.
+
+### Native workflow concurrency contracts
+
+`TestWorkflowConcurrencyPolicy` replaces all four methods of
+`tests/test_ci_concurrency.py`; the module and its timing entry are removed.
+Both tests and install workflow files must retain stable shared main groups,
+per-PR groups, cancellation of superseded PR runs but not running main checks,
+and push triggers restricted to main. Exact group expressions also exclude
+per-SHA and per-run identifiers. No workflow configuration or activation state
+is changed; these assertions do not prove hosted execution.
