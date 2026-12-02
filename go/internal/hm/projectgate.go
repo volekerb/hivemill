@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,7 +86,11 @@ func (r *Runner) execProjectGate(wt, cmd string, limit time.Duration, logdir str
 }
 
 func (r *Runner) execProjectGateAt(p place, wt, cmd string, limit time.Duration, logdir string) (int, string, string) {
-	rc, text := p.sh(wt, limit, cleanEnv(), "bash", "-c", cmd)
+	argv := []string{"bash", "-c", cmd}
+	if p.machine != "" {
+		argv = append([]string{"env", gateTimeoutValue(limit)}, argv...)
+	}
+	rc, text := p.sh(wt, limit, gateTimeoutEnv(cleanEnv(), limit), argv...)
 	log := filepath.Join(logdir, "gate-cmd.log")
 	_ = os.WriteFile(log, []byte(text), 0o600)
 	return rc, text, gateNote(cmd, rc, limit, log, text)
@@ -100,4 +105,14 @@ func gateNote(cmd string, rc int, limit time.Duration, log, text string) string 
 		return fmt.Sprintf("project gate `%s` timed out after %s (log %s)", cmd, limit, log)
 	}
 	return fmt.Sprintf("project gate `%s` exited %d (log %s):\n%s", cmd, rc, log, lastLines(text, 8))
+}
+
+// gateTimeoutValue is the recorded runner limit, never an inherited caller value.
+func gateTimeoutValue(limit time.Duration) string {
+	return "GATE_TIMEOUT_S=" + strconv.FormatInt(max(1, int64(limit/time.Second)), 10)
+}
+
+func gateTimeoutEnv(env []string, limit time.Duration) []string {
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "GATE_TIMEOUT_S=") })
+	return append(env, gateTimeoutValue(limit))
 }
