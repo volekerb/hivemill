@@ -936,3 +936,11 @@ run as native Go contracts against the trusted shell driver, replacing two Pytho
 methods in `test_gate_shards.py`. Filesystem and namespace probes are stubbed;
 these checks do not claim a live Linux sandbox or transport acceptance. Twelve
 remote-transport methods and six old shard/report methods remain in that file.
+
+T-2249 continuation: native transport tests now execute the real gate shell with
+a local SSH stand-in and an inspecting driver. Five Python methods are replaced:
+success cleanup, exact tracked-file shipping despite export attributes, checkout
+changes after preflight, matching-host routing and remote-host routing. Seven
+transport/driver methods remain, including real-driver environment isolation,
+rebuilt Git diffs, cancellation and lock behavior; six old shard/report methods
+also remain. The inspecting driver does not prove those remaining contracts.
