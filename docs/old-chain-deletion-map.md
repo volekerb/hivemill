@@ -1031,3 +1031,14 @@ Commit messages, author identity, paths and adjacent text remain scanned even
 when images are clean. Findings must not expose the synthetic owner term.
 Native JPEG finding labels now include the marker, matching the old diagnostic.
 The remaining text, ref and history Python tests stay until separately migrated.
+
+
+## Native public-text corpus
+
+`TestNativePublicTextCorpus` checks all 54 shared allow/block cases against the
+native scanner API and command entry point, including exit status, finding
+pattern/location, clean output and owner-term masking. Corpus validation requires
+unique case IDs, valid expectations, and allow/block coverage for every registered
+scanner pattern. The three Python `CorpusTests` methods and their template
+expander are retired; command subprocess tests still exercise the built native
+binary. Remaining Python text, ref, robustness and history tests are retained.

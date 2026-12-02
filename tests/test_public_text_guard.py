@@ -15,33 +15,14 @@ import harness
 
 ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / "ci" / "public_text_guard.py"
-CORPUS = ROOT / "tests" / "fixtures" / "public_text_corpus.json"
 
 D = "."
 TERM, TERMHOST = "zebra" + "corp", "boxy-host-" + "7"
-SUBST = {
-    "{DOT}": ".", "{HOME}": "/ho" + "me/", "{LAN}": "192." + "168.1.5", "{AT}": "@",
-    "{GHP}": "gh" + "p_" + "A" * 36, "{PAT}": "github" + "_pat_" + "A1b2C3d4E5F6g7H8i9J0k1",
-    "{ANT}": "sk" + "-ant-" + "api03-" + "A1b2C3d4E5F6g7H8i9J0", "{AWS}": "AK" + "IA" + "ABCDEFGHIJKLMNOP",
-    "{PEM}": "-----" + "BEGIN RSA " + "PRIVATE " + "KEY-----",
-    "{RWT}": "RAILWAY_" + "TOKEN=" + "A1b2C3d4E5F6g7H8i9J0", "{OAUTH}": "client_" + "secret=" + "A1b2C3d4E5F6g7H8i9J0k1",
-    "{HEI}": "the to" + "ken is " + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv" + "WxYz" * 3,
-    "{HEIBODY}": "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv" + "WxYz" * 3,
-    "{HEISLASH}": "Ab1Cd2Ef3Gh4Ij5Kl6Mn7/Op8Qr9St0Uv" + "WxYz" * 3,
-    "{GSEC}": "api_" + "token=" + "A1b2C3d4E5F6g7H8i9J0k1",
-    "{TERM}": TERM, "{TERM_UP}": TERM.upper(), "{TERMHOST}": TERMHOST,
-}
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_AUTHOR_NAME": "Dev", "GIT_AUTHOR_EMAIL": "dev@example.com",
     "GIT_COMMITTER_NAME": "Dev", "GIT_COMMITTER_EMAIL": "dev@example.com",
 }
-
-
-def expand(text):
-    for k, v in SUBST.items():
-        text = text.replace(k, v)
-    return text
 
 
 def load_guard():
@@ -71,40 +52,6 @@ class Base(unittest.TestCase):
         self.terms_file = self.tmp / "terms.txt"
         self.terms_file.write_text(f"{TERM}\n{TERMHOST}\n")
         self.terms = [TERM, TERMHOST]
-
-
-class CorpusTests(Base):
-    def setUp(self):
-        super().setUp()
-        self.corpus = json.loads(CORPUS.read_text())
-        self.mod = load_guard()
-
-    def test_corpus_shape(self):
-        self.assertGreaterEqual(len(self.corpus), 40)
-        blocked = {c["pattern"] for c in self.corpus if c["expect"] == "block"}
-        self.assertEqual(blocked, set(self.mod.PATTERN_IDS))
-        self.assertGreaterEqual(sum(c["expect"] == "allow" for c in self.corpus), 10)
-        for pid in self.mod.PATTERN_IDS:
-            self.assertTrue(any(c["pattern"] == pid and c["expect"] == "allow" for c in self.corpus), pid)
-
-    def test_text_cli_corpus(self):
-        for c in self.corpus:
-            with self.subTest(c["id"]):
-                r = guard("text", "-", stdin=expand(c["text"]) + "\n", env_terms=self.terms_file)
-                if c["expect"] == "block":
-                    self.assertEqual(r.returncode, 1, r.stdout)
-                    self.assertTrue(any(l.startswith(c["pattern"] + " line 1 ") for l in r.stdout.splitlines()), r.stdout)
-                else:
-                    self.assertEqual((r.returncode, r.stdout.strip()), (0, "0 hits"))
-
-    def test_api_corpus(self):
-        for c in self.corpus:
-            with self.subTest(c["id"]):
-                ids = {pid for pid, _ in self.mod.check_text(expand(c["text"]), self.terms)}
-                if c["expect"] == "block":
-                    self.assertIn(c["pattern"], ids)
-                else:
-                    self.assertEqual(ids, set())
 
 
 class TextModeTests(Base):
