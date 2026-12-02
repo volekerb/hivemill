@@ -15,5 +15,17 @@ inputs without storing generated sensitive-looking test strings in fixture files
 
 Native tests fail if a record is absent or unreadable; they never regenerate
 expectations or skip when Python is missing. Changing an input requires deliberate
-review and replacement evidence. The separate real-Git push-range differential
-test still uses its live Python oracle; that dependency has not been retired here.
+review and replacement evidence. The real-Git push-range test uses the separate `push_contracts.json` records
+described below.
+
+## Git push ranges
+
+`push_contracts.json` records the Python reference at commit
+060604020b1055794691802d6487cc09bbc493a8 after making fixture commit dates
+deterministic and fixing the environment override that previously hid the test's
+non-public author/committer identity. The live differential test passed before
+recording. All seven original ranges remain; an eighth isolates the identity
+commit. Each native test still constructs a real Git repository with the same
+content, merge, images and deletions. Ordered hit lists and full error messages
+must match; only the temporary repository path and base/head IDs are normalized.
+Both author and committer must contribute an email hit in the identity range.
