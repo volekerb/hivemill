@@ -174,3 +174,28 @@ func realTempDir(t *testing.T) string {
 	}
 	return dir
 }
+
+// The clean repository is checked by tests.yml; this regression proves that
+// the same generic tree scan rejects a newly tracked private path.
+func TestGenericTreeRejectsNewHomePath(t *testing.T) {
+	bin := goBin(t, "ci-scrub-scan")
+	repo := realTempDir(t)
+	e := env(t)
+	git(t, repo, e, "init", "-q", "-b", "main")
+	write(t, filepath.Join(repo, "ok.txt"), "fine\n")
+	git(t, repo, e, "add", ".")
+	git(t, repo, e, "commit", "-qm", "base")
+	allow := filepath.Join(realTempDir(t), "allow.txt")
+	write(t, allow, "")
+	scan := func() result { return run(t, repo, e, "", bin, "--tree", repo, "--allowlist", allow) }
+	if g := scan(); g.code != 0 {
+		t.Fatalf("clean tree: %d %s %s", g.code, g.stdout, g.err)
+	}
+	write(t, filepath.Join(repo, "bad.txt"), "path = '/ho"+"me/someone/x'\n")
+	git(t, repo, e, "add", ".")
+	git(t, repo, e, "commit", "-qm", "add")
+	g := scan()
+	if g.code != 1 || !strings.Contains(g.stdout, "home-path bad.txt:1") {
+		t.Fatalf("new home path: %d %s %s", g.code, g.stdout, g.err)
+	}
+}
