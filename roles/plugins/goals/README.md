@@ -2,7 +2,7 @@
 
 `roles/plugins/goals/<goal-id>/` holds plugins that only the **coders of that goal** load. `bin/factory spawn` passes `--plugin-dir roles/plugins/goals/<goal-id>` to a coder started with `--goal <goal-id>` when the directory exists (T-0079, `tests/test_goal_plugins.py`). No other role gets it, and nothing is installed into the shared `~/.claude`. Claude loads each child folder as a plugin.
 
-Everything vendored here follows the rules of `roles/plugins/staff-engineer/README.md`: text and data only, no hooks, no MCP servers, no scripts, no executables. `tests/test_goal_plugin_content.py` enforces this for every goal directory.
+Everything vendored here follows the rules of `roles/plugins/staff-engineer/README.md`: text and data only, no hooks, no MCP servers, no scripts, no executables. `TestGoalPluginContent` in `go/internal/guard/goal_plugin_content_test.go` enforces this for every goal directory.
 
 ## Vendored items (fetched 2026-10-24)
 
@@ -35,4 +35,4 @@ Chosen by the director (M908, option (a)) after the T-0073 inspection: the skill
 1. Pick a new SHA (`gh api repos/nextlevelbuilder/ui-ux-pro-max-skill/commits/main --jq .sha`).
 2. Re-fetch each file with `gh api "repos/nextlevelbuilder/ui-ux-pro-max-skill/contents/<path>?ref=<SHA>" --jq .content | base64 -d`. Never git clone, never fetch without `?ref=`, never run a fetched file.
 3. Re-apply the modifications above (rewrite SKILL.md steps that call scripts, blank the typography and html-tailwind URL columns, re-check the dropped stacks), update the SHA and date here and in the SKILL.md source comment.
-4. The reviewer reads the full diff, and `python3 -m unittest tests.test_goal_plugin_content tests.test_plugins tests.test_goal_plugins` and `cd go && go test ./internal/guard -run TestSkillAuthoring` must pass.
+4. The reviewer reads the full diff, and `python3 -m unittest tests.test_plugins tests.test_goal_plugins` and `cd go && go test ./internal/guard -run 'TestSkillAuthoring|TestGoalPluginContent'` must pass.
