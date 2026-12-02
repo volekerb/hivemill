@@ -816,3 +816,30 @@ setting for every template, and the negative missing-setting detector case.
 The native settings fixture now decodes that environment map; no template,
 permission, skill, or runtime behavior changes. Both stale timing entries are
 removed and checked by the native metadata validator.
+
+
+### Native settings-template contracts and legacy render retirement
+
+Removed `test_settings_templates.py` (31 methods) and its timing entry. The
+retained baseline ran 17 methods: 14 passed, three failed on obsolete assumptions
+(one HQ assertion both required and forbade the same shell prefix; two expected
+a missing Go binary to fall back to Python). Four new native template tests plus
+`TestSettingsRendererPreservesEscapingAndRefusals` preserve their useful contracts:
+
+- Exact fourteen-role filesystem/index inventory, token substitution/JSON
+  equivalence, attribution, protected rendered settings and user config paths.
+- Exact Bash/edit hook counts, absolute paths and role/HQ flags, worker timeout
+  blocking, and no timeout/onFailure additions to HQ hooks. Coder/lead commands
+  run through the real shell shim with a stamped Go binary: sudo blocked, ls
+  allowed. No obsolete Python fallback assertion remains.
+- All nine plain/prefixed Go tool shapes, seven forbidden substrings, and the
+  four other roles without toolchain permissions.
+- Byte-identical embedded templates, nonempty pinned paths and effective literal
+  Edit denials, with no no-op Write/MultiEdit/NotebookEdit/Advisor entries.
+
+Fourteen methods about the old Python live-home renderer pin (5), persistent
+role stale detection (1), and old spawn/init/tick/sync rendering (8) are retired,
+not ported or claimed as native runtime equivalence. Native task/planner settings
+use `hm.RenderSettings`; existing `TestSettingsDenyRulesEffective` checks both
+on-disk and embedded templates. No templates, permissions or runtime settings
+are changed. Historical ADR references remain historical.
