@@ -297,6 +297,8 @@ if [ -z "$RESUME" ]; then
 fi
 
 SUBMIT_EXT="$(cfg submitExternal)"
+# the factory sets this for a run the owner approved no submit for
+if [ -n "${HIVEMILL_NO_SUBMIT:-}" ]; then SUBMIT_EXT=false; fi
 cfg_list testerGroup.selectors
 SEL=("${LIST[@]}")
 cfg_list heavySlotCommand
@@ -381,6 +383,10 @@ if [ -n "$RESUME" ]; then
   BUILD="$RESUME"
 else
   BUILD="$(asc next-build --app-id "$APP_ID" --version "$VERSION")" || fail "$?" "could not compute the next build number"
+fi
+# set by a caller whose approval names one build number: refuse before anything is built or uploaded
+if [ -n "${HIVEMILL_RELEASE_BUILD:-}" ] && [ "$BUILD" != "$HIVEMILL_RELEASE_BUILD" ]; then
+  fail 5 "the next build is $BUILD, but only build $HIVEMILL_RELEASE_BUILD is approved"
 fi
 
 TG_NAME=()

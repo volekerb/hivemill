@@ -418,3 +418,39 @@ func TestGateProblemsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseManualClosureRecordsTerminalEvent(t *testing.T) {
+	for _, status := range []string{"done", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			c, s, log := runFixture(t)
+			id, err := s.AddReleaseTask("G-001", "release", "", "blocked", "[]", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetRelease(id, "failed", ""); err != nil {
+				t.Fatal(err)
+			}
+			c.ok("task", "update", id, "--status", status)
+			events, err := log.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "release.closed"
+			if status == "cancelled" {
+				want = "task.cancelled"
+			}
+			found := false
+			for _, e := range events {
+				if e.TaskID == id && e.Event == "release.done" {
+					t.Fatal("manual closure claimed a verified upload")
+				}
+				if e.TaskID == id && e.Event == want && e.Data["manual"] == true {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing %s event", want)
+			}
+		})
+	}
+}

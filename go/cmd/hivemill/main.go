@@ -165,6 +165,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	switch args[0] {
+	case "release-run": // the detached job of a release task (hm.startRelease)
+		if !taskRe.MatchString(arg(1)) {
+			fmt.Fprintln(stderr, "usage: hivemill release-run T-1234")
+			return 2
+		}
+		if os.Getenv("FACTORY_HOME") != "" {
+			syscall.CloseOnExec(3) // the job's lock (hm detach): release_cmd and what it leaves behind do not hold it
+		}
+		err = r.RunRelease(strings.ToUpper(arg(1)))
 	case "redmain":
 		if len(args) != 4 || arg(1) != "fix" || !taskRe.MatchString(arg(3)) {
 			fmt.Fprintln(stderr, "usage: hivemill redmain fix OWNER/NAME T-id")
