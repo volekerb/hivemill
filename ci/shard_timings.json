@@ -52,7 +52,6 @@
  "test_review_workflow.py": 1.4,
  "test_scrub_clean.py": 7.0,
  "test_scrub_scan.py": 14.2,
- "test_settings_templates.py": 3.3,
  "test_shard.py": 0.3,
  "test_shlex_golden.py": 1.1,
  "test_slots.py": 1.8,
