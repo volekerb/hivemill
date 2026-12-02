@@ -1378,3 +1378,20 @@ Linux validation is required for the invalid-byte case.
 The retained Python scanner suite falls from 58 to 52 tests. All basic history
 and history-allowlist methods now have native coverage; other scanner classes
 and repository-specific asset checks remain. No scanner runtime code changes.
+
+### Native email and high-entropy boundaries
+
+Six `EmailTests` and eight `HighEntropyIdTests` methods in
+`tests/test_scrub_scan.py` move to three native command tests in
+`go/cmd/ci-scrub-scan/pattern_boundaries_test.go`. Coverage includes GitHub
+noreply identities in tree/history scans, lookalike domains, systemd units versus
+real email addresses, keyword lookback, minimum length/digits, placeholders,
+hex digests and the stricter direct-assignment rule for slash-containing tokens.
+Reported token values must remain masked.
+
+The native binary is built before timing. The roughly 80 KB email-local-part
+input retains the half-second limit (now including native process startup), and
+both roughly 400 KB slash-token inputs retain the one-second limit. These are
+bounded regression checks, not a proof of asymptotic complexity. Remaining
+pattern, file, usage and repository-asset tests stay in Python; the scanner
+module drops from 52 to 38 tests. Runtime scanner code is unchanged.
