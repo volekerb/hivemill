@@ -15,7 +15,8 @@ on:
       - "go/go.mod"
       - "go/go.sum"
       - ".github/workflows/install.yml"
-      - "ci/install_container_test.py"
+      - "go/cmd/ci-install-smoke/**"
+      - "go/internal/citools/installsmoke/**"
   push:
     branches: [main]
   workflow_dispatch:
@@ -41,7 +42,7 @@ jobs:
         with:
           go-version-file: go/go.mod
       - name: Go tests
-        run: cd go && go test -race -count=1 ./cmd/hivemill-install/... ./internal/install/...
+        run: cd go && go test -race -count=1 ./cmd/hivemill-install/... ./internal/install/... ./cmd/ci-install-smoke/... ./internal/citools/installsmoke/...
       - name: Run the installer through the shim (--check)
         run: |
           mkdir -p "$RUNNER_TEMP/rel" "$RUNNER_TEMP/plugin/scripts"
@@ -64,10 +65,10 @@ jobs:
         ref: [head, latest]
     steps:
       # a bare image has no git: install it first so checkout leaves a real clone (the test installs the same packages)
-      - name: Bootstrap git and python3
+      - name: Bootstrap git
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git python3 ca-certificates
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates
       - uses: actions/checkout@v7
         with:
           persist-credentials: false  # the workspace is copied to the plain user: no token in its git config
@@ -79,4 +80,4 @@ jobs:
       - name: Run the installer as a plain user
         env:
           MODE: ${{ matrix.ref }}
-        run: python3 ci/install_container_test.py --mode "$MODE" --workspace "$GITHUB_WORKSPACE"
+        run: cd go && go run ./cmd/ci-install-smoke --mode "$MODE" --workspace "$GITHUB_WORKSPACE"

@@ -152,7 +152,8 @@ func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
 	for _, want := range []string{
 		`<h2 id="col-queued">Queued `, `<h2 id="col-held">Held for you `, `<h2 id="col-done">Done today `,
 		`<h3 class="bad">Main&#39;s checks still running <span class="n">1</span></h3>`,
-		`<a class="t" href="/task?k=box-a%2FT-3">Runner channel per project</a>`,
+		`<li id="c-box-a/T-3">`, `<a class="t" href="/board?t=box-a%2FT-3#c-box-a%2fT-3">Runner channel per project</a>`,
+		`<details open>`, `<h3>Needs your answer <span class="n">1</span></h3>`,
 		`aria-current="page">Board</a>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -161,6 +162,38 @@ func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
 	}
 	if strings.Contains(body, "last 30 days") {
 		t.Error("the board is about now: its header names no range")
+	}
+	if strings.Contains(body, "tpanel") || strings.Contains(body, `aria-current="true"`) {
+		t.Error("without ?t= the board shows no panel and marks no card")
+	}
+}
+
+func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
+	r, _ := summaryRunner(t)
+	body := pageBody(t, r, "/board?t=box-a%2FT-4&theme=dark")
+	for _, want := range []string{
+		`<div class="bwrap has-panel">`, `<li id="c-box-a/T-4" class="on">`,
+		`href="/board?t=box-a%2FT-4&amp;theme=dark#c-box-a%2fT-4" aria-current="true"`,
+		`<aside class="task tpanel" aria-label="Task T-4">`,
+		`<a class="btn" href="/task?k=box-a%2FT-4&amp;theme=dark">Open full task</a>`,
+		`<a class="btn" href="/board?theme=dark#c-box-a%2fT-4">Close</a>`,
+		`<b class="warn">Held for you for `, `Tier T3 is above T2; the owner merges.`,
+		`<dt>Cost</dt>`, `<h3>Current phase</h3>`, `<b>Held</b>`, `<h3>Latest steps</h3>`,
+		`<a href="/board?t=box-a%2FT-4&amp;theme=light">light</a>`, // the theme switch keeps the panel
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board with a task open lacks %q", want)
+		}
+	}
+	if n := strings.Count(body, `aria-current="true"`); n != 1 {
+		t.Errorf("one card is marked as open, got %d", n)
+	}
+	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
+	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, "Open full task") || !strings.Contains(gone, `<a class="btn" href="/board#c-box-z%2fT-999">Close</a>`) {
+		t.Error("an unknown task still renders the board, with a short note and a close link in the panel")
+	}
+	if !strings.Contains(gone, `<h2 id="col-held">Held for you `) {
+		t.Error("an unknown task keeps the lanes")
 	}
 }
 
@@ -178,6 +211,13 @@ func TestBoardPageWording(t *testing.T) {
 	}
 	if causeName("working", BoardGroup{Bad: true}) != "Over the stage limit" || causeName("held", BoardGroup{Bad: true}) != "" {
 		t.Error("an unnamed trouble group is over its stage limit, except in Held, where the column is the reason")
+	}
+	if groupName("ci", BoardGroup{}) != "Checks running" || groupName("merge", BoardGroup{Cause: "Merging"}) != "Merging" || groupName("held", BoardGroup{Bad: true}) != "Needs your answer" {
+		t.Error("every group has a name to fold under: its cause, or what the lane's ordinary cards do")
+	}
+	open := &boardPanel{Key: "box-a/T-2"}
+	if cards := []BoardCard{{Key: ""}, {Key: "box-a/T-2"}}; !holdsCard(cards, open) || holdsCard(cards[:1], open) || holdsCard(cards, nil) {
+		t.Error("the fold around the open task's card is found by its key")
 	}
 	six := BoardGroup{Count: 6, Cards: make([]BoardCard, 6)}
 	if p := cardParts(six); len(p[0]) != 6 || len(p[1]) != 0 {

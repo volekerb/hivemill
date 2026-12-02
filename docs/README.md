@@ -16,6 +16,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [design/multi-factory.md](design/multi-factory.md): the UX and tech design for several factories: each factory's own UI, the hub over all of them, and the overview in the Herdr app.
 - [hivemill-machines.md](hivemill-machines.md): `hivemill` task sessions on other hc machines (`session_machines`), forwarding a worker's `hivemill` to the coordinator, and running on macOS.
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
+- [mac-mini-deploy.md](mac-mini-deploy.md): runbook to deploy `hivemill` on the mac mini (darwin/arm64) and add the iOS app project (T-2054).
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
@@ -151,7 +152,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [planning-rules.md](planning-rules.md): planning and retry rules carried by per-role skills.
 - [test-first-pilot.md](test-first-pilot.md): the pilot where QA writes the failing test first.
 - [guard-diff.md](guard-diff.md): compare the worker-guard hook against main before changing it.
-- [guard-port.md](guard-port.md): the case map each guard port PR carries, its format and new-name convention, and the `ci/guard_port_check.py` map check.
+- [guard-port.md](guard-port.md): historical guard-port case maps, their naming convention, and the current mutation check.
 - [guard-unittest-shard.md](guard-unittest-shard.md): how guard unittest ids are sharded (not run in CI since T-2255) and when a shard step fails the list check.
 - [size-classes.md](size-classes.md): the ci-size-class selector: small, medium and large classes, budgets and checks.
 - [worker-guard-go.md](worker-guard-go.md): the Go port of the worker-guard hook (opt-in through `guard_impl`, Python stays the default; section status, golden data, lookaround map).

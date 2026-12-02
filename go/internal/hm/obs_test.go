@@ -382,15 +382,16 @@ func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w.Code, w.Body.String(), w.Header()
 	}
-	code, body, hdr := get("GET", "/", "127.0.0.1:7461")
+	_, activity, _ := get("GET", "/?tab=activity", "127.0.0.1:7461")
+	code, body, hdr := get("GET", "/?tab=results", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(body, `href="/project?p=www"`) || !strings.Contains(body, `href="/project?p=api"`) ||
-		!strings.Contains(body, "box-b") || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") {
+		!strings.Contains(activity, "box-b") || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") {
 		t.Fatalf("portfolio %d:\n%s", code, body)
 	}
 	if strings.Contains(body, "<script") || regexp.MustCompile(`(src|href)="(https?:)?//`).MatchString(body) {
 		t.Fatal("no script and nothing from another origin")
 	}
-	_, body, _ = get("GET", "/?machine=box-b", "localhost:7461")
+	_, body, _ = get("GET", "/?machine=box-b&tab=results", "localhost:7461")
 	if strings.Contains(body, `href="/project?machine=box-b&amp;p=www"`) || !strings.Contains(body, `href="/project?machine=box-b&amp;p=api"`) {
 		t.Fatalf("machine filter:\n%s", body)
 	}
@@ -765,6 +766,7 @@ func TestObsFlowStages(t *testing.T) {
 	evs = append(evs,
 		ev(ts("04:00"), "task.dispatched", "T-4", "G-1", "www", "", "", nil), // 2.5 h in dispatched: stuck
 		ev(ts("06:00"), "task.dispatched", "T-5", "G-1", "www", "", "", nil), // 30 min: not stuck
+		ev(ts("06:10"), "run.guard_block", "T-5", "G-1", "www", "", "task", map[string]any{"class": "other"}),
 	)
 	for i := range evs {
 		evs[i].Machine = "box-a"
@@ -772,6 +774,9 @@ func TestObsFlowStages(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, ts("06:30"))
 	o := BuildObs(evs, ObsFilter{}, "box-a", nil, now)
 	f := o.BuildFlow(30, "")
+	if f.GuardBlocks["other"] != 1 {
+		t.Errorf("guard blocks %v", f.GuardBlocks)
+	}
 	by := map[string]FlowTask{}
 	for _, x := range f.Tasks {
 		by[x.Task] = x
@@ -1227,9 +1232,9 @@ func TestObsShowsThePlacementMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7461/", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:7461/?tab=activity", nil))
 	for _, m := range []string{"box-c", "box-d", "box-e"} {
-		if !strings.Contains(w.Body.String(), `href="/?machine=`+m+`">`+m+`</a>`) {
+		if !strings.Contains(w.Body.String(), `href="/?machine=`+m+`&amp;tab=activity">`+m+`</a>`) {
 			t.Fatalf("machines table lacks %s: %s", m, w.Body.String())
 		}
 	}

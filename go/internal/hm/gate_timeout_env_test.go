@@ -1,0 +1,67 @@
+package hm
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProjectGateExportsRecordedTimeout(t *testing.T) {
+	r, _ := testRunner(t, "")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	t.Setenv("GATE_TIMEOUT_S", "1")
+	rc, out, _ := r.execProjectGate(t.TempDir(), `printf '%s' "$GATE_TIMEOUT_S"`, 2*time.Hour, t.TempDir())
+	if rc != 0 || out != "7200" {
+		t.Fatalf("timeout env: rc=%d out=%q", rc, out)
+	}
+}
+
+func TestLocalCIExportsRecordedTimeout(t *testing.T) {
+	f, _ := jobFake(t)
+	t.Setenv("GATE_TIMEOUT_S", "1")
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_cmd='printf "%s" "$GATE_TIMEOUT_S"',gate_timeout_s=7200`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.r.localCI(f.run, headA)
+	j := theJob(t, f.r, f.run.Task)
+	waitFor(t, "job exit", ended(f.r, j))
+	b, err := os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
+	if err != nil || strings.TrimSpace(string(b)) != "7200" {
+		t.Fatalf("timeout env: %q %v", b, err)
+	}
+}
+
+func TestRemoteGatesExportRecordedTimeout(t *testing.T) {
+	r, _ := testRunner(t, "")
+	m := newFakeRemote(t, r)
+	m.env = []string{"GATE_TIMEOUT_S=1"}
+	rc, out, _ := r.execProjectGateAt(place{r: r, machine: "w1"}, m.home, `printf '%s' "$GATE_TIMEOUT_S"`, 2*time.Hour, t.TempDir())
+	if rc != 0 || out != "7200" {
+		t.Fatalf("foreground: %d %q", rc, out)
+	}
+	repo := filepath.Join(m.home, "clone")
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "init", "-q")
+	mustGit(t, repo, "commit", "-q", "--allow-empty", "-m", "test")
+	head := mustGit(t, repo, "rev-parse", "HEAD")
+	task := &Run{Task: "T-0001", State: Gated, Round: 1, Machine: "w1", Mirror: t.TempDir(), RemoteHome: m.home, Worktree: repo}
+	t.Cleanup(func() {
+		for _, j := range r.ciJobs() {
+			r.dropCIJob(j)
+		}
+	})
+	waitFor(t, "remote gate", func() bool {
+		_, err := r.requestCIJob(task, head, `printf '%s' "$GATE_TIMEOUT_S"`, 2*time.Hour, r.logDir(task), false)
+		if err != nil && !strings.HasPrefix(err.Error(), "local CI running") {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
+	if task.LocalCI == nil || task.LocalCI.RC != 0 || strings.TrimSpace(task.LocalCI.Tail) != "7200" {
+		t.Fatalf("background: %+v", task.LocalCI)
+	}
+}

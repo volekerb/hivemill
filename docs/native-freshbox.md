@@ -1,0 +1,92 @@
+# Native fresh-box validation
+
+`go/cmd/ci-freshbox` checks a fresh native installation in a disposable Linux
+account. It requires root through `sudo`, a terminal, an unused account name,
+and a free loopback port. It never uses the invoking account's Claude, GitHub,
+or core environment. Do not use an existing account as the test user.
+
+Build as your normal user, then inspect the plan:
+
+```sh
+cd go
+go build -o /tmp/hivemill-freshbox ./cmd/ci-freshbox
+/tmp/hivemill-freshbox --dry-run --go-bin /opt/go/bin/go
+```
+
+Supply the absolute path to a Go installation readable/executable by the new
+account. The tool does not change permissions on your Go installation. The
+following command creates and later removes the named account; run it only on a
+Linux test machine where that account and its home do not exist:
+
+```sh
+sudo /tmp/hivemill-freshbox --user fbtest --go-bin /opt/go/bin/go --ref main
+```
+
+The default repository is this project's public repository. Use `--repo` and
+`--ref` to validate a particular checkout source and revision. The installer
+runs as the disposable user, installs missing verified dependencies, then stops
+at its authentication boundary. Complete Claude login and exit Claude when
+prompted, followed by GitHub login. Each login has a 900-second deadline,
+configurable with `--login-timeout`. Interactive login output is not saved.
+
+For a short-lived GitHub token, use `--gh-token-file PATH` or
+`--gh-token-file -` for hidden terminal input. The token goes to GitHub CLI on
+stdin, never in command arguments. Logs redact its exact value and common
+credential patterns. No credentials are copied from your own home.
+
+After installation, the test initializes the native database without services,
+starts the isolated core, daemon, observability process and planner, and checks:
+
+- The owned daemon and observability processes are still running.
+- The planner reports a live terminal.
+- The daemon health command reports a recent successful pass.
+- `/`, `/flow`, and `/api/obs/now` respond successfully; the API has the native
+  response fields. Probes bypass proxies and refuse redirects.
+
+Every exit attempts logout, owned process/core shutdown, account removal and
+verification that no process still has the recorded test UID. Cleanup errors
+make the test fail. A concurrently created or replaced account is not deleted.
+The results file is newly created with mode 0600, owned by the invoking user;
+existing files and final-component symlinks are refused. Only that results file
+is written under the invoking user's home. Use `--out` to choose another new
+results path outside the disposable home.
+
+## Validation limits
+
+A successful result proves native installation, startup and cleanup. It does
+not prove that Claude completed a planning round or that a task passed review,
+GitHub checks and merge. Those require a separate controlled live task.
+
+During development, Mac and Linux tests cover refusal paths and orchestration
+with fixtures. A disposable Debian run installed real dependencies, deliberately
+timed out login, and verified account, process, home and scratch cleanup. An
+interactive authenticated success run has not yet been recorded. The Python
+fresh-box tool remains available until its remaining contract coverage is
+mapped and the replacement is approved for release validation.
+
+## Migration contract review
+
+The new flow also creates a local demo repository/project, runs six installed
+planner-hook allow/deny probes, and requires the generated planner settings
+file. Probe payloads are passed to the hook; their commands are never executed.
+The demo project is not added to the enabled project configuration, and the
+probe does not create GitHub work.
+
+| Legacy contract | Native implementation and evidence |
+| --- | --- |
+| Root, TTY, absent user/home/mailbox, distinct invoker, free port | `Preflight`; table-driven refusal tests. Lookup failures refuse rather than imply absence. |
+| Results outside disposable home; no owner-home scratch | Resolved path checks, exclusive results creation, fixed isolated scratch root; path/symlink tests. |
+| Useradd race, timeout, and account identity | Started-command evidence, preserved exit 9, numeric UID plus home checks before cleanup; orchestration and identity tests. |
+| Cleanup after failure, panic, closed terminal, signal | Deferred cleanup, context cancellation, SIGPIPE handling, retained startup handles; fake failure tests plus actual timed-out-login container cleanup. Authenticated signal paths still need integration evidence. |
+| Logout before process removal, retry account deletion, verify process absence | Cleanup adapter checks identity before each command; final account lookup and UID process count determine success. |
+| Size/hash checks and HTTPS downloads | Reuses the native installer and its verified-download tests. Real Debian dependency download succeeded. No second downloader is introduced. |
+| Token stdin, hidden prompt, redaction, private file | Native token reader, runuser clean environment, exact/generic redaction and results-file tests. Interactive output is not captured. |
+| Legacy role probe and live boss/director | Installed native planner-hook probes and planner/daemon/obs checks replace the removed roles. A live terminal is not evidence of a completed planning round. |
+| Legacy host-busy cap/load classification | Not copied: the native planner startup path does not use the legacy spawn gate. Native startup failures remain failures; they are not relabeled inconclusive. |
+| Existing legacy binary override | Not ported; the new account installs verified official dependencies through the native installer. Review this deliberate interface change before retiring the legacy command. |
+| Legacy Python syntax and placeholder repository | Obsolete for the native executable; the default is the project's public repository. |
+
+Remaining before retiring the legacy tool: finish the per-test coverage review,
+record authenticated startup, and switch release validation documentation and
+callers to the native command. Keep live task-to-merge verification separate and
+required for the broader factory transition.

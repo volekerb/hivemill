@@ -2,8 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,7 +68,7 @@ func pushRepo(t *testing.T, e []string, featureFile, featureMsg string) (repo, b
 }
 
 func TestPrePushParity(t *testing.T) {
-	py, bin := needPython(t, "ci/pre_push_public_text.py"), goBin(t, "ci-pre-push-public-text")
+	bin := goBin(t, "ci-pre-push-public-text")
 	e := env(t)
 	public := "https://github.com/acme/widgets.git"
 	clean := "just words\nversion 1.2.3\n"
@@ -93,39 +93,41 @@ func TestPrePushParity(t *testing.T) {
 		{"blocked push, remote sha known", brepo, "acme/widgets", true, public, refs(bhead, bbase), 1},
 		{"blocked push to another repo", brepo, "acme/widgets", true, "git\x40github.com:other/thing.git", refs(bhead, zeros), 0},
 		{"no public repos configured", brepo, "", true, public, refs(bhead, zeros), 0},
-		{"blocked ref name", brepo, "acme/widgets", true, public, "refs/heads/feature " + chead + " refs/heads/Zorbulonic-x " + zeros + "\n", 1},
+		{"blocked ref name", crepo, "acme/widgets", true, public, "refs/heads/feature " + chead + " refs/heads/Zorbulonic-x " + zeros + "\n", 1},
 		{"delete publishes nothing", brepo, "acme/widgets", true, public, "(delete) " + zeros + " refs/heads/old " + chead + "\n", 0},
 		{"short and blank lines", brepo, "acme/widgets", true, public, "\n   \nonly three fields\n", 0},
 		{"no terms file configured", crepo, "acme/widgets", false, public, refs(chead, zeros), 1},
 		{"unparsable url with a public repo", crepo, "acme/widgets", true, "nonsense", refs(chead, zeros), 0},
 	}
+	// Exact reference messages captured before removing the Python runtime.
+	refusals := map[string]string{
+		"blocked push to a public repo":  "public text: 3 hits: owner-term, private-host; reword or drop the commits (git rebase -i), then push again",
+		"blocked push, remote sha known": "public text: 3 hits: owner-term, private-host; reword or drop the commits (git rebase -i), then push again",
+		"blocked ref name":               "public text: 1 hits: owner-term; reword or drop the commits (git rebase -i), then push again",
+		"no terms file configured":       "public-text-guard: no owner terms loaded. Set SCRUB_TERMS_FILE (or the scrub_terms_file config) to the owner terms file.",
+	}
 	for _, c := range cases {
 		home := makeHome(t, c.repos, c.terms)
 		args := []string{"--home", home, "origin", c.url}
-		p := run(t, c.repo, e, c.stdin, append([]string{"python3", "-I", py}, args...)...)
 		g := run(t, c.repo, e, c.stdin, append([]string{bin}, args...)...)
-		if p.code != c.wantExit || g.code != c.wantExit {
-			t.Errorf("%s: want exit %d, python %d (%s), go %d (%s)", c.name, c.wantExit, p.code, p.err, g.code, g.err)
+		expected := ""
+		if refusal, ok := refusals[c.name]; ok {
+			expected = "pre-push: refused (" + refusal + ")\n"
 		}
-		if p.stdout != g.stdout || strings.Contains(g.err, "Zorbulonic") {
-			t.Errorf("%s: stdout differs or leaks a term:\npython: %q\ngo: %q", c.name, p.stdout, g.stdout)
-		}
-		// the refusal line names the pattern ids, never the matched text; compare it up to the process-specific part
-		if c.wantExit == 1 && c.terms && strings.Contains(c.name, "blocked") && p.err != g.err {
-			t.Errorf("%s: refusal differs:\npython: %q\ngo: %q", c.name, p.err, g.err)
+		if g.code != c.wantExit || g.stdout != "" || g.err != expected || strings.Contains(g.err, "Zorbulonic") {
+			t.Errorf("%s: exit %d stdout %q stderr %q; want exit %d stderr %q", c.name, g.code, g.stdout, g.err, c.wantExit, expected)
 		}
 	}
 }
 
 func TestPrePushParityErrors(t *testing.T) {
-	py, bin := needPython(t, "ci/pre_push_public_text.py"), goBin(t, "ci-pre-push-public-text")
+	bin := goBin(t, "ci-pre-push-public-text")
 	e := env(t)
 	repo, _, head := pushRepo(t, e, "x\n", "c")
 	for _, args := range [][]string{{}, {"--home"}, {"--home", "h", "origin"}, {"origin", "url", "x", "y"}} {
-		p := run(t, repo, e, "", append([]string{"python3", "-I", py}, args...)...)
 		g := run(t, repo, e, "", append([]string{bin}, args...)...)
-		if p.code != 1 || g.code != 1 || p.err != g.err {
-			t.Errorf("usage %v: python %d %q, go %d %q", args, p.code, p.err, g.code, g.err)
+		if g.code != 1 || g.stdout != "" || g.err != "pre-push: refused (usage: pre_push_public_text.py --home DIR REMOTE URL)\n" {
+			t.Errorf("usage %v: exit %d stderr %q", args, g.code, g.err)
 		}
 	}
 	// a missing DB refuses the push (exit 1), as does a home without ci/ and a file that is no database
@@ -136,10 +138,9 @@ func TestPrePushParityErrors(t *testing.T) {
 		return h
 	}()} {
 		stdin := "refs/heads/f " + head + " refs/heads/f " + zeros + "\n"
-		p := run(t, repo, e, stdin, "python3", "-I", py, "--home", home, "origin", "https://github.com/acme/widgets")
 		g := run(t, repo, e, stdin, bin, "--home", home, "origin", "https://github.com/acme/widgets")
-		if p.code != 1 || g.code != 1 || !strings.Contains(g.err, "factory config unreadable") {
-			t.Errorf("home %s: python %d %q, go %d %q", home, p.code, p.err, g.code, g.err)
+		if g.code != 1 || !strings.Contains(g.err, "factory config unreadable") {
+			t.Errorf("home %s: exit %d stderr %q", home, g.code, g.err)
 		}
 	}
 	// no origin/main and no remote sha: nothing to check the push against
@@ -151,10 +152,9 @@ func TestPrePushParityErrors(t *testing.T) {
 	sha := strings.TrimSpace(git(t, norepo, e, "rev-parse", "HEAD"))
 	home := makeHome(t, "acme/widgets", true)
 	stdin := "refs/heads/main " + sha + " refs/heads/main " + zeros + "\n"
-	p := run(t, norepo, e, stdin, "python3", "-I", py, "--home", home, "origin", "https://github.com/acme/widgets")
 	g := run(t, norepo, e, stdin, bin, "--home", home, "origin", "https://github.com/acme/widgets")
-	if p.code != 1 || g.code != 1 || p.err != g.err || !strings.Contains(g.err, "no base to check the push against") {
-		t.Errorf("no base: python %d %q, go %d %q", p.code, p.err, g.code, g.err)
+	if g.code != 1 || g.err != "pre-push: refused (no base to check the push against: run git fetch origin so origin/main exists)\n" {
+		t.Errorf("no base: exit %d stderr %q", g.code, g.err)
 	}
 }
 
@@ -167,62 +167,22 @@ var slugs = []string{
 }
 
 func TestPrePushParityRepoSlug(t *testing.T) {
-	py := needPython(t, "ci/pre_push_public_text.py")
-	// the Python original loads ci/public_text_guard.py by path; repo_slug itself needs only the module namespace
-	code := "import importlib.util,json,sys\n" +
-		"spec=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\n" +
-		"print(json.dumps([m.repo_slug(u) for u in json.load(sys.stdin)]))\n"
-	in := "["
-	for i, s := range slugs {
-		if i > 0 {
-			in += ","
-		}
-		in += jsonString(s)
-	}
-	in += "]"
-	cmd := exec.Command("python3", "-I", "-c", code, py)
-	cmd.Stdin = strings.NewReader(in)
-	out, err := cmd.Output()
+	raw, err := os.ReadFile("testdata/slugs.json")
 	if err != nil {
-		t.Fatalf("python repo_slug: %v", err)
+		t.Fatal(err)
 	}
-	var want []string
-	for _, s := range slugs {
-		g, ok := guard.CIRepoSlug(s)
-		if !ok {
-			g = "null"
-		} else {
-			g = jsonString(g)
-		}
-		want = append(want, g)
+	var expected []*string
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatal(err)
 	}
-	if got, exp := strings.TrimSpace(string(out)), "["+strings.Join(want, ", ")+"]"; got != exp {
-		t.Errorf("repo_slug differs:\npython: %s\ngo:     %s", got, exp)
+	if len(expected) != len(slugs) {
+		t.Fatalf("got %d contracts for %d URLs", len(expected), len(slugs))
 	}
-}
-
-// jsonString is json.dumps of a string with ensure_ascii (the form Python prints).
-func jsonString(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r < 0x20 || r > 0x7e:
-			b.WriteString(`\u`)
-			const hex = "0123456789abcdef"
-			b.WriteByte(hex[r>>12&15])
-			b.WriteByte(hex[r>>8&15])
-			b.WriteByte(hex[r>>4&15])
-			b.WriteByte(hex[r&15])
-		default:
-			b.WriteRune(r)
+	for i, url := range slugs {
+		got, ok := guard.CIRepoSlug(url)
+		want := expected[i]
+		if ok != (want != nil) || (want != nil && got != *want) {
+			t.Errorf("url %q: got %q valid=%v; expected %v", url, got, ok, want)
 		}
 	}
-	b.WriteByte('"')
-	return b.String()
 }

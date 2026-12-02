@@ -561,3 +561,372 @@ This completes administration only: per-goal token accounting and the 80% warnin
 still require native integration. No legacy goal-token tests are removed yet.
 Task, project-day and weekly USD caps are separate existing controls; a displayed
 token limit is not a new hard stop or a claim that its warning is already active.
+
+
+### Native risk-tier classifier contracts
+
+Removed `tests/test_risk_tier.py` (27 methods) and its timing entry after all
+27 original methods passed. This removes one direct `tests/harness.py` consumer.
+The Python runtime classifier remains for its remaining callers; this change
+does not retire it or alter tier rules.
+
+Coverage mapping:
+
+- Nine path/size methods, role exclusions, nested CI paths, and Go path methods:
+  `TestClassifierBoundaryContracts` plus existing fixed pure/range expectations.
+  Exact 150/151 and 600/601 boundaries and full sensitive-path reasons are checked.
+- Sensitive edits/additions/removals, schema changes, malformed Python, all merge
+  and train/verdict function names, and harmless definitions:
+  `TestClassifierSensitiveDefinitionContracts` plus existing range expectations.
+  Historical source spellings are synthetic fixtures, never executed.
+- Escalation and missing rules: existing `TestMaxTier` and
+  `TestLoadRulesFailsClosed`, with the empty/empty case added to boundary contracts.
+- Real Git ranges: binary and small changes remain in `TestRiskRangeExpectations`;
+  `TestClassifierUnicodeAndRefContracts` adds Unicode-sensitive paths and rejects
+  option-like refs in both positions.
+
+No runtime code, rules, role assets, or guard policies change.
+
+
+### Native researcher skill contracts
+
+Removed `test_research_skills.py` (11 methods) and its timing entry after the
+original suite passed. No role, skill, plugin metadata, or golden asset changed.
+The three native tests in `guard/research_skills_test.go` retain every contract:
+
+- `TestResearchSkillStructure`: exact skill entries, six front-matter names and
+  triggers, ordered-step instruction, 60-line budget, evidence-review placement.
+- `TestResearchSkillSafetyAndRigor`: exact untrusted-content and no-install rules,
+  one occurrence of each rigor phrase, forbidden actions in all Markdown, and
+  Markdown/JSON-only plugin files.
+- `TestResearchSkillMethodsAndReport`: all delivery and benchmarking phrases,
+  comparison choices, authoring-guide reference, exact report-heading order,
+  and matching researcher prompt headings.
+
+Historical command phrases are checked as retained asset text, not executed or
+claimed as native commands. This removes one direct legacy harness import.
+
+
+### Native skill-authoring validation
+
+Removed `test_skill_authoring.py` (17 methods) after its original suite passed.
+`guard/skill_authoring_test.go` preserves its scalar front-matter parser, quoted
+and block descriptions, name/directory/length rules, trigger rules, and vendored
+trigger exception. `TestSkillAuthoringFixtures` covers all fifteen former fixture
+methods plus a Unicode character-count case. `TestSkillAuthoringRepository` scans
+every role skill and requires at least one authored skill. `TestSkillAuthoringGuide`
+preserves the guide-content checks with the new native test reference.
+
+The remaining setup/iOS plugin tests import the same unchanged Python linter
+from `_skill_lint.py`; it has no harness import. That helper must remain until
+those callers migrate. Only test-command references in the authoring guide and
+goal-plugin README change; no SKILL.md, role prompt, or vendored content changes.
+
+
+### Native setup and iOS plugin contracts
+
+Removed `test_hivemill_plugin.py` (27 methods), its timing entry, and the temporary
+`_skill_lint.py` helper after migrating the remaining caller. The original suite
+passed all 27 methods before this migration (including its Node integration run).
+Four native tests in `guard/hivemill_plugin_test.go` retain the behavior:
+
+- Manifests: marketplace/plugin identity, authors, description, commit tracking,
+  installer presence, no hooks/MCP/root skills, and secret-prefix exclusions.
+- Setup: native skill lint, exact safety text, forbidden text and detector case,
+  installer flags, line budget, allowed tools, login instructions, fresh-machine
+  guidance, scout defaults, and package-report wording.
+- iOS skill/docs: native lint, exact safety rules, allowed tools, model invocation,
+  line budget, secret exclusions, all ten exit codes, every actual help flag,
+  required operational guidance, and every example configuration key.
+- Node integration: actual Node >=20 `--test` run over every release test file;
+  five-minute bound and TAP zero-failure check. Missing tools fail under CI;
+  local missing-tool skips retain the previous policy. Bash help is bounded too.
+
+The native authoring helper is reused. No SKILL.md, manifest, release script,
+Node test, or role content changes; only the README test command changes.
+
+
+### Native goal-plugin content contracts
+
+Removed `test_goal_plugin_content.py` (12 methods) and its timing entry after
+all twelve original methods passed. Four native guard tests retain its checks:
+
+- `TestGoalPluginContentTree`: required plugin, child manifests and names, no
+  hooks/MCP, allowed text/data extensions, forbidden script extensions even for
+  LICENSE names, no executable bits, manifest-only metadata directories, license
+  presence/length, and CDN/script scans across text assets.
+- `TestGoalPluginContentProvenance`: source-comment SHA uniqueness and README
+  correspondence, plus required license/modification/update wording.
+- `TestGoalPluginContentData`: typography/stacks row counts, exact stack inventory,
+  and empty external-font/import/documentation URL columns.
+- `TestGoalPluginContentScanners`: positive CDN/script detections and safe-text
+  negative case.
+
+Only README test references change. Vendored text/data, skill content, licenses,
+source commits, and role prompts remain unchanged.
+
+
+### Native retained-role permission contracts
+
+Removed `test_role_settings.py` (11 methods) and its timing entry after the
+original eleven methods passed. Four native tests render every retained settings
+template using the existing escaping/refusal-tested Go renderer:
+
+- `TestRoleSettingsPermissionNames`: at least twelve settings, valid allow/deny
+  tool names, MCP exception, and invalid/valid detector fixtures. Ask entries stay
+  separate and do not alter allow/deny validation.
+- `TestRoleSettingsRequiredPermissions`: every director/judge/cleaner required
+  allow, auto-mode default entries, and director host-steering ask patterns.
+- `TestRoleSettingsOwnerCaps`: no rm or blanket config allow, and all eleven
+  historical owner-cap keys prohibited. The copied list was checked against the
+  old CLI before removing that dependency; it is a compatibility fixture, not
+  a new inventory of native runtime configuration.
+- `TestRoleSettingsPushBoundaries`: sole coder refspec, no mutating PR allow or
+  git-C bypass, exact main/force/additional-refspec denials, and no push/PR-create
+  permission for the other six worker roles.
+
+No settings template, role prompt, runtime permission, or guard policy changes.
+
+
+### Separate external-runtime integration package
+
+The Node release suite now lives in `go/internal/pluginintegration`, separate
+from `internal/guard`. All test assertions, Node >=20/CI requirements, five-minute
+timeout, and TAP zero-failure check remain. Focused guard runs no longer launch
+Node; full `go test ./...` and the local gate's `go list ./...` still include the
+integration package. The release README command names both packages. Static
+plugin safety checks and the bounded Bash help check remain in the guard package.
+No test is removed or gated behind an opt-in environment variable.
+
+
+### Native standing-rule and director-skill contracts
+
+Removed `test_role_rules.py` (6 methods) and its timing entry after all six
+original methods passed. Three native tests preserve the retained assets:
+
+- `TestRoleStandingRules`: all six role phrase maps, exactly one standing-rules
+  section, final-section bullet/source requirements, nonempty rules, and titles.
+- `TestRoleDirectorDeliveryContract`: every exact delivery-ownership statement
+  and exclusion of the superseded open-question wording.
+- `TestRoleDirectorSkillContracts`: manifest/README presence, exact seven-skill
+  inventory, front matter/triggers/line limits, all owner-decision/delivery/
+  restriction/lane/hold phrases, resource thresholds, forbidden shortcut, byte
+  budget, and exactly one cycle-procedure reference.
+
+Expected phrase lists were copied from the old test source, not generated from
+the assets being tested. No role, lesson reference, skill, or permission changes.
+Historical command text remains an asset contract rather than a runtime claim.
+
+
+### Native retained-role plugin contracts
+
+Removed `test_plugins.py` and its timing entry. All eight original static tests
+passed before removal; four native `TestRolePlugin` tests preserve their exact
+plugin inventories, front matter, lead instructions, text-only restrictions,
+resolved workflow exceptions, executable-bit checks, manifest prohibitions,
+staff output constraints, provenance, and licenses. Live test references now
+point to the native checks. Role assets and settings are unchanged.
+
+The ninth test exercised the old `factory spawn` per-role `--plugin-dir` matrix
+and is retired, not counted as ported. The native runner launches task/planner
+roles through `internal/hm/session.go`; these retained-asset tests do not claim
+that it loads every historical role plugin. This removes one legacy harness
+consumer, not the remaining runtime or the whole migration task.
+
+
+### Native namespaced-workflow contracts
+
+Removed `test_workflow_by_name.py` (seven methods) and its timing entry after
+all seven original tests passed. Four native tests preserve six retained-asset
+contracts: exact single-role allow rules, no bare/wildcard/probe permission,
+plugin names, one script plus three tracked symlinks, no tracked project
+workflows, and namespaced caller instructions without host-specific paths.
+The link-target check now runs even in extracted trees; only the index check
+skips without `.git`. Linux validation initializes an index for full coverage.
+
+The old CLI source-text check for `ROLES_DIR` and `--plugin-dir` is retired,
+not ported: native task/planner sessions have a different launch path. This
+does not claim that retained historical workflows are loaded by that runner.
+No role settings, skill contents, or workflow script is changed.
+
+
+### Retired Python/Go dual-runtime build tests
+
+Removed `test_guard_build.py` (63 methods) and its timing entry. This is
+retirement of obsolete behavior, not a 63-test native port:
+
+- `GuardBuildTests` (14): old Python tick build stamps and `guard_impl` DB/flag
+  dispatch, including default/fallback-to-Python behavior.
+- `GuardBuildHardeningTests` (18): the old tick's build path, source hashes,
+  flags, offline environment, timeout/backoff, and Python/shadow mode matrix.
+- `CliImplTests` (24): `bin/factory` dispatch, `cli_impl`/`tick_impl`, schedule
+  handback, old schema version, and shadow comparison without duplicate writes.
+- `CliGoDepsTests` (7): six old Python dependency-fetch/build and test-helper
+  cases retired; worker-guard's no-external-dependency invariant already lives
+  in `TestGTGuardBuildWorkerGuardHasNoDependencyOutsideThisModule`.
+
+The native runner and installer do not consume those dispatch keys, stamps, or
+Python build functions. The current installer downloads a pinned release asset
+and checks its checksum before execution, including cached downloads; native
+`TestShim*` tests cover that separate path. These are not claimed as equivalents
+of every old tick-build hardening assertion. Legacy runtime sources still ship
+until their remaining consumers are removed; this deletion ends coverage for
+that obsolete build/dispatch implementation.
+
+No test imports this module. The name in `test_shard.py` is synthetic input for
+shard classification, not a module import or runtime dependency. No role, skill,
+settings, live factory configuration, or release pin changes. This intentionally
+exceeds the usual small-diff size because the removed module is one unit.
+
+The metadata audit also repairs a trailing comma left by the workflow-test
+retirement and removes an already-stale installer-container timing entry.
+`TestLegacyShardTimingMetadata` now checks JSON syntax, nonempty timing data,
+valid module names/durations, and existing regular test files in native guard
+validation. This remains a compatibility check until the legacy suite is gone.
+
+
+### Native live-checkout editing contracts
+
+Removed `test_live_checkout_deny.py` (eight methods) and its timing entry after
+all eight original methods passed. Four native `TestLiveCheckout` functions
+preserve HEAD plus optional origin/main top-level protection, explicit `.git`
+protection, all ten planned entries, all runtime entries and child paths, exact
+and subtree literal rules for coder/QA and the native task template, and coder
+worktree writability. Unknown top-level paths still expose missing protection.
+
+The native tests render retained settings with a fixed synthetic live path and
+use the original editing-rule matcher semantics. They do not substitute Bash
+guard behavior for Edit/Write/NotebookEdit rules. Only Git-history inspection
+skips in archives; Linux validation commits the extracted tree so that check
+runs. Settings and task templates are unchanged.
+
+
+### Native legacy-command and advisor-setting contracts
+
+Removed `test_guard_factory_cli.py` and `test_advisor_deny.py` (three methods
+each) after all six original methods passed. `TestLegacyCLIGuardCommands`
+preserves all twelve blocked and five allowed command vectors, copied from the
+old test source and executed through native `HookMain`, including exit codes.
+The old CLI module's no-direct-entry check is retired, not ported. Guard rules
+for legacy command spellings remain active until their runtime is removed.
+
+`TestRetainedRoleAdvisorDisabled` preserves the full fourteen-role inventory,
+minimum settings count (via the shared renderer), advisor-disable environment
+setting for every template, and the negative missing-setting detector case.
+The native settings fixture now decodes that environment map; no template,
+permission, skill, or runtime behavior changes. Both stale timing entries are
+removed and checked by the native metadata validator.
+
+
+### Native settings-template contracts and legacy render retirement
+
+Removed `test_settings_templates.py` (31 methods) and its timing entry. The
+retained baseline ran 17 methods: 14 passed, three failed on obsolete assumptions
+(one HQ assertion both required and forbade the same shell prefix; two expected
+a missing Go binary to fall back to Python). Four new native template tests plus
+`TestSettingsRendererPreservesEscapingAndRefusals` preserve their useful contracts:
+
+- Exact fourteen-role filesystem/index inventory, token substitution/JSON
+  equivalence, attribution, protected rendered settings and user config paths.
+- Exact Bash/edit hook counts, absolute paths and role/HQ flags, worker timeout
+  blocking, and no timeout/onFailure additions to HQ hooks. Coder/lead commands
+  run through the real shell shim with a stamped Go binary: sudo blocked, ls
+  allowed. No obsolete Python fallback assertion remains.
+- All nine plain/prefixed Go tool shapes, seven forbidden substrings, and the
+  four other roles without toolchain permissions.
+- Byte-identical embedded templates, nonempty pinned paths and effective literal
+  Edit denials, with no no-op Write/MultiEdit/NotebookEdit/Advisor entries.
+
+Fourteen methods about the old Python live-home renderer pin (5), persistent
+role stale detection (1), and old spawn/init/tick/sync rendering (8) are retired,
+not ported or claimed as native runtime equivalence. Native task/planner settings
+use `hm.RenderSettings`; existing `TestSettingsDenyRulesEffective` checks both
+on-disk and embedded templates. No templates, permissions or runtime settings
+are changed. Historical ADR references remain historical.
+
+
+### Native guard-probe contracts
+
+Removed `test_guard_probe.py` (nine methods) and its timing entry after all
+nine original tests passed. Three native tests preserve the workflow metadata,
+single-agent/no-parallel limits, exact probe command, return shape, sole QA
+symlink and tracked mode, absence from role allows and review skills, and the
+native hook's refusal for QA/reviewer/coder plus the allowed QA control. The QA
+refusal reason remains asserted. Probe commands are parsed, never executed.
+
+Symlink target checks now run in archives too; only Git-index inspection skips.
+No workflow, permission, skill, or runtime policy changes.
+
+
+### Native review-workflow contracts
+
+Removed `test_review_workflow.py` (23 methods) and its timing entry. All 22
+retained methods passed before removal; the one old reviewer-spawn/plugin-dir
+method is retired, not ported. Two static guard tests preserve metadata, model
+and parallel limits, read-only prompt rules, return shape, skill/brief wording,
+object argument instructions, pointer byte budget, and documented limits.
+
+`TestReviewWorkflowNodeContracts` in `internal/pluginintegration` preserves the
+Node syntax check, all three review/verifier outcomes, and every argument
+acceptance/refusal case (including zero calls before rejection and three calls
+on success). It uses stub agents, never real sessions or GitHub operations.
+Commands have a thirty-second deadline; Node is required in CI, while a missing
+local Node skips explicitly. Full `go test ./...` includes the integration;
+focused guard runs do not launch Node. No workflow or skill content changes.
+
+
+### Retired legacy remote-branch cleanup tests
+
+Removed `test_clean_remote_branch.py` (29 methods) and its timing entry. The
+retained hook-permission method passed against the Go guard and is preserved
+by `TestLegacyRemoteCleanGuardPermissions` (HQ/cleaner allowed, coder refused).
+The other 28 methods exercise the old Python `clean --remote-branch` mode:
+branch-name checks, PR/head/pull-ref evidence, in-use checks, lease deletion,
+stray ancestry, roles, dry runs, events, and local branch outcomes. They are
+retired, not claimed as native equivalents, and were not rerun as a baseline.
+
+Native `hivemill clean` accepts only `--dry-run`; it does not delete remote
+branches. `TestCleanPreservesRemoteRefs` verifies both dry-run and actual local
+worktree cleanup for origin-saved and merged-run cases using a temporary bare
+origin. Every remote ref is unchanged, including a newer branch tip and PR
+head. Existing native cleanup safety tests remain. No cleanup implementation,
+permissions, or live repository changes. The legacy runtime and its remaining
+credential tests stay until their separate consumers are audited.
+
+
+### Retired CLI parity dispatch
+
+The temporary Python test harness no longer selects a second CLI or runs two
+implementations for comparison. The former Go compatibility CLI has already
+been deleted; native runner tests exercise `go/internal/hm` directly. Removed
+its binary staging, Python fallback symlink, database snapshots, timing masks,
+and seven tests of the obsolete dispatch/comparison interface. These tests are
+retired, not claimed as ports of native runner behavior.
+
+The remaining harness callers still use the legacy Python CLI until their own
+contracts are migrated. Its subprocess/in-process execution, temporary homes,
+Git isolation, cleanup and restoration checks remain in place. Historical
+release notes retain the description of the former parity feature.
+
+
+### Retired Python affected-test selection suite
+
+Removed the 38-method `test_affected.py` suite after reviewing its contracts
+against `go/internal/citools/affected`. Twenty-eight methods describe retired
+Python-specific behavior: module/import selection, smoke sets, shard selection,
+40-percent FULL thresholds, one process per module, and quick-mode deferred or
+skipped modules. Those policies are not ported: native validation runs all Go
+packages and incomplete execution does not pass.
+
+The ten remaining general contracts are covered by native validation tests:
+checkout preservation (now refusal before execution for dirty trees), recovery
+hints for missing refs, successful test counts, test failures, full-package
+execution, deadlines, zero verified tests, and positive budgets. New tests
+check staged, unstaged and untracked bytes plus the index before/after refusal
+and read-only listing, and the missing-base hint. Existing tests execute real
+Go tests including a failing dependent package and a zero-test package.
+
+The legacy Git-environment injection suite still exercises `test_scrub_clean`;
+its reference to the removed selector suite is dropped. The old Python selector
+itself remains temporarily because the legacy CLI and risk classifier still
+call it. Removing those consumers is required before deleting that tool.

@@ -28,16 +28,23 @@
     <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a></li>
     <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a></li>
     <li><a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a></li>
+    <li><a href="{{.Q "/limits"}}"{{if .Current "limits"}} class="on" aria-current="page"{{end}}>Limits</a></li>
     {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a></li>
     {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a></li>
     {{end}}</ul>
   </nav>
   {{with .Rail}}{{if .Machines}}<section class="mach" aria-labelledby="rail-machines">
-    <p class="grp" id="rail-machines">Machines</p>
+    <p class="grp" id="rail-machines">Machines<span class="n">{{.Running}}{{if .Cap}} of {{.Cap}} session{{if ne .Cap 1}}s{{end}}{{else}} running{{end}}</span></p>
+    {{if .Cap}}<progress max="{{.Cap}}" value="{{.Running}}" aria-label="Sessions running on all machines"></progress>{{end}}
     {{range .Machines}}<div class="mc">
-      <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} of {{$.Rail.Cap}} session{{if ne $.Rail.Cap 1}}s{{end}}</span>{{end}}</p>
-      {{if $.Rail.Cap}}<progress max="{{$.Rail.Cap}}" value="{{.Running}}" aria-label="Sessions on {{.Label}}"></progress>{{end}}
-      <dl><dt>mem free</dt><dd>{{memGB .MemMB}}</dd></dl>
+      <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} running</span>{{end}}</p>
+      {{if .Measured}}<dl>
+        {{if .Pressed}}<div class="warn wide"><dt>mem</dt><dd>under pressure</dd></div>
+        {{else if .MemMB}}<div{{if .MemLow}} class="warn"{{end}}><dt title="Memory free">mem{{if .MemLow}} low{{end}}</dt><dd>{{memGB .MemMB}}</dd></div>
+        {{end}}{{if .SwapMB}}<div><dt>swap</dt><dd>{{memGB .SwapMB}}</dd></div>
+        {{end}}{{if .DiskPct}}<div{{if .DiskHigh}} class="warn"{{end}}><dt>disk{{if .DiskHigh}} high{{end}}</dt><dd>{{.DiskPct}}%<progress max="100" value="{{.DiskPct}}" aria-label="Disk used on {{.Label}}"></progress></dd></div>
+        {{end}}{{if .Load1}}<div{{if .LoadHigh}} class="warn"{{end}}><dt>load{{if .LoadHigh}} high{{end}}</dt><dd>{{.LoadText}}</dd></div>
+        {{end}}</dl>{{end}}
     </div>
     {{end}}</section>{{end}}{{end}}
 </aside>
@@ -49,7 +56,7 @@
   </div>
   {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
   <span class="rendered">rendered {{.Now}}</span>
-  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "machines") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
     {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
@@ -57,6 +64,7 @@
     {{if and (eq .Kind "task") .Task}}<input type="hidden" name="k" value="{{.Task.Key}}">{{end}}
     {{if and (eq .Kind "session") .Session}}<input type="hidden" name="s" value="{{.Session.ID}}">{{end}}
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
+    {{if and .Tab (ne .Tab "needs")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
     <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
     <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
@@ -68,12 +76,14 @@
 </header>
 <div class="view">
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p>{{end}}
+{{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p></section>{{end}}
 {{if eq .Kind "hub"}}{{template "hub" .}}{{end}}
 {{if eq .Kind "now"}}{{template "now" .}}{{end}}
 {{if eq .Kind "spend"}}{{template "spend" .}}{{end}}
 {{if eq .Kind "flow"}}{{template "flow" .}}{{end}}
 {{if eq .Kind "machines"}}{{template "machines" .}}{{end}}
 {{if eq .Kind "board"}}{{template "board" .}}{{end}}
+{{if eq .Kind "limits"}}{{template "limits" .}}{{end}}
 {{if or (eq .Kind "project") (eq .Kind "goal") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
 <footer>{{if .HubOnly}}hivemill obs hub, read-only. <a href="/api/obs/v1/factories">JSON</a>.{{else}}hivemill obs on {{.Me}}, read-only. <a href="{{.Q "/api/obs/now"}}">JSON</a>.{{end}} Docs: docs/hivemill-observability.md.</footer>
 </div>

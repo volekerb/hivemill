@@ -32,6 +32,9 @@ func TestPromptHasNoCIWait(t *testing.T) {
 			t.Fatalf("%s: no files (%v)", glob, err)
 		}
 		for _, f := range files {
+			if fi, err := os.Stat(f); err == nil && fi.IsDir() {
+				continue // roles/hivemill/skills holds owner-run skills, not session prompts
+			}
 			b, err := os.ReadFile(f)
 			if err != nil {
 				t.Fatal(err)

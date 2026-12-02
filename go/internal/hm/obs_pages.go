@@ -119,6 +119,8 @@ type FlowPage struct {
 	PRs         int        `json:"prs"`              // tasks in the window with a PR
 	Rounds2     int        `json:"prs_2plus_rounds"` // of PRs
 	Banners     []string   `json:"banners"`
+	// GuardBlocks counts the window's run.guard_block events by class.
+	GuardBlocks map[string]int `json:"guard_blocks"`
 	// Chart is the merged-per-day SVG; ChartNote says which leading days it left out.
 	Chart     template.HTML `json:"-"`
 	ChartNote string        `json:"-"`
@@ -160,7 +162,7 @@ func dayList(now time.Time, days int) []string {
 
 // BuildFlow is the Flow page over the last days days and one project (empty = all).
 func (o *Obs) BuildFlow(days int, project string) *FlowPage {
-	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: StuckAfter.String(), Wider: widerRange(days)}
+	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: StuckAfter.String(), GuardBlocks: map[string]int{}, Wider: widerRange(days)}
 	wN := windowStart(o.Now, days)
 	perDay := map[string]int{}
 	keys := make([]string, 0, len(o.Tasks))
@@ -174,6 +176,10 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 			continue
 		}
 		for _, e := range t.Events {
+			if e.Event == "run.guard_block" && evTime(e).After(wN) {
+				class, _ := e.Data["class"].(string)
+				p.GuardBlocks[class]++
+			}
 			if e.Event == "pr.merged" && evTime(e).After(wN) {
 				perDay[evTime(e).UTC().Format("2006-01-02")]++
 				p.Merged++
@@ -314,6 +320,10 @@ type SpendPage struct {
 	// empty state; 0 when there is none.
 	ChartNote string `json:"-"`
 	Wider     int    `json:"-"`
+	// Polling is the polling $ by tool call (spendpolling.go). PollingNote says why it is nil, or why it is an earlier
+	// read.
+	Polling     *PollingReport `json:"polling"`
+	PollingNote string         `json:"polling_note,omitempty"`
 }
 
 // SpendKey is one legend entry: a role, the number of its series class and its cost in the range.
@@ -578,6 +588,16 @@ type NowPage struct {
 	Machines  []sourceLine  `json:"machines"`
 }
 
+// NoMachineEvents is true when no listed machine has an event or a pulled log, so the Machines section shows one line, not a table of dashes.
+func (p *NowPage) NoMachineEvents() bool {
+	for _, m := range p.Machines {
+		if m.Last != "" || m.Pulled != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildNow is the Now page for one project (empty = all). asks are this machine's open asks (local, when ok).
 func (o *Obs) BuildNow(days int, project, me string, asks map[string]int, ok bool, srcs []ObsSource) *NowPage {
 	p := &NowPage{AsksLocal: ok}
@@ -667,7 +687,28 @@ func (o *Obs) BuildNow(days int, project, me string, asks map[string]int, ok boo
 		}
 	}
 	o.proofTime(p.Machines, wN)
+	for i := range p.Machines {
+		m := &p.Machines[i]
+		m.LastAge, m.LastStale = obsFreshness(m.Last, o.Now)
+		m.PulledAge, m.PulledStale = obsFreshness(m.Pulled, o.Now)
+	}
 	return p
+}
+
+// obsStaleAfter is the age past which a machine's newest event or pulled time is shown as "stale" on Now.
+const obsStaleAfter = 30 * time.Minute
+
+// obsFreshness is the age of ts at now, and whether it is older than obsStaleAfter; "" for a missing time.
+func obsFreshness(ts string, now time.Time) (string, bool) {
+	t := parseTS(ts)
+	if t.IsZero() {
+		return "", false
+	}
+	age := now.Sub(t)
+	if age < 0 {
+		age = 0
+	}
+	return dur(int64(age.Seconds())), age > obsStaleAfter
 }
 
 // proofTime fills each machine's gate proofs since from: data.machine of gate.proof_run, "local" being the writer.
