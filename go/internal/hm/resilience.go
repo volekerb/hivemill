@@ -305,6 +305,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		}
 		r.PlannerPass(time.Now()) // held runs to the owner queue; keep the planner alive and wake it on events
 		r.OtelTail(time.Now())    // otel_endpoint set: finished tasks go out as traces (never fails the pass)
+		r.WastePass(time.Now())   // waste.json, waste.detected and the owner alert (no LLM)
 		if r.BackupDue(time.Now()) {
 			if _, err := r.Backup(time.Now()); err != nil {
 				r.printf("backup: %v\n", err)

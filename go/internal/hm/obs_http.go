@@ -650,6 +650,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
 		s.spendTitles(p.SpendPg)
 		if req.URL.Path == "/api/obs/spend" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
