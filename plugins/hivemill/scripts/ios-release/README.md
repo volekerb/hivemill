@@ -47,7 +47,7 @@ No fall-through: a source that is present but broken (one env var missing, a pro
 
 ## Per-project config: `.hivemill/ios-release.json`
 
-The file lives at `<git top>/.hivemill/ios-release.json`; `--config PATH` overrides it. It is a strict JSON object: an unknown key, or a wrong type, is exit 3 and names the field. A value equal to `~` or starting with `~/` has the `~` replaced by `$HOME`, but only in `notes.path`, `worktreeBase` and `forbiddenWorktrees`. Other relative paths resolve against the build directory.
+The file lives at `<git top>/.hivemill/ios-release.json`; `--config PATH` overrides it. It is a strict JSON object: an unknown key, or a wrong type, is exit 3 and names the field. A value equal to `~` or starting with `~/` has the `~` replaced by `$HOME`, but only in `notes.path`, `worktreeBase`, `forbiddenWorktrees` and the two signing keychain paths. Other relative paths resolve against the build directory.
 
 | field | type | required | meaning |
 |---|---|---|---|
@@ -73,6 +73,7 @@ The file lives at `<git top>/.hivemill/ios-release.json`; `--config PATH` overri
 | `heavySlotCommand` | argv array (prefix) | no | prefixed to every gate and to the archive and export xcodebuild calls (for example a lock or a scheduler) |
 | `pollTimeoutMinutes` | integer 1-180 | no, default 60 | how long to wait for processing to reach VALID |
 | `pollIntervalSeconds` | integer 0-600 | no, default 30 | |
+| `signingKeychain` | object with exactly `path` and `passwordFile`, each absolute or `~/` (no whitespace in `path`) (the keychain file, for example under `~/Library/Keychains/`, and the file holding its password) | no | for unattended builds with a dedicated keychain; see "Dedicated signing keychain" |
 
 Every command (`argv`) is a JSON array run without a shell. A project that wants a shell names `sh` itself as `argv[0]`.
 
@@ -97,6 +98,19 @@ Example, placeholders only (the same content as `ios-release.example.json`):
   "defaultBranch": "origin/main"
 }
 ```
+
+## Dedicated signing keychain
+
+On an unattended Mac, keep the signing identity in its own keychain, so that no keychain dialog appears. The password file holds the keychain password on its first line; it must be mode 600 or stricter. Turn off the keychain's auto-lock once (`security set-keychain-settings <path>`), or it can lock again during a long archive. A per-user directory lock serializes releases that use this option because the search list is shared. A second release exits 4 before touching signing tools. After an interrupted process leaves `~/Library/Caches/hivemill/ios-release-keychain.lock`, verify that no release is running, restore the intended search list, then remove that empty lock directory before retrying. The keychain stays unlocked after the run. The archive's `OTHER_CODE_SIGN_FLAGS` replaces any value the Xcode project sets. When the config names such a keychain, a real run:
+
+1. unlocks it with that password, before the first xcodebuild call, and again before the archive and the export;
+2. puts it first in the user keychain search list, and restores the previous list on exit (also on failure), rejecting unrecognized list output before changing it;
+3. checks that `security find-identity -v -p codesigning` lists a valid identity in it;
+4. passes `OTHER_CODE_SIGN_FLAGS=--keychain <path>` to the archive.
+
+A missing, empty, wrong or group- or world-accessible password file, or a keychain without a valid identity, is exit 4 before anything is built. `--dry-run` only reads the password file, and `--resume-build` ignores the keychain. The password is never printed or logged. `security unlock-keychain` takes it as an argument, so other processes on the machine could see it in the process list during that call.
+
+If codesign still asks for access to the key, allow it once for the keychain's keys: `security set-key-partition-list -S apple-tool:,apple: -s <path>`.
 
 ## Tester groups
 
@@ -144,6 +158,10 @@ release.sh [--config PATH] [--profile NAME] [--signing xcodeAccount|apiKey] [--d
 
 `--dry-run` and `--resume-build` cannot be combined.
 
+`HIVEMILL_RELEASE_BUILD=N` in the environment limits a run to build N: when the next build number is another one, it exits 5 before it builds or uploads (the factory sets it for an approved submit).
+
+A non-empty `HIVEMILL_NO_SUBMIT` makes the run act as `submitExternal: false`, whatever the config says (the factory sets it on every real run without an approved submit).
+
 ## Order of a real run
 
 1. Parse the flags; validate the config (3); resolve the credentials and check the key (4).
@@ -165,7 +183,7 @@ release.sh [--config PATH] [--profile NAME] [--signing xcodeAccount|apiKey] [--d
 | 1 | internal error |
 | 2 | usage: unknown flag, bad `--profile`, bad `--signing`, disallowed `HIVEMILL_ASC_API_BASE` |
 | 3 | config: invalid or unknown field |
-| 4 | credentials: missing, incomplete, unsafe permissions or an unreadable key |
+| 4 | credentials: missing, incomplete, unsafe permissions or an unreadable key; the signing keychain cannot be unlocked or has no valid identity |
 | 5 | preflight: node < 20 or missing, xcodebuild missing, dirty tree, forbidden build dir, `defaultBranch` unresolvable or checkout not at it, `buildReadyCheck` or a gate non-zero, notes missing, empty or over 4000 characters, marketing version missing or malformed |
 | 6 | App Store Connect API: 401/403, app or any named group not found or ambiguous, non-integer builds, retries exhausted including timeouts |
 | 7 | xcodebuild archive or export/upload failed |
@@ -190,7 +208,7 @@ The last stdout line of every run is one JSON object. Everything else goes to st
 
 It never contains a credential value.
 
-Redaction: the key id, the issuer id, the key path and its file name, any JWT and any PEM private-key block are replaced by `[REDACTED]` in all xcodebuild output, helper output, gate and hook output and every logged command line. There is no switch to turn it off. Credentials never enter xcodebuild's environment; they reach it only as the `-authenticationKey*` arguments in `apiKey` mode.
+Redaction: the key id, the issuer id, the key path and its file name, the signing keychain password, any JWT and any PEM private-key block are replaced by `[REDACTED]` in all xcodebuild output, helper output, gate and hook output and every logged command line. There is no switch to turn it off. Credentials never enter xcodebuild's environment; they reach it only as the `-authenticationKey*` arguments in `apiKey` mode.
 
 ## xcodebuild and PATH
 
@@ -219,7 +237,7 @@ After the upload, processing to VALID took about 3 minutes in a real run; 5-15 m
 The tests need no Apple access: a fake key, a fake clock, a mock App Store Connect server on localhost, and `xcodebuild` and `security` stubs on the PATH. On Linux, from the repo root:
 
 ```
-python3 -m unittest discover -s tests -p test_hivemill_plugin.py -v
+cd go && go test ./internal/guard ./internal/pluginintegration -run TestHivemillPlugin -count=1 -v
 ```
 
 It runs the Node suite (`node --test` over `plugins/hivemill/scripts/ios-release/test/*.test.mjs`, Node 20 or later) and the skill and README checks.

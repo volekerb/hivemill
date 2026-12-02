@@ -3,7 +3,7 @@
 // redact(text, values): replaces every non-empty value, the base name of every value that is a path, any JWT and any
 // PEM private-key block with "[REDACTED]".
 // CLI: "node redact.mjs" copies stdin to stdout line by line; the values come from env HIVEMILL_REDACT_VALUES
-// (newline-separated).
+// (newline-separated), and from HIVEMILL_REDACT_LITERALS for secrets that are never paths.
 import path from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -14,8 +14,8 @@ const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRI
 const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/;
 
-function expand(values) {
-  const all = new Set();
+function expand(values, literals) {
+  const all = new Set((literals ?? []).filter(Boolean));
   for (const v of values ?? []) {
     if (typeof v !== "string" || v === "") continue;
     all.add(v);
@@ -27,14 +27,15 @@ function expand(values) {
   return [...all].sort((a, b) => b.length - a.length); // longest first, so a path wins over its base name
 }
 
-export function redact(text, values = []) {
+// literals are masked as they are: a password may contain "/" without being a path.
+export function redact(text, values = [], literals = []) {
   let out = String(text).replace(PEM_BLOCK, MASK).replace(JWT, MASK);
-  for (const v of expand(values)) out = out.split(v).join(MASK);
+  for (const v of expand(values, literals)) out = out.split(v).join(MASK);
   return out;
 }
 
 // Line-by-line filter with the PEM state carried across lines. Returns null for a swallowed line.
-export function createFilter(values = []) {
+export function createFilter(values = [], literals = []) {
   let inPem = false;
   return (line) => {
     if (inPem) {
@@ -45,7 +46,7 @@ export function createFilter(values = []) {
       if (!PEM_END.test(line)) inPem = true;
       return MASK;
     }
-    return redact(line, values);
+    return redact(line, values, literals);
   };
 }
 
@@ -59,7 +60,8 @@ function isMain() {
 
 if (isMain()) {
   const values = (process.env.HIVEMILL_REDACT_VALUES ?? "").split("\n").filter(Boolean);
-  const filter = createFilter(values);
+  const literals = (process.env.HIVEMILL_REDACT_LITERALS ?? "").split("\n").filter(Boolean);
+  const filter = createFilter(values, literals);
   let buf = "";
   const emit = (line, nl) => {
     const r = filter(line);

@@ -177,6 +177,7 @@ Routes under `/api/obs/v1/`. Today's `/api/obs/*` routes stay as they are and ar
 - `runner.id` is derived from the machine's name and the factory's home folder (a short hash; neither is shown). Nothing is stored. It survives a label change and lets a hub see one factory listed twice; it changes when the factory moves to another machine or folder.
 - `needs_you` is the list of the UX section, already filtered and sorted. `href` is a path on this factory; a client joins it to the factory's URL.
 - The answer is cached in the server for 10 s, so many clients cost one rebuild.
+- A machine entry may also carry `swap_used_mb`, `disk_used_pct` (the disk of the home), `load_1m` and `cpus`: the readings placement's probe already takes. A reading that could not be taken is left out, never 0.
 - `GET /api/obs/v1/now`, `flow`, `spend`, `machines`, `task` are today's payloads plus `api` and `runner`, with two changes: no file paths (finding 2), and task rows gain `title` and `pr`.
 
 New data this needs on the factory, all read-only: the open questions' text, the hold reason and PR of a held run (from its `run.held` event), a run's end time and its re-file link, planner status, and the budget caps.

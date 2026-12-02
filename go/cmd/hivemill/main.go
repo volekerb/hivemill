@@ -2,13 +2,15 @@
 // gate, a fresh judge and a mechanical merge.
 //
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
-//	hivemill run status|stop T-1234
+//	hivemill run status [T-1234]   one line per run, or one run with its fail reason
+//	hivemill run stop T-1234
 //	hivemill gate hook             Stop hook of a task session (reads the hook JSON on stdin)
 //	hivemill gate T-1234           run the gate checks of a run now and print them
 //	hivemill judge hook            Stop hook of a judge session
 //	hivemill judge packet T-1234   print the judge packet of a run
 //	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run)
 //	hivemill report [--json]       scoreboard
+//	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
 //	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module (--all: todo and draft tasks)
 //	hivemill task add|list|show|update|cancel   file and change tasks (add and update refuse criteria that fail the spec gate; --draft)
@@ -16,6 +18,7 @@
 //	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project profile ID [--sensitive GLOB]...
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
 //	hivemill launchd daemon|digest|health|obs   print one of this home's LaunchAgents
+//	hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]   set up a session machine without a shared home
 //	hivemill config [KEY [VALUE]]  runner settings (table hm_config) and the factory keys noreply_email, scrub_terms_file, ...
 //	hivemill pr create --title T --body - | pr ready   a task session opens the PR of its own task (repo and branch from the DB)
 //	hivemill guard --home DIR --role ROLE   the worker guard hook of a standalone home's sessions (exit 2 blocks)
@@ -55,6 +58,7 @@ import (
 	"time"
 
 	"factory/go/internal/hm"
+	"factory/go/internal/inbox"
 )
 
 var taskRe = regexp.MustCompile(`^(?i)T-\d+$`)
@@ -68,15 +72,20 @@ func main() {
 
 // Main is the whole CLI; it returns the exit code.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
-	usage := "usage: hivemill run [T-1234|status|stop T-1234] | gate hook|T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|close|status | " +
-		"project add|list | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
+	if err := evaluatorHomeCheck(args); err != nil {
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 3
+	}
+	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
+		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
-		"ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
+		"inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
-		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run]"
+		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
+		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
 		return cmdGuard(args[1:], stdin, stdout, stderr)
 	}
@@ -88,7 +97,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stdout, usage)
 		return 0
 	}
-	if a := os.Getenv("FACTORY_AGENT"); (args[0] == "init" || args[0] == "launchd") && a != "" && a != "owner" {
+	if a := os.Getenv("FACTORY_AGENT"); (args[0] == "init" || args[0] == "launchd" || args[0] == "machine") && a != "" && a != "owner" {
 		fmt.Fprintf(stderr, "hivemill: %s is for the owner, not %s\n", args[0], a)
 		return 3
 	}
@@ -96,6 +105,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdPlannerHook(stdin, stderr) // fails closed, needs no DB
 	}
 	switch args[0] {
+	case "inbox":
+		return inbox.Run(context.Background(), hm.LoadEnv().Home, os.Getenv, args[1:], stdout, stderr)
 	case "init": // before the DB exists
 		return cmdInit(args[1:], stdout, stderr)
 	case "launchd":
@@ -141,27 +152,49 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if !hook && env.Actor != "" && env.Actor != "owner" {
 		role := r.Store.AgentRole(env.Actor)
 		// a session may read tasks, never change one: the gate re-runs the proofs stored in the task row
-		readTask := args[0] == "task" && (arg(1) == "lint" || arg(1) == "list" || arg(1) == "show")
+		readTask := (args[0] == "task" && (arg(1) == "lint" || arg(1) == "list" || arg(1) == "show")) || (args[0] == "lesson" && (arg(1) == "list" || arg(1) == "show"))
 		ownPR := args[0] == "pr" && (role == "task" || role == "coder") // the PR of the session's own task only
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health and ask add|list|withdraw, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
-		} else if role != "director" && role != "boss" && !(readTask || ownPR || args[0] == "report" || args[0] == "health") {
+		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
 			fmt.Fprintf(stderr, "hivemill: %s is for the owner or the director, not %s\n", args[0], env.Actor)
 			return 3
 		}
 	}
 	switch args[0] {
+	case "release-run": // the detached job of a release task (hm.startRelease)
+		if !taskRe.MatchString(arg(1)) {
+			fmt.Fprintln(stderr, "usage: hivemill release-run T-1234")
+			return 2
+		}
+		if os.Getenv("FACTORY_HOME") != "" {
+			syscall.CloseOnExec(3) // the job's lock (hm detach): release_cmd and what it leaves behind do not hold it
+		}
+		err = r.RunRelease(strings.ToUpper(arg(1)))
+	case "redmain":
+		if len(args) != 4 || arg(1) != "fix" || !taskRe.MatchString(arg(3)) {
+			fmt.Fprintln(stderr, "usage: hivemill redmain fix OWNER/NAME T-id")
+			return 2
+		}
+		err = r.NameRedMainFix(arg(2), strings.ToUpper(arg(3)))
+		if err == nil {
+			fmt.Fprintf(stdout, "%s: fix task %s may merge during the red-main freeze\n", strings.ToLower(arg(2)), strings.ToUpper(arg(3)))
+		}
+	case "lesson":
+		return cmdLesson(r, args[1:], stdin, stdout, stderr)
 	case "run":
 		switch a := arg(1); {
 		case a == "":
 			err = r.Pass(true)
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
-		case a == "status":
+		case a == "status" && arg(2) == "":
 			err = r.Status()
+		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
+			return runStatus(r, strings.ToUpper(arg(2)), stdout, stderr)
 		case a == "stop" && taskRe.MatchString(arg(2)):
 			err = r.Stop(strings.ToUpper(arg(2)))
 		case taskRe.MatchString(a):
@@ -180,6 +213,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	case "gate":
 		switch a := arg(1); {
+		case a == "retry" && len(args) == 3 && taskRe.MatchString(arg(2)):
+			err = r.RetryGate(strings.ToUpper(arg(2)))
 		case a == "hook":
 			err = r.GateHook(stdin, stdout)
 		case taskRe.MatchString(a):
@@ -277,6 +312,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "health":
 		ok, age := r.Health(time.Now())
 		fmt.Fprintf(stdout, "last good pass %s ago; drain %v\n", age.Round(time.Second), r.Draining())
+		for _, u := range r.TmpUses() {
+			fmt.Fprintln(stdout, u)
+		}
 		// starvation and owner-queue checks: reported (and with --alert raised) whether or not the dead-man check passes
 		checks := r.OwnerChecks(time.Now())
 		for _, c := range checks {
@@ -368,6 +406,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdDigest(r, args[1:], stdout, stderr)
 	case "obs": // read-only page, JSON portfolio, pull other machines (docs/hivemill-observability.md)
 		return cmdObs(r, args[1:], stdout, stderr)
+	case "spend":
+		return cmdSpend(r, args[1:], stdout, stderr)
+	case "waste":
+		return cmdWaste(r, args[1:], stdout, stderr)
 	case "otel":
 		return cmdOtel(r, args[1:], stdout, stderr)
 	case "goal":
@@ -376,6 +418,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdProject(r, args[1:], stdout, stderr)
 	case "config":
 		return cmdConfig(r, args[1:], stdout, stderr)
+	case "machine":
+		return cmdMachine(r, args[1:], stdout, stderr)
 	case "guard": // only `guard export` reaches here
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: hivemill guard export")

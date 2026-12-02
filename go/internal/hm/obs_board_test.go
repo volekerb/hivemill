@@ -138,3 +138,189 @@ func TestTraceV1CarriesTheTitleAndPromptText(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
+	r, s := summaryRunner(t)
+	_ = s.SetCfg("projects", "www")
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(&Run{Task: "T-3", Project: "www", State: Merging, MergeHold: "hold: main's push run for its head is pending"}); err != nil {
+		t.Fatal(err)
+	}
+	body := pageBody(t, r, "/board")
+	for _, want := range []string{
+		`<h2 id="col-queued">Queued `, `<h2 id="col-held">Held for you `, `<h2 id="col-done">Done today `,
+		`<h3 class="bad">Main&#39;s checks still running <span class="n">1</span></h3>`,
+		`<li id="c-box-a/T-3">`, `<a class="t" href="/board?t=box-a%2FT-3#c-box-a%2fT-3">Runner channel per project</a>`,
+		`<details open>`, `<h3>Needs your answer <span class="n">1</span></h3>`,
+		`aria-current="page">Board</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "last 30 days") {
+		t.Error("the board is about now: its header names no range")
+	}
+	if strings.Contains(body, "tpanel") || strings.Contains(body, `aria-current="true"`) {
+		t.Error("without ?t= the board shows no panel and marks no card")
+	}
+}
+
+func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
+	r, _ := summaryRunner(t)
+	body := pageBody(t, r, "/board?t=box-a%2FT-4&theme=dark")
+	for _, want := range []string{
+		`<div class="bwrap has-panel">`, `<li id="c-box-a/T-4" class="on">`,
+		`href="/board?t=box-a%2FT-4&amp;theme=dark#c-box-a%2fT-4" aria-current="true"`,
+		`<aside class="task tpanel" aria-label="Task T-4">`,
+		`<a class="btn" href="/task?k=box-a%2FT-4&amp;theme=dark">Open full task</a>`,
+		`<a class="btn" href="/board?theme=dark#c-box-a%2fT-4">Close</a>`,
+		`<b class="warn">Held for you for `, `Tier T3 is above T2; the owner merges.`,
+		`<dt>Cost</dt>`, `<h3>Current phase</h3>`, `<b>Held</b>`, `<h3>Latest steps</h3>`,
+		`<a href="/board?t=box-a%2FT-4&amp;theme=light">light</a>`, // the theme switch keeps the panel
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board with a task open lacks %q", want)
+		}
+	}
+	if n := strings.Count(body, `aria-current="true"`); n != 1 {
+		t.Errorf("one card is marked as open, got %d", n)
+	}
+	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
+	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, "Open full task") || !strings.Contains(gone, `<a class="btn" href="/board#c-box-z%2fT-999">Close</a>`) {
+		t.Error("an unknown task still renders the board, with a short note and a close link in the panel")
+	}
+	if !strings.Contains(gone, `<h2 id="col-held">Held for you `) {
+		t.Error("an unknown task keeps the lanes")
+	}
+}
+
+func TestBoardPageWording(t *testing.T) {
+	b := &Board{Columns: []BoardColumn{
+		{ID: "working", Count: 3, Groups: []BoardGroup{{Cause: "", Bad: true, Count: 1}, {Cause: "", Count: 2}}},
+		{ID: "held", Count: 1, Groups: []BoardGroup{{Bad: true, Count: 1}}},
+		{ID: "done", Count: 9},
+	}}
+	if got := boardLine(b); got != "4 open tasks. 1 waits for you. 1 is in trouble." {
+		t.Errorf("boardLine: %q", got)
+	}
+	if got := doneLine(BoardDone{Merged: 2, Failed: 1}); got != "2 merged, 1 failed, not re-filed." {
+		t.Errorf("doneLine: %q", got)
+	}
+	if causeName("working", BoardGroup{Bad: true}) != "Over the stage limit" || causeName("held", BoardGroup{Bad: true}) != "" {
+		t.Error("an unnamed trouble group is over its stage limit, except in Held, where the column is the reason")
+	}
+	if groupName("ci", BoardGroup{}) != "Checks running" || groupName("merge", BoardGroup{Cause: "Merging"}) != "Merging" || groupName("held", BoardGroup{Bad: true}) != "Needs your answer" {
+		t.Error("every group has a name to fold under: its cause, or what the lane's ordinary cards do")
+	}
+	open := &boardPanel{Key: "box-a/T-2"}
+	if cards := []BoardCard{{Key: ""}, {Key: "box-a/T-2"}}; !holdsCard(cards, open) || holdsCard(cards[:1], open) || holdsCard(cards, nil) {
+		t.Error("the fold around the open task's card is found by its key")
+	}
+	six := BoardGroup{Count: 6, Cards: make([]BoardCard, 6)}
+	if p := cardParts(six); len(p[0]) != 6 || len(p[1]) != 0 {
+		t.Errorf("one card is never hidden alone: %d shown", len(p[0]))
+	}
+	if p := cardParts(BoardGroup{Count: 9, Cards: make([]BoardCard, 9)}); len(p[0]) != boardShown || len(p[1]) != 4 {
+		t.Errorf("nine cards: %d shown, %d behind", len(p[0]), len(p[1]))
+	}
+}
+
+func TestRunViewGroupsStepsIntoPhasesAndFoldsRepeats(t *testing.T) {
+	usd := 0.5
+	tr := &TraceV1{Outcome: "merged", Prompts: map[int]*TracePrompt{1: {Kind: "first", Chars: 5, Text: "hello"}}}
+	tr.Steps = []TraceStep{
+		{TS: "2026-11-27T09:00:00Z", Kind: "task.dispatched", Summary: "dispatched"},
+		{TS: "2026-11-27T09:00:10Z", Kind: "prompt.sent", Role: "task", Summary: "prompt sent: first prompts/a.md"},
+		{TS: "2026-11-27T09:01:00Z", Kind: "session.started", Role: "task", Summary: "task session started", CostUSD: &usd},
+		{TS: "2026-11-27T09:30:00Z", Kind: "gate.deferred", Summary: "gate deferred: no PR yet"},
+		{TS: "2026-11-27T09:31:00Z", Kind: "gate.deferred", Summary: "gate deferred: no PR yet"},
+		{TS: "2026-11-27T09:40:00Z", Kind: "gate.blocked", Summary: "gate blocked: 1 cmd exit 1"},
+		{TS: "2026-11-27T10:00:00Z", Kind: "gate.passed", Summary: "gate passed"},
+		{TS: "2026-11-27T10:30:00Z", Kind: "pr.merged", Summary: "merged"},
+	}
+	v := runView(tr, time.Now())
+	var names []string
+	for _, p := range v.Phases {
+		names = append(names, p.Name)
+	}
+	// every phase has its row, reached or not; the time of a phase is the time the task spent in that stage
+	if strings.Join(names, ",") != "Build,Gate,CI,Judge,Merge" || len(v.Attempts) != 1 {
+		t.Fatalf("phases: %v, attempts: %d", names, len(v.Attempts))
+	}
+	b, g, j := v.Phases[0], v.Phases[1], v.Phases[3]
+	if b.Sec != 2400 || b.USD != 0.5 || b.Text != "1 session, 1 prompt sent." || j.Reached {
+		t.Errorf("build: %+v, judge: %+v", b, j)
+	}
+	if g.Sec != 1200 || g.Text != "Blocked once, passed once, deferred twice." || v.Phases[2].Sec != 1800 || v.MaxSec != 2400 {
+		t.Errorf("gate: %+v", g)
+	}
+	rows := v.Attempts[0].Rows
+	if len(rows) != 7 || rows[1].Text != "First prompt to the task session" || rows[1].Prompt == nil || rows[1].Phase != "build" {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if d := rows[3]; d.Times != 2 || d.Bad || d.Phase != "gate" || !d.NewPhase || !rows[4].Bad || rows[4].NewPhase {
+		t.Errorf("gate rows: %+v %+v", d, rows[4])
+	}
+	if v.State != "Merged after 1h 30m." || v.StateClass != "ok" || v.Lede != "1h 30m in 1 attempt, 1 session, 1 prompt." {
+		t.Errorf("state %q, lede %q", v.State, v.Lede)
+	}
+}
+
+func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
+	r, _ := summaryRunner(t)
+	dir := filepath.Join(r.Env.StateDir(), "prompts", "T-4")
+	_ = os.MkdirAll(dir, 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "001-first.txt"), []byte("Build the <thing> first."), 0o600)
+	at := time.Now().UTC().Add(-80 * time.Minute).Format(time.RFC3339)
+	writeEvents(t, r.Log.Path,
+		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
+	body := pageBody(t, r, "/task?k=box-a%2FT-4")
+	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Steps</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
+		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("task page lacks %q", want)
+		}
+	}
+}
+
+func TestLimitsListSettingsWithDefaultsReadingsAndCommands(t *testing.T) {
+	r, s := summaryRunner(t)
+	_ = s.SetCfg("task_budget_usd", "18")
+	_ = s.SetCfg("obs_stuck_ci_min", "60")
+	_ = s.SetCfg("alert_cmd", "notify --token SECRET")
+	body := pageBody(t, r, "/api/obs/v1/limits")
+	var l Limits
+	if err := json.Unmarshal([]byte(body), &l); err != nil {
+		t.Fatal(err)
+	}
+	find := func(key string) (Setting, LimitGroup) {
+		for _, g := range l.Groups {
+			for _, x := range g.Limits {
+				if x.Key == key {
+					return x, g
+				}
+			}
+		}
+		t.Fatalf("no limit %s", key)
+		return Setting{}, LimitGroup{}
+	}
+	cap, money := find("task_budget_usd")
+	if cap.Value != "$18" || cap.Default != "$5" || !cap.Changed || cap.Cmd != "hivemill config task_budget_usd 18" || money.Changed != 1 {
+		t.Errorf("task cap: %+v, group changed %d", cap, money.Changed)
+	}
+	if w, _ := find("weekly_budget_usd"); w.Value != "off" || w.Changed || !strings.Contains(w.Now, "in the last 7 days") {
+		t.Errorf("weekly cap: %+v", w)
+	}
+	if c, _ := find("obs_stuck_ci_min"); c.Value != "60 min" || c.Default != "45 min" || !c.Changed {
+		t.Errorf("ci stuck limit: %+v", c)
+	}
+	if m, _ := find("max_concurrent"); m.Pct == nil || !strings.Contains(m.Now, "working now") {
+		t.Errorf("sessions: %+v", m)
+	}
+	if strings.Contains(body, "SECRET") || strings.Contains(body, "alert_cmd") {
+		t.Error("a key that can hold a command or a secret is never served")
+	}
+}

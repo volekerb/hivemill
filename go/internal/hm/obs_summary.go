@@ -60,7 +60,8 @@ type Need struct {
 	Since   string `json:"since,omitempty"`
 	AgeSec  int64  `json:"age_sec"`
 	PR      string `json:"pr,omitempty"`
-	Href    string `json:"href"` // a path on this factory, or the PR
+	Href    string `json:"href"`          // a path on this factory, or the PR
+	Ask     int64  `json:"ask,omitempty"` // a question's number, as `hivemill ask answer N` takes it
 }
 
 // SummaryPlanner is the planner's state from the runner's own record, not from the event log.
@@ -107,6 +108,10 @@ type SummaryMachine struct {
 	FreeSlots   int    `json:"free_slots"`
 	MemMB       *int   `json:"mem_available_mb"`
 	LastSeen    string `json:"last_seen"`
+	MachineReadings
+	MemLow   bool `json:"-"` // under the floor that holds new work on it
+	DiskHigh bool `json:"-"` // over disk_trim_pct
+	LoadHigh bool `json:"-"` // placement passes over it
 }
 
 // Summary is the answer of /api/obs/v1/summary.
@@ -124,10 +129,12 @@ type Summary struct {
 	Budget     SummaryBudget    `json:"budget"`
 	Cap        int              `json:"max_concurrent"`
 	Machines   []SummaryMachine `json:"machines"`
+	open       map[string]int   // open runs per project, for the page's rail; not part of the API
 }
 
 const (
 	maxNeeds    = 60
+	needTextMax = 400 // a row's text is cut to this
 	summaryTTL  = 10 * time.Second
 	failedSince = 24 * time.Hour
 )
@@ -266,7 +273,17 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 			ok = true
 			for _, a := range open {
 				localAsks[a.Project]++
-				n := Need{Kind: "question", Task: a.Task, Project: a.Project, Text: truncate(a.Question, 400), Since: a.Asked, Href: "/#questions"}
+				n := Need{Kind: "question", Task: or(a.Task, askTask(a.Question)), Project: a.Project, Text: truncate(a.Question, needTextMax), Since: a.Asked,
+					Href: "/#questions", Ask: a.ID}
+				n.PR, _ = askPR(a.Question)
+				if n.Task != "" {
+					if t := o.Tasks[TaskKey(me, n.Task)]; t != nil {
+						n.Key = t.Key
+					}
+					if x, err := r.Store.Task(n.Task); err == nil && x != nil {
+						n.Title = x.Title
+					}
+				}
 				if at := parseTS(a.Asked); !at.IsZero() && o.Now.After(at) {
 					n.AgeSec = int64(o.Now.Sub(at).Seconds())
 				}
@@ -277,6 +294,10 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 
 	now := o.BuildNow(30, "", me, localAsks, ok, srcs)
 	limits := StuckLimits(r.Store)
+	out.open = map[string]int{}
+	for _, x := range append(append([]NowRun{}, now.Running...), now.Held...) {
+		out.open[or(x.Project, NoProject)]++
+	}
 	for _, x := range now.Running {
 		switch x.Stage {
 		case "ci":
@@ -378,7 +399,14 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 	out.Machines = []SummaryMachine{}
 	for _, c := range s.machinesPage(o).Cards {
 		m := SummaryMachine{Name: c.Name, Label: or(labels[c.Name], c.Name), Coordinator: c.Coordinator, Down: c.Down, Running: len(c.Running),
-			FreeSlots: c.FreeSlots, MemMB: c.MemMB, LastSeen: c.LastSeen}
+			FreeSlots: c.FreeSlots, MemMB: c.MemMB, LastSeen: c.LastSeen, MachineReadings: c.MachineReadings}
+		floor := cfgInt(r.Store, "machine_mem_floor_mb")
+		if c.Coordinator {
+			floor = cfgInt(r.Store, "mem_floor_mb")
+		}
+		m.MemLow = m.MemMB != nil && *m.MemMB < floor
+		m.DiskHigh = m.DiskPct != nil && *m.DiskPct > cfgInt(r.Store, "disk_trim_pct")
+		m.LoadHigh = m.Load1 != nil && Load{*m.Load1, m.CPUs}.overloaded()
 		out.Machines = append(out.Machines, m)
 		if c.Down {
 			add(Need{Kind: "system", Text: "machine " + m.Label + " is down", Href: "/machines"})

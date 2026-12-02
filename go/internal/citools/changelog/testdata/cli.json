@@ -1,0 +1,124 @@
+[
+  {
+    "Args": [
+      "--repo",
+      "<ROOT>",
+      "--ref",
+      "HEAD"
+    ],
+    "RC": 0,
+    "Out": "# Changelog\n\nAll notable changes to this project are documented in this file.\n\nThe format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),\nand this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\nv0.1.0 summarises the changes merged during private development.\n\n## [0.4.0] - 2026-11-11\n\nCurated notes.\n\n### Upgrade\n\nRun the installer.\n\n### All merged changes since v0.3.0\n\n#### Added\n\n- T-2: Add a new status page\n\n#### Changed\n\n- T-4: Rework the inbox\n\n#### Fixed\n\n- T-6: Bug in parser, fixed\n- T-1: Fix the tick race\n\n#### Security\n\n- T-3: Harden the guard against wrappers\n\n## [0.3.0] - 2026-11-05\n\nOld notes.\n\n## [0.2.0] - 2026-10-30\n\n## [0.1.0] - Initial public release\n\nFirst public release of the factory, published from a fresh repository.\n",
+    "Err": "changelog: 1 subject(s) dropped by scrub patterns\n"
+  },
+  {
+    "Args": [
+      "--repo",
+      "<ROOT>",
+      "--ref",
+      "HEAD",
+      "--check",
+      "--file",
+      "<ROOT>/CHANGELOG.md"
+    ],
+    "RC": 1,
+    "Out": "",
+    "Err": "changelog: 1 subject(s) dropped by scrub patterns\nchangelog: <ROOT>/CHANGELOG.md is out of date. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
+  },
+  {
+    "Args": [
+      "--release-notes",
+      "0.4.0"
+    ],
+    "RC": 0,
+    "Out": "Curated notes.\n\n### Upgrade\n\nRun the installer.\n",
+    "Err": ""
+  },
+  {
+    "Args": [
+      "--release-notes",
+      "9.9.9"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "changelog: error: cannot read ci/release-notes/9.9.9.md: No such file or directory. Write the curated notes for 9.9.9 first.\n"
+  },
+  {
+    "Args": [
+      "--prerelease",
+      "0.4.0"
+    ],
+    "RC": 0,
+    "Out": "true\n",
+    "Err": ""
+  },
+  {
+    "Args": [
+      "--prerelease",
+      "1.0.0"
+    ],
+    "RC": 0,
+    "Out": "false\n",
+    "Err": ""
+  },
+  {
+    "Args": [
+      "--prerelease",
+      "1.0.0-rc1"
+    ],
+    "RC": 0,
+    "Out": "true\n",
+    "Err": ""
+  },
+  {
+    "Args": [
+      "--check-version",
+      "0.4.0"
+    ],
+    "RC": 1,
+    "Out": "",
+    "Err": "changelog: check-version: CHANGELOG.md has no \"## [0.4.0]\" heading. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
+  },
+  {
+    "Args": [
+      "--check-version",
+      "0.5.0"
+    ],
+    "RC": 1,
+    "Out": "",
+    "Err": "changelog: check-version: VERSION file is '0.4.0', not '0.5.0'. Set it to 0.5.0 in VERSION.\nchangelog: check-version: ci/release-notes/0.5.0.md is missing. Write the curated notes.\nchangelog: check-version: CHANGELOG.md has no \"## [0.5.0]\" heading. Run: (cd go && go run ./cmd/ci-changelog --write --file ../CHANGELOG.md)\n"
+  },
+  {
+    "Args": [
+      "--repo",
+      "<ROOT>",
+      "--ref",
+      "no-such-ref"
+    ],
+    "RC": 2,
+    "Out": "",
+    "Err": "changelog: error: git log no-such-ref failed: fatal: ambiguous argument 'no-such-ref': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'. Fetch the ref or pass --ref/--since a valid one.\n"
+  },
+  {
+    "Args": [
+      "--repo",
+      "<ROOT>",
+      "--ref",
+      "HEAD",
+      "--check",
+      "--file",
+      "<ROOT>/CHANGELOG.md"
+    ],
+    "RC": 0,
+    "Out": "",
+    "Err": "changelog: 1 subject(s) dropped by scrub patterns\n"
+  },
+  {
+    "Args": [
+      "--check-version",
+      "0.4.0"
+    ],
+    "RC": 0,
+    "Out": "",
+    "Err": ""
+  }
+]

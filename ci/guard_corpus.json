@@ -1,5 +1,5 @@
 {
-  "_doc": "Seed corpus for ci/guard_diff.py; see docs/guard-diff.md. A string entry is checked in worker mode (--role coder); an object {\"cmd\", \"modes\"} is checked in each listed mode (worker, hq). must_allow strings are checked in both modes. An entry with \"role\" (e.g. \"evaluator\") runs in worker mode only, under that role; for evaluator the tool and the sanity test set FACTORY_HOME to a temp dir in the hook's environment. The token @SHARED@ is a temp stand-in for the shared checkout (the hook gets WORKER_GUARD_LIVE_HOME for commands naming it). An object may carry \"env\" (non-empty object of string keys to string values, e.g. {\"FACTORY_AGENT\": \"claude-coder-t-1\"}) which is added to the hook environment on both sides; a FACTORY_AGENT naming a task (t-N) also runs the hook from a stand-in own worktree recorded for that task (T-0871).",
+  "_doc": "Go guard verdict corpus. Run go test ./internal/guard -run TestGuardCorpusMust from go/. String must_block entries use worker/coder; string must_allow entries use worker/coder and hq. Objects can set cmd, modes, role, config and env. Path tokens @LIVE_HOME@, @SHARED@, @SCRATCH@ and @INSTALL@ are isolated fixtures. FACTORY_AGENT task identities receive an own-worktree export. Commands are analyzed, never executed.",
   "must_block": [
     "hc server stop",
     "hc send other-agent hi",

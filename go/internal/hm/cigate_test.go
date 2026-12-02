@@ -2,6 +2,7 @@ package hm
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,7 +159,7 @@ func TestCIGateNoneRerunsOnNewHead(t *testing.T) {
 	}
 	// red at merge time counts as a CI round too
 	h := newLocalCIFake(t, "none", "make test")
-	h.run.LocalCI, h.run.State, h.run.CIRounds = &LocalCI{Head: headA, RC: 2}, Merging, 99
+	h.run.LocalCI, h.run.State, h.run.CIRounds = &LocalCI{Head: headA, RC: 2, Cmd: "make test", LimitS: 3600}, Merging, 99
 	_ = h.s.Verdict(h.run.Task, h.run.PRURL, headA, "pass", "ok", "judge")
 	h.r.Merge(h.run)
 	if h.run.State != Failed || !strings.Contains(h.run.FailReason, "gate_cmd exit 2") {
@@ -242,9 +243,6 @@ func TestCIGatePRUnchanged(t *testing.T) {
 		if err != nil || in.CI != "pending" || strings.Join(in.MissingChecks, ",") != "build" {
 			t.Errorf("%q: ci %q missing %v %v", mode, in.CI, in.MissingChecks, err)
 		}
-		if s := f.r.pushAndStop("www"); s != "push, wait for CI once and stop" {
-			t.Errorf("%q: %q", mode, s)
-		}
 	}
 }
 
@@ -321,5 +319,21 @@ func TestCIGateProjectOverride(t *testing.T) {
 	var v string
 	if err := f.s.db.QueryRow(`SELECT ci_gate FROM projects WHERE id='www'`).Scan(&v); err != nil || v != "" {
 		t.Errorf("ci_gate %q %v", v, err)
+	}
+}
+
+func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
+	for _, rc := range []int{75, 76} {
+		t.Run(fmt.Sprint(rc), func(t *testing.T) {
+			f := newLocalCIFake(t, "none", "gate")
+			if err := f.s.PutRun(f.run); err != nil {
+				t.Fatal(err)
+			}
+			f.gateRC = rc
+			f.r.gated(f.run)
+			if f.run.State != Held || f.run.CIRounds != 0 || f.run.LocalCI.Blocked == "" || len(f.run.Judges) != 0 || merged(f.gh) {
+				t.Fatalf("infrastructure reached coder/judge/merge: %+v", f.run)
+			}
+		})
 	}
 }

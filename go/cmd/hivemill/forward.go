@@ -5,6 +5,8 @@ package main
 // Stop/SessionStart hooks') runs on the coordinator instead: ssh with the same args, cwd, FACTORY_* env and stdin,
 // and the remote exit code. A worker is configured by HIVEMILL_COORDINATOR or ~/.config/hivemill/coordinator (one
 // line: the coordinator's ssh name); that directory must not be shared with the coordinator.
+// A clone-mode machine (`hivemill machine add --mode clone`) shares no home, so its file has two more lines, `clone` and
+// the coordinator's factory home: a forwarded call then runs in the coordinator's $HOME with that FACTORY_HOME.
 // `hivemill local ...` never forwards: it is what the coordinator asks of the worker itself; nor do the DB-free
 // subcommands of runsHere.
 
@@ -54,7 +56,32 @@ func coordinator(getenv func(string) string, userHome string) string {
 	return c
 }
 
-// forwardArgv is the ssh argv that runs `hivemill args` on coord in cwd with the FACTORY_* variables of environ.
+// cloneHome is the coordinator's factory home when this machine's coordinator file says `clone` ("" = shared home).
+func cloneHome(userHome string) string {
+	if userHome == "" { // HIVEMILL_COORDINATOR renames the coordinator; the machine stays a clone
+		return ""
+	}
+	b, _ := os.ReadFile(filepath.Join(userHome, ".config", "hivemill", "coordinator"))
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) < 3 || strings.TrimSpace(lines[1]) != "clone" {
+		return ""
+	}
+	return strings.TrimSpace(lines[2])
+}
+
+// cloneEnviron is environ for a forward from a clone-mode machine: this machine's factory home means nothing there.
+func cloneEnviron(environ []string, home string) []string {
+	out := []string{"FACTORY_HOME=" + home}
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); k != "FACTORY_HOME" && k != "FACTORY_LIVE_HOME" {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// forwardArgv is the ssh argv that runs `hivemill args` on coord in cwd ("" = coord's $HOME) with the FACTORY_*
+// variables of environ.
 func forwardArgv(coord, cwd string, environ, args []string) ([]string, error) {
 	if !coordRe.MatchString(coord) {
 		return nil, fmt.Errorf("coordinator %q is not an ssh host name", coord)
@@ -70,7 +97,11 @@ func forwardArgv(coord, cwd string, environ, args []string) ([]string, error) {
 	for i, a := range args {
 		q[i] = shlex.Quote(a)
 	}
-	remote := `PATH="$HOME/.local/bin:$PATH"; export PATH; cd ` + shlex.Quote(cwd) + ` || exit 1; exec env ` + forwarded + `=1 ` +
+	dir := `"$HOME"`
+	if cwd != "" {
+		dir = shlex.Quote(cwd)
+	}
+	remote := `PATH="$HOME/.local/bin:$PATH"; export PATH; cd ` + dir + ` || exit 1; exec env ` + forwarded + `=1 ` +
 		strings.Join(append(pairs, "hivemill"), " ")
 	if len(q) > 0 {
 		remote += " " + strings.Join(q, " ")
@@ -97,6 +128,11 @@ func runForward(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // preMain handles `hivemill local ...` and forwarding; done=false means the call runs here (Main).
 func preMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, done bool) {
+	// Evaluator homes are local sandboxes: forwarding can substitute the live
+	// coordinator home. Route through Main and its pre-database home check.
+	if os.Getenv("FACTORY_ROLE") == "evaluator" {
+		return 0, false
+	}
 	uh, _ := os.UserHomeDir()
 	if len(args) > 0 && args[0] == "local" {
 		return cmdLocal(args[1:], uh, stdout, stderr), true
@@ -109,7 +145,11 @@ func preMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	if err != nil {
 		cwd = uh
 	}
-	argv, err := forwardArgv(coord, cwd, os.Environ(), args)
+	environ := os.Environ()
+	if home := cloneHome(uh); home != "" {
+		cwd, environ = "", cloneEnviron(environ, home)
+	}
+	argv, err := forwardArgv(coord, cwd, environ, args)
 	if err != nil {
 		fmt.Fprintln(stderr, "hivemill:", err)
 		return 2, true

@@ -27,8 +27,8 @@ import (
 
 // `hivemill clean` (and the daemon, every clean_every_min) frees disk space without an agent: task worktrees of
 // finished tasks (dirty or unmerged ones are saved to the attic first), Go build caches over go_cache_max_gb or idle on
-// a full disk, temp leftovers, Xcode DerivedData and simulator clones of removed worktrees, old Maestro output, and old session transcripts
-// (gzipped, never deleted). The other session machines get the same through the DB-free `hivemill local clean`.
+// a full disk, temp leftovers (and, on a temp filesystem over clean_tmp_pressure_pct, known idle build/test leftovers), Xcode DerivedData and simulator
+// clones of removed worktrees, old Maestro output, and old session transcripts (gzipped, never deleted). The other session machines get the same through the DB-free `hivemill local clean`.
 // Every check fails closed: what cannot be read is kept, with the reason.
 
 const (
@@ -44,6 +44,8 @@ const (
 	goCacheIdle   = 7 * 24 * time.Hour
 	atticKeep     = 60 * 24 * time.Hour
 	tmpIdle       = 3 * time.Hour
+	tmpPressIdle  = 2 * time.Hour // on a temp filesystem under pressure
+	tmpWarnPct    = 90
 	userCacheIdle = 7 * 24 * time.Hour
 	maestroKeep   = 7 * 24 * time.Hour
 	diskWarnPct   = 85
@@ -70,6 +72,7 @@ type CleanReport struct {
 	Skipped []string // session machines that could not be cleaned, and why
 	Absent  []string // attic call: worktree names that are not on the machine
 	Disks   []MachineDisk
+	Tmp     []TmpUse // the temp filesystems
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
 }
@@ -78,6 +81,21 @@ type CleanReport struct {
 type MachineDisk struct {
 	Machine string `json:"machine"`
 	UsedPct int    `json:"disk_used_pct"` // -1 = unreadable
+}
+
+// TmpUse is the use of the filesystem of one temp directory.
+type TmpUse struct {
+	Machine string `json:"machine"`
+	Path    string `json:"path"`
+	UsedPct int    `json:"used_pct"` // -1 = unreadable
+}
+
+func (u TmpUse) String() string {
+	pct := "unknown"
+	if u.UsedPct >= 0 {
+		pct = strconv.Itoa(u.UsedPct) + "%"
+	}
+	return fmt.Sprintf("temp used on %s %s: %s", u.Machine, u.Path, pct)
 }
 
 // MB is the megabytes freed in one category.
@@ -136,6 +154,9 @@ func (c *CleanReport) Print(w io.Writer) {
 			fmt.Fprintf(w, "disk used on %s: %d%%\n", d.Machine, d.UsedPct)
 		}
 	}
+	for _, u := range c.Tmp {
+		fmt.Fprintln(w, u)
+	}
 	freed := "freed"
 	if c.DryRun {
 		freed = "to free"
@@ -172,6 +193,9 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 		}
 	}
 	r.cleanHere(ctx, spec, r.gateHere, rep, now)
+	for i := range rep.Tmp {
+		rep.Tmp[i].Machine = r.Machine()
+	}
 	if err := r.cleanOldTranscripts(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "transcripts: "+err.Error())
 	}
@@ -189,7 +213,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	r.recordDiskUsage(rep)
 	_ = r.Store.SetMeta("cleaned", strconv.FormatInt(now.Unix(), 10))
 	data := map[string]any{"gocaches": rep.count(cleanGoCache), "kept": len(rep.Kept), "errors": rep.Errors,
-		"not_cleaned": rep.Skipped, "disks": rep.Disks}
+		"not_cleaned": rep.Skipped, "disks": rep.Disks, "tmp_used": rep.Tmp}
 	for _, k := range cleanKinds {
 		data[k+"_mb"] = rep.MB(k)
 		if k != cleanGoCache {
@@ -364,6 +388,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 		branch = ""
 	}
+	// Resolve the exact trust key while the verified directory still exists.
+	trustKey, trustErr := cloneTrustPath(r.Env, wt)
 	makeWritable(wt) // a read-only directory (a module cache) would stop the removal half way
 	if linked {
 		args := []string{"worktree", "remove", wt}
@@ -385,6 +411,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 	}
 	rep.Removed = append(rep.Removed, item)
+	if trustErr == nil {
+		trustErr = updateTrustJSON(filepath.Join(r.Env.UserHome, ".claude.json"), trustKey, false, os.Lstat)
+	}
+	if trustErr != nil && !errors.Is(trustErr, os.ErrNotExist) {
+		rep.Errors = append(rep.Errors, "remove clone trust: "+trustErr.Error())
+	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
 	if t.RepoPath != "" {
 		if rc, _, errs := r.Tools.Git(t.RepoPath, "worktree", "prune"); rc != 0 {
@@ -437,7 +469,7 @@ func (r *Runner) contains(dir, head, tip string) bool {
 // worktreeSaved says why removing wt would lose work ("" = it would not): HEAD must be merged, part of a closed PR
 // or on origin, and a clone must hold no stash and no other local commit. mergedHead is the head of the merged PR
 // ("" = no merged PR is known). The local record and git are asked first; the GitHub API only when they do not answer.
-// Remote-tracking refs other than the base are not trusted: the branch may be gone on origin, so origin is asked.
+// Remote-tracking refs are not proof: they can be stale or changed locally, so origin is asked.
 func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (mergedHead, why string) {
 	rc, head, errs := r.Tools.Git(wt, "rev-parse", "HEAD")
 	if rc != 0 {
@@ -455,7 +487,28 @@ func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (merge
 			mergedHead = run.Head
 		}
 	}
-	saved := r.contains(wt, mergedHead, head) || r.contains(wt, "refs/remotes/origin/"+t.Base, head)
+	// Resolve the base on origin once, rather than trusting the clone's writable tracking ref.
+	baseHead, baseAsked := "", false
+	onBase := func(tip string) bool {
+		if !baseAsked {
+			baseAsked = true
+			if t.Base != "" {
+				ref := "refs/heads/" + t.Base
+				rc, out, _ := r.Tools.Git(wt, "ls-remote", "origin", ref)
+				if rc == 0 {
+					for _, line := range strings.Split(out, "\n") {
+						fields := strings.Fields(line)
+						if len(fields) == 2 && fields[1] == ref {
+							baseHead = fields[0]
+							break
+						}
+					}
+				}
+			}
+		}
+		return r.contains(wt, baseHead, tip)
+	}
+	saved := r.contains(wt, mergedHead, head) || onBase(head)
 	if !saved {
 		for _, b := range []string{branch, t.Branch} {
 			if b == "" {
@@ -499,7 +552,7 @@ func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (merge
 	for _, line := range strings.Split(out, "\n") {
 		name, tip, ok := strings.Cut(strings.TrimSpace(line), " ")
 		if !ok || tip == head || r.contains(wt, mergedHead, tip) || r.contains(wt, closedHead, tip) ||
-			r.contains(wt, "refs/remotes/origin/"+t.Base, tip) {
+			onBase(tip) {
 			continue
 		}
 		if !asked {
@@ -1148,6 +1201,7 @@ type MachineSpec struct {
 	DryRun       bool
 	GoCacheMaxGB int // 0 = no cap
 	DiskTrimPct  int
+	TmpPressure  int             // percent used; 0 = no pressure step on the temp filesystems
 	Gate         string          // the CI job or gate that runs there ("" = none)
 	Ended        []string        // task ids that ended: done, cancelled, or failed long ago
 	Gone         []string        // worktree names a dry run counts as removed
@@ -1164,7 +1218,11 @@ func (r *Runner) machineSpec(dryRun bool, ended []string) MachineSpec {
 	if strings.TrimSpace(r.Store.Cfg("go_cache_max_gb")) == "off" {
 		maxGB = 0
 	}
-	return MachineSpec{Home: r.Env.Home, DryRun: dryRun, GoCacheMaxGB: maxGB, DiskTrimPct: cfgInt(r.Store, "disk_trim_pct"),
+	pressure := cfgInt(r.Store, "clean_tmp_pressure_pct")
+	if strings.TrimSpace(r.Store.Cfg("clean_tmp_pressure_pct")) == "off" {
+		pressure = 0
+	}
+	return MachineSpec{TmpPressure: pressure, Home: r.Env.Home, DryRun: dryRun, GoCacheMaxGB: maxGB, DiskTrimPct: cfgInt(r.Store, "disk_trim_pct"),
 		Ended: ended, TranscriptD: cfgInt(r.Store, "transcript_keep_d")}
 }
 
@@ -1283,6 +1341,8 @@ func (r *Runner) gateHere() string {
 func (r *Runner) cleanHere(ctx context.Context, spec MachineSpec, gate func() string, rep *CleanReport, now time.Time) {
 	r.cleanGoCaches(ctx, spec, gate, rep, now)
 	r.cleanTmpLeftovers(ctx, rep, now)
+	r.cleanTmpPressure(ctx, spec.TmpPressure, rep, now)
+	rep.Tmp = append(rep.Tmp, r.tmpUse()...)
 	if GOOS == "darwin" {
 		r.cleanDerivedData(ctx, spec, rep)
 		r.cleanSimulators(ctx, spec, rep)
@@ -1290,34 +1350,126 @@ func (r *Runner) cleanHere(ctx context.Context, spec MachineSpec, gate func() st
 	}
 }
 
-var tmpPatterns = []string{"wg-bin-*", "ci-tool-test-*", "docker-prune-bin-*", "zz-test-factory-*", "lg-*", "go-build*", "hm-*"}
+var tmpPatterns = []string{"wg-bin-*", "ci-tool-test-*", "docker-prune-bin-*", "zz-test-factory-*", "lg-*", "go-build*",
+	"hm-*"}
 
-func (r *Runner) tmpRoots() []string {
-	if r.TmpRoots != nil {
-		return r.TmpRoots
+// tmpKeep starts the names that pressure never removes: live sessions, caches and the sockets of the desktop.
+var tmpKeep = []string{"claude-", "factorytest-cache-", "systemd-", "tmux-", "ssh-", ".X", ".ICE", "keyring", "pulse-"}
+
+// tmpRoots are the temp directories of this machine, links resolved, each once. A TMPDIR that holds a home is none.
+func (r *Runner) tmpRoots() (out []string) {
+	dirs := r.TmpRoots
+	if dirs == nil {
+		dirs = slices.Clone(r.sysTmp())
+		if d := filepath.Clean(os.TempDir()); filepath.IsAbs(d) && !r.holdsHome(d) {
+			dirs = append(dirs, d)
+		}
 	}
-	return []string{"/tmp", "/var/tmp"}
+	for _, d := range dirs {
+		if real, err := filepath.EvalSymlinks(d); err == nil && !slices.Contains(out, real) {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
+// homes are the user's and the factory's home, as given and with links resolved.
+func (r *Runner) homes() (out []string) {
+	for _, h := range []string{r.Env.UserHome, r.Env.Home} {
+		if h == "" {
+			continue
+		}
+		out = append(out, filepath.Clean(h))
+		if real, err := filepath.EvalSymlinks(h); err == nil {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
+// holdsHome reports whether dir is, or has below it, one of the homes.
+func (r *Runner) holdsHome(dir string) bool {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return dir == "/" || inside(r.homes(), dir)
+}
+
+// systemTmp are the directories that are temporary by definition.
+var systemTmp = []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"}
+
+func (r *Runner) sysTmp() []string {
+	if r.SysTmp != nil {
+		return r.SysTmp
+	}
+	return systemTmp
+}
+
+// pressureRoots are the temp directories eligible for the shorter idle threshold: system directories, never one
+// below them. Inside a protected entry (a TMPDIR under claude-*, say) the tmpKeep names no longer guard anything, and a
+// TMPDIR elsewhere may hold work or the state of system services. A directory inside a home is none either.
+func (r *Runner) pressureRoots() []string {
+	var system []string
+	for _, d := range r.sysTmp() {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			system = append(system, real)
+		}
+	}
+	return slices.DeleteFunc(r.tmpRoots(), func(dir string) bool {
+		if r.TmpRoots == nil && !slices.Contains(system, dir) {
+			return true
+		}
+		return slices.ContainsFunc(r.homes(), func(h string) bool { return inside([]string{dir}, h) })
+	})
+}
+
+// tmpUse is the use of each filesystem that holds a temp directory of this machine, under the first such directory.
+func (r *Runner) tmpUse() (out []TmpUse) {
+	var seen []uint64
+	for _, dir := range r.tmpRoots() {
+		if fi, err := os.Stat(dir); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				dev := uint64(st.Dev) //nolint:unconvert // int32 on darwin
+				if slices.Contains(seen, dev) {
+					continue
+				}
+				seen = append(seen, dev)
+			}
+		}
+		u := TmpUse{Path: dir, UsedPct: -1}
+		if total, free, err := r.diskUse(dir); err == nil && total > 0 {
+			u.UsedPct = usedPct(total, free)
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// inUse scans this machine's processes once: their cwds, executables and open files. why is set when the cwds are not
+// all known.
+func (r *Runner) inUse() (paths []string, why string) {
+	paths, why = r.processCwds("")
+	if why != "" {
+		return nil, why
+	}
+	open, why := r.openPaths() // a running binary and an open file count too
+	return append(paths, open...), why
 }
 
 // cleanTmpLeftovers removes this user's build and test leftovers in the temp directories after tmpIdle, and entries of
 // the factory's cache directories after userCacheIdle. Go build caches are left to cleanGoCaches.
 func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now time.Time) {
-	var cwds []string
+	var paths []string
 	why, scanned := "", false
 	busy := func(path string) string {
 		if !scanned {
 			scanned = true
-			cwds, why = r.processCwds("")
-			if why == "" { // a running binary and an open file count too
-				var open []string
-				open, why = r.openPaths()
-				cwds = append(cwds, open...)
-			}
+			paths, why = r.inUse()
 		}
 		if why != "" {
 			return why
 		}
-		if inside(cwds, path) {
+		if inside(paths, path) {
 			return "a process uses it"
 		}
 		return ""
@@ -1334,6 +1486,66 @@ func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now ti
 	for _, dir := range []string{"hivemill", "hivemill/tmp", "hivemill/go", "hivemill/go/tmp", "factory-gate"} {
 		removeStale(ctx, rep, cleanTmp, now, filepath.Join(cache, dir), userCacheIdle, busy, other)
 	}
+}
+
+// cleanTmpPressure shortens the idle threshold for known build/test leftovers.
+// Pressure does not establish that arbitrary user files are disposable.
+// Without the process cwds nothing goes.
+func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport, now time.Time) {
+	if pct <= 0 {
+		return
+	}
+	for _, dir := range r.pressureRoots() {
+		total, free, err := r.diskUse(dir)
+		if err != nil || total == 0 || usedPct(total, free) <= pct {
+			continue
+		}
+		full := fmt.Sprintf("temp filesystem over %d%% used", pct)
+		paths, why := r.inUse() // scanned here, right before the removals
+		if why != "" {
+			rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: dir, Reason: full + ", pressure cleanup skipped: " + why})
+			continue
+		}
+		paths = append(paths, r.homes()...)
+		listed := map[string]bool{} // what the leftovers step already reported (a dry run leaves it there)
+		for _, list := range [][]CleanItem{rep.Removed, rep.Kept} {
+			for _, x := range list {
+				listed[x.Path] = true
+			}
+		}
+		from := len(rep.Removed)
+		removeStale(ctx, rep, cleanTmp, now, dir, tmpPressIdle, func(path string) string {
+			if inside(paths, path) {
+				return "a process uses it"
+			}
+			return ""
+		}, func(name string) bool {
+			return slices.ContainsFunc(tmpPatterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok }) &&
+				!listed[filepath.Join(dir, name)] &&
+				!slices.ContainsFunc(tmpKeep, func(p string) bool { return strings.HasPrefix(name, p) })
+		})
+		for i := from; i < len(rep.Removed); i++ {
+			rep.Removed[i].Reason = full
+		}
+	}
+}
+
+// tmpTreeProtected preserves Git work, recent directory changes, and unreadable trees.
+func tmpTreeProtected(ctx context.Context, root string, t time.Time) (found bool) {
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil || err != nil || d.Name() == ".git" {
+			found = true
+			return fs.SkipAll
+		}
+		if d.IsDir() {
+			if fi, err := d.Info(); err != nil || fi.ModTime().After(t) {
+				found = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
 }
 
 // removeStale removes the matching files and directories of dir that this user owns and nothing wrote for idle.
@@ -1375,6 +1587,10 @@ func removeStale(ctx context.Context, rep *CleanReport, kind string, now time.Ti
 			continue
 		}
 		if !size.Newest.IsZero() && now.Sub(size.Newest) < idle {
+			continue
+		}
+		// a new directory, a rename or an unpacked archive with old file times shows only in directory times
+		if kind == cleanTmp && e.IsDir() && tmpTreeProtected(ctx, path, now.Add(-idle)) {
 			continue
 		}
 		item := CleanItem{Kind: kind, Path: path, Bytes: size.Bytes}
@@ -1567,8 +1783,9 @@ func (r *Runner) categorySizes() map[string]int64 {
 		dirs[cleanMaestro] = r.maestroDirs()
 	}
 	for _, root := range r.tmpRoots() {
-		if real, err := filepath.EvalSymlinks(root); err == nil {
-			dirs[cleanTmp] = append(dirs[cleanTmp], real)
+		// a TMPDIR inside one of the cache directories is already counted
+		if !slices.ContainsFunc(dirs[cleanTmp], func(d string) bool { return inside([]string{root}, d) }) {
+			dirs[cleanTmp] = append(dirs[cleanTmp], root)
 		}
 	}
 	out := map[string]int64{}
@@ -1815,6 +2032,10 @@ func (c *CleanReport) merge(machine string, got *CleanReport) {
 	for _, e := range got.Errors {
 		c.Errors = append(c.Errors, machine+": "+e)
 	}
+	for _, u := range got.Tmp {
+		u.Machine = machine
+		c.Tmp = append(c.Tmp, u)
+	}
 	if s := got.Sizes[""]; s != nil {
 		c.sizes(machine, s)
 	}
@@ -1890,13 +2111,25 @@ func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineS
 type diskUsage struct {
 	Disks []MachineDisk               `json:"disks"`
 	Sizes map[string]map[string]int64 `json:"sizes_mb"`
+	Tmp   []TmpUse                    `json:"tmp"`
 }
 
 func (r *Runner) recordDiskUsage(rep *CleanReport) {
 	if r.fullDisk(r.Env.Home) {
 		rep.sizes(r.Machine(), r.categorySizes())
 	}
-	if b, err := json.Marshal(diskUsage{Disks: rep.Disks, Sizes: rep.Sizes}); err == nil {
+	// a machine that was not cleaned this time keeps its last temp readings: its warning is not resolved
+	tmp := slices.Clone(rep.Tmp)
+	var last diskUsage
+	if json.Unmarshal([]byte(r.Store.Meta(diskUsageMeta)), &last) == nil {
+		for _, x := range last.Tmp {
+			if slices.ContainsFunc(rep.Disks, func(d MachineDisk) bool { return d.Machine == x.Machine }) &&
+				!slices.ContainsFunc(rep.Tmp, func(u TmpUse) bool { return u.Machine == x.Machine }) {
+				tmp = append(tmp, x)
+			}
+		}
+	}
+	if b, err := json.Marshal(diskUsage{Disks: rep.Disks, Sizes: rep.Sizes, Tmp: tmp}); err == nil {
 		_ = r.Store.SetMeta(diskUsageMeta, string(b))
 	}
 }
@@ -1933,4 +2166,38 @@ func (r *Runner) diskCheck() *OwnerAlert {
 	}
 	return &OwnerAlert{Kind: "hivemill-disk", Ref: fmt.Sprintf("disk above %d%% on %s", diskWarnPct, strings.Join(names, ", ")),
 		Text: fmt.Sprintf("disk above %d%% (see `hivemill clean --dry-run`):\n%s", diskWarnPct, strings.Join(lines, "\n"))}
+}
+
+// TmpUses is the use of every temp filesystem: of this machine now, of the session machines as the last clean saw it.
+func (r *Runner) TmpUses() []TmpUse {
+	me := r.Machine()
+	out := r.tmpUse()
+	for i := range out {
+		out[i].Machine = me
+	}
+	var u diskUsage
+	if json.Unmarshal([]byte(r.Store.Meta(diskUsageMeta)), &u) == nil {
+		for _, x := range u.Tmp {
+			if x.Machine != me {
+				out = append(out, x)
+			}
+		}
+	}
+	return out
+}
+
+// tmpCheck is the health warning for temp filesystems above tmpWarnPct.
+func (r *Runner) tmpCheck() *OwnerAlert {
+	var names, lines []string
+	for _, u := range r.TmpUses() {
+		if u.UsedPct > tmpWarnPct {
+			names = append(names, u.Machine+" "+u.Path)
+			lines = append(lines, "  "+u.String())
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &OwnerAlert{Kind: "hivemill-tmp", Ref: fmt.Sprintf("temp above %d%% on %s", tmpWarnPct, strings.Join(names, ", ")),
+		Text: fmt.Sprintf("temp filesystem above %d%% (see `hivemill clean --dry-run`):\n%s", tmpWarnPct, strings.Join(lines, "\n"))}
 }

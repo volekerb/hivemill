@@ -1,0 +1,60 @@
+[
+  [
+    "owner-term",
+    "email",
+    "email",
+    "rfc1918",
+    "owner-term",
+    "ipv4",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "home-path",
+    "owner-term",
+    "rfc1918",
+    "ipv4",
+    "github-token"
+  ],
+  [
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "owner-term",
+    "home-path",
+    "owner-term",
+    "rfc1918",
+    "ipv4",
+    "github-token"
+  ],
+  [],
+  [
+    "owner-term"
+  ],
+  "usage: revision '-x' looks like an option. Pass a commit id or branch name.",
+  "usage: git log failed in '\u003crepo\u003e': fatal: bad revision 'nosuchrev..\u003chead\u003e'. Pass --repo DIR inside a git repository and BASE/HEAD that exist there.",
+  "usage: git log failed in '\u003crepo\u003e/missing': fatal: cannot change to '\u003crepo\u003e/missing': No such file or directory. Pass --repo DIR inside a git repository and BASE/HEAD that exist there.",
+  [
+    "email",
+    "email",
+    "rfc1918",
+    "owner-term",
+    "ipv4"
+  ]
+]

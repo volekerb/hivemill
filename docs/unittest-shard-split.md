@@ -1,5 +1,7 @@
 # Unittest shard split for oversized modules (T-1168)
 
+Since T-2255 (owner 2026-12-01) CI runs no Python tests and no guard comparison jobs; the split applies only to a run of `ci/shard.py` by hand.
+
 ## Problem
 
 Greedy module packing can leave one slow module alone on a shard. If that module’s wall time is still above the job timeout (30 minutes), the shard is cancelled with no failing assertion, which blocks merges.

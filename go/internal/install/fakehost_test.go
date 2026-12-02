@@ -58,7 +58,7 @@ func newFake(t *testing.T) *fakeHost {
 	env := map[string]string{"PATH": filepath.Join(home, ".local", "bin") + ":/usr/bin"}
 	f := &fakeHost{
 		OSHost: &OSHost{HomeDir: home, Env: env}, euid: 1000, machine: "x86_64", mem: 16, cpus: 8,
-		tools:  map[string]bool{"git": true, "herdr": true, "gh": true, "claude": true, "python3": true, "go": true},
+		tools:  map[string]bool{"git": true, "hc": true, "herdr": true, "gh": true, "claude": true, "python3": true, "go": true},
 		ghAuth: true, systemd: true, tags: testTags, origin: testRepo, assets: map[string][]byte{}, httpRC: map[string]int{},
 	}
 	return f
@@ -178,6 +178,16 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 		return 0, "Cloning"
 	case argv[0] == "git" && f.tools["git"]:
 		return 0, ""
+	case name == "hivemill" && len(argv) > 1 && argv[1] == "init":
+		return 0, ""
+	case name == "env" && len(argv) >= 5 && filepath.Base(argv[2]) == "hivemill" && argv[3] == "config":
+		if len(argv) == 6 {
+			return 0, ""
+		}
+		if argv[4] == "obs_port" {
+			return 0, "7461\n"
+		}
+		return 0, "127.0.0.1\n"
 	case name == "hivemill" && len(argv) == 2 && argv[1] == "health": // a new install: no database yet
 		return 1, "hivemill: cannot open database /x/factory.db: no such file\n"
 	case name == "herdr" && len(argv) == 3 && argv[1] == "workspace":

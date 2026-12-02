@@ -1,22 +1,10 @@
-// Package tier classifies a PR diff as docs, normal or risky and picks how much of the suite runs: the Go port of
-// ci/ci_tier.py (T-0658). Flags, output lines and exit codes are those of ci_tier.py; parity tests run both.
-//
-// ci/ci_tier.py runs in CI from the BASE commit, never from the PR, so a PR cannot loosen its own tier. The Go tool
-// does the same, which means it has to be built from the base commit. Build command (from a checkout of the base
-// commit, or an archive of it; the tool and the packages it imports are all stdlib-only):
-//
-//	git archive "$BASE_SHA" go/go.mod go/go.sum go/cmd/ci-tier go/internal/citools/affected go/internal/citools/tier \
-//	  | tar -x -C "$RUNNER_TEMP/base"
-//	(cd "$RUNNER_TEMP/base/go" && go build -o "$RUNNER_TEMP/ci-tier" ./cmd/ci-tier)
-//	"$RUNNER_TEMP/ci-tier" classify --root . --base "$BASE_SHA" --head HEAD
-//
-// ci-tier needs python3 only when affected_smoke is set in the factory DB (see package affected); CI has no DB.
+// Package tier classifies changes for native Go CI. Build it from the base commit
+// so a pull request cannot weaken its own classification rules.
 package tier
 
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -26,52 +14,27 @@ import (
 	"factory/go/internal/citools/affected"
 )
 
-const (
-	MaxLines = 600
-	Bin      = "bin/factory"
-)
+const MaxLines = 600
 
 var riskyPaths = []string{
-	"ci/public_text_guard.py", "ci/publish_repo.py", "ci/scrub_*", "ci/guard_*",
-	"ci/ci_tier.py", "ci/affected.py", "ci/shard.py", "ci/test_count_gate.py", // the CI gates themselves
-	"roles/hooks/*", "roles/*settings*",
-	"scout/nsbox.py", "scout/gatebox.py", "scout/ghcred.py", "scout/egress.py", "scout/sandbox.py", "scout/workerbox.py",
-	"systemd/*",
-	".github/*",
+	"ci/*", "go/internal/guard/*", "go/internal/citools/*", "go/cmd/worker-guard/*",
+	"roles/hooks/*", "roles/*settings*", "systemd/*", ".github/*", "bin/*",
 }
-
-var riskyDefs = map[string]bool{
-	"cmd_judge": true, "verdict_carries": true, "head_has_main": true, "refresh_branch": true, "git_config_guard": true,
-	"noreply_email": true, "_push_policy": true, "OWNER_CAP_KEYS": true, "DEFAULT_CONFIG": true, "SCHEMA": true,
-	"_identity": true, "_state_push_refusal": true, "refuse_worker": true, "refuse_on_demand": true,
-	"check_sandbox_roles": true, "_token_file_ok": true, "settings_tokens": true, "git_config_refusal": true,
-	"_public_guard": true, "evaluator_home_guard": true, "verify_merged_externally": true,
-}
-
-var riskyDefPrefixes = []string{"judge_", "gate", "sandbox_"}
 
 func isDocs(p string) bool {
-	if strings.HasPrefix(p, "docs/") {
+	if strings.HasPrefix(p, "docs/") && strings.HasSuffix(p, ".md") {
 		return true
 	}
-	return strings.HasSuffix(p, ".md") && !strings.HasPrefix(p, "roles/")
+	switch p {
+	case "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md":
+		return true
+	}
+	return false
 }
 
 func riskyPath(p string) bool {
 	for _, pat := range riskyPaths {
 		if affected.FnMatch(p, pat) {
-			return true
-		}
-	}
-	return false
-}
-
-func riskyDef(name string) bool {
-	if riskyDefs[name] {
-		return true
-	}
-	for _, pre := range riskyDefPrefixes {
-		if strings.HasPrefix(name, pre) {
 			return true
 		}
 	}
@@ -148,39 +111,6 @@ func newTopLevelRisk(root, base string, files []string) (string, error) {
 	return "", nil
 }
 
-func binFactoryRisk(root, base, head string) (string, error) {
-	var baseSrc, headSrc string
-	var err error
-	if affected.Exists(root, base, Bin) {
-		if baseSrc, err = affected.Git(root, "show", base+":"+Bin); err != nil {
-			return "", err
-		}
-	}
-	if affected.Exists(root, head, Bin) {
-		if headSrc, err = affected.Git(root, "show", head+":"+Bin); err != nil {
-			return "", err
-		}
-	}
-	names, err := affected.ChangedDefs(baseSrc, headSrc)
-	if err != nil {
-		if pe, ok := err.(*affected.ParseError); ok {
-			return fmt.Sprintf("%s does not parse (%s)", Bin, pe.Msg), nil
-		}
-		return "", err
-	}
-	var hit []string
-	for n := range names {
-		if riskyDef(n) {
-			hit = append(hit, n)
-		}
-	}
-	if len(hit) == 0 {
-		return "", nil
-	}
-	sort.Strings(hit)
-	return fmt.Sprintf("%s changed in %s", hit[0], Bin), nil
-}
-
 // Classify returns (tier, reason) for the diff base...head.
 func Classify(root, base, head string) (string, string, error) {
 	cf, err := affected.ChangedFiles(root, base, head)
@@ -220,18 +150,6 @@ func Classify(root, base, head string) (string, string, error) {
 	if top != "" {
 		return "risky", "new top-level entry " + top, nil
 	}
-	for _, p := range files {
-		if p == Bin {
-			why, err := binFactoryRisk(root, base, head)
-			if err != nil {
-				return "", "", err
-			}
-			if why != "" {
-				return "risky", why, nil
-			}
-			break
-		}
-	}
 	n := changedLines(rows)
 	if n > MaxLines {
 		return "risky", fmt.Sprintf("%d changed lines (> %d)", n, MaxLines), nil
@@ -260,69 +178,16 @@ func Fallback(reason string) Result {
 	return Result{Tier: "risky", Mode: "full", Go: "true", Reason: reason}
 }
 
-// Plan is ci_tier.py plan.
+// Plan runs native Go validation for every non-documentation change. It never
+// inspects the retired Python test tree or emits a Python module selection.
 func Plan(root, base, head string) (Result, error) {
 	tier, reason, err := Classify(root, base, head)
 	if err != nil {
 		return Result{}, err
 	}
-	out := Result{Tier: tier, Reason: reason}
-	cf, err := affected.ChangedFiles(root, base, head)
-	if err != nil {
-		return Result{}, err
-	}
-	switch tier {
-	case "docs":
-		out.Mode = "docs"
-		testsDir := filepath.Join(root, "tests")
-		mods, err := affected.AllModules(testsDir)
-		if err != nil {
-			return Result{}, err
-		}
-		hit := map[string]bool{}
-		for _, c := range cf {
-			if c.Path == "docs/README.md" {
-				continue // the docs index test runs in docs mode anyway
-			}
-			for _, needle := range []string{c.Path, path.Base(c.Path)} {
-				h, err := affected.Mentions(testsDir, mods, needle, false)
-				if err != nil {
-					return Result{}, err
-				}
-				for k := range h {
-					hit[k] = true
-				}
-			}
-		}
-		if len(hit) > 0 {
-			out.Mode = "affected"
-			for k := range hit {
-				out.Modules = append(out.Modules, k)
-			}
-			sort.Strings(out.Modules)
-			out.Reason += "; tests mention the changed files"
-		}
-	case "risky":
-		out.Mode = "full"
-	default:
-		sel, err := affected.Select(root, base, head, "")
-		if err != nil {
-			return Result{}, err
-		}
-		if sel.Full {
-			out.Mode, out.Reason = "full", "affected.py: "+sel.Note
-		} else {
-			out.Mode, out.Modules = "affected", sel.Modules
-		}
-	}
-	out.Go = "false"
-	if out.Mode == "full" {
-		out.Go = "true"
-	}
-	for _, c := range cf {
-		if strings.HasPrefix(c.Path, "go/") {
-			out.Go = "true"
-		}
+	out := Result{Tier: tier, Reason: reason, Mode: "full", Go: "true"}
+	if tier == "docs" {
+		out.Mode, out.Go = "docs", "false"
 	}
 	return out, nil
 }

@@ -389,53 +389,44 @@ func (r *Runner) openPR(run *Run) string {
 	return strings.TrimSpace(out)
 }
 
-// affected runs the project's affected tests (the selection of ci/affected.py of the factory repo, through its Go port
-// `hivemill affected`) and waits, not fails, while the box has no test slot or is over its load cap.
+// headPR is the URL of the run's branch PR, open or not, that is at head, or "". Task branches are used again by later
+// runs, so a merged or closed PR counts only at that head.
+func (r *Runner) headPR(run *Run, head string) string {
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json", "url,headRefOid",
+		"-q", fmt.Sprintf(`[.[] | select(.headRefOid == %q)][0].url // empty`, head))
+	if rc != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// affected runs native Go validation; other projects must set a gate_cmd.
 func (r *Runner) affected(wt, base string) (bool, string) {
 	return r.affectedAt(place{r: r}, "", wt, base)
 }
 
-// affectedAt is affected where the worktree is; bin is the hivemill of a clone-mode machine.
 func (r *Runner) affectedAt(p place, bin, wt, base string) (bool, string) {
-	if rc, _, _ := p.git(wt, "cat-file", "-e", "origin/"+base+":ci/affected.py"); rc != 0 {
-		return true, "n/a: no ci/affected.py in this project"
+	self, err := SelfBinary()
+	if bin != "" {
+		self, err = bin, nil
 	}
-	deadline := time.Now().Add(time.Duration(cfgInt(r.Store, "gate_wait_s")) * time.Second)
-	for {
-		argv := []string{"python3", "ci/affected.py", "--base", "origin/" + base, "--quick", "--run"}
-		self, err := SelfBinary()
-		if bin != "" {
-			self, err = bin, nil
-		}
-		if err == nil && filepath.IsAbs(self) {
-			argv = []string{self, "affected", "--root", wt, "--base", "origin/" + base, "--quick", "--run"} // the Go port
-		}
-		rc, text := p.sh(wt, 30*time.Minute, cleanEnv(), argv...)
-		tail := lastLines(text, 8)
-		switch {
-		case rc == 4: // EXIT_BUDGET: what ran passed; slow or over-budget modules are left to CI
-			return true, "ran the fast part; slow modules left to CI (" + firstLine(lastLines(text, 1)) + ")"
-		case strings.Contains(text, "FULL needed"):
-			return true, "not run locally (" + firstLine(tail) + "); CI runs the full suite"
-		case rc == 0:
-			n := 0
-			for _, m := range ranRe.FindAllStringSubmatch(text, -1) {
-				v, _ := strconv.Atoi(m[1] + m[2])
-				n += v
-			}
-			if n == 0 && !strings.Contains(text, "no tests") {
-				return false, "ci/affected.py exited 0 but reported no tests run:\n" + tail
-			}
-			return true, fmt.Sprintf("ci/affected.py ok, ran %d tests", n)
-		case rc == 5 || strings.Contains(text, "test slot"):
-			if time.Now().After(deadline) {
-				return true, "undecided (" + firstLine(tail) + "); CI decides"
-			}
-			time.Sleep(time.Minute)
-		default:
-			return false, fmt.Sprintf("ci/affected.py exited %d:\n%s", rc, tail)
-		}
+	if err != nil || !filepath.IsAbs(self) {
+		return false, "native test gate binary unavailable; configure gate_cmd"
 	}
+	rc, text := p.sh(wt, 30*time.Minute, cleanEnv(), self, "affected", "--root", wt, "--base", "origin/"+base, "--run")
+	tail := lastLines(text, 8)
+	if rc != 0 {
+		return false, fmt.Sprintf("Go validation incomplete or failed (exit %d):\n%s", rc, tail)
+	}
+	n := 0
+	for _, m := range ranRe.FindAllStringSubmatch(text, -1) {
+		v, _ := strconv.Atoi(m[1] + m[2])
+		n += v
+	}
+	if n == 0 && !strings.Contains(text, "no tests: unchanged tree") {
+		return false, "native gate reported no completed tests:\n" + tail
+	}
+	return true, fmt.Sprintf("Go validation ok, ran %d tests", n)
 }
 
 func lastLines(s string, n int) string {
@@ -515,6 +506,7 @@ func (r *Runner) guardText(args []string, text string) (int, string) {
 
 // Gate runs every check in the task clone and returns the record (Problems empty = pass).
 func (r *Runner) Gate(run *Run) *GateRecord {
+	run.pr, run.prRead = nil, false
 	defer r.holdGate(run)()
 	at := r.at(run) // the worktree, its commands and its .hivemill files may be on a clone-mode machine
 	lost := false
@@ -552,6 +544,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("pr", false, "the PR is "+pr.State)
 	} else if pr.HeadRefOid != rec.Head {
 		add("pushed", false, fmt.Sprintf("PR head %.9s != local HEAD %.9s: push first", pr.HeadRefOid, rec.Head))
+	}
+	if rec.PRURL != "" {
+		run.pr, run.prRead = pr, true
 	}
 	// fresh: HEAD holds origin/base, or a merge of it is clean
 	if rc, _, _ := g(wt, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); rc == 0 {
@@ -604,6 +599,14 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	add("public-text", ok, note)
 	none, modeErr := r.ciMode(t.Project)
 	cmd, limit := r.projectGate(t.Project)
+	if none {
+		// a PR head runs pr_gate_cmd when the project sets one; main keeps gate_cmd (mainci.go)
+		if prCmd, prLimit, err := r.readPRGate(t.Project); err != nil {
+			modeErr = err
+		} else if strings.TrimSpace(prCmd) != "" {
+			cmd, limit = prCmd, prLimit
+		}
+	}
 	if modeErr != nil {
 		add("affected", false, modeErr.Error())
 	} else if none && strings.TrimSpace(cmd) == "" {
@@ -613,8 +616,14 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		// waiting here held the session's Stop hook until its 30-minute timeout whenever jobs were queued (2026-11-27,
 		// most sessions idle with no gate decision). A result already in is used; otherwise the merge step waits for it,
 		// never merges without a green result on this head, and a red one resumes the session (redCI).
-		note, err := r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		var note string
+		var err error
+		if !run.LocalCI.blocked(rec.Head) { // a head that timed out twice is not run again
+			note, err = r.requestCIJob(run, rec.Head, cmd, limit, logdir, false)
+		}
 		switch {
+		case err == nil && run.LocalCI.blocked(rec.Head): // nothing for the session to fix: the next pass asks the owner
+			rec.Checks["affected"] = fmt.Sprintf("local CI blocked on %.12s: the owner is asked", rec.Head)
 		case err == nil:
 			add("affected", run.LocalCI != nil && run.LocalCI.Head == rec.Head && run.LocalCI.RC == 0, note)
 		case errors.Is(err, errLocalCIRunning):
@@ -725,107 +734,23 @@ func (r *Runner) noteSession(run *Run, sid, agent string) {
 	_ = r.Store.AddSession(Session{SID: sid, Task: run.Task, Role: role, Agent: agent, Started: nowISO()})
 }
 
-const (
-	guardDenial    = "worker-guard: blocked"
-	transcriptTail = 256 << 10
-)
-
-// failOnGuardBlock fails the run when the session stopped on a worker-guard denial: a denied command stays denied, so
-// the session would only sit idle until the idle watch failed it as stalled, without the reason.
-func (r *Runner) failOnGuardBlock(run *Run, h HookInput) bool {
-	line := stoppedOnGuard(h)
-	if line == "" {
-		return false
+// answerGuardStop handles a stop on a worker-guard block: it keeps the session going with the remedy (the run's first
+// block) or fails the run (onGuardBlock). false: the session did not stop on a block.
+func (r *Runner) answerGuardStop(run *Run, h HookInput, out io.Writer) (bool, error) {
+	block, identity := stoppedOnGuard(h)
+	if block == "" {
+		return false, nil
 	}
-	r.fail(run, "guard block: "+truncate(line, 300))
-	return true
-}
-
-// stoppedOnGuard returns the denial line when the last tool result in the transcript's tail is a worker-guard denial,
-// else "". Without a readable transcript it looks for the line in the last assistant message.
-func stoppedOnGuard(h HookInput) string {
-	tail, err := readTail(h.TranscriptPath, transcriptTail)
-	if err != nil {
-		for _, l := range strings.Split(h.LastAssistantMessage, "\n") {
-			if strings.HasPrefix(l, guardDenial) {
-				return l
-			}
-		}
-		return ""
+	prompt := r.onGuardBlock(run, block, identity)
+	if prompt == "" {
+		return true, nil
 	}
-	denial := ""
-	for _, raw := range bytes.Split(tail, []byte("\n")) {
-		var d struct {
-			Sidechain bool `json:"isSidechain"`
-			Message   struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(raw, &d) != nil || d.Sidechain {
-			continue
-		}
-		var blocks []struct {
-			Type    string          `json:"type"`
-			IsError bool            `json:"is_error"`
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(d.Message.Content, &blocks) != nil {
-			continue // a plain text message
-		}
-		for _, b := range blocks {
-			if b.Type != "tool_result" {
-				continue
-			}
-			denial = ""
-			if b.IsError {
-				denial = denialLine(b.Content)
-			}
-		}
+	if err := json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": prompt}); err != nil {
+		return true, err
 	}
-	return denial
-}
-
-// denialLine is the guard message of a failed tool result (a string or a list of text blocks), from its first line:
-// bare, or behind Claude Code's "PreToolUse:<tool> hook error: [<command>]: " prefix. Command output that only quotes
-// a denial further down does not match.
-func denialLine(content json.RawMessage) string {
-	var text string
-	if json.Unmarshal(content, &text) != nil {
-		var parts []struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(content, &parts) != nil || len(parts) == 0 {
-			return ""
-		}
-		text = parts[0].Text
-	}
-	first, _, _ := strings.Cut(text, "\n")
-	if strings.HasPrefix(first, "PreToolUse:") {
-		_, first, _ = strings.Cut(first, "]: ")
-	}
-	if !strings.HasPrefix(first, guardDenial) {
-		return ""
-	}
-	return first
-}
-
-// readTail returns at most the last n bytes of the file. A line cut at the start does not parse and is skipped.
-func readTail(path string, n int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if st.Size() > n {
-		if _, err := f.Seek(-n, io.SeekEnd); err != nil {
-			return nil, err
-		}
-	}
-	return io.ReadAll(io.LimitReader(f, n))
+	r.recordGuardBlock(run, block, identity)
+	r.recordPrompt(run, "task", "nudge", prompt)
+	return true, nil
 }
 
 // gateHookTimeout is the timeout of the gate hook in assets/task.json.in: Claude Code ends the hook after it.
@@ -911,11 +836,14 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		run.HookStarted = ""
 		_ = r.Store.PutRun(run)
 	}()
+	if r.failBlocked(run) {
+		return nil
+	}
 	// No PR yet: the session is mid-work (often waiting for a background /code-review that wakes it again). Let it
 	// stop without a block; the runner's idle watch nudges a session that stays idle with no PR.
 	if t, err := r.Store.Task(run.Task); err == nil && t.PRURL == "" && r.findPR(run, t) == "" {
-		if r.failOnGuardBlock(run, h) {
-			return nil
+		if blocked, err := r.answerGuardStop(run, h, out); blocked {
+			return err
 		}
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no PR yet"}})
 		return nil
@@ -933,8 +861,8 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	if _, err := r.at(run).read(filepath.Join(run.Worktree, ".hivemill", "findings.json")); err != nil {
-		if r.failOnGuardBlock(run, h) {
-			return nil
+		if blocked, err := r.answerGuardStop(run, h, out); blocked {
+			return err
 		}
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no findings.json yet"}})
 		return nil
@@ -996,8 +924,8 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
-	return json.NewEncoder(out).Encode(map[string]string{"decision": "block",
-		"reason": fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))})
+	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
+	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

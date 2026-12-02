@@ -2,9 +2,9 @@ package ghx
 
 import (
 	"database/sql"
+	"encoding/json"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,16 +113,6 @@ func TestGitEnv(t *testing.T) {
 	}
 }
 
-func pyLoads(t *testing.T, row string) map[string]any {
-	t.Helper()
-	cmd := exec.Command("python3", "-I", "-c", "import json,sys; d=json.loads(sys.argv[1]); print(json.dumps([d['at'], d['ready'], d['why']]))", row)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("python3 json.loads(%q): %v", row, err)
-	}
-	return map[string]any{"out": strings.TrimSpace(string(out))}
-}
-
 func rawRow(t *testing.T, db *sql.DB, key string) string {
 	t.Helper()
 	var v string
@@ -132,8 +122,8 @@ func rawRow(t *testing.T, db *sql.DB, key string) string {
 	return v
 }
 
-// TestCacheRoundTrip: a Go-written judge_ci row parses in Python json.loads with keys at, ready, why; a
-// Python-written fixture row (testdata, json.dumps) is read by Go.
+// TestCacheRoundTrip retains the persisted JSON contract and reads historical
+// Python-written fixture rows without requiring Python at test runtime.
 func TestCacheRoundTrip(t *testing.T) {
 	db := newDB(t)
 	url := "https://github.com/o/r/pull/7"
@@ -144,9 +134,18 @@ func TestCacheRoundTrip(t *testing.T) {
 	if want := "{\"at\": 1700000000.5, \"ready\": true, \"why\": \"CI green \\u2014 ok\"}"; row != want {
 		t.Fatalf("row = %s want %s", row, want)
 	}
-	if out := pyLoads(t, row)["out"]; out != "[1700000000.5, true, \"CI green \\u2014 ok\"]" {
-		t.Fatalf("python read %s", out)
+	var storedCI struct {
+		At    float64 `json:"at"`
+		Ready bool    `json:"ready"`
+		Why   string  `json:"why"`
 	}
+	if err := json.Unmarshal([]byte(row), &storedCI); err != nil {
+		t.Fatal(err)
+	}
+	if storedCI.At != 1700000000.5 || !storedCI.Ready || storedCI.Why != "CI green — ok" {
+		t.Fatalf("stored judge_ci JSON: %+v", storedCI)
+	}
+
 	if c, ok := LoadJudgeCI(db, url, 1700000100); !ok || !c.Ready || c.Why != "CI green — ok" {
 		t.Fatalf("Go read of own row: %+v %v", c, ok)
 	}
@@ -186,10 +185,21 @@ func TestCacheRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	prow := rawRow(t, db, "prview:"+url)
-	out, err := exec.Command("python3", "-I", "-c", "import json,sys; d=json.loads(sys.argv[1]); print(d['at'], d['head'], d['pr']['number'])", prow).Output()
-	if err != nil || strings.TrimSpace(string(out)) != "1700000000.25 h1 7" {
-		t.Fatalf("python read of Go prview row: %q %v", out, err)
+	var storedPR struct {
+		At   float64 `json:"at"`
+		Head string  `json:"head"`
+		PR   struct {
+			Number int    `json:"number"`
+			Head   string `json:"headRefOid"`
+		} `json:"pr"`
 	}
+	if err := json.Unmarshal([]byte(prow), &storedPR); err != nil {
+		t.Fatal(err)
+	}
+	if storedPR.At != 1700000000.25 || storedPR.Head != "h1" || storedPR.PR.Number != 7 || storedPR.PR.Head != "h1" {
+		t.Fatalf("stored prview JSON: %+v", storedPR)
+	}
+
 	h1 := "h1"
 	if _, ok := LoadPRView(db, url, 1700000001, &h1, PRViewTTLDefault); !ok {
 		t.Fatal("Go read of own prview row failed")

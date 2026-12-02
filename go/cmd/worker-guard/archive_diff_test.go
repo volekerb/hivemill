@@ -4,9 +4,11 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"hash/crc32"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,19 +56,7 @@ func unicodePathExtra(stored, unicode string) []byte {
 	return append([]byte{0x75, 0x70, byte(len(body)), byte(len(body) >> 8)}, body...)
 }
 
-func pyBytes(t *testing.T, code string, in []byte) []byte {
-	t.Helper()
-	cmd := exec.Command("python3", "-I", "-c", code)
-	cmd.Stdin = bytes.NewReader(in)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("python3 helper: %v", err)
-	}
-	return out
-}
-
-func TestArchiveMemberListMatchesPythonHook(t *testing.T) {
-	hook := absHook(t)
+func TestArchiveRecordedVerdicts(t *testing.T) {
 	scratch, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -75,32 +65,29 @@ func TestArchiveMemberListMatchesPythonHook(t *testing.T) {
 	if err := os.Mkdir(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ok := archTar(t, "f", "d/g")
-	bad := archTar(t, "x/.git/config")
-	cut := func(b []byte, n int) []byte { return b[:n] }
-	bz := func(level string, b []byte) []byte {
-		return pyBytes(t, "import bz2,sys;sys.stdout.buffer.write(bz2.compress(sys.stdin.buffer.read(),"+level+"))", b)
+	// Exact baseline bytes, gzip-compressed for compact text fixtures. This retains
+	// malformed headers and Python tarfile edge cases without a Python dependency.
+	raw, err := os.ReadFile("testdata/archive_bytes.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	files := map[string][]byte{
-		"ok.tar": ok, "bad.tar": bad, "ok.tgz": nil, "cut513.tar": cut(archTar(t, "f", "g"), 513), "cut700.tar": cut(append(append([]byte{}, ok...), make([]byte, 400)...), 700),
-		"bz1.tar.bz2": bz("1", ok), "bz9.tar.bz2": bz("9", ok), "bzbad1.tar.bz2": bz("1", bad),
-		"lead0.tar": append(make([]byte, 512), ok...), "trail.tar": append(append([]byte{}, ok...), 'x', 'y', 'z'),
-		"nul.zip":   archZip(t, "x/.git\x00Q", nil),
-		"u7075.zip": archZip(t, "benign.txt", unicodePathExtra("benign.txt", ".git/config")),
-		"clean.zip": archZip(t, "f", nil), "empty.tar": nil, "junk.tar": []byte("not an archive at all"),
+	var compressed map[string][]byte
+	if err := json.Unmarshal(raw, &compressed); err != nil {
+		t.Fatal(err)
 	}
-	mk := func(format string, names ...string) []byte { // tarfile in the given format, so pax and GNU long headers appear
-		code := "import io,sys,tarfile;b=io.BytesIO();t=tarfile.open(fileobj=b,mode='w',format=tarfile." + format + ")\n" +
-			"for n in sys.stdin.read().split('\\n'):\n t.addfile(tarfile.TarInfo(n))\nt.close();sys.stdout.buffer.write(b.getvalue())"
-		return pyBytes(t, code, []byte(strings.Join(names, "\n")))
+	files := map[string][]byte{}
+	for name, data := range compressed {
+		z, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(z)
+		z.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = b
 	}
-	long := strings.Repeat("d/", 60)
-	files["pax.tar"] = mk("PAX_FORMAT", "f", long+".git/config")
-	files["paxok.tar"] = mk("PAX_FORMAT", "f", long+"g", "\u00e9t\u00e9")
-	files["gnu.tar"] = mk("GNU_FORMAT", "f", long+".git/config")
-	files["gnuok.tar"] = mk("GNU_FORMAT", long+"g")
-	files["cat.tar"] = append(append(append([]byte{}, ok...), make([]byte, 2048)...), bad...)
-	files["ok.tgz"] = pyBytes(t, "import gzip,sys;sys.stdout.buffer.write(gzip.compress(sys.stdin.buffer.read()))", ok)
 	for n, b := range files {
 		if err := os.WriteFile(filepath.Join(scratch, n), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -116,14 +103,18 @@ func TestArchiveMemberListMatchesPythonHook(t *testing.T) {
 		"tar -xf cat.tar -C " + out, "bash -c 'tar -xf bad.tar -C " + out + "'", "bash -c 'tar -xf ok.tar -C " + out + "'",
 	}
 	env := append(withTerms(t), "WORKER_GUARD_SCRATCH="+scratch, "FACTORY_HOME="+t.TempDir())
+	expected := []int{2, 2, 0, 0, 2, 2, 0, 0, 2, 0, 0, 0, 0, 2, 2, 2, 0, 0, 2, 2, 0, 2, 0, 2, 2, 0}
+	if len(cmds) != len(expected) {
+		t.Fatal("archive verdict count mismatch")
+	}
 	for _, role := range []string{"qa", "pm"} {
-		for _, c := range cmds {
+		for i, c := range cmds {
 			payload := []byte(`{"tool_name":"Bash","tool_input":{"command":` + jsonString(c) + `},"cwd":` + jsonString(scratch) + `}`)
 			code, stderr := call(t, payload, env, "--role", role)
-			pcode, pstderr := callPython(t, hook, payload, env, "--role", role)
-			if code != pcode || stderr != pstderr {
-				t.Errorf("%s %q: go exit %d %q, python exit %d %q", role, c, code, stderr, pcode, pstderr)
+			if code != expected[i] {
+				t.Errorf("%s case %d %q: exit %d %q want %d", role, i, c, code, stderr, expected[i])
 			}
+
 			if strings.Contains(stderr, "failing closed") {
 				t.Errorf("%s %q: hook error instead of a decision: %q", role, c, stderr)
 			}
@@ -137,8 +128,8 @@ func TestArchiveMemberListMatchesPythonHook(t *testing.T) {
 		"tar -xf paxok.tar -C " + out: 0, "tar -xf gnuok.tar -C " + out: 0,
 	} {
 		payload := []byte(`{"tool_name":"Bash","tool_input":{"command":` + jsonString(c) + `},"cwd":` + jsonString(scratch) + `}`)
-		if code, stderr := callPython(t, hook, payload, env, "--role", "qa"); code != want {
-			t.Errorf("python exit %d for %q, want %d (%s)", code, c, want, stderr)
+		if code, stderr := call(t, payload, env, "--role", "qa"); code != want {
+			t.Errorf("exit %d for %q, want %d (%s)", code, c, want, stderr)
 		}
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"factory/go/internal/hm"
 )
@@ -307,5 +309,148 @@ func TestTaskAddRefileOf(t *testing.T) {
 	c.ok("task", "cancel", "T-0001")
 	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, `depends ["T-0003"]`) {
 		t.Errorf("after cancel: %q", out)
+	}
+}
+
+// runFixture files two tasks in a fresh home and returns the store and event log the runner of that home uses.
+func runFixture(t *testing.T) (cli, *hm.SQLite, hm.Log) {
+	c, home := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "zz-test goal")
+	for _, title := range []string{"one", "two"} {
+		c.ok("task", "add", "--goal", "G-001", "--title", title, "--spec", "s", "--acceptance", "1. a - cmd:true => exit 0")
+	}
+	s, err := hm.OpenSQLite(filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return c, s, hm.Log{Path: filepath.Join(hm.LoadEnv().StateDir(), "events.jsonl")}
+}
+
+func putRun(t *testing.T, s *hm.SQLite, run *hm.Run) {
+	t.Helper()
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func block(t *testing.T, l hm.Log, task string, problems ...string) {
+	t.Helper()
+	if err := l.Emit("gate.blocked", &hm.Run{Task: task}, hm.Event{Data: map[string]any{"problems": problems}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTaskShowFailReasonAndLastGateBlock(t *testing.T) {
+	c, s, l := runFixture(t)
+	run := &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, Dispatched: time.Now().Add(-time.Minute).Format(time.RFC3339)}
+	putRun(t, s, run)
+	if out := c.ok("task", "show", "T-0001"); !strings.HasSuffix(out, "run: failed, round 1, no PR\n") {
+		t.Errorf("no reason, no block: %q", out)
+	}
+
+	run.FailReason = "gate blocked 3 times\nin round 1: " + strings.Repeat("x", 900)
+	putRun(t, s, run)
+	block(t, l, "T-0001", "older problem")
+	block(t, l, "T-0001", "criterion 1: exit 1\n\x1b[31mbo\x1b]8;;https://zz.test\x07om\x1b]8;;\x1b\\\x1b[0m\a "+strings.Repeat("y", 900), "no evidence")
+	block(t, l, "T-0002", "another task's problem")
+	out := c.ok("task", "show", "T-0001")
+	_, tail, _ := strings.Cut(out, "run: failed, round 1, no PR\n")
+	lines := strings.Split(strings.TrimSuffix(tail, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want a fail and a gate block line: %q", tail)
+	}
+	if !strings.HasPrefix(lines[0], "fail: gate blocked 3 times in round 1: xxx") || len(lines[0]) != len("fail: ")+600+len("...") {
+		t.Errorf("fail line (%d bytes): %q", len(lines[0]), lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "last gate block: ") || !strings.Contains(lines[1], " criterion 1: exit 1 boom yyy") ||
+		!strings.HasSuffix(lines[1], "y...; no evidence") {
+		t.Errorf("gate block line: %q", lines[1])
+	}
+
+	// a retried task keeps its id: the earlier attempt's blocks are not this run's
+	run.Dispatched, run.FailReason = time.Now().Add(time.Hour).Format(time.RFC3339), ""
+	putRun(t, s, run)
+	if out := c.ok("task", "show", "T-0001"); strings.Contains(out, "last gate block") || strings.Contains(out, "fail: ") {
+		t.Errorf("earlier attempt shown: %q", out)
+	}
+}
+
+func TestRunStatusOfOneRun(t *testing.T) {
+	c, s, _ := runFixture(t)
+	putRun(t, s, &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, GateBlocksTotal: 3, FailReason: "gate blocked 3 times"})
+	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Merging, Round: 2, PRURL: "https://github.com/zz-test/www/pull/7",
+		Machine: "box-a", MergeHold: "zz-test hold"})
+	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 judge 0 ci 0 on local no PR\nfail: gate blocked 3 times\n" {
+		t.Errorf("failed run: %q", out)
+	}
+	if out := c.ok("run", "status", "T-0002"); out != "T-0002 merging round 2 blocks 0 judge 0 ci 0 on box-a https://github.com/zz-test/www/pull/7\nhold: zz-test hold\n" {
+		t.Errorf("run with a PR: %q", out)
+	}
+	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Held, Round: 1, Flow: &hm.FlowState{State: "zz-held", Since: time.Now().Format(time.RFC3339), BudgetS: 600}})
+	if out := c.ok("run", "status", "T-0002"); !strings.Contains(out, "no PR zz-held 0/10\n") {
+		t.Errorf("held run: %q", out)
+	}
+	if out := c.ok("run", "status"); !strings.Contains(out, "T-0001") || !strings.Contains(out, "T-0002") {
+		t.Errorf("listing: %q", out)
+	}
+	if code, out, errs := c.run("", "run", "status", "T-0099"); code != 2 || out != "" || !strings.Contains(errs, "no run for T-0099") {
+		t.Errorf("unknown run: exit %d %q %q", code, out, errs)
+	}
+	if code, _, _ := c.run("", "run", "status", "T-0001", "extra"); code != 2 {
+		t.Errorf("bad id: exit %d, want 2", code)
+	}
+}
+
+func TestGateProblemsBounded(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 6, 1000} {
+		problems := make([]string, n)
+		for i := range problems {
+			problems[i] = strings.Repeat("界", 900)
+		}
+		got := gateProblems(problems)
+		if len(got) > 600 || !utf8.ValidString(got) {
+			t.Fatalf("%d problems: %d bytes, valid=%v", n, len(got), utf8.ValidString(got))
+		}
+		if n > 6 && !strings.Contains(got, "994 more") {
+			t.Fatalf("missing omitted count: %q", got)
+		}
+	}
+}
+
+func TestReleaseManualClosureRecordsTerminalEvent(t *testing.T) {
+	for _, status := range []string{"done", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			c, s, log := runFixture(t)
+			id, err := s.AddReleaseTask("G-001", "release", "", "blocked", "[]", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetRelease(id, "failed", ""); err != nil {
+				t.Fatal(err)
+			}
+			c.ok("task", "update", id, "--status", status)
+			events, err := log.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "release.closed"
+			if status == "cancelled" {
+				want = "task.cancelled"
+			}
+			found := false
+			for _, e := range events {
+				if e.TaskID == id && e.Event == "release.done" {
+					t.Fatal("manual closure claimed a verified upload")
+				}
+				if e.TaskID == id && e.Event == want && e.Data["manual"] == true {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing %s event", want)
+			}
+		})
 	}
 }

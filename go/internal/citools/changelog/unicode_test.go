@@ -3,8 +3,6 @@ package changelog
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"unicode/utf8"
 )
@@ -41,42 +39,24 @@ var unicodeSubjects = []string{
 	"KKeep (#26)",
 }
 
-func pyClassify(t *testing.T) (map[string]string, map[string]string) {
+func referenceClassifications(t *testing.T) (map[string]string, map[string]string) {
 	t.Helper()
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found: parity with ci/changelog.py not checked")
-	}
-	ciDir, err := filepath.Abs("../../../../ci")
+	o, err := os.ReadFile("testdata/unicode.json")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(ciDir, "changelog.py")); err != nil {
-		t.Skip("ci/changelog.py not found: parity not checked")
-	}
-	in, _ := json.Marshal(unicodeSubjects)
-	script := `
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import changelog as c
-out = {}
-for s in json.loads(sys.argv[2]):
-    sec = next((n for n, r in c.RULES if r.search(s)), "Changed")
-    clean = c.DATE.sub("", c.PR_SUFFIX.sub("", s)).strip() if c.PR_SUFFIX.search(s) else None
-    out[s] = [sec, clean]
-print(json.dumps(out))
-`
-	cmd := exec.Command(py, "-I", "-c", script, ciDir, string(in))
-	var o []byte
-	if o, err = cmd.Output(); err != nil {
-		t.Fatalf("python: %v", err)
 	}
 	var raw map[string][2]*string
 	if err := json.Unmarshal(o, &raw); err != nil {
 		t.Fatal(err)
 	}
 	sec, clean := map[string]string{}, map[string]string{}
+	if len(raw) != len(unicodeSubjects) {
+		t.Fatal("incomplete Unicode reference corpus")
+	}
 	for s, v := range raw {
+		if v[0] == nil {
+			t.Fatalf("missing classification for %q", s)
+		}
 		sec[s] = *v[0]
 		if v[1] != nil {
 			clean[s] = *v[1]
@@ -87,8 +67,8 @@ print(json.dumps(out))
 	return sec, clean
 }
 
-func TestUnicodeClassesMatchPython(t *testing.T) {
-	sec, clean := pyClassify(t)
+func TestUnicodeClassifications(t *testing.T) {
+	sec, clean := referenceClassifications(t)
 	for _, s := range unicodeSubjects {
 		if got := sectionOf(s); got != sec[s] {
 			t.Errorf("sectionOf(%q) = %s, python %s", s, got, sec[s])

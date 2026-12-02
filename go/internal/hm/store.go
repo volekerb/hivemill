@@ -21,10 +21,16 @@ type Task struct {
 	ID, Goal, Team, Title, Spec, Acceptance, Role, Status, DependsOn, Branch, Worktree, PRURL, Tier string
 	Project, RepoPath, GHRepo, Base                                                                 string
 	Priority                                                                                        sql.NullInt64
+	Kind                                                                                            string // KindRelease, or "" for a coding task
 }
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
+	LastGuardText                                             string `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
+	LastGuardBlock                                            string `json:",omitempty"` // identity of the last handled guard denial
+	GuardBlocks                                               int    `json:",omitempty"` // distinct denials, separate from judge rounds
+	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
+	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
@@ -62,6 +68,8 @@ type Run struct {
 	Rode       bool        `json:",omitempty"`
 	Car        *trainCar   `json:",omitempty"` // a merge asked of gh and not yet on the train
 	mergeStage string      // set by Merge for the flow state of this step
+	prRead     bool        // PR read attempted this pass, including failures
+	pr         *PR         // the PR as read in this pass, for status.json
 	// T3 auto-merge (merge.go)
 	Guarded    string `json:",omitempty"` // head and limits of the last merge.guarded event
 	Unattended bool   `json:",omitempty"` // the runner merges this T3 run without the owner
@@ -70,11 +78,13 @@ type Run struct {
 	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
 	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
 	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
-	LongPct        int    `json:",omitempty"`
-	LongResumed    string `json:",omitempty"`
-	LongSendFailed string `json:",omitempty"` // the first time that message could not be sent
-	HookStarted    string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
-	RescuedHead    string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	LongPct           int    `json:",omitempty"`
+	LongResumed       string `json:",omitempty"`
+	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
+	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
+	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
+	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -119,6 +129,7 @@ type Store interface {
 	AddSession(s Session) error
 	Sessions(task string) ([]Session, error)
 	RedMain(slug string) (map[string]any, bool)
+	SetRedMain(slug string, st map[string]any) error
 	SetRedMainFix(slug, task string) error
 	Close() error
 }
@@ -131,6 +142,7 @@ type SQLite struct {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS hm_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_run_history (task TEXT NOT NULL, dispatched TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task,dispatched));
 CREATE TABLE IF NOT EXISTS hm_runs (task TEXT PRIMARY KEY, state TEXT NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_sessions (sid TEXT PRIMARY KEY, task TEXT NOT NULL, role TEXT NOT NULL, agent TEXT, model TEXT,
   effort TEXT, started TEXT NOT NULL);
@@ -145,6 +157,8 @@ CREATE TABLE IF NOT EXISTS planner_work (id INTEGER PRIMARY KEY AUTOINCREMENT, k
   opened TEXT NOT NULL, delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, closed TEXT, close_reason TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS planner_work_open ON planner_work(kind, ref) WHERE closed IS NULL;
 CREATE TABLE IF NOT EXISTS hm_refile (task TEXT PRIMARY KEY, refile_of TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_release (task TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS hm_release_project (project TEXT PRIMARY KEY, cmd TEXT NOT NULL);
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
@@ -169,7 +183,51 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.ci_gate in %s: %w", path, err)
 	}
+	if err := addPRGateCmd(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add projects.pr_gate_cmd in %s: %w", path, err)
+	}
+	if err := addGoalTokenLimit(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add goals.token_limit in %s: %w", path, err)
+	}
+	if err := closeSentPlannerWork(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot close the sent planner work in %s: %w", path, err)
+	}
 	return &SQLite{db: db, Now: time.Now}, nil
+}
+
+// closeSentPlannerWork closes, once per DB, the open event rows of code that did not record delivery. That code opened an
+// event row only after typing it, so the planner has them already. Level rows stay: the next pass sends or clears them.
+func closeSentPlannerWork(db *sql.DB) error {
+	const mark = "meta:planner_sent_closed"
+	var done int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM hm_config WHERE key=?`, mark).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT OR IGNORE INTO hm_config(key,value) VALUES(?,'1')`, mark)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err // another process did it first
+	}
+	args := []any{time.Now().Format("2006-01-02T15:04:05-07:00")}
+	for kind := range plannerLevelKinds {
+		args = append(args, kind)
+	}
+	if _, err := tx.Exec(`UPDATE planner_work SET closed=?, close_reason='sent_before_upgrade'
+		WHERE closed IS NULL AND delivered IS NULL AND attempts=0 AND kind NOT IN (?`+
+		strings.Repeat(",?", len(plannerLevelKinds)-1)+`)`, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // addCIGate adds projects.ci_gate (” = the factory's judge_ci_gate) to a factory DB that has the table without it.
@@ -186,18 +244,33 @@ func addCIGate(db *sql.DB) error {
 	return err
 }
 
+// addPRGateCmd adds projects.pr_gate_cmd (empty = PR heads run gate_cmd) to a factory DB that has the table without it.
+func addPRGateCmd(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='pr_gate_cmd'),0) FROM pragma_table_info('projects')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN pr_gate_cmd TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
+	}
+	return err
+}
+
 func (s *SQLite) Close() error { return s.db.Close() }
 
 func (s *SQLite) now() string { return s.Now().Format("2006-01-02T15:04:05-07:00") }
 
 const taskCols = `t.id, t.goal_id, COALESCE(t.team_id,''), t.title, COALESCE(t.spec,''), COALESCE(t.acceptance,''), t.role, t.status,
  t.depends_on, COALESCE(t.branch,''), COALESCE(t.worktree,''), COALESCE(t.pr_url,''), COALESCE(t.tier,''), COALESCE(g.project_id,''),
- COALESCE(p.repo_path,''), COALESCE(p.gh_repo,''), COALESCE(p.base_branch,'main'), t.priority`
+ COALESCE(p.repo_path,''), COALESCE(p.gh_repo,''), COALESCE(p.base_branch,'main'), t.priority,
+ COALESCE((SELECT 'release' FROM hm_release hr WHERE hr.task=t.id),'')`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
 	err := sc.Scan(&t.ID, &t.Goal, &t.Team, &t.Title, &t.Spec, &t.Acceptance, &t.Role, &t.Status, &t.DependsOn, &t.Branch,
-		&t.Worktree, &t.PRURL, &t.Tier, &t.Project, &t.RepoPath, &t.GHRepo, &t.Base, &t.Priority)
+		&t.Worktree, &t.PRURL, &t.Tier, &t.Project, &t.RepoPath, &t.GHRepo, &t.Base, &t.Priority, &t.Kind)
 	return &t, err
 }
 
@@ -325,6 +398,13 @@ func (s *SQLite) Cfg(key string) string {
 		return v
 	}
 	return Defaults[key]
+}
+
+// CfgStored is the value set for key, without the default.
+func (s *SQLite) CfgStored(key string) (string, bool) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM hm_config WHERE key=?`, key).Scan(&v)
+	return v, err == nil
 }
 
 // CfgErr is Cfg for a gate that must fail closed: only a missing row falls back to Defaults, a read error is returned.
@@ -524,6 +604,21 @@ func (s *SQLite) RedMain(slug string) (map[string]any, bool) {
 	return m, true
 }
 
+// SetRedMain stores the repo's red-main record; nil clears it.
+func (s *SQLite) SetRedMain(slug string, st map[string]any) error {
+	if st == nil {
+		_, err := s.db.Exec(`DELETE FROM config WHERE key=?`, "red_main:"+slug)
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"red_main:"+slug, string(b))
+	return err
+}
+
 // SetRedMainFix names the task that may merge while the repo's main is red (what `factory redmain fix` does).
 func (s *SQLite) SetRedMainFix(slug, task string) error {
 	m, ok := s.RedMain(slug)
@@ -569,6 +664,12 @@ func (s *SQLite) EnqueuePlannerWork(kind, ref string) error {
 	return err
 }
 
+// RedeliverPlannerWork marks the open row of (kind, ref) as not delivered, so the next wake carries it again.
+func (s *SQLite) RedeliverPlannerWork(kind, ref string) error {
+	_, err := s.db.Exec(`UPDATE planner_work SET delivered=NULL WHERE kind=? AND ref=? AND closed IS NULL`, kind, ref)
+	return err
+}
+
 // OpenPlannerWork lists the open rows, oldest first.
 func (s *SQLite) OpenPlannerWork() ([]PlannerWork, error) {
 	rows, err := s.db.Query(`SELECT id,kind,ref,opened,COALESCE(delivered,''),attempts FROM planner_work WHERE closed IS NULL ORDER BY id`)
@@ -585,6 +686,17 @@ func (s *SQLite) OpenPlannerWork() ([]PlannerWork, error) {
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+// DeliverPlannerWork records that the open rows ids were typed to the planner at `at`.
+func (s *SQLite) DeliverPlannerWork(ids []int64, at time.Time) error {
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE planner_work SET delivered=?, attempts=attempts+1 WHERE id=? AND closed IS NULL`,
+			at.Format(time.RFC3339), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ClosePlannerWork closes the open rows ids with a reason. It changes nothing and fails when any id is unknown or already closed.
@@ -625,7 +737,8 @@ CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, repo_path TEXT, gh_repo TEXT,
   base_branch TEXT NOT NULL DEFAULT 'main', auto_merge INTEGER NOT NULL DEFAULT 1,
   notes TEXT, created TEXT NOT NULL, required_checks TEXT NOT NULL DEFAULT '', gate_cmd TEXT NOT NULL DEFAULT '',
-  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '');
+  gate_count_cmd TEXT NOT NULL DEFAULT '', gate_timeout_s INTEGER NOT NULL DEFAULT 3600, ci_gate TEXT NOT NULL DEFAULT '',
+  pr_gate_cmd TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS goals (
   id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), title TEXT NOT NULL,
   intent TEXT, success_criteria TEXT, status TEXT NOT NULL DEFAULT 'proposed',
@@ -743,19 +856,28 @@ var GoalStatuses = []string{"proposed", "planning", "active", "blocked", "done",
 
 // NewGoal files an active goal in an existing project with the next free G-NNN id.
 func (s *SQLite) NewGoal(project, title, intent, criteria string, priority int) (string, error) {
+	return s.newGoal(s.db, project, title, intent, criteria, priority)
+}
+
+type goalWriter interface {
+	QueryRow(string, ...any) *sql.Row
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func (s *SQLite) newGoal(q goalWriter, project, title, intent, criteria string, priority int) (string, error) {
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM projects WHERE id=?`, project).Scan(&n); err != nil {
+	if err := q.QueryRow(`SELECT count(*) FROM projects WHERE id=?`, project).Scan(&n); err != nil {
 		return "", err
 	}
 	if n == 0 {
 		return "", fmt.Errorf("%w: no project %s (`hivemill project add`)", ErrRefused, project)
 	}
 	var max sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM goals WHERE id LIKE 'G-%'`).Scan(&max); err != nil {
+	if err := q.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM goals WHERE id LIKE 'G-%'`).Scan(&max); err != nil {
 		return "", err
 	}
 	id := fmt.Sprintf("G-%03d", max.Int64+1)
-	_, err := s.db.Exec(`INSERT INTO goals(id,project_id,title,intent,success_criteria,status,priority,requested_by,created,updated)
+	_, err := q.Exec(`INSERT INTO goals(id,project_id,title,intent,success_criteria,status,priority,requested_by,created,updated)
 		VALUES(?,?,?,NULLIF(?,''),NULLIF(?,''),'active',?,'owner',?,?)`, id, project, title, intent, criteria, priority, s.now(), s.now())
 	return id, err
 }
@@ -810,8 +932,34 @@ func (s *SQLite) SetGoalStatus(id, status string) error {
 // AddTask files a coder task in an existing goal with the next free T-NNNN id. status is todo or draft. refileOf, when
 // given and not empty, is the task this one files again.
 func (s *SQLite) AddTask(goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf ...string) (string, error) {
+	of := ""
+	if len(refileOf) > 0 {
+		of = refileOf[0]
+	}
+	return s.addTask(goal, title, spec, acceptance, status, dependsOn, priority, of, false)
+}
+
+// AddReleaseTask files a task of kind release.
+func (s *SQLite) AddReleaseTask(goal, title, spec, status, dependsOn string, priority int) (string, error) {
+	return s.addTask(goal, title, spec, "", status, dependsOn, priority, "", true)
+}
+
+func (s *SQLite) addTask(goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf string, release bool) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	id, err := s.addTaskTx(tx, goal, title, spec, acceptance, status, dependsOn, priority, refileOf, release)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+func (s *SQLite) addTaskTx(tx *sql.Tx, goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf string, release bool) (string, error) {
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, goal).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, goal).Scan(&n); err != nil {
 		return "", err
 	}
 	if n == 0 {
@@ -821,25 +969,25 @@ func (s *SQLite) AddTask(goal, title, spec, acceptance, status, dependsOn string
 		dependsOn = "[]"
 	}
 	var max sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM tasks WHERE id LIKE 'T-%'`).Scan(&max); err != nil {
+	if err := tx.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM tasks WHERE id LIKE 'T-%'`).Scan(&max); err != nil {
 		return "", err
 	}
 	id := fmt.Sprintf("T-%04d", max.Int64+1)
-	tx, err := s.db.Begin() // a task is never filed without its re-file link
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,role,status,depends_on,created,updated,priority)
 		VALUES(?,?,?,?,?,'coder',?,?,?,?,?)`, id, goal, title, spec, acceptance, status, dependsOn, s.now(), s.now(), priority); err != nil {
 		return "", err
 	}
-	if len(refileOf) > 0 && refileOf[0] != "" {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO hm_refile(task,refile_of) VALUES(?,?)`, id, refileOf[0]); err != nil {
+	if release {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO hm_release(task) VALUES(?)`, id); err != nil {
 			return "", err
 		}
 	}
-	return id, tx.Commit()
+	if refileOf != "" {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO hm_refile(task,refile_of) VALUES(?,?)`, id, refileOf); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 // Tasks lists tasks of one goal and/or one status ("" = any), by id.
@@ -1023,4 +1171,90 @@ func (s *SQLite) CloseAlert(kind, ref string) error {
 func (s *SQLite) CloseAlertKind(kind string) error {
 	_, err := s.db.Exec(`UPDATE owner_alert_feed SET closed=? WHERE kind=? AND closed IS NULL`, s.now(), kind)
 	return err
+}
+
+// ReleaseCmd is the project's release_cmd ("" = none).
+func (s *SQLite) ReleaseCmd(project string) (string, error) {
+	var cmd string
+	err := s.db.QueryRow(`SELECT cmd FROM hm_release_project WHERE project=?`, project).Scan(&cmd)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return cmd, err
+}
+
+// SetReleaseCmd sets the project's release_cmd; "" drops it.
+func (s *SQLite) SetReleaseCmd(project, cmd string) error {
+	if cmd == "" {
+		_, err := s.db.Exec(`DELETE FROM hm_release_project WHERE project=?`, project)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO hm_release_project(project,cmd) VALUES(?,?)`, project, cmd)
+	return err
+}
+
+// Release is the state and the summary JSON of a release task.
+func (s *SQLite) Release(task string) (state, result string, err error) {
+	err = s.db.QueryRow(`SELECT state, result FROM hm_release WHERE task=?`, task).Scan(&state, &result)
+	return state, result, err
+}
+
+// SetRelease writes the state and the summary JSON of a release task.
+func (s *SQLite) SetRelease(task, state, result string) error {
+	_, err := s.db.Exec(`UPDATE hm_release SET state=?, result=? WHERE task=?`, state, result, task)
+	return err
+}
+
+// ClaimRelease moves a queued release to running; false when it was not queued.
+func (s *SQLite) ClaimRelease(task string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE hm_release SET state=? WHERE task=? AND state=?`, releaseRunning, task, releaseQueued)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// LiveReleases are the release tasks that are queued or running.
+func (s *SQLite) LiveReleases() ([]string, error) {
+	rows, err := s.db.Query(`SELECT task FROM hm_release WHERE state IN (?,?) ORDER BY task`, releaseQueued, releaseRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// AddReleaseBucketTask creates the recurring goal and its task atomically.
+// A refused task cannot leave an empty active goal for the planner to refill.
+func (s *SQLite) AddReleaseBucketTask(project, title, spec, status, depends string, priority int) (string, string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", "", err
+	}
+	defer tx.Rollback()
+	var goal string
+	err = tx.QueryRow(`SELECT id FROM goals WHERE project_id=? AND title='Releases' AND intent='release builds' AND status='active' ORDER BY id LIMIT 1`, project).Scan(&goal)
+	if errors.Is(err, sql.ErrNoRows) {
+		goal, err = s.newGoal(tx, project, "Releases", "release builds", "", 2)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	id, err := s.addTaskTx(tx, goal, title, spec, "", status, depends, priority, "", true)
+	if err != nil {
+		return "", "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", err
+	}
+	return id, goal, nil
 }

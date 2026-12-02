@@ -31,7 +31,7 @@ mismatch, unreadable count). A project is in local mode once `gate_cmd` is set.
 6. `projects.gate_cmd` (from the DB, never from a script in the PR tree) runs through `bash -c` in that worktree in its own
    process group, output to `logs/gate/<id>.log`. After `gate_timeout_s` (default 3600) the whole group is killed: status
    `error`. The child gets no `FACTORY_AGENT`, no gh/ssh credentials, a scratch empty `FACTORY_HOME`, `FACTORY_MAIN` (the checkout
-   running `bin/factory`, for `$FACTORY_MAIN/ci/test_count_gate.py`) and `FACTORY_TEST_SLOT_HELD=1` (the suite must not take a
+   running the gate, for trusted tools and configuration) and `FACTORY_TEST_SLOT_HELD=1` (the suite must not take a
    second slot).
 7. If `gate_count_cmd` is set, it prints the test count as its last line; it runs on the head and on the verified main (a second
    worktree; cached per main sha). An unreadable count is `error`, never `pass`. Without it, `gate show` says "not counted".
@@ -42,15 +42,38 @@ A head that does not contain the verified main still runs; the row's note says t
 
 ## Sharded suite
 
+Since T-2255 the remote gate and CI do not run the Python suite; this section applies only to a project `gate_cmd` that
+still calls `tests/gate_shards.py`.
+
 `tests/gate_shards.py` runs the full suite as N parallel `ci/shard.py` processes in the one worktree and under the one slot,
 verifies that every module ran once, sums the test count and prints wall and CPU seconds (also in `$GATE_REPORT_DIR/summary.json`,
 which the runner copies into the row's note and into `test_count` when there is no `gate_count_cmd`). Use it in the gate command
 from the main checkout, so a PR cannot edit it: `python3 $FACTORY_MAIN/tests/gate_shards.py`. N is `gate_shards` (default 4)
-capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. Example for factory:
+capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. `slowest` in `summary.json` lists the 20
+slowest modules of the readable shard reports, slowest first, also printed as `gate slowest: <seconds> s <module>`. Example for factory:
 `python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py && <go vet/test/build>`.
 
 Known limit: the shards run the PR tree's own `ci/shard.py` (only the wrapper and the command are fixed), so the gate trusts the
 PR's test runner, as CI did. The cache key is (project, head sha, main sha, `gate_cmd`).
+
+## Native PR validation
+
+The retired Python PR gate has been replaced by native validation. From the
+committed PR worktree:
+
+    hivemill affected --base origin/main --run
+    hivemill affected --base origin/main --list
+
+The command tests all Go packages in the root or nested `go/` module, including
+reverse dependencies and external test packages. List mode prints `./...` and
+runs nothing. A deadline or incomplete test run is a failure, never a pass left
+for CI to decide. See [testing.md](testing.md#native-affected-test-command).
+
+For factory merge decisions, configure the project gate to use the owner-installed
+`ci/local_go_gate.sh` outside the PR checkout. That gate checks formatting and vet,
+runs Go tests through the baseline comparison helper, and reports infrastructure
+or baseline failures distinctly from regressions. Project gates for other languages
+continue to use their explicitly configured command.
 
 ## Config
 
@@ -70,7 +93,7 @@ In local mode:
 
 - `factory judge --merge` (`local_gate_problems`): the latest `gate_runs` row of this exact PR head decides. No row, `queued`,
   `running`, `fail`, `error` refuse; a pass never carries across a head change. A pass is also refused when its test count is below
-  main's and the PR body has no `tests-removed: <reason>` line (same bypass line as `ci/test_count_gate.py`). GitHub checks
+  main's and the PR body has no `tests-removed: <reason>` line (same bypass line as `ci-test-count-gate check`). GitHub checks
   are read with `local_checks_problems` (T-1634), not `checks_ok`; see "GitHub checks in local mode" below. With no run yet
   the judge enqueues one and waits (`judge_ci_wait_s`) for it, like it waits for CI.
 - A stale head is refreshed by the judge as before; it then enqueues a gate run for the new head and exits `REQUEUED` without
@@ -112,7 +135,8 @@ the judge uses the GitHub-checks path and no `gate_runs` row is read or written 
 To make factory local with one GitHub smoke check (director/owner decision, not done by T-1634):
 
 ```
-factory project update factory --gate-cmd 'python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py'
+factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh' \
+    --gate-count-cmd 'bash $FACTORY_MAIN/ci/remote_gate.sh --count'
 factory project update factory --required-checks smoke
 factory config gate_fast_projects ''   # else every gate run is the fast command, not the full suite
 ```
@@ -156,7 +180,7 @@ The flip is proven end to end by `tests/test_gate_sandbox.py` `FlagRollback.test
 
 ## Remote gate over ssh (T-1633)
 
-`ci/remote_gate.sh` runs the coverage of `.github/workflows/tests.yml` for the gate tree on a remote ssh host
+`ci/remote_gate.sh` runs the Go coverage of `.github/workflows/tests.yml` for the gate tree on a remote ssh host
 (`GATE_REMOTE_HOST`, an ssh alias; a 16-CPU test box) instead of on this box. Set it from the main checkout, so a PR cannot edit its own gate:
 
     factory project update factory --gate-cmd 'GATE_REMOTE_HOST=<alias> bash $FACTORY_MAIN/ci/remote_gate.sh' \
@@ -164,11 +188,11 @@ The flip is proven end to end by `tests/test_gate_sandbox.py` `FlagRollback.test
 
 and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 
-- **What runs**: the script header maps each step to its tests.yml job: py_compile, `factory --help`, the unittest shards
-  (`tests/gate_shards.py` from the main checkout, which also verifies every module ran once), go gofmt / vet /
-  `test -race` / build, guard-unittest (3 shards, `GUARD_IMPL=diff`), guard-diff, guard-self-compare,
-  guard-evaluator-home-loosen, guard-equiv (4 strict Go shards), guard-equiv-rest and docs-check. It is stronger than CI:
-  no tier (everything runs every time, no affected-only or docs-only lane) and the guard path filters are not applied.
+- **What runs**: the script header maps each step to its tests.yml job: toolchain, go module download / gofmt / vet /
+  `test -race` / build, guard-build (`cmd/worker-guard` alone, `GOPROXY=off`) and docs-check (`ci-tier docs-check`, built
+  from the base tree), repository hygiene and the generic scrub scan. Python unittest shards are not invoked;
+  some Go parity tests still call Python references until their removal lands. It is stronger than CI:
+  no tier (everything runs every time) and always `-race`.
   Not covered: ci-tier (nothing to classify) and the test-count gate (the runner does it with `--count`).
   `--plan` prints the steps.
 - **What is shipped**: the tracked files of the gate tree (`git ls-files -z | tar --null --no-recursion -T -`; not
@@ -177,18 +201,20 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   and that nothing is staged, modified or deleted, and refuses otherwise. `git archive` of the base (merge base of HEAD with
   `refs/factory-judge/main`, else `origin/main`; its parent when that is HEAD itself; no merge base is refused;
   `GATE_BASE` overrides) for the jobs that compare with the
-  base, and three files of the main checkout (`ci/remote_gate_driver.sh`, `tests/gate_shards.py`, `ci/test_count_gate.py`).
+  base, and one file of the main checkout (`ci/remote_gate_driver.sh`).
   Nothing else: no `.git`, gh token, `~/.ssh`, `~/.claude` or factory DB. ssh runs with `BatchMode=yes`, `SendEnv=-*`,
   no agent or port forwarding, and the remote side starts under `env -i` with an explicit allow-list (`HOME`, `TMPDIR`,
   `FACTORY_HOME` all inside the run dir, `GATE_SHARDS`, Go cache paths, `PATH`). A dirty tree is refused before any ssh.
   On the remote host the history is rebuilt as two commits (base, head) so `git diff <base> HEAD` works as in CI's checkout.
 - **Cores and RAM** (T-1679): at most 8 CPUs: the remote driver runs under `taskset -c 0-7` and `nice -n 5`, and
-  `GOMAXPROCS` is capped at 8. The job count (unittest shards via `GATE_SHARDS`, `go test -p`, guard jobs at once, each
-  in its own copy of the tree) is `min(GATE_SHARDS, CPUs, MemAvailable / 2048 MiB, MemTotal / 2560 MiB)`, at least 1,
+  `GOMAXPROCS` is capped at 8. The job count (`go test -p`) is
+  `min(GATE_SHARDS, CPUs, MemAvailable / 2048 MiB, MemTotal / 2560 MiB)`, at least 1,
   read when the run starts: 4 on an 8-CPU / 12 GB host, 8 on a 16-CPU / 64 GB host. A CPU-only cap of 8 drove this
   8-CPU / 12 GB box to load 30 with swap full. `remote_gate_driver.sh --jobs <cores> <shards> <meminfo file>` prints
   the cap. The summary line reports peak CPU, used RAM, load1 and used swap (and swap at the start).
-- **One run at a time**: `flock` on `~/factory-gate/.lock` on the remote host; a second run prints that it waits and waits.
+- **One run at a time**: the trusted Go `gate-supervisor` holds `~/factory-gate/.lock`; queued runs wait without replacing its inode. The driver builds the standard-library-only supervisor from the trusted checkout's shipped source with the host Go toolchain.
+- **Lifetime**: the supervisor watches the run directory and caller identity (PID plus start time), including the nearest sshd ancestor for remote mode. Local mode additionally watches the invoking script. Connection sharing is disabled. `GATE_TIMEOUT_S` (default 3600) starts when the lock is acquired, excluding queue time, using a monotonic timer. Cancellation or timeout terminates the owned process group; Linux subreaper adoption also catches descendants that start separate sessions. Adopted descendants are killed and reaped before the lock is released. Normal exits clean up leftover descendants too. The owned run directory is removed afterwards.
+- **Recovery boundary**: existing legacy holders are allowed to finish; this does not forcibly take over their lock. If the supervisor itself is killed with SIGKILL, surviving children deliberately retain the lock rather than permit overlapping gates. An uninterruptible kernel task can also delay release. Those cases still require operator recovery after verifying process ownership. This supervisor is process-lifetime management, not a sandbox against hostile code.
 - **Run dir** (T-1679): each run has its own `<root>/fg-XXXXXX` (`mktemp -d`) on the gate host, with `HOME`, `TMPDIR`,
   `GOTMPDIR` (go test's build temp) and `FACTORY_HOME` inside it. `<root>` is the first of `/var/tmp`, `/tmp` that is
   on disk, not tmpfs (`remote_gate_driver.sh --pick-root`): a run writes about 1 GB, and on a host whose `/tmp` is a
@@ -205,13 +231,15 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - **Local mode**: `GATE_REMOTE_HOST=local` runs the same driver on the box that runs `factory gate run`, with no ssh.
   Use it when the runner already is on the test host. Shipping, `env -i`, the CPU and RAM cap, the lock and cleanup are
   the same; the run dir is `<root>/fg-XXXXXX` and the lock is the caller's `~/factory-gate/.lock`.
-- **Count**: `--count` prints `ci/test_count_gate.py count .` of the gate tree as its last line, locally (no ssh).
+- **Count**: `--count` prints the Go test count of the gate tree (lines matching `^func Test` in the tracked
+  `go/**/*_test.go`) as its last line, locally (no ssh). A count of main taken before T-2255 was a Python count: do not
+  compare the two.
 - **Sandbox**: the remote gate needs the network, so it needs `gate_sandbox 0` (the box has no network). The runner
   already passes what ssh needs: it strips `SSH_AUTH_SOCK` but keeps `HOME`, so ssh reads `~/.ssh/config` and the key
   file directly; the key for the remote host must therefore be a file key usable without an agent.
 - **Access**: this box needs a `Host <alias>` ssh client entry and its key in the remote host's `authorized_keys`.
   `GATE_REMOTE_HOST` is set in the DB `gate_cmd`, never in this repo, and is refused unless it is a plain host name.
-- **Toolchain on the remote host**: the `toolchain` step fails unless python3 is 3.13, `go env GOVERSION` equals the
+- **Toolchain on the remote host**: the `toolchain` step fails unless `go env GOVERSION` equals the
   `toolchain` line of `go/go.mod`, and zsh and gcc (cgo for `-race`) exist. It never installs anything.
 - **Trust limit**: the remote side has no sandbox. PR code runs as the remote ssh user, so it can write the shared Go
   caches (`~/go/pkg/mod`, `~/.cache/factory-gate/go-build`) and the Go toolchain under `~/.local/go` (reached through the
@@ -227,7 +255,9 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - `GATE_RUN_ROOTS="/var/tmp /tmp"` (space separated) overrides the run root candidates; the pick still needs a disk-backed,
   socket-short dir.
 - The `toolchain` step log has an `nsbox:` line: user namespaces available (nsbox-dependent tests run) or unavailable with
-  the reason (those tests skip with `user namespaces unavailable`). Tests: `tests/test_gate_shards.py`.
+  the reason (those tests skip with `user namespaces unavailable`). Native preflight, run-root selection (disk preference and socket-path limits), and sandbox availability diagnostics are tested in `go/internal/citools/remotegate`; process lifetime and locking are tested in
+  `go/cmd/gate-supervisor`. The remaining Python transport tests in `tests/test_gate_shards.py` still describe the
+  pre-T-2255 execution fixture and are not run. Invalid timeout values are rejected before contacting a host.
 
 ## Gate on push, the merge signal (T-1828, M41466)
 
@@ -245,3 +275,15 @@ For a project with a non-empty `gate_cmd`, the tick (`gate_push_tick`, once a mi
 
 The director's merge-ready report to the boss lists: reviewer PASS, QA PASS, local gate PASS on head <sha> (roles/director.md S4).
 A project with an empty `gate_cmd` is unchanged.
+
+## `pr_gate_cmd` (PR heads) and `gate_cmd` (main)
+
+For `ci_gate none` projects (native Go runner, see `docs/judge-ci-gate.md`), `projects.pr_gate_cmd` is an optional command that tests a PR head instead of `gate_cmd`; main still runs the full `gate_cmd` after each merge. Empty means PR heads run `gate_cmd`. It shares `gate_timeout_s`. The DB column is added on the first open by the native runner.
+
+Owner switch (not done by any task; run it once after merge, per project). Replace `make test-pr` with the project's tested focused command:
+
+    sqlite3 "$FACTORY_DB" "UPDATE projects SET pr_gate_cmd='make test-pr' WHERE id='<project>'"
+
+Switch off: `UPDATE projects SET pr_gate_cmd='' WHERE id='<project>'`. A change drops the queued or finished PR job of the old command.
+
+Cached local results include the tested command and timeout. Changing either makes the PR pending until the new command passes; older results without this provenance are tested again. Existing infrastructure and exhausted-timeout holds still require owner recovery.

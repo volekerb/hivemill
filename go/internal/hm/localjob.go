@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -49,8 +51,12 @@ type ciJob struct {
 	Dropped bool `json:",omitempty"`
 	// TimedOut: killed at its limit; exit 124 is still to be written if the result file is missing
 	TimedOut bool `json:",omitempty"`
+	// Timeouts: the earlier runs of this job that ended at the limit and were queued again
+	Timeouts int `json:",omitempty"`
 	// StartLost: the machine stopped answering during a start, so a process may run there that no pid here names
 	StartLost bool `json:",omitempty"`
+	// Main: the project whose main head this job tests (mainci.go); it has no run
+	Main string `json:",omitempty"`
 }
 
 const (
@@ -240,7 +246,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 	case j.Machine != "":
 		rcFile := path.Join(j.RDir, "rc")
 		script := fmt.Sprintf("mkdir -p %[1]s && rm -f %[2]s && cd %[3]s || exit 1\n", shlex.Quote(j.RDir), shlex.Quote(rcFile),
-			shlex.Quote(j.Checkout)) + remoteCleanEnv + "\nnohup $(command -v setsid) bash -c " +
+			shlex.Quote(j.Checkout)) + remoteCleanEnv + "export " + gateTimeoutValue(time.Duration(j.LimitS)*time.Second) + ";\nnohup $(command -v setsid) bash -c " +
 			quoteAll([]string{ciWrapper, "hivemill-localci", j.Cmd, rcFile}) + " >" + shlex.Quote(path.Join(j.RDir, "log")) +
 			" 2>&1 </dev/null &\necho $! >" + shlex.Quote(path.Join(j.RDir, "pid")) + "\necho $!"
 		rc, out, errs := p.rsh("", 60*time.Second, script)
@@ -256,7 +262,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 			return fail("%v", err)
 		}
 	default:
-		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), jobEnv(),
+		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(jobEnv(), time.Duration(j.LimitS)*time.Second),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)
 		if err != nil {
 			return fail("%v", err)
@@ -429,8 +435,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	running := map[string]int{}
 	down := map[string]error{}
 	var queued []*ciJob
+	mainBusy := map[string]bool{} // at most one main job per project runs
 	unknown := func(j *ciJob, err error) {
 		running[j.Machine]++ // unknown counts as running
+		mainBusy[j.Main] = true
 		errs[j.key()] = err
 		if j.Machine != "" {
 			down[j.Machine] = err
@@ -451,31 +459,48 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			}
 			continue
 		}
-		st, _, err := r.ciJobState(j)
+		st, rc, err := r.ciJobState(j)
 		if err != nil {
 			unknown(j, err)
 			continue
 		}
 		switch st {
+		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
+			if r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+				queued = append(queued, j)
+			}
 		case jobRunning:
 			limit := time.Duration(j.LimitS) * time.Second
 			if time.Since(j.Started) < limit {
 				running[j.Machine]++
+				mainBusy[j.Main] = true
+				continue
+			}
+			// Persist the timeout before killing: a lost reply must not reset its retry budget.
+			j.TimedOut = true
+			if err := r.saveCIJob(j); err != nil {
+				unknown(j, err)
 				continue
 			}
 			if err := r.killCIJob(j); err != nil {
 				unknown(j, err)
 				continue
 			}
-			j.TimedOut = true
-			_ = r.saveCIJob(j)
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
+			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+				queued = append(queued, j)
 			}
 		case jobGone:
-			if j.TimedOut { // killed at its limit, and 124 did not get written then: never a restart
+			if j.TimedOut { // a lost kill reply may have left children behind
+				if err := r.killCIOrphans(j); err != nil {
+					unknown(j, err)
+					continue
+				}
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
+				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+					queued = append(queued, j)
 				}
 				continue
 			}
@@ -486,7 +511,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			if j.Restarts > 0 {
 				j.Failed = "the local gate job ended twice without a result"
 			} else {
-				j.Restarts, j.Rank, j.Started, j.PID = 1, -1, time.Time{}, 0
+				j.Restarts, j.Started, j.PID = 1, time.Time{}, 0
+				if j.Main == "" { // a main job stays behind the judged runs
+					j.Rank = -1
+				}
 				queued = append(queued, j)
 				r.printf("%s: the local gate job is gone without a result; starting it again\n", j.Task)
 			}
@@ -496,19 +524,14 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			queued = append(queued, j)
 		}
 	}
-	slices.SortStableFunc(queued, func(a, b *ciJob) int {
-		if a.Rank != b.Rank {
-			return a.Rank - b.Rank
-		}
-		return a.Order.Compare(b.Order)
-	})
-	limit := max(1, cfgInt(r.Store, "local_ci_jobs"))
+	r.sortQueuedCIJobs(queued)
 	for _, j := range queued {
 		if err := down[j.Machine]; err != nil {
 			errs[j.key()] = err
 			continue
 		}
-		if running[j.Machine] >= limit {
+		limit := r.localCIJobs(j.Machine)
+		if running[j.Machine] >= limit || (j.Main != "" && mainBusy[j.Main]) {
 			continue
 		}
 		if err := r.startCIJob(j); err != nil {
@@ -530,9 +553,170 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		if st, _, err := r.ciJobState(j); err != nil || st == jobRunning {
 			running[j.Machine]++
+			mainBusy[j.Main] = true
 		}
 	}
 	return errs
+}
+
+// localCIFallbackJobs is the slot count of a machine that auto could not read.
+const localCIFallbackJobs = 1
+
+// localCISizeTTL is how long one reading of a machine's cpus and free memory stays in use.
+const localCISizeTTL = time.Minute
+
+type machineSize struct {
+	at        time.Time
+	cpus, kib int
+	failed    bool
+}
+
+var (
+	machineSizeMu    sync.Mutex
+	machineSizeCache = map[string]machineSize{}
+	// readMachineSize reads the cpu count and the available memory (KiB) of a machine ("" = this one). Tests replace it.
+	readMachineSize = func(r *Runner, machine string) (int, int, error) {
+		const script = `if [ "$(uname)" = Darwin ]; then c=$(sysctl -n hw.ncpu) || exit 1; ps=$(sysctl -n hw.pagesize) || exit 1; ` +
+			`p=$(vm_stat | awk '/^Pages (free|inactive|speculative):/{gsub(/\./,"",$NF); s+=$NF} END{print s+0}'); echo "$c $((p*ps/1024))"; ` +
+			`else echo "$(getconf _NPROCESSORS_ONLN) $(awk '/^MemAvailable:/{print $2}' /proc/meminfo)"; fi`
+		var out string
+		if machine == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "-c", script)
+			cmd.WaitDelay = time.Second
+			b, err := cmd.Output()
+			if err != nil {
+				return 0, 0, err
+			}
+			out = string(b)
+		} else {
+			var err error
+			if out, err = r.rshOK(machine, "", 5*time.Second, script); err != nil {
+				return 0, 0, err
+			}
+		}
+		f := strings.Fields(out)
+		if len(f) != 2 {
+			return 0, 0, fmt.Errorf("unreadable machine size %q", firstLine(out))
+		}
+		cpus, err1 := strconv.Atoi(f[0])
+		kib, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || cpus < 1 || kib < 0 {
+			return 0, 0, fmt.Errorf("unreadable machine size %q", firstLine(out))
+		}
+		return cpus, kib, nil
+	}
+)
+
+// autoJobSlots is clamp(min(cpus/perCPU, free GB/perGB), 1, max).
+func autoJobSlots(cpus, freeKiB, perCPU, perGB, maxJobs int) int {
+	n := cpus / max(1, perCPU)
+	if g := freeKiB / (1 << 20) / max(1, perGB); g < n {
+		n = g
+	}
+	return min(max(n, 1), max(1, maxJobs))
+}
+
+// localCIJobs is how many gate jobs may run at once on a machine: local_ci_jobs as a number, or with "auto" a size from
+// the machine's cpus and free memory, read at most once per minute (one slot when it cannot be read).
+func (r *Runner) localCIJobs(machine string) int {
+	v := strings.TrimSpace(r.Store.Cfg("local_ci_jobs"))
+	if !strings.EqualFold(v, "auto") {
+		return max(1, cfgInt(r.Store, "local_ci_jobs"))
+	}
+	perCPU, perGB, maxJobs := cfgInt(r.Store, "local_ci_job_cpus"), cfgInt(r.Store, "local_ci_job_mem_gb"), cfgInt(r.Store, "local_ci_jobs_max")
+	// the reading is cached, not the slot count, so a changed config applies at once; a failed read is tried again after 15 seconds
+	key := r.Env.Home + "\x00" + machine
+	machineSizeMu.Lock()
+	c, ok := machineSizeCache[key]
+	machineSizeMu.Unlock()
+	if ttl := localCISizeTTL; !ok || time.Since(c.at) >= map[bool]time.Duration{false: ttl, true: 15 * time.Second}[c.failed] {
+		cpus, kib, err := readMachineSize(r, machine)
+		c = machineSize{at: time.Now(), cpus: cpus, kib: kib, failed: err != nil}
+		if err != nil {
+			r.printf("local CI slots on %q: %v; using %d\n", machine, err, localCIFallbackJobs)
+		}
+		machineSizeMu.Lock()
+		machineSizeCache[key] = c
+		machineSizeMu.Unlock()
+	}
+	if c.failed {
+		return localCIFallbackJobs
+	}
+	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
+}
+
+// sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
+// todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
+// todo tasks per pass; nothing else is asked.
+func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
+	if len(queued) < 2 {
+		return
+	}
+	merging := map[*ciJob]bool{}
+	for _, j := range queued {
+		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && run != nil && run.State == Merging {
+			merging[j] = true
+		}
+	}
+	unblocks := r.todoDependents()
+	slices.SortStableFunc(queued, func(a, b *ciJob) int {
+		if merging[a] != merging[b] {
+			if merging[a] {
+				return -1
+			}
+			return 1
+		}
+		if a.Rank != b.Rank {
+			return a.Rank - b.Rank
+		}
+		if da, db := unblocks(a.Task), unblocks(b.Task); da != db {
+			return db - da
+		}
+		return a.Order.Compare(b.Order)
+	})
+}
+
+// todoDependents returns a counter of the todo tasks that depend on a task, directly or through a chain of todo tasks.
+func (r *Runner) todoDependents() func(task string) int {
+	src, ok := r.Store.(interface {
+		Tasks(goal, status string) ([]Task, error)
+	})
+	if !ok {
+		return func(string) int { return 0 }
+	}
+	todo, err := src.Tasks("", "todo")
+	if err != nil {
+		return func(string) int { return 0 }
+	}
+	waiting := map[string][]string{} // task -> todo tasks that list it in depends_on
+	for _, t := range todo {
+		var deps []string
+		_ = json.Unmarshal([]byte(t.DependsOn), &deps)
+		for _, d := range deps {
+			waiting[d] = append(waiting[d], t.ID)
+		}
+	}
+	counts := map[string]int{}
+	return func(task string) int {
+		if n, ok := counts[task]; ok {
+			return n
+		}
+		seen := map[string]bool{}
+		for stack := []string{task}; len(stack) > 0; {
+			id := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, w := range waiting[id] {
+				if !seen[w] && w != task {
+					seen[w] = true
+					stack = append(stack, w)
+				}
+			}
+		}
+		counts[task] = len(seen)
+		return counts[task]
+	}
 }
 
 // timeOutCIJob records exit 124 for a job that was killed at its limit, unless it finished before the kill.
@@ -555,6 +739,51 @@ func (r *Runner) timeOutCIJob(j *ciJob, limit time.Duration) error {
 	return writeFile(filepath.Join(j.Dir, "result"), "124", 0o600)
 }
 
+// ciRequeued is why a job that ended at its limit runs again.
+const ciRequeued = "gate timed out, re-queued"
+
+// secondTimeout: the job ended at its limit again, so its 124 is final and the owner decides.
+func (j *ciJob) secondTimeout(rc int) bool { return j.TimedOut && rc == 124 && j.Timeouts > 0 }
+
+// requeueTimedOut queues a job again after its first end at the limit: a timeout (mostly a wait for a gate slot, or a
+// slow machine) says nothing about the head, so it is not a result. An exit code of gate_cmd's own stays one.
+func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
+	if !j.TimedOut || rc != 124 || j.Timeouts > 0 {
+		return false
+	}
+	was := *j
+	j.Timeouts, j.TimedOut, j.Started, j.PID = 1, false, time.Time{}, 0
+	r.scrubJobLog(j) // the job may wait a long time with this log
+	if err := r.saveCIJob(j); err != nil {
+		r.printf("%s: %v\n", j.Task, err)
+		*j = was
+		return true // still not a result: the job stays the timeout it is on disk, and a later look queues it again
+	}
+	r.printf("%s: %s (head %.12s)\n", j.Task, ciRequeued, j.Head)
+	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": ciRequeued}})
+	return true
+}
+
+// staleCIJob reports whether settings invalidate this job. An expired or timed-out
+// job must settle first, otherwise changing settings can erase its timeout history.
+func (r *Runner) staleCIJob(j *ciJob, cmd string, limit time.Duration) bool {
+	if j.Cmd == cmd && j.LimitS == int(limit/time.Second) {
+		return false
+	}
+	past := !j.Started.IsZero() && time.Since(j.Started) >= time.Duration(j.LimitS)*time.Second
+	if !j.TimedOut && !past {
+		return true
+	}
+	st, rc, err := r.ciJobState(j)
+	if err != nil {
+		return false
+	}
+	if j.TimedOut {
+		return st == jobDone && rc != 124
+	}
+	return st != jobRunning
+}
+
 // requestCIJob is one look at the (run, head) job, made and queued when there is none. With a result it records it on
 // the run and returns gate_cmd's note. Without one it returns errLocalCIRunning ("local CI running since <t>"). Any
 // other error means gate_cmd gave no result. retry replaces a job that had failed for good.
@@ -564,14 +793,27 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 		return "", errors.New("gate_cmd: cannot lock the local CI jobs")
 	}
 	defer l.Close()
+	// A stale caller must not recreate a job after another pass adopted its final timeout.
+	stored, err := r.Store.Run(run.Task)
+	if err != nil {
+		return "", err
+	}
+	if stored != nil && stored.LocalCI.blocked(head) {
+		run.LocalCI = stored.LocalCI
+	}
+	if run.LocalCI.blocked(head) {
+		return "local CI blocked; owner recovery required", nil
+	}
 	want := &ciJob{Task: run.Task, Head: head}
 	var job *ciJob
+	timeouts, restarts := 0, 0
 	for _, j := range r.ciJobs() {
 		switch {
 		case j.Task != run.Task:
 		case j.key() != want.key() || j.Head != head || (retry && j.Failed != ""):
 			r.dropCIJob(j) // an older head's job has no use any more
-		case j.Cmd != cmd || j.LimitS != int(limit/time.Second):
+		case r.staleCIJob(j, cmd, limit):
+			timeouts, restarts = max(timeouts, j.Timeouts), max(restarts, j.Restarts)
 			// the project's gate_cmd or limit changed: the old one's result says nothing about the new one
 			if !r.dropCIJob(j) {
 				return "", fmt.Errorf("%w: %s: a dropped job is not confirmed ended", errLocalCIMachine, j.Machine)
@@ -586,6 +828,7 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	}
 	if job == nil {
 		job = r.newCIJob(run, head, cmd, limit, logdir)
+		job.Timeouts, job.Restarts = timeouts, restarts
 		r.jobPlace(job, nil).git(job.Clone, "fetch", "-q", "origin", run.Branch)
 		if err := r.saveCIJob(job); err != nil {
 			return "", fmt.Errorf("gate_cmd: %w", err)
@@ -603,20 +846,29 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 			continue
 		}
 		st, rc, err := r.ciJobState(j)
-		switch {
-		case err != nil:
+		if err != nil {
 			return "", err
-		case st == jobDone:
+		}
+		if st == jobDone && r.requeueTimedOut(j, rc) {
+			st = jobQueued // the next look starts it
+		}
+		switch st {
+		case jobDone:
 			return r.adoptCIJob(run, j, rc, logdir)
-		case st == jobFailed:
+		case jobFailed:
 			if j.StartFailed {
 				r.forgetCIJob(j)
 			}
 			return "", errors.New(j.Failed)
-		case st == jobQueued:
-			return "", fmt.Errorf("%w queued since %s", errLocalCIRunning, j.Queued.Format(time.RFC3339))
 		}
-		return "", fmt.Errorf("%w running since %s", errLocalCIRunning, j.Started.Format(time.RFC3339))
+		again := ""
+		if j.Timeouts > 0 {
+			again = " (" + ciRequeued + ")"
+		}
+		if st == jobQueued {
+			return "", fmt.Errorf("%w queued since %s%s", errLocalCIRunning, j.Queued.Format(time.RFC3339), again)
+		}
+		return "", fmt.Errorf("%w running since %s%s", errLocalCIRunning, j.Started.Format(time.RFC3339), again)
 	}
 	return "", errors.New("gate_cmd: the job record is gone")
 }
@@ -674,7 +926,26 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 		refused, _ := r.guardText(args, r.replaceHomes(text))
 		private = refused != 0
 	}
-	run.LocalCI = &LocalCI{Head: j.Head, RC: rc, Tail: r.commentTail(text), Private: private}
+	run.LocalCI = &LocalCI{Head: j.Head, Cmd: j.Cmd, LimitS: int64(j.LimitS), RC: rc, Tail: r.commentTail(text), Private: private, TimedOut: j.secondTimeout(rc)}
+	switch rc {
+	case 75:
+		run.LocalCI.Blocked = "gate infrastructure failure"
+	case 76:
+		run.LocalCI.Blocked = "main baseline fails the same tests"
+	}
+	if run.LocalCI.blocked(j.Head) {
+		stored, err := r.Store.Run(run.Task)
+		if err != nil {
+			return "", err
+		}
+		if stored == nil {
+			return "", fmt.Errorf("missing run %s", run.Task)
+		}
+		stored.LocalCI = run.LocalCI
+		if err := r.Store.PutRun(stored); err != nil {
+			return "", err
+		}
+	}
 	r.dropCIJob(j)
 	// scrubbed before gateNote cuts the last lines: half a key block would not be recognised
 	note := gateNote(j.Cmd, rc, time.Duration(j.LimitS)*time.Second, log, ScrubSecrets(text))
@@ -732,6 +1003,7 @@ func (r *Runner) waitLocalCI(run *Run, head, cmd string, limit time.Duration, lo
 // sweepLocalCI is each pass's look at the jobs, so a new daemon adopts what finished while none ran: jobs of ended runs
 // are dropped, queued and lost jobs are started, and results are recorded on their runs.
 func (r *Runner) sweepLocalCI() {
+	defer r.sweepMainCI() // after the lock below is released; main jobs have no run
 	if len(r.ciJobs()) == 0 {
 		return
 	}
@@ -740,7 +1012,7 @@ func (r *Runner) sweepLocalCI() {
 		return
 	}
 	for _, j := range r.ciJobs() {
-		if run, err := r.Store.Run(j.Task); err == nil && (run == nil || !Active(run.State)) && !r.ciWaited(j.Task) {
+		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && (run == nil || !Active(run.State)) && !r.ciWaited(j.Task) {
 			r.dropCIJob(j)
 		}
 	}
@@ -750,7 +1022,9 @@ func (r *Runner) sweepLocalCI() {
 	jobs := r.ciJobs()
 	l.Close() // a task lock is never taken while holding this one: its holder may be waiting for it
 	for _, j := range jobs {
-		r.adoptFinished(j)
+		if j.Main == "" {
+			r.adoptFinished(j)
+		}
 	}
 }
 
@@ -769,9 +1043,7 @@ func (r *Runner) adoptFinished(j *ciJob) {
 	}
 	defer l.Close()
 	run, err := r.Store.Run(j.Task)
-	// a working session's gate has yet to read it (its hook may have ended first): adopting it here would make that
-	// gate start gate_cmd over, for good when gate_cmd outlasts the hook
-	if err != nil || run == nil || run.State == Working {
+	if err != nil || run == nil {
 		return
 	}
 	// the record as it is now: another process may have started or dropped the job since the caller read it
@@ -781,16 +1053,29 @@ func (r *Runner) adoptFinished(j *ciJob) {
 		return
 	}
 	j = jobs[i]
-	cmd, limit, err := r.readProjectGate(run.Project)
+	if run.State == Working && !j.TimedOut {
+		return // its own gate reads the job, or replaces it
+	}
+	cmd, limit, err := r.readPRGate(run.Project)
 	if err != nil {
 		return // unread: nothing to compare the job with
 	}
-	if j.Cmd != cmd || j.LimitS != int(limit/time.Second) {
-		r.dropCIJob(j) // the project's gate_cmd or limit changed: this result says nothing about the new one
+	if r.staleCIJob(j, cmd, limit) {
+		// Keep consumed retry counters until requestCIJob can transfer them.
+		// An ordinary result with no retries can be discarded immediately.
+		if j.Timeouts == 0 && j.Restarts == 0 {
+			r.dropCIJob(j)
+		}
 		return
 	}
 	st, rc, err := r.ciJobState(j)
-	if err != nil || st != jobDone {
+	if err != nil || st != jobDone || r.requeueTimedOut(j, rc) {
+		return
+	}
+	// a working session's gate has yet to read it (its hook may have ended first): adopting it here would make that
+	// gate start gate_cmd over, for good when gate_cmd outlasts the hook. A second timeout is adopted: the gate does not
+	// run that head again, and the owner is asked
+	if run.State == Working && !j.secondTimeout(rc) {
 		return
 	}
 	if _, err := r.adoptCIJob(run, j, rc, filepath.Dir(j.Dir)); err != nil {

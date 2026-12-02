@@ -1,6 +1,6 @@
 # guard2a (T-1920): factorytest/guard2 persist, push_pin, repocfg and repoprot -> go/internal/guard/g2a_test.go,
 # with the sqlite and temp-dir fixtures in go/internal/guard/g2_helpers_test.go (HookMain in-process, no binary).
-# helpers_test.go's TestMain is setup, not a case (ci/guard_port_check.py skips it), so it has no line here:
+# helpers_test.go's TestMain is setup, not a case (the migration checker excluded it), so it has no line here:
 # TestMain -> duplicate-of TestMain (go/internal/guard/main_test.go; the in-process calls need no binary build).
 
 TestPersistAliasRoutesToGlobalConfigBlocked -> TestG2PersistAliasRoutesToGlobalConfigBlocked

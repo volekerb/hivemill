@@ -1,66 +1,63 @@
 package guard
 
 import (
-	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
 
-// T-0887 differential test: the Go scanner and push checker give the same hits as ci/public_text_guard.py (the
-// Python hook's checker) on a corpus of clean and term-hit commit messages, PR bodies and diffs, with case and
-// Unicode variants. Private-looking values are built at run time so this file holds none.
+// T-0887: native scanning matches recorded ci/public_text_guard.py results for
+// the unchanged corpus and deterministic mixes. Private-looking values remain
+// constructed at runtime; only result IDs and input digests are recorded.
 
-const pyChecker = `
-import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("ptg", sys.argv[1] + "/ci/public_text_guard.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-req = json.load(sys.stdin)
-terms = mod.load_terms_or_fail({"` + termsVar + `": req["terms"]})
-out = {"texts": [[h[0] for h in mod.check_text(t, terms)] for t in (req.get("texts") or [])], "pushes": []}
-for repo, base, head in (req.get("pushes") or []):
-    try:
-        out["pushes"].append([h[0] for h in mod.check_push(repo, base, head, terms)])
-    except mod.UsageError as e:
-        out["pushes"].append("usage: " + str(e))
-json.dump(out, sys.stdout)
-`
-
-type pyResult struct {
-	Texts  [][]string        `json:"texts"`
-	Pushes []json.RawMessage `json:"pushes"`
+type scannerResult struct {
+	Texts [][]string `json:"texts"`
 }
 
-func runPyChecker(t *testing.T, terms string, texts []string, pushes [][3]string) pyResult {
+func recordedScanner(t *testing.T, terms string, texts []string) scannerResult {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
+	raw, err := os.ReadFile(terms)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := json.Marshal(map[string]any{"terms": terms, "texts": texts, "pushes": pushes})
+	var result scannerResult
+	readScannerContract(t, "scanner_contracts.json", struct {
+		Terms []byte
+		Texts []string
+	}{raw, texts}, &result)
+	return result
+}
+
+// The digest binds expected results to every input byte, including invalid UTF-8
+// and the deterministic mixed corpus. Changed inputs require explicit new evidence.
+func readScannerContract(t *testing.T, name string, input, result any) {
+	t.Helper()
+	data, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("python3", "-I", "-c", pyChecker, root)
-	cmd.Stdin = bytes.NewReader(req)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	key := fmt.Sprintf("%x", sha256.Sum256(data))
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
-		t.Fatalf("python checker: %v\n%s", err, stderr.String())
+		t.Fatal(err)
 	}
-	var res pyResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("python checker output: %v\n%s", err, out)
+	var recorded map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
 	}
-	return res
+	expected, ok := recorded[key]
+	if !ok {
+		t.Fatalf("missing %s contract for inputs %s", name, key)
+	}
+	if err := json.Unmarshal(expected, result); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func dot(parts ...string) string { return strings.Join(parts, ".") }
@@ -136,7 +133,7 @@ func TestScannerMatchesPythonChecker(t *testing.T) {
 	file, terms := corpusTerms(t)
 	t.Setenv(termsVar, file)
 	corpus := textCorpus()
-	res := runPyChecker(t, file, corpus, nil)
+	res := recordedScanner(t, file, corpus)
 	if len(res.Texts) != len(corpus) {
 		t.Fatalf("python returned %d results for %d texts", len(res.Texts), len(corpus))
 	}
@@ -195,7 +192,7 @@ func TestScannerMatchesPythonOnMixes(t *testing.T) {
 		}
 		mixes = append(mixes, string(s))
 	}
-	res := runPyChecker(t, file, mixes, nil)
+	res := recordedScanner(t, file, mixes)
 	loaded, err := loadTermsOrFail("")
 	if err != nil {
 		t.Fatal(err)

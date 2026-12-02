@@ -12,17 +12,18 @@ Every command here was run on this branch under a temporary `HOME` and `FACTORY_
 |---|---|---|
 | Claude Code | `claude --version`, and you are logged in | Agents of the default `claude` org are Claude Code sessions. **Not run in CI.** |
 | Cursor Agent CLI | `agent --version` | Optional: only for the `cursor` org and the daily retro agent. Log in with `agent login` or set `CURSOR_API_KEY`. See [runtimes.md](runtimes.md). **Not run in CI.** |
+| hc | `hc --version` | Required by the native Go runner. The installer preserves an existing working command, or installs a size- and SHA-256-verified herdr-core release. On macOS it verifies the signed app bundle before installation. |
 | herdr | `herdr --version` | The terminal multiplexer that hosts the agent panes. Install: see [Install herdr](#install-herdr). **Not run in CI.** |
 | gh | `gh auth status` | Used for PRs, CI status and merges. Install: <https://github.com/cli/cli/blob/trunk/docs/install_linux.md>. **Not run in CI.** |
 | git | `git --version` | Each task gets its own worktree. |
-| Python | `python3 --version` | **3.11 or newer.** See below. Standard library only: there is nothing to `pip install`. |
+| Python | `python3 --version` | Optional for retained legacy developer tools; not required by the native installer or runner. |
 | sqlite3 CLI | `sqlite3 --version` | Optional. Only for restoring a state dump by hand. |
 | systemd user session with linger | `loginctl show-user $USER -p Linger` prints `Linger=yes` | Only needed for the boot units (see [systemd](#systemd)). **Not run in CI.** |
 | util-linux `unshare` and `setpriv`, plus unprivileged user namespaces | `unshare -r -n -m true && echo ok` prints `ok` | Optional: only for the [worker sandbox](#worker-sandbox-optional). The preflight (`nsbox.userns_available`) runs `unshare -r -n -m --pid --fork --mount-proc true`; if it fails the spawn is refused with reason `userns`. See the AppArmor note below. |
 
 **Ubuntu 24.04 and later (AppArmor).** These releases can block unprivileged user namespaces. Check with `sysctl kernel.apparmor_restrict_unprivileged_userns`: `1` means restricted, and the sandbox preflight then refuses with reason `userns`. This is the owner's decision; the factory changes nothing itself. The options are an AppArmor profile that allows `userns` for the tools the sandbox uses (narrow, keeps the restriction for everything else), or setting the sysctl to `0` as root (persist it under `/etc/sysctl.d/`), which is simple but lowers host hardening for every program on the box. If you do neither, leave `sandbox_roles` empty.
 
-**Python minimum.** `web/tokens.py` calls `datetime.fromisoformat` on Claude log timestamps that end in `Z`, which only parses on Python 3.11 or newer; on 3.9 and 3.10 every token row would land in day `unknown`. Elsewhere `bin/factory` uses `Path.is_relative_to` (3.9) and SQLite's `ON CONFLICT ... DO UPDATE` upsert (SQLite 3.24+), so 3.11 is the true floor. CI runs Python 3.13 only.
+**Legacy Python tools.** Retained legacy scripts may require Python 3.11 or newer. The native installer checks git and Go and builds `hivemill` and `worker-guard`; it does not require or install Python.
 
 ### Install herdr
 
@@ -61,9 +62,9 @@ plugins/hivemill/scripts/install --dry-run
 plugins/hivemill/scripts/install --yes
 ```
 
-`plugins/hivemill/scripts/install` is a short POSIX shell script, not the installer itself. It detects your OS and CPU (Linux amd64 or arm64, macOS arm64), downloads the `hivemill-install` binary of the plugin's release from GitHub, compares its sha256 with the value written into the script, and only then runs it with your arguments. A different hash, a missing `curl` or `sha256sum`/`shasum`, or an unsupported platform stops it with a non-zero exit before anything runs. The installer is a Go program, so the target machine needs no Python for the install step (the factory itself still needs Python 3.11 or newer). The binary is cached in `${XDG_CACHE_HOME:-~/.cache}/hivemill-install/<version>/` and is checked again on every run. Until the release process has written the hashes (a checkout of the development branch), the script refuses to run; use the Python installer below.
+`plugins/hivemill/scripts/install` is a short POSIX shell script, not the installer itself. It detects your OS and CPU (Linux amd64 or arm64, macOS arm64), downloads the `hivemill-install` binary of the plugin's release from GitHub, compares its sha256 with the value written into the script, and only then runs it with your arguments. A different hash, a missing `curl` or `sha256sum`/`shasum`, or an unsupported platform stops it with a non-zero exit before anything runs. The installer is a Go program, so the native install and runner do not require Python (retained legacy tools may still need it). The binary is cached in `${XDG_CACHE_HOME:-~/.cache}/hivemill-install/<version>/` and is checked again on every run. Until the release process has written the hashes, the script refuses to run. In a development checkout between releases the hashes may be those of the checkout's own source, which the published binary does not match; the script then stops on the sha256 mismatch. There, build the installer from the source: `go -C go build -o /tmp/hivemill-install ./cmd/hivemill-install`, then run it from the repository root with `HIVEMILL_PLUGIN_ROOT="$PWD/plugins/hivemill"`.
 
-If the Go installer misbehaves, `plugins/hivemill/scripts/install.py` is still in the repository until the Python removal step lands. The release notes name the last ref that carries it, so `git checkout <that ref>` and `python3 plugins/hivemill/scripts/install.py ...` take you back.
+`plugins/hivemill/scripts/install.sh` replaces the Python installer `install.py`: it runs the script above with the same arguments. Call it directly, not with `python3`. If the Go installer misbehaves, `git checkout v0.5.0`, the last release with the Python installer, and run `python3 plugins/hivemill/scripts/install.py ...`.
 
 `--check` is a read-only report, `--dry-run` prints the ordered plan and changes nothing, `--yes` does the work. Give exactly one of them.
 
@@ -73,7 +74,7 @@ If the Go installer misbehaves, `plugins/hivemill/scripts/install.py` is still i
 | `--repo-url REPO_URL` | Repository to clone |
 | `--project-id`, `--project-name`, `--project-repo`, `--project-gh` | Register one project |
 | `--max-agents MAX_AGENTS` | Agent cap; `--check` prints a suggestion for this machine |
-| `--port PORT` | Port of the web UI |
+| `--port PORT` | Native observability port (`obs_port`, default 7461); an explicit value initializes the home before configuring it |
 | `--no-systemd` | Skip the systemd user units (CI, containers) |
 | `--linger` | Also run `loginctl enable-linger` so the factory starts at boot |
 | `--no-scout` | Turn the scout off |
@@ -89,7 +90,7 @@ If the Go installer misbehaves, `plugins/hivemill/scripts/install.py` is still i
 
 The last line of a run is `RESULT PASS url=... version=...` or `RESULT FAIL step=...`.
 
-What it installs: missing `herdr`, `gh` and Claude Code (herdr and gh are pinned releases checked against size and sha256, into `~/.local/bin`), a clone in `~/factory`, the `factory` link in `~/.local/bin`, the database, the config, the systemd user units, and a smoke test. The web UI binds to `127.0.0.1` only.
+What it installs: missing `hc` (herdr-core), legacy `herdr`, `gh` and Claude Code (herdr and gh are pinned releases checked against size and sha256, into `~/.local/bin`), a clone in `~/factory`, the `factory` link in `~/.local/bin`, the database, the config, the systemd user units, and a smoke test. The web UI binds to `127.0.0.1` only.
 
 Claude Code, if missing, comes from Anthropic's own installer script: the installer downloads it to a file and logs its sha256, but does not pin it, and that script is not part of this installer. What it never does: it never uses elevated rights (no `sudo`), never edits your dotfiles itself (if `~/.local/bin` is not on your `PATH` it prints the line to add), and never prompts. It never reads, prints or stores a token. You create the tokens yourself in your own terminal: `gh auth login`, and `claude` followed by `/login`. If either is missing the installer stops with exit 3 and the command to run.
 

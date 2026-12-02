@@ -1,5 +1,10 @@
 # Risk tiers (G-022 #1)
 
+The commands below describe the historical Python task CLI. Current classification
+is implemented by `go/internal/citools/risktier`; run it with
+`cd go && go run ./cmd/ci-risk-tier --root .. --base origin/main`. The native runner
+uses the classifier through its own merge policy (see `judge-ci-gate.md`).
+
 `factory task tier` stores a risk tier T0 to T3 on a task. This step only classifies and stores: no merge, review or
 spawn decision reads the tier yet (later G-022 tasks do), so turning it on changes nothing else. Design: staff-engineer
 ADR M10886, section "Risk tiers".
@@ -30,4 +35,7 @@ counts as sensitive (fail closed). Both files are sensitive paths themselves.
 
 Rollback: `factory config risk_tiers off`. Only the mechanical merger (`docs/mech-merge.md`, `mech_merge` off by default) reads the stored tier.
 
-Tests: `tests/test_risk_tier.py` (each rule, sensitive defs), `tests/test_task_tier.py` (CLI, escalate-only, rules from HOME).
+Classifier tests: `cd go && go test ./internal/citools/risktier`. The native suite
+retains the Python classifier contracts, fixed classification oracles, and real
+Git-range checks without executing Python. Historical task-CLI administration is
+separate from these classifier tests.

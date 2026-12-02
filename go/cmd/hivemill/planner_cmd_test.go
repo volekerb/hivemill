@@ -35,8 +35,8 @@ func TestPlannerSessionPermissions(t *testing.T) {
 		}
 	}
 	c.ok("ask", "add", "--goal", "G-001", "Second?")
-	for _, args := range [][]string{{"run"}, {"run", "T-0001"}, {"run", "stop", "T-0001"}, {"config", "projects", "www"},
-		{"ask", "answer", "2", "yes"}, {"merge", "T-0001"}, {"drain"}, {"planner", "start"}, {"digest"},
+	for _, args := range [][]string{{"run"}, {"run", "T-0001"}, {"run", "stop", "T-0001"}, {"config", "alert_cmd", "x"},
+		{"merge", "T-0001"}, {"planner", "start"}, {"digest"},
 		{"task", "update", "T-0001", "--status", "done"}, {"project", "list"}} {
 		if code, _, _ := c.run("", args...); code != 3 {
 			t.Errorf("%v as the planner: exit %d, want 3", args, code)
@@ -49,8 +49,9 @@ func TestPlannerSessionPermissions(t *testing.T) {
 	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", "1. b - cmd:true => exit 0"); code != 3 || !strings.Contains(errs, "active run") {
 		t.Errorf("update of a running task: exit %d %q", code, errs)
 	}
-	// the owner answers
+	// the owner answers, from a shell that is not an agent session
 	t.Setenv("FACTORY_AGENT", "")
+	t.Setenv("CLAUDECODE", "")
 	if out := c.ok("ask", "answer", "2", "yes,", "ship", "it"); !strings.Contains(out, "question #2 answered") {
 		t.Errorf("answer: %q", out)
 	}
@@ -93,6 +94,20 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 	for _, want := range []string{"<string>hivemill.digest</string>", "digest --send", "<key>StartCalendarInterval</key>", home + "/logs/hivemill.digest.log"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("plist lacks %q", want)
+		}
+	}
+}
+
+// Acknowledgement, wake, drain, config and ask answer are the planner lifecycle commands delegated to the planner.
+func TestPlannerAcknowledgementPermission(t *testing.T) {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}} {
+		if !plannerMay(args) {
+			t.Errorf("refused %v", args)
+		}
+	}
+	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"config", "alert_cmd"}, {"config", "alert_cmd", "x"}, {"config", "frozen_repos", ""}, {"config", "max_five_hour_pct", "100"}, {"merge", "T-0001"}} {
+		if plannerMay(args) {
+			t.Errorf("allowed %v", args)
 		}
 	}
 }

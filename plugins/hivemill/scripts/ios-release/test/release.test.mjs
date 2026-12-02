@@ -271,6 +271,14 @@ describe("release.sh", { concurrency: 4 }, () => {
     assert.equal(summaryOf(r).groups[2].status, "added");
   });
 
+  it("HIVEMILL_NO_SUBMIT overrides submitExternal true: no external group is POSTed", async (t) => {
+    const ctx = await setup(t, { config: fourConfig({ submitExternal: true }), groups: fourGroups() });
+    const r = await run(ctx, [], { HIVEMILL_NO_SUBMIT: "1" });
+    assert.equal(r.code, 0, r.out);
+    assert.equal(postsTo(ctx, "GC").length, 0);
+    assert.equal(summaryOf(r).groups[2].status, "skipped-external");
+  });
+
   describe("tester group selectors on two groups with the same name", () => {
     it("dry run with the plain name: exit 6, summary ok false, the error lists both ids", async (t) => {
       const ctx = await setup(t, { config: withTesters("Beta Testers"), groups: twinGroups() });
@@ -318,6 +326,14 @@ describe("release.sh", { concurrency: 4 }, () => {
       assert.match(r.stderr, /testerGroup entries 0 and 1 are the same group g-ext-1/);
       assert.equal(summaryOf(r).exitCode, 6);
     });
+  });
+
+  it("HIVEMILL_RELEASE_BUILD other than the next build exits 5 before any build", async (t) => {
+    const ctx = await setup(t);
+    const r = await run(ctx, [], { HIVEMILL_RELEASE_BUILD: "4" });
+    assert.equal(r.code, 5, r.out);
+    assert.match(r.stderr, /the next build is 5, but only build 4 is approved/);
+    assert.equal(byKind(ctx, "archive").length, 0);
   });
 
   it("unknown group name exits 6 before any build", async (t) => {
@@ -414,6 +430,147 @@ describe("release.sh", { concurrency: 4 }, () => {
     assert.equal(r.code, 0, r.out);
     assert.match(r.stderr, /source: keychain:default/);
     assert.match(fs.readFileSync(log, "utf8"), /find-generic-password -s hivemill-asc-default -a ASC_KEY_ID -w/);
+  });
+
+  describe("signingKeychain", () => {
+    const PASS = "kc-pass-PLACEHOLDER 42";
+    const LOGIN = "/Users/builder/Library/Keychains/login.keychain-db";
+    // A project with signingKeychain set; password null = no password file.
+    async function keychainSetup(t, { password = PASS, config = {} } = {}) {
+      const ctx = await setup(t, {
+        config: (c) => ({ ...c, signingKeychain: { path: "~/Library/Keychains/build.keychain-db", passwordFile: "~/signing/pass" }, ...config }),
+      });
+      ctx.keychain = path.join(ctx.home, "Library", "Keychains", "build.keychain-db");
+      if (password !== null) {
+        fs.mkdirSync(path.join(ctx.home, "signing"));
+        fs.writeFileSync(path.join(ctx.home, "signing", "pass"), `${password}\n`, { mode: 0o600 });
+      }
+      ctx.secLog = path.join(ctx.logDir, "sec.log");
+      ctx.list = path.join(ctx.logDir, "keychains");
+      fs.writeFileSync(ctx.list, `${LOGIN}\n`);
+      ctx.env = { STUB_SECURITY_LOG: ctx.secLog, STUB_KEYCHAIN_LIST: ctx.list, STUB_KEYCHAIN_PASSWORD: PASS };
+      return ctx;
+    }
+    const calls = (ctx) => (fs.existsSync(ctx.secLog) ? fs.readFileSync(ctx.secLog, "utf8").trim().split("\n") : []);
+    const searchList = (ctx) => fs.readFileSync(ctx.list, "utf8");
+
+    it("unlocks before xcodebuild, searches the keychain first, passes --keychain, restores the list", async (t) => {
+      const ctx = await keychainSetup(t, { config: { gates: [["/bin/sh", "-c", 'cat "$HOME/signing/pass"']] } });
+      const r = await run(ctx, [], ctx.env);
+      assert.equal(r.code, 0, r.out);
+      const log = calls(ctx);
+      const unlock = `security unlock-keychain -p ${PASS} ${ctx.keychain}`;
+      assert.equal(log[0], unlock);
+      const at = (line) => log.indexOf(line);
+      assert.ok(at(`security list-keychains -d user -s ${ctx.keychain} ${LOGIN}`) < at("xcodebuild -version"), log.join("\n"));
+      assert.ok(at(`security find-identity -v -p codesigning ${ctx.keychain}`) < at("xcodebuild -version"), log.join("\n"));
+      assert.equal(log[at("xcodebuild archive") - 1], unlock);
+      assert.equal(log[at("xcodebuild -exportArchive") - 1], unlock);
+      assert.ok(byKind(ctx, "archive")[0].argv.includes(`OTHER_CODE_SIGN_FLAGS=--keychain ${ctx.keychain}`));
+      assert.equal(log.at(-1), `security list-keychains -d user -s ${LOGIN}`);
+      assert.equal(searchList(ctx), `${LOGIN}\n`);
+      assert.ok(r.stderr.includes("[REDACTED]"), "positive control: the gate printed the password");
+      assert.ok(!r.out.includes(PASS), "the password is in the output");
+    });
+
+    it("a password file others can read exits 4 before xcodebuild", async (t) => {
+      const ctx = await keychainSetup(t);
+      fs.chmodSync(path.join(ctx.home, "signing", "pass"), 0o644);
+      const r = await run(ctx, [], ctx.env);
+      assert.equal(r.code, 4, r.out);
+      assert.match(r.stderr, /chmod 600/);
+      assert.equal(stubRecords(ctx).length, 0);
+    });
+
+    it("a password with a slash does not mask its last part elsewhere", async (t) => {
+      const slashed = "PLACEHOLDER/e";
+      const ctx = await keychainSetup(t, { password: slashed, config: { gates: [["/bin/sh", "-c", 'cat "$HOME/signing/pass"; echo release']] } });
+      const r = await run(ctx, [], { ...ctx.env, STUB_KEYCHAIN_PASSWORD: slashed });
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.stderr, /^release$/m);
+      assert.ok(!r.out.includes(slashed), "the password is in the output");
+    });
+
+    it("a password file with CRLF line ends works", async (t) => {
+      const ctx = await keychainSetup(t, { password: `${PASS}\r` });
+      const r = await run(ctx, [], ctx.env);
+      assert.equal(r.code, 0, r.out);
+    });
+
+    it("bash -x does not trace the password", async (t) => {
+      const ctx = await keychainSetup(t);
+      const r = await run(ctx, [], { ...ctx.env, SHELLOPTS: "xtrace" });
+      assert.equal(r.code, 0, r.out);
+      assert.ok(!r.out.includes(PASS), "the password is in the output");
+    });
+
+    const keychainLock = (ctx) => path.join(ctx.home, "Library/Caches/hivemill/ios-release-keychain.lock");
+    it("refuses an occupied user keychain lock without touching signing tools", async (t) => {
+      const ctx = await keychainSetup(t);
+      fs.mkdirSync(keychainLock(ctx), { recursive: true });
+      const r = await run(ctx, [], ctx.env);
+      assert.equal(r.code, 4, r.out);
+      assert.match(r.stderr, /signing keychain is in use/);
+      assert.equal(stubRecords(ctx).length, 0);
+      assert.equal(calls(ctx).length, 0);
+      assert.ok(fs.existsSync(keychainLock(ctx)), "must not remove another release's lock");
+      fs.rmdirSync(keychainLock(ctx));
+      const retry = await run(ctx, [], ctx.env);
+      assert.equal(retry.code, 0, retry.out);
+      assert.ok(!fs.existsSync(keychainLock(ctx)), "own lock must be released");
+    });
+    it("rejects malformed search-list output and releases its lock", async (t) => {
+      const ctx = await keychainSetup(t);
+      const r = await run(ctx, [], { ...ctx.env, STUB_KEYCHAIN_BAD_LIST: "1" });
+      assert.equal(r.code, 4, r.out);
+      assert.match(r.stderr, /cannot parse/);
+      assert.equal(stubRecords(ctx).length, 0);
+      assert.ok(!calls(ctx).some((line) => line.startsWith("security list-keychains -d user -s ")));
+      assert.equal(searchList(ctx), `${LOGIN}\n`);
+      assert.ok(!fs.existsSync(keychainLock(ctx)));
+    });
+
+    it("restores the search list after a failed archive", async (t) => {
+      const ctx = await keychainSetup(t);
+      const r = await run(ctx, [], { ...ctx.env, STUB_XCODEBUILD_EXIT: "65" });
+      assert.equal(r.code, 7, r.out);
+      assert.equal(searchList(ctx), `${LOGIN}\n`);
+      assert.ok(!fs.existsSync(keychainLock(ctx)));
+    });
+
+    for (const [label, password, env, message] of [
+      ["a wrong password", "wrong-PLACEHOLDER", {}, /cannot unlock the signing keychain/],
+      ["a missing password file", null, {}, /password file is missing/],
+      ["an empty password file", "", {}, /password file is empty/],
+      ["no valid identity", PASS, { STUB_IDENTITIES: "0" }, /no valid code signing identity/],
+    ]) {
+      it(`${label} exits 4 before xcodebuild`, async (t) => {
+        const ctx = await keychainSetup(t, { password });
+        const r = await run(ctx, [], { ...ctx.env, ...env });
+        assert.equal(r.code, 4, r.out);
+        assert.match(r.stderr, message);
+        assert.equal(stubRecords(ctx).length, 0);
+        assert.equal(searchList(ctx), `${LOGIN}\n`);
+        assert.equal(summaryOf(r).exitCode, 4);
+        if (password) assert.ok(!r.out.includes(password), "the password is in the output");
+      });
+    }
+
+    it("a dry run and a resume leave the keychain alone", async (t) => {
+      const ctx = await keychainSetup(t);
+      const dry = await run(ctx, ["--dry-run"], ctx.env);
+      assert.equal(dry.code, 0, dry.out);
+      assert.match(dry.stderr, /OTHER_CODE_SIGN_FLAGS=--keychain /);
+      assert.equal((await run(ctx, ["--resume-build", "5"], ctx.env)).code, 0);
+      assert.ok(!calls(ctx).some((l) => l.startsWith("security ")), calls(ctx).join("\n"));
+    });
+
+    it("a bad signingKeychain object exits 3 naming the field", async (t) => {
+      const ctx = await setup(t, { config: { signingKeychain: { path: "relative.keychain-db", passwordFile: "/x" } } });
+      const r = await run(ctx, ["--dry-run"]);
+      assert.equal(r.code, 3, r.out);
+      assert.match(r.stderr, /signingKeychain\.path/);
+    });
   });
 
   it("failure: archive exits 65 -> release exit 7", async (t) => {
