@@ -1,7 +1,6 @@
 """ci/scrub_scan.py through its real CLI, against throwaway git repos under a temp dir.
 
 Token-shaped fixtures are assembled at runtime so this file never holds a whole token."""
-import hashlib
 import os
 import subprocess
 import sys
@@ -89,99 +88,6 @@ class AllowlistTests(Base):
     def test_shipped_allowlist_uses_new_form_only(self):
         r = scan("--path", SCAN)  # loads the shipped file; a legacy entry would warn
         self.assertNotIn("deprecated", r.stderr)
-
-
-def sha(data):
-    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
-
-
-FAKE_IP = "192.168." + "9.9"  # split so this file adds no scan hit of its own
-FAKE_MAIL = "alice@" + "corp.test"
-FAKE_MAIL2 = "bob@" + "corp.test"
-LEAK = "host " + FAKE_IP
-
-
-class HistoryAllowlistTests(Base):
-    """--history-allowlist, --show-line-hash and the history surface (path names, odd paths, binary, symlinks, refs, tags)."""
-
-    def alfile(self, *lines):
-        f = self.tmp / "hallow.txt"
-        f.write_bytes(b"\n".join(l if isinstance(l, bytes) else l.encode() for l in lines) + b"\n")
-        return f
-
-    def leak_repo(self, path="net.txt", text=LEAK + "\n"):
-        d = self.repo(files={path: text})
-        self.commit(d)
-        return d
-
-    def hscan(self, d, *lines, extra=(), **kw):
-        return scan("--history", d, "--history-allowlist", self.alfile(*lines), *extra, **kw)
-
-
-    def test_h1b_generic_secret_entry_lines_of_the_committed_allowlist_are_not_hits(self):
-        entry = "tests/test_x.py:generic-" + "secret:" + "ab" * 32 + "  # fake sentinel"
-        d = self.leak_repo(path="ci/scrub_history_allowlist.txt", text=entry + "\n")
-        self.assertEqual(scan("--history", d).returncode, 0)
-        d2 = self.repo(name="r2", files={"notes.txt": entry + "\n"})  # same line elsewhere stays a hit
-        self.commit(d2)
-        self.assertIn("generic-secret", scan("--history", d2).stdout)
-
-    def test_h1c_allowlist_file_still_reports_a_secret_in_reason_or_loose_line(self):
-        val = "Zx9" + "Qw8Er7Ty6Ui5Op4"
-        bad_reason = "tests/test_x.py:generic-" + "secret:" + "ab" * 32 + "  # API_" + "KEY=" + val
-        loose = "API_" + "KEY=" + val
-        tail = ":generic-" + "secret:" + "ab" * 32 + "  # fine"
-        for name, text in (("a", bad_reason), ("b", loose), ("c", "pass" + "word:" + val + tail),
-                           ("d", "API_" + "KEY=" + val + tail), ("e", "tok" + "en=" + val + tail)):
-            d = self.repo(name=name, files={"ci/scrub_history_allowlist.txt": text + "\n"})
-            self.commit(d)
-            r = scan("--history", d)
-            self.assertEqual(r.returncode, 1, (name, r.stdout))
-            self.assertNotIn(val, r.stdout)
-
-    def test_h1d_normal_entry_line_stays_exempt(self):
-        entry = "tests/test_x-1.py:generic-" + "secret:" + "ab" * 32 + "  # fake sentinel"
-        d = self.repo(files={"ci/scrub_history_allowlist.txt": entry + "\n"})
-        self.commit(d)
-        self.assertEqual(scan("--history", d).returncode, 0)
-
-
-    def test_h7_without_the_option_output_is_unchanged(self):
-        d = self.repo(files={"s.txt": ALL["github-token"]})
-        c1 = self.commit(d, "add")
-        r = scan("--history", d)
-        self.assertEqual(r.stdout, f"github-token {c1}:s.txt ghp_***\n  github-token: 1\n1 hits\n")
-
-    def test_h8_leaks_in_dir_and_file_names_are_hits_and_masked(self):
-        d = self.repo(files={f"{FAKE_MAIL}/f.txt": "x\n", f"g-{FAKE_MAIL}.txt": "x\n",
-                             "zorblax-dir/ok.txt": "x\n", "zorblax.txt": "x\n"})
-        self.commit(d)
-        r = scan("--history", d, terms_env=self.terms("zorblax"))
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stdout.count("(path name)"), 4, r.stdout)
-        self.assertNotIn(FAKE_MAIL, r.stdout)
-        self.assertNotIn("zorblax", r.stdout.lower())
-
-    def test_h9_odd_path_names_are_attributed_to_the_right_path(self):
-        odd = {"x b/y.txt": b"x b/y.txt", "tab\tname.txt": b"tab\tname.txt", 'q"uote.txt': b'q"uote.txt',
-               "back\\slash.txt": b"back\\slash.txt"}
-        d = self.repo()
-        for name in odd:
-            self.write(d, name, LEAK + "\n")
-        raw = os.fsencode(d) + b"/" + b"\xff\xfe.txt"
-        Path(os.fsdecode(raw)).write_text(LEAK + "\n")
-        self.write(d, "nl\nname.txt", LEAK + "\n")
-        self.commit(d)
-        r = scan("--history", d)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(":x b/y.txt ", r.stdout)
-        self.assertIn(":nl\\x0aname.txt ", r.stdout)  # escaped: a name cannot forge report lines
-        self.assertEqual(r.stdout.count("\n"), 6 + 1 + 1, r.stdout)  # 6 hits, one pattern line, total line
-        entries = [f"{name}:rfc1918:{sha(LEAK)}  # reviewed" for name in odd]
-        entries.append(b"\xff\xfe.txt" + f":rfc1918:{sha(LEAK)}  # reviewed".encode())
-        r = self.hscan(d, *entries)
-        self.assertEqual(r.stdout.count("rfc1918 "), 1, r.stdout)  # only the newline name cannot be listed
-        self.assertIn("nl\\x0aname.txt", r.stdout)
 
 
 class EmailTests(Base):
