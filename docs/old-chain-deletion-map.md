@@ -1472,3 +1472,19 @@ checkout missing `ci/`, or any checkout with `ci/` but no policy file, fails.
 Synthetic parsing and suppression contracts continue to run without root assets.
 Only two Python source checks remain (four before): the legacy scanner's allowed
 imports and its own source cleanliness. Its runtime callers are not yet retired.
+
+### Native required-check workflow contracts
+
+The four `WorkflowTest` methods in `tests/test_shard.py` are retired. Three fail
+on the current workflow because they require the removed Python shard matrix,
+old dependency list or old job timeouts. `TestWorkflowNativeRequiredCheckWiring`
+now verifies the surviving contract: the `unittest` check name, native dependency
+list, unconditional fan-in, its five-minute timeout, classifier/docs/Go input
+bindings, local toolchain constraint, and PR triggers excluding `edited`.
+It also rejects restoration of the retired Python shard job/configuration.
+
+`TestWorkflowRequiredCheckResults` already executes the actual shell gate against
+success, failure, skipped and cancelled job results. The obsolete matrix shape
+and timeouts for deleted jobs are intentionally not recreated. All 34 retained
+Python shard tests pass (38 before); native macOS inventory increases by one.
+This changes tests only, not the workflow or its remotely disabled state.

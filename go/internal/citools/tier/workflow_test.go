@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -54,5 +55,39 @@ func TestWorkflowRequiredCheckResults(t *testing.T) {
 				t.Fatalf("pass=%v want %v: %v %s", err == nil, c.pass, err, out)
 			}
 		})
+	}
+}
+
+// These are the surviving workflow contracts from the retired Python-shard
+// layout. Required-check execution is exercised separately above.
+func TestWorkflowNativeRequiredCheckWiring(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".github/workflows/tests.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	job := regexp.MustCompile(`(?ms)^  unittest:
+(.*?)(?:^  [A-Za-z][A-Za-z0-9_-]*:|\z)`).FindStringSubmatch(text)
+	if len(job) != 2 {
+		t.Fatal("required unittest job missing")
+	}
+	for _, line := range []string{"    name: unittest", "    needs: [ci-tier, docs-check, go]", "    if: always()", "    timeout-minutes: 5"} {
+		if !strings.Contains(job[1], line+"\n") {
+			t.Fatalf("required-check contract missing: %s", line)
+		}
+	}
+	for _, binding := range []string{"CLASSIFY_RESULT: ${{ needs.ci-tier.result }}", "DOCS_CHECK_RESULT: ${{ needs.docs-check.result }}", "GO_RESULT: ${{ needs.go.result }}"} {
+		if !strings.Contains(job[1], binding) {
+			t.Fatalf("missing script input: %s", binding)
+		}
+	}
+	if !strings.Contains(text, "    types: [opened, synchronize, reopened]\n") || regexp.MustCompile(`(?m)^\s+types:.*\bedited\b`).MatchString(text) {
+		t.Fatal("PR triggers must exclude edited events that could replace pending checks")
+	}
+	if regexp.MustCompile(`(?m)^  (?:unittest-shard|SHARDS):`).MatchString(text) {
+		t.Fatal("retired Python shard matrix returned")
+	}
+	if !strings.Contains(text, "GOTOOLCHAIN=local") && !strings.Contains(text, "GOTOOLCHAIN: local") {
+		t.Fatal("local Go toolchain constraint missing")
 	}
 }
