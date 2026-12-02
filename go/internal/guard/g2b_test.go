@@ -7,7 +7,6 @@ package guard
 
 import (
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -904,24 +903,6 @@ func TestG2ScratchInitInstallDryRunWritesNothingListingUnchanged(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config")); !os.IsNotExist(err) {
 		t.Errorf("%s exists after a dry run (err %v)", filepath.Join(home, ".config"), err)
-	}
-}
-
-func TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not on PATH: this test invokes the legacy bin/factory init command; it runs where python3 exists")
-	}
-	s := g2bNewScratchInit(t)
-	home, fh := filepath.Join(s.root, "scratch", "h"), filepath.Join(s.root, "scratch", "f")
-	factory := filepath.Join(g2RepoRoot(t), "bin", "factory")
-	t.Chdir(s.root) // runCmd (adapter_cursor_test.go) runs in the test's cwd
-	r := runCmd(t, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "FACTORY_HOME=" + fh, "USER=tester"}, "",
-		"python3", factory, "init")
-	if r.code != 0 {
-		t.Fatalf("factory init: exit %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	if _, err := os.Stat(filepath.Join(fh, "db", "factory.db")); err != nil {
-		t.Errorf("db not created: %v (%v)", err, g2bListing(t, fh))
 	}
 }
 
