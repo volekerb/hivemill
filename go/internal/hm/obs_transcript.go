@@ -178,6 +178,7 @@ func foldTranscriptLine(line []byte, turns *[]Turn, pending map[string]int, drop
 			}
 		case "tool_result":
 			i, ok := pending[b.ToolUseID]
+			delete(pending, b.ToolUseID)
 			if !ok || i-dropped < 0 {
 				continue
 			}
