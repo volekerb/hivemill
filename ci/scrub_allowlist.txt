@@ -37,7 +37,6 @@ tests/test_fresh_export.py:email:SECRET123@gitlab\.com  # synthetic non-GitHub u
 
 # T-0526: hits of the private-network and generic-secret patterns (reviewed, all fake or code)
 scout/nsbox.py:generic-secret:TOKEN_FILE = "~/\.config/factory/eval-oauth-token"  # a file path constant, not a token value
-tests/test_advisor_deny.py:generic-secret:^SECRET = "SECRET-CONTENT-ADVISOR-123"  # fake sentinel that must not leak
 tests/test_context_baseline.py:generic-secret:^SECRET = "SECRET-CONTENT-123"  # fake sentinel that must not leak
 tests/test_context_per_pr.py:generic-secret:^SECRET = "SECRET-CONTENT-PERPR"  # fake sentinel that must not leak
 tests/test_freshbox_test.py:generic-secret:TOKEN = "SENTINEL-tok-9f3a1c77"  # fake sentinel token

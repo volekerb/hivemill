@@ -1,5 +1,4 @@
 {
- "test_advisor_deny.py": 0.1,
  "test_affected.py": 10.2,
  "test_ci_concurrency.py": 0.0,
  "test_ci_wait_guard.py": 0.2,
@@ -16,7 +15,6 @@
  "test_gate_shards.py": 18.4,
  "test_git_env_hermetic.py": 6.6,
  "test_git_hardening.py": 20.7,
- "test_guard_factory_cli.py": 2.5,
  "test_guard_golden.py": 1.5,
  "test_guard_probe.py": 0.3,
  "test_guard_shim.py": 5.1,
