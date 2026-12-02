@@ -38,6 +38,9 @@ func stableStep(r *hm.Runner, args []string, actor string) string {
 		}
 		return task(arg(1))
 	case "gate":
+		if arg(1) == "retry" && len(args) == 3 {
+			return task(arg(2))
+		}
 		if arg(1) == "hook" {
 			return r.DelegateAgent(actor)
 		}
