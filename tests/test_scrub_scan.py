@@ -163,45 +163,6 @@ class NewPatternTests(Base):
                     "pass" + "word=short", "name=" + val, "to" + "kens = api.session_tokens_for_everyone"):
             self.assertEqual(self.hits(bad + "\n").returncode, 0, bad)
 
-    def test_env_file_paths(self):  # spec 3
-        for name in (".env", "prod.env", ".env.production", "sub/dir/.env", "x/a.env"):
-            r = self.hits("harmless\n", name=name)
-            self.assertEqual(pids(r), ["env-file"], (name, r.stdout))
-            self.assertIn(f"env-file {name}:0", r.stdout)
-        for name in (".env.example", ".env.sample", "sub/.env.example", "env.txt", "environment.md", "a.environ"):
-            self.assertEqual(self.hits("harmless\n", name=name).returncode, 0, name)
-
-    def test_env_file_content_never_printed(self):  # spec 3
-        val = "Zx9" + "Qw8Er7Ty6Ui5Op4"
-        r = self.hits("API_" + "KEY=" + val + "\n", name=".env")
-        self.assertEqual(sorted(pids(r)), ["env-file", "generic-secret"])
-        self.assertNotIn(val, r.stdout)
-
-    def test_env_file_in_history(self):  # spec 3
-        d = self.repo(files={".env": "x\n"})
-        self.commit(d)
-        (d / ".env").unlink()
-        self.commit(d, "rm")
-        self.assertEqual(scan("--tree", d).returncode, 0)
-        r = scan("--history", d)
-        self.assertEqual(pids(r), ["env-file", "env-file"], r.stdout)  # added in one commit, removed in the next
-
-    def test_env_file_allowlist_exact_id(self):  # spec 3
-        d = self.repo(files={"prod.env": "x\n"})
-        self.commit(d)
-        self.assertEqual(scan("--tree", d, "--allowlist", self.allowlist("prod.env:env-file:.  # reviewed empty template")).returncode, 0)
-
-    def test_help_lists_new_ids(self):  # acceptance 2
-        out = subprocess.run([sys.executable, str(SCAN), "--help"], capture_output=True, text=True, env={**os.environ, "COLUMNS": "400"}).stdout
-        for pid in ("rfc1918", "cgnat", "railway-token", "oauth-secret", "generic-secret", "env-file"):
-            self.assertIn(pid, out)
-
-
-    def allowlist(self, *lines):
-        f = self.tmp / "allow.txt"
-        f.write_text("\n".join(lines) + "\n")
-        return f
-
 
     @staticmethod
     def mod():

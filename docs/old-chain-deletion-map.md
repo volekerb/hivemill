@@ -1424,3 +1424,17 @@ email finding, preserving the direct masking regression without adding another
 command fixture. The Python scanner suite falls from 30 to 21 tests; other
 patterns and repository-specific asset contracts remain. Scanner runtime code
 and policy are unchanged.
+
+### Native environment-file and help contracts
+
+The four environment-file methods and help-output method in `NewPatternTests`
+move to `go/cmd/ci-scrub-scan/env_contracts_test.go`. Native command coverage
+checks environment filename forms and template exemptions, separate path/content
+findings without exposing the secret value, added and removed history entries
+after the working tree becomes clean, and an exact `env-file` exception. A wrong
+pattern ID must not suppress the environment-file finding. Help output retains
+its documented network and secret pattern identifiers.
+
+The now-unused Python allowlist helper is removed. The retained Python scanner
+suite falls from 21 to 16 tests; remaining pattern and repository-asset checks
+stay until native coverage is mapped. Scanner runtime behavior is unchanged.
