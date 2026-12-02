@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,8 +31,11 @@ func newFakePRs(r *Runner, prs ...PR) *fakePRs {
 			if p == nil {
 				return 1, "", "no such PR"
 			}
-			return 0, fmt.Sprintf(`{"state":%q,"headRefName":%q,"headRefOid":%q,"body":%q,"url":%q,"closedAt":%q}`,
-				p.State, p.HeadRefName, p.HeadRefOid, p.Body, p.URL, p.ClosedAt), ""
+			b, err := json.Marshal(p)
+			if err != nil {
+				panic(err)
+			}
+			return 0, string(b), ""
 		case "list":
 			for _, p := range f.prs {
 				if strings.EqualFold(p.State, args[7]) && p.HeadRefName == args[5] {
@@ -66,7 +70,8 @@ func (f *fakePRs) did(kind string) []string {
 }
 
 func openPRof(n int, branch string) PR {
-	return PR{State: "OPEN", HeadRefName: branch, HeadRefOid: landHead, Body: "## Summary\nx",
+	cross := false
+	return PR{IsCrossRepository: &cross, State: "OPEN", HeadRefName: branch, HeadRefOid: landHead, Body: "## Summary\nx",
 		URL: fmt.Sprintf("https://github.com/zz-test/www/pull/%d", n)}
 }
 
@@ -603,6 +608,11 @@ func TestNoRunPRCloseRefusesUncertainOwnership(t *testing.T) {
 					}
 					return 0, "https://github.com/zz-test/www/pull/9\n", ""
 				}
+				if args[1] == "view" {
+					p := openPRof(9, "factory/t-0001")
+					b, _ := json.Marshal(p)
+					return 0, string(b), ""
+				}
 				if args[1] == "close" {
 					closes++
 				}
@@ -622,6 +632,46 @@ func TestNoRunPRCloseRefusesUncertainOwnership(t *testing.T) {
 			}
 			if mode != "task requeued" && err == nil {
 				t.Fatal("missing error")
+			}
+		})
+	}
+}
+
+func TestForkPRIsNeverAutomaticallyClosed(t *testing.T) {
+	r, s := testRunner(t, "")
+	pr := openPRof(1, "factory/t-0001")
+	cross := true
+	pr.IsCrossRepository = &cross
+	f := newFakePRs(r, pr)
+	putRuns(t, s, endedRun("T-0001", Failed, pr.URL, time.Hour))
+	setStatus(t, s, "T-0001", "blocked")
+	r.sweepPRs()
+	if len(f.did("close")) != 0 {
+		t.Fatalf("closed fork PR: %v", f.calls)
+	}
+}
+
+func TestContinuationOwnershipRequiresCompleteIdentity(t *testing.T) {
+	for _, kind := range []string{"valid", "unknown fork status", "fork", "wrong repository", "wrong branch", "missing branch", "missing URL"} {
+		t.Run(kind, func(t *testing.T) {
+			p := openPRof(1, "factory/t-0001")
+			switch kind {
+			case "unknown fork status":
+				p.IsCrossRepository = nil
+			case "fork":
+				yes := true
+				p.IsCrossRepository = &yes
+			case "wrong repository":
+				p.URL = "https://github.com/zz-test/other/pull/1"
+			case "wrong branch":
+				p.HeadRefName = "factory/t-0002"
+			case "missing branch":
+				p.HeadRefName = ""
+			case "missing URL":
+				p.URL = ""
+			}
+			if got := ownedContinuationPR(&p, "zz-test/www", "factory/t-0001"); got != (kind == "valid") {
+				t.Fatalf("ownership=%v", got)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package hm
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +23,20 @@ const (
 )
 
 var factoryBranch = regexp.MustCompile(`^factory/(t-[0-9]+)$`)
+
+// Automation requires explicit same-repository ownership; missing metadata is
+// not evidence that a PR belongs to this task's branch.
+func ownedContinuationPR(pr *PR, repo, branch string) bool {
+	if pr.IsCrossRepository == nil || *pr.IsCrossRepository || pr.HeadRefName != branch {
+		return false
+	}
+	u, err := url.Parse(pr.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" {
+		return false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	return len(parts) == 4 && parts[2] == "pull" && strings.EqualFold(parts[0]+"/"+parts[1], repo)
+}
 
 // refileOrigins maps each re-filed task to the task it files again: the --refile-of flag, else the title marker.
 func refileOrigins(tasks []refileRow) map[string]string {
@@ -118,7 +133,7 @@ func (r *Runner) continuable(t *Task, branch, url string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return pr.State != "MERGED", nil
+	return ownedContinuationPR(pr, t.GHRepo, branch) && pr.State != "MERGED", nil
 }
 
 // refiledBranch is the branch of the task that t files again, when t can continue it; "" = none.
@@ -247,8 +262,8 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 		if err != nil {
 			return err
 		}
-		if pr.HeadRefName != "" && pr.HeadRefName != run.Branch {
-			continue
+		if !ownedContinuationPR(pr, run.Repo, run.Branch) {
+			return fmt.Errorf("%w: PR ownership does not match the continued branch", ErrRefused)
 		}
 		if pr.State == "CLOSED" && r.closedByUs(url, pr) {
 			if rc, _, errs := r.Tools.GH("", "pr", "reopen", url); rc != 0 {
@@ -497,6 +512,9 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		if pr.State != "OPEN" {
 			return
 		}
+	}
+	if !ownedContinuationPR(pr, run.Repo, run.Branch) {
+		return called, "", nil
 	}
 	// a PR found by its branch only: recorded, so that a re-file or a retry finds and reopens it
 	_ = r.Store.TaskPR(run.Task, url, "")

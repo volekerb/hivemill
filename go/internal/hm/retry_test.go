@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -117,13 +118,18 @@ func TestCloseTaskPR(t *testing.T) {
 		if args[1] == "list" {
 			return 0, "https://github.com/zz-test/www/pull/9\n", ""
 		}
+		if args[1] == "view" {
+			p := openPRof(9, "factory/"+strings.ToLower(id))
+			b, _ := json.Marshal(p)
+			return 0, string(b), ""
+		}
 		return 0, "", ""
 	}
 	pr, err := r.CloseTaskPR(tk)
 	if err != nil || pr != "https://github.com/zz-test/www/pull/9" {
 		t.Fatalf("close: %q %v", pr, err)
 	}
-	if len(calls) != 2 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[1], "pr close https://github.com/zz-test/www/pull/9") {
+	if len(calls) != 3 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[2], "pr close https://github.com/zz-test/www/pull/9") {
 		t.Fatalf("gh calls %q", calls)
 	}
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" }

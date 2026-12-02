@@ -275,6 +275,13 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	if user, err := r.branchUser(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || user != "" {
 		return "", err
 	}
+	view, err := PRView(r.Tools, pr)
+	if err != nil {
+		return "", err
+	}
+	if !ownedContinuationPR(view, t.GHRepo, taskBranch(t)) || view.State != "OPEN" {
+		return "", nil
+	}
 	current, err := r.Store.Task(t.ID)
 	if err != nil {
 		return "", err
