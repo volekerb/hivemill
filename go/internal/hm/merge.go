@@ -477,7 +477,7 @@ func (r *Runner) hold(run *Run, why string) {
 	}
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-held", why)
-	_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": run.PRURL}})
+	_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": run.PRURL, "attempt": run.Dispatched}})
 }
 
 // heldForOwner: a held run, or a run failed by the older binary on an owner-only merge block.
