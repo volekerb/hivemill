@@ -289,3 +289,32 @@ func FuzzArchiveNames(f *testing.F) {
 		_, _ = archiveNames(p, true)
 	})
 }
+
+// The recording used uZIP and uzip sibling directories. They alias on
+// case-insensitive filesystems, overwriting fixtures and changing diagnostics.
+// Independent native fixtures keep both suffixes covered without normalizing
+// away the refusal reason or depending on the filesystem's preserved spelling.
+func TestG1NopushArchiveGitUnzipZipSuffixCandidatesListed(t *testing.T) {
+	for _, suffix := range []string{".zip", ".ZIP"} {
+		t.Run(suffix, func(t *testing.T) {
+			a := newArchiveFix(t)
+			base := filepath.Join(a.scratch, "archive")
+			cmd := "unzip " + base + " -d " + a.out
+			for _, member := range []string{"readme.txt", ".git/config"} {
+				if err := os.WriteFile(base+suffix, zipBytes(t, member), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for _, role := range noPushRolesList {
+					err := a.check(cmd, a.scratch, role)
+					if member == "readme.txt" {
+						if err != nil {
+							t.Errorf("%s benign archive: %v", role, err)
+						}
+					} else if exitOf(err) != 2 || !strings.Contains(err.Error(), "member '.git/config'") {
+						t.Errorf("%s unsafe archive: %v; want member refusal", role, err)
+					}
+				}
+			}
+		})
+	}
+}

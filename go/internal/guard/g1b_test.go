@@ -221,10 +221,6 @@ func TestG1NopushArchiveGitUnlistableArchiveFailsClosed(t *testing.T) {
 	replay(t, "test_worker_guard_nopush_archive_git", "test_worker_guard_nopush_archive_git.ArchiveGitTests.test_unlistable_archive_fails_closed")
 }
 
-func TestG1NopushArchiveGitUnzipZipSuffixCandidatesListed(t *testing.T) {
-	replay(t, "test_worker_guard_nopush_archive_git", "test_worker_guard_nopush_archive_git.ArchiveGitTests.test_unzip_zip_suffix_candidates_listed")
-}
-
 func TestG1NopushArchiveMainBenignFormsAllowed(t *testing.T) {
 	replay(t, "test_worker_guard_nopush_archive_main", "test_worker_guard_nopush_archive_main.ArchiveMainTests.test_benign_forms_allowed")
 }
