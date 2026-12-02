@@ -293,7 +293,7 @@ func (r *Runner) Start(id string) error {
 	}
 	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
 	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
-	for _, f := range []string{"findings.json", "evidence.json", "blocked.md"} {
+	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
 		if mirror == "" { // remoteWorktree removed them in a remote worktree
 			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
 		}
@@ -556,6 +556,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		run.RescuedHead = run.Head
 	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
+	text += r.writeStatus(run, "", nil)
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)
 	relaunch := listed && !alive(list, true, run.Agent) && !(run.Machine != "" && machineDown(r.Tools, run.Machine)) &&
@@ -749,6 +750,7 @@ func (r *Runner) gated(run *Run) {
 	if r.poll != nil && pr.HeadRefOid != run.Head && run.Gated >= r.poll.at {
 		return // pushed and gated after the poll: the next pass reads the new head
 	}
+	run.pr, run.prRead = pr, true
 	run.MergeHold = "" // set again below by what still holds the run
 	switch {
 	case pr.State == "MERGED" && run.Eval:

@@ -98,6 +98,10 @@ type obsServer struct {
 	capsWhy string // why dispatch is held, read at capsAt
 	capsAt  time.Time
 
+	pollMu   sync.Mutex
+	pollScan sync.Mutex           // one transcript scan at a time
+	polls    map[string]*pollRead // the polling table per window and project
+
 	hub *Hub // set when config obs_peers lists other factories
 }
 
@@ -725,6 +729,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
 		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
 		s.spendTitles(p.SpendPg)
+		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
+			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
+		} else {
+			p.SpendPg.PollingNote = "Only this machine's Claude Code transcripts are read: not shown for this filter."
+		}
 		if req.URL.Path == "/api/obs/spend" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
 			return

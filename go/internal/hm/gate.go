@@ -494,6 +494,7 @@ func (r *Runner) guardText(args []string, text string) (int, string) {
 
 // Gate runs every check in the task clone and returns the record (Problems empty = pass).
 func (r *Runner) Gate(run *Run) *GateRecord {
+	run.pr, run.prRead = nil, false
 	defer r.holdGate(run)()
 	at := r.at(run) // the worktree, its commands and its .hivemill files may be on a clone-mode machine
 	lost := false
@@ -531,6 +532,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("pr", false, "the PR is "+pr.State)
 	} else if pr.HeadRefOid != rec.Head {
 		add("pushed", false, fmt.Sprintf("PR head %.9s != local HEAD %.9s: push first", pr.HeadRefOid, rec.Head))
+	}
+	if rec.PRURL != "" {
+		run.pr, run.prRead = pr, true
 	}
 	// fresh: HEAD holds origin/base, or a merge of it is clean
 	if rc, _, _ := g(wt, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); rc == 0 {
@@ -908,8 +912,8 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
-	return json.NewEncoder(out).Encode(map[string]string{"decision": "block",
-		"reason": fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))})
+	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
+	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

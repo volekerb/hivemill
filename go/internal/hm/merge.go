@@ -283,6 +283,7 @@ func (r *Runner) Merge(run *Run) {
 		run.MergeHold = err.Error()
 		return
 	}
+	run.pr, run.prRead = pr, true
 	d := Decide(in)
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
