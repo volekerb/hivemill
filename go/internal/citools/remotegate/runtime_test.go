@@ -53,6 +53,7 @@ exit 7
 			for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "FACTORY_AGENT"} {
 				f.vars[key] = "driver-secret-fixture"
 			}
+			f.write(filepath.Join(f.repo, ".git/info/exclude"), ".ssh/\n.claude/\nfactory.db\n", 0600)
 			for _, name := range []string{".ssh/private", ".claude/private", "factory.db"} {
 				f.write(filepath.Join(f.repo, name), "untracked-private-fixture", 0600)
 			}
