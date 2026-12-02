@@ -378,3 +378,16 @@ The answer claim and its run marker commit together before sending. If the runne
 ### Requeue without losing history
 
 `hivemill task requeue T-id [--note TEXT]` uses the bounded retry path for failed or stopped runs. It keeps the branch, PR and session records. Retry admission snapshots the previous run in `hm_run_history` (shown by `hivemill task show`) and commits the snapshot, retry marker, task status and audit event together. A repeated request before dispatch does not spend another retry. Only the owner outside an agent session may reopen a cancelled task, including one that never started; a closed or merged PR, owner hold, eval run, exhausted retry limit or task budget still refuses. No PR is reopened or duplicated automatically.
+
+### Drain one project
+
+`hivemill drain --project ID` prevents new coding and release tasks for that
+project while its active runs continue. Other projects keep their existing
+eligibility and limits. Direct task starts also respect the project drain.
+`hivemill drain --status` lists global and project drain states; the report and
+idle diagnostics identify drained projects.
+
+`hivemill resume --project ID` lifts only that project's drain. Plain
+`hivemill resume` lifts only the global drain and lists projects still drained.
+An unknown project or malformed command is refused. These controls do not
+promote a binary or switch release channels.
