@@ -105,7 +105,7 @@ func AskLine(a Ask, now time.Time) string {
 
 // OwnerAlert is one condition `hivemill health --alert` reports to the owner.
 type OwnerAlert struct {
-	Kind string // hivemill-idle | hivemill-asks
+	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-tmp
 	Ref  string // the feed row's text: the same ref while the condition is the same
 	Text string // what `hivemill health` prints
 }
@@ -124,6 +124,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	if a := r.diskCheck(); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.tmpCheck(); a != nil {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
@@ -255,9 +258,9 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk":
+		case "hivemill-asks", "hivemill-disk", "hivemill-tmp":
 			next := "hivemill ask list"
-			if a.Kind == "hivemill-disk" {
+			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
 			}
 			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
@@ -273,7 +276,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-tmp"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {

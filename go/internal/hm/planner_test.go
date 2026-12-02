@@ -82,7 +82,7 @@ func plannerRunner(t *testing.T, actor string) (*Runner, *SQLite, *fakeHC) {
 		Sh:  func(string, time.Duration, []string, ...string) (int, string) { return 0, "" },
 	}
 	return &Runner{Env: e, Store: s, Tools: tools, Log: Log{Path: filepath.Join(e.StateDir(), "events.jsonl")}, Out: io.Discard,
-		ReadyWait: 5 * time.Millisecond, Poll: time.Millisecond}, s, f
+		ReadyWait: 5 * time.Millisecond, Poll: time.Millisecond, TmpRoots: []string{}}, s, f
 }
 
 func addReady(t *testing.T, s *SQLite, n int) {
