@@ -993,3 +993,13 @@ Claude process-audit messages; these are not claimed as native CLI parity.
 Current runner recovery remains covered by `guardblock_test.go`,
 `guardblock_identity_test.go` and the guard-block hook tests, including no
 bypass guidance, repeat-observation deduplication and failed delivery handling.
+
+T-2249: retire `test_pr_wrapper.py` (20 Python methods). Native PR contract
+tests add role/recorded-branch boundaries, environment-target isolation, public
+title/body checks with case-insensitive repository matching, missing repository
+and unreadable term refusal before GitHub, private-repository behavior and
+CLI passthrough rejection. Existing `TestPRCreateOpensTheOwnTasksPR` and
+`TestPRTitle` retain exact create/ready argv, stdin, clean public text and title
+normalization coverage. The retained coder settings allow/deny assertion moves
+to `TestRoleSettingsPRWrapperBoundary`; no settings assets change. The native
+runner additionally supports task-role sessions and verified continued branches.
