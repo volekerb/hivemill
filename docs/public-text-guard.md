@@ -72,14 +72,16 @@ holds templates (for example `{HOME}`, `{GHP}`) that the test expands, so the re
 
 Every push to a `public_text_repos` remote is checked at push time, not only at judge time. Two layers:
 
-- `roles/hooks/worker-guard.py` blocks an agent's `git push` (see docs/worker-guard.md).
-- `factory spawn` installs `<git-common-dir>/hooks/pre-push` (a wrapper around `ci/pre_push_public_text.py`, with the
-  factory home baked in) when it creates or reuses a task worktree or clone, so plain git is covered too. It is a hook file,
+- `hivemill guard` blocks an agent's `git push` (see docs/worker-guard.md).
+- `hivemill` installs `<clone>/.git/hooks/pre-push` (a wrapper around `hivemill check public-text`, with the
+  factory home baked in) when it prepares a task clone, so plain git is covered too. It is a hook file,
   not `core.hooksPath`, which the git config allow-list refuses.
 
 For each pushed ref it scans the destination ref name and every new commit (messages, identities, paths, added lines): the
 range is the remote's old sha, else the merge-base with `origin/main`. A delete pushes nothing and is skipped. A remote that
 is not in `public_text_repos` is unaffected; with the list empty the hook does nothing. It fails closed: unreadable factory
-DB, missing or empty terms file, unloadable checker, no base, or an unparsable remote URL while a public repo is configured
-all refuse the push. Output is `pre-push: refused (public text: N hits: <pattern ids>)`; the term is never printed. Tests:
-`tests/test_pre_push_public_text.py`.
+DB, missing or empty terms file, unloadable checker, or no base all refuse the push.
+An unparsable remote URL is scanned when a public repo is configured; it never bypasses the scan. Output is `pre-push: refused (public text: N hits: <pattern ids>)`; the term is never printed. Tests:
+`go/cmd/hivemill/standalone_test.go` exercises real pushes and installed-hook input;
+`go/internal/hm/cowclone_test.go` checks hook installation and restoration.
+The standalone checker contracts also live in `go/cmd/ci-pre-push-public-text/`.

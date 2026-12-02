@@ -188,7 +188,7 @@ func gitT(t *testing.T, dir string, env []string, args ...string) string {
 }
 
 // The pre-push hook of a task clone (`hivemill check public-text`), through a real git push; the cases are those of
-// tests/test_pre_push_public_text.py.
+// the retired Python pre-push integration suite.
 func TestPrePushHookOfAStandaloneHome(t *testing.T) {
 	selfIsTheTestBinary(t)
 	c, home := standalone(t)
@@ -261,6 +261,68 @@ func TestPrePushHookOfAStandaloneHome(t *testing.T) {
 		!strings.Contains(errb.String(), "usage") {
 		t.Errorf("bad usage: %d %q", code, errb.String())
 	}
+}
+
+// Exercise the installed native hook protocol without a network remote.
+func TestPrePushHookRemoteAndConfigContracts(t *testing.T) {
+	selfIsTheTestBinary(t)
+	c, home := standalone(t)
+	term := "zebra" + "corp"
+	list := filepath.Join(t.TempDir(), "terms.txt")
+	if err := os.WriteFile(list, []byte(term+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("config", "scrub_terms_file", list)
+	c.ok("config", "public_text_repos", "acme/pub")
+	wt := t.TempDir()
+	gitT(t, wt, nil, "init", "-q", "-b", "main")
+	gitT(t, wt, nil, "commit", "-q", "--allow-empty", "-m", "base")
+	base := strings.TrimSpace(gitT(t, wt, nil, "rev-parse", "HEAD"))
+	gitT(t, wt, nil, "update-ref", "refs/remotes/origin/main", base)
+	gitT(t, wt, nil, "commit", "-q", "--allow-empty", "-m", "add "+term)
+	head := strings.TrimSpace(gitT(t, wt, nil, "rev-parse", "HEAD"))
+	hook, err := hm.PrePushHook(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(wt, ".git", "hooks", "pre-push")
+	if err := os.WriteFile(path, []byte(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	zeros := strings.Repeat("0", 40)
+	refs := "refs/heads/b " + head + " refs/heads/factory/b " + zeros + "\n"
+	invoke := func(url, input string, want int, reason string) {
+		t.Helper()
+		cmd := exec.Command(path, "origin", url)
+		cmd.Dir = wt
+		cmd.Env = append(os.Environ(), runMainEnv+"=1", "SCRUB_TERMS_FILE=", "FACTORY_AGENT=")
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if err != nil {
+			if e, ok := err.(*exec.ExitError); ok {
+				code = e.ExitCode()
+			} else {
+				t.Fatal(err)
+			}
+		}
+		if code != want || !strings.Contains(string(out), reason) || strings.Contains(string(out), term) {
+			t.Fatalf("hook: exit %d, want %d; output %q", code, want, out)
+		}
+	}
+	invoke("github.com:acme/pub", refs, 1, "owner-term")
+	invoke("weird", refs, 1, "owner-term")
+	invoke("github.com:other/repo", refs, 0, "")
+	invoke("acme/pub", "(delete) "+zeros+" refs/heads/factory/b "+head+"\n", 0, "")
+	c.ok("config", "public_text_repos", "")
+	invoke("acme/pub", refs, 0, "")
+	c.ok("config", "public_text_repos", "acme/pub")
+	gitT(t, wt, nil, "update-ref", "-d", "refs/remotes/origin/main")
+	invoke("acme/pub", refs, 1, "no base to check the push against")
+	if err := os.Rename(filepath.Join(home, "db", "factory.db"), filepath.Join(home, "db", "gone.db")); err != nil {
+		t.Fatal(err)
+	}
+	invoke("acme/pub", refs, 1, "factory config unreadable")
 }
 
 // `hivemill affected` is ci/affected.py in Go: the cases of tests/test_affected.py that need no Python test run.

@@ -1003,3 +1003,17 @@ CLI passthrough rejection. Existing `TestPRCreateOpensTheOwnTasksPR` and
 normalization coverage. The retained coder settings allow/deny assertion moves
 to `TestRoleSettingsPRWrapperBoundary`; no settings assets change. The native
 runner additionally supports task-role sessions and verified continued branches.
+
+
+## Native pre-push integration contracts
+
+The 12 methods in `tests/test_pre_push_public_text.py` are retired. Native
+`TestPrePushHookOfAStandaloneHome` retains real Git pushes to a local bare remote:
+clean pushes, older-commit and ref-name findings, non-public remotes and missing
+terms. `TestPrePushHookRemoteAndConfigContracts` runs the installed hook for
+userless and malformed URLs, private remotes, deletion, empty configuration,
+missing merge base and unreadable database. Neither test runs Python or reaches
+GitHub. `TestPrepareCloneRestoresPrePushHook` checks executable native hook
+installation and restoration after deletion. The hook protocol and scanner also
+retain the standalone checker tests. This removes one legacy harness consumer;
+it does not retire the remaining Python harness or its runtime callers.

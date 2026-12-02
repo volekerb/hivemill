@@ -85,3 +85,28 @@ func TestLinuxWorktreeNeverUsesClonefile(t *testing.T) {
 		t.Fatal("clonefile used on linux")
 	}
 }
+
+func TestPrepareCloneRestoresPrePushHook(t *testing.T) {
+	r, _, _ := cowTestRunner(t)
+	wt := t.TempDir()
+	hook := filepath.Join(wt, ".git", "hooks", "pre-push")
+	for i := 0; i < 2; i++ {
+		if err := r.prepareClone(wt); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0111 == 0 || !strings.Contains(string(b), " check public-text --home ") || strings.Contains(string(b), "python") {
+			t.Fatalf("invalid native hook: mode %v, content %q", info.Mode(), b)
+		}
+		if err := os.Remove(hook); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
