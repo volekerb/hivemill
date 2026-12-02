@@ -783,3 +783,19 @@ retirement and removes an already-stale installer-container timing entry.
 `TestLegacyShardTimingMetadata` now checks JSON syntax, nonempty timing data,
 valid module names/durations, and existing regular test files in native guard
 validation. This remains a compatibility check until the legacy suite is gone.
+
+
+### Native live-checkout editing contracts
+
+Removed `test_live_checkout_deny.py` (eight methods) and its timing entry after
+all eight original methods passed. Four native `TestLiveCheckout` functions
+preserve HEAD plus optional origin/main top-level protection, explicit `.git`
+protection, all ten planned entries, all runtime entries and child paths, exact
+and subtree literal rules for coder/QA and the native task template, and coder
+worktree writability. Unknown top-level paths still expose missing protection.
+
+The native tests render retained settings with a fixed synthetic live path and
+use the original editing-rule matcher semantics. They do not substitute Bash
+guard behavior for Edit/Write/NotebookEdit rules. Only Git-history inspection
+skips in archives; Linux validation commits the extracted tree so that check
+runs. Settings and task templates are unchanged.
