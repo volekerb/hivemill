@@ -14,17 +14,31 @@ import (
 
 // fakePRs is the gh side of a repo: PRs by URL, and every call that changes one.
 type fakePRs struct {
-	prs    map[string]*PR
-	calls  [][]string
-	inputs []string
+	prs         map[string]*PR
+	calls       [][]string
+	inputs      []string
+	transitions map[string]int
 }
 
 func newFakePRs(r *Runner, prs ...PR) *fakePRs {
-	f := &fakePRs{prs: map[string]*PR{}}
+	f := &fakePRs{prs: map[string]*PR{}, transitions: map[string]int{}}
 	for _, p := range prs {
 		f.prs[p.URL] = &p
+		if p.State == "CLOSED" {
+			f.transitions[p.URL] = 1
+		}
 	}
 	r.Tools.GH = func(in string, args ...string) (int, string, string) {
+		if args[0] == "api" {
+			for url, p := range f.prs {
+				parts := strings.Split(url, "/")
+				n := parts[len(parts)-1]
+				if strings.Contains(args[len(args)-1], "pullRequest(number:"+n+")") {
+					return 0, fakeTransitionJSON(p.State, f.transitions[url]), ""
+				}
+			}
+			return 1, "", "unknown PR"
+		}
 		switch args[1] {
 		case "view":
 			p := f.prs[args[2]]
@@ -47,8 +61,10 @@ func newFakePRs(r *Runner, prs ...PR) *fakePRs {
 		f.calls, f.inputs = append(f.calls, args), append(f.inputs, in)
 		switch args[1] {
 		case "close":
+			f.transitions[args[2]]++
 			f.prs[args[2]].State, f.prs[args[2]].ClosedAt = "CLOSED", nowISO()
 		case "reopen":
+			f.transitions[args[2]]++
 			f.prs[args[2]].State = "OPEN"
 		case "edit":
 			f.prs[args[2]].Body = in
@@ -506,7 +522,7 @@ func TestPRCloseStaleRecordAndHeldRun(t *testing.T) {
 	f.prs[stale.URL].HeadRefName = "factory/t-0001"
 	// one the runner closed itself does not protect it either
 	f.prs[stale.URL].ClosedAt = nowISO()
-	if err := s.SetMeta(prClosedKey+stale.URL, "github:"+f.prs[stale.URL].ClosedAt); err != nil {
+	if err := s.SetMeta(prClosedKey+stale.URL, fmt.Sprintf("event:transition-%d", f.transitions[stale.URL])); err != nil {
 		t.Fatal(err)
 	}
 	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
@@ -692,7 +708,91 @@ func TestLegacyCloseTimestampDoesNotAuthorizeReopen(t *testing.T) {
 	if err := s.SetMeta(prClosedKey+pr.URL, "github:"+pr.ClosedAt); err != nil {
 		t.Fatal(err)
 	}
-	if !r.closedByUs(pr.URL, &pr) {
-		t.Fatal("confirmed timestamp not recognized")
+	if r.closedByUs(pr.URL, &pr) {
+		t.Fatal("timestamp without event authorized reopen")
+	}
+}
+
+func fakeTransitionJSON(state string, count int) string {
+	nodes := "[]"
+	if count > 0 {
+		kind := "ClosedEvent"
+		if state == "OPEN" {
+			kind = "ReopenedEvent"
+		}
+		nodes = fmt.Sprintf(`[{"__typename":%q,"id":"transition-%d"}]`, kind, count)
+	}
+	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"state":%q,"timelineItems":{"filteredCount":%d,"nodes":%s}}}}}`, state, count, nodes)
+}
+
+func TestLaterClosureEventPreventsReopenAtSameTimestamp(t *testing.T) {
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	p.State = "CLOSED"
+	p.ClosedAt = nowISO()
+	f := newFakePRs(r, p)
+	if err := s.SetMeta(prClosedKey+p.URL, "event:transition-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.closedByUs(p.URL, &p) {
+		t.Fatal("own event not recognized")
+	}
+	f.transitions[p.URL] = 3 // human reopen+close, with the same timestamp
+	if r.closedByUs(p.URL, &p) {
+		t.Fatal("later human event authorized reopening")
+	}
+}
+
+func TestInterveningCloseCycleDoesNotGrantReopenPermission(t *testing.T) {
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, p)
+	putRuns(t, s, endedRun("T-0001", Failed, p.URL, time.Hour))
+	setStatus(t, s, "T-0001", "blocked")
+	gh := r.Tools.GH
+	r.Tools.GH = func(in string, args ...string) (int, string, string) {
+		rc, out, err := gh(in, args...)
+		if args[0] == "pr" && args[1] == "close" {
+			f.transitions[p.URL] += 2
+		}
+		return rc, out, err
+	}
+	r.sweepPRs()
+	if len(f.did("close")) != 1 {
+		t.Fatal("closure not exercised")
+	}
+	if got := s.Meta(prClosedKey + p.URL); got != "" {
+		t.Fatalf("intervening close recorded as own: %s", got)
+	}
+}
+
+func TestUnreadableCloseIdentityDefersAdoption(t *testing.T) {
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	p.State = "CLOSED"
+	f := newFakePRs(r, p)
+	if err := s.SetMeta(prClosedKey+p.URL, "event:transition-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TaskPR("T-0001", p.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := r.Tools.GH
+	r.Tools.GH = func(in string, args ...string) (int, string, string) {
+		if args[0] == "api" {
+			return 1, "", "temporarily unavailable"
+		}
+		return gh(in, args...)
+	}
+	if err := r.adoptPR(&Run{Task: task.ID, Repo: task.GHRepo, Branch: "factory/t-0001"}, task); err == nil {
+		t.Fatal("unreadable identity accepted")
+	}
+	got, err := s.Task(task.ID)
+	if err != nil || got.PRURL != p.URL || len(f.calls) != 0 {
+		t.Fatalf("adoption changed task or PR: %+v %v %v", got, err, f.calls)
 	}
 }

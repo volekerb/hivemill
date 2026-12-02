@@ -115,6 +115,12 @@ func TestCloseTaskPR(t *testing.T) {
 	var calls []string
 	closed := false
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if args[0] == "api" {
+			if closed {
+				return 0, fakeTransitionJSON("CLOSED", 1), ""
+			}
+			return 0, fakeTransitionJSON("OPEN", 0), ""
+		}
 		calls = append(calls, strings.Join(args, " "))
 		if args[1] == "list" {
 			return 0, "https://github.com/zz-test/www/pull/9\n", ""

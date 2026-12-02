@@ -289,6 +289,13 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	if current.Status != "cancelled" || current.GHRepo != t.GHRepo || taskBranch(current) != taskBranch(t) {
 		return "", nil
 	}
+	before, err := readPRTransition(r.Tools, pr)
+	if err != nil {
+		return "", err
+	}
+	if before.State != "OPEN" {
+		return "", nil
+	}
 	if err := r.Store.SetMeta(prClosedKey+pr, ""); err != nil {
 		return "", err
 	}
@@ -298,7 +305,7 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 		return pr, fmt.Errorf("gh pr close %s exited %d: %s", pr, rc, strings.TrimSpace(errs))
 	}
 	_ = r.Store.TaskPR(t.ID, pr, "")
-	if err := r.rememberPRClose(pr, t.GHRepo, taskBranch(t)); err != nil {
+	if err := r.rememberPRClose(pr, t.GHRepo, taskBranch(t), before); err != nil {
 		return pr, err
 	}
 	return pr, nil

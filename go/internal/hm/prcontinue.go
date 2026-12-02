@@ -223,26 +223,41 @@ func continuedNote(run *Run, old string) string {
 		strings.ToUpper(old), run.Branch, pr, run.Branch)
 }
 
-// Only GitHub-confirmed timestamps qualify; old local-clock records are ambiguous.
+// Reopening requires the recorded close event to remain the latest transition.
+// Legacy timestamp records cannot establish that identity.
 func (r *Runner) closedByUs(url string, pr *PR) bool {
-	saved, ok := strings.CutPrefix(r.Store.Meta(prClosedKey+url), "github:")
-	ours, err1 := time.Parse(time.RFC3339Nano, saved)
-	closed, err2 := time.Parse(time.RFC3339Nano, pr.ClosedAt)
-	return ok && err1 == nil && err2 == nil && ours.Equal(closed)
+	own, _ := r.verifiedPRClose(url, pr)
+	return own
 }
 
-func (r *Runner) rememberPRClose(url, repo, branch string) error {
+func (r *Runner) verifiedPRClose(url string, pr *PR) (bool, error) {
+	saved, ok := strings.CutPrefix(r.Store.Meta(prClosedKey+url), "event:")
+	if !ok || saved == "" || pr.State != "CLOSED" {
+		return false, nil
+	}
+	current, err := readPRTransition(r.Tools, url)
+	if err != nil {
+		return false, err
+	}
+	return current.State == "CLOSED" && len(current.Timeline.Nodes) == 1 && current.Timeline.Nodes[0].ID == saved, nil
+}
+
+func (r *Runner) rememberPRClose(url, repo, branch string, before *prTransition) error {
 	pr, err := PRView(r.Tools, url)
 	if err != nil {
 		return err
 	}
 	if pr.State != "CLOSED" || !ownedContinuationPR(pr, repo, branch) {
-		return fmt.Errorf("PR closed but its final ownership/state cannot be confirmed; automatic reopening disabled")
+		return fmt.Errorf("PR close ownership could not be confirmed")
 	}
-	if _, err := time.Parse(time.RFC3339Nano, pr.ClosedAt); err != nil {
-		return fmt.Errorf("PR close timestamp unavailable: %w", err)
+	after, err := readPRTransition(r.Tools, url)
+	if err != nil {
+		return err
 	}
-	return r.Store.SetMeta(prClosedKey+url, "github:"+pr.ClosedAt)
+	if !after.oneCloseAfter(before) {
+		return fmt.Errorf("PR transitions changed during closure; automatic reopening disabled")
+	}
+	return r.Store.SetMeta(prClosedKey+url, "event:"+after.Timeline.Nodes[0].ID)
 }
 
 // adoptPR records on a new run the PR it continues: the open one of the re-filed branch, or one the runner closed
@@ -279,7 +294,11 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 		if !ownedContinuationPR(pr, run.Repo, run.Branch) {
 			return fmt.Errorf("%w: PR ownership does not match the continued branch", ErrRefused)
 		}
-		if pr.State == "CLOSED" && r.closedByUs(url, pr) {
+		ownClose, closeErr := r.verifiedPRClose(url, pr)
+		if closeErr != nil {
+			return closeErr
+		}
+		if pr.State == "CLOSED" && ownClose {
 			if rc, _, errs := r.Tools.GH("", "pr", "reopen", url); rc != 0 {
 				return fmt.Errorf("%s: reopen %s: %s", t.ID, url, firstLine(errs))
 			}
@@ -549,6 +568,13 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 			return called, "", nil
 		}
 	}
+	before, transitionErr := readPRTransition(r.Tools, url)
+	if transitionErr != nil {
+		return called, "", transitionErr
+	}
+	if before.State != "OPEN" {
+		return called, "", nil
+	}
 	if err := r.Store.SetMeta(prClosedKey+url, ""); err != nil {
 		return called, "", err
 	}
@@ -558,7 +584,7 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 	}
 	settled()
 	closed = url
-	if rememberErr := r.rememberPRClose(url, run.Repo, run.Branch); rememberErr != nil {
+	if rememberErr := r.rememberPRClose(url, run.Repo, run.Branch, before); rememberErr != nil {
 		err = rememberErr
 		r.printf("%s: close recorded remotely but recovery metadata failed: %v\n", run.Task, rememberErr)
 	}
