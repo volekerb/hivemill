@@ -233,7 +233,7 @@ After the upload, processing to VALID took about 3 minutes in a real run; 5-15 m
 The tests need no Apple access: a fake key, a fake clock, a mock App Store Connect server on localhost, and `xcodebuild` and `security` stubs on the PATH. On Linux, from the repo root:
 
 ```
-cd go && go test ./internal/guard -run TestHivemillPlugin -count=1 -v
+cd go && go test ./internal/guard ./internal/pluginintegration -run TestHivemillPlugin -count=1 -v
 ```
 
 It runs the Node suite (`node --test` over `plugins/hivemill/scripts/ios-release/test/*.test.mjs`, Node 20 or later) and the skill and README checks.

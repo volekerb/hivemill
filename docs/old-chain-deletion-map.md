@@ -686,3 +686,14 @@ template using the existing escaping/refusal-tested Go renderer:
   permission for the other six worker roles.
 
 No settings template, role prompt, runtime permission, or guard policy changes.
+
+
+### Separate external-runtime integration package
+
+The Node release suite now lives in `go/internal/pluginintegration`, separate
+from `internal/guard`. All test assertions, Node >=20/CI requirements, five-minute
+timeout, and TAP zero-failure check remain. Focused guard runs no longer launch
+Node; full `go test ./...` and the local gate's `go list ./...` still include the
+integration package. The release README command names both packages. Static
+plugin safety checks and the bounded Bash help check remain in the guard package.
+No test is removed or gated behind an opt-in environment variable.
