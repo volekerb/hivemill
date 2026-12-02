@@ -382,6 +382,9 @@ func tierHeld(t *testing.T, answer string) (*Runner, *SQLite, *Run) {
 	t.Helper()
 	r, s, run := held(t, landHead, answer)
 	run.MergeHold = "tier T3 is above T2; the owner merges"
+	if _, err := s.db.Exec(`UPDATE hm_asks SET ref=?`, heldRef(run)); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Verdict(run.Task, landPR, landHead, "pass", "MERGE", "judge"); err != nil {
 		t.Fatal(err)
 	}
@@ -422,5 +425,73 @@ func TestApproveTierHoldStale(t *testing.T) {
 	r.checkHeld(run)
 	if run.State != Held {
 		t.Errorf("other hold: run %s", run.State)
+	}
+}
+
+func TestApproveTierHoldQuestionIsHeadBound(t *testing.T) {
+	r, s, run := tierHeld(t, "approved")
+	newer := strings.Repeat("d", 40)
+	run.Head, run.JudgeHead = newer, newer
+	if err := s.Verdict(run.Task, landPR, newer, "pass", "MERGE", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	r.approveHeld(run, newer)
+	if run.State != Held || run.TierApproved != "" {
+		t.Fatal("old answer approved a newly judged head")
+	}
+	r.fileHeldAsk(s, run, run.MergeHold)
+	asks, err := s.Asks("open")
+	if err != nil || len(asks) != 1 || asks[0].Ref != heldRef(run) {
+		t.Fatalf("fresh question: %+v %v", asks, err)
+	}
+	if err := r.AskClose(asks[0].ID, true, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	r.approveHeld(run, newer)
+	if run.State != Merging || run.TierApproved != newer {
+		t.Fatal("fresh approval ignored")
+	}
+}
+
+func TestApproveTierHoldKeepsMergeAccounting(t *testing.T) {
+	f := newT3(t, t3Clean)
+	if err := f.s.SetCfg("t3_auto_merge", "0"); err != nil {
+		t.Fatal(err)
+	}
+	f.run.TierApproved = f.run.Head
+	f.r.Merge(f.run)
+	if f.run.State != Merged || len(f.merges) != 1 || !f.run.Unattended {
+		t.Fatalf("state %s, hold %s, merges %d, unattended %v", f.run.State, f.run.MergeHold, len(f.merges), f.run.Unattended)
+	}
+}
+
+func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
+	f := newT3(t, map[string]string{"roles/settings/zz.json.in": `{"permissions":{"allow":["Read"],"deny":[]}}`})
+	if err := f.s.SetCfg("t3_auto_merge", "0"); err != nil {
+		t.Fatal(err)
+	}
+	f.run.TierApproved = f.run.Head
+	f.r.Merge(f.run)
+	if f.run.State != Held || len(f.merges) != 0 || !strings.HasPrefix(f.run.MergeHold, "T3 hard limits") {
+		t.Fatalf("state %s, hold %s, merges %d", f.run.State, f.run.MergeHold, len(f.merges))
+	}
+}
+
+func TestApproveTierHoldRefreshDoesNotTransferApproval(t *testing.T) {
+	f := newT3(t, t3Clean)
+	// newT3 clones only a bare repository created inside t.TempDir.
+	wantRemote := filepath.Join(filepath.Dir(f.run.Worktree), "origin.git")
+	if got := sh(t, f.run.Worktree, "remote", "get-url", "origin"); got != wantRemote {
+		t.Fatalf("not the disposable fixture remote: %q", got)
+	}
+	old := f.run.Head
+	f.run.TierApproved = old
+	sh(t, f.run.Worktree, "checkout", "-q", "main")
+	sh(t, f.run.Worktree, "commit", "-q", "--allow-empty", "-m", "new base")
+	sh(t, f.run.Worktree, "push", "-q", "origin", "main")
+	sh(t, f.run.Worktree, "checkout", "-q", f.run.Branch)
+	f.r.refresh(f.run)
+	if f.run.Head == old || f.run.TierApproved != old || f.run.Refreshes != 1 {
+		t.Fatalf("refresh head %s approval %s count %d hold %s", f.run.Head, f.run.TierApproved, f.run.Refreshes, f.run.MergeHold)
 	}
 }

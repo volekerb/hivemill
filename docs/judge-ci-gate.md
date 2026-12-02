@@ -108,3 +108,9 @@ The job record keeps the command it ran. A result counts only for that command: 
 It is off for every project until the owner switches it on after merge (see `docs/local-gate.md`).
 
 Cached local results include the tested command and timeout. Changing either makes the PR pending until the new command passes; older results without this provenance are tested again. Existing infrastructure and exhausted-timeout holds still require owner recovery.
+
+## Approval of a tier-only hold
+
+When the judge has passed a commit but its T3 tier requires approval, an `approved` or `merge it` answer to that run's tier question permits the merge decision to proceed. The question is bound to the full judged commit ID as well as the task and round. The existing actor rules apply: the owner or authorized planner may answer a tier hold; hard-limit holds remain owner-only.
+
+Approval does not bypass CI, identity, public-text checks, red-main policy, or the T3 hard limits. Runner-executed T3 merges retain existing unattended accounting. A refreshed or newly judged commit needs a new tier question and approval; an older answer never transfers. Existing generic tier questions are replaced by commit-specific questions when the runner next files the hold.

@@ -363,7 +363,7 @@ func (r *Runner) Merge(run *Run) {
 	case "merge":
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
-		r.mergeNow(run, in.Head, guarded && !in.TierApproved)
+		r.mergeNow(run, in.Head, guarded)
 		if run.State == Merged {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
 		}
@@ -507,7 +507,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	// a rejecting (HOLD) verdict needs the approval; so does a passing verdict held only for the tier. A run with a
 	// pass held for another reason is not approved here.
 	v, _, err := r.Store.LaneVerdict(run.Task, head)
-	tierHold := v == "pass" && strings.HasPrefix(run.MergeHold, "tier ") && OwnerMerges(run.MergeHold)
+	tierHold := v == "pass" && tierHoldReason(run.MergeHold)
 	if err != nil || (v != "fail" && !tierHold) {
 		return
 	}
@@ -595,9 +595,7 @@ func (r *Runner) refresh(run *Run) {
 	}
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
-	if run.TierApproved == old {
-		run.TierApproved = run.Head // a clean merge of the base is the same approved change
-	}
+	// An approval authorizes only its exact head, not a clean merge of a newer base.
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)

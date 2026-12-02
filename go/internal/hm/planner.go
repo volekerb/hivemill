@@ -1174,10 +1174,16 @@ func (r *Runner) syncHeldAsks() {
 	}
 }
 
+func tierHoldReason(why string) bool {
+	return why == "tier T3 is above "+MaxMechTier+"; the owner merges"
+}
+
 func heldRef(x *Run) string {
 	ref := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
 	if x.LocalCI != nil && x.LocalCI.blocked(x.LocalCI.Head) { // its own question: an earlier hold of the round may have had one
 		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
+	} else if tierHoldReason(x.MergeHold) {
+		ref += ":tier:" + x.JudgeHead
 	}
 	return ref
 }
