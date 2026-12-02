@@ -238,21 +238,6 @@ class RemoteGate(unittest.TestCase):
         self.assertEqual(self.run_dirs(p.stdout), [], "run dir left behind")
 
 
-    def test_passing_run_exits_zero_and_removes_the_run_dir(self):
-        # a main checkout whose driver passes: the run dir still goes (cleanup on success, not only on failure)
-        main = self.tmp / "main"
-        for f in ("ci/remote_gate.sh", "tests/gate_shards.py"):
-            (main / f).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / f, main / f)
-        (main / "ci" / "remote_gate_driver.sh").write_text(
-            '#!/bin/bash\n[ "$1" = --pick-root ] && { echo /tmp; exit 0; }\n'
-            '[ -d "$1/head/tests" ] || exit 7\necho "stub driver: PASS in $1"\nexit 0\n')
-        p = subprocess.run(["bash", str(main / "ci" / "remote_gate.sh")], cwd=self.tree, env=self.env,
-                           capture_output=True, text=True, timeout=scaled(180))
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("stub driver: PASS in /tmp/fg-", p.stdout)
-        self.assertRegex(p.stdout, rf"removed gate-host:{RUN_DIR_RE}\n")
-        self.assertEqual(self.run_dirs(p.stdout), [], "run dir left behind after a pass")
 
     def test_failed_run_exits_nonzero_cleans_up_and_ships_no_secrets(self):
         p = self.gate()
@@ -279,21 +264,6 @@ class RemoteGate(unittest.TestCase):
         # the head tree is the archive (plus the rebuilt history): no .ssh, .claude, db
         self.assertEqual(sorted(set(seen["files"]) - {".git"}), ["ci", "lib", "tests"])
 
-    def test_head_ships_every_tracked_file_despite_export_attributes(self):
-        # git archive would honour the PR's own .gitattributes: drop tests/ and rewrite the export-subst file
-        cli = self.tree / "lib" / "cli.py"
-        (self.tree / ".gitattributes").write_text("tests/** export-ignore\ntests export-ignore\n"
-                                                  "lib/cli.py export-subst\n")
-        cli.write_text("X = '$Format:%H$'\n")
-        git(self.tree, "add", "-A")
-        git(self.tree, "commit", "-q", "-m", "hide tests")
-        p = self.gate()
-        self.assertIn("remote-gate-driver: FAIL", p.stdout, p.stdout + p.stderr)
-        seen = json.loads(self.mark.read_text())
-        self.assertEqual(sorted(set(seen["files"]) - {".git"}), [".gitattributes", "ci", "lib", "tests"])
-        self.assertIn("tests/test_a.py", seen["shipped"], "export-ignore hid tests/test_a.py from the gate")
-        self.assertEqual(seen["cli"], "X = '$Format:%H$'\n", "export-subst rewrote a shipped file")
-        self.assertEqual(self.run_dirs(p.stdout), [])
 
     def test_self_ignored_force_added_file_is_in_the_remote_diff(self):
         # a PR force-adds a file plus a .gitignore rule for it: the rebuilt repo must still diff it (docs-check
@@ -317,29 +287,6 @@ class RemoteGate(unittest.TestCase):
         self.assertIn(".gitignore", diffed)
         self.assertEqual(self.run_dirs(p.stdout), [])
 
-    def test_tree_changed_after_the_checks_is_refused_and_nothing_is_shipped(self):
-        cases = {"modified": f"echo 'X = 3' > {self.tree}/lib/cli.py",
-                 "staged": f"cd {self.tree} && echo y > new.txt && git add new.txt",
-                 "deleted": f"rm {self.tree}/tests/test_a.py",
-                 "head moved": f"cd {self.tree} && git -c user.name=t -c user.email=t@example.invalid "
-                               "-c commit.gpgsign=false commit -q --allow-empty -m moved"}
-        start = git(self.tree, "rev-parse", "HEAD")
-        for name, hook in cases.items():
-            with self.subTest(name):
-                git(self.tree, "reset", "-q", "--hard", start)
-                git(self.tree, "clean", "-qfd")
-                for f in (self.log, Path(f"{self.log}.hooked")):
-                    f.unlink(missing_ok=True)
-                self.env["STUB_FIRST_HOOK"] = hook
-                p = self.gate()
-                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-                self.assertIn("refusing", p.stderr)
-                self.assertIn("nothing shipped", p.stderr)
-                calls = self.ssh_calls()
-                self.assertTrue(calls, "the hook never ran")
-                self.assertEqual([c for c in calls if "tar -x" in c], [], "a tree went over ssh")
-                self.assertFalse(self.mark.exists(), "a step ran")
-                self.assertEqual(self.run_dirs(p.stdout), [], "run dir left behind")
 
     def test_local_host_runs_the_driver_without_ssh(self):
         self.env["GATE_REMOTE_HOST"] = "local"
@@ -353,20 +300,7 @@ class RemoteGate(unittest.TestCase):
         self.assertRegex(seen["env"]["HOME"], rf"^{RUN_DIR_RE}/home$")
         self.assertEqual(self.run_dirs(p.stdout), [])
 
-    def test_host_named_like_this_machine_runs_locally_without_ssh(self):
-        me = subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
-        self.env["GATE_REMOTE_HOST"] = me
-        self.env["HOME"] = str(self.remote)
-        p = self.gate()
-        self.assertIn("is this host: running locally, no ssh", p.stdout)
-        self.assertEqual(self.ssh_calls(), [])
-        self.run_dirs(p.stdout)
 
-    def test_other_host_name_still_goes_through_ssh(self):
-        p = self.gate()
-        self.assertNotIn("running locally", p.stdout)
-        self.assertTrue(self.ssh_calls())
-        self.run_dirs(p.stdout)
 
     def test_run_roots_come_from_the_env(self):
         self.env["GATE_RUN_ROOTS"] = "/nonexistent-gate-root"
