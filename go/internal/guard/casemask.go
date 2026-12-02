@@ -13,7 +13,6 @@ import (
 // whole text scans cleanly; anything it does not model (an unbalanced paren, ;; outside an arm, an esac bash might
 // read in an odd place, extglob, a case inside an opaque region) leaves the text as it was, so the guard never sees
 // less than before. A pattern list holding $ or a backquote is never masked: its expansions run.
-// worker-guard.py:mask_case_patterns is the same scanner.
 
 type caseScan struct {
 	r       []rune
@@ -24,7 +23,7 @@ type caseScan struct {
 }
 
 // caseMaxDepth caps the nesting of lists, double quotes, $ expansions and arrays, the scan's recursive paths; past it the
-// scan gives up, as worker-guard.py does at the same depth. It also bounds the work per char.
+// scan gives up. It also bounds the work per char.
 const caseMaxDepth = 64
 
 // enter counts one nesting level and reports whether it is within caseMaxDepth; leave undoes it.

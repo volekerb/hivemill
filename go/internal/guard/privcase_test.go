@@ -1,12 +1,57 @@
 package guard
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// Let Bash establish that these positions execute commands. Only printf runs;
+// privilege-command variants are analyzed as text, never executed.
+func TestCaseCommandPositionsMatchBash(t *testing.T) {
+	clearTermsEnv(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal("bash required for shell grammar regression test")
+	}
+	const probe = "printf CASE_EXECUTED"
+	for _, script := range []string{
+		"case x in *) @ ;; esac",
+		"case x in x) case y in *) @ ;; esac ;; esac",
+		"case x in *) : ;; esac; @",
+		"f() { case x in *) @ ;; esac; }; f",
+		"if case x in *) @ ;; esac; then :; fi",
+		"for x in a; do case $x in *) @ ;; esac; done",
+		"echo \"$(case x in *) @ ;; esac)\"",
+		"case \"$(@)\" in *) : ;; esac",
+		"case x in $(@)) : ;; esac",
+		"case x in *) echo \"${missing:-$(@)}\" ;; esac",
+		"case x in *) echo `@` ;; esac",
+		"cat <<'EOF'\ncase x in *) ignored ;; esac\nEOF\ncase x in *) @ ;; esac",
+	} {
+		// Command substitutions used as case words/patterns consume stdout,
+		// so send the marker to stderr as well for the execution oracle.
+		body := strings.ReplaceAll(script, "@", "{ "+probe+" >&2; printf x; }")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		cmd := exec.CommandContext(ctx, bash, "--noprofile", "--norc", "-c", body)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "LC_ALL=C"}
+		out, runErr := cmd.CombinedOutput()
+		cancel()
+		if runErr != nil || !strings.Contains(string(out), "CASE_EXECUTED") {
+			t.Fatalf("Bash oracle %q: %v %s", script, runErr, out)
+		}
+		for _, word := range []string{"sudo", "doas", "pkexec", "docker", "su"} {
+			candidate := strings.ReplaceAll(script, "@", word+" -c id")
+			if err := checkRole(candidate, "coder"); !IsPrivBlock(err) {
+				t.Errorf("Bash command position lost: %q: %v", candidate, err)
+			}
+		}
+	}
+}
 
 // argLoop is the argument-parsing loop that opens the ios-release script (T-2223): on its own line the case
 // pattern `*)` was segmented as a command word, and the worker-mode glob check matched `*` to `doas`.
@@ -95,7 +140,7 @@ func TestMaskCaseScanOrder(t *testing.T) {
 }
 
 // TestMaskCaseNestedBounded: nested cases in pattern lists scan in linear time, and nesting past caseMaxDepth
-// leaves the text unmasked, as worker-guard.py does.
+// leaves the text unmasked.
 func TestMaskCaseNestedBounded(t *testing.T) {
 	s := "case x in y) : ;; esac"
 	for range 20 {
@@ -108,7 +153,7 @@ func TestMaskCaseNestedBounded(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("20 nested cases took %v", d)
 	}
-	// the same boundaries as worker-guard.py: subshells and quoted ${ } nest up to caseMaxDepth
+	// Subshells and quoted ${ } nest up to caseMaxDepth.
 	sub := func(n int) string {
 		return strings.Repeat("( ", n) + "case x in\n *) : ;;\nesac\n" + strings.Repeat(") ", n)
 	}
