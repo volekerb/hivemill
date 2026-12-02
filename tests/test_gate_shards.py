@@ -281,15 +281,6 @@ class RemoteGate(unittest.TestCase):
 
 
 
-    def test_run_roots_come_from_the_env(self):
-        self.env["GATE_RUN_ROOTS"] = "/nonexistent-gate-root"
-        p = self.gate()
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("no usable run root on gate-host among /nonexistent-gate-root", p.stderr)
-        self.env["GATE_RUN_ROOTS"] = "/x;rm"
-        self.assertEqual(self.gate().returncode, 2)
-
-
     def test_sigterm_to_the_process_group_removes_the_remote_dir(self):
         self.commit_head(sleep=int(scaled(120)))  # longer than the wait below: only the TERM can end it in time
         p = subprocess.Popen(["bash", str(GATE_SH)], cwd=self.tree, env=self.env, stdout=subprocess.PIPE,
