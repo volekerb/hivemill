@@ -20,7 +20,7 @@ import (
 )
 
 // `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
-// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines) and the machines
+// nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines, Limits) and the machines
 // (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
 // owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
 
@@ -252,7 +252,7 @@ type sourceLine struct {
 
 type obsPage struct {
 	Kind       string
-	Section    string // sidebar entry: now, spend, flow, machines
+	Section    string // sidebar entry: now, spend, flow, machines, limits
 	Theme      string // light, dark or "" (follow the system)
 	PFilter    string // header project filter ("" = all)
 	Projects   []string
@@ -262,6 +262,7 @@ type obsPage struct {
 	FlowPg     *FlowPage
 	MachPg     *MachinesPage
 	BoardPg    *Board
+	LimitsPg   *Limits
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -707,6 +708,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
 		p.BoardPg = s.board(o, p.PFilter)
+	case "/limits":
+		p.Kind, p.Section, p.Title = "limits", "limits", "Limits"
+		sum, _ := s.summary() // without it the settings still list; only the readings are missing
+		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
 		p.MachPg = s.machinesPage(o)

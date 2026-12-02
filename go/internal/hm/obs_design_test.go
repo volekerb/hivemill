@@ -19,8 +19,8 @@ var obsDocTokens = []string{"--bg", "--panel", "--head", "--rail", "--col", "--c
 
 const obsCSP = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-// obsShellPages are the pages the shell tests walk: the four top sections, a drill-down and a not-found page.
-var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/project?p=demo-app", "/nope"}
+// obsShellPages are the pages the shell tests walk: the top sections, a drill-down and a not-found page.
+var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/limits", "/project?p=demo-app", "/nope"}
 
 // obsFixtureHandler serves testdata/obs_fixture: box-a's log and the log pulled from box-b, with the dates moved so
 // the newest day is yesterday and the fixture falls in the page's window (as ci/obs_screens.sh does).
@@ -197,7 +197,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines"}
+	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {

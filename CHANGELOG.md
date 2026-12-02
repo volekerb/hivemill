@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- obs: a read-only Limits page (`/limits`) lists every setting of `/api/obs/v1/limits` by group, with its value, its default, a mark when it was changed, the reading against the limit with a warning near it, and the command that changes it.
 - obs: the Machines section, the Machines page and the Timeline say what is empty and the next step instead of showing an empty table.
 - Retire the Python worker guard and comparison tooling; retain complete Go corpus coverage and fail-closed shim routing.
 

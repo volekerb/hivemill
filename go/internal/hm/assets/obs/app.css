@@ -313,3 +313,26 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 .tx details.tool h3 { margin:var(--sp2) 0 var(--sp1); color:var(--muted); font-size:var(--t-xs); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
 .tx details.tool pre { margin:0 0 var(--sp2); padding:var(--sp2); max-height:360px; overflow:auto; background:var(--bg); border:1px solid var(--line2); border-radius:3px; font-size:var(--mono-s); white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width:700px) { .tx .turn { grid-template-columns:minmax(0,1fr); gap:var(--sp1); } .tx .turn p { grid-column:1; } .tx details.tool { margin-left:0; } }
+
+/* Limits: one table per group with the same columns, so the page reads as one reference list. A changed value has a
+   square and the word; a reading near its limit has the word and the warning colour. The command selects in one click. */
+.lim-intro { margin:var(--sec) 0 0; max-width:none; }
+.toc .n, h2 > .n { margin-left:6px; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits { table-layout:fixed; min-width:680px; }
+table.limits th, table.limits td { white-space:normal; overflow-wrap:anywhere; }
+table.limits td, table.limits th[scope="row"] { vertical-align:top; padding-top:5px; padding-bottom:5px; line-height:17px; }
+table.limits th[scope="row"] { font-weight:600; }
+table.limits tr:hover th[scope="row"] { background:var(--head); }
+table.limits .c-set { width:31%; } table.limits .c-val { width:14%; } table.limits .c-def { width:12%; } table.limits .c-now { width:18%; }
+table.limits .help { display:block; font-size:var(--t-s); font-weight:400; line-height:16px; color:var(--muted); }
+table.limits td.val { font-weight:600; font-variant-numeric:tabular-nums; }
+table.limits td.def { color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits td.now { font-size:var(--t-s); color:var(--muted); font-variant-numeric:tabular-nums; }
+table.limits td.now .warn { display:block; font-weight:600; }
+table.limits progress { max-width:200px; margin:6px 0 3px; }
+table.limits progress.is-near { color:var(--warn); }
+table.limits progress.is-near::-webkit-progress-value { background:var(--warn); }
+table.limits progress.is-near::-moz-progress-bar { background:var(--warn); }
+table.limits code { -webkit-user-select:all; user-select:all; }
+.chg { display:inline-flex; align-items:center; gap:4px; margin-left:var(--sp2); font-size:var(--t-xs); color:var(--honey-fg); white-space:nowrap; }
+.chg::before { content:""; flex:none; width:6px; height:6px; background:var(--honey); }
