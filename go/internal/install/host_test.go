@@ -381,3 +381,14 @@ func TestRunTTYRefusesNonTTYStdin(t *testing.T) {
 		t.Errorf("the pipe bytes were consumed: %d left", n)
 	}
 }
+
+func TestDownloadConnectionFailureNamesURL(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	h := tlsHost(t, srv)
+	url := srv.URL + "/unavailable"
+	srv.Close()
+	err := h.Download(url, filepath.Join(t.TempDir(), "out"))
+	if err == nil || !strings.Contains(err.Error(), "cannot fetch "+url) {
+		t.Fatalf("missing download context: %v", err)
+	}
+}
