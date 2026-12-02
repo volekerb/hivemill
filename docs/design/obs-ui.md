@@ -162,7 +162,7 @@ Say what is empty and why, in one muted line where the content would be. Keep to
 
 - Tables: "no task in this range" plus a link to a wider range.
 - Charts: a message in place of an empty frame.
-- Machines and Timeline have no empty message today; add one.
+- Machines (the Now section and the page) and Timeline: one muted line that says what is empty and why, with the next step (built).
 
 ### Loading
 

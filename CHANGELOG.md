@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- obs: the Machines section, the Machines page and the Timeline say what is empty and the next step instead of showing an empty table.
 - Retire the Python worker guard and comparison tooling; retain complete Go corpus coverage and fail-closed shim routing.
 
 ### Changed
