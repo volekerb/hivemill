@@ -16,7 +16,6 @@
  "test_git_env_hermetic.py": 6.6,
  "test_git_hardening.py": 20.7,
  "test_guard_golden.py": 1.5,
- "test_guard_probe.py": 0.3,
  "test_guard_shim.py": 5.1,
  "test_guard_test_sandbox.py": 20.1,
  "test_guard_test_sandbox_pilot.py": 30.9,
