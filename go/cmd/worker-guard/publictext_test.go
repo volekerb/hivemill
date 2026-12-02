@@ -9,8 +9,8 @@ import (
 )
 
 // T-0887: with the public-text rule on (public_text_repos / frozen_repos in the export) the binary decides git and gh
-// writes itself. The binary runs with a --py-hook whose hook file fails when started, next to copies of the real ci/
-// files: a delegation would exit 2 with "failing closed", so an answer equal to the Python hook's proves no Python ran.
+// writes itself. The binary runs with a --py-hook whose hook file fails when started, next to the real
+// allowlist only: scanner sources are deliberately absent. A delegation would fail closed.
 
 func gitIn(t *testing.T, dir string, env []string, args ...string) {
 	t.Helper()
@@ -22,7 +22,7 @@ func gitIn(t *testing.T, dir string, env []string, args ...string) {
 	}
 }
 
-// failingHookLayout is <root>/roles/hooks/worker-guard.py (exit 1 if started) and <root>/ci with the real checker files.
+// failingHookLayout supplies only the trusted allowlist, never Python scanner sources.
 func failingHookLayout(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -35,7 +35,7 @@ func failingHookLayout(t *testing.T) string {
 	if err := os.WriteFile(hook, []byte("import sys\nsys.exit(1)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"public_text_guard.py", "scrub_scan.py", "scrub_allowlist.txt"} {
+	for _, f := range []string{"scrub_allowlist.txt"} {
 		b, err := os.ReadFile(filepath.Join("../../../ci", f))
 		if err != nil {
 			t.Fatal(err)
@@ -108,8 +108,8 @@ func execCombined(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// A rule that cannot decide fails closed, with the Python hook's words: no owner terms, a checker that is missing,
-// and (Go only) a push whose allowlist cannot be located because the shim did not pass --py-hook.
+// Native scanning requires readable terms and, for pushes, a trusted allowlist.
+// Python source availability does not affect a compiled scanner decision.
 func TestPublicTextFailsClosed(t *testing.T) {
 	hook := absHook(t)
 	stub := failingHookLayout(t)
@@ -128,7 +128,7 @@ func TestPublicTextFailsClosed(t *testing.T) {
 			t.Errorf("no terms: exit %d %q", code, stderr)
 		}
 	}
-	// a hook checkout without ci/: the checker cannot be loaded
+	// A hook checkout without ci/ still scans text; a push lacks its required allowlist.
 	bare := filepath.Join(t.TempDir(), "roles", "hooks")
 	if err := os.MkdirAll(bare, 0o755); err != nil {
 		t.Fatal(err)
@@ -136,8 +136,16 @@ func TestPublicTextFailsClosed(t *testing.T) {
 	copyFile(t, hook, filepath.Join(bare, "worker-guard.py"))
 	code, stderr := call(t, payload("git commit -m ok"), terms, "--role", "judge", "--py-hook", filepath.Join(bare, "worker-guard.py"))
 
-	if code != 2 || !strings.Contains(stderr, "cannot be loaded") {
-		t.Errorf("no checker: exit %d %q", code, stderr)
+	if code != 0 {
+		t.Errorf("native text without Python sources: exit %d %q", code, stderr)
+	}
+	code, stderr = call(t, payload("git commit -m secret"), terms, "--role", "judge", "--py-hook", filepath.Join(bare, "worker-guard.py"))
+	if code != 2 || !strings.Contains(stderr, "public text: 1 hits: owner-term") {
+		t.Errorf("unsafe text without Python sources: exit %d %q", code, stderr)
+	}
+	code, stderr = call(t, payload("git push origin HEAD:factory/t-1"), terms, "--role", "judge", "--py-hook", filepath.Join(bare, "worker-guard.py"))
+	if code != 2 || !strings.Contains(stderr, "scrub_allowlist.txt") {
+		t.Errorf("push without allowlist: exit %d %q", code, stderr)
 	}
 	// text checks need no hook path; a push needs the allowlist beside it
 	if code, stderr := call(t, payload("git commit -m ok"), terms, "--role", "judge"); code != 0 {
@@ -150,9 +158,7 @@ func TestPublicTextFailsClosed(t *testing.T) {
 
 // An allowlist that is not valid UTF-8 crashes Python's read_text, which the hook turns into a refusal: Go says the same.
 func TestPublicTextAllowlistInvalidUTF8FailsClosed(t *testing.T) {
-	hook := absHook(t)
 	stub := failingHookLayout(t)
-	copyFile(t, hook, stub) // callPython runs the real hook from the same layout; the Go run never starts it
 	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(stub))), "ci", "scrub_allowlist.txt"), []byte("# caf\xe9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

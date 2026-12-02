@@ -63,24 +63,21 @@ removals and chmods of it and Edit-class calls on it (realpath and symlink forms
    `git` subprocesses as Python does, the owner terms come from the exported terms-file variable or the export's
    `scrub_terms_file` row. Nothing is re-run through the Python hook for any decision any more. The refusal text is
    Python's (`public text: N hits: <ids>`, `repo X is frozen, G-021`, ...), so exit code and stderr are the same.
-   `--py-hook` is no longer needed to decide anything, but it still names `HOOK_REAL` (the checkout the hook belongs
-   to): from it the rule reads `ci/scrub_allowlist.txt` for a push and checks that `ci/public_text_guard.py` and
-   `ci/scrub_scan.py` exist (Python's "cannot be loaded" refusal). A push with no `--py-hook` is refused (the allowlist
-   cannot be located); text checks do not need it. The delegation machinery (`Delegate`, `RunPython`) is still in the
-   package. One rule uses it today: the member list of a no-push `tar`/`unzip` extraction (T-1001, see below); a
-   future DB read without an export row can use it too.
+   `--py-hook` identifies `HOOK_REAL` (the checkout the hook belongs to). Push scanning reads
+   `ci/scrub_allowlist.txt` from that checkout; a missing hook path or unreadable/invalid allowlist blocks the push.
+   Text scanning does not need that path. The scanner is compiled into the Go binary and does not check for,
+   import, or execute `ci/public_text_guard.py` or `ci/scrub_scan.py`. Missing or unreadable owner terms still
+   fail closed. The native tests deliberately omit both Python scanner files while checking clean and blocked
+   commits, GitHub writes, and pushes. The `Delegate` error type remains for fail-closed export errors;
+   it does not delegate execution to Python. Archive inspection also runs natively.
 
-   The checker port: the patterns of `scrub_scan.py` (GENERIC) and `public_text_guard.py` (EXTRA, image metadata readers,
-   `check_push`) are RE2 expressions plus hand-written lookbehind/`\b` assertions (`scanRule`); owner terms are matched
-   rune by rune with Python's `re.IGNORECASE` folding (`foldKey`: simple lower case plus CPython's extra cases such as
-   U+0130/U+0131/U+017F/U+212A). Only the hit count and ids matter to the hook (the refusal never prints matched
-   text), so masking and labels are not ported. Known difference: Python prints a deprecation warning on stderr for a
-   legacy `path:regex` line of `ci/scrub_allowlist.txt` on every push check; Go does not (there is none today).
-   Tests: `internal/guard/scrub_diff_test.go` and `scrub_push_test.go` compare the Go scanner and `checkPush` with the
-   Python module on a corpus (case, Unicode, boundaries, images, merges, allowlist) and on fixed-seed mixes;
-   `cmd/worker-guard/publictext_diff_test.go` runs ~350 git/gh commands through the binary (with a `--py-hook` that fails if
-   started) and the Python hook and requires the same exit and stderr; `publictext_test.go` asserts that nothing is
-   delegated and that the rule fails closed.
+   The scanner uses RE2 expressions plus explicit boundary assertions, with Unicode owner-term folding matching
+   the recorded Python contracts. The hook reports hit counts and pattern IDs; the native scanner command also
+   emits masked locations. `internal/guard/scrub_diff_test.go` and `scrub_push_test.go` compare native output
+   with frozen contracts. The native corpus, image, text/ref, push-command, and published-history tests cover
+   the remaining scanner behavior. `cmd/worker-guard/publictext_diff_test.go` checks recorded git/gh verdicts
+   through the executable; `publictext_test.go` verifies native decisions and fail-closed terms/allowlists
+   without the Python scanner sources.
 
 `terms_paths` takes the union of the export's `scrub_terms_file` row and the exported terms-file variable (as Python
 does), so the export is read for every terms-role Bash call; an unusable export exits 2. A coder just spawned is

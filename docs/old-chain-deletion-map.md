@@ -1081,3 +1081,13 @@ host). This is a bounded regression check, not a proof of asymptotic complexity.
 The full Python test module and its shard-timing entry are removed. Earlier
 image, corpus, text/ref and published-history replacements are recorded above.
 The Python runtime guard remains for its existing callers and required push check.
+
+### Native public-text scanner assets
+
+The Go public-text guard no longer requires readable Python scanner sources as
+a proxy for checker availability. Its scanner is compiled into the binary. The
+executable tests now omit both source files while checking clean/blocked commits,
+GitHub writes, pushes, missing/unreadable terms, and missing/invalid allowlists.
+The trusted hook-root allowlist and term-loading rules remain enforced. Python
+runtime files remain for legacy callers; this removes only their false dependency
+from the native guard.
