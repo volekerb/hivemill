@@ -15,53 +15,66 @@ const trustJSONLimit = 8 << 20
 
 // TrustClone registers only existing, non-symlink directories below worktrees.
 func TrustClone(e Env, clone string) error {
-	root, err := filepath.Abs(filepath.Join(e.Home, "worktrees"))
+	canonical, err := cloneTrustPath(e, clone)
 	if err != nil {
 		return err
+	}
+	return trustPath(e, canonical)
+}
+
+func cloneTrustPath(e Env, clone string) (string, error) {
+	root, err := filepath.Abs(filepath.Join(e.Home, "worktrees"))
+	if err != nil {
+		return "", err
 	}
 	info, err := os.Lstat(root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("refused: worktrees is not a real directory")
+		return "", fmt.Errorf("refused: worktrees is not a real directory")
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	absolute, err := filepath.Abs(clone)
 	if err != nil {
-		return err
+		return "", err
 	}
 	rel, err := filepath.Rel(root, absolute)
+	// Callers may already have canonicalized a home reached through a system symlink.
+	if err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+		root = canonicalRoot
+		rel, err = filepath.Rel(root, absolute)
+	}
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("refused: clone must be below worktrees")
+		return "", fmt.Errorf("refused: clone must be below worktrees")
 	}
 	current := root
 	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refused: clone path is not a real directory")
+			return "", fmt.Errorf("refused: clone path is not a real directory")
 		}
 	}
 	canonical, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if canonical != filepath.Join(canonicalRoot, rel) {
-		return fmt.Errorf("refused: clone path changed during validation")
+		return "", fmt.Errorf("refused: clone path changed during validation")
 	}
-	return trustPath(e, canonical)
+	return canonical, nil
 }
 
 // trustPath adds one entry, preserving other owner settings and exact JSON numbers.
 func trustPath(e Env, clone string) error {
-	return updateTrustJSON(filepath.Join(e.UserHome, ".claude.json"), clone, os.Lstat)
+	return updateTrustJSON(filepath.Join(e.UserHome, ".claude.json"), clone, true, os.Lstat)
 }
 
 func readTrustJSON(path string) ([]byte, os.FileInfo, error) {
@@ -74,9 +87,8 @@ func readTrustJSON(path string) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || !ok || stat.Uid != uint32(os.Getuid()) || info.Size() > trustJSONLimit {
-		return nil, nil, fmt.Errorf("refused: trust config must be a bounded regular file owned by the current user")
+	if err := validateTrustFile(info); err != nil {
+		return nil, nil, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, trustJSONLimit+1))
 	if len(b) > trustJSONLimit {
@@ -85,9 +97,17 @@ func readTrustJSON(path string) ([]byte, os.FileInfo, error) {
 	return b, info, err
 }
 
+func validateTrustFile(info os.FileInfo) error {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || !ok || stat.Uid != uint32(os.Getuid()) || info.Size() > trustJSONLimit {
+		return fmt.Errorf("refused: trust config must be a bounded regular file owned by the current user")
+	}
+	return nil
+}
+
 // Retry one observed concurrent update. The final identity check is best effort:
 // an unrelated writer that does not coordinate can still race the atomic rename.
-func updateTrustJSON(path, clone string, lstat func(string) (os.FileInfo, error)) error {
+func updateTrustJSON(path, clone string, add bool, lstat func(string) (os.FileInfo, error)) error {
 	for attempt := 0; attempt < 2; attempt++ {
 		b, before, err := readTrustJSON(path)
 		if err != nil {
@@ -113,10 +133,15 @@ func updateTrustJSON(path, clone string, lstat func(string) (os.FileInfo, error)
 			}
 			projects = map[string]any{}
 		}
-		if _, ok := projects[clone]; ok {
+		_, present := projects[clone]
+		if present == add {
 			return nil
 		}
-		projects[clone] = map[string]any{"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}
+		if add {
+			projects[clone] = map[string]any{"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}
+		} else {
+			delete(projects, clone)
+		}
 		cur["projects"] = projects
 		out, err := json.MarshalIndent(cur, "", " ")
 		if err != nil {

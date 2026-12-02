@@ -364,6 +364,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 		branch = ""
 	}
+	// Resolve the exact trust key while the verified directory still exists.
+	trustKey, trustErr := cloneTrustPath(r.Env, wt)
 	makeWritable(wt) // a read-only directory (a module cache) would stop the removal half way
 	if linked {
 		args := []string{"worktree", "remove", wt}
@@ -385,6 +387,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 	}
 	rep.Removed = append(rep.Removed, item)
+	if trustErr == nil {
+		trustErr = updateTrustJSON(filepath.Join(r.Env.UserHome, ".claude.json"), trustKey, false, os.Lstat)
+	}
+	if trustErr != nil && !errors.Is(trustErr, os.ErrNotExist) {
+		rep.Errors = append(rep.Errors, "remove clone trust: "+trustErr.Error())
+	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
 	if t.RepoPath != "" {
 		if rc, _, errs := r.Tools.Git(t.RepoPath, "worktree", "prune"); rc != 0 {
