@@ -982,3 +982,14 @@ Go execution contracts. Native gate coverage remains in `remotegate` and
 `gate-supervisor`. Old saved project commands must be migrated before use; see
 `docs/local-gate.md`. Keep `ci/shard.py`, `_slot.py` and the harness until their
 separate consumers are retired.
+
+T-2249: retire the mixed `test_unblock.py` harness consumer (29 methods). Five
+retained role/skill policy checks move to native `blocked_policy_assets_test.go`:
+permission-dialog guidance under standing rules, the single L-023 denial rule,
+PM audit scope, blocked-worker skill text and the worker-brief denial rule.
+No role, skill or lesson asset changes. The other 24 tests cover retired Python
+boss/director/lead alert routing, `factory unblock` dialog keystrokes and old
+Claude process-audit messages; these are not claimed as native CLI parity.
+Current runner recovery remains covered by `guardblock_test.go`,
+`guardblock_identity_test.go` and the guard-block hook tests, including no
+bypass guidance, repeat-observation deduplication and failed delivery handling.
