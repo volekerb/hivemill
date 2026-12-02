@@ -197,6 +197,9 @@ func (r *Runner) Start(id string) error {
 	if t.Status != "todo" && t.Status != "in_progress" {
 		return fmt.Errorf("%w: %s is %s; the runner starts todo or in_progress tasks", ErrRefused, id, t.Status)
 	}
+	if r.ProjectDraining(t.Project) {
+		return fmt.Errorf("%w: project %s is in drain mode (`hivemill resume --project %s` lifts it)", ErrRefused, t.Project, t.Project)
+	}
 	if t.Kind == KindRelease { // no session: no spec gate, run cap or model usage applies
 		return r.startRelease(t)
 	}
@@ -719,7 +722,7 @@ func (r *Runner) Pass(startNew bool) error {
 		return err
 	}
 	for _, t := range cands {
-		if t.Kind == KindRelease {
+		if t.Kind == KindRelease || r.ProjectDraining(t.Project) {
 			continue
 		}
 		if r.runCapBlock() != "" {

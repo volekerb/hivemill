@@ -95,6 +95,7 @@ type Session struct {
 // Store is everything the runner keeps or reads. The SQLite implementation shares the factory DB; a Postgres one
 // would implement the same methods (every timestamp is ISO-8601 with an offset, every id is a string).
 type Store interface {
+	ProjectIDs() ([]string, error)
 	Task(id string) (*Task, error)
 	ReadyTasks(projects []string) ([]Task, error)
 	TaskStatus(id, status, waits string) error
@@ -1260,4 +1261,22 @@ func (s *SQLite) AddReleaseBucketTask(project, title, spec, status, depends stri
 		return "", "", err
 	}
 	return id, goal, nil
+}
+
+// ProjectIDs are the ids of the projects, in order; it needs no column an older factory DB may lack.
+func (s *SQLite) ProjectIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM projects ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

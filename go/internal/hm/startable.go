@@ -120,6 +120,8 @@ func blockedCounts(blocked []BlockedTask) map[string]int {
 // it, it holds with every slot busy too, so a slot that fills and frees again is not news. planner_fp says it was heard
 // while it holds; planner_heard still says so after it flapped and left planner_fp. No spaces, as every level.
 func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
+	ready = slices.DeleteFunc(slices.Clone(ready), func(t Task) bool { return r.ProjectDraining(t.Project) })
+	blocked = slices.DeleteFunc(slices.Clone(blocked), func(b BlockedTask) bool { return r.ProjectDraining(b.Task.Project) })
 	if len(ready) > 0 || len(blocked) == 0 {
 		return ""
 	}

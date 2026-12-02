@@ -238,7 +238,7 @@ func (r *Runner) startReleases() {
 		return
 	}
 	for _, t := range cands {
-		if t.Kind != KindRelease {
+		if t.Kind != KindRelease || r.ProjectDraining(t.Project) {
 			continue
 		}
 		if err := r.Start(t.ID); err != nil {
