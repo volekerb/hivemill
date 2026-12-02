@@ -358,13 +358,15 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		return false
 	}
 	evs, evFPs, cursor := r.wakeEvents()
-	if red, _ := s.AnyRedMain(csv(r.Store.Cfg("projects"))); red {
-		// a red main is the owner's news, not the planner's: a short queue is no reason to wake it
+	if reds := redProjects(s, csv(r.Store.Cfg("projects"))); len(reds) > 0 && !force {
+		// a red main is the owner's news, not the planner's: a short queue there is no reason to wake it
 		var kept []string
 		for _, x := range levels {
-			if kind, _ := levelRow(x); kind != "queue_low" && kind != "none_startable" {
-				kept = append(kept, x)
+			kind, ref := levelRow(x)
+			if kind == "none_startable" || (kind == "queue_low" && reds[ref]) {
+				continue
 			}
+			kept = append(kept, x)
 		}
 		if len(kept) < len(levels) {
 			r.noteSkip(now, "main is red: queue_low and none_startable do not wake the planner")
@@ -454,13 +456,17 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	ids := make([]int64, len(batch))
 	for i, w := range batch {
 		ids[i] = w.ID
-		told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
-		told[w.Kind+":"+w.Ref] = state[w.Kind+":"+w.Ref]
-		r.setMetaMap("planner_told", told)
 		if w.Kind == "none_startable" {
 			_ = r.Store.SetMeta("planner_fp", live["none_startable:"])
 		}
 	}
+	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
+	for _, w := range batch {
+		if k := w.Kind + ":" + w.Ref; stateKinds[w.Kind] || plannerLevelKinds[w.Kind] {
+			told[k] = state[k]
+		}
+	}
+	r.setMetaMap("planner_told", told)
 	if err := s.DeliverPlannerWork(ids, now); err != nil {
 		r.printf("planner: work queue: %v\n", err)
 	}
@@ -469,6 +475,17 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// redProjects are the projects among ps whose main is red.
+func redProjects(s *SQLite, ps []string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range ps {
+		if _, red := s.RedMain(strings.ToLower(p)); red {
+			out[p] = true
+		}
+	}
+	return out
 }
 
 // noteSkip emits planner.wake_skipped for a reason at most once an hour, so the obs page shows why without a line per pass.
@@ -698,7 +715,10 @@ func (r *Runner) PlannerDone(ids []int64, note string) error {
 	if err != nil {
 		return err
 	}
-	open, _ := s.OpenPlannerWork()
+	open, err := s.OpenPlannerWork()
+	if err != nil {
+		return err
+	}
 	if err := s.ClosePlannerWork(ids, "done"); err != nil {
 		return err
 	}

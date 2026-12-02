@@ -568,21 +568,6 @@ func (s *SQLite) RedMain(slug string) (map[string]any, bool) {
 	return m, true
 }
 
-// AnyRedMain reports whether a repo in slugs (project ids; none = every repo) has a red-main record.
-func (s *SQLite) AnyRedMain(slugs []string) (bool, error) {
-	if len(slugs) == 0 {
-		var n int
-		err := s.db.QueryRow(`SELECT COUNT(*) FROM config WHERE key LIKE 'red_main:%' AND value<>''`).Scan(&n)
-		return n > 0, err
-	}
-	for _, p := range slugs {
-		if _, red := s.RedMain(strings.ToLower(p)); red {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // SetRedMain stores the repo's red-main record; nil clears it.
 func (s *SQLite) SetRedMain(slug string, st map[string]any) error {
 	if st == nil {
