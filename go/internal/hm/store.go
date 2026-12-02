@@ -95,7 +95,6 @@ type Session struct {
 // Store is everything the runner keeps or reads. The SQLite implementation shares the factory DB; a Postgres one
 // would implement the same methods (every timestamp is ISO-8601 with an offset, every id is a string).
 type Store interface {
-	ProjectIDs() ([]string, error)
 	Task(id string) (*Task, error)
 	ReadyTasks(projects []string) ([]Task, error)
 	TaskStatus(id, status, waits string) error
@@ -129,6 +128,7 @@ type Store interface {
 	Runs() ([]Run, error)
 	AddSession(s Session) error
 	Sessions(task string) ([]Session, error)
+	ProjectIDs() ([]string, error)
 	RedMain(slug string) (map[string]any, bool)
 	SetRedMain(slug string, st map[string]any) error
 	SetRedMainFix(slug, task string) error
@@ -424,6 +424,16 @@ func (s *SQLite) SetCfg(key, value string) error {
 	if modeKey(key) { // machine_<name>_mode: one key per session machine (docs/machines.md)
 		if value != modeShared && value != modeClone {
 			return fmt.Errorf("%s must be %s or %s", key, modeShared, modeClone)
+		}
+	} else if id, ok := channelKey(key); ok { // project.<id>.channel: one key per project
+		if value != ChannelEdge && value != ChannelStable {
+			return fmt.Errorf("%s must be %s or %s", key, ChannelEdge, ChannelStable)
+		}
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM projects WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		} else if n == 0 {
+			return fmt.Errorf("%s: no project %q", key, id)
 		}
 	} else if _, ok := Defaults[key]; !ok && !machineLabelCfg(key) {
 		return fmt.Errorf("unknown key %s; known: %s", key, strings.Join(DefaultKeys(), ", "))
