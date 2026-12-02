@@ -313,9 +313,23 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 		}
 		run.PRURL, run.RescuedHead = url, pr.HeadRefOid // the old head is not this run's work to rescue
 		if old != "" {
-			if body := withNote(pr.Body, refileNote(t.ID, old)); body != pr.Body {
-				if rc, _, errs := r.Tools.GH(body, "pr", "edit", url, "--body-file", "-"); rc != 0 {
-					r.printf("%s: note the re-file on %s: %s\n", t.ID, url, firstLine(errs))
+			title, err := PRTitle(t.ID, t.ID, t.Title)
+			if err != nil {
+				return err
+			}
+			body := withNote(pr.Body, refileNote(t.ID, old))
+			if title != pr.Title || body != pr.Body {
+				public, err := r.publicTextRepo(run.Repo)
+				if err != nil {
+					return err
+				}
+				if public {
+					if why := r.prTextHits(title, body, run.Branch); why != "" {
+						return fmt.Errorf("%w: continued PR text refused: %s", ErrRefused, why)
+					}
+				}
+				if rc, _, errs := r.Tools.GH(ScrubSecrets(body), "pr", "edit", url, "--title", ScrubSecrets(title), "--body-file", "-"); rc != 0 {
+					return fmt.Errorf("%s: update continued PR: %s", t.ID, firstLine(errs))
 				}
 			}
 		}

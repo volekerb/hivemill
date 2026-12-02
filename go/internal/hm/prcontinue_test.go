@@ -68,6 +68,11 @@ func newFakePRs(r *Runner, prs ...PR) *fakePRs {
 			f.prs[args[2]].State = "OPEN"
 		case "edit":
 			f.prs[args[2]].Body = in
+			for i, arg := range args {
+				if arg == "--title" && i+1 < len(args) {
+					f.prs[args[2]].Title = args[i+1]
+				}
+			}
 		}
 		return 0, "", ""
 	}
@@ -155,6 +160,9 @@ func TestRefileReusesBranchAndPR(t *testing.T) {
 	}
 	if body := f.prs[old.URL].Body; !strings.HasPrefix(body, "## Summary\nx") || !strings.Contains(body, "Re-filed as T-0002") {
 		t.Errorf("PR body %q", body)
+	}
+	if got := f.prs[old.URL].Title; got != "T-0002: zz-test again" {
+		t.Fatalf("continued title: %q", got)
 	}
 	if got := r.taskEnv(run)[guard.PushTaskVar]; got != "t-0001" {
 		t.Errorf("%s = %q: the worker guard would refuse the push", guard.PushTaskVar, got)
@@ -827,5 +835,42 @@ func TestPRAdoptionDoesNotStartAfterTaskWriteFailure(t *testing.T) {
 	}
 	if run.PRURL != "" {
 		t.Fatalf("in-memory adoption advanced on failed write: %s", run.PRURL)
+	}
+}
+
+func TestContinuedPRTitleRespectsPublicTextGuard(t *testing.T) {
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, p)
+	putRuns(t, s, endedRun("T-0001", Failed, p.URL, time.Hour))
+	id, err := s.AddTask("G-001", "private-fixture-term", "spec", "1. works - cmd:true => exit 0", "todo", "[]", 1, "T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms := filepath.Join(t.TempDir(), "terms.txt")
+	if err := os.WriteFile(terms, []byte("private-fixture-term\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFactoryCfg("public_text_repos", "zz-test/www"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFactoryCfg("scrub_terms_file", terms); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := endedRun(id, Working, "", 0)
+	run.Branch = "factory/t-0001"
+	run.Continues = "t-0001"
+	if err := r.saveStarted(run, task); err == nil || !strings.Contains(err.Error(), "public text") && !strings.Contains(err.Error(), "text refused") {
+		t.Fatalf("expected text refusal, got %v", err)
+	}
+	if len(f.did("edit")) != 0 {
+		t.Fatalf("published private title: %v", f.calls)
+	}
+	if got, err := s.Run(id); err != nil || got != nil {
+		t.Fatalf("started after text refusal: %+v %v", got, err)
 	}
 }
