@@ -130,6 +130,8 @@ button.primary:hover { background:var(--honey); filter:none; opacity:.9; }
 :where(.view) > :where(:not(.board)) { max-width:1280px; }
 .notfound { margin-top:var(--sec); }
 .notfound a { margin-left:8px; }
+.loaderr { margin-top:var(--sec); }
+.loaderr p { margin:0 0 8px; }
 footer { margin-top:var(--sp6); padding-top:var(--sp2); border-top:1px solid var(--line); font-size:var(--t-s); }
 
 /* Disclosure: a drawn chevron that turns when the block opens. */
