@@ -1,0 +1,95 @@
+package remotegate
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Run the actual trusted driver and supervisor. Only SSH and the proposed
+// project's Go commands are stand-ins; the supervisor uses the real toolchain.
+func TestDriverRuntimeEnvironment(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux driver uses /proc and native supervisor")
+	}
+	for _, host := range []string{"gate-host", "local"} {
+		t.Run(host, func(t *testing.T) {
+			f := transportFixture(t, "0")
+			_, source, _, _ := runtime.Caller(0)
+			root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
+			copyFile := func(src, dst string) {
+				b, err := os.ReadFile(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.write(dst, string(b), 0700)
+			}
+			copyFile(filepath.Join(root, "ci/remote_gate_driver.sh"), filepath.Join(f.root, "ci/remote_gate_driver.sh"))
+			sources, err := filepath.Glob(filepath.Join(root, "go/cmd/gate-supervisor/*.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, src := range sources {
+				if !strings.HasSuffix(src, "_test.go") {
+					copyFile(src, filepath.Join(f.root, "go/cmd/gate-supervisor", filepath.Base(src)))
+				}
+			}
+			f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
+case "$*" in
+ *gate-supervisor*) exec %q "$@" ;;
+esac
+printf 'DRIVER_PROBE_BEGIN\n'
+env | sort
+stat -c 'MODE %%a %%n' "$HOME/.." "$TMPDIR"
+printf 'DRIVER_PROBE_END\n'
+exit 7
+`, filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
+			for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "FACTORY_AGENT"} {
+				f.vars[key] = "driver-secret-fixture"
+			}
+			f.vars["GATE_REMOTE_HOST"], f.vars["GATE_SHARDS"] = host, "12"
+			out, rc := f.gate()
+			if rc != 1 || !strings.Contains(out, "DRIVER_PROBE_END") || !strings.Contains(out, "remote-gate-driver: FAIL") {
+				t.Fatalf("rc=%d %s", rc, out)
+			}
+			if strings.Contains(out, "driver-secret-fixture") {
+				t.Fatal("credential reached a project step")
+			}
+			match := regexp.MustCompile(` dir ((?:/var)?/tmp/fg-[A-Za-z0-9]{6}) `).FindStringSubmatch(out)
+			if len(match) != 2 {
+				t.Fatalf("missing run directory: %s", out)
+			}
+			run := match[1]
+			if len(run+"/tmp")+82 > 107 {
+				t.Fatalf("socket path too long: %s", run)
+			}
+			for _, want := range []string{"HOME=" + run + "/home", "TMPDIR=" + run + "/tmp", "GOTMPDIR=" + run + "/tmp", "FACTORY_HOME=" + run + "/factory-home", "MODE 711 " + run + "/home/..", "MODE 711 " + run + "/tmp"} {
+				if !strings.Contains(out, want+"\n") {
+					t.Fatalf("missing %q: %s", want, out)
+				}
+			}
+			jobs := regexp.MustCompile(`(?m)^GATE_SHARDS=([0-9]+)$`).FindStringSubmatch(out)
+			if len(jobs) != 2 {
+				t.Fatalf("missing job cap: %s", out)
+			}
+			n, _ := strconv.Atoi(jobs[1])
+			if n < 1 || n > 8 || n > runtime.NumCPU() {
+				t.Fatalf("bad jobs %d", n)
+			}
+			if _, err := os.Stat(run); !os.IsNotExist(err) {
+				t.Fatalf("run directory remains: %v", err)
+			}
+			if !strings.Contains(out, "removed "+host+":"+run) {
+				t.Fatalf("cleanup not reported: %s", out)
+			}
+			if host == "local" {
+				f.noSSH()
+			}
+		})
+	}
+}
