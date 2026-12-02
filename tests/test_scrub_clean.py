@@ -2,7 +2,6 @@
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,13 +9,23 @@ import _gitenv  # noqa: F401  (hermetic git: tests/_gitenv.py)
 import harness
 
 ROOT = Path(__file__).resolve().parent.parent
-SCAN = ROOT / "ci" / "scrub_scan.py"
+SCAN = None
+_BUILD = None
+
+
+def setUpModule():
+    global SCAN, _BUILD
+    _BUILD = tempfile.TemporaryDirectory(prefix="native-scrub-")
+    unittest.addModuleCleanup(_BUILD.cleanup)
+    SCAN = str(Path(_BUILD.name) / "ci-scrub-scan")
+    subprocess.run(["go", "build", "-o", SCAN, "./cmd/ci-scrub-scan"],
+                   cwd=ROOT / "go", check=True, capture_output=True, text=True)
 BAD_LINE = "path = '/ho" + "me/someone/x'\n"  # split so this file is not a hit itself
 
 
 def scan(tree):
     env = {k: v for k, v in os.environ.items() if k != "SCRUB_TERMS_FILE"}
-    return subprocess.run([sys.executable, str(SCAN), "--tree", str(tree)], capture_output=True, text=True, env=env)
+    return subprocess.run([SCAN, "--tree", str(tree), "--allowlist", str(ROOT / "ci" / "scrub_allowlist.txt")], capture_output=True, text=True, env=env)
 
 
 class ScrubCleanTests(unittest.TestCase):

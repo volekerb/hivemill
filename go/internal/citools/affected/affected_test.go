@@ -3,9 +3,7 @@ package affected
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
+	"reflect"
 	"testing"
 )
 
@@ -25,101 +23,41 @@ func TestAffectedBadArgs(t *testing.T) {
 	}
 }
 
-// pysrcDump prints, for each file named on the command line, the top-level units and call-site counts as the Python
-// ast reports them (ci/affected.py top_units and call_sites).
-const pysrcDump = `import json, sys, importlib.util
-spec = importlib.util.spec_from_file_location("affected_ref", sys.argv[1])
-aff = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(aff)
-out = {}
-for p in sys.argv[2:]:
-    src = open(p, encoding="utf-8").read()
-    try:
-        units = aff.top_units(src)
-        calls = aff.call_sites(src)
-    except (SyntaxError, ValueError):
-        out[p] = None
-        continue
-    out[p] = {"units": {k: [v[0], v[1], v[2]] for k, v in units.items()}, "calls": calls}
-json.dump(out, sys.stdout)
-`
-
-func TestPysrcParityOnRepoSources(t *testing.T) {
-	script := needPython(t, "ci/affected.py")
-	root := repoRoot(t)
-	var files []string
-	for _, dir := range []string{"bin", "ci", "roles/hooks", "web", "scout", "tests", "plugins"} {
-		_ = filepath.Walk(filepath.Join(root, dir), func(p string, info os.FileInfo, err error) error {
-			if err == nil && !info.IsDir() && strings.HasSuffix(p, ".py") && info.Size() < 3_000_000 {
-				files = append(files, p)
+// Frozen AST results exercise syntax independently of the files still in this checkout.
+func TestPysrcContracts(t *testing.T) {
+	b, err := os.ReadFile("testdata/pysrc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Source string
+		Units        map[string]Unit
+		Calls        map[string]int
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 36 {
+		t.Fatalf("contracts: %d", len(cases))
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			units, err := TopUnits(c.Source)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return nil
+			if !reflect.DeepEqual(units, c.Units) {
+				t.Fatalf("units: %#v; want %#v", units, c.Units)
+			}
+			calls, err := CallSites(c.Source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(calls, c.Calls) {
+				t.Fatalf("calls: %#v; want %#v", calls, c.Calls)
+			}
 		})
 	}
-	if len(files) == 0 {
-		t.Skip("no Python sources found under the repo root")
-	}
-	sort.Strings(files)
-	so, se, code := pyRun(t, root, append([]string{"-c", pysrcDump, script}, files...)...)
-	if code != 0 {
-		t.Fatalf("python reference failed: %s", se)
-	}
-	var ref map[string]*struct {
-		Units map[string][3]any `json:"units"`
-		Calls map[string]int    `json:"calls"`
-	}
-	if err := json.Unmarshal([]byte(so), &ref); err != nil {
-		t.Fatalf("bad reference JSON: %v", err)
-	}
-	bad := 0
-	for _, p := range files {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := ref[p]
-		units, uerr := TopUnits(string(raw))
-		calls, cerr := CallSites(string(raw))
-		if want == nil {
-			continue // Python rejects it; the lexer may accept grammar errors, which is documented
-		}
-		if uerr != nil || cerr != nil {
-			t.Errorf("%s: python parses it, go does not: %v %v", p, uerr, cerr)
-			bad++
-			continue
-		}
-		if len(units) != len(want.Units) {
-			t.Errorf("%s: %d units, python %d", p, len(units), len(want.Units))
-			bad++
-			continue
-		}
-		for k, wu := range want.Units {
-			u, ok := units[k]
-			if !ok || float64(u.Start) != wu[0].(float64) || float64(u.End) != wu[1].(float64) || u.Text != wu[2].(string) {
-				t.Errorf("%s: unit %q differs (go %+v, python %v)", p, k, u.Start, wu[:2])
-				bad++
-				break
-			}
-		}
-		for k, n := range want.Calls {
-			if calls[k] != n {
-				t.Errorf("%s: call sites of %q: go %d, python %d", p, k, calls[k], n)
-				bad++
-				break
-			}
-		}
-		for k, n := range calls {
-			if want.Calls[k] != n {
-				t.Errorf("%s: call sites of %q: go %d, python %d", p, k, n, want.Calls[k])
-				bad++
-				break
-			}
-		}
-		if bad > 10 {
-			t.Fatal("too many differences; stopping")
-		}
-	}
-	t.Logf("compared %d Python files against ast", len(files))
 }
 
 func TestFnMatch(t *testing.T) {

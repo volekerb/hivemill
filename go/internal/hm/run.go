@@ -293,7 +293,7 @@ func (r *Runner) Start(id string) error {
 	}
 	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
 	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
-	for _, f := range []string{"findings.json", "evidence.json", "blocked.md"} {
+	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
 		if mirror == "" { // remoteWorktree removed them in a remote worktree
 			_ = os.Remove(filepath.Join(wt, ".hivemill", f))
 		}
@@ -522,7 +522,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	if !run.Eval {
 		r.endSessions(run) // the $ and tokens of a failed run reach the event log too (evalFinish writes its own)
 	}
-	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900)}})
+	_ = r.Log.Emit("task.failed", run, Event{Data: map[string]any{"reason": truncate(reason, 900), "attempt": run.Dispatched}})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
 		return
@@ -556,6 +556,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		run.RescuedHead = run.Head
 	}
 	_ = r.Store.TaskStatus(run.Task, "in_progress", "")
+	text += r.writeStatus(run, "", nil)
 	send := r.Prompt
 	list, listed := Terminals(r.Tools)
 	relaunch := listed && !alive(list, true, run.Agent) && !(run.Machine != "" && machineDown(r.Tools, run.Machine)) &&
@@ -749,6 +750,7 @@ func (r *Runner) gated(run *Run) {
 	if r.poll != nil && pr.HeadRefOid != run.Head && run.Gated >= r.poll.at {
 		return // pushed and gated after the poll: the next pass reads the new head
 	}
+	run.pr, run.prRead = pr, true
 	run.MergeHold = "" // set again below by what still holds the run
 	switch {
 	case pr.State == "MERGED" && run.Eval:
@@ -965,6 +967,9 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 			idle = t.Status == "idle" || t.Status == "done"
 		}
 	}
+	if idle && r.failBlocked(run) {
+		return
+	}
 	if !idle { // a session that works on has left its hook behind; its next stop records a new start
 		run.HookStarted = ""
 	}
@@ -1001,6 +1006,15 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	// is there it is nudged again before it can count as stalled
 	if run.CIRounds > 0 && r.localCIPending(run) {
 		run.IdleNudges = 0
+		return
+	}
+	if block, identity := r.guardBlock(run); block != "" && !r.guardAlreadyHandled(run, block, identity) {
+		if prompt := r.onGuardBlock(run, block, identity); prompt != "" {
+			if r.Prompt(run.Agent, prompt) == nil {
+				r.recordGuardBlock(run, block, identity)
+				r.recordPrompt(run, "task", "nudge", prompt)
+			}
+		}
 		return
 	}
 	if run.IdleNudges >= 1 {

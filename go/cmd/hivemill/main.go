@@ -10,6 +10,7 @@
 //	hivemill judge packet T-1234   print the judge packet of a run
 //	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run)
 //	hivemill report [--json]       scoreboard
+//	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
 //	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module (--all: todo and draft tasks)
 //	hivemill task add|list|show|update|cancel   file and change tasks (add and update refuse criteria that fail the spec gate; --draft)
@@ -76,14 +77,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return 3
 	}
 	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status] | resume | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
-		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run]"
+		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
+		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
 		return cmdGuard(args[1:], stdin, stdout, stderr)
 	}
@@ -154,7 +156,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		ownPR := args[0] == "pr" && (role == "task" || role == "coder") // the PR of the session's own task only
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health and ask add|list|withdraw, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
@@ -392,6 +394,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdDigest(r, args[1:], stdout, stderr)
 	case "obs": // read-only page, JSON portfolio, pull other machines (docs/hivemill-observability.md)
 		return cmdObs(r, args[1:], stdout, stderr)
+	case "spend":
+		return cmdSpend(r, args[1:], stdout, stderr)
+	case "waste":
+		return cmdWaste(r, args[1:], stdout, stderr)
 	case "otel":
 		return cmdOtel(r, args[1:], stdout, stderr)
 	case "goal":

@@ -1,10 +1,7 @@
 package guard
 
 import (
-	"bytes"
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,43 +9,18 @@ import (
 
 // T-0887 review round 2: the allowlist reads like ci/scrub_scan.py's Allowlist (Unicode \w \d \s, strict UTF-8).
 
-const pyAllow = `
-import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("ss", sys.argv[1] + "/ci/scrub_scan.py")
-ss = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ss)
-req = json.load(sys.stdin)
-out = []
-try:
-    al = ss.Allowlist.load(req["file"])
-    out = [al.allows([c[0]], c[1], c[2]) for c in req["cases"]]
-except ss.UsageError as e:
-    out = "usage: " + str(e)
-except Exception as e:
-    out = "error: %s: %s" % (type(e).__name__, e)
-json.dump(out, sys.stdout)
-`
-
-func pyAllowVerdicts(t *testing.T, file string, cases [][3]string) any {
+func recordedAllowVerdicts(t *testing.T, file string, cases [][3]string) any {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := json.Marshal(map[string]any{"file": file, "cases": cases})
-	cmd := exec.Command("python3", "-I", "-c", pyAllow, root)
-	cmd.Stdin = bytes.NewReader(req)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("python allowlist: %v\n%s", err, stderr.String())
-	}
-	var res any
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("python allowlist output: %v\n%s", err, out)
-	}
-	return res
+	var result any
+	readScannerContract(t, "allowlist_contracts.json", struct {
+		File  []byte
+		Cases [][3]string
+	}{raw, cases}, &result)
+	return result
 }
 
 func TestAllowlistRegexesAreUnicodeLikePython(t *testing.T) {
@@ -79,9 +51,9 @@ func TestAllowlistRegexesAreUnicodeLikePython(t *testing.T) {
 			cases = append(cases, [3]string{f, v, "email"})
 		}
 	}
-	want, ok := pyAllowVerdicts(t, file, cases).([]any)
+	want, ok := recordedAllowVerdicts(t, file, cases).([]any)
 	if !ok {
-		t.Fatalf("python could not load the allowlist: %v", pyAllowVerdicts(t, file, cases))
+		t.Fatalf("python could not load the allowlist: %v", recordedAllowVerdicts(t, file, cases))
 	}
 	allow, err := loadAllowlist(file)
 	if err != nil {
@@ -124,7 +96,7 @@ func TestAllowlistInvalidUTF8FailsLikePython(t *testing.T) {
 		if _, usage := err.(*usageError); usage {
 			t.Errorf("%s: %v is a usage error; Python's is a crash that fails closed", name, err)
 		}
-		want := pyAllowVerdicts(t, file, [][3]string{})
+		want := recordedAllowVerdicts(t, file, [][3]string{})
 		if want != "error: "+err.Error() {
 			t.Errorf("%s: go %q, python %v", name, err.Error(), want)
 		}

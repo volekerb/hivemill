@@ -159,7 +159,7 @@ func TestCIGateNoneRerunsOnNewHead(t *testing.T) {
 	}
 	// red at merge time counts as a CI round too
 	h := newLocalCIFake(t, "none", "make test")
-	h.run.LocalCI, h.run.State, h.run.CIRounds = &LocalCI{Head: headA, RC: 2}, Merging, 99
+	h.run.LocalCI, h.run.State, h.run.CIRounds = &LocalCI{Head: headA, RC: 2, Cmd: "make test", LimitS: 3600}, Merging, 99
 	_ = h.s.Verdict(h.run.Task, h.run.PRURL, headA, "pass", "ok", "judge")
 	h.r.Merge(h.run)
 	if h.run.State != Failed || !strings.Contains(h.run.FailReason, "gate_cmd exit 2") {

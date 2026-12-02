@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -31,12 +30,6 @@ func shimSource(t *testing.T) []byte {
 
 func shimPlatform(t *testing.T) string {
 	t.Helper()
-	plat := runtime.GOOS + "-" + runtime.GOARCH
-	switch plat {
-	case "linux-amd64", "linux-arm64", "darwin-arm64":
-	default:
-		t.Skipf("the shim has no build for %s", plat)
-	}
 	for _, tool := range []string{"curl", "sh"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
@@ -47,7 +40,7 @@ func shimPlatform(t *testing.T) string {
 			t.Skip("neither sha256sum nor shasum is installed")
 		}
 	}
-	return plat
+	return "linux-amd64"
 }
 
 type shimRun struct {
@@ -58,8 +51,29 @@ type shimRun struct {
 // newShim installs the shim in a temp plugin tree with the given pinned hash and an asset that records its run.
 func newShim(t *testing.T, pinned string, assetBody string) *shimRun {
 	t.Helper()
-	plat := shimPlatform(t)
+	return newShimForPlatform(t, shimPlatform(t), pinned, assetBody)
+}
+
+// Assets are portable shell fixtures, so model uname independently of the Go
+// runtime and the host shell's translation mode. Production detection is intact.
+func newShimForPlatform(t *testing.T, plat, pinned, assetBody string) *shimRun {
+	t.Helper()
 	dir := t.TempDir()
+	tools := filepath.Join(dir, "tools")
+	mustMkdir(t, tools)
+	names := map[string][2]string{
+		"linux-amd64": {"Linux", "x86_64"}, "linux-arm64": {"Linux", "aarch64"},
+		"darwin-arm64": {"Darwin", "arm64"}, "darwin-amd64": {"Darwin", "x86_64"},
+		"freebsd-amd64": {"FreeBSD", "x86_64"},
+	}
+	pair, ok := names[plat]
+	if !ok {
+		t.Fatalf("unknown fixture platform %s", plat)
+	}
+	uname := "#!/bin/sh\ncase $1 in -s) echo " + pair[0] + ";; -m) echo " + pair[1] + ";; *) exit 1;; esac\n"
+	if err := os.WriteFile(filepath.Join(tools, "uname"), []byte(uname), 0755); err != nil {
+		t.Fatal(err)
+	}
 	r := &shimRun{dir: dir, marker: filepath.Join(dir, "marker"), assetDir: filepath.Join(dir, "release"), plat: plat}
 	mustMkdir(t, filepath.Join(dir, "plugin", "scripts"))
 	mustMkdir(t, r.assetDir)
@@ -82,7 +96,7 @@ func (r *shimRun) run(t *testing.T, base string, args ...string) (int, string, s
 		base = "file://" + r.assetDir
 	}
 	cmd := exec.Command("/bin/sh", append([]string{filepath.Join(r.dir, "plugin", "scripts", "install")}, args...)...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.dir, "XDG_CACHE_HOME=" + filepath.Join(r.dir, "cache"),
+	cmd.Env = []string{"PATH=" + filepath.Join(r.dir, "tools") + ":" + os.Getenv("PATH"), "HOME=" + r.dir, "XDG_CACHE_HOME=" + filepath.Join(r.dir, "cache"),
 		"HIVEMILL_INSTALL_BASE_URL=" + base, "MARKER=" + r.marker}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -214,5 +228,25 @@ func TestShimStaysSmallAndPinsEveryPlatform(t *testing.T) {
 		if strings.Contains(src, bad) {
 			t.Errorf("the shim contains %q", bad)
 		}
+	}
+}
+
+func TestShimPlatformSelection(t *testing.T) {
+	shimPlatform(t) // external tools needed by the real verifier
+	for _, plat := range []string{"linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "freebsd-amd64"} {
+		t.Run(plat, func(t *testing.T) {
+			r := newShimForPlatform(t, plat, "", markerAsset)
+			code, _, errs := r.run(t, "")
+			supported := plat != "darwin-amd64" && plat != "freebsd-amd64"
+			if supported {
+				if code != 0 || !r.executed() {
+					t.Fatalf("verified asset did not execute: %d %s", code, errs)
+				}
+			} else {
+				if code == 0 || r.executed() || !strings.Contains(errs, "no hivemill-install build for") {
+					t.Fatalf("unsupported platform accepted: %d %s", code, errs)
+				}
+			}
+		})
 	}
 }

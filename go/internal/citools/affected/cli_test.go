@@ -3,10 +3,60 @@ package affected
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestNativeGoPreservesDirtyCheckout(t *testing.T) {
+	f := newFixture(t)
+	f.write("go/go.mod", "module example.test/dirty\n\ngo 1.23\n")
+	f.write("tracked.txt", "base\n")
+	base := f.commit("base")
+	f.write("README.md", "committed change\n")
+	f.commit("head")
+	f.write("tracked.txt", "unstaged\n")
+	f.write("staged.txt", "staged\n")
+	f.git("add", "staged.txt")
+	f.write("scratch.txt", "untracked\n")
+	snapshot := func() []string {
+		out := []string{f.git("status", "--porcelain=v1", "-uall"), f.git("diff", "--cached", "--binary")}
+		for _, name := range []string{"tracked.txt", "staged.txt", "scratch.txt"} {
+			b, err := os.ReadFile(filepath.Join(f.dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, string(b))
+		}
+		return out
+	}
+	before := snapshot()
+	_, errs, rc := runGo(Main, "--root", f.dir, "--base", base, "--run")
+	if rc != 2 || !strings.Contains(errs, "uncommitted changes") {
+		t.Fatalf("dirty run must refuse: %d %s", rc, errs)
+	}
+	if !reflect.DeepEqual(before, snapshot()) {
+		t.Fatal("refusal changed user edits or index")
+	}
+	out, errs, rc := runGo(Main, "--root", f.dir, "--base", base, "--list")
+	if rc != 0 || strings.TrimSpace(out) != "./..." {
+		t.Fatalf("listing: %d %s %s", rc, out, errs)
+	}
+	if !reflect.DeepEqual(before, snapshot()) {
+		t.Fatal("listing changed user edits or index")
+	}
+}
+
+func TestNativeGoMissingBaseHasRecoveryHint(t *testing.T) {
+	f := newFixture(t)
+	f.write("README.md", "base\n")
+	f.commit("base")
+	_, errs, rc := runGo(Main, "--root", f.dir, "--base", "missing-ref", "--run")
+	if rc != 2 || !strings.Contains(errs, "git fetch") {
+		t.Fatalf("missing base: %d %s", rc, errs)
+	}
+}
 
 func TestNativeGoValidation(t *testing.T) {
 	f := newFixture(t)

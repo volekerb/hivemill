@@ -82,6 +82,16 @@ Prices come from `go/internal/tokens/prices.go`, the same table as the factory's
 
 Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.local/share/hivemill/bin/hm-spend ./cmd/hm-spend` with Go 1.27, or cross-build with `GOOS=darwin GOARCH=arm64`. The command reads only transcripts and settings files: no factory DB, no network.
 
+### Which tool calls the polling comes from
+
+`hivemill spend polling [--since D] [--top N] [--json]` takes the sessions of the runs that ended in the window (default 24h) and labels every polling request with the first tool call of its response: the tool name, and for Bash the program (`Bash gh`, `Bash git`), or `(no tool)` for a text-only answer. Sessions are those of the whole task, also from earlier runs of it. It prints count, $, share and the 3 most expensive sessions per label (`--top` rows, default 10, 0 = all). The obs Spend page has the same table; it reads transcripts of this machine only.
+
+These are model-priced estimates, not actual billing. A short response is not evidence that the work was wasteful; the first tool label describes the response rather than proving what caused its cost. Requests with unknown prices are counted explicitly and excluded from dollars. Corrupt or unreadable local transcripts produce an error instead of a partial-success report.
+
+The page keeps at most 16 filter results, scans one at a time without a queue, and refreshes after five minutes. Each scan has a five-minute cooperative deadline checked between reads, and each transcript line is bounded while reading. A page waits at most five seconds, then labels any previous result as an earlier read. A blocked filesystem read can outlast the cooperative deadline.
+
+For the `gh` part the runner writes `.hivemill/status.json` in the worktree when it blocks a stop or sends a session back: PR URL and state, head, mergeable, CI verdict, failed checks and gate problems. The message names the file, so one read replaces asking `gh` again. It is a snapshot of that moment, not a live feed. The writer reuses the gate's PR observation (including a failed read) and replaces the file atomically within the clone metadata directory.
+
 ## Native cached goal totals
 
 `hivemill config goal_token_tally_s 600` enables a local-transcript scan at most
