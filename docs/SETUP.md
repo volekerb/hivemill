@@ -73,7 +73,7 @@ plugins/hivemill/scripts/install --yes
 | `--repo-url REPO_URL` | Repository to clone |
 | `--project-id`, `--project-name`, `--project-repo`, `--project-gh` | Register one project |
 | `--max-agents MAX_AGENTS` | Agent cap; `--check` prints a suggestion for this machine |
-| `--port PORT` | Port of the web UI |
+| `--port PORT` | Native observability port (`obs_port`, default 7461); an explicit value initializes the home before configuring it |
 | `--no-systemd` | Skip the systemd user units (CI, containers) |
 | `--linger` | Also run `loginctl enable-linger` so the factory starts at boot |
 | `--no-scout` | Turn the scout off |

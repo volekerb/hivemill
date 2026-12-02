@@ -10,7 +10,7 @@ import (
 // Defaults and pins carried over from the Python installer.
 const (
 	DefaultRepoURL = "https://github.com/volekerb/hivemill.git"
-	DefaultPort    = 8765
+	DefaultPort    = ObsPort
 	Loopback       = "127.0.0.1"
 )
 
@@ -60,7 +60,7 @@ options:
   --project-repo PATH  local path of that project
   --project-gh OWNER/NAME  GitHub name of that project
   --max-agents N       agent cap (positive integer)
-  --port N             port of the web UI (1-65535, default 8765)
+  --port N             native dashboard port (1-65535, default 7461); initializes the home when supplied
   --obs-listen ADDR    IP address the dashboard (hivemill obs) listens on, default loopback; a LAN address
                        makes the read-only page readable by anyone on that network
   --no-systemd         skip the boot units (systemd user units; launchd agents on macOS)

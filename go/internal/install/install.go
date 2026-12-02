@@ -75,7 +75,6 @@ type Ctx struct {
 	n       int
 	tmp     string
 	ref     string
-	port    int
 	version string
 }
 
@@ -84,7 +83,7 @@ func NewCtx(host Host, args *Args, out io.Writer, plan bool) *Ctx {
 	home := host.Home()
 	bindir := filepath.Join(home, ".local", "bin")
 	return &Ctx{host: host, args: args, out: out, plan: plan, home: home, fh: filepath.Join(home, "factory"),
-		bindir: bindir, port: args.Port}
+		bindir: bindir}
 }
 
 // emit prints one redacted line. A write error on the output stream cannot be reported anywhere else.
@@ -723,6 +722,17 @@ var builtBinaries = []string{"hivemill", "worker-guard"}
 
 func stepServices(c *Ctx) (string, error) {
 	a := c.args
+	if a.Port != 0 {
+		// Configure before starting either platform's service. Explicit initialization
+		// is needed on a new clone, but must not start a service under --no-systemd.
+		bin := filepath.Join(c.bindir, "hivemill")
+		if _, err := c.doDefault([]string{bin, "init", "--home", c.fh, "--no-service"}, "initialize dashboard configuration"); err != nil {
+			return "", err
+		}
+		if _, err := c.doDefault([]string{"env", "FACTORY_HOME=" + c.fh, bin, "config", "obs_port", strconv.Itoa(a.Port)}, "configure dashboard port"); err != nil {
+			return "", err
+		}
+	}
 	if c.host.GOOS() == "darwin" {
 		if a.Linger {
 			c.emit("    " + darwinLingerNote)
@@ -763,6 +773,11 @@ func stepServices(c *Ctx) (string, error) {
 	}
 	if _, err := c.doDefault(enable, "systemctl enable"); err != nil {
 		return "", err
+	}
+	if a.Port != 0 && !c.lacksObs(filepath.Join("systemd", obsUnit)) {
+		if _, err := c.doDefault([]string{"systemctl", "--user", "restart", obsUnit}, "restart dashboard after port change"); err != nil {
+			return "", err
+		}
 	}
 	return "hivemill systemd user units installed, enabled and started", setObsListen(c)
 }
@@ -1017,7 +1032,7 @@ func runSteps(c *Ctx) int {
 		c.emit("plan only: nothing was changed")
 		return 0
 	}
-	c.emit(fmt.Sprintf("RESULT PASS url=http://%s:%d/ version=%s", Loopback, c.port, c.version))
+	c.emit(fmt.Sprintf("RESULT PASS url=%s version=%s", dashboardURL(c), c.version))
 	return 0
 }
 
@@ -1052,8 +1067,51 @@ func Main(argv []string, host Host, out, errw io.Writer) int {
 		return runCheck(host, a, out)
 	}
 	c := NewCtx(host, a, out, a.DryRun)
-	if a.Port == 0 {
-		c.port = DefaultPort
-	}
 	return runSteps(c)
+}
+
+// dashboardURL reports configuration, not readiness. An unreadable existing
+// database must not produce an invented endpoint. Wildcard binds use loopback
+// as the local browser destination; a specific address is preserved.
+func dashboardURL(c *Ctx) string {
+	host, port := Loopback, DefaultPort
+	if c.args.ObsListen != "" {
+		host = c.args.ObsListen
+	}
+	if c.args.Port != 0 {
+		port = c.args.Port
+	}
+	if c.host.Exists(filepath.Join(c.fh, "db", "factory.db")) {
+		bin := filepath.Join(c.bindir, "hivemill")
+		for _, key := range []string{"obs_listen", "obs_port"} {
+			rc, out := c.read([]string{"env", "FACTORY_HOME=" + c.fh, bin, "config", key}, 60*time.Second)
+			if rc != 0 {
+				c.note("dashboard address unavailable; inspect `hivemill config obs_listen` and `hivemill config obs_port`")
+				return "unknown"
+			}
+			value := strings.TrimSpace(out)
+			if key == "obs_listen" {
+				host = value
+			} else {
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 || n > 65535 {
+					return "unknown"
+				}
+				port = n
+			}
+		}
+	}
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil {
+			return "unknown"
+		}
+		if ip.IsUnspecified() {
+			host = Loopback
+			if ip.To4() == nil {
+				host = "::1"
+			}
+		}
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
 }
