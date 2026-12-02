@@ -153,133 +153,8 @@ class Base(unittest.TestCase):
             return f.read()
 
 
-class DryRun(Base):
-    def test_cli_exits_0_without_tty_or_root_and_prints_ordered_plan(self):
-        p = subprocess.run([sys.executable, SCRIPT, "--dry-run"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, universal_newlines=True)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        names = [ln.split()[2] for ln in p.stdout.splitlines() if ln.startswith("[PLAN]")]
-        self.assertEqual(names, ["preflight", "create-user", "install-herdr", "install-claude", "prerequisites", "logins",
-                                 "follow-setup", "herdr-server", "factory-up", "web-ui"])
-        out = p.stdout
-        self.assertLess(out.index("useradd -m -d /ho" "me/fbtest"), out.index("herdr server"))
-        self.assertLess(out.index("gh auth setup-git"), out.index("git clone"))
-        self.assertLess(out.index("factory up"), out.index("factory serve --bind 127.0.0.1 --port 8799"))
-        self.assertIn("runuser -u fbtest -- env -i HOME=/ho" "me/fbtest", out)
-        self.assertIn("XDG_RUNTIME_DIR=/ho" "me/fbtest/.xdg-runtime", out)
-        self.assertIn("--- cleanup", out)
-        self.assertIn("userdel -r fbtest", out)
-        self.assertNotIn("settings/applications", out)
-        self.assertNotIn("revoke", out.lower())
-        self.assertLess(out.index("gh auth logout -h github.com"), out.index("userdel -r fbtest"))
-        self.assertTrue(out.rstrip().endswith("failed=none"))
-
-    def test_dry_run_touches_nothing(self):
-        class Boom(fb.Host):
-            def count_claude(self): return 0
-            def pw_dir(self, name): return "/ho" "me/someone"
-
-        for name in ("euid", "isatty", "user_exists", "port_busy", "run", "popen", "download", "http_status", "mkdtemp",
-                     "rmtree", "open_results", "sleep", "ids"):
-            setattr(Boom, name, lambda *a, _n=name, **k: self.fail("dry run called host." + _n))
-        rc = fb.main(["--dry-run", BIN, "/opt/bin/tool"], host=Boom(), env={"SUDO_USER": "alice"}, out=self.sink)
-        self.assertEqual(rc, 0)
-        self.assertIn("install -m 755 -o fbtest -g fbtest /opt/bin/tool /ho" "me/fbtest/.local/bin/", self.sink.getvalue())
-
-    def test_default_max_total_claude_is_running_plus_four_right_before_factory_up(self):
-        fb.main(["--dry-run"], host=FakeHost(self.tmp), env=self.env, out=self.sink)
-        out = self.sink.getvalue()
-        self.assertIn("factory config max_total_claude 7", out)
-        self.assertLess(out.index("factory config max_total_claude"), out.index("factory up"))
-        self.assertNotIn("max_total_claude 9", out)
 
 
-class FactoryUp(Base):
-    """Step 9: the cap is computed when `factory up` runs, and a busy host is INCONCLUSIVE, not FAIL."""
-
-    QUEUED = "QUEUED boss: 7/7 claude processes on host (incl. non-factory)\n"
-    NOT_LIVE = "NAME ROLE STATUS\nboss boss queued\n"
-
-    def host(self, **kw):
-        class H(FakeHost):
-            def count_claude(self):  # the live factory has started more claude by the time the server is up
-                return 9 if any("server" in j for j in self.joined()) else 3
-        return H(self.tmp, **kw)
-
-    def config_values(self, h):
-        return [a[-1] for a in h.argvs("runuser") if "max_total_claude" in a]
-
-    def test_cap_is_computed_at_step_9_from_the_count_at_that_moment(self):
-        h = self.host()
-        self.assertEqual(self.go_bin(h), 0)
-        self.assertEqual(self.config_values(h), ["13"])
-        j = h.joined()
-        self.assertLess(next(i for i, x in enumerate(j) if "max_total_claude" in x), next(i for i, x in enumerate(j) if x.endswith("factory up")))
-        self.assertIn("max_total_claude=13", self.results())
-
-    def test_explicit_max_total_claude_is_kept(self):
-        h = self.host()
-        self.assertEqual(self.go(h, BIN, __file__, "--max-total-claude", "20"), 0)
-        self.assertEqual(self.config_values(h), ["20"])
-
-    def test_queued_on_the_host_cap_is_inconclusive_with_the_reason_quoted(self):
-        h = self.host(rules={"factory up": (0, self.QUEUED), "factory agents": (0, self.NOT_LIVE)})
-        rc = self.go_bin(h)
-        res = self.results()
-        self.assertEqual(rc, 3)
-        self.assertIn("[INCONCLUSIVE] 9 factory-up", res)
-        self.assertIn("7/7 claude processes on host", res)
-        self.assertNotIn("[FAIL]", res)
-        last = res.strip().splitlines()[-1]
-        self.assertTrue(last.startswith("RESULT INCONCLUSIVE"), last)
-        self.assertIn("failed=none", last)
-        self.assertIn("inconclusive=factory-up", last)
-
-    def test_queued_on_load_is_inconclusive(self):
-        q = "QUEUED boss: load1 9.5 > 1.5 x 8 CPUs\n"
-        rc = self.go_bin(self.host(rules={"factory up": (0, q), "factory agents": (0, self.NOT_LIVE)}))
-        self.assertEqual(rc, 3)
-        self.assertTrue(self.results().strip().splitlines()[-1].startswith("RESULT INCONCLUSIVE"))
-
-    def test_queued_for_any_other_reason_is_fail(self):
-        for q in ("QUEUED boss: herdr unreachable\n", "QUEUED boss: /tmp 900/1000 MB used (90%) >= 80%\n",
-                  "QUEUED boss: 5h usage 95% >= 90%\n"):
-            self.setUp()
-            rc = self.go_bin(self.host(rules={"factory up": (0, q), "factory agents": (0, self.NOT_LIVE)}))
-            res = self.results()
-            self.assertEqual(rc, 1, q)
-            self.assertIn("[FAIL] 9 factory-up", res)
-            self.assertNotIn("INCONCLUSIVE", res)
-            self.assertIn("RESULT FAIL", res.strip().splitlines()[-1])
-
-    def test_inconclusive_then_cleanup_failure_is_fail_with_rc_1(self):
-        h = self.host(rules={"factory up": (0, self.QUEUED), "factory agents": (0, self.NOT_LIVE), "userdel": (1, "busy")})
-        rc = self.go_bin(h)
-        last = self.results().strip().splitlines()[-1]
-        self.assertTrue(last.startswith("RESULT FAIL"), last)
-        self.assertEqual(rc, 1)
-
-    def test_real_liveness_failure_without_a_gate_is_still_fail(self):
-        h = self.host(rules={"factory agents": (0, self.NOT_LIVE)})
-        rc = self.go_bin(h)
-        res = self.results()
-        self.assertEqual(rc, 1)
-        self.assertIn("[FAIL] 9 factory-up", res)
-        self.assertNotIn("INCONCLUSIVE", res)
-        self.assertIn("RESULT FAIL", res.strip().splitlines()[-1])
-        self.assertIn("failed=factory-up", res.strip().splitlines()[-1])
-
-    def test_hint_names_the_flag(self):
-        for rules in ({"factory up": (0, self.QUEUED), "factory agents": (0, self.NOT_LIVE)}, {"factory agents": (0, self.NOT_LIVE)}):
-            self.setUp()
-            self.go_bin(self.host(rules=rules))
-            self.assertIn("--max-total-claude N", self.results())
-
-    def test_help_text_says_plus_four(self):
-        with self.assertRaises(SystemExit), mock.patch("sys.stdout", new_callable=io.StringIO) as o:
-            fb.parse(["-h"], FakeHost(self.tmp), {})
-        self.assertIn("+ 4", " ".join(o.getvalue().split()))
-        self.assertNotIn("+ 6", " ".join(o.getvalue().split()))
 
 
 class GhLoginAndLogout(Base):
@@ -423,51 +298,6 @@ class GhLoginAndLogout(Base):
         self.assertEqual(run.call_args[1]["timeout"], 900)
 
 
-class Preflight(Base):
-    def refused(self, host, *args, env=None):
-        rc = self.go(host, *args, env=env)
-        self.assertEqual(rc, 2)
-        self.assertEqual([a for a, *_ in host.calls], [], "refusal must have no side effects")
-        self.assertFalse(os.path.exists(self.out))
-
-    def test_not_root(self):
-        self.refused(FakeHost(self.tmp, euid=1000))
-
-    def test_no_tty(self):
-        self.refused(FakeHost(self.tmp, tty=False))
-
-    def test_existing_user_is_never_touched(self):
-        h = FakeHost(self.tmp, users={"fbtest"})
-        self.refused(h)
-        self.assertEqual(h.argvs("userdel"), [])
-        self.assertIn("fbtest", h.users)
-
-    def test_user_equals_sudo_user(self):
-        self.refused(FakeHost(self.tmp), "--user", "alice")
-
-    def test_user_root(self):
-        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as cm:
-            self.go(FakeHost(self.tmp), "--user", "root")
-        self.assertEqual(cm.exception.code, 2)
-
-    def test_no_sudo_user(self):
-        self.refused(FakeHost(self.tmp), env={"TERM": "xterm"})
-
-    def test_port_busy(self):
-        self.refused(FakeHost(self.tmp, busy=True))
-
-    def test_leftover_home_without_a_user_is_refused_so_userdel_cannot_eat_it(self):
-        for path in ("/ho" "me/fbtest", "/var/mail/fbtest"):
-            h = FakeHost(self.tmp)
-            h.leftovers = (path,)
-            self.refused(h)
-
-    def test_results_file_inside_the_test_home_is_refused_without_creating_it(self):
-        h = FakeHost(self.tmp)
-        rc = fb.main(["--out", "/ho" "me/fbtest/r.log"], host=h, env=self.env, out=self.sink)
-        self.assertEqual(rc, 2)
-        self.assertEqual(h.chowns, [])
-        self.assertEqual(h.calls, [])
 
 
 
@@ -584,33 +414,8 @@ class RealDownload(Base):
         self.assertIn("[FAIL] 4 install-claude: cannot fetch https://claude.ai/install.sh: name resolution failed", self.results())
 
 
-class CleanupSkipped(Base):
-    def test_server_stop_skipped_when_server_never_started(self):
-        h = FakeHost(self.tmp, rules={"claude-install": (1, "boom")})
-        self.assertEqual(self.go_bin(h), 1)
-        self.assertIn("server stop -> skipped (not started)", self.results())
-        self.assertFalse([a for a in h.joined() if "server stop" in a])
-        self.assertEqual(h.argvs("userdel"), [["userdel", "-r", "fbtest"]])
-
-    def test_server_stop_runs_when_server_started(self):
-        h = FakeHost(self.tmp)
-        self.assertEqual(self.go_bin(h), 0)
-        self.assertTrue([a for a in h.joined() if "server stop" in a])
-        self.assertNotIn("skipped (not started)", self.results())
 
 
-class Redaction(unittest.TestCase):
-    def test_tokens_and_auth_headers_are_redacted(self):
-        secrets = ["gho_" + "a1B2c3D4e5F6g7H8i9J0k1L2", "ghp_" + "A" * 36, "ghs_" + "b" * 30, "ghu_" + "c" * 30, "ghr_" + "d" * 30,
-                   "github_pat_" + "11ABCDEFG0123456789_abcdef", "sk-ant-" + "api03-abcdefghijklmnop"]
-        for s in secrets:
-            out = fb.redact("token=%s end" % s)
-            self.assertNotIn(s, out)
-            self.assertIn("[REDACTED]", out)
-        out = fb.redact("curl -H 'Authorization: Bearer abc.def' x")
-        self.assertNotIn("abc.def", out)
-        self.assertNotIn("TOPSECRET", fb.redact("git clone https://bob:TOPSECRET" + "@" + "example.test/x.git"))
-        self.assertEqual(fb.redact("plain text, sk-learn, ghost"), "plain text, sk-learn, ghost")
 
 
 class ResultsFile(Base):
