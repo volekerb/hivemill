@@ -1,4 +1,61 @@
-# Local merge gate (steps 1-2: the runner and the judge wiring)
+# Local merge gate
+
+Use the native Go runner guidance first. The `factory gate` commands and Python
+slot settings documented later are retained history for old installations, not
+instructions for configuring a native Hivemill factory. Current runner behavior
+is described in [judge-ci-gate.md](judge-ci-gate.md#go-runner) and
+[option-b-runner.md](option-b-runner.md).
+
+## Native PR validation
+
+The retired Python PR gate has been replaced by native validation. From the
+committed PR worktree:
+
+    hivemill affected --base origin/main --run
+    hivemill affected --base origin/main --list
+
+The command tests all Go packages in the root or nested `go/` module, including
+reverse dependencies and external test packages. List mode prints `./...` and
+runs nothing. A deadline or incomplete test run is a failure, never a pass left
+for CI to decide. See [testing.md](testing.md#native-affected-test-command).
+
+For factory merge decisions, configure the project gate to use the owner-installed
+`ci/local_go_gate.sh` outside the PR checkout. That gate checks formatting and vet,
+runs Go tests through the baseline comparison helper, and reports infrastructure
+or baseline failures distinctly from regressions. Project gates for other languages
+continue to use their explicitly configured command.
+
+## Native scheduling and resource limits
+
+The runner schedules local CI for projects using `ci_gate=none`; this selects
+local validation, not a bypass. `gate_cmd` supplies the project's trusted gate;
+`pr_gate_cmd`, when set, overrides it for PR heads. Main still uses `gate_cmd`.
+Install the gate outside the PR checkout so the PR cannot replace its own gate.
+
+`local_ci_jobs` defaults to one job per machine. A positive integer fixes that
+limit; `auto` sizes it from CPUs and available memory, using
+`local_ci_job_cpus` (default 2), `local_ci_job_mem_gb` (default 4), and
+`local_ci_jobs_max` (default 6). Auto sizing always allows at least one job.
+Successful resource readings are cached for one minute; a failed reading falls
+back to one job and is retried after 15 seconds. Configuration changes apply to
+the cached reading immediately.
+
+The scheduler counts jobs whose state is unknown as running. It queues excess
+jobs and avoids starting more on a machine that could not be contacted. It also
+allows at most one main job per project at a time. These limits belong to this
+runner's job records; they are not the legacy host-wide Python test-slot locks.
+Do not add another slot-waiting shell loop around `ci/local_go_gate.sh`.
+
+This policy is not the old load-average threshold in `tests/_slot.py`. Those
+Python safeguards still serve remaining legacy callers; keep them until those
+callers are retired. Native task sessions run targeted checks and leave the full
+gate and CI watching to the runner. See [testing.md](testing.md).
+
+## Historical Python gate and judge wiring
+
+The commands, tables and settings below describe the legacy implementation.
+They do not configure the native scheduler described above. Later sections
+explicitly marked native document additional native features.
 
 Owner rule (M8698): no paid GitHub Actions, every test runs on your own machine. The gate is a plain python process, not an agent:
 `factory gate run` runs a project's gate command on the exact PR head (or on main) and records the result in the
@@ -52,25 +109,6 @@ The native remote driver reports individual Go step results and their exit
 status. It does not produce the retired Python module-count or slowest-module
 summary. `ci/shard.py` remains temporarily for other legacy test-tool consumers;
 it is not used by the native remote driver.
-
-## Native PR validation
-
-The retired Python PR gate has been replaced by native validation. From the
-committed PR worktree:
-
-    hivemill affected --base origin/main --run
-    hivemill affected --base origin/main --list
-
-The command tests all Go packages in the root or nested `go/` module, including
-reverse dependencies and external test packages. List mode prints `./...` and
-runs nothing. A deadline or incomplete test run is a failure, never a pass left
-for CI to decide. See [testing.md](testing.md#native-affected-test-command).
-
-For factory merge decisions, configure the project gate to use the owner-installed
-`ci/local_go_gate.sh` outside the PR checkout. That gate checks formatting and vet,
-runs Go tests through the baseline comparison helper, and reports infrastructure
-or baseline failures distinctly from regressions. Project gates for other languages
-continue to use their explicitly configured command.
 
 ## Config
 
