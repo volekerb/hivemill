@@ -170,3 +170,36 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestCountRejectsInvalidPaths(t *testing.T) {
+	for _, kind := range []string{"missing", "file", "loop", "dangling-module", "module-directory", "nested-file"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			path := root
+			var err error
+			switch kind {
+			case "missing":
+				path = filepath.Join(root, "HEAD")
+			case "file":
+				path = filepath.Join(root, "file")
+				err = os.WriteFile(path, []byte("not a directory"), 0600)
+			case "loop":
+				path = filepath.Join(root, "loop")
+				err = os.Symlink("loop", path)
+			case "dangling-module":
+				err = os.Symlink("missing", filepath.Join(root, "go.mod"))
+			case "module-directory":
+				err = os.Mkdir(filepath.Join(root, "go.mod"), 0700)
+			case "nested-file":
+				err = os.WriteFile(filepath.Join(root, "go"), []byte("not a directory"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, errs, code := runGo(Main, "count", path)
+			if code != 2 || out != "" || errs == "" {
+				t.Fatalf("invalid input produced count evidence: exit=%d stdout=%q stderr=%q", code, out, errs)
+			}
+		})
+	}
+}
