@@ -9,6 +9,10 @@ import (
 )
 
 func TestUsageAfterWeeklyReset(t *testing.T) {
+	// Exercise the usage reset independently of host memory pressure.
+	oldMem := MemAvailableMB
+	MemAvailableMB = func() int { return 4096 }
+	t.Cleanup(func() { MemAvailableMB = oldMem })
 	r, s := testRunner(t, "")
 	_ = s.SetCfg("usage_require_5h", "off")
 	_ = s.SetCfg("max_seven_day_pct", "90")

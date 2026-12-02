@@ -73,6 +73,10 @@ func TestUsageAndDispatchCaps(t *testing.T) {
 
 // The idle deadlock: a stale reading holds dispatch, and only a running session refreshes it.
 func TestUsageProbe(t *testing.T) {
+	// Probe behavior must not depend on the machine running this test.
+	oldMem := MemAvailableMB
+	MemAvailableMB = func() int { return 4096 }
+	t.Cleanup(func() { MemAvailableMB = oldMem })
 	r, s := testRunner(t, "")
 	_ = s.SetCfg("usage_require_5h", "off")
 	_, _ = s.db.Exec(`CREATE TABLE owner_alert_feed (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, kind TEXT NOT NULL,
