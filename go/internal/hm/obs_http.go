@@ -85,6 +85,8 @@ type obsServer struct {
 	probeMu sync.Mutex
 	probed  map[string]machineProbe // the Machines page's reading of each session machine
 
+	terms termsCache // the owner terms of scrub_terms_file, by modification time (obs_redact.go)
+
 	sumMu sync.Mutex
 	sumAt time.Time
 	sum   *Summary // the last /api/obs/v1/summary, served for summaryTTL
@@ -282,7 +284,8 @@ type obsPage struct {
 	Tasks      []*ObsTask
 	Task       *ObsTask
 	TaskTitle  string
-	Foreign    bool // the task is from another machine's log: its title and prompt texts are not here
+	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
+	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
 	Head       *NowTop  // the Overview page's top, from the summary
 	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
@@ -622,7 +625,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "no task " + req.URL.Query().Get("k")})
 			return
 		}
-		jsonOut(s.traceV1(o, t))
+		jsonOut(s.redactor().trace(s.traceV1(o, t)))
 		return
 	case "/api/obs/v1/factories":
 		if s.hub == nil {
@@ -786,7 +789,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			p.GoalTitle = s.goalTitle(t.Goal)
 		}
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
-		p.Run = runViewLimits(s.traceV1(o, t), o.Now, StuckLimits(s.r.Store))
+		rd := s.redactor()
+		p.TermsNote = rd.notice()
+		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
@@ -809,7 +814,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		x := p.Session
 		p.Title, p.Events = "Session "+x.ID, x.Events
-		p.Transcript = SessionTranscript(s.r.Env.UserHome, x.ID)
+		rd := s.redactor()
+		p.TermsNote = rd.notice()
+		p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t
 			p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},

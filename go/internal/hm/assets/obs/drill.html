@@ -32,6 +32,7 @@
 </dl>
 {{end}}
 <h2 id="transcript">Transcript</h2>
+{{if .TermsNote}}<p class="muted">{{.TermsNote}}</p>{{end}}
 {{with .Transcript}}{{if .Missing}}<p class="muted">{{.Missing}}</p>{{else}}
 {{if .Omitted}}<p class="muted">{{plural .Omitted "older turn is" "older turns are"}} left out. The newest {{len .Turns}} show.</p>{{end}}
 <div class="tx">
@@ -62,6 +63,7 @@
 <span>project {{with index $.Crumbs 1}}<a href="{{.Href}}">{{.Label}}</a>{{end}}</span>
 <span>goal {{with index $.Crumbs 2}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $.GoalTitle}} {{$.GoalTitle}}{{end}}</span>
 <span>machine {{.Machine}}</span>{{if .Harness}}<span>harness {{.Harness}}</span>{{end}}</p>
+{{if and $.TermsNote (not $.Foreign)}}<p class="muted">{{$.TermsNote}}</p>{{end}}
 {{if $.Foreign}}<p class="muted">This task is from the log of {{.Origin}}. Its title and the texts of its prompts stay on that machine.</p>{{end}}
 {{if $run.Facts}}<dl class="kv facts">
 {{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
