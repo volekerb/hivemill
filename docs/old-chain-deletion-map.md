@@ -1091,3 +1091,15 @@ GitHub writes, pushes, missing/unreadable terms, and missing/invalid allowlists.
 The trusted hook-root allowlist and term-loading rules remain enforced. Python
 runtime files remain for legacy callers; this removes only their false dependency
 from the native guard.
+
+### Cursor session audit
+
+`ci/cursor_session_audit.py` and its 17 Python tests are replaced by
+`go/cmd/ci-cursor-session-audit` and `go/internal/citools/cursoraudit`. Before
+retirement, all 17 legacy contracts passed against the built Go executable using
+a temporary adapter; the source-scope assertion inspected the Go implementation.
+Native tests retain hook-window/reset/deny outcomes, malformed input handling,
+helper classification, transcript-only records, first-user agent names, privacy,
+UTC date filtering, text escaping, JSON fields and summary ordering. They also
+cover output-write failures. The old shard-timing entry is removed; no other
+repository runtime callers were found. No live logs were read during migration.
