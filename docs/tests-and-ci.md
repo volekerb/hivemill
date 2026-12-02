@@ -206,3 +206,14 @@ and one isolated identity range, with deterministic commit dates. It still
 creates real commits, merges and image metadata and compares complete hit/error
 results; only temporary paths and commit IDs are normalized. No push assertions
 are removed.
+
+The guard suite no longer runs the old `bin/factory init` smoke case
+`TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome`. That case
+executed the legacy CLI directly and asserted only that a DB file appeared; it
+did not call the guard. Native initialization is covered by
+`hm.TestInitHomeIsIdempotent` (DB location, schema, directories and repeat init),
+`hm.TestInitHomeOnAnExistingFactoryDBChangesNothing` (preserved schema, rows and
+permissions), `hm.TestFreshHomeIdlesAndIsHealthy`, and CLI tests
+`TestInitThenProjectGoalTask` and `TestInitGivesTheHomeItsFilesAndTheNoreplyIdentity`.
+The scratch-init guard allow/deny tests remain; no legacy command spelling is
+removed from the guard's protections.
