@@ -51,7 +51,7 @@ func TestObsMachinesFreshness(t *testing.T) {
 	}
 	srv.now = func() time.Time { return clock }
 	for _, theme := range []string{"light", "dark"} {
-		_, body := obsGet(t, h, "/?theme="+theme)
+		_, body := obsGet(t, h, "/?tab=activity&theme="+theme)
 		if !strings.Contains(body, `data-theme="`+theme+`"`) {
 			t.Errorf("theme %s not applied", theme)
 		}

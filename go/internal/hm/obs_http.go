@@ -290,6 +290,7 @@ type obsPage struct {
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
 	Head       *NowTop  // the Overview page's top, from the summary
+	Tab        string   // the Overview's open tab: needs, look, activity or results
 	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
@@ -306,7 +307,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by"} {
+	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -347,7 +348,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by", "t"} {
+	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -753,7 +754,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title = "now", "Overview"
+		p.Kind, p.Title, p.Tab = "now", "Overview", overviewTab(q.Get("tab"))
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)

@@ -168,7 +168,7 @@ func TestWideServerNamesNoPathOrPullSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, path := range []string{"/api/obs/now", "/api/portfolio", "/"} {
+		for _, path := range []string{"/api/obs/now", "/api/portfolio", "/?tab=activity"} {
 			req := httptest.NewRequest("GET", path, nil)
 			req.Host = map[bool]string{false: "127.0.0.1:7461", true: "192.0.2.10:7461"}[wide]
 			w := httptest.NewRecorder()
@@ -177,7 +177,7 @@ func TestWideServerNamesNoPathOrPullSource(t *testing.T) {
 			if w.Code != 200 || (wide && leaks) {
 				t.Fatalf("wide=%v %s: %d, leaks=%v", wide, path, w.Code, leaks)
 			}
-			if wide && path == "/" && !strings.Contains(w.Body.String(), "pulled") {
+			if wide && path == "/?tab=activity" && !strings.Contains(w.Body.String(), "pulled") {
 				t.Fatal("a pulled machine is still told apart")
 			}
 		}
