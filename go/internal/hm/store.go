@@ -25,6 +25,9 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
+	LastGuardText                                             string `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
+	LastGuardBlock                                            string `json:",omitempty"` // identity of the last handled guard denial
+	GuardBlocks                                               int    `json:",omitempty"` // distinct denials, separate from judge rounds
 	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
 	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
