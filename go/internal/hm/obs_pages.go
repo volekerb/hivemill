@@ -578,10 +578,10 @@ type NowPage struct {
 	Machines  []sourceLine  `json:"machines"`
 }
 
-// NoMachineEvents is true when no listed machine has an event, so the Machines section shows one line, not a table of dashes.
+// NoMachineEvents is true when no listed machine has an event or a pulled log, so the Machines section shows one line, not a table of dashes.
 func (p *NowPage) NoMachineEvents() bool {
 	for _, m := range p.Machines {
-		if m.Last != "" {
+		if m.Last != "" || m.Pulled != "" {
 			return false
 		}
 	}

@@ -40,7 +40,7 @@
 {{define "events"}}{{if .Events}}<div class="scroll" tabindex="0" role="region" aria-label="events"><table>
 <tr><th scope="col">time</th><th scope="col">event</th><th scope="col">role</th><th scope="col">session</th><th scope="col">detail</th></tr>
 {{range .Events}}<tr><td>{{when .TS}}</td><td>{{.Event}}</td><td>{{.Role}}</td><td>{{if .Session}}<a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a>{{end}}</td><td class="wrap"><code>{{summary .}}</code></td></tr>{{end}}
-</table></div>{{else}}<p class="muted">No event is recorded here, so there is no timeline to show. Events appear once a session of this task runs.</p>{{end}}{{end}}
+</table></div>{{else}}<p class="muted">No event is recorded here, so there is nothing to show. Events appear once a session runs.</p>{{end}}{{end}}
 
 {{/* A task's page, top to bottom: what it is and its state in one sentence, where the time and the money went,
      what happened (the latest attempt open), then the reference data. Built by obs_trace_page.go. */}}
