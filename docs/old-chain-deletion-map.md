@@ -697,3 +697,22 @@ Node; full `go test ./...` and the local gate's `go list ./...` still include th
 integration package. The release README command names both packages. Static
 plugin safety checks and the bounded Bash help check remain in the guard package.
 No test is removed or gated behind an opt-in environment variable.
+
+
+### Native standing-rule and director-skill contracts
+
+Removed `test_role_rules.py` (6 methods) and its timing entry after all six
+original methods passed. Three native tests preserve the retained assets:
+
+- `TestRoleStandingRules`: all six role phrase maps, exactly one standing-rules
+  section, final-section bullet/source requirements, nonempty rules, and titles.
+- `TestRoleDirectorDeliveryContract`: every exact delivery-ownership statement
+  and exclusion of the superseded open-question wording.
+- `TestRoleDirectorSkillContracts`: manifest/README presence, exact seven-skill
+  inventory, front matter/triggers/line limits, all owner-decision/delivery/
+  restriction/lane/hold phrases, resource thresholds, forbidden shortcut, byte
+  budget, and exactly one cycle-procedure reference.
+
+Expected phrase lists were copied from the old test source, not generated from
+the assets being tested. No role, lesson reference, skill, or permission changes.
+Historical command text remains an asset contract rather than a runtime claim.
