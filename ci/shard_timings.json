@@ -57,7 +57,6 @@
  "test_research_flow.py": 0.0,
  "test_review_workflow.py": 1.4,
  "test_role_rules.py": 0.0,
- "test_role_settings.py": 0.0,
  "test_scrub_clean.py": 7.0,
  "test_scrub_scan.py": 14.2,
  "test_settings_templates.py": 3.3,
