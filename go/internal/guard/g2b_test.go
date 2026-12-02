@@ -7,6 +7,7 @@ package guard
 
 import (
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -907,8 +908,8 @@ func TestG2ScratchInitInstallDryRunWritesNothingListingUnchanged(t *testing.T) {
 }
 
 func TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome(t *testing.T) {
-	if !rpPythonOnPath() {
-		t.Skip("python3 is not on PATH: this test drives a command the Go CLI still hands to Python; it runs where python3 exists")
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not on PATH: this test invokes the legacy bin/factory init command; it runs where python3 exists")
 	}
 	s := g2bNewScratchInit(t)
 	home, fh := filepath.Join(s.root, "scratch", "h"), filepath.Join(s.root, "scratch", "f")

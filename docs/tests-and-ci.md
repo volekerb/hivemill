@@ -190,3 +190,10 @@ They do not require Python or silently skip without it; lexer-error and fuzz
 checks remain. This is representative syntax coverage, not exhaustive grammar
 validation. The still-used legacy `ci/affected.py` and its Python tests are not
 removed by this test migration.
+
+Archive guard replays no longer depend on `python3` being on PATH: member listing
+is native Go. The obsolete replay skip and its per-case flag are removed. Clean
+and `.git/config` bzip2 fixtures are stored as base64 in
+`go/internal/guard/testdata/archive_bzip2.json` (GNU tar entries compressed with
+Python's bz2 during migration); tests decode them in Go and always execute both
+allow/block cases. No extraction-policy checks or expected replay results change.
