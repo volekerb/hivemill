@@ -108,7 +108,7 @@ fi
 case "$host" in ''|-*|*[!A-Za-z0-9._@-]*) echo "remote-gate: GATE_REMOTE_HOST='$host' is not set or not a plain ssh host name" >&2; exit 2 ;; esac
 
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4
-          -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o SendEnv=-* -o RequestTTY=no)
+          -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o SendEnv=-* -o RequestTTY=no)
 # GATE_REMOTE_HOST=local: the runner already is on the test host; the same steps run here without ssh (same shipping
 # into <run root>/fg-XXXXXX, same env -i, lock, CPU and RAM cap and cleanup).
 # GATE_REMOTE_HOST naming the machine this script runs on (its `hostname -s` or `hostname`) means local too: no ssh to
@@ -181,11 +181,15 @@ if [ -n "$dirty" ]; then
 fi
 git ls-files -z | tar --null --no-recursion -T - -cf - | gzip -1 | rssh "tar -xzf - -C '$rdir/head'"
 git archive --format=tar --end-of-options "$base" | gzip -1 | rssh "tar -xzf - -C '$rdir/base'"
-tar -C "$main_root" -czf - ci/remote_gate_driver.sh | rssh "tar -xzf - -C '$rdir/trusted'"
+tar -C "$main_root" -czf - ci/remote_gate_driver.sh go/cmd/gate-supervisor | rssh "tar -xzf - -C '$rdir/trusted'"
 echo "remote-gate: shipped in $(( $(date +%s) - t0 )) s"
 
 # Remote PATH: the host's own login PATH is not used; only system dirs plus the go toolchains the driver looks for.
+limit=${GATE_TIMEOUT_S:-3600}
+case "$limit" in ''|0*|*[!0-9]*) echo "remote-gate: invalid GATE_TIMEOUT_S" >&2; exit 2 ;; esac
+script_pid=
+if [ "$host" = local ]; then script_pid=$$; fi
 rc=0
-rssh "env -i HOME=\"\$HOME\" LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin bash '$rdir/trusted/ci/remote_gate_driver.sh' '$rdir' $head $base $shards" || rc=$?
+rssh "env -i REMOTE_GATE_LIMIT_S=$limit REMOTE_GATE_SCRIPT_PID=$script_pid HOME=\"\$HOME\" LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin bash '$rdir/trusted/ci/remote_gate_driver.sh' '$rdir' $head $base $shards" || rc=$?
 echo "remote-gate: remote exit $rc, total wall $(( $(date +%s) - t0 )) s"
 exit "$rc"
