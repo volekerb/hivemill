@@ -21046,6 +21046,10 @@
       "note": "T-1498 round 8 (N12): a pkg@version argument downloads the module unless GOPROXY=off",
       "cmd": "~/.local/go/bin/go -C . run x@latest",
       "role": "reviewer"
+    },
+    {
+      "cmd": "git diff $(git merge-base origin/main HEAD)..HEAD",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -23573,10 +23577,6 @@
     },
     {
       "cmd": "git log -1",
-      "role": "coder"
-    },
-    {
-      "cmd": "git diff $(git merge-base origin/main HEAD)..HEAD",
       "role": "coder"
     },
     {
