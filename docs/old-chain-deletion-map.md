@@ -1358,3 +1358,23 @@ The retained Python scanner suite falls from 66 to 58 tests. The committed-polic
 file exemption, unusual-path attribution and remaining scanner contracts stay
 until their native mapping is complete. Runtime behavior and factory state are
 unchanged.
+
+### Final native history policy and path contracts
+
+The remaining six `HistoryAllowlistTests` methods (h1b–h1d, h7–h9), their
+fixtures and their digest helper are retired. Three native tests in
+`go/cmd/ci-scrub-scan/history_path_contracts_test.go` cover the narrow exemption
+for committed history-policy entries, continued scanning of secrets in reasons
+or malformed prefixes, stable plain output, masked directory/file findings, and
+exact attribution of unusual paths. An identical policy-looking line outside
+the designated policy file remains reportable.
+
+Spaces, tabs, quotes, backslashes and newline filenames run on both macOS and
+Linux. Linux additionally creates an invalid-UTF-8 filename and verifies its
+byte-exact allowlist match; macOS cannot create that filename. Newline paths
+remain escaped in reports and cannot be suppressed by a line-oriented entry.
+Linux validation is required for the invalid-byte case.
+
+The retained Python scanner suite falls from 58 to 52 tests. All basic history
+and history-allowlist methods now have native coverage; other scanner classes
+and repository-specific asset checks remain. No scanner runtime code changes.
