@@ -644,3 +644,23 @@ Four native tests in `guard/hivemill_plugin_test.go` retain the behavior:
 
 The native authoring helper is reused. No SKILL.md, manifest, release script,
 Node test, or role content changes; only the README test command changes.
+
+
+### Native goal-plugin content contracts
+
+Removed `test_goal_plugin_content.py` (12 methods) and its timing entry after
+all twelve original methods passed. Four native guard tests retain its checks:
+
+- `TestGoalPluginContentTree`: required plugin, child manifests and names, no
+  hooks/MCP, allowed text/data extensions, forbidden script extensions even for
+  LICENSE names, no executable bits, manifest-only metadata directories, license
+  presence/length, and CDN/script scans across text assets.
+- `TestGoalPluginContentProvenance`: source-comment SHA uniqueness and README
+  correspondence, plus required license/modification/update wording.
+- `TestGoalPluginContentData`: typography/stacks row counts, exact stack inventory,
+  and empty external-font/import/documentation URL columns.
+- `TestGoalPluginContentScanners`: positive CDN/script detections and safe-text
+  negative case.
+
+Only README test references change. Vendored text/data, skill content, licenses,
+source commits, and role prompts remain unchanged.
