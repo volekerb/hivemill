@@ -34,58 +34,58 @@ func setup(t *testing.T) (dir string, environ []string) {
 }
 
 func TestPublicTextParityText(t *testing.T) {
-	py, bin := needPython(t, "ci/public_text_guard.py"), goBin(t, "ci-public-text-guard")
+	bin := goBin(t, "ci-public-text-guard")
 	dir, e := setup(t)
 	write(t, filepath.Join(dir, "blocked.txt"), blockedText)
 	write(t, filepath.Join(dir, "clean.txt"), cleanText)
-	g := compare(t, py, bin, dir, e, "", true, "text", "blocked.txt")
+	g := compare(t, bin, dir, e, "", true, "text", "blocked.txt")
 	if g.code != 1 || !strings.Contains(g.stdout, "owner-term#") || !strings.Contains(g.stdout, "ipv4 ") ||
 		!strings.Contains(g.stdout, "private-host ") || strings.Contains(g.stdout, "Zorbulonic") {
 		t.Errorf("blocked fixture: want exit 1 with masked hits, got %d:\n%s", g.code, g.stdout)
 	}
-	if g := compare(t, py, bin, dir, e, "", true, "text", "clean.txt"); g.code != 0 {
+	if g := compare(t, bin, dir, e, "", true, "text", "clean.txt"); g.code != 0 {
 		t.Errorf("clean fixture: want exit 0, got %d:\n%s", g.code, g.stdout)
 	}
-	compare(t, py, bin, dir, e, blockedText, true, "text")
-	compare(t, py, bin, dir, e, cleanText, true, "text", "-")
-	compare(t, py, bin, dir, e, "", true, "--terms-file", "terms.txt", "text", "clean.txt")
-	compare(t, py, bin, dir, e, blockedText, true, "--no-terms", "text")
-	compare(t, py, bin, dir, e, blockedText, true, "text", "--no-terms", "--terms-file", "terms.txt")
+	compare(t, bin, dir, e, blockedText, true, "text")
+	compare(t, bin, dir, e, cleanText, true, "text", "-")
+	compare(t, bin, dir, e, "", true, "--terms-file", "terms.txt", "text", "clean.txt")
+	compare(t, bin, dir, e, blockedText, true, "--no-terms", "text")
+	compare(t, bin, dir, e, blockedText, true, "text", "--no-terms", "--terms-file", "terms.txt")
 }
 
 func TestPublicTextParityUnicode(t *testing.T) {
-	py, bin := needPython(t, "ci/public_text_guard.py"), goBin(t, "ci-public-text-guard")
+	bin := goBin(t, "ci-public-text-guard")
 	dir, e := setup(t)
 	write(t, filepath.Join(dir, "u.txt"), unicodeText)
-	if g := compare(t, py, bin, dir, e, "", true, "text", "u.txt"); g.code != 1 {
+	if g := compare(t, bin, dir, e, "", true, "text", "u.txt"); g.code != 1 {
 		t.Errorf("unicode fixture: want hits, got exit %d:\n%s", g.code, g.stdout)
 	}
-	compare(t, py, bin, dir, e, "", true, "ref", "feature/Zorbulonic\u00a0x", "build\u00a001\x2ecorp\x2elan", "ok-branch")
+	compare(t, bin, dir, e, "", true, "ref", "feature/Zorbulonic\u00a0x", "build\u00a001\x2ecorp\x2elan", "ok-branch")
 }
 
 func TestPublicTextParityRef(t *testing.T) {
-	py, bin := needPython(t, "ci/public_text_guard.py"), goBin(t, "ci-public-text-guard")
+	bin := goBin(t, "ci-public-text-guard")
 	dir, e := setup(t)
-	g := compare(t, py, bin, dir, e, "", true, "ref", "factory/t-1485", "feature/zorbulonic-x", "host\x2elan-branch", "qux")
+	g := compare(t, bin, dir, e, "", true, "ref", "factory/t-1485", "feature/zorbulonic-x", "host\x2elan-branch", "qux")
 	if g.code != 1 || strings.Contains(strings.ToLower(g.stdout), "zorbulonic") {
 		t.Errorf("ref: want exit 1, labels only, got %d:\n%s", g.code, g.stdout)
 	}
-	if g := compare(t, py, bin, dir, e, "", true, "ref", "factory/t-1485", "main"); g.code != 0 {
+	if g := compare(t, bin, dir, e, "", true, "ref", "factory/t-1485", "main"); g.code != 0 {
 		t.Errorf("clean refs: want exit 0, got %d", g.code)
 	}
 }
 
 func TestPublicTextParityErrors(t *testing.T) {
-	py, bin := needPython(t, "ci/public_text_guard.py"), goBin(t, "ci-public-text-guard")
+	bin := goBin(t, "ci-public-text-guard")
 	dir, e := setup(t)
 	write(t, filepath.Join(dir, "clean.txt"), cleanText)
 	noTerms := env(t)
 	// no owner terms loaded: fail closed (exit 2) unless --no-terms
-	g := compare(t, py, bin, dir, noTerms, "", true, "text", "clean.txt")
+	g := compare(t, bin, dir, noTerms, "", true, "text", "clean.txt")
 	if g.code != 2 || !strings.Contains(g.err, "public-text-guard: no owner terms loaded") {
 		t.Errorf("no terms: want exit 2 and the fail-closed message, got %d: %s", g.code, g.err)
 	}
-	if g := compare(t, py, bin, dir, noTerms, "", true, "--no-terms", "text", "clean.txt"); g.code != 0 {
+	if g := compare(t, bin, dir, noTerms, "", true, "--no-terms", "text", "clean.txt"); g.code != 0 {
 		t.Errorf("--no-terms: want exit 0, got %d", g.code)
 	}
 	for _, args := range [][]string{
@@ -95,7 +95,7 @@ func TestPublicTextParityErrors(t *testing.T) {
 		{"push", "--allowlist", "missing-allow.txt", "a", "b"},
 		{"push", "--allowlist", "allow.txt", "--", "a"},
 	} {
-		if g := compare(t, py, bin, dir, e, "", false, args...); g.code != 2 {
+		if g := compare(t, bin, dir, e, "", false, args...); g.code != 2 {
 			t.Errorf("args %v: want exit 2, got %d: %s", args, g.code, g.err)
 		}
 	}
@@ -123,7 +123,7 @@ func pngWith(text string) []byte {
 }
 
 func TestPublicTextParityPush(t *testing.T) {
-	py, bin := needPython(t, "ci/public_text_guard.py"), goBin(t, "ci-public-text-guard")
+	bin := goBin(t, "ci-public-text-guard")
 	dir, e := setup(t)
 	repo := t.TempDir()
 	git(t, repo, e, "init", "-q", "-b", "main")
@@ -137,7 +137,7 @@ func TestPublicTextParityPush(t *testing.T) {
 	git(t, repo, e, "add", "-A")
 	git(t, repo, e, "commit", "-q", "-m", "add clean file")
 	clean := strings.TrimSpace(git(t, repo, e, "rev-parse", "HEAD"))
-	if g := compare(t, py, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", filepath.Join(dir, "allow.txt"), base, clean); g.code != 0 {
+	if g := compare(t, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", filepath.Join(dir, "allow.txt"), base, clean); g.code != 0 {
 		t.Errorf("clean push: want exit 0, got %d:\n%s", g.code, g.stdout)
 	}
 
@@ -156,16 +156,16 @@ func TestPublicTextParityPush(t *testing.T) {
 	head := strings.TrimSpace(git(t, repo, e, "rev-parse", "HEAD"))
 	write(t, filepath.Join(dir, "allow.txt"), "Zorbulonic.txt:email:dave  # synthetic\n")
 	allow := filepath.Join(dir, "allow.txt")
-	g := compare(t, py, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", allow, base, "main")
+	g := compare(t, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", allow, base, "main")
 	if g.code != 1 || strings.Contains(g.stdout, "Zorbulonic") || !strings.Contains(g.stdout, "pic.png:tEXt") {
 		t.Errorf("blocked push: want exit 1, labels only, image text chunk scanned, got %d:\n%s", g.code, g.stdout)
 	}
-	compare(t, py, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", allow, clean, head)
-	compare(t, py, bin, dir, e, "", true, "push", "--allowlist", allow, "--repo", repo, base, head)
+	compare(t, bin, dir, e, "", true, "push", "--repo", repo, "--allowlist", allow, clean, head)
+	compare(t, bin, dir, e, "", true, "push", "--allowlist", allow, "--repo", repo, base, head)
 	// a revision that looks like an option, and a range that does not exist, are usage errors
 	for _, args := range [][]string{{"-x", "main"}, {"nonexistent-rev", "main"}} {
 		a := append([]string{"push", "--repo", repo, "--allowlist", allow}, args...)
-		if r := compare(t, py, bin, dir, e, "", false, a...); r.code != 2 {
+		if r := compare(t, bin, dir, e, "", false, a...); r.code != 2 {
 			t.Errorf("push %v: want exit 2, got %d", args, r.code)
 		}
 	}

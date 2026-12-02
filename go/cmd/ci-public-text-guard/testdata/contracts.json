@@ -1,0 +1,146 @@
+{
+  "TestPublicTextParityErrors/00": {
+    "Input": "5c1087895c36f67d2ef0d53a5623adf86754c4645aba9565d8101f3af70a49fa",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": "public-text-guard: no owner terms loaded. Set SCRUB_TERMS_FILE (or the scrub_terms_file config) to the owner terms file.\n"
+  },
+  "TestPublicTextParityErrors/01": {
+    "Input": "9e0836f39b96b073f845e13a8fcdff6a8e76b32599e28be3896cad2834620529",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": ""
+  },
+  "TestPublicTextParityErrors/02": {
+    "Input": "23927e0053bbb2c4908c543ef4f7975d15d2b84dd3ca4c1a42f37464e95a1bd4",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityErrors/03": {
+    "Input": "802b8c7e68f64955a35ff61a6e9e5f5b043a74103e4fa37cdcb87808c951598b",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityErrors/04": {
+    "Input": "40760084e6aa44a3b0e163042a58dcc2332fca3fa3ddf78c372332c1ca7653aa",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityErrors/05": {
+    "Input": "1809608131af4c963285e34dbaeaeae6fe296618f7ab259839cb1ae96da81a14",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityErrors/06": {
+    "Input": "604db8224a749897543be031d8d85df742ed7575d183bb3c882696aac724aaf3",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityPush/00": {
+    "Input": "6481754413cbbcdfbc35a94e942e72d9f033612c4b15833378800fd22bcf19fc",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityPush/01": {
+    "Input": "6949cab4eeba0cfe281aad849db95889cba69863cf689a0d0b250c51b3af290c",
+    "Code": 1,
+    "Stdout": "owner-term commit:3093bf29:author owner-term#2\nipv4 commit:3093bf29:message 8.8***\nowner-term commit:3093bf29:message owner-term#1\nowner-term commit:3093bf29:path owner-term#2\nowner-term owner-term#2.txt:2 owner-term#2\nowner-term owner-term#2.txt:2 owner-term#1\nrfc1918 owner-term#2.txt:3 10.0***\nipv4 owner-term#2.txt:3 8.8***\nipv4 owner-term#2.txt:3 10.0***\nprivate-host owner-term#2.txt:3 buil***\nhome-path owner-term#2.txt:5 /hom***\ngithub-token owner-term#2.txt:6 ghp_***\nhigh-entropy-id owner-term#2.txt:6 ghp_***\nowner-term pic.png:tEXt owner-term#2\n14 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityPush/02": {
+    "Input": "84c9dd7747a8f714658064b6e7751f9fefb5914bdff682e2de13e27d5939e67c",
+    "Code": 1,
+    "Stdout": "owner-term commit:3093bf29:author owner-term#2\nipv4 commit:3093bf29:message 8.8***\nowner-term commit:3093bf29:message owner-term#1\nowner-term commit:3093bf29:path owner-term#2\nowner-term owner-term#2.txt:2 owner-term#2\nowner-term owner-term#2.txt:2 owner-term#1\nrfc1918 owner-term#2.txt:3 10.0***\nipv4 owner-term#2.txt:3 8.8***\nipv4 owner-term#2.txt:3 10.0***\nprivate-host owner-term#2.txt:3 buil***\nhome-path owner-term#2.txt:5 /hom***\ngithub-token owner-term#2.txt:6 ghp_***\nhigh-entropy-id owner-term#2.txt:6 ghp_***\nowner-term pic.png:tEXt owner-term#2\n14 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityPush/03": {
+    "Input": "86b5356b1c4bef583ea97fffe69e1327eccb62e8b57d929053a1a5add3896d25",
+    "Code": 1,
+    "Stdout": "owner-term commit:3093bf29:author owner-term#2\nipv4 commit:3093bf29:message 8.8***\nowner-term commit:3093bf29:message owner-term#1\nowner-term commit:3093bf29:path owner-term#2\nowner-term owner-term#2.txt:2 owner-term#2\nowner-term owner-term#2.txt:2 owner-term#1\nrfc1918 owner-term#2.txt:3 10.0***\nipv4 owner-term#2.txt:3 8.8***\nipv4 owner-term#2.txt:3 10.0***\nprivate-host owner-term#2.txt:3 buil***\nhome-path owner-term#2.txt:5 /hom***\ngithub-token owner-term#2.txt:6 ghp_***\nhigh-entropy-id owner-term#2.txt:6 ghp_***\nowner-term pic.png:tEXt owner-term#2\n14 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityPush/04": {
+    "Input": "8b770af688ff7ae5a1e3fe72e25de05b80b193972cb34b5d10e2a777474ad209",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityPush/05": {
+    "Input": "6e018cf462fffc9009f4649ddc8e3edea29b270f0d4a63b96981f0302babbf19",
+    "Code": 2,
+    "Stdout": "",
+    "Stderr": ""
+  },
+  "TestPublicTextParityRef/00": {
+    "Input": "467f55ebfa9df2ddab05feaeb6bdd63cc61e0da1cc92f8a5d847f5b2fe61f422",
+    "Code": 1,
+    "Stdout": "owner-term ref:feature/owner-term#2-x owner-term#2\nowner-term ref:owner-term#1 owner-term#1\n2 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityRef/01": {
+    "Input": "971e845dfa3f8ec17746c62569b9df79f1c9883cff5d7d7e9df9ce6327a3f7ef",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/00": {
+    "Input": "3a2a4ffb2c30a2745f432d3fc9898a6a48b90be08257fc1f4ee4951b02379eb8",
+    "Code": 1,
+    "Stdout": "owner-term line 2 owner-term#2\nowner-term line 2 owner-term#1\nrfc1918 line 3 10.0***\nipv4 line 3 8.8***\nipv4 line 3 10.0***\nprivate-host line 3 buil***\nhome-path line 5 /hom***\nemail line 5 dave***\ngithub-token line 6 ghp_***\nhigh-entropy-id line 6 ghp_***\n10 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/01": {
+    "Input": "5c1087895c36f67d2ef0d53a5623adf86754c4645aba9565d8101f3af70a49fa",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/02": {
+    "Input": "d41eef2c2a11071f106b91be6719b31e9a0b1a190d032093795381dce047a748",
+    "Code": 1,
+    "Stdout": "owner-term line 2 owner-term#2\nowner-term line 2 owner-term#1\nrfc1918 line 3 10.0***\nipv4 line 3 8.8***\nipv4 line 3 10.0***\nprivate-host line 3 buil***\nhome-path line 5 /hom***\nemail line 5 dave***\ngithub-token line 6 ghp_***\nhigh-entropy-id line 6 ghp_***\n10 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/03": {
+    "Input": "5504e671ad55b19617555063a9dd7a614dcbd485f7b469ace0424e1e289ea0b5",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/04": {
+    "Input": "77c5147600bfe5cb55fb9750f3600c54268cfc9ba1391816f84e5032574f9457",
+    "Code": 0,
+    "Stdout": "0 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/05": {
+    "Input": "01f061847a2b7775d6a808d5105de3605a4bf0680f1cf5017a44e51865706bec",
+    "Code": 1,
+    "Stdout": "owner-term line 2 owner-term#2\nowner-term line 2 owner-term#1\nrfc1918 line 3 10.0***\nipv4 line 3 8.8***\nipv4 line 3 10.0***\nprivate-host line 3 buil***\nhome-path line 5 /hom***\nemail line 5 dave***\ngithub-token line 6 ghp_***\nhigh-entropy-id line 6 ghp_***\n10 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityText/06": {
+    "Input": "43d5225eaf59633ce3e25b80cf5c850420f020ab8451b1a3908ee76dd9cc4e00",
+    "Code": 1,
+    "Stdout": "owner-term line 2 owner-term#2\nowner-term line 2 owner-term#1\nrfc1918 line 3 10.0***\nipv4 line 3 8.8***\nipv4 line 3 10.0***\nprivate-host line 3 buil***\nhome-path line 5 /hom***\nemail line 5 dave***\ngithub-token line 6 ghp_***\nhigh-entropy-id line 6 ghp_***\n10 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityUnicode/00": {
+    "Input": "d941ab9d15fdaffca15686365f1c86471da582910b92556c87adf46bb03f9f90",
+    "Code": 1,
+    "Stdout": "private-host line 1 01.c***\nrfc1918 line 2 10.٣***\nipv4 line 2 ١.٢***\nipv4 line 2 10.٣***\nowner-term line 5 owner-term#2\nowner-term line 5 owner-term#1\n6 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  },
+  "TestPublicTextParityUnicode/01": {
+    "Input": "b5d23cdd924075d6f4515d4081f43331cbd580c1ac473b7befdbac4ea9ef2de9",
+    "Code": 1,
+    "Stdout": "owner-term ref:feature/owner-term#2 x owner-term#2\nprivate-host ref:build 01.c*** 01.c***\n2 hits\n",
+    "Stderr": "public-text-guard: 2 owner term(s) loaded\n"
+  }
+}

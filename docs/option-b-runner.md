@@ -84,6 +84,10 @@ None of these guards changes a config key.
 | `gate_wait_s` | `900` | wait for a test slot before leaving affected tests to CI |
 | `judge_rounds_max` | `2` | judge REJECT rounds before FAIL |
 | `ci_rounds_max` | `3` | red-CI rounds before FAIL |
+| `local_ci_jobs` | `1` | local gate jobs at once per machine: a number, or `auto` (sized from cpus and free memory) |
+| `local_ci_job_cpus` | `2` | `auto`: cpus per job |
+| `local_ci_job_mem_gb` | `4` | `auto`: free memory (GB) per job |
+| `local_ci_jobs_max` | `6` | `auto`: most slots per machine |
 | `ci_poll_s` | `60` | a gated run's PR checks are read at most this often (and once per pass) |
 | `ci_timeout_s` | `2700` | checks still pending after this: one owner alert; the run stays gated and is still polled |
 | `auto_revert` | `off` | `on` turns on the mechanical revert |
@@ -111,7 +115,7 @@ None of these guards changes a config key.
 | `project_daily_budget_usd` | `off` | per project, sessions started today; once reached, no new run in that project and one `budget.reached` event |
 | `weekly_budget_usd` | `off` | all runs, sessions started in the last 7 days; once reached, no new run and one `budget.reached` event |
 | `alert_cmd` | empty | owner alerts run `sh -c "$alert_cmd" hivemill-alert TITLE TEXT` (also `HIVEMILL_ALERT_TITLE`/`_TEXT`); empty = the alert log only, plus a notification on macOS (see Health and alerts) |
-| `planner_queue_min`, `planner_model`, `planner_effort`, `planner_wake_gap_s`, `idle_alert_h`, `ask_alert_h` | see [hivemill-planner.md](hivemill-planner.md) | the planner, its wakes and the owner alerts |
+| `planner_queue_min`, `planner_model`, `planner_effort`, `planner_min_gap_s`, `idle_alert_h`, `ask_alert_h` | see [hivemill-planner.md](hivemill-planner.md) | the planner, its wakes and the owner alerts |
 | `machine_name`, `obs_port`, `otel_endpoint` | see [hivemill-observability.md](hivemill-observability.md) | the `machine` of every event, the `hivemill obs` page, the OpenTelemetry export |
 | `clean_every_min` | 60 | the daemon runs `hivemill clean` this often; `0` or `off` = never (see Disk cleanup) |
 | `worktree_keep_h` | 24 | a done or cancelled task keeps its worktree this long |
@@ -123,6 +127,25 @@ None of these guards changes a config key.
 The usage, memory and budget caps only hold new runs: active runs finish, except a run over `task_budget_usd`, which is stopped. The usage gate fails closed: a missing reading, a reading older than `usage_max_age_s`, an empty 7-day field or an empty 5-hour field (with `usage_require_5h=on`) holds new runs and writes one `usage.unknown` event a day per reason. The reading is `~/.claude/usage-limits.json`, which the status line writes from Claude Code's `rate_limits`. Claude Code includes `rate_limits.five_hour` only while the API reports a 5-hour window, which is why that field can be empty. The reading is refreshed only while some Claude session renders its status line, so an idle box goes stale. To avoid that deadlock, a **probe** is allowed: when the reading is stale, no run is active and its last values were under the caps, exactly one run may start (the effective `max_concurrent` is 1 until a fresh reading arrives) and a `usage.probe` event is written. If the fresh reading is over a cap, the gate closes as usual. A missing reading, or a stale one whose last values were over a cap, stays closed and alerts the owner once (owner alert feed `hivemill-usage`). The report header shows `UNKNOWN: <why>; dispatch held` while dispatch is held. On a plan whose API reports no 5-hour window, set `usage_require_5h off`: the field only appears while the API reports such a window. `hivemill report` starts with one line that shows every cap's current state, for example `usage 5h 42% / 7d 61% (caps 92%/95%), today $3.10 (cap $20.00 per project), 7d $9.80, task cap $5, mem 2.1 GB free (floor 1.0 GB)`.
 
 The settings files set the worker context caps from [token-discipline.md](token-discipline.md), `promptCacheTtl` and `subagentPromptCacheTtl` to `5m` (Claude Code 2.1.331 accepts `5m` or `1h`), and they disable the design, product-management, productivity, cowork and caveman plugins. They load no MCP servers. Fable is refused as a model.
+
+## Waste detector
+
+`hivemill waste [--since 24h] [--json] [--alert]` finds spend without an outcome from the event log, the run store and the priced transcripts. It costs no LLM tokens and wakes no one. The daemon runs it every `waste_every_min` for the last `waste_window_h` hours, writes `state/hivemill/waste.json`, logs `waste.detected` for each new finding and alerts the owner. The Spend page of `hivemill obs` shows a banner and the top findings from that file. All $ figures are estimates (a session's cost is spread over the time it ran; a planner wake is priced at its session's average), and a wake or a task's spend is counted by one finding only.
+
+| signal | what it finds |
+|---|---|
+| `idle_wake` | a planner wake after which only `planner.work_done` was logged (no cancel, retry, dispatch, ask or goal event) |
+| `redelivery` | a planner work row delivered in 3 or more wakes |
+| `ci_churn` | 2 red CI rounds on one head, or `ci_rounds_max` rounds without a merge |
+| `review_churn`, `gate_churn` | 2 judge REJECTs on one head, or the same gate block twice |
+| `held_waiting` | a run held longer than `waste_held_h`, and the planner wakes that named it |
+| `no_outcome` | a task over `task_budget_usd` with no merge; context line: windows of `waste_window_h` that spent over `waste_window_usd` with no merged PR or closed goal |
+| `main_red` | context: the time main was red and the spend meanwhile |
+| `unattributed` | context: the weekly meter's rise over the window against the transcript $ (`usd_per_pct`) |
+
+Context findings do not count in the waste total. The `cache_rewrite` signal (cache writes after idle gaps) is not computed yet: the token rows have no per-request times.
+
+The alert goes out when the window had no outcome and waste passes `waste_alert_usd` or `waste_alert_pct`, once per kind per `alert_every_s`. Config keys: `waste_every_min` (15, 0 = off), `waste_window_h` (2), `waste_held_h` (4), `waste_window_usd` (3), `waste_alert_usd` (5), `waste_alert_pct` (40), `usd_per_pct` (16.5). The skill `roles/hivemill/skills/waste-triage/SKILL.md` has a cheap session explain the report.
 
 ## Running it
 

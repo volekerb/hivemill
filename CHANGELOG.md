@@ -9,9 +9,20 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- obs: the Overview's "Needs you" rows are told apart at a glance: held runs first, then questions, oldest first; each row leads with its task id and title, gives the reason in two lines, offers the PR as a button and the whole question behind a disclosure; a held run and its own question share a row; rows past the first eight sit behind "N more"; a line above gives the command that answers (`hivemill ask answer N`). The summary's question rows gain `ask` (the question's number), and `key`, `title` and `pr` where the text or the task gives them.
+
+- obs: the rail's Machines block shows swap in use, disk use (with a bar) and load beside free memory, from the probe placement already runs (`/api/obs/v1/summary` machines gain optional `swap_used_mb`, `disk_used_pct`, `load_1m`, `cpus`); a reading near its limit says so in words, and a reading that was not taken is left out. The session cap is shown once for the factory, and each machine shows what runs on it.
+- obs: a read-only Limits page (`/limits`) lists every setting of `/api/obs/v1/limits` by group, with its value, its default, a mark when it was changed, the reading against the limit with a warning near it, and the command that changes it.
+- obs: the Board is six compact lanes whose cards fold under the reason they wait, and a card opens its task as a panel beside the lanes (`/board?t=<key>`: state, facts, current phase, latest steps, a link to the full task) instead of leaving the board. An empty lane is one narrow quiet line.
+- obs: Inter and JetBrains Mono ship inside the binary as Latin subsets (about 44 KB), so every machine shows the same type; the content security policy adds `font-src 'self'`.
+- obs: the Overview opens with one sentence and six figures, then four tabs with counts (Needs you, Worth a look, Activity, Results) instead of one long page; the tab is a link (`?tab=`), so it works without script.
+- obs: the Machines section, the Machines page and the Timeline say what is empty and the next step instead of showing an empty table.
 - Retire the Python worker guard and comparison tooling; retain complete Go corpus coverage and fail-closed shim routing.
 
 ### Changed
+
+- **An obs page that fails to load stays in the shell.** The 500 shows the rail and top bar, what failed, "reload to retry" and a link to Overview, instead of plain text. JSON routes keep their error body.
+- **obs Now shows how fresh each machine is.** The Machines section adds an age beside the newest-event and pulled times, and the word "stale" past 30 minutes.
 
 - **A session with a background job is not stalled.** The stall check also treats a task session as busy while its transcript shows a background task, background shell, background skill or monitor that has not completed and is younger than the project's gate timeout, or was written in the last 15 minutes.
 

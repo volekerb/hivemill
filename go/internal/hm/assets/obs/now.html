@@ -1,61 +1,95 @@
-{{define "now"}}{{with .Head}}
-<p class="lead">{{.Lead}}</p>
-{{if .Acts}}<ul class="needs">
-{{range .Acts}}<li>
-  <div>
-    {{if .Key}}<a class="t" href="{{$.Q "/task" "k" .Key}}">{{or .Title .Task}}</a>{{else}}<span class="t">{{or .Title "A question from the factory"}}</span>{{end}}
-    <p class="why">{{.Text}}</p>
-    <p class="m">{{if .Task}}<span>{{.Task}}</span>{{end}}{{if .Project}}<span>{{.Project}}</span>{{end}}{{if .AgeSec}}<span>{{needWord .Kind}} {{dur .AgeSec}}</span>{{end}}</p>
-  </div>
-  {{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR</a>{{end}}
-</li>
+{{define "nowlook"}}<ul class="look">
+{{range .}}<li>{{if .Href}}<a class="t" href="{{.Href}}">{{or .Title .Task}}</a>{{end}}<span class="m"><span class="{{if eq .Kind "stuck"}}warn{{else}}bad{{end}}">{{if eq .Kind "failed"}}Failed: {{else if eq .Kind "stuck"}}Stuck: {{end}}{{.Text}}</span>{{if .Title}}<code>{{.Task}}</code>{{end}}{{if and .AgeSec (eq .Kind "failed")}}<span>{{dur .AgeSec}} ago</span>{{end}}</span></li>
 {{end}}</ul>{{end}}
-<p class="health">{{.Health}} <a href="{{$.Q "/board"}}">Board</a> <a href="{{$.Q "/spend"}}">Spend</a></p>
-{{if .Look}}<h2 id="look">Worth a look</h2>
-<ul class="look">
-{{range .Look}}<li>{{if .Key}}<a class="t" href="{{$.Q "/task" "k" .Key}}">{{or .Title .Task}}</a>{{end}}<span class="m"><span class="{{if eq .Kind "stuck"}}warn{{else}}bad{{end}}">{{if eq .Kind "failed"}}Failed: {{else if eq .Kind "stuck"}}Stuck: {{end}}{{.Text}}</span>{{if .Title}}<span>{{.Task}}</span>{{end}}{{if and .AgeSec (eq .Kind "failed")}}<span>{{dur .AgeSec}} ago</span>{{end}}</span></li>
-{{end}}</ul>
-{{if .More}}<p class="muted">and {{.More}} more. <a href="{{$.Q "/board"}}">See the board</a>.</p>{{end}}{{end}}
-{{end}}{{with .NowPg}}
-<h2>Running</h2>
-<div class="scroll"><table>
-<tr><th>task</th><th>title</th><th>machine</th><th>project</th><th>stage</th><th class="num">in stage</th><th class="num">sessions</th><th class="num">$</th></tr>
-{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{.Title}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
-{{else}}<tr><td colspan="8" class="muted">nothing is running</td></tr>{{end}}
-</table></div>
-{{if not $.Head}}<h2>Held for the owner</h2>
-<div class="scroll"><table>
+{{define "needrow"}}<li>
+  <div>
+    <p class="h">{{if .TaskHref}}<a href="{{.TaskHref}}"><code>{{.Task}}</code> {{.Name}}</a>{{else}}{{if .Task}}<code>{{.Task}}</code> {{else if .Ask}}<code>#{{.Ask}}</code> {{end}}<span>{{.Name}}</span>{{end}}</p>
+    <p class="why">{{.Why}}</p>
+    <div class="m">{{if .AgeSec}}<span class="age">{{needWord .Kind}} {{dur .AgeSec}}</span>{{end}}{{if and .Ask .Task}}<span>question <code>#{{.Ask}}</code></span>{{end}}{{if .Project}}<span>{{.Project}}</span>{{end}}
+      {{if .Full}}<details class="full"><summary>Full question</summary><p>{{.Full}}</p>{{if .Cut}}<p class="muted">The text is cut here. <code>hivemill ask list</code> prints all of it.</p>{{end}}</details>{{end}}</div>
+  </div>
+  {{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR{{with $.PRN}} {{.}}{{end}}</a>{{end}}
+</li>
+{{end}}
+{{define "now"}}{{with .Head}}
+<section class="ov" aria-label="The factory now">
+<p class="lead">{{.Lead}}</p>
+<dl class="nums">
+  <div><dt>Working</dt><dd>{{.Counts.Working}}</dd></div>
+  <div><dt>In CI</dt><dd>{{.Counts.CI}}</dd></div>
+  <div><dt>Held</dt><dd{{if .Counts.Held}} class="you"{{end}}>{{.Counts.Held}}</dd></div>
+  <div><dt>Needs you</dt><dd{{if .Needs}} class="you"{{end}}>{{.Needs}}</dd></div>
+  <div><dt>Spent today</dt><dd>{{usd .Spent}}</dd></div>
+  <div class="txt"><dt>Planner</dt><dd{{if .PlannerBad}} class="bad"{{end}}>{{.Planner}}</dd></div>
+</dl>
+</section>
+{{else}}<p class="note ovnote">{{if or .F.Machine .F.Harness}}A machine or harness filter is set, so the factory summary is hidden. The tabs show this filter's own runs.{{else}}The factory summary did not load. The tabs show the event log's own tables; reload to retry.{{end}}</p>
+{{end}}
+<nav class="tabs" aria-label="Overview sections">
+{{range .Tabs}}<a href="{{$.TabQ .Key}}"{{if eq .Key $.Tab}} aria-current="true"{{end}}>{{.Label}}{{if .N}} <span class="n{{if .Tone}} {{.Tone}}{{end}}" title="{{.Hint}}">{{.N}}</span>{{end}}</a>
+{{end}}</nav>
+{{if eq .Tab "needs"}}{{with .Head}}
+{{if .Acts}}{{with $.NeedList}}
+{{if .Answer}}<p class="how">To answer a question, run <code>hivemill ask answer N "your answer"</code> on the factory's machine. N is the question's number. A held run also moves on when you merge or close its PR.</p>{{end}}
+{{range .Groups}}<h2 class="quiet">{{.Label}} <span class="n">{{.N}}</span></h2>
+<ul class="needs">
+{{range .Rows}}{{template "needrow" .}}{{end}}</ul>
+{{if .Rest}}<details class="more"><summary>{{.MoreLabel}}</summary>
+<ul class="needs">
+{{range .Rest}}{{template "needrow" .}}{{end}}</ul></details>{{end}}
+{{end}}{{if lt .Rows .Items}}<p class="muted fold">{{.Items}} things in {{.Rows}} rows: a held run and its question share a row.</p>{{end}}
+{{end}}{{else}}<p class="empty">Nothing waits for you. A held run or a question from the factory shows here when it needs your decision.</p>{{end}}
+{{with .LookTop}}<h2 class="quiet">Worth a look</h2>
+{{template "nowlook" $.LookRows .}}
+<p class="muted"><a href="{{$.TabQ "look"}}">{{if gt $.Head.LookN (len .)}}See all {{$.Head.LookN}} in Worth a look{{else}}Open Worth a look{{end}}</a></p>{{end}}
+{{else}}{{with .NowPg}}
+<h2>Held for the owner</h2>
+{{if .Held}}<div class="scroll"><table>
 <tr><th>task</th><th>machine</th><th>project</th><th class="num">held for</th><th class="num">$</th></tr>
 {{range .Held}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Machine}}</td><td>{{.Project}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{usd .USD}}</td></tr>
-{{else}}<tr><td colspan="5" class="muted">no held run</td></tr>{{end}}
-</table></div>{{end}}
+{{end}}</table></div>{{else}}<p class="empty">No run is held. A run shows here when it waits for your decision.</p>{{end}}
 <h2>Open questions</h2>
-<div class="scroll"><table>
+{{if .Asks}}<div class="scroll"><table class="fit">
 <tr><th>project</th><th class="num">open</th></tr>
 {{range .Asks}}<tr><td>{{.Project}}</td><td class="num">{{.Open}}</td></tr>
-{{else}}<tr><td colspan="2" class="muted">none</td></tr>{{end}}
-</table></div>
+{{end}}</table></div>{{else}}<p class="empty">No question is open. The factory asks here when it cannot decide alone.</p>{{end}}
+{{end}}{{end}}
+{{else if eq .Tab "look"}}{{with .Head}}
+{{if .Look}}{{template "nowlook" $.LookRows .Look}}
+{{if .More}}<p class="muted">and {{.More}} more. <a href="{{$.Q "/board"}}">See the board</a>.</p>{{end}}
+{{else}}<p class="empty">Nothing is worth a look. A failed run, or a run past its stage limit, shows here.</p>{{end}}
+{{else}}<p class="empty">This list covers the whole factory, so it is not shown here. {{if or .F.Machine .F.Harness}}Clear the filter to see it.{{else}}Reload to retry.{{end}}</p>
+{{end}}
+{{else if eq .Tab "activity"}}{{with .NowPg}}
+<h2>Running</h2>
+{{if .Running}}<div class="scroll"><table>
+<tr><th>task</th><th>title</th><th>machine</th><th>project</th><th>stage</th><th class="num">in stage</th><th class="num">sessions</th><th class="num">$</th></tr>
+{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{.Title}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
+{{end}}</table></div>{{else}}<p class="empty">Nothing is running. A run shows here from its dispatch until it merges, fails or is held.</p>{{end}}
 <h2>Planner</h2>
-<div class="scroll"><table>
+{{if .Planner}}<div class="scroll"><table>
 <tr><th>machine</th><th>newest event</th><th>at</th><th>session</th><th class="num">sessions ({{$.Days}}d)</th><th class="num">$</th></tr>
 {{range .Planner}}<tr><td>{{.Machine}}</td><td>{{.LastEvent}}</td><td>{{when .LastAt}}</td><td><a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a></td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
-{{else}}<tr><td colspan="6" class="muted">no planner session</td></tr>{{end}}
-</table></div>
+{{end}}</table></div>{{else}}<p class="empty">No planner session is in this view. The planner shows here after its first event.</p>{{end}}
+<h2 id="machines">Machines</h2>
+{{if .NoMachineEvents}}<p class="muted">No machine has an event in this view, so there is nothing to list. If a filter is set, clear it; a session machine appears after its first event, see <code>docs/machines.md</code>.</p>{{else}}<div class="scroll"><table>
+<tr><th>machine</th><th>source</th><th>newest event</th><th>pulled</th><th class="num">gate proofs ({{$.Days}}d)</th><th class="num" title="wall time of the gate's test: and cmd: proofs">proof min ({{$.Days}}d)</th></tr>
+{{range .Machines}}<tr><td><a href="{{$.Q "/" "machine" .Machine "tab" "activity"}}">{{.Machine}}</a></td><td>{{if .Own}}this machine{{else if .Path}}pulled{{else}}-{{end}}</td><td>{{if .LastAge}}{{when .Last}} <span class="muted">{{.LastAge}} ago</span>{{if .LastStale}} <span class="warn">stale</span>{{end}}{{else if .Last}}{{when .Last}}{{else}}-{{end}}</td><td>{{if .PulledAge}}{{when .Pulled}} <span class="muted">{{.PulledAge}} ago</span>{{if .PulledStale}} <span class="warn">stale</span>{{end}}{{else}}-{{end}}</td><td class="num">{{if .Proofs}}{{.Proofs}}{{else}}-{{end}}</td><td class="num">{{if .Proofs}}{{fp .ProofMin}}{{else}}-{{end}}</td></tr>{{end}}
+</table></div>{{end}}
+{{end}}
+{{else}}{{with .Head}}<p class="summary">{{.Results}}</p>{{end}}{{with .NowPg}}
 <h2>Projects</h2>
-<div class="scroll"><table>
-<tr><th>project</th><th class="num">$ today</th><th class="num">$ 7d</th><th class="num">$ 30d</th><th class="num">tasks</th><th class="num">active</th><th class="num">merged ({{$.Days}}d)</th><th class="num">$ / merged PR</th><th class="num">2+ rounds %</th><th class="num">median h</th><th class="num">open questions</th></tr>
+{{if .Portfolio}}<div class="scroll"><table>
+<tr><th>project</th><th class="num">merged ({{$.Days}}d)</th><th class="num">$ / merged PR</th><th class="num">2+ rounds %</th><th class="num">median h</th><th class="num">tasks</th><th class="num">active</th><th class="num">$ today</th><th class="num">$ 7d</th><th class="num">$ 30d</th><th class="num">open questions</th></tr>
 {{range .Portfolio}}<tr{{if eq .Project "all"}} class="total"{{end}}>
   <td>{{if eq .Project "all"}}all projects{{else}}<a href="{{$.Q "/project" "p" .Project}}">{{.Project}}</a>{{end}}{{if .CostPending}} <span class="warn" title="sessions with no cost yet (remote, still running)">({{.CostPending}} pending)</span>{{end}}</td>
+  <td class="num">{{.Merged}}</td><td class="num">{{if .PerMergedPR}}${{fp .PerMergedPR}}{{else}}-{{end}}</td><td class="num">{{fp .TwoPlusPct}}</td><td class="num">{{fp .MedianHours}}</td>
+  <td class="num">{{.Tasks}}</td><td class="num">{{.Active}}</td>
   <td class="num">{{usd .USDToday}}</td><td class="num">{{usd .USD7d}}</td><td class="num">{{usd .USD30d}}</td>
-  <td class="num">{{.Tasks}}</td><td class="num">{{.Active}}</td><td class="num">{{.Merged}}</td>
-  <td class="num">{{if .PerMergedPR}}${{fp .PerMergedPR}}{{else}}-{{end}}</td><td class="num">{{fp .TwoPlusPct}}</td><td class="num">{{fp .MedianHours}}</td>
   <td class="num">{{.OpenAsks}}</td>
 </tr>{{end}}
 </table></div>
-<p class="muted">$ at API prices; a session's whole cost counts on the day it started. Merged, $/merged PR, 2+ rounds and median hours (dispatch to merge) are <code>hivemill report</code>'s rules. Open questions: this machine's from its owner queue, pulled machines' from their ask events.</p>
-<h2 id="machines">Machines</h2>
-<div class="scroll"><table>
-<tr><th>machine</th><th>source</th><th>newest event</th><th>pulled</th><th class="num">gate proofs ({{$.Days}}d)</th><th class="num" title="wall time of the gate's test: and cmd: proofs">proof min ({{$.Days}}d)</th></tr>
-{{range .Machines}}<tr><td><a href="{{$.Q "/" "machine" .Machine}}">{{.Machine}}</a></td><td>{{if .Own}}this machine{{else if .Path}}pulled{{else}}-{{end}}</td><td>{{if .Last}}{{when .Last}}{{else}}-{{end}}</td><td>{{if .Pulled}}{{when .Pulled}}{{else}}-{{end}}</td><td class="num">{{if .Proofs}}{{.Proofs}}{{else}}-{{end}}</td><td class="num">{{if .Proofs}}{{fp .ProofMin}}{{else}}-{{end}}</td></tr>{{end}}
-</table></div>
+<details class="raw"><summary>How these numbers are counted</summary><p class="note">$ at API prices; a session's whole cost counts on the day it started. Merged, $/merged PR, 2+ rounds and median hours (dispatch to merge) are <code>hivemill report</code>'s rules. Open questions: this machine's from its owner queue, pulled machines' from their ask events.</p></details>
+{{else}}<p class="empty">No project has a task in this view, so there are no results yet. Merged work shows here.</p>{{end}}
 {{end}}{{end}}
+{{end}}

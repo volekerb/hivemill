@@ -9,7 +9,8 @@
 # <run dir> holds head/ (the tracked files of HEAD), base/ (git archive of the base) and trusted/ (this file).
 # Everything the run writes stays under <run dir>, which is removed on every exit path; only the
 # shared Go module and build caches live outside it (~/go/pkg/mod, ~/.cache/factory-gate/go-build).
-# One run at a time: flock on ~/factory-gate/.lock (a second run waits). At most 8 CPUs: taskset -c 0-7, GOMAXPROCS.
+# One run at a time: the native supervisor holds ~/factory-gate/.lock until the gate process group stops.
+# At most 8 CPUs: taskset -c 0-7, GOMAXPROCS.
 # Job cap (T-1679), for go test -p: min(shards (GATE_SHARDS), cores, MemAvailable / 2048 MiB,
 # MemTotal / 2560 MiB), at least 1, read at the start of the run: 4 on an 8-CPU / 12 GB host, so swap does not fill.
 set -euo pipefail
@@ -102,18 +103,22 @@ ncpu=$(nproc)
 cores=8; [ "$ncpu" -lt "$cores" ] && cores=$ncpu
 jobs=$(job_cap "$cores" "$shards" /proc/meminfo) || exit 2
 shards=$jobs
-# Re-exec once in a new session (so cleanup can kill the whole process group), pinned to $cores CPUs and niced.
-if [ "${REMOTE_GATE_LEADER-}" != 1 ]; then
-  # The watch target is our sshd ancestor: it exits when the connection drops (a waiting shell in between would not).
-  w=$PPID
-  while [ "$w" -gt 1 ] && [ -r "/proc/$w/comm" ]; do
-    case "$(cat "/proc/$w/comm")" in sshd*) break ;; esac
-    w=$(awk '{print $4}' "/proc/$w/stat")
+# The trusted native supervisor owns the lock and the child process group. Build it
+# using the host toolchain, never code from the proposed head tree.
+if [ "${REMOTE_GATE_SUPERVISED-}" != 1 ]; then
+  native_go=
+  for g in "$HOME/.local/go/bin/go" /usr/local/go/bin/go /usr/bin/go; do
+    if [ -x "$g" ]; then native_go=$g; break; fi
   done
-  if [ "$w" -le 1 ] || [ ! -r "/proc/$w/comm" ]; then w=$PPID; fi
+  [ -n "$native_go" ] || { echo "remote-gate-driver: Go toolchain missing" >&2; exit 2; }
+  ( cd "$run/trusted/go/cmd/gate-supervisor" && GOMAXPROCS=2 GOTOOLCHAIN=local GO111MODULE=off "$native_go" build -p 2 -o "$run/gate-supervisor" . )
+  limit=${REMOTE_GATE_LIMIT_S:-3600}
+  case "$limit" in ''|0*|*[!0-9]*) echo "remote-gate-driver: invalid gate timeout" >&2; exit 2 ;; esac
+  watch=()
+  [ -z "${REMOTE_GATE_SCRIPT_PID-}" ] || watch=(--watch-pid "$REMOTE_GATE_SCRIPT_PID")
   pin=(); command -v taskset >/dev/null && pin=(taskset -c "0-$((cores - 1))")
-  export REMOTE_GATE_LEADER=1 REMOTE_GATE_WATCH_PID=$w
-  exec setsid -w "${pin[@]}" nice -n 5 bash "$0" "$@"
+  export REMOTE_GATE_SUPERVISED=1
+  exec "$run/gate-supervisor" --cleanup --run-dir "$run" --lock "$HOME/factory-gate/.lock" --timeout "$limit" "${watch[@]}" -- "${pin[@]}" nice -n 5 bash "$0" "$@"
 fi
 
 real_home=$HOME
@@ -130,15 +135,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP PIPE
 
-# Lost ssh connection: the sshd ancestor goes away; end the run (and so clean up) instead of running on unseen.
-( while kill -0 "$REMOTE_GATE_WATCH_PID" 2>/dev/null; do sleep 5; done; kill -TERM $$ 2>/dev/null ) &
-
-mkdir -p "$real_home/factory-gate"
-exec 9>"$real_home/factory-gate/.lock"
-if ! flock -n 9; then
-  echo "remote-gate-driver: another gate run holds ~/factory-gate/.lock; waiting"
-  flock 9
-fi
+# Lock acquisition and cancellation are handled by gate-supervisor. Its lock is
+# inherited by this process; never replace the lock inode or acquire it again.
 # Sweep dirs of runs that died without cleanup (only under the lock, so never a live run's dir; > 12 h old): our own
 # <run root>/fg-XXXXXX dirs, and dirs of the old ~/factory-gate/<sha>-<ts>-<pid> layout.
 find "$(dirname "$run")" -mindepth 1 -maxdepth 1 -type d -name 'fg-??????' -user "$(id -u)" -mmin +720 ! -path "$run" \

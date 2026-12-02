@@ -92,3 +92,67 @@ func cardParts(g BoardGroup) [][]BoardCard {
 	}
 	return [][]BoardCard{g.Cards[:n], g.Cards[n:]}
 }
+
+var boardQuiet = map[string]string{"working": "At work", "ci": "Checks running", "held": "Needs your answer"}
+
+// groupName is the label a group folds under: its cause, or what the lane's ordinary cards are doing.
+func groupName(col string, g BoardGroup) string {
+	return or(causeName(col, g), or(boardQuiet[col], "Other"))
+}
+
+// holdsCard says whether the task opened in the panel is among these cards, so the fold around it renders open.
+func holdsCard(cards []BoardCard, pn *boardPanel) bool {
+	for _, c := range cards {
+		if pn != nil && c.Key != "" && c.Key == pn.Key {
+			return true
+		}
+	}
+	return false
+}
+
+// panelSteps is how many of the latest steps the panel lists.
+const panelSteps = 6
+
+// boardPanel is one task beside the board (/board?t=<key>): the head of its page (state, facts), the phase it is
+// in and its latest steps. Task is empty when the key names no task.
+type boardPanel struct {
+	Key, Task, Title, PR string
+	Foreign              bool // from another machine's log: its title is not here
+	Run                  *RunView
+	Phase                *RunPhase // where the task is, or the last phase it reached
+	Steps                []RunRow  // the latest attempt's newest steps, newest first
+	Earlier              int       // steps of that attempt the panel leaves out
+}
+
+// boardPanel builds the panel from the events already loaded. It reads no prompt file and leaves the cached board
+// alone, so an open panel costs one trace.
+func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
+	pn := &boardPanel{Key: key}
+	t := o.Tasks[key]
+	if t == nil {
+		return pn
+	}
+	rd := s.redactor()
+	pn.Task, pn.PR, pn.Foreign = t.Task, httpsURL(t.PR), t.Origin != s.r.Machine()
+	if !pn.Foreign {
+		if x, err := s.r.Store.Task(t.Task); err == nil && x != nil {
+			pn.Title = rd.title(x.Title)
+		}
+	}
+	tr := &TraceV1{API: ObsAPI, Key: t.Key, PR: pn.PR, Outcome: t.Row.Outcome, Trace: buildTrace(t), Prompts: map[int]*TracePrompt{}}
+	pn.Run = runViewLimits(rd.trace(tr), o.Now, StuckLimits(s.r.Store))
+	pn.Run.Facts = taskFacts(t, pn.Run, o.TaskSessions(t))
+	for i := range pn.Run.Phases {
+		if ph := &pn.Run.Phases[i]; ph.Now || (ph.Reached && (pn.Phase == nil || !pn.Phase.Now)) {
+			pn.Phase = ph
+		}
+	}
+	if len(pn.Run.Attempts) > 0 {
+		rows := pn.Run.Attempts[0].Rows
+		for i := len(rows) - 1; i >= 0 && len(pn.Steps) < panelSteps; i-- {
+			pn.Steps = append(pn.Steps, rows[i])
+		}
+		pn.Earlier = len(rows) - len(pn.Steps)
+	}
+	return pn
+}

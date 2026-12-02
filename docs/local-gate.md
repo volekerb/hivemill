@@ -212,7 +212,9 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   read when the run starts: 4 on an 8-CPU / 12 GB host, 8 on a 16-CPU / 64 GB host. A CPU-only cap of 8 drove this
   8-CPU / 12 GB box to load 30 with swap full. `remote_gate_driver.sh --jobs <cores> <shards> <meminfo file>` prints
   the cap. The summary line reports peak CPU, used RAM, load1 and used swap (and swap at the start).
-- **One run at a time**: `flock` on `~/factory-gate/.lock` on the remote host; a second run prints that it waits and waits.
+- **One run at a time**: the trusted Go `gate-supervisor` holds `~/factory-gate/.lock`; queued runs wait without replacing its inode. The driver builds the standard-library-only supervisor from the trusted checkout's shipped source with the host Go toolchain.
+- **Lifetime**: the supervisor watches the run directory and caller identity (PID plus start time), including the nearest sshd ancestor for remote mode. Local mode additionally watches the invoking script. Connection sharing is disabled. `GATE_TIMEOUT_S` (default 3600) starts when the lock is acquired, excluding queue time, using a monotonic timer. Cancellation or timeout terminates the owned process group; Linux subreaper adoption also catches descendants that start separate sessions. Adopted descendants are killed and reaped before the lock is released. Normal exits clean up leftover descendants too. The owned run directory is removed afterwards.
+- **Recovery boundary**: existing legacy holders are allowed to finish; this does not forcibly take over their lock. If the supervisor itself is killed with SIGKILL, surviving children deliberately retain the lock rather than permit overlapping gates. An uninterruptible kernel task can also delay release. Those cases still require operator recovery after verifying process ownership. This supervisor is process-lifetime management, not a sandbox against hostile code.
 - **Run dir** (T-1679): each run has its own `<root>/fg-XXXXXX` (`mktemp -d`) on the gate host, with `HOME`, `TMPDIR`,
   `GOTMPDIR` (go test's build temp) and `FACTORY_HOME` inside it. `<root>` is the first of `/var/tmp`, `/tmp` that is
   on disk, not tmpfs (`remote_gate_driver.sh --pick-root`): a run writes about 1 GB, and on a host whose `/tmp` is a
@@ -272,3 +274,15 @@ For a project with a non-empty `gate_cmd`, the tick (`gate_push_tick`, once a mi
 
 The director's merge-ready report to the boss lists: reviewer PASS, QA PASS, local gate PASS on head <sha> (roles/director.md S4).
 A project with an empty `gate_cmd` is unchanged.
+
+## `pr_gate_cmd` (PR heads) and `gate_cmd` (main)
+
+For `ci_gate none` projects (native Go runner, see `docs/judge-ci-gate.md`), `projects.pr_gate_cmd` is an optional command that tests a PR head instead of `gate_cmd`; main still runs the full `gate_cmd` after each merge. Empty means PR heads run `gate_cmd`. It shares `gate_timeout_s`. The DB column is added on the first open by the native runner.
+
+Owner switch (not done by any task; run it once after merge, per project). Replace `make test-pr` with the project's tested focused command:
+
+    sqlite3 "$FACTORY_DB" "UPDATE projects SET pr_gate_cmd='make test-pr' WHERE id='<project>'"
+
+Switch off: `UPDATE projects SET pr_gate_cmd='' WHERE id='<project>'`. A change drops the queued or finished PR job of the old command.
+
+Cached local results include the tested command and timeout. Changing either makes the PR pending until the new command passes; older results without this provenance are tested again. Existing infrastructure and exhausted-timeout holds still require owner recovery.

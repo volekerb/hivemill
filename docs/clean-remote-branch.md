@@ -20,4 +20,4 @@ Any git or gh error, timeout (60 s), bad JSON or empty answer refuses. All git c
 ## Output and log
 A per-name table (`branch`, `result`, `reason`) and a total line; exit 4 if any name is refused. `--dry-run` runs the checks and changes nothing, logs nothing. Events: `branch-deleted` `{name, sha, pr, pr_state}` and `branch-delete-refused` `{name, reason}`.
 
-Tests: `tests/test_clean_remote_branch.py` (a local bare origin, stubbed `gh pr list`).
+This describes the legacy Python command. Native `hivemill clean [--dry-run]` cleans local worktrees and eligible local branches; it has no `--remote-branch` mode. `TestCleanPreservesRemoteRefs` verifies that native cleanup preserves remote refs, including newer branch tips and PR refs. `TestLegacyRemoteCleanGuardPermissions` preserves the old command's guard permission checks while the legacy source still ships.

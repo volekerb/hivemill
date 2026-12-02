@@ -83,7 +83,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
-		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run]"
+		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
+		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
 		return cmdGuard(args[1:], stdin, stdout, stderr)
 	}
@@ -154,7 +155,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		ownPR := args[0] == "pr" && (role == "task" || role == "coder") // the PR of the session's own task only
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health and ask add|list|withdraw, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
@@ -392,6 +393,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdDigest(r, args[1:], stdout, stderr)
 	case "obs": // read-only page, JSON portfolio, pull other machines (docs/hivemill-observability.md)
 		return cmdObs(r, args[1:], stdout, stderr)
+	case "waste":
+		return cmdWaste(r, args[1:], stdout, stderr)
 	case "otel":
 		return cmdOtel(r, args[1:], stdout, stderr)
 	case "goal":
