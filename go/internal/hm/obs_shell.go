@@ -32,7 +32,8 @@ type obsRail struct {
 	Projects []railProject
 	Peers    []railPeer
 	Machines []SummaryMachine
-	Cap      int
+	Cap      int // max_concurrent: one limit for all machines together
+	Running  int // the sessions that count against it, over all machines
 }
 
 // railPeers are the page's other factories, in the hub's order.
@@ -78,6 +79,9 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 	}
 	if s.hub != nil {
 		rl.Peers = railPeers(BuildHubPage(s.hub.Last(sum)).Rows)
+	}
+	for _, m := range rl.Machines {
+		rl.Running += m.Running
 	}
 	rl.Waits = rl.Needs > 0
 	for _, x := range rl.Peers {
@@ -125,10 +129,26 @@ func waitsLine(n int) string {
 	return fmt.Sprintf("%d things wait for you", n)
 }
 
-// memGB is a machine's available memory for the rail.
+// memGB is an amount of memory for the rail.
 func memGB(mb *int) string {
 	if mb == nil {
-		return "unknown"
+		return ""
 	}
 	return fmt.Sprintf("%.1f GB", float64(*mb)/1024)
 }
+
+// Measured reports whether the rail has any reading of the machine to show.
+func (m SummaryMachine) Measured() bool {
+	return m.MemMB != nil || m.SwapMB != nil || m.DiskPct != nil || m.Load1 != nil
+}
+
+// LoadText is the 1-minute load average ("" = no reading).
+func (m SummaryMachine) LoadText() string {
+	if m.Load1 == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.2f", *m.Load1)
+}
+
+// Pressed is a memory reading of 0: macOS reports memory pressure (counted as no memory), or nothing is left.
+func (m SummaryMachine) Pressed() bool { return m.MemMB != nil && *m.MemMB == 0 }

@@ -425,3 +425,16 @@ h2.quiet .n { margin-left:2px; font-weight:400; font-variant-numeric:tabular-num
 details.more { max-width:860px; margin-top:var(--sp2); }
 details.more > summary { min-height:28px; }
 .fold { margin-top:var(--sp3); font-size:var(--t-s); }
+
+/* Rail machines (c4), added after the rules above: the factory's sessions against the one cap in the heading, then
+   per machine what runs there and its readings in two columns; a reading near its limit says so in words and colour. */
+.mach .grp { display:flex; align-items:baseline; max-width:none; }
+.mach > progress { grid-column:1 / -1; width:auto; margin:0 var(--sp3) var(--sp1); }
+.mc dl { display:grid; grid-template-columns:1.1fr 1fr; gap:3px var(--sp2); margin:2px 0 1px; }
+.mc dl div { position:relative; display:flex; justify-content:space-between; gap:var(--sp1); min-width:0; white-space:nowrap; }
+.mc dl .wide { grid-column:1 / -1; }
+.mc .warn, .mc .warn dt { color:var(--warn); font-weight:500; }
+.mc dd progress { position:absolute; left:0; right:0; bottom:-2px; height:2px; margin:0; }
+.mc .warn progress { color:var(--warn); }
+.mc .warn progress::-webkit-progress-value { background:var(--warn); }
+.mc .warn progress::-moz-progress-bar { background:var(--warn); }

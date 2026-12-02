@@ -57,6 +57,22 @@ var LocalLoad = func() Load {
 	return parseLoad(string(b), runtime.NumCPU())
 }
 
+// LocalSwapMB is the swap in use on this machine in MB (-1 when it cannot be read).
+var LocalSwapMB = func() int {
+	if runtime.GOOS == "darwin" {
+		b, err := exec.Command("/usr/sbin/sysctl", "-n", "vm.swapusage").Output()
+		if err != nil {
+			return -1
+		}
+		return darwinSwapMB(string(b))
+	}
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return -1
+	}
+	return linuxSwapMB(string(b))
+}
+
 type loadReading struct {
 	load Load
 	at   time.Time
