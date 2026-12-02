@@ -7,7 +7,6 @@
  "test_envcheck.py": 0.0,
  "test_freshbox_test.py": 0.2,
  "test_gate.py": 19.7,
- "test_gate_shards.py": 18.4,
  "test_git_env_hermetic.py": 6.6,
  "test_git_hardening.py": 20.7,
  "test_guard_golden.py": 1.5,

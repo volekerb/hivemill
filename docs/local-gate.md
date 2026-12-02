@@ -40,21 +40,18 @@ mismatch, unreadable count). A project is in local mode once `gate_cmd` is set.
 
 A head that does not contain the verified main still runs; the row's note says the tested tree is not the merge result.
 
-## Sharded suite
+## Retired Python shard wrapper
 
-Since T-2255 the remote gate and CI do not run the Python suite; this section applies only to a project `gate_cmd` that
-still calls `tests/gate_shards.py`.
+The Python `tests/gate_shards.py` wrapper and its tests are removed. Native CI and
+remote gates already run Go directly. Before using an older saved `gate_cmd`,
+replace any invocation of that wrapper with the project's native validation
+command; for a trusted remote gate, use `ci/remote_gate.sh` with its configured
+host. Do not retain the old Python compile/shard command as a prerequisite.
 
-`tests/gate_shards.py` runs the full suite as N parallel `ci/shard.py` processes in the one worktree and under the one slot,
-verifies that every module ran once, sums the test count and prints wall and CPU seconds (also in `$GATE_REPORT_DIR/summary.json`,
-which the runner copies into the row's note and into `test_count` when there is no `gate_count_cmd`). Use it in the gate command
-from the main checkout, so a PR cannot edit it: `python3 $FACTORY_MAIN/tests/gate_shards.py`. N is `gate_shards` (default 4)
-capped by the CPU the load gate leaves free; the runner passes it as `$GATE_SHARDS`. `slowest` in `summary.json` lists the 20
-slowest modules of the readable shard reports, slowest first, also printed as `gate slowest: <seconds> s <module>`. Example for factory:
-`python3 -m py_compile bin/factory bin/factory_cli.py && python3 $FACTORY_MAIN/tests/gate_shards.py && <go vet/test/build>`.
-
-Known limit: the shards run the PR tree's own `ci/shard.py` (only the wrapper and the command are fixed), so the gate trusts the
-PR's test runner, as CI did. The cache key is (project, head sha, main sha, `gate_cmd`).
+The native remote driver reports individual Go step results and their exit
+status. It does not produce the retired Python module-count or slowest-module
+summary. `ci/shard.py` remains temporarily for other legacy test-tool consumers;
+it is not used by the native remote driver.
 
 ## Native PR validation
 
@@ -258,8 +255,7 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   the reason (those tests skip with `user namespaces unavailable`). Native preflight, run-root selection (disk preference and socket-path limits), and sandbox availability diagnostics are tested in `go/internal/citools/remotegate`; process lifetime and locking are tested in
   `go/cmd/gate-supervisor`. Native Linux transport contracts exercise the real driver and supervisor for
   environment isolation, failure cleanup, process-group cancellation and lock handoff. Their SSH and project Go
-  commands are stand-ins. The Python transport fixture is retired; `tests/test_gate_shards.py` retains only legacy
-  shard/report tests. Invalid timeout values are rejected before contacting a host.
+  commands are stand-ins. The Python transport fixture and shard wrapper tests are retired. Invalid timeout values are rejected before contacting a host.
 
 ## Gate on push, the merge signal (T-1828, M41466)
 
