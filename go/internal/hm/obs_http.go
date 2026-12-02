@@ -239,6 +239,9 @@ type crumb struct{ Label, Href string }
 type sourceLine struct {
 	ObsSource
 	Last string
+	// age of the newest event and of the pull, and whether each is past obsStaleAfter; empty when the row has no time
+	LastAge, PulledAge     string `json:"-"`
+	LastStale, PulledStale bool   `json:"-"`
 	// the gate proofs the machine ran in the page's window, and their wall time (gate.proof_run)
 	Proofs   int     `json:"proof_runs,omitempty"`
 	ProofMin float64 `json:"proof_minutes,omitempty"`

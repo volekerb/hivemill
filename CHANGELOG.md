@@ -13,6 +13,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Changed
 
+- **obs Now shows how fresh each machine is.** The Machines section adds an age beside the newest-event and pulled times, and the word "stale" past 30 minutes.
+
 - **A session with a background job is not stalled.** The stall check also treats a task session as busy while its transcript shows a background task, background shell, background skill or monitor that has not completed and is younger than the project's gate timeout, or was written in the last 15 minutes.
 
 - Retire the unused Go `ci-shard` wrapper around Python unittest shards. CI and remote gates run native Go tests directly.

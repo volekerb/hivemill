@@ -667,7 +667,28 @@ func (o *Obs) BuildNow(days int, project, me string, asks map[string]int, ok boo
 		}
 	}
 	o.proofTime(p.Machines, wN)
+	for i := range p.Machines {
+		m := &p.Machines[i]
+		m.LastAge, m.LastStale = obsFreshness(m.Last, o.Now)
+		m.PulledAge, m.PulledStale = obsFreshness(m.Pulled, o.Now)
+	}
 	return p
+}
+
+// obsStaleAfter is the age past which a machine's newest event or pulled time is shown as "stale" on Now.
+const obsStaleAfter = 30 * time.Minute
+
+// obsFreshness is the age of ts at now, and whether it is older than obsStaleAfter; "" for a missing time.
+func obsFreshness(ts string, now time.Time) (string, bool) {
+	t := parseTS(ts)
+	if t.IsZero() {
+		return "", false
+	}
+	age := now.Sub(t)
+	if age < 0 {
+		age = 0
+	}
+	return dur(int64(age.Seconds())), age > obsStaleAfter
 }
 
 // proofTime fills each machine's gate proofs since from: data.machine of gate.proof_run, "local" being the writer.
