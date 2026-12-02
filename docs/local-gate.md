@@ -255,7 +255,7 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
 - `GATE_RUN_ROOTS="/var/tmp /tmp"` (space separated) overrides the run root candidates; the pick still needs a disk-backed,
   socket-short dir.
 - The `toolchain` step log has an `nsbox:` line: user namespaces available (nsbox-dependent tests run) or unavailable with
-  the reason (those tests skip with `user namespaces unavailable`). Native preflight checks live in `go/internal/citools/remotegate`; process lifetime and locking are tested in
+  the reason (those tests skip with `user namespaces unavailable`). Native preflight, run-root selection (disk preference and socket-path limits), and sandbox availability diagnostics are tested in `go/internal/citools/remotegate`; process lifetime and locking are tested in
   `go/cmd/gate-supervisor`. The remaining Python transport tests in `tests/test_gate_shards.py` still describe the
   pre-T-2255 execution fixture and are not run. Invalid timeout values are rejected before contacting a host.
 
