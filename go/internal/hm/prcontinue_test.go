@@ -526,3 +526,26 @@ func TestPRCloseStaleRecordAndHeldRun(t *testing.T) {
 		t.Errorf("held run: %+v %v", x, err)
 	}
 }
+
+func TestPRAdoptionRequiresCoordinationLock(t *testing.T) {
+	r, s := testRunner(t, "")
+	f := newFakePRs(r)
+	task, err := s.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(r.Env.StateDir(), "locks", prLock+".lock")
+	if err := os.MkdirAll(lock, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := endedRun(task.ID, Working, "", 0)
+	if err := r.saveStarted(run, task); err == nil {
+		t.Fatal("saved run without PR coordination lock")
+	}
+	if saved, err := s.Run(task.ID); err != nil || saved != nil {
+		t.Fatalf("run changed: %+v %v", saved, err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("mutated PR without lock: %v", f.calls)
+	}
+}

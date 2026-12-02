@@ -358,9 +358,11 @@ func (r *Runner) Start(id string) error {
 // saveStarted adopts the PR the new run continues and saves the run, under one lock: the sweep must not close that PR
 // in between, and of two starts on one branch only the first is saved.
 func (r *Runner) saveStarted(run *Run, t *Task) error {
-	if l := r.lock(prLock, true); l != nil {
-		defer l.Close()
+	l := r.lock(prLock, true)
+	if l == nil {
+		return fmt.Errorf("%w: cannot acquire PR coordination lock; run not started", ErrRefused)
 	}
+	defer l.Close()
 	user, err := r.branchUser(run.Task, run.Repo, run.Branch, "")
 	if err != nil {
 		return err
