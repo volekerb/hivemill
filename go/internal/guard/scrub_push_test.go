@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -164,4 +165,51 @@ func stringSlice(ids []string) []any {
 		out[i] = s
 	}
 	return out
+}
+
+// The live Git-range oracle remains until its dynamic repository cases migrate.
+const pyChecker = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("ptg", sys.argv[1] + "/ci/public_text_guard.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+req = json.load(sys.stdin)
+terms = mod.load_terms_or_fail({"` + termsVar + `": req["terms"]})
+out = {"texts": [[h[0] for h in mod.check_text(t, terms)] for t in (req.get("texts") or [])], "pushes": []}
+for repo, base, head in (req.get("pushes") or []):
+    try:
+        out["pushes"].append([h[0] for h in mod.check_push(repo, base, head, terms)])
+    except mod.UsageError as e:
+        out["pushes"].append("usage: " + str(e))
+json.dump(out, sys.stdout)
+`
+
+type pyResult struct {
+	Texts  [][]string        `json:"texts"`
+	Pushes []json.RawMessage `json:"pushes"`
+}
+
+func runPyChecker(t *testing.T, terms string, texts []string, pushes [][3]string) pyResult {
+	t.Helper()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := json.Marshal(map[string]any{"terms": terms, "texts": texts, "pushes": pushes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", "-I", "-c", pyChecker, root)
+	cmd.Stdin = bytes.NewReader(req)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python checker: %v\n%s", err, stderr.String())
+	}
+	var res pyResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("python checker output: %v\n%s", err, out)
+	}
+	return res
 }
