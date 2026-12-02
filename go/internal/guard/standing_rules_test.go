@@ -10,15 +10,20 @@ import (
 )
 
 // Contracts retained from the six Python standing-rule tests. Historical command
-// text and lesson references are preserved assets, not executed workflows.
+// references remain preserved; validation instructions follow the native workflow.
 func TestRoleStandingRules(t *testing.T) {
 	rules := map[string][]string{
 		"_common.md":  {"Only `factory spawn` starts Claude", "owner exception", "M347", "does not print your own agent name", "A denied command stays denied", "L-022", "L-024"},
 		"boss.md":     {"Only the boss creates goals", "Batch owner questions", "M833", "verbatim", "every automated writer", "factory relaunch director --when-idle", "owner-reserved", "2 daytime hours", "L-025"},
 		"director.md": {"Never create goals", "verbatim", "Approve internal designs yourself", "restriction-check", "factory relaunch <name> --when-idle", "mergeable", "M833", "2 daytime hours", "owner-decisions", "L-025"},
 		"lead.md":     {"factory stop", "spec-change", "worker-brief", "read-only `goal show <own goal>`", "merge origin/main", "mergeable", "pr-triage", "owner exception", "L-020", "L-025", "idle workers next to waiting PRs"},
-		"coder.md":    {"git merge origin/main", "Ran N", "`test_` prefixes"},
-		"reviewer.md": {"Test count: count `def test_` on the tree of `git merge-tree --write-tree origin/main HEAD`", "def test_"},
+		"coder.md":    {"git merge origin/main", "native Go test counts", "replacement coverage", "M640"},
+		"reviewer.md": {"ci-test-count-gate count <checkout-directory>", "replacement coverage", "M640"},
+	}
+	for _, rel := range []string{"roles/coder.md", "roles/qa.md", "roles/reviewer.md", "roles/plugins/coder/coder-skills/skills/pr-description/SKILL.md"} {
+		text := roleAsset(t, rel)
+		absentPluginText(t, text, "python3 ci/affected.py", "count `def test_`", "CI's `unittest` job", "FULL needed: rely on CI")
+		requirePluginText(t, text, "docs/testing.md", "replacement coverage", "incomplete evidence", "runner owns")
 	}
 	const heading = "## Standing rules (lessons)"
 	source := regexp.MustCompile(`\((?:[A-Z]-?\d+[^()]*)\)\.?$`)
