@@ -51,6 +51,17 @@ existing files and final-component symlinks are refused. Only that results file
 is written under the invoking user's home. Use `--out` to choose another new
 results path outside the disposable home.
 
+## Identify the installed binary
+
+Run `hivemill --version` before initializing a factory or after installing a
+replacement binary. It reads embedded Go build metadata without opening the
+factory database or invoking Git, Python, or Go. Checkout builds report `dev`
+and the first twelve characters of the embedded Git revision when available;
+modified source builds also report `modified`. Module builds report their
+embedded module version. A build without metadata reports `hivemill dev`;
+this is not evidence of a particular release. The command does not read the
+current checkout's `VERSION` file, which may differ from the installed binary.
+
 ## Validation limits
 
 A successful result proves native installation, startup and cleanup. It does
