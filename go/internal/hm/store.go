@@ -552,8 +552,16 @@ func (s *SQLite) Run(task string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	var r Run
-	return &r, json.Unmarshal([]byte(data), &r)
+	return decodeRun(task, data)
+}
+
+// decodeRun never returns a partial record or includes stored payloads in errors.
+func decodeRun(task, data string) (*Run, error) {
+	var r *Run
+	if err := json.Unmarshal([]byte(data), &r); err != nil || r == nil {
+		return nil, fmt.Errorf("run %q: invalid saved JSON", task)
+	}
+	return r, nil
 }
 
 func (s *SQLite) PutRun(r *Run) error {
@@ -567,21 +575,22 @@ func (s *SQLite) PutRun(r *Run) error {
 }
 
 func (s *SQLite) Runs() ([]Run, error) {
-	rows, err := s.db.Query(`SELECT data FROM hm_runs ORDER BY task`)
+	rows, err := s.db.Query(`SELECT task,data FROM hm_runs ORDER BY task`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Run
 	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
+		var task, data string
+		if err := rows.Scan(&task, &data); err != nil {
 			return nil, err
 		}
-		var r Run
-		if json.Unmarshal([]byte(data), &r) == nil {
-			out = append(out, r)
+		r, err := decodeRun(task, data)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, *r)
 	}
 	return out, rows.Err()
 }

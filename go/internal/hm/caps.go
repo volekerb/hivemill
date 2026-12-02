@@ -140,6 +140,7 @@ func cfgFloat(s Store, key string) (float64, bool) {
 
 // Caps is the state of every dispatch cap at one moment.
 type Caps struct {
+	runError        error
 	daily           dailyUsage
 	Usage           Usage
 	Active          int  // unfinished runs now (Active)
@@ -158,7 +159,11 @@ func (r *Runner) ReadCaps(now time.Time) Caps {
 	c.daily = dailyUsageAt(r.Store, c.Usage, now)
 	c.DayCap, c.HasDay = cfgFloat(r.Store, "project_daily_budget_usd")
 	c.WeekCap, c.HasWeek = cfgFloat(r.Store, "weekly_budget_usd")
-	runs, _ := r.Store.Runs()
+	runs, err := r.Store.Runs()
+	if err != nil {
+		c.runError = fmt.Errorf("run state unreadable: %w", err)
+		return c
+	}
 	project := map[string]string{}
 	for _, x := range runs {
 		project[x.Task] = x.Project
@@ -200,6 +205,9 @@ func (r *Runner) ReadCaps(now time.Time) Caps {
 // DispatchBlock says why no new run may start now ("" = it may). Active runs are never stopped by these caps.
 func (c *Caps) DispatchBlock(s Store, project string) string {
 	c.Probe = false
+	if c.runError != nil {
+		return c.runError.Error()
+	}
 	if why := c.daily.block(); why != "" {
 		return why
 	}
