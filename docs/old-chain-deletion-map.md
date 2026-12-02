@@ -951,3 +951,10 @@ remain in the base-to-head diff, alongside additions, modifications, deletions,
 a clean reconstructed checkout, the base reference and unchanged base contents.
 This replaces the Python rebuilt-diff method; six transport/driver methods and
 six obsolete shard/report methods remain in `test_gate_shards.py`.
+
+T-2249 continuation: run-root environment validation now has a native transport
+contract. Invalid shell characters are rejected before SSH; a missing configured
+root is forwarded to the real driver and refused before directory creation or
+shipping. This replaces `test_run_roots_come_from_the_env`; five legacy
+transport/driver methods and six shard/report methods remain. SSH is a local
+stand-in, so this is not live Linux acceptance.

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -150,4 +151,39 @@ func TestTransportLocalHostAvoidsSSH(t *testing.T) {
 			transportCleaned(t, out)
 		})
 	}
+}
+
+// Port of RemoteGate.test_run_roots_come_from_the_env. Root selection runs
+// through the real transport and driver, with only SSH replaced locally.
+func TestTransportRunRootsFromEnvironment(t *testing.T) {
+	t.Run("invalid before SSH", func(t *testing.T) {
+		f := newFixture(t)
+		for _, roots := range []string{"/x;rm", "/tmp\n/tmp", "/tmp$(id)"} {
+			f.vars["GATE_RUN_ROOTS"] = roots
+			f.refuses("GATE_RUN_ROOTS has odd characters")
+		}
+	})
+	t.Run("missing root reaches driver", func(t *testing.T) {
+		f := transportFixture(t, "0")
+		_, source, _, _ := runtime.Caller(0)
+		driver, err := os.ReadFile(filepath.Join(filepath.Dir(source), "../../../../ci/remote_gate_driver.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.write(filepath.Join(f.root, "ci/remote_gate_driver.sh"), string(driver), 0700)
+		missing := filepath.Join(f.home, "missing-root")
+		f.vars["GATE_RUN_ROOTS"] = missing
+		out, rc := f.gate()
+		if rc != 2 || !strings.Contains(out, "no usable run root on gate-host among "+missing) {
+			t.Fatalf("rc=%d %s", rc, out)
+		}
+		calls, err := os.ReadFile(f.log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+		if len(lines) != 1 || !strings.Contains(lines[0], "--pick-root 82 "+missing) {
+			t.Fatalf("wrong root or work attempted after refusal: %s", calls)
+		}
+	})
 }
