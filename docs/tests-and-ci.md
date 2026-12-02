@@ -244,3 +244,12 @@ The migration-only `ci/guard_port_check.py` and its embedded self-test are retir
 now that `go/internal/factorytest` is gone. No workflow or runtime caller remained.
 Historical case maps and the native guard tests are retained, as is
 `ci/guard_mutation_check.sh`; see [the migration record](guard-port.md).
+
+Installer container smoke is now `go run ./cmd/ci-install-smoke --mode head`
+(or `latest`, with `--workspace` pointing at the checkout), run from `go/` as
+root **only inside a disposable Debian/Ubuntu container**. It installs packages
+and creates a plain test user. The workflow bootstrap no longer installs Python.
+The 21 legacy installer-smoke test methods are replaced by native acceptance,
+tag selection, user-environment, toolchain lookup, staged verifier, and CLI
+usage tests. The real container run still checks root refusal, verified downloads,
+installed executables, health, and rerun refusal without touching the clone.
