@@ -1239,3 +1239,8 @@ and setup instructions use native `ci-freshbox`.
 This completes migration of the fresh-box utility, not the entire factory:
 real owner authentication, deployment and task-to-merge acceptance remain
 separate operational checks.
+
+Native installer pin checks also support the merged-tree proof containing only
+`go/`: compiled pin assertions always run, while setup-document assertions run
+when that document is present. If the source installer wrapper is present, a
+missing setup document fails instead of being treated as a Go-only proof.

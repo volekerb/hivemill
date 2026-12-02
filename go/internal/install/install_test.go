@@ -625,14 +625,24 @@ func TestToolsAreInstalledOnlyWhenVerified(t *testing.T) {
 }
 
 func TestPinnedTablesMatchTheReference(t *testing.T) {
+	// The merged-tree Go proof may contain go/ alone. Pin validation still
+	// runs there; documentation consistency additionally runs in a full checkout.
 	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "SETUP.md"))
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	for _, text := range []string{HerdrAssets["x86_64"].SHA256, HerdrAssets["aarch64"].SHA256, "/" + herdrVersion + "/"} {
-		if !bytes.Contains(doc, []byte(text)) {
-			t.Fatalf("setup documentation missing current pin %q", text)
+	if err == nil {
+		for _, text := range []string{HerdrAssets["x86_64"].SHA256, HerdrAssets["aarch64"].SHA256, "/" + herdrVersion + "/"} {
+			if !bytes.Contains(doc, []byte(text)) {
+				t.Fatalf("setup documentation missing current pin %q", text)
+			}
 		}
+	} else {
+		// In a full source checkout, deletion of the document is itself a failure.
+		if _, sourceErr := os.Stat(filepath.Join("..", "..", "..", "plugins", "hivemill", "scripts", "install.sh")); sourceErr == nil || !os.IsNotExist(sourceErr) {
+			t.Fatal("setup documentation missing from source checkout")
+		}
+		t.Log("Go-only checkout: validating compiled pins; setup document unavailable")
 	}
 
 	want := map[string]string{
