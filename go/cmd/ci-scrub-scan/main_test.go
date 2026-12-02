@@ -79,7 +79,7 @@ func TestScrubParityErrors(t *testing.T) {
 			t.Errorf("args %v: want exit 2, got %d", args, g.code)
 		}
 	}
-	for _, args := range [][]string{{}, {"--tree", "--path", "a.txt"}, {"--bogus"}, {"--path"}} {
+	for _, args := range [][]string{{}, {"--tree", "--path", "a.txt"}, {"--tree", ".", "--history", "."}, {"--bogus"}, {"--path"}} {
 		if g := run(t, dir, e, "", append([]string{bin}, args...)...); g.code != 2 {
 			t.Errorf("args %v: want exit 2 (usage), got %d: %s", args, g.code, g.err)
 		}

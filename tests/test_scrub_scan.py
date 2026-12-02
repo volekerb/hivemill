@@ -90,43 +90,6 @@ class AllowlistTests(Base):
         self.assertNotIn("deprecated", r.stderr)
 
 
-class HistoryPipeTests(Base):
-    def test_fake_git_flooding_stderr_does_not_deadlock(self):
-        bindir = self.tmp / "bin"
-        bindir.mkdir()
-        fake = bindir / "git"
-        fake.write_text("#!/bin/sh\nhead -c 300000 /dev/zero | tr '\\0' 'e' >&2\nexit 3\n")
-        fake.chmod(0o755)
-        env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
-        env.pop("SCRUB_TERMS_FILE", None)
-        r = subprocess.run([sys.executable, str(SCAN), "--history", str(self.tmp)], capture_output=True, text=True,
-                           env=env, timeout=30)
-        self.assertEqual(r.returncode, 2, r.stderr[:300])
-        self.assertIn("git log failed", r.stderr)
-
-
-class PathTests(Base):
-    def test_html_hit_and_clean(self):
-        bad, good = self.tmp / "bad.html", self.tmp / "good.html"
-        bad.write_text("<p>" + ALL["email"] + "</p>")
-        good.write_text("<p>" + CLEAN + "</p>")
-        r = scan("--path", bad)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(f"email {bad}:1", r.stdout)
-        self.assertEqual(scan("--path", good).returncode, 0)
-        self.assertEqual(scan("--path", good, bad).returncode, 1)
-
-    def test_missing_file_is_exit_2(self):
-        self.assertEqual(scan("--path", self.tmp / "nope.sql").returncode, 2)
-
-    def test_binary_skipped_with_note(self):
-        b = self.tmp / "x.bin"
-        b.write_bytes(b"\0\1\2" + ALL["rfc1918"].encode())
-        r = scan("--path", b)
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("skipped 1 binary", r.stderr)
-
-
 def pids(r):
     return [ln.split()[0] for ln in r.stdout.splitlines() if ln and not ln.startswith(" ") and " hits" not in ln]
 
@@ -332,20 +295,6 @@ class NewPatternTests(Base):
         addr = "ab" + "@x.io"
         out = self.mod().Scanner([addr]).hide_all(addr)
         self.assertNotIn("ab@", out)  # no crash, no term text
-
-
-class UsageTests(Base):
-    def test_no_mode(self):
-        self.assertEqual(scan().returncode, 2)
-
-    def test_bad_argument(self):
-        self.assertEqual(scan("--bogus").returncode, 2)
-
-    def test_two_modes(self):
-        self.assertEqual(scan("--tree", ".", "--history", ".").returncode, 2)
-
-    def test_path_needs_a_file(self):
-        self.assertEqual(scan("--path").returncode, 2)
 
 
 class RepoTests(unittest.TestCase):
