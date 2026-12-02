@@ -53,12 +53,19 @@ func TestCommandTimeoutStopsDescendantPipes(t *testing.T) {
 func TestSpecDefectKeepsDifferentDurationFailuresDistinct(t *testing.T) {
 	r, _ := testRunner(t, "")
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 1, "latency 2s exceeded limit" }
+	proofCalls := 0
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+		if argv[0] == "git" || argv[0] == "rm" {
+			return 0, ""
+		}
+		proofCalls++
+		return 1, "latency 2s exceeded limit"
+	}
 	bad := false
 	crit := []Criterion{{ID: 1, Kind: "cmd", Proof: "false", Expect: "exit 0"}}
 	head := []Rerun{{ID: 1, Kind: "cmd", OK: &bad, rc: 1, out: "latency 1s exceeded limit", Log: "head.log"}}
 	got := r.specDefects(r.at(&Run{}), &Run{Worktree: t.TempDir()}, crit, head, strings.Repeat("a", 40), t.TempDir())
-	if len(got) != 0 {
+	if len(got) != 0 || proofCalls != 1 {
 		t.Fatalf("different measurements treated as identical: %v", got)
 	}
 }
@@ -100,5 +107,33 @@ func TestSpecDefectDoesNotSurviveChangedHead(t *testing.T) {
 		if e.Event == "task.failed" && e.Data["reason_kind"] == reasonSpecDefect {
 			t.Fatal("stale classification used for changed code")
 		}
+	}
+}
+
+func TestBaselineBudgetIncludesSetupAndCleanup(t *testing.T) {
+	r, _ := testRunner(t, "")
+	old := baseRunBudget
+	baseRunBudget = 200 * time.Millisecond
+	defer func() { baseRunBudget = old }()
+	calls := 0
+	r.Tools.Sh = func(_ string, limit time.Duration, _ []string, argv ...string) (int, string) {
+		calls++
+		if limit > baseRunBudget {
+			t.Errorf("command exceeds total budget: %s", limit)
+		}
+		time.Sleep(limit)
+		return 124, "cut"
+	}
+	bad := false
+	crit := []Criterion{{ID: 1, Kind: "cmd", Proof: "false", Expect: "exit 0"}}
+	head := []Rerun{{ID: 1, Kind: "cmd", OK: &bad, rc: 1, out: "failure", Log: "head.log", took: 0}}
+	// Keep this proof eligible while testing the independent total budget.
+	oldSlack := baseSlack
+	baseSlack = 10 * time.Millisecond
+	defer func() { baseSlack = oldSlack }()
+	began := time.Now()
+	got := r.specDefects(r.at(&Run{}), &Run{Worktree: t.TempDir()}, crit, head, strings.Repeat("a", 40), t.TempDir())
+	if len(got) != 0 || calls < 2 || time.Since(began) > 500*time.Millisecond {
+		t.Fatalf("got %v calls %d duration %s", got, calls, time.Since(began))
 	}
 }

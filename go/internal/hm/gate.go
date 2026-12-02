@@ -352,7 +352,7 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			// The baseline checkout exists on this place, not on a proof fallback
 			// machine. Enforce the deadline in the native transport even without timeout(1).
 			limit = min(proofTimeout, limits[0][c.ID])
-			rc, text = at.sh(dir, limit, cleanEnv(), argv...)
+			rc, text = r.boundedProofAt(at, run, dir, limit, argv...)
 		} else if run.cloned() {
 			rc, text = at.sh(dir, proofTimeout, cleanEnv(), argv...)
 		} else {
@@ -379,12 +379,12 @@ func baseCheckout(wt string) string { return wt + ".hivemill-base" }
 
 // dropBaseCheckout removes the base checkout, also one an interrupted gate left half made: a proof that searches the
 // clone must not see the old code.
-func dropBaseCheckout(at place, wt string) {
-	if !at.isDir(baseCheckout(wt)) {
-		return
+func dropBaseCheckout(at place, task *Run, deadline time.Time) {
+	for _, argv := range [][]string{{"rm", "-rf", baseCheckout(task.Worktree)}, {"git", "-c", "core.hooksPath=/dev/null", "worktree", "prune"}} {
+		if left := time.Until(deadline); left > 0 {
+			at.r.boundedProofAt(at, task, task.Worktree, left, argv...)
+		}
 	}
-	at.sh(wt, time.Minute, cleanEnv(), "rm", "-rf", baseCheckout(wt))
-	at.git(wt, "worktree", "prune")
 }
 
 // specDefects says which failed proofs are the spec's fault, by criterion id, and why: the command exits 2 or 127 (usage
@@ -392,6 +392,8 @@ func dropBaseCheckout(at place, wt string) {
 // a sibling checkout for this. A proof that timed out, never ran or is over baseRunBudget is not run on the base.
 func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Rerun, mb, logdir string) map[int]string {
 	out := map[int]string{}
+	deadline := time.Now().Add(baseRunBudget)
+	cleanup := min(30*time.Second, baseRunBudget/4)
 	failed := map[int]Rerun{}
 	var onBase []Criterion
 	limits := map[int]time.Duration{}
@@ -414,17 +416,27 @@ func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Reru
 	}
 	wt := run.Worktree
 	dir := baseCheckout(wt)
-	if rc, _, errs := at.git(wt, "worktree", "add", "-f", "-q", "--detach", dir, mb); rc != 0 { // -f: also over a stale registration
+	defer dropBaseCheckout(at, run, deadline)
+	left := time.Until(deadline) - cleanup
+	if left <= 0 {
+		return out
+	}
+	if rc, errs := r.boundedProofAt(at, run, wt, left, "git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "-f", "-q", "--detach", dir, mb); rc != 0 {
 		r.printf("%s: no checkout of the base commit: %s\n", run.Task, errs)
 		return out
 	}
-	defer dropBaseCheckout(at, wt)
 	base := *run
 	base.Worktree = dir
 	logs := filepath.Join(logdir, "base")
 	_ = os.MkdirAll(logs, 0o700)
 	same := func(s string) string { return strings.ReplaceAll(s, dir, wt) }
-	for _, x := range r.rerunProofs(at, &base, onBase, logs, limits) {
+	for _, criterion := range onBase {
+		left := time.Until(deadline) - cleanup
+		if left <= 0 {
+			break
+		}
+		limits[criterion.ID] = min(limits[criterion.ID], left)
+		x := r.rerunProofs(at, &base, []Criterion{criterion}, logs, limits)[0]
 		head := failed[x.ID]
 		if x.OK != nil && !*x.OK && x.Log != "" && x.rc == head.rc && same(x.out) == same(head.out) {
 			out[x.ID] = "it fails the same way on the base commit" // no sha: a repeated block must read the same
@@ -597,7 +609,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	at.lost = &lost
 	g := at.git
 	wt, base := run.Worktree, run.Base
-	dropBaseCheckout(at, wt) // left by an interrupted gate: no check or proof may see the old code
+	dropBaseCheckout(at, run, time.Now().Add(30*time.Second)) // left by an interrupted gate: no check or proof may see the old code
 	rec := &GateRecord{Checks: map[string]string{}}
 	t, err := r.Store.Task(run.Task)
 	if err != nil {
