@@ -96,3 +96,18 @@ func TestObsRedactNoTermsFileSaysSo(t *testing.T) {
 		t.Error("without a terms file the prompt renders as today")
 	}
 }
+
+func TestObsRedactTitleAndSpacing(t *testing.T) {
+	r, s := summaryRunner(t)
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-4','G-001','Portal for Acme   Corp','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "terms.txt")
+	_ = os.WriteFile(f, []byte("Acme Corp\n"), 0o600)
+	_ = s.SetFactoryCfg("scrub_terms_file", f)
+	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4"} {
+		if body := pageBody(t, r, target); strings.Contains(strings.ToLower(body), "acme") || !strings.Contains(body, "Portal for [redacted]") {
+			t.Errorf("%s: title not redacted", target)
+		}
+	}
+}

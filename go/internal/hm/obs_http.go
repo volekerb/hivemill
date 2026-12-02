@@ -784,7 +784,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Foreign = t.Origin != s.r.Machine()
 		if !p.Foreign {
 			if x, err := s.r.Store.Task(t.Task); err == nil && x != nil {
-				p.TaskTitle = x.Title
+				p.TaskTitle = s.redactor().title(x.Title)
 			}
 			p.GoalTitle = s.goalTitle(t.Goal)
 		}

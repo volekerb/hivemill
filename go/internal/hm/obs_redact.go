@@ -96,7 +96,7 @@ func compileTerms(path string) (*regexp.Regexp, error) {
 	sort.SliceStable(terms, func(i, j int) bool { return len(terms[i]) > len(terms[j]) })
 	parts := make([]string, len(terms))
 	for i, t := range terms {
-		parts[i] = regexp.QuoteMeta(t)
+		parts[i] = strings.Join(strings.Fields(regexp.QuoteMeta(t)), `\s+`)
 	}
 	return regexp.Compile("(?i)" + strings.Join(parts, "|"))
 }
@@ -144,13 +144,14 @@ func (x *redactor) trace(tr *TraceV1) *TraceV1 {
 	if tr == nil {
 		return tr
 	}
+	tr.Title = x.title(tr.Title)
 	for _, p := range tr.Prompts {
 		if p == nil {
 			continue
 		}
 		switch x.mode {
 		case redactWithheld:
-			p.Text = termsWithheld
+			p.Text, p.Chars = termsWithheld, 0
 		case redactOn:
 			p.Text = x.text(p.Text)
 		default:
@@ -158,4 +159,12 @@ func (x *redactor) trace(tr *TraceV1) *TraceV1 {
 		}
 	}
 	return tr
+}
+
+// title redacts a task title, or drops it while the terms file cannot be used.
+func (x *redactor) title(s string) string {
+	if x.mode == redactWithheld {
+		return ""
+	}
+	return x.text(s)
 }
