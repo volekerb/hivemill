@@ -40,7 +40,7 @@
       <p><b>{{.Label}}</b>{{if .Down}}<span class="bad">down</span>{{else}}<span>{{.Running}} running</span>{{end}}</p>
       {{if .Measured}}<dl>
         {{if .Pressed}}<div class="warn wide"><dt>mem</dt><dd>under pressure</dd></div>
-        {{else if .MemMB}}<div{{if .MemLow}} class="warn"{{end}}><dt>mem {{if .MemLow}}low{{else}}free{{end}}</dt><dd>{{memGB .MemMB}}</dd></div>
+        {{else if .MemMB}}<div{{if .MemLow}} class="warn"{{end}}><dt title="Memory free">mem{{if .MemLow}} low{{end}}</dt><dd>{{memGB .MemMB}}</dd></div>
         {{end}}{{if .SwapMB}}<div><dt>swap</dt><dd>{{memGB .SwapMB}}</dd></div>
         {{end}}{{if .DiskPct}}<div{{if .DiskHigh}} class="warn"{{end}}><dt>disk{{if .DiskHigh}} high{{end}}</dt><dd>{{.DiskPct}}%<progress max="100" value="{{.DiskPct}}" aria-label="Disk used on {{.Label}}"></progress></dd></div>
         {{end}}{{if .Load1}}<div{{if .LoadHigh}} class="warn"{{end}}><dt>load{{if .LoadHigh}} high{{end}}</dt><dd>{{.LoadText}}</dd></div>
