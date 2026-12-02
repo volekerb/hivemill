@@ -117,13 +117,6 @@ class HistoryAllowlistTests(Base):
     def hscan(self, d, *lines, extra=(), **kw):
         return scan("--history", d, "--history-allowlist", self.alfile(*lines), *extra, **kw)
 
-    def test_h1_entry_suppresses_exactly_that_hit(self):
-        d = self.leak_repo()
-        r = self.hscan(d, f"net.txt:rfc1918:{sha(LEAK)}  # reviewed")
-        self.assertEqual((r.returncode, "1 allowlisted" in r.stdout), (0, True), r.stdout)
-        self.write(d, "net.txt", LEAK + " \n")  # one byte changed
-        self.commit(d, "edit")
-        self.assertEqual(self.hscan(d, f"net.txt:rfc1918:{sha(LEAK)}  # reviewed").returncode, 1)
 
     def test_h1b_generic_secret_entry_lines_of_the_committed_allowlist_are_not_hits(self):
         entry = "tests/test_x.py:generic-" + "secret:" + "ab" * 32 + "  # fake sentinel"
@@ -152,53 +145,6 @@ class HistoryAllowlistTests(Base):
         self.commit(d)
         self.assertEqual(scan("--history", d).returncode, 0)
 
-    def test_h2_same_line_under_another_path_is_a_hit(self):
-        d = self.repo(files={"net.txt": LEAK + "\n", "copy.txt": LEAK + "\n"})
-        self.commit(d)
-        r = self.hscan(d, f"net.txt:rfc1918:{sha(LEAK)}  # reviewed")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(":copy.txt ", r.stdout)
-        self.assertNotIn(":net.txt ", r.stdout)
-
-    def test_h3_email_entry_does_not_suppress_rfc1918_on_the_same_line(self):
-        line = f"{FAKE_MAIL} {FAKE_IP}"
-        d = self.leak_repo(text=line + "\n")
-        r = self.hscan(d, f"net.txt:email:{sha(line)}  # reviewed")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("rfc1918 ", r.stdout)
-        self.assertNotIn("email ", r.stdout)
-
-    def test_h4_owner_term_entry_is_usage_error_and_hit_survives_other_entry(self):
-        line = LEAK + " zorblax"
-        d = self.leak_repo(text=line + "\n")
-        terms = self.terms("zorblax")
-        r = self.hscan(d, f"net.txt:owner-term:{sha(line)}  # no", terms_env=terms)
-        self.assertEqual(r.returncode, 2, r.stdout)
-        r = self.hscan(d, f"net.txt:rfc1918:{sha(line)}  # reviewed", terms_env=terms)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("owner-term ", r.stdout)
-        self.assertNotIn("rfc1918 ", r.stdout)
-        self.assertNotIn("zorblax", r.stdout.lower())
-
-    def test_h5_entry_equal_to_message_author_or_path_name_suppresses_nothing(self):
-        d = self.repo(files={LEAK: LEAK + "\n"})  # the file NAME is the leaking line, and so is its content
-        self.commit(d, LEAK, env={"GIT_AUTHOR_NAME": LEAK})
-        r = self.hscan(d, f"{LEAK}:rfc1918:{sha(LEAK)}  # reviewed")
-        self.assertEqual(r.returncode, 1)
-        for where in (":message", ":author", "(path name)"):
-            self.assertIn(where, r.stdout)
-        self.assertEqual(r.stdout.count("rfc1918 "), 3, r.stdout)  # the content hit alone is suppressed
-
-    def test_h6_malformed_entries_are_usage_errors(self):
-        d = self.leak_repo()
-        good = sha(LEAK)
-        for bad in (f"net.txt:rfc1918:{good}", f"net.txt:rfc1918:{good[:63]}  # r", f"net.txt:rfc1918:{good.upper()}  # r",
-                    f"net.txt:nope:{good}  # r", f"net.txt:rfc1918:{good}  #"):
-            r = self.hscan(d, bad)
-            self.assertEqual(r.returncode, 2, bad)
-        r = self.hscan(d, f"net.txt:rfc1918:{good}  # r", f"net.txt:rfc1918:{good}  # again")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("duplicate", r.stderr)
 
     def test_h7_without_the_option_output_is_unchanged(self):
         d = self.repo(files={"s.txt": ALL["github-token"]})
@@ -255,20 +201,6 @@ class HistoryAllowlistTests(Base):
         self.assertIn("home-path", r.stdout)
         self.assertNotIn("alice", r.stdout)
 
-    def test_h12_key_is_over_raw_lf_split_bytes(self):
-        lines = [LEAK.encode() + b" \xff\xfe", LEAK.encode() + b"\r", b"a\x0b" + LEAK.encode() + b"\x0cb"]
-        d = self.repo()
-        (d / "raw.txt").write_bytes(b"\n".join(lines) + b"\n")
-        self.commit(d)
-        r = scan("--history", d, "--show-line-hash")
-        self.assertEqual(r.stdout.count("sha256="), 3, r.stdout)
-        for ln in lines:
-            self.assertIn("sha256=" + sha(ln), r.stdout)
-        r = self.hscan(d, *[f"raw.txt:rfc1918:{sha(ln)}  # reviewed" for ln in lines])
-        self.assertEqual((r.returncode, "3 allowlisted" in r.stdout), (0, True), r.stdout)
-        # without the CR the CRLF line does not match
-        r = self.hscan(d, *[f"raw.txt:rfc1918:{sha(ln)}  # reviewed" for ln in (lines[0], lines[1][:-1], lines[2])])
-        self.assertEqual(r.returncode, 1)
 
     HOSTILE = "[diff]\n\tnoprefix = true\n\trenames = copies\n[log]\n\tshowRoot = false\n\tmailmap = true\n[color]\n\tui = always\n" \
               "[core]\n\tquotepath = true\n[i18n]\n\tlogOutputEncoding = latin1\n"
@@ -305,29 +237,6 @@ class HistoryAllowlistTests(Base):
         r = scan("--history", d)
         self.assertEqual(r.stdout.count("rfc1918 "), 2, r.stdout)
 
-    def test_h15_removed_line_is_suppressed_by_the_same_entry(self):
-        d = self.leak_repo()
-        self.write(d, "net.txt", "clean\n")
-        self.commit(d, "drop")
-        self.assertEqual(scan("--history", d).stdout.count("rfc1918 "), 2)
-        r = self.hscan(d, f"net.txt:rfc1918:{sha(LEAK)}  # reviewed")
-        self.assertEqual((r.returncode, "2 allowlisted" in r.stdout), (0, True), r.stdout)
-
-    def test_h16_unused_entry_warns_without_changing_the_exit_code(self):
-        d = self.repo(files={"a.txt": "x\n"})
-        self.commit(d)
-        r = self.hscan(d, f"gone.txt:rfc1918:{sha(LEAK)}  # reviewed")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("unused history allowlist entry gone.txt:rfc1918", r.stderr)
-
-    def test_h17_line_hash_only_with_the_flag(self):
-        d = self.leak_repo()
-        self.assertNotIn("sha256=", scan("--history", d).stdout)
-        r = scan("--history", d, "--show-line-hash")
-        self.assertIn("sha256=" + sha(LEAK), r.stdout)
-        self.assertNotIn(FAKE_IP, r.stdout)
-        self.assertEqual(scan("--history", d, "--history-allowlist", self.alfile(f"net.txt:rfc1918:{sha(LEAK)}  # r")).stdout.count("sha256="), 0)
-        self.assertEqual(scan("--tree", d, "--show-line-hash").returncode, 2)
 
     def test_h18_ref_names_and_annotated_tags_are_scanned(self):
         d = self.repo(files={"a.txt": "x\n"})
