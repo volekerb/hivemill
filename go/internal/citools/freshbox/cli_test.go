@@ -58,6 +58,19 @@ func TestTokenFileRejectsBlockingAndOversizedInputs(t *testing.T) {
 	if _, err := readTokenFile(path); err == nil {
 		t.Fatal("oversized token accepted")
 	}
+	if _, err := readTokenFile(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing token accepted")
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readTokenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ValidateToken(string(data)); err == nil {
+		t.Fatal("empty token accepted")
+	}
 	fifo := filepath.Join(dir, "fifo")
 	if err := syscall.Mkfifo(fifo, 0600); err != nil {
 		t.Fatal(err)

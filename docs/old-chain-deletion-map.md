@@ -1155,3 +1155,29 @@ The legacy Python dry-run `/proc` dependency is not carried into the native plan
 Remaining login, download and report tests still exercise the legacy utility
 until their replacement coverage is established. This retirement does not remove
 factory workload limits or alter live factory configuration.
+
+### Native fresh-box login contracts
+
+The 17 `GhLoginAndLogout` methods are retired. Native coverage is:
+
+- `TestTrialLoginPrivacyTimeoutAndCleanup`: interactive Claude/GitHub streams,
+  token-only stdin, custom deadlines, timeout failure, owned cleanup, waiting
+  guidance and discarded private login output. Token values never enter argv.
+- `TestHiddenTokenRestoresTerminalAfterInputOrCancellation`: a real Linux
+  pseudo-terminal has echo disabled while reading, then its exact settings are
+  restored after input or cancellation. The prompt never contains the token.
+- `TestTokenFileRejectsBlockingAndOversizedInputs` and
+  `TestRedactsLegacyPatternsAndExactToken`: missing/empty/short/oversized inputs,
+  nonregular files, supplied-token redaction and whitespace validation.
+- `TestCleanupRetriesAndVerifies`, `TestCleanupContinuesAfterLogoutFailure` and
+  `TestCleanupUnownedAndAbsent`: logout precedes account termination, failures
+  cannot stop cleanup, and unowned accounts are untouched.
+- `TestCapturedCommandTimeoutAndInteractiveSeparation`: command timeout and
+  interactive output separation; the CLI default remains 900 seconds.
+
+Native `gh auth setup-git` is noninteractive, with the normal setup-command
+budget, rather than a third interactive login. Native PLAN describes the login
+and cleanup phases without reading a token; its wording does not duplicate the
+old Python command transcript. Login trials use synthetic accounts and no
+external authentication. Actual owner login remains an installation acceptance
+step, not evidence supplied by these tests.
