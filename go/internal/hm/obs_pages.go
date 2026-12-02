@@ -578,6 +578,16 @@ type NowPage struct {
 	Machines  []sourceLine  `json:"machines"`
 }
 
+// NoMachineEvents is true when no listed machine has an event, so the Machines section shows one line, not a table of dashes.
+func (p *NowPage) NoMachineEvents() bool {
+	for _, m := range p.Machines {
+		if m.Last != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildNow is the Now page for one project (empty = all). asks are this machine's open asks (local, when ok).
 func (o *Obs) BuildNow(days int, project, me string, asks map[string]int, ok bool, srcs []ObsSource) *NowPage {
 	p := &NowPage{AsksLocal: ok}
