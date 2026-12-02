@@ -23,5 +23,4 @@ are a lower bound. Missing/unreadable logs are skipped, as in the legacy utility
 
 Text output ends with a summary line. JSON preserves the `logs`,
 `transcripts_log_gone`, and `summary` fields of the legacy audit. Tabs and newlines
-in text-row fields are escaped to spaces. The Python entrypoint remains temporarily
-until its separately reviewed retirement; use this native command for new audits.
+in text-row fields are escaped to spaces. The legacy Python entrypoint is retired; use this native command for audits.
