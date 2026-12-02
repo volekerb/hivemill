@@ -113,6 +113,7 @@ func TestCloseTaskPR(t *testing.T) {
 	setStatus(t, s, id, "cancelled")
 	tk, _ := s.Task(id)
 	var calls []string
+	closed := false
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
 		calls = append(calls, strings.Join(args, " "))
 		if args[1] == "list" {
@@ -120,8 +121,15 @@ func TestCloseTaskPR(t *testing.T) {
 		}
 		if args[1] == "view" {
 			p := openPRof(9, "factory/"+strings.ToLower(id))
+			if closed {
+				p.State = "CLOSED"
+				p.ClosedAt = nowISO()
+			}
 			b, _ := json.Marshal(p)
 			return 0, string(b), ""
+		}
+		if args[1] == "close" {
+			closed = true
 		}
 		return 0, "", ""
 	}
@@ -129,7 +137,7 @@ func TestCloseTaskPR(t *testing.T) {
 	if err != nil || pr != "https://github.com/zz-test/www/pull/9" {
 		t.Fatalf("close: %q %v", pr, err)
 	}
-	if len(calls) != 3 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[2], "pr close https://github.com/zz-test/www/pull/9") {
+	if len(calls) != 4 || !strings.Contains(calls[0], "--head factory/"+strings.ToLower(id)) || !strings.HasPrefix(calls[2], "pr close https://github.com/zz-test/www/pull/9") {
 		t.Fatalf("gh calls %q", calls)
 	}
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" }

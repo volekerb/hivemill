@@ -360,8 +360,9 @@ func TestAdoptPRLeavesAHumanCloseAndForgetsIt(t *testing.T) {
 	pr := openPRof(1, "factory/t-0001")
 	pr.State, pr.ClosedAt = "CLOSED", time.Now().Format(time.RFC3339)
 	f := newFakePRs(r, pr)
-	// the runner closed it an hour ago; somebody reopened it and closed it again just now
-	if err := s.SetMeta(prClosedKey+pr.URL, time.Now().Add(-time.Hour).Format(time.RFC3339)); err != nil {
+	// The runner closed it one second ago; a later human closure must not be
+	// attributed to the runner merely because it happened within five minutes.
+	if err := s.SetMeta(prClosedKey+pr.URL, "github:"+time.Now().Add(-time.Second).Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.TaskPR("T-0001", pr.URL, ""); err != nil {
@@ -505,7 +506,7 @@ func TestPRCloseStaleRecordAndHeldRun(t *testing.T) {
 	f.prs[stale.URL].HeadRefName = "factory/t-0001"
 	// one the runner closed itself does not protect it either
 	f.prs[stale.URL].ClosedAt = nowISO()
-	if err := s.SetMeta(prClosedKey+stale.URL, f.prs[stale.URL].ClosedAt); err != nil {
+	if err := s.SetMeta(prClosedKey+stale.URL, "github:"+f.prs[stale.URL].ClosedAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, closed, err := r.closePR(run, "why", ""); closed != open.URL || err != nil {
@@ -674,5 +675,24 @@ func TestContinuationOwnershipRequiresCompleteIdentity(t *testing.T) {
 				t.Fatalf("ownership=%v", got)
 			}
 		})
+	}
+}
+
+func TestLegacyCloseTimestampDoesNotAuthorizeReopen(t *testing.T) {
+	r, s := testRunner(t, "")
+	pr := openPRof(1, "factory/t-0001")
+	pr.State = "CLOSED"
+	pr.ClosedAt = nowISO()
+	if err := s.SetMeta(prClosedKey+pr.URL, pr.ClosedAt); err != nil {
+		t.Fatal(err)
+	}
+	if r.closedByUs(pr.URL, &pr) {
+		t.Fatal("legacy local timestamp authorized reopen")
+	}
+	if err := s.SetMeta(prClosedKey+pr.URL, "github:"+pr.ClosedAt); err != nil {
+		t.Fatal(err)
+	}
+	if !r.closedByUs(pr.URL, &pr) {
+		t.Fatal("confirmed timestamp not recognized")
 	}
 }

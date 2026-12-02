@@ -18,7 +18,6 @@ const (
 	prSweepCap  = 10               // PRs looked at in one pass: the gh rate limit is shared
 	prClosedKey = "pr_closed:"     // + URL: when the runner closed this PR, so a run that continues it may reopen it
 	prTriedKey  = "pr_tried:"      // + task: when closing its PR last failed; the next try waits prDropGrace
-	prClockSkew = 5 * time.Minute  // between gh's closedAt and the runner's record of its own close
 	prSweptKey  = "pr_swept:"      // + task: the Dispatched of the run whose PR is settled
 )
 
@@ -224,11 +223,26 @@ func continuedNote(run *Run, old string) string {
 		strings.ToUpper(old), run.Branch, pr, run.Branch)
 }
 
-// closedByUs: the PR's last close is the runner's own (a person who reopened and closed it again moved closedAt).
+// Only GitHub-confirmed timestamps qualify; old local-clock records are ambiguous.
 func (r *Runner) closedByUs(url string, pr *PR) bool {
-	ours, err1 := time.Parse(time.RFC3339, r.Store.Meta(prClosedKey+url))
-	closed, err2 := time.Parse(time.RFC3339, pr.ClosedAt)
-	return err1 == nil && err2 == nil && ours.Sub(closed).Abs() < prClockSkew
+	saved, ok := strings.CutPrefix(r.Store.Meta(prClosedKey+url), "github:")
+	ours, err1 := time.Parse(time.RFC3339Nano, saved)
+	closed, err2 := time.Parse(time.RFC3339Nano, pr.ClosedAt)
+	return ok && err1 == nil && err2 == nil && ours.Equal(closed)
+}
+
+func (r *Runner) rememberPRClose(url, repo, branch string) error {
+	pr, err := PRView(r.Tools, url)
+	if err != nil {
+		return err
+	}
+	if pr.State != "CLOSED" || !ownedContinuationPR(pr, repo, branch) {
+		return fmt.Errorf("PR closed but its final ownership/state cannot be confirmed; automatic reopening disabled")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, pr.ClosedAt); err != nil {
+		return fmt.Errorf("PR close timestamp unavailable: %w", err)
+	}
+	return r.Store.SetMeta(prClosedKey+url, "github:"+pr.ClosedAt)
 }
 
 // adoptPR records on a new run the PR it continues: the open one of the re-filed branch, or one the runner closed
@@ -535,13 +549,19 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 			return called, "", nil
 		}
 	}
+	if err := r.Store.SetMeta(prClosedKey+url, ""); err != nil {
+		return called, "", err
+	}
 	if rc, _, errs := r.Tools.GH("", "pr", "close", url, "--comment", comment); rc != 0 {
 		failed("close %s: %s", url, firstLine(errs))
 		return
 	}
 	settled()
 	closed = url
-	_ = r.Store.SetMeta(prClosedKey+url, nowISO())
+	if rememberErr := r.rememberPRClose(url, run.Repo, run.Branch); rememberErr != nil {
+		err = rememberErr
+		r.printf("%s: close recorded remotely but recovery metadata failed: %v\n", run.Task, rememberErr)
+	}
 	if heldForOwner(run) { // else the next pass would read the close as the owner's and block the task again
 		r.endHeld(run)
 	}

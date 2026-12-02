@@ -289,12 +289,17 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	if current.Status != "cancelled" || current.GHRepo != t.GHRepo || taskBranch(current) != taskBranch(t) {
 		return "", nil
 	}
+	if err := r.Store.SetMeta(prClosedKey+pr, ""); err != nil {
+		return "", err
+	}
 	rc, _, errs := r.Tools.GH("", "pr", "close", pr, "-R", t.GHRepo, "-c",
 		"Closing: task "+t.ID+" was cancelled in hivemill, so no run will merge this PR. The branch is kept.")
 	if rc != 0 {
 		return pr, fmt.Errorf("gh pr close %s exited %d: %s", pr, rc, strings.TrimSpace(errs))
 	}
 	_ = r.Store.TaskPR(t.ID, pr, "")
-	_ = r.Store.SetMeta(prClosedKey+pr, nowISO())
+	if err := r.rememberPRClose(pr, t.GHRepo, taskBranch(t)); err != nil {
+		return pr, err
+	}
 	return pr, nil
 }
