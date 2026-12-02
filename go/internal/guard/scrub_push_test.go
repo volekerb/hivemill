@@ -5,9 +5,9 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -15,7 +15,7 @@ import (
 )
 
 // T-0887: checkPush (the pushed range: messages, identities, path names, added lines, image metadata) against
-// ci/public_text_guard.py on a repo that holds every case of the checker.
+// recorded ci/public_text_guard.py outputs on a real temporary Git repository.
 
 func pngChunk(name string, data []byte) []byte {
 	var b bytes.Buffer
@@ -61,7 +61,14 @@ func TestPushCheckMatchesPythonChecker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := func(args ...string) string { return runGit(t, dir, args...) }
+	clock := int64(1700000000)
+	g := func(args ...string) string {
+		clock++
+		stamp := fmt.Sprintf("%d +0000", clock)
+		t.Setenv("GIT_AUTHOR_DATE", stamp)
+		t.Setenv("GIT_COMMITTER_DATE", stamp)
+		return runGit(t, dir, args...)
+	}
 	commit := func(msg string, extra ...string) {
 		g(append(append([]string{}, extra...), "add", "-A")...)
 		g(append(append([]string{}, extra...), "commit", "-q", "--allow-empty", "-m", msg)...)
@@ -116,7 +123,13 @@ func TestPushCheckMatchesPythonChecker(t *testing.T) {
 	// identity and message of a commit
 	putFile(t, filepath.Join(dir, "x.txt"), []byte("x\n"))
 	g("add", "-A")
+	t.Setenv("GIT_AUTHOR_NAME", "Alice Real")
+	t.Setenv("GIT_AUTHOR_EMAIL", "alice@"+"realmail.test")
+	t.Setenv("GIT_COMMITTER_NAME", "Alice Real")
+	t.Setenv("GIT_COMMITTER_EMAIL", "alice@"+"realmail.test")
 	g("-c", "user.name=Alice Real", "-c", "user.email=alice@"+"realmail.test", "commit", "-q", "-m", "msg with "+dot("192", "168", "0", "9")+" and Acme.")
+	identity := strings.TrimSpace(g("rev-parse", "HEAD"))
+	ptHermeticGit(t) // restore clean identities for later commits
 	// a merge: what the side branch brings is reported once, what main brings in is not added by the merge
 	g("checkout", "-q", "-b", "side", "base")
 	putFile(t, filepath.Join(dir, "side.txt"), []byte("side zebracorp\n"))
@@ -128,8 +141,19 @@ func TestPushCheckMatchesPythonChecker(t *testing.T) {
 	commit("remove notes")
 	head := strings.TrimSpace(g("rev-parse", "HEAD"))
 	base := strings.TrimSpace(g("rev-parse", "base"))
-	cases := [][3]string{{dir, base, head}, {dir, base, "HEAD~3"}, {dir, head, head}, {dir, base, "side"}, {dir, "-x", head}, {dir, "nosuchrev", head}, {filepath.Join(dir, "missing"), base, head}}
-	res := runPyChecker(t, file, nil, cases)
+	cases := [][3]string{{dir, base, head}, {dir, base, "HEAD~3"}, {dir, head, head}, {dir, base, "side"}, {dir, "-x", head}, {dir, "nosuchrev", head}, {filepath.Join(dir, "missing"), base, head}, {dir, identity + "^", identity}}
+	raw, err := os.ReadFile("testdata/push_contracts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected []json.RawMessage
+	if err := json.Unmarshal(raw, &expected); err != nil {
+		t.Fatal(err)
+	}
+	if len(expected) != len(cases) {
+		t.Fatalf("expected %d range contracts, got %d", len(cases), len(expected))
+	}
+	normalize := strings.NewReplacer(dir, "<repo>", head, "<head>", base, "<base>")
 	loaded, err := loadTermsOrFail("")
 	if err != nil {
 		t.Fatal(err)
@@ -140,12 +164,12 @@ func TestPushCheckMatchesPythonChecker(t *testing.T) {
 	for i, c := range cases {
 		ids, gerr := checkPush(c[0], c[1], c[2], sc, allow)
 		var want any
-		if err := json.Unmarshal(res.Pushes[i], &want); err != nil {
+		if err := json.Unmarshal(expected[i], &want); err != nil {
 			t.Fatal(err)
 		}
 		var got any = stringSlice(ids)
 		if gerr != nil {
-			got = "usage: " + gerr.Error()
+			got = "usage: " + normalize.Replace(gerr.Error())
 		}
 		if gs, ok := got.([]any); ok && len(gs) > 0 {
 			hitCases++
@@ -165,51 +189,4 @@ func stringSlice(ids []string) []any {
 		out[i] = s
 	}
 	return out
-}
-
-// The live Git-range oracle remains until its dynamic repository cases migrate.
-const pyChecker = `
-import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("ptg", sys.argv[1] + "/ci/public_text_guard.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-req = json.load(sys.stdin)
-terms = mod.load_terms_or_fail({"` + termsVar + `": req["terms"]})
-out = {"texts": [[h[0] for h in mod.check_text(t, terms)] for t in (req.get("texts") or [])], "pushes": []}
-for repo, base, head in (req.get("pushes") or []):
-    try:
-        out["pushes"].append([h[0] for h in mod.check_push(repo, base, head, terms)])
-    except mod.UsageError as e:
-        out["pushes"].append("usage: " + str(e))
-json.dump(out, sys.stdout)
-`
-
-type pyResult struct {
-	Texts  [][]string        `json:"texts"`
-	Pushes []json.RawMessage `json:"pushes"`
-}
-
-func runPyChecker(t *testing.T, terms string, texts []string, pushes [][3]string) pyResult {
-	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := json.Marshal(map[string]any{"terms": terms, "texts": texts, "pushes": pushes})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("python3", "-I", "-c", pyChecker, root)
-	cmd.Stdin = bytes.NewReader(req)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("python checker: %v\n%s", err, stderr.String())
-	}
-	var res pyResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("python checker output: %v\n%s", err, out)
-	}
-	return res
 }

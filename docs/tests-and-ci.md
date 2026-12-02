@@ -201,5 +201,8 @@ allow/block cases. No extraction-policy checks or expected replay results change
 Guard allowlist and text-scanner tests compare the unchanged corpus against
 recorded reference results without launching Python: 350 Unicode allowlist cases,
 seven invalid-UTF-8 errors, the existing text corpus and 2,500 deterministic mixes.
-Input digests bind every record to the exact cases. The separate real-Git
-push-range oracle remains pending migration; no push assertions are removed.
+Input digests bind every record to the exact cases. The real-Git push-range test also uses recorded results: seven original ranges
+and one isolated identity range, with deterministic commit dates. It still
+creates real commits, merges and image metadata and compares complete hit/error
+results; only temporary paths and commit IDs are normalized. No push assertions
+are removed.
