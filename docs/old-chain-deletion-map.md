@@ -621,3 +621,26 @@ The remaining setup/iOS plugin tests import the same unchanged Python linter
 from `_skill_lint.py`; it has no harness import. That helper must remain until
 those callers migrate. Only test-command references in the authoring guide and
 goal-plugin README change; no SKILL.md, role prompt, or vendored content changes.
+
+
+### Native setup and iOS plugin contracts
+
+Removed `test_hivemill_plugin.py` (27 methods), its timing entry, and the temporary
+`_skill_lint.py` helper after migrating the remaining caller. The original suite
+passed all 27 methods before this migration (including its Node integration run).
+Four native tests in `guard/hivemill_plugin_test.go` retain the behavior:
+
+- Manifests: marketplace/plugin identity, authors, description, commit tracking,
+  installer presence, no hooks/MCP/root skills, and secret-prefix exclusions.
+- Setup: native skill lint, exact safety text, forbidden text and detector case,
+  installer flags, line budget, allowed tools, login instructions, fresh-machine
+  guidance, scout defaults, and package-report wording.
+- iOS skill/docs: native lint, exact safety rules, allowed tools, model invocation,
+  line budget, secret exclusions, all ten exit codes, every actual help flag,
+  required operational guidance, and every example configuration key.
+- Node integration: actual Node >=20 `--test` run over every release test file;
+  five-minute bound and TAP zero-failure check. Missing tools fail under CI;
+  local missing-tool skips retain the previous policy. Bash help is bounded too.
+
+The native authoring helper is reused. No SKILL.md, manifest, release script,
+Node test, or role content changes; only the README test command changes.
