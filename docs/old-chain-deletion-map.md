@@ -1017,3 +1017,17 @@ GitHub. `TestPrepareCloneRestoresPrePushHook` checks executable native hook
 installation and restoration after deletion. The hook protocol and scanner also
 retain the standalone checker tests. This removes one legacy harness consumer;
 it does not retire the remaining Python harness or its runtime callers.
+
+
+## Native image push contracts
+
+The 11 `ImageBlobTests` methods in `tests/test_public_text_guard.py` are replaced
+by 25 native cases in `TestImagePushContracts`. Each commits real blobs and
+scans the pushed range. Coverage includes PNG pixel exclusion, text/compressed
+text/EXIF/palette payloads, corrupt CRC and compressed text, unknown chunks,
+trailing data, disguised text and unknown binary files; GIF extensions; JPEG
+comments, APP1 and metadata after entropy-coded data; WebP pixels, EXIF and ICCP.
+Commit messages, author identity, paths and adjacent text remain scanned even
+when images are clean. Findings must not expose the synthetic owner term.
+Native JPEG finding labels now include the marker, matching the old diagnostic.
+The remaining text, ref and history Python tests stay until separately migrated.

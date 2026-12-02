@@ -442,7 +442,7 @@ func jpegPayloads(blob []byte) ([]payload, bool) {
 			return nil, false
 		}
 		if marker == 0xfe || (marker >= 0xe1 && marker <= 0xef) { // comment and APP1..APP15 (EXIF, XMP, ...) carry text
-			out = append(out, payload{"segment", blob[pos+4 : pos+2+n]})
+			out = append(out, payload{"segment " + strconv.FormatUint(uint64(marker), 16), blob[pos+4 : pos+2+n]})
 		}
 		pos += 2 + n
 		if marker == 0xda { // entropy-coded data: skip to the next real marker (not stuffing, RSTn or fill)

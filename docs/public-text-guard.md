@@ -67,6 +67,8 @@ run time, or private data that has no fixed shape. Review is still the last line
 
 `tests/test_public_text_guard.py` runs `tests/fixtures/public_text_corpus.json` through the CLI and the API. The corpus
 holds templates (for example `{HOME}`, `{GHP}`) that the test expands, so the repo itself adds no scrub hits.
+Image push contracts run natively in `go/internal/guard/image_push_contract_test.go`,
+including metadata after JPEG pixel data and fallback scanning of corrupt images.
 
 ## Pre-push hook (T-0696)
 
