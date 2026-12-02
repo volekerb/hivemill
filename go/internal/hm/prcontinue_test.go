@@ -579,3 +579,50 @@ func TestPRCloseRechecksTaskAfterRemoteRead(t *testing.T) {
 		})
 	}
 }
+
+type unreadablePRRunStore struct{ Store }
+
+func (s unreadablePRRunStore) Run(string) (*Run, error) {
+	return nil, fmt.Errorf("run storage unavailable")
+}
+
+func TestNoRunPRCloseRefusesUncertainOwnership(t *testing.T) {
+	for _, mode := range []string{"lock unavailable", "run unreadable", "task requeued"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s := testRunner(t, "")
+			cancelTask(t, s, "T-0001")
+			task, err := s.Task("T-0001")
+			if err != nil {
+				t.Fatal(err)
+			}
+			closes := 0
+			r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+				if args[1] == "list" {
+					if mode == "task requeued" {
+						setStatus(t, s, task.ID, "todo")
+					}
+					return 0, "https://github.com/zz-test/www/pull/9\n", ""
+				}
+				if args[1] == "close" {
+					closes++
+				}
+				return 0, "", ""
+			}
+			if mode == "lock unavailable" {
+				if err := os.MkdirAll(filepath.Join(r.Env.StateDir(), "locks", prLock+".lock"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "run unreadable" {
+				r.Store = unreadablePRRunStore{r.Store}
+			}
+			closed, err := r.CloseTaskPR(task)
+			if closes != 0 || closed != "" {
+				t.Fatalf("closed with %s: %q, err=%v", mode, closed, err)
+			}
+			if mode != "task requeued" && err == nil {
+				t.Fatal("missing error")
+			}
+		})
+	}
+}

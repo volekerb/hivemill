@@ -109,6 +109,7 @@ func TestRetryBriefKeepsThePR(t *testing.T) {
 func TestCloseTaskPR(t *testing.T) {
 	r, s, _ := plannerRunner(t, "")
 	id := refileAdd(t, s, "zz-test task", "todo", "[]")
+	setStatus(t, s, id, "cancelled")
 	tk, _ := s.Task(id)
 	var calls []string
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {

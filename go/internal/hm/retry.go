@@ -242,19 +242,45 @@ func retryBrief(attempt int, old *Run, branch, pr, note string) string {
 // CloseTaskPR closes the open PR of a cancelled task with a comment, keeping the branch ("" = none was closed). The
 // close is recorded as the runner's own, so a re-file reopens that PR, and a PR another run works on stays open.
 func (r *Runner) CloseTaskPR(t *Task) (string, error) {
-	if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval {
+	run, err := r.Store.Run(t.ID)
+	if err != nil {
+		return "", err
+	}
+	if run != nil {
+		if run.Eval {
+			return "", fmt.Errorf("%w: evaluation PR lifecycle is managed separately", ErrRefused)
+		}
 		_, closed, err := r.closePR(run, t.ID+" was cancelled.", "")
 		return closed, err
+	}
+	own := r.lock(t.ID, false)
+	if own == nil {
+		return "", fmt.Errorf("%w: cannot acquire task lock; PR left open", ErrRefused)
+	}
+	defer own.Close()
+	if current, err := r.Store.Run(t.ID); err != nil {
+		return "", err
+	} else if current != nil {
+		return "", fmt.Errorf("%w: run appeared during cancellation; retry after checking its state", ErrRefused)
 	}
 	pr := r.TaskPR(t)
 	if pr == "" {
 		return "", nil
 	}
-	if l := r.lock(prLock, true); l != nil {
-		defer l.Close()
+	l := r.lock(prLock, true)
+	if l == nil {
+		return "", fmt.Errorf("%w: cannot acquire PR coordination lock; PR left open", ErrRefused)
 	}
+	defer l.Close()
 	if user, err := r.branchUser(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || user != "" {
 		return "", err
+	}
+	current, err := r.Store.Task(t.ID)
+	if err != nil {
+		return "", err
+	}
+	if current.Status != "cancelled" || current.GHRepo != t.GHRepo || taskBranch(current) != taskBranch(t) {
+		return "", nil
 	}
 	rc, _, errs := r.Tools.GH("", "pr", "close", pr, "-R", t.GHRepo, "-c",
 		"Closing: task "+t.ID+" was cancelled in hivemill, so no run will merge this PR. The branch is kept.")
