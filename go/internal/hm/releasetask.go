@@ -231,14 +231,16 @@ func (r *Runner) startRelease(t *Task) error {
 
 // startReleases starts the release tasks that are ready. They take no session slot and no model usage, so neither the run
 // caps nor the usage floors hold them.
-func (r *Runner) startReleases() {
+func (r *Runner) startReleases() { r.startReleasesFor(func(string) bool { return true }) }
+
+func (r *Runner) startReleasesFor(mine func(string) bool) {
 	cands, err := r.Candidates()
 	if err != nil {
 		r.printf("releases: %v\n", err)
 		return
 	}
 	for _, t := range cands {
-		if t.Kind != KindRelease || r.ProjectDraining(t.Project) {
+		if t.Kind != KindRelease || r.ProjectDraining(t.Project) || !mine(t.Project) {
 			continue
 		}
 		if err := r.Start(t.ID); err != nil {

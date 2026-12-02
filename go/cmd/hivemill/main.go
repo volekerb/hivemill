@@ -4,6 +4,7 @@
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
 //	hivemill run stop T-1234
+//	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
 //	hivemill gate hook             Stop hook of a task session (reads the hook JSON on stdin)
 //	hivemill gate T-1234           run the gate checks of a run now and print them
 //	hivemill judge hook            Stop hook of a judge session
@@ -31,6 +32,7 @@
 //	hivemill standby check --from HOST[:DIR]  restore the primary's newest snapshot into a temp home and read it
 //	hivemill health [--alert]      exit 0 when the last good pass is recent and obs answers; --alert raises the rate-limited alerts
 //	hivemill drain [--status|--project ID] | resume [--project ID]   no new dispatch while active runs finish / lift it
+//	hivemill release promote       make the running edge binary the stable one, after 24 h clean
 //	hivemill backup | restore <snapshot> [--dry-run]   VACUUM INTO snapshots with retention, checked restore
 //	hivemill clean [--dry-run]     free disk on every machine: ended worktrees, Go caches, tmp, DerivedData, Maestro, transcripts
 //	hivemill planner start|stop|status|wake [REASON]   the planner session (keeps ready queues full; woken by the daemon)
@@ -79,7 +81,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	}
 	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | goal new|list|show|tokens|edit|close|status | " +
-		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | " +
+		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
@@ -165,6 +167,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			return 3
 		}
 	}
+	if bin := stableStep(r, args, env.Actor); bin != "" {
+		if code, started := runStable(bin, env.Home, args, stdin, stdout, stderr); started {
+			if hook && code != 0 { // a hook blocks by its output; a crash (a Go panic exits 2) must not block the session
+				hookLog(env, fmt.Sprintf("stable binary: exit %d", code))
+				return 0
+			}
+			return code
+		}
+	}
 	switch args[0] {
 	case "release-run": // the detached job of a release task (hm.startRelease)
 		if !taskRe.MatchString(arg(1)) {
@@ -190,6 +201,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		switch a := arg(1); {
 		case a == "":
 			err = r.Pass(true)
+		case a == "--project" && (len(args) == 3 || (len(args) == 4 && arg(3) == "--no-start")):
+			// The daemon may stop while this pass still runs: it finishes its steps. Notify, not Ignore: an ignored
+			// signal would be inherited by every git, gh and gate command. The pass ends itself at the limit, so a hung
+			// one that no daemon watches releases its lock.
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+			defer time.AfterFunc(r.StablePassLimit(arg(2)), func() { os.Exit(1) }).Stop()
+			if err = r.PassProject(arg(2), len(args) == 3); errors.Is(err, hm.ErrPassSkipped) {
+				return hm.ExitPassSkipped
+			}
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
 		case a == "status" && arg(2) == "":
@@ -386,6 +406,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		default:
 			fmt.Fprintln(stderr, "usage: hivemill resume [--project ID]")
 			return 2
+		}
+	case "release":
+		if len(args) != 2 || arg(1) != "promote" {
+			fmt.Fprintln(stderr, "usage: hivemill release promote")
+			return 2
+		}
+		var p string
+		if p, err = r.Promote(time.Now()); err == nil {
+			fmt.Fprintf(stdout, "stable: %s\n", p)
 		}
 	case "clean":
 		if len(args) > 2 || (len(args) == 2 && args[1] != "--dry-run") {

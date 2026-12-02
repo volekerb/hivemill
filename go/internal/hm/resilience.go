@@ -263,6 +263,9 @@ func sdNotify(state string) {
 // watchdog ping after each pass. Only one daemon runs per factory home: its flock on this machine and its daemon lock
 // (daemonlock.go) across machines.
 func (r *Runner) Daemon(ctx context.Context) error {
+	if r.runningStable() {
+		return fmt.Errorf("%w: run the daemon with the edge binary; stable requires run --project ID", ErrRefused)
+	}
 	l := r.lock("daemon", false)
 	if l == nil {
 		return fmt.Errorf("%w: another hivemill daemon holds the lock", ErrRefused)
@@ -278,6 +281,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
 	if err := r.WriteGuardExport(time.Now()); err != nil { // at start, even when another process holds the pass lock
 		r.printf("guard export: %v\n", err)
 	}
@@ -289,6 +293,14 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	sdNotify("READY=1")
 	// an enabled planner's terminal exists before the first pass starts any session; wakes wait for that pass
 	started := r.plannerKeep(time.Now(), true, false)
+	self, err := SelfBinary()
+	sum := ""
+	if err == nil {
+		sum, _, err = fileSum(self) // the build this process started with
+	}
+	if err != nil {
+		r.printf("edge build record: %v\n", err)
+	}
 	for {
 		if err := r.refreshDaemonLock(host, time.Now()); errors.Is(err, ErrRefused) { // another host took over
 			sdNotify("STOPPING=1")
@@ -296,7 +308,18 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		} else if err != nil { // a full disk or a brief I/O error does not stop the runner
 			r.printf("daemon lock: %v\n", err)
 		}
-		if err := r.Pass(true); err != nil {
+		if sum != "" {
+			r.edgePassStart(self, sum, time.Now())
+		}
+		err := r.Pass(true)
+		switch {
+		case sum == "":
+		case r.passSkipped:
+			r.edgePassSkipped()
+		default:
+			r.edgePassEnd(err != nil || r.stepErrs > 0, time.Now())
+		}
+		if err != nil {
 			r.printf("pass: %v\n", err)
 		} else {
 			_ = r.Heartbeat(time.Now())

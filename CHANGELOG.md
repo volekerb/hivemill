@@ -57,6 +57,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Added
 
+- **Stable runner channel per project and per-project drain.** `project.<id>.channel` is `edge` or `stable`; a stable project's pass runs through the stable binary, which `hivemill release promote` updates only after 24 hours clean on edge. `hivemill drain --project` and `resume --project` stop and restart starts for one project. The stable binary dir is a guard protected tree (T-2085).
+
 - **The obs API lists the factory's limits.** `GET /api/obs/v1/limits` gives the spending caps, usage stops, capacity, patience, models and housekeeping settings with their defaults, the current reading against each, and the `hivemill config` command that changes it. Read only; keys that can hold a command or an address are left out.
 
 - **The Now page of `hivemill obs` opens with what waits for the owner.** A count, each held run and open question with its title, reason and PR button, the factory in one line, and a list of failed and stuck runs worth a look. The Running table shows task titles. See [docs/hivemill-observability.md](docs/hivemill-observability.md).
