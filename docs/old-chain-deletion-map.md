@@ -1409,3 +1409,18 @@ and missing path arguments; it now also checks simultaneous tree/history modes.
 Those existing assertions are reused rather than duplicated. The retained Python
 scanner suite falls from 38 to 30 tests. Runtime scanner code is unchanged;
 remaining pattern and repository-asset checks stay in Python.
+
+### Native indexed owner-term masking
+
+Nine `NewPatternTests` methods move to native coverage. The command tests in
+`go/cmd/ci-scrub-scan/masking_contracts_test.go` verify stable sorted term indexes,
+masked path/content locations, overlapping email findings, history paths, short
+whole-word versus long substring matching, and suppression of full values and
+eight-character prefixes across mixed secret findings. For positive owner-term
+cases, stdout and stderr must not expose the tested term prefixes.
+
+`TestCIMaskAndHide` also exercises an owner term whose span exactly equals an
+email finding, preserving the direct masking regression without adding another
+command fixture. The Python scanner suite falls from 30 to 21 tests; other
+patterns and repository-specific asset contracts remain. Scanner runtime code
+and policy are unchanged.

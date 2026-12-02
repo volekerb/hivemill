@@ -70,6 +70,10 @@ func TestCISpansAgreeWithGuardCounts(t *testing.T) {
 }
 
 func TestCIMaskAndHide(t *testing.T) {
+	addr := "ab" + "@" + "x.io"
+	if got := newCIScanner([]string{addr}, false).hideAll(addr); strings.Contains(got, "ab"+"@") {
+		t.Fatalf("equal owner/email spans expose term: %q", got)
+	}
 	sc := newCIScanner([]string{"Zorbulonic", "qux"}, true)
 	for in, want := range map[string]string{"": "***", "a": "***", "abcd": "ab***", "abcdefgh": "abcd***", "\u0663\u0663\u0663\u0663\u0663": "\u0663\u0663***"} {
 		if got := ciMask(in); got != want {
