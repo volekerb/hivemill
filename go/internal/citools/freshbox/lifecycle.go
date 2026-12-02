@@ -141,7 +141,7 @@ func VerifyRuntime(ctx context.Context, h RuntimeHost, o Ownership, port int) (s
 		live := planner.Code == 0 && !planner.Truncated && strings.HasPrefix(planner.Output, "planner on, terminal live ")
 		if live && health.Code == 0 {
 			if runtimePages(ctx, h, base) == nil {
-				return state, nil
+				return state, ctx.Err()
 			}
 		}
 		h.Sleep(time.Second)
