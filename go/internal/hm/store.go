@@ -855,19 +855,28 @@ var GoalStatuses = []string{"proposed", "planning", "active", "blocked", "done",
 
 // NewGoal files an active goal in an existing project with the next free G-NNN id.
 func (s *SQLite) NewGoal(project, title, intent, criteria string, priority int) (string, error) {
+	return s.newGoal(s.db, project, title, intent, criteria, priority)
+}
+
+type goalWriter interface {
+	QueryRow(string, ...any) *sql.Row
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func (s *SQLite) newGoal(q goalWriter, project, title, intent, criteria string, priority int) (string, error) {
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM projects WHERE id=?`, project).Scan(&n); err != nil {
+	if err := q.QueryRow(`SELECT count(*) FROM projects WHERE id=?`, project).Scan(&n); err != nil {
 		return "", err
 	}
 	if n == 0 {
 		return "", fmt.Errorf("%w: no project %s (`hivemill project add`)", ErrRefused, project)
 	}
 	var max sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM goals WHERE id LIKE 'G-%'`).Scan(&max); err != nil {
+	if err := q.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM goals WHERE id LIKE 'G-%'`).Scan(&max); err != nil {
 		return "", err
 	}
 	id := fmt.Sprintf("G-%03d", max.Int64+1)
-	_, err := s.db.Exec(`INSERT INTO goals(id,project_id,title,intent,success_criteria,status,priority,requested_by,created,updated)
+	_, err := q.Exec(`INSERT INTO goals(id,project_id,title,intent,success_criteria,status,priority,requested_by,created,updated)
 		VALUES(?,?,?,NULLIF(?,''),NULLIF(?,''),'active',?,'owner',?,?)`, id, project, title, intent, criteria, priority, s.now(), s.now())
 	return id, err
 }
@@ -935,8 +944,21 @@ func (s *SQLite) AddReleaseTask(goal, title, spec, status, dependsOn string, pri
 }
 
 func (s *SQLite) addTask(goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf string, release bool) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	id, err := s.addTaskTx(tx, goal, title, spec, acceptance, status, dependsOn, priority, refileOf, release)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+func (s *SQLite) addTaskTx(tx *sql.Tx, goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf string, release bool) (string, error) {
 	var n int
-	if err := s.db.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, goal).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, goal).Scan(&n); err != nil {
 		return "", err
 	}
 	if n == 0 {
@@ -946,15 +968,10 @@ func (s *SQLite) addTask(goal, title, spec, acceptance, status, dependsOn string
 		dependsOn = "[]"
 	}
 	var max sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM tasks WHERE id LIKE 'T-%'`).Scan(&max); err != nil {
+	if err := tx.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM tasks WHERE id LIKE 'T-%'`).Scan(&max); err != nil {
 		return "", err
 	}
 	id := fmt.Sprintf("T-%04d", max.Int64+1)
-	tx, err := s.db.Begin() // a task is never filed without its re-file link
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,role,status,depends_on,created,updated,priority)
 		VALUES(?,?,?,?,?,'coder',?,?,?,?,?)`, id, goal, title, spec, acceptance, status, dependsOn, s.now(), s.now(), priority); err != nil {
 		return "", err
@@ -969,7 +986,7 @@ func (s *SQLite) addTask(goal, title, spec, acceptance, status, dependsOn string
 			return "", err
 		}
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // Tasks lists tasks of one goal and/or one status ("" = any), by id.
@@ -1213,4 +1230,30 @@ func (s *SQLite) LiveReleases() ([]string, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// AddReleaseBucketTask creates the recurring goal and its task atomically.
+// A refused task cannot leave an empty active goal for the planner to refill.
+func (s *SQLite) AddReleaseBucketTask(project, title, spec, status, depends string, priority int) (string, string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", "", err
+	}
+	defer tx.Rollback()
+	var goal string
+	err = tx.QueryRow(`SELECT id FROM goals WHERE project_id=? AND title='Releases' AND intent='release builds' AND status='active' ORDER BY id LIMIT 1`, project).Scan(&goal)
+	if errors.Is(err, sql.ErrNoRows) {
+		goal, err = s.newGoal(tx, project, "Releases", "release builds", "", 2)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	id, err := s.addTaskTx(tx, goal, title, spec, "", status, depends, priority, "", true)
+	if err != nil {
+		return "", "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", err
+	}
+	return id, goal, nil
 }

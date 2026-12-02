@@ -818,3 +818,59 @@ func TestReleaseBucketDoesNotRequestCodingOrGoalClosure(t *testing.T) {
 		t.Fatalf("mixed goal lost coding planning: %v", levels)
 	}
 }
+
+func TestReleaseBucketAndTaskAreAtomic(t *testing.T) {
+	_, s, _ := plannerRunner(t, "owner")
+	reject := func() {
+		t.Helper()
+		if _, err := s.db.Exec(`CREATE TRIGGER reject_release_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'test refusal'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int) {
+		t.Helper()
+		goals, err := s.Goals("active")
+		if err != nil || len(goals) != want {
+			t.Fatalf("active goals=%v err=%v want=%d", goals, err, want)
+		}
+	}
+	reject()
+	if _, _, err := s.AddReleaseBucketTask("www", "release", "", "todo", "[]", 1); err == nil {
+		t.Fatal("refused task succeeded")
+	}
+	count(1)
+	if _, err := s.db.Exec(`DROP TRIGGER reject_release_task`); err != nil {
+		t.Fatal(err)
+	}
+	id, goal, err := s.AddReleaseBucketTask("www", "release", "", "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count(2)
+	task, err := s.Task(id)
+	if err != nil || task.Kind != KindRelease || task.Goal != goal {
+		t.Fatalf("missing release task: %+v %v", task, err)
+	}
+	_, second, err := s.AddReleaseBucketTask("www", "second release", "", "draft", "[]", 1)
+	if err != nil || second != goal {
+		t.Fatalf("did not reuse bucket: %s %v", second, err)
+	}
+	count(2)
+	reject()
+	if _, _, err := s.AddReleaseBucketTask("www", "refused release", "", "todo", "[]", 1); err == nil {
+		t.Fatal("refused insertion succeeded")
+	}
+	count(2)
+	tasks, err := s.Tasks(goal, "")
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("failed insertion changed existing bucket: %v %v", tasks, err)
+	}
+}
+
+func TestReleaseManualClosureDoesNotClaimUpload(t *testing.T) {
+	row := Row{Outcome: "FAIL: previous attempt"}
+	row.apply(Event{Event: "release.closed"})
+	if row.Outcome != "closed manually" || !terminalEvents["release.closed"] {
+		t.Fatalf("closure outcome=%q terminal=%v", row.Outcome, terminalEvents["release.closed"])
+	}
+}

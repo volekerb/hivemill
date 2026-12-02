@@ -560,8 +560,6 @@ func depsJSON(v string) (string, error) {
 }
 
 // releaseGoal is the title of the goal a release task goes to when no --goal is named.
-const releaseGoal = "Releases"
-
 // addRelease files a release task of the project, in the named goal or in the project's active "Releases" goal.
 func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, prio int) (string, string, error) {
 	if project == "" || !projectExists(s, project) {
@@ -573,6 +571,12 @@ func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, p
 		return "", "", fmt.Errorf("%w: project %s has no release_cmd (`hivemill project profile %s --release-cmd CMD`)",
 			hm.ErrRefused, project, project)
 	}
+	if title == "" {
+		title = "release build of " + project
+	}
+	if goal == "" {
+		return s.AddReleaseBucketTask(project, title, spec, status, deps, prio)
+	}
 	if goal != "" {
 		g, err := s.Goal(goal)
 		if err != nil {
@@ -581,25 +585,8 @@ func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, p
 		if g.Project != project {
 			return "", "", fmt.Errorf("%w: goal %s is not of project %s", hm.ErrRefused, goal, project)
 		}
-	} else {
-		goals, err := s.Goals("active")
-		if err != nil {
-			return "", "", err
-		}
-		for _, g := range goals {
-			if g.Project == project && g.Title == releaseGoal {
-				goal = g.ID
-			}
-		}
-		if goal == "" {
-			if goal, err = s.NewGoal(project, releaseGoal, "release builds", "", 2); err != nil {
-				return "", "", err
-			}
-		}
 	}
-	if title == "" {
-		title = "release build of " + project
-	}
+
 	id, err := s.AddReleaseTask(goal, title, spec, status, deps, prio)
 	return id, goal, err
 }
@@ -919,6 +906,20 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		if err := s.UpdateTask(id, set); err != nil {
 			return fail(stderr, err)
+		}
+		if t.Kind == hm.KindRelease && stChanged {
+			event := ""
+			if newStatus == "done" {
+				event = "release.closed"
+			}
+			if newStatus == "cancelled" {
+				event = "task.cancelled"
+			}
+			if event != "" {
+				if err := r.Log.Emit(event, nil, hm.Event{TaskID: id, GoalID: t.Goal, Project: t.Project, Data: map[string]any{"status": newStatus, "manual": true}}); err != nil {
+					return fail(stderr, err)
+				}
+			}
 		}
 		fmt.Fprintf(stdout, "%s updated (%s), status %s\n", id, strings.Join(sortedKeys(set), ", "), newStatus)
 		repoint(r, stderr)

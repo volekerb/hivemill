@@ -179,6 +179,8 @@ func (x *Row) apply(e Event) {
 		x.Outcome = "cancelled"
 	case "release.started":
 		x.Outcome = "open"
+	case "release.closed":
+		x.Outcome = "closed manually"
 	case "release.done":
 		x.Outcome = "released"
 	case "release.failed":

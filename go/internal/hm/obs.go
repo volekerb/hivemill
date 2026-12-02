@@ -333,7 +333,7 @@ func (o *Obs) OpenAsks(me string, local map[string]int, ok bool) map[string]int 
 }
 
 var terminalEvents = map[string]bool{"pr.merged": true, "task.failed": true, "task.cancelled": true, "eval.done": true,
-	"pr.reverted": true, "release.done": true, "release.failed": true}
+	"pr.reverted": true, "release.done": true, "release.failed": true, "release.closed": true}
 
 // TaskKey is machine/task.
 func TaskKey(machine, task string) string { return machine + "/" + task }
