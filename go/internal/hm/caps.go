@@ -140,6 +140,7 @@ func cfgFloat(s Store, key string) (float64, bool) {
 
 // Caps is the state of every dispatch cap at one moment.
 type Caps struct {
+	daily           dailyUsage
 	Usage           Usage
 	Active          int  // unfinished runs now (Active)
 	Probe           bool // set by DispatchBlock: the usage reading is stale, but one probe run may refresh it
@@ -154,6 +155,7 @@ type Caps struct {
 func (r *Runner) ReadCaps(now time.Time) Caps {
 	c := Caps{Usage: r.newestUsage(now), MemMB: MemAvailableMB(), MemMin: cfgInt(r.Store, "mem_floor_mb"),
 		TodayUSD: map[string]float64{}}
+	c.daily = dailyUsageAt(r.Store, c.Usage, now)
 	c.DayCap, c.HasDay = cfgFloat(r.Store, "project_daily_budget_usd")
 	c.WeekCap, c.HasWeek = cfgFloat(r.Store, "weekly_budget_usd")
 	runs, _ := r.Store.Runs()
@@ -198,6 +200,9 @@ func (r *Runner) ReadCaps(now time.Time) Caps {
 // DispatchBlock says why no new run may start now ("" = it may). Active runs are never stopped by these caps.
 func (c *Caps) DispatchBlock(s Store, project string) string {
 	c.Probe = false
+	if why := c.daily.block(); why != "" {
+		return why
+	}
 	if why := c.UsageUnknown(s); why != "" {
 		if c.probeAllowed(s) {
 			c.Probe = true // one run may start; it renders a status line and so refreshes the reading
@@ -238,6 +243,16 @@ func (c Caps) Header(s Store) string {
 		usage += ", UNKNOWN: " + why + "; dispatch held"
 	}
 	usage += ")"
+	if c.daily.limit > 0 {
+		if c.daily.Ready {
+			usage += fmt.Sprintf(", daily usage %.1f / %.1f percentage points", c.daily.Peak-c.daily.Base, c.daily.limit)
+		} else {
+			usage += ", daily usage: waiting for baseline"
+		}
+	}
+	if c.daily.problem != "" {
+		usage += ", daily usage: " + c.daily.problem
+	}
 	today := 0.0
 	for _, v := range c.TodayUSD {
 		today += v

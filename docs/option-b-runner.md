@@ -111,6 +111,8 @@ None of these guards changes a config key.
 | `upstream_goal` | empty | the factory runner's goal that `upstream add` files under |
 | `max_five_hour_pct` | `92` | a fresh (under 3 h old) plan 5-hour usage reading at or over this holds new runs; same file and meaning as the old pipeline (`~/.claude/usage-limits.json`) |
 | `max_seven_day_pct` | `95` | the same for the 7-day usage |
+| `max_day_pct` | empty | owner-only daily increase in weekly quota percentage points; [daily usage cap](daily-usage-cap.md) |
+| `day_start_hour` | `8` | owner-only local hour at which the daily quota baseline rolls over |
 | `mem_floor_mb` | `1024` | MemAvailable below this holds new runs |
 | `usage_max_age_s` | `600` | a usage reading older than this is unknown and holds new runs |
 | `usage_require_5h` | `on` | an empty 5-hour field is unknown and holds new runs; `off` accepts a plan that reports no 5-hour window |

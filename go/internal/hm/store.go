@@ -445,6 +445,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 			return err
 		}
 	}
+	if err := checkDailyUsageCfg(key, value); err != nil {
+		return err
+	}
 	if err := checkWorkflowCfg(key, value); err != nil {
 		return err
 	}
