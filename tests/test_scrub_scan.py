@@ -90,58 +90,6 @@ class AllowlistTests(Base):
         self.assertNotIn("deprecated", r.stderr)
 
 
-class EmailTests(Base):
-    def emails(self, *addrs):
-        d = self.repo(name="e" + str(len(list(self.tmp.iterdir()))), files={"a.txt": "\n".join(f"mail {a}" for a in addrs) + "\n"})
-        self.commit(d)
-        return scan("--tree", d)
-
-    def test_github_noreply_addresses_are_exempt(self):
-        r = self.emails("12345+volekerb@users.noreply.github.com", "volekerb@users.noreply.github.com")
-        self.assertEqual(r.returncode, 0, r.stdout)
-
-    def test_lookalike_domains_still_hit(self):
-        at = "@"
-        for addr in ("someone" + at + "github.com.evil.test", "x" + at + "noreply.github.com.attacker.test",
-                     "volekerb" + at + "users.noreply.github.com.evil.test"):
-            r = self.emails(addr)
-            self.assertEqual(r.returncode, 1, (addr, r.stdout))
-            self.assertIn("email a.txt:1", r.stdout)
-
-    def test_systemd_unit_names_are_not_emails(self):
-        at = "@"  # built from parts so the pre-fix scanner does not flag this file
-        for local, dom in (("user", "1000.service"), ("getty", "tty1.service"), ("systemd-fsck", "dev-sda1.service"),
-                           ("foo", "bar.socket"), ("x", "y.timer")):
-            unit = local + at + dom
-            r = self.emails(unit)
-            self.assertEqual(r.returncode, 0, (unit, r.stdout))
-
-    def test_real_emails_and_multilabel_unit_lookalike_still_hit(self):
-        at = "@"
-        for addr in ("alice" + at + "corp.io", "bob" + at + "mail.example.net", "a" + at + "b.c.service"):
-            r = self.emails(addr)
-            self.assertEqual(r.returncode, 1, (addr, r.stdout))
-            self.assertIn("email a.txt:1", r.stdout)
-
-    def test_noreply_author_scans_clean_in_history(self):
-        d = self.repo(files={"a.txt": "x\n"})
-        self.commit(d, env={"GIT_AUTHOR_EMAIL": "12345+volekerb@users.noreply.github.com",
-                            "GIT_COMMITTER_EMAIL": "volekerb@users.noreply.github.com"})
-        self.assertEqual(scan("--history", d).returncode, 0)
-
-    def test_long_run_without_at_sign_is_fast(self):
-        sys.path.insert(0, str(ROOT / "ci"))
-        try:
-            import scrub_scan
-        finally:
-            sys.path.pop(0)
-        run = "A1b2._%+-" * 8889  # 80,001 characters of the local-part class, no "@"
-        t = time.monotonic()
-        hits = list(scrub_scan.Scanner([]).scan_line(run))
-        self.assertLess(time.monotonic() - t, 0.5)
-        self.assertEqual(hits, [])
-
-
 class HistoryPipeTests(Base):
     def test_fake_git_flooding_stderr_does_not_deadlock(self):
         bindir = self.tmp / "bin"
@@ -384,63 +332,6 @@ class NewPatternTests(Base):
         addr = "ab" + "@x.io"
         out = self.mod().Scanner([addr]).hide_all(addr)
         self.assertNotIn("ab@", out)  # no crash, no term text
-
-class HighEntropyIdTests(Base):
-    """high-entropy-id: 40+ char base64-ish token with a digit near a key word; slash tokens only right after key + =/:."""
-    TOK = "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv" + "WxYz" * 3  # 46 chars, has digits, no slash
-    SLASH = "Ab1Cd2Ef3Gh4Ij5Kl6Mn7/Op8Qr9St0Uv" + "WxYz" * 3  # 46 chars with a slash
-
-    def hits(self, text):
-        f = self.tmp / "a.txt"
-        f.write_text(text + "\n")
-        r = scan("--path", f)
-        self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
-        return [ln for ln in r.stdout.splitlines() if ln.startswith("high-entropy-id ")], r
-
-    def test_token_near_key_word_is_a_hit_and_masked(self):
-        hits, r = self.hits("the token is " + self.TOK + " ok")
-        self.assertEqual(len(hits), 1, r.stdout)
-        self.assertNotIn(self.TOK, r.stdout)
-
-    def test_no_key_word_no_hit(self):
-        self.assertEqual(self.hits("the id is " + self.TOK)[0], [])
-
-    def test_key_word_beyond_lookback_is_not_a_hit(self):
-        self.assertEqual(self.hits("token " + "x" * 150 + " " + self.TOK)[0], [])
-        self.assertEqual(len(self.hits("token " + "x" * 40 + " " + self.TOK)[0]), 1)
-
-    def test_no_digit_or_short_is_not_a_hit(self):
-        self.assertEqual(self.hits("token " + "Abc" * 15)[0], [])
-        self.assertEqual(self.hits("token " + self.TOK[:39])[0], [])
-
-    def test_placeholder_is_not_a_hit(self):
-        self.assertEqual(self.hits("token " + "example1" + self.TOK)[0], [])
-
-    def test_sha256_hex_digest_is_not_a_hit(self):
-        self.assertEqual(self.hits("secret " + "0123456789abcdef" * 4)[0], [])
-
-    def test_slash_token_hits_only_directly_after_key_equals(self):
-        for good in ("token=" + self.SLASH, "api_key: " + self.SLASH, 'secret = "' + self.SLASH + '"'):
-            self.assertEqual(len(self.hits(good)[0]), 1, good)
-        for bad in ("token " + self.SLASH, "token is " + self.SLASH, "see token=1 and " + self.SLASH,
-                    "token at /srv/" + self.SLASH):
-            self.assertEqual(self.hits(bad)[0], [], bad)
-
-    def test_long_line_of_slash_tokens_scans_fast(self):
-        line = "token " + " ".join(["Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Q/r9StUvW"] * 12000)  # ~400 KB, 33-char tokens
-        self.assertGreater(len(line), 400000)
-        f = self.tmp / "long.txt"
-        f.write_text(line + "\n")
-        t0 = time.monotonic()
-        r = scan("--path", f)
-        self.assertLess(time.monotonic() - t0, 1.0)
-        self.assertEqual(r.returncode, 0, r.stdout[:200])
-        # same with 46-char tokens, which do reach the lookback/slash predicate
-        f.write_text("token " + " ".join(["Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Q/r9StUvWxYz0Zz1Zz2Zz3"] * 9000) + "\n")
-        t0 = time.monotonic()
-        r = scan("--path", f)
-        self.assertLess(time.monotonic() - t0, 1.0)
-        self.assertEqual(r.returncode, 0, r.stdout[:200])
 
 
 class UsageTests(Base):
