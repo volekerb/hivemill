@@ -22,14 +22,14 @@ func (e *LoadError) Error() string { return e.Msg }
 
 var goTestName = regexp.MustCompile(`^(Test|Fuzz)\S*$`)
 
-// CountGo counts Go tests and fuzz targets in the root module or <tree>/go.
-// It returns zero if neither contains a module and fails on build errors.
+// CountGo counts Go tests and fuzz targets in an existing checkout directory.
+// A valid non-Go directory counts zero; invalid paths and discovery errors fail.
 func CountGo(tree string) (int, error) {
-	dir := tree
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
-		dir = filepath.Join(tree, "go")
+	dir, err := moduleDir(tree)
+	if err != nil {
+		return 0, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+	if dir == "" {
 		return 0, nil
 	}
 	cmd := exec.Command("go", "test", "-mod=readonly", "-p", "2", "-list", ".", "./...")
@@ -51,6 +51,35 @@ func CountGo(tree string) (int, error) {
 		return 0, &LoadError{fmt.Sprintf("read test names: %v", err)}
 	}
 	return n, nil
+}
+
+// Probe filesystem paths, not Git refs. Only genuinely absent modules are zero.
+func moduleDir(tree string) (string, error) {
+	st, err := os.Stat(tree)
+	if err != nil {
+		return "", &LoadError{fmt.Sprintf("read checkout directory %q: %v; count needs a directory, not a Git ref", tree, err)}
+	}
+	if !st.IsDir() {
+		return "", &LoadError{fmt.Sprintf("checkout %q is not a directory", tree)}
+	}
+	for _, dir := range []string{tree, filepath.Join(tree, "go")} {
+		path := filepath.Join(dir, "go.mod")
+		if _, err := os.Lstat(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", &LoadError{fmt.Sprintf("inspect module %q: %v", path, err)}
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			return "", &LoadError{fmt.Sprintf("read module %q: %v", path, err)}
+		}
+		if !st.Mode().IsRegular() {
+			return "", &LoadError{fmt.Sprintf("module %q is not a regular file", path)}
+		}
+		return dir, nil
+	}
+	return "", nil
 }
 
 func tail(s string) string {

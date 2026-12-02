@@ -42,7 +42,9 @@ factory CI jobs remains the runner's responsibility via `local_ci_jobs`.
 Use `..` for this checkout or the path to a separate base checkout; this argument
 is a filesystem directory, not a Git ref such as `HEAD` or `origin/main`:
 the number of Go tests and fuzz targets discovered in the root or nested `go/`
-module. It never imports Python tests. The retired `--python-only` flag is an
+module. Missing or invalid checkout paths and unreadable module files fail without
+printing a count. An existing directory with no root or nested Go module counts
+zero. It never imports Python tests. The retired `--python-only` flag is an
 error. `check --base N --pr M --body-file F` still rejects an unexplained count
 drop; negative counts are invalid. The optional paired `--base-go` / `--pr-go`
 flags remain available for existing callers.
