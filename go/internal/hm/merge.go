@@ -494,6 +494,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if run.State != Held || head != run.JudgeHead {
 		return
 	}
+	r.reopenOwnerOnly(run)
 	// only a rejecting (HOLD) verdict needs the approval; once it is "pass" a run held again is not approved again
 	if v, _, err := r.Store.LaneVerdict(run.Task, head); err != nil || v != "fail" {
 		return
@@ -510,14 +511,16 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
+	// the planner's approval covers a judge HOLD; a T3 hard limit or a tier above the mechanical maximum is the owner's alone
+	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits") || OwnerMerges(run.MergeHold)
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
 		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
-		if a.Ref != heldRef(run) || a.AnsweredBy != "owner" || !approvalRe.MatchString(a.Answer) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (a.AnsweredBy == PlannerName && !ownerOnly)) || !approvalRe.MatchString(a.Answer) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
-		why := fmt.Sprintf("the owner approved the hold (question #%d, by %s)", a.ID, a.AnsweredBy)
+		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, "pass", why, a.AnsweredBy); err != nil {
 			r.printf("%s: %v\n", run.Task, err)
 			return
@@ -539,6 +542,7 @@ func (r *Runner) checkHeld(run *Run) {
 	if run.PRURL == "" {
 		return
 	}
+	r.reopenOwnerOnly(run)
 	pr, err := r.prView(run)
 	if err != nil {
 		return
@@ -913,4 +917,33 @@ func (r *Runner) refreshHolder(run *Run) string {
 	}
 	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
 	return ""
+}
+
+// reopenOwnerOnly puts a planner approval of an owner-only hold (a T3 hard limit, a tier above the mechanical maximum)
+// back in the owner's queue: the planner may not settle it, and a closed question would strand the run.
+func (r *Runner) reopenOwnerOnly(run *Run) {
+	if run.State != Held || !(strings.HasPrefix(run.MergeHold, "T3 hard limits") || OwnerMerges(run.MergeHold)) {
+		return
+	}
+	s, err := r.sq()
+	if err != nil {
+		return
+	}
+	asks, err := s.Asks("answered")
+	if err != nil {
+		return
+	}
+	since, err := time.Parse(time.RFC3339, run.Dispatched)
+	if err != nil {
+		return
+	}
+	for _, a := range asks {
+		asked, err := time.Parse(time.RFC3339, a.Asked)
+		if a.AnsweredBy != PlannerName || a.Ref != heldRef(run) || err != nil || asked.Before(since) || !approvalRe.MatchString(a.Answer) {
+			continue
+		}
+		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, PlannerName); e == nil {
+			r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner approved question #%d, but %s is owner-only: it is open again for the owner", a.ID, run.Task))
+		}
+	}
 }

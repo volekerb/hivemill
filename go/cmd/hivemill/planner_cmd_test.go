@@ -35,8 +35,8 @@ func TestPlannerSessionPermissions(t *testing.T) {
 		}
 	}
 	c.ok("ask", "add", "--goal", "G-001", "Second?")
-	for _, args := range [][]string{{"run"}, {"run", "T-0001"}, {"run", "stop", "T-0001"}, {"config", "projects", "www"},
-		{"ask", "answer", "2", "yes"}, {"merge", "T-0001"}, {"drain"}, {"planner", "start"}, {"digest"},
+	for _, args := range [][]string{{"run"}, {"run", "T-0001"}, {"run", "stop", "T-0001"}, {"config", "alert_cmd", "x"},
+		{"merge", "T-0001"}, {"planner", "start"}, {"digest"},
 		{"task", "update", "T-0001", "--status", "done"}, {"project", "list"}} {
 		if code, _, _ := c.run("", args...); code != 3 {
 			t.Errorf("%v as the planner: exit %d, want 3", args, code)
@@ -98,14 +98,14 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 	}
 }
 
-// Acknowledgement is the only planner lifecycle command delegated to the planner.
+// Acknowledgement, wake, drain, resume, config and ask answer are the planner lifecycle commands delegated to the planner.
 func TestPlannerAcknowledgementPermission(t *testing.T) {
-	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}} {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}, {"resume"}} {
 		if !plannerMay(args) {
 			t.Errorf("refused %v", args)
 		}
 	}
-	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"planner", "wake"}, {"config", "projects", "www"}, {"merge", "T-0001"}} {
+	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"config", "alert_cmd"}, {"config", "alert_cmd", "x"}, {"config", "frozen_repos", ""}, {"config", "max_five_hour_pct", "100"}, {"merge", "T-0001"}} {
 		if plannerMay(args) {
 			t.Errorf("allowed %v", args)
 		}

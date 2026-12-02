@@ -67,7 +67,7 @@ func TestConfigMutationRequiresPrivilegedRole(t *testing.T) {
 		c.ok("config", "max_concurrent", "2")
 		t.Setenv("FACTORY_AGENT", role)
 		code, _, errs := c.run("", "config", "max_concurrent", "7")
-		privileged := role == "director" || role == "boss"
+		privileged := role == "director" || role == "boss" || role == "planner" // the planner has the old boss authority over config
 		if privileged && code != 0 || !privileged && code != 3 {
 			t.Fatalf("%s: code=%d %s", role, code, errs)
 		}

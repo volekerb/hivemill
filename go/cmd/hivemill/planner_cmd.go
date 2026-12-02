@@ -30,9 +30,13 @@ func plannerMay(args []string) bool {
 	case "run":
 		return sub == "status"
 	case "planner":
-		return sub == "done"
+		return sub == "done" || sub == "wake"
 	case "ask":
-		return sub == "add" || sub == "list" || sub == "withdraw"
+		return sub == "add" || sub == "list" || sub == "answer" || sub == "withdraw"
+	case "config":
+		return hm.PlannerConfigRefused(args[1:]) == ""
+	case "drain", "resume":
+		return true
 	}
 	return false
 }
