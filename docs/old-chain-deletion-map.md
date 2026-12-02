@@ -1569,3 +1569,20 @@ count rules throughout role Markdown. The former requirement that every count
 reference repeat one Python sentence is retired; existing native counter tests
 cover count failures and unexplained drops. Updated instructions apply to newly
 loaded/reinstalled prompts; this change does not restart running sessions.
+
+### Native coder and self-review contracts
+
+The sixteen methods in `test_prompt_rules_coder.py` are replaced by three
+native tests in `coder_guidance_contracts_test.go`, reusing the existing
+`TestReviewWorkflowSourceContracts` for default model/agent/parallel counts.
+Coder rules, permission boundaries, push form, step order, self-review metadata,
+read-only bars, gated workflow criteria, fallback errors and reviewer hand-review
+instructions stay covered. Stale C5/C10 assertions use the current native
+count and focused-Go validation rules; no prompt content changes.
+
+The Go suite executes the shipped JavaScript with a Node harness whose agent
+function returns fixtures, verifying coder and default workflow modes, three
+review calls, model selection, acceptance text and failed-angle handling.
+It makes no real agent calls. As before, execution is explicitly skipped when
+Node is unavailable; source contracts still run. The Python module and timing
+entry are removed.
