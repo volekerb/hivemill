@@ -503,6 +503,17 @@ func (r *Runner) Clone(t *Task, branch string) (string, error) {
 	g := r.Tools.Git
 	wt := filepath.Join(r.Env.Home, "worktrees", t.Goal+"-"+t.ID)
 	if fi, err := os.Stat(filepath.Join(wt, ".git")); err == nil && fi.IsDir() {
+		rc, expected, _ := g(t.RepoPath, "remote", "get-url", "--all", "origin")
+		expected = strings.TrimSpace(expected)
+		if rc != 0 || expected == "" || strings.ContainsAny(expected, "\r\n") {
+			return "", fmt.Errorf("%w: project checkout must have one readable origin URL", ErrRefused)
+		}
+		for _, args := range [][]string{{"remote", "get-url", "--all", "origin"}, {"remote", "get-url", "--push", "--all", "origin"}} {
+			rc, actual, _ := g(wt, args...)
+			if rc != 0 || strings.TrimSpace(actual) != expected {
+				return "", fmt.Errorf("%w: task clone origin differs from project checkout; restore its origin before retrying", ErrRefused)
+			}
+		}
 		g(wt, "fetch", "-q", "origin") // another run may have pushed to the branch; offline, the local one serves
 		if rc, _, errs := g(wt, "checkout", "-q", branch); rc != 0 {
 			if rc, _, errs2 := g(wt, "checkout", "-q", "-B", branch, "origin/"+t.Base); rc != 0 {

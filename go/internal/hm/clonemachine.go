@@ -232,9 +232,10 @@ func (p place) rename(from, to string) error {
 // remoteWorktree creates (or reuses) the task's clone on machine and returns its path there. The objects come from a
 // per-repo bare cache on that machine, so only the first task of a repo pays for a full clone.
 func (r *Runner) remoteWorktree(machine, remoteHome string, t *Task, branch string) (string, error) {
-	rc, url, errs := r.Tools.Git(t.RepoPath, "remote", "get-url", "origin")
-	if rc != 0 || url == "" {
-		return "", fmt.Errorf("%s has no origin URL: %s", t.RepoPath, errs)
+	rc, url, _ := r.Tools.Git(t.RepoPath, "remote", "get-url", "--all", "origin")
+	url = strings.TrimSpace(url)
+	if rc != 0 || url == "" || strings.ContainsAny(url, "\r\n") {
+		return "", fmt.Errorf("%w: project checkout must have one readable origin URL", ErrRefused)
 	}
 	base := remoteBase(remoteHome)
 	name := t.GHRepo
@@ -248,6 +249,14 @@ func (r *Runner) remoteWorktree(machine, remoteHome string, t *Task, branch stri
 export GIT_TERMINAL_PROMPT=0
 url=%s; cache=%s; wt=%s; branch=%s; base=%s
 mkdir -p "$(dirname "$cache")" "$(dirname "$wt")"
+if [ -d "$wt/.git" ]; then
+  actual=$(git -C "$wt" remote get-url --all origin 2>/dev/null) || actual=
+  push=$(git -C "$wt" remote get-url --push --all origin 2>/dev/null) || push=
+  if [ "$actual" != "$url" ] || [ "$push" != "$url" ]; then
+    echo 'task clone origin differs from project checkout; restore its origin before retrying' >&2
+    exit 1
+  fi
+fi
 if [ ! -d "$cache" ]; then git clone -q --bare "$url" "$cache"; git -C "$cache" config gc.auto 0; fi
 git -C "$cache" fetch -q "$url" '+refs/heads/*:refs/heads/*'
 if [ -d "$wt/.git" ]; then
