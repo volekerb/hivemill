@@ -10,6 +10,7 @@ import (
 )
 
 type rolePermissionContract struct {
+	Env         map[string]string
 	Permissions struct{ Allow, Deny, Ask []string }
 	AutoMode    struct{ Environment, Allow []string }
 }

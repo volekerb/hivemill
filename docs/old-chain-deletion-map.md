@@ -799,3 +799,20 @@ use the original editing-rule matcher semantics. They do not substitute Bash
 guard behavior for Edit/Write/NotebookEdit rules. Only Git-history inspection
 skips in archives; Linux validation commits the extracted tree so that check
 runs. Settings and task templates are unchanged.
+
+
+### Native legacy-command and advisor-setting contracts
+
+Removed `test_guard_factory_cli.py` and `test_advisor_deny.py` (three methods
+each) after all six original methods passed. `TestLegacyCLIGuardCommands`
+preserves all twelve blocked and five allowed command vectors, copied from the
+old test source and executed through native `HookMain`, including exit codes.
+The old CLI module's no-direct-entry check is retired, not ported. Guard rules
+for legacy command spellings remain active until their runtime is removed.
+
+`TestRetainedRoleAdvisorDisabled` preserves the full fourteen-role inventory,
+minimum settings count (via the shared renderer), advisor-disable environment
+setting for every template, and the negative missing-setting detector case.
+The native settings fixture now decodes that environment map; no template,
+permission, skill, or runtime behavior changes. Both stale timing entries are
+removed and checked by the native metadata validator.
