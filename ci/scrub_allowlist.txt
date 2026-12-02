@@ -2,16 +2,6 @@
 # Format: path:pattern-id:regex-of-line  # reason     (path is exact, relative to the scanned tree)
 # An entry suppresses only hits of its pattern id; owner-term hits are never suppressed.
 # Adding a line needs review: see docs/scrub-scan.md.
-tests/test_scrub_scan.py:home-path:^    "home-path": "cfg=  # the scanner's own test fixture: fake data
-tests/test_scrub_scan.py:rfc1918:^    "rfc1918": "host 192  # the scanner's own test fixture: fake data
-tests/test_scrub_scan.py:email:^    "email": "mail alice@corp\.test  # the scanner's own test fixture: fake data
-tests/test_scrub_scan.py:home-path:for secret in \(GHP  # asserts the fake fixture values are masked in output
-tests/test_scrub_scan.py:rfc1918:for secret in \(GHP  # asserts the fake fixture values are masked in output
-tests/test_scrub_scan.py:email:for secret in \(GHP  # asserts the fake fixture values are masked in output
-tests/test_scrub_scan.py:email:"GIT_AUTHOR_EMAIL": "alice@corp\.test"  # fake author email for the history test
-tests/test_scrub_scan.py:email:assertNotIn\("alice@corp\.test", r\.stdout  # asserts the fake email is masked
-tests/test_scrub_scan.py:rfc1918:"see 192\.168\.9\.9 for details"  # fake LAN address in a history test commit message
-tests/test_scrub_scan.py:rfc1918:"-- host 192\.168\.4\.4\\n"  # fake LAN address in a history test fixture
 # Generic-scan hits on a clean tree (T-0392). Third-party attribution and guard-test data that must keep its shape.
 roles/plugins/staff-engineer/feature-dev/.claude-plugin/plugin.json:email:support@anthropic\.com  # vendored plugin author email (licence attribution, THIRD_PARTY.md); never edit vendored files
 roles/plugins/staff-engineer/feature-dev/README.md:email:sbidasaria@anthropic\.com  # vendored plugin author credit (licence attribution, THIRD_PARTY.md)

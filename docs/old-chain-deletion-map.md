@@ -1456,3 +1456,19 @@ of linear complexity. Removed Python helpers and token fixtures no longer have
 callers. Only four repository-specific tests remain in `tests/test_scrub_scan.py`
 (16 before this batch): shipped-allowlist parsing/form and legacy scanner source
 checks. Runtime Python callers remain pending migration.
+
+### Native shipped scrub policy validation
+
+The two remaining `AllowlistTests` asset checks move to
+`TestShippedScrubPolicyParsesWithoutLegacyEntries`. It loads the actual shipped
+policy, rejects parser warnings, and runs an empty committed tree through the
+native scanner with that policy. Ten entries for already-deleted scanner test
+fixtures are removed from the tree allowlist; historical digest exceptions are
+unchanged.
+
+A Go-only source tree has no shipped policy to validate, so this asset-specific
+test explicitly skips when `ci/` and full-checkout markers are absent. A full
+checkout missing `ci/`, or any checkout with `ci/` but no policy file, fails.
+Synthetic parsing and suppression contracts continue to run without root assets.
+Only two Python source checks remain (four before): the legacy scanner's allowed
+imports and its own source cleanliness. Its runtime callers are not yet retired.
