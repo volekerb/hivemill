@@ -35,7 +35,6 @@
  "test_load_gate.py": 0.5,
  "test_local_fast_policy.py": 0.0,
  "test_no_duplicate_defs.py": 5.6,
- "test_plugins.py": 4.7,
  "test_pr_template.py": 0.0,
  "test_pr_wrapper.py": 3.5,
  "test_prcheck.py": 29.8,

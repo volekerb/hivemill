@@ -716,3 +716,19 @@ original methods passed. Three native tests preserve the retained assets:
 Expected phrase lists were copied from the old test source, not generated from
 the assets being tested. No role, lesson reference, skill, or permission changes.
 Historical command text remains an asset contract rather than a runtime claim.
+
+
+### Native retained-role plugin contracts
+
+Removed `test_plugins.py` and its timing entry. All eight original static tests
+passed before removal; four native `TestRolePlugin` tests preserve their exact
+plugin inventories, front matter, lead instructions, text-only restrictions,
+resolved workflow exceptions, executable-bit checks, manifest prohibitions,
+staff output constraints, provenance, and licenses. Live test references now
+point to the native checks. Role assets and settings are unchanged.
+
+The ninth test exercised the old `factory spawn` per-role `--plugin-dir` matrix
+and is retired, not counted as ported. The native runner launches task/planner
+roles through `internal/hm/session.go`; these retained-asset tests do not claim
+that it loads every historical role plugin. This removes one legacy harness
+consumer, not the remaining runtime or the whole migration task.

@@ -30,4 +30,4 @@ Per gated PR about 3 x 60-100k Sonnet input plus 3 x 20-40k Opus input, roughly 
 
 ## Off switch
 
-Delete `roles/plugins/reviewer/reviewer-skills/skills/multi-angle-review/` (or the whole `roles/plugins/reviewer/` directory; then update `WITH_PLUGINS` in `tests/test_plugins.py`). The lead brief line is then ignored by reviewers.
+Delete `roles/plugins/reviewer/reviewer-skills/skills/multi-angle-review/` (or the whole `roles/plugins/reviewer/` directory; then update the expected plugin inventory in `go/internal/guard/role_plugins_test.go`). The lead brief line is then ignored by reviewers.
