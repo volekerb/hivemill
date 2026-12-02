@@ -850,9 +850,9 @@ func TestPlannerHeldNotRedelivered(t *testing.T) {
 	_ = s.SetCfg("projects", "www")
 	addReady(t, s, 3)
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
-	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www"}
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Dispatched: "a1"}
 	held := func(why string) {
-		_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": "u/1"}})
+		_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": "u/1", "attempt": run.Dispatched}})
 	}
 	t0 := time.Now()
 	held("owner merges")
@@ -873,6 +873,33 @@ func TestPlannerHeldNotRedelivered(t *testing.T) {
 	r.PlannerPass(t0.Add(40 * time.Minute))
 	if work, _ = s.OpenPlannerWork(); len(work) != 1 || len(f.sent()) != 2 || !strings.Contains(f.sent()[1], "run.held:T-0001") {
 		t.Fatalf("changed state: %+v, %q", work, f.sent())
+	}
+	if err := r.PlannerDone([]int64{work[0].ID}, ""); err != nil {
+		t.Fatal(err)
+	}
+	held("ci red") // same data, same attempt: still closed
+	r.PlannerPass(t0.Add(60 * time.Minute))
+	if work, _ = s.OpenPlannerWork(); len(work) != 0 || len(f.sent()) != 2 {
+		t.Fatalf("repeat redelivered: %+v, %d wakes", work, len(f.sent()))
+	}
+	run.Dispatched = "a2" // a new attempt holds with identical data
+	held("ci red")
+	r.PlannerPass(t0.Add(80 * time.Minute))
+	if work, _ = s.OpenPlannerWork(); len(work) != 1 || len(f.sent()) != 3 {
+		t.Fatalf("new attempt not redelivered: %+v, %d wakes", work, len(f.sent()))
+	}
+}
+
+// The stored old gap key applies while planner_min_gap_s is unset.
+func TestPlannerMinGapFallsBackToOldKey(t *testing.T) {
+	r, s, _ := plannerRunner(t, "runner")
+	_, _ = s.db.Exec(`DELETE FROM hm_config WHERE key='planner_min_gap_s'`)
+	if n := r.plannerMinGap(); n != 900 {
+		t.Fatalf("default %d", n)
+	}
+	_, _ = s.db.Exec(`INSERT INTO hm_config(key,value) VALUES(?,?)`, "planner_wake_gap_s", "120") // stored by an older version
+	if n := r.plannerMinGap(); n != 120 {
+		t.Fatalf("old key %d", n)
 	}
 }
 

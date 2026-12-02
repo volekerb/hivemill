@@ -426,7 +426,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	}
 	d := DecideWake(WakeInput{Now: now, LastWake: last, Levels: dueLevels, Events: dueEvents,
 		LastHeard: heard, Quiet: quiet,
-		MinGap: time.Duration(cfgInt(r.Store, "planner_min_gap_s")) * time.Second, Idle: idle, Force: force})
+		MinGap: time.Duration(r.plannerMinGap()) * time.Second, Idle: idle, Force: force})
 	// planner_fp keeps a none_startable level the planner heard: noneStartable then holds it while every slot is busy
 	fp := ""
 	if strings.Contains(r.Store.Meta("planner_fp"), "none_startable:") {
@@ -475,6 +475,20 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
+func (r *Runner) plannerMinGap() int {
+	if s, err := r.sq(); err == nil {
+		if _, set := s.CfgStored("planner_min_gap_s"); !set {
+			if v, old := s.CfgStored("planner_wake_gap_s"); old {
+				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+					return n
+				}
+			}
+		}
+	}
+	return cfgInt(r.Store, "planner_min_gap_s")
 }
 
 // redProjects are the projects among ps whose main is red.
