@@ -77,7 +77,7 @@ func Main(ctx context.Context, args []string, input *os.File, terminal, stderr i
 			fmt.Fprintln(stderr, "cannot resolve invoking account")
 			return 2
 		}
-		o.Safety.Results = filepath.Join(inv.Home, "hivemill-freshbox-"+time.Now().UTC().Format("20060102T150405.000000000Z")+".log")
+		o.Safety.Results = defaultResultsPath(inv, time.Now())
 	}
 	inv, err := Preflight(h, o.Safety)
 	if err != nil {
@@ -134,4 +134,8 @@ func readTokenFile(path string) ([]byte, error) {
 		return nil, errors.New("token input must be a bounded regular file")
 	}
 	return io.ReadAll(io.LimitReader(f, 65537))
+}
+
+func defaultResultsPath(inv Account, now time.Time) string {
+	return filepath.Join(inv.Home, "hivemill-freshbox-"+now.UTC().Format("20060102T150405.000000000Z")+".log")
 }

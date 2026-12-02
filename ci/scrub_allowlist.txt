@@ -39,7 +39,6 @@ tests/test_fresh_export.py:email:SECRET123@gitlab\.com  # synthetic non-GitHub u
 scout/nsbox.py:generic-secret:TOKEN_FILE = "~/\.config/factory/eval-oauth-token"  # a file path constant, not a token value
 tests/test_context_baseline.py:generic-secret:^SECRET = "SECRET-CONTENT-123"  # fake sentinel that must not leak
 tests/test_context_per_pr.py:generic-secret:^SECRET = "SECRET-CONTENT-PERPR"  # fake sentinel that must not leak
-tests/test_freshbox_test.py:generic-secret:TOKEN = "SENTINEL-tok-9f3a1c77"  # fake sentinel token
 tests/test_web_server.py:rfc1918:10\.0\.0\.5  # fake private address in host-header tests
 tests/test_web_server.py:rfc1918:172\.16\.3\.4  # fake private address in host-header tests
 ci/scrub_allowlist.txt:generic-secret:.  # allowlist entries name the pattern id and a short line regex, no value

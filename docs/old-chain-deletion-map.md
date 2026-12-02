@@ -1208,3 +1208,34 @@ labels. No external downloads or scripts are run by these regression tests;
 network tests use local TLS fixtures. Private-report tests and the legacy pin
 comparison in `test_hivemill_install.py` still block deletion of the Python
 utility until their native coverage is checked.
+
+### Python fresh-box utility retired
+
+`ci/freshbox_test.py` and its last ten-test module are removed, together with the
+module timing entry and unused current-tree sentinel allowlist. The historical
+scrub digest remains because it validates historical commits.
+
+Final report coverage is native: `TestResultsExclusivePrivateAndSurviveClosedTerminal`
+checks mode 0600, invoking UID/GID, exclusive creation, symlink refusal, redaction
+and persistent cleanup output. `TestDefaultResultsPathUsesInvokerHomeAndUTC`
+checks the default path without filesystem mutation. Existing log-error tests
+prevent false success. `TestTrialCommandsStayInsideDisposableAccount` inspects
+installation, interactive login, runtime start and cleanup commands for isolated
+identity/environment and absence of invoking-home writes. Login privacy and
+runtime environment tests retain the other report contracts.
+
+The former Python source checks for Python 3.8 syntax and a placeholder repository
+are obsolete: the native command uses the Go toolchain and public repository.
+Privileged-command allowlisting and the native installer file-execution test
+preserve the no-arbitrary-root-shell and no-download-pipe safety boundaries.
+
+The pin-comparison method in `test_hivemill_install.py` was the last executable
+caller of the Python utility. `TestPinnedTablesMatchTheReference` now also checks
+both documented release hashes and the release URL version in `docs/SETUP.md`.
+The three unrelated shell-wrapper tests remain. Historical architecture notes
+and scrub records are references, not executable dependencies. Release guidance
+and setup instructions use native `ci-freshbox`.
+
+This completes migration of the fresh-box utility, not the entire factory:
+real owner authentication, deployment and task-to-merge acceptance remain
+separate operational checks.
