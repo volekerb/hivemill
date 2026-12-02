@@ -445,3 +445,11 @@ not prevent their active runs from advancing. Lock I/O failures are errors,
 not ordinary contention. The stable binary is rehashed before routing instead
 of trusting a persistent size/mtime cache. This is a check before execution,
 not an atomic executable-file lock against concurrent owner replacement.
+
+## Suspected specification defects
+
+Failed proofs with exit 2 or 127, or the same exit and output on the merge base, can carry a `spec_defect` diagnostic. This is a hint for the planner to inspect the proof, not evidence that the requested behavior is wrong. A missing implementation can fail identically on both commits. Correct malformed commands without weakening valid acceptance criteria; update, lint and retry the same task and PR within the existing retry limit.
+
+Baseline diagnostics use a sibling checkout named `<task-worktree>.hivemill-base`, so dependency lookup does not walk through the task checkout. Setup, proofs and cleanup share an eight-minute wall-clock budget. Cleanup has reserved time; an interrupted cleanup is attempted again at the next gate. Outputs retain timing measurements; only the baseline checkout path is normalized. Trusted diagnostics are stored separately from proof output, tied to the checked commit, and cleared by a superseding or deferred gate or a resumed round. Budget and unrelated failures are not relabeled.
+
+Remote diagnostics require the updated worker binary's coordinator/owner-only `hivemill gate exec DURATION -- COMMAND` helper. It needs no factory database and runs no session. Its native deadline cancels the command process group on the worker independently of the SSH client. Older workers that lack the helper cannot run the baseline diagnostic; this does not turn a failed proof into a pass. Update worker binaries before relying on remote diagnostics. This is process lifetime control, not a sandbox against commands that deliberately escape their process group.
