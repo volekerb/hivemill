@@ -119,3 +119,14 @@ and QA spawns never push (dry run). Tests: `tests/test_spawn_precheck.py` (`test
 ## Go runner (2026-11-26)
 
 The Go runner (go/internal/hm/merge.go, behindOK) applies the same rule: a clean, MERGEABLE head behind main merges without a refresh when the base protection is not strict (read live, cached 10 minutes), no file under .github/workflows/ changed on main since the merge-base (wider than tests.yml alone), and no file changed on main since the merge-base is also changed by the PR. Config stale_policy=strict turns it off. Without it, every merge refreshed every waiting PR and restarted its CI.
+
+The native runner checks classic protection and the active effective rules from
+GitHub's [rules-for-a-branch API](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch),
+including repository and organization rules. A non-strict classic rule cannot
+override a strict ruleset. Every page is read; unreadable or malformed results,
+missing strict-check parameters, and merge-queue rules refuse the behind-head
+optimization. A confirmed absent classic rule may proceed to the effective-rule
+check, while an ambiguous 404 or access failure cannot. Parsed effective-rule
+results are cached for ten minutes under a separate versioned key; old
+classic-only cache entries do not authorize a merge. Fresh strict classic
+protection from the batched poll overrides a cached non-strict rules result.
