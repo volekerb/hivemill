@@ -625,6 +625,16 @@ func TestToolsAreInstalledOnlyWhenVerified(t *testing.T) {
 }
 
 func TestPinnedTablesMatchTheReference(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "SETUP.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{HerdrAssets["x86_64"].SHA256, HerdrAssets["aarch64"].SHA256, "/" + herdrVersion + "/"} {
+		if !bytes.Contains(doc, []byte(text)) {
+			t.Fatalf("setup documentation missing current pin %q", text)
+		}
+	}
+
 	want := map[string]string{
 		"x86_64":  "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
 		"aarch64": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c",

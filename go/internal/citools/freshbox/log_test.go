@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type closedWriter struct{}
@@ -63,6 +65,10 @@ func TestResultsExclusivePrivateAndSurviveClosedTerminal(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0600 {
 		t.Fatal("results are not private")
 	}
+	raw, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || int(raw.Uid) != owner.UID || int(raw.Gid) != owner.GID {
+		t.Fatal("report ownership differs from invoking account")
+	}
 	if _, err = OpenResults(path, owner, nil, ""); err == nil {
 		t.Fatal("overwrote existing results")
 	}
@@ -90,5 +96,17 @@ func TestResultsRetainsFileFailureButNotTerminalFailure(t *testing.T) {
 	_ = r.Line("cannot persist")
 	if r.Err() == nil || r.Close() == nil {
 		t.Fatal("results file failure was lost")
+	}
+}
+
+func TestDefaultResultsPathUsesInvokerHomeAndUTC(t *testing.T) {
+	inv := Account{Home: filepath.Join(t.TempDir(), "owner with spaces")}
+	now := time.Date(2026, 1, 2, 4, 4, 5, 123, time.FixedZone("offset", 3600))
+	want := filepath.Join(inv.Home, "hivemill-freshbox-20260102T030405.000000123Z.log")
+	if got := defaultResultsPath(inv, now); got != want {
+		t.Fatalf("report path=%q want=%q", got, want)
+	}
+	if _, err := os.Stat(inv.Home); !os.IsNotExist(err) {
+		t.Fatal("resolving report path created directories", err)
 	}
 }

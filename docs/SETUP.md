@@ -339,8 +339,8 @@ probe, prevents PASS and still cleans up owned resources. The legacy
 | `--dry-run` | off | Print a plan without account creation, installs or logins. |
 
 The native lifecycle uses an isolated environment and the disposable factory home.
-The Python fresh-box utility remains only for legacy test migration; do not use
-it to validate native releases.
+The legacy Python fresh-box utility is retired; use this native command for
+installation acceptance.
 
 ## systemd
 

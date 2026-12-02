@@ -1,8 +1,6 @@
 """plugins/hivemill/scripts/install.sh hands every argument to the verifier shim next to it and keeps its output
-and exit code; the installer itself is go/internal/install, tested there. Also the herdr pin."""
-import importlib.util
+and exit code; the installer itself is go/internal/install, tested there."""
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -10,8 +8,6 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "plugins", "hivemill", "scripts", "install.sh")
-FRESHBOX = os.path.join(ROOT, "ci", "freshbox_test.py")
-GO_INSTALL = os.path.join(ROOT, "go", "internal", "install", "install.go")
 
 # stands in for the verifier shim: it shows what install.sh passed to it
 FAKE_SHIM = """#!/bin/sh
@@ -49,33 +45,6 @@ class InstallShTest(unittest.TestCase):
 
     def test_is_executable(self):
         self.assertTrue(os.access(SCRIPT, os.X_OK))
-
-
-class TestPins(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with open(GO_INSTALL) as f:
-            cls.go = f.read()
-
-    def assets(self, name):
-        """-> {arch: (url expression, size, sha256)} of the Go map `name`."""
-        block = re.search(r"%s\s*=\s*map\[string\][^{]*\{(.*?)\n\t?\}" % name, self.go, re.S).group(1)
-        found = re.findall(r'"(x86_64|aarch64)":\s*\{(.*?),\s*(\d+),\s*"([0-9a-f]{64})"\}', block, re.S)
-        return {arch: (url, int(size), sha) for arch, url, size, sha in found}
-
-    def test_herdr_pin_equals_freshbox_and_setup_doc(self):
-        spec = importlib.util.spec_from_file_location("freshbox_pin", FRESHBOX)
-        fb = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(fb)
-        version = re.search(r'herdrVersion\s*=\s*"(v[\d.]+)"', self.go).group(1)
-        self.assertEqual(version, fb.HERDR_VERSION)
-        go = self.assets("HerdrAssets")
-        self.assertEqual({a: v[1:] for a, v in go.items()}, {a: tuple(v[1:]) for a, v in fb.HERDR_ASSETS.items()})
-        with open(os.path.join(ROOT, "docs", "SETUP.md")) as f:
-            doc = f.read()
-        self.assertIn(go["x86_64"][2], doc)
-        self.assertIn(go["aarch64"][2], doc)
-        self.assertIn("/" + version + "/", doc)
 
 
 if __name__ == "__main__":
