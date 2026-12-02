@@ -121,7 +121,14 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 		return in, nil, err
 	}
 	if none {
-		in.CI, _ = run.LocalCI.verdict(pr.HeadRefOid) // read only: Merge runs gate_cmd, the dry run never does
+		cmd, limit, e := r.readPRGate(run.Project)
+		if e != nil {
+			return in, nil, e
+		}
+		in.CI = "pending"
+		if run.LocalCI.matches(pr.HeadRefOid, cmd, limit) || run.LocalCI.blocked(pr.HeadRefOid) {
+			in.CI, _ = run.LocalCI.verdict(pr.HeadRefOid)
+		} // read only: a changed command is pending; Merge requests its new job
 	} else {
 		in.CI, _ = CIVerdict(pr.Checks)
 		in.Required, in.MissingChecks = r.missingChecks(run.Task, pr.Checks) // required checks are PR checks

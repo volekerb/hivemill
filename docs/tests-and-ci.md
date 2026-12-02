@@ -58,7 +58,7 @@ Source: Repo hygiene tests: idea from gAmUssA/coding-policy @7a25169 (declares M
 
 ### Generic scrub check (T-0392)
 
-`tests/test_scrub_clean.py` runs `ci/scrub_scan.py --tree .` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
+The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt` from `go/` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
 
 ### Running tests on your-box (T-0284)
 
@@ -190,3 +190,66 @@ They do not require Python or silently skip without it; lexer-error and fuzz
 checks remain. This is representative syntax coverage, not exhaustive grammar
 validation. The still-used legacy `ci/affected.py` and its Python tests are not
 removed by this test migration.
+
+Archive guard replays no longer depend on `python3` being on PATH: member listing
+is native Go. The obsolete replay skip and its per-case flag are removed. Clean
+and `.git/config` bzip2 fixtures are stored as base64 in
+`go/internal/guard/testdata/archive_bzip2.json` (GNU tar entries compressed with
+Python's bz2 during migration); tests decode them in Go and always execute both
+allow/block cases. No extraction-policy checks or expected replay results change.
+
+Guard allowlist and text-scanner tests compare the unchanged corpus against
+recorded reference results without launching Python: 350 Unicode allowlist cases,
+seven invalid-UTF-8 errors, the existing text corpus and 2,500 deterministic mixes.
+Input digests bind every record to the exact cases. The real-Git push-range test also uses recorded results: seven original ranges
+and one isolated identity range, with deterministic commit dates. It still
+creates real commits, merges and image metadata and compares complete hit/error
+results; only temporary paths and commit IDs are normalized. No push assertions
+are removed.
+
+The guard suite no longer runs the old `bin/factory init` smoke case
+`TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome`. That case
+executed the legacy CLI directly and asserted only that a DB file appeared; it
+did not call the guard. Native initialization is covered by
+`hm.TestInitHomeIsIdempotent` (DB location, schema, directories and repeat init),
+`hm.TestInitHomeOnAnExistingFactoryDBChangesNothing` (preserved schema, rows and
+permissions), `hm.TestFreshHomeIdlesAndIsHealthy`, and CLI tests
+`TestInitThenProjectGoalTask` and `TestInitGivesTheHomeItsFilesAndTheNoreplyIdentity`.
+The scratch-init guard allow/deny tests remain; no legacy command spelling is
+removed from the guard's protections.
+
+The pre-push command tests run the native executable without a Python reference
+process or availability skip. They retain ten push scenarios, four argument-error
+cases, two unreadable-config homes, missing-base refusal and 21 URL contracts.
+The ref-name refusal now uses a valid clean commit in the same repository and
+requires the owner-term hit, rather than accidentally passing on a missing base.
+
+The public-text and scrub command tests retain all 45 original differential
+invocations as native executable contracts (24 public-text, 21 scrub), plus their
+existing direct error assertions. Real files, trees, Git histories, image metadata,
+Unicode cases and allowlists remain exercised. Temporary roots and known synthetic
+history IDs (resolved independently from Git) are normalized;
+complete outputs and the original stderr comparison policy remain checked. Input
+digests and per-test invocation counts reject missing or stale contracts. Neither
+package skips when Python is absent.
+
+`TestGenericTreeRejectsNewHomePath` runs the clean-to-blocked Git-tree regression
+without Python or owner terms. The two legacy `test_scrub_clean.py` methods still
+serve the old test selector and harness-isolation checks, but now build and run
+the native scanner instead of `ci/scrub_scan.py`. Keep this compatibility module
+until those callers are retired. Workflow activation is separate from this
+migration; a disabled workflow is not evidence that the repository scan passed.
+
+The migration-only `ci/guard_port_check.py` and its embedded self-test are retired
+now that `go/internal/factorytest` is gone. No workflow or runtime caller remained.
+Historical case maps and the native guard tests are retained, as is
+`ci/guard_mutation_check.sh`; see [the migration record](guard-port.md).
+
+Installer container smoke is now `go run ./cmd/ci-install-smoke --mode head`
+(or `latest`, with `--workspace` pointing at the checkout), run from `go/` as
+root **only inside a disposable Debian/Ubuntu container**. It installs packages
+and creates a plain test user. The workflow bootstrap no longer installs Python.
+The 21 legacy installer-smoke test methods are replaced by native acceptance,
+tag selection, user-environment, toolchain lookup, staged verifier, and CLI
+usage tests. The real container run still checks root refusal, verified downloads,
+installed executables, health, and rerun refusal without touching the clone.

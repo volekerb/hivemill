@@ -272,3 +272,15 @@ For a project with a non-empty `gate_cmd`, the tick (`gate_push_tick`, once a mi
 
 The director's merge-ready report to the boss lists: reviewer PASS, QA PASS, local gate PASS on head <sha> (roles/director.md S4).
 A project with an empty `gate_cmd` is unchanged.
+
+## `pr_gate_cmd` (PR heads) and `gate_cmd` (main)
+
+For `ci_gate none` projects (native Go runner, see `docs/judge-ci-gate.md`), `projects.pr_gate_cmd` is an optional command that tests a PR head instead of `gate_cmd`; main still runs the full `gate_cmd` after each merge. Empty means PR heads run `gate_cmd`. It shares `gate_timeout_s`. The DB column is added on the first open by the native runner.
+
+Owner switch (not done by any task; run it once after merge, per project). Replace `make test-pr` with the project's tested focused command:
+
+    sqlite3 "$FACTORY_DB" "UPDATE projects SET pr_gate_cmd='make test-pr' WHERE id='<project>'"
+
+Switch off: `UPDATE projects SET pr_gate_cmd='' WHERE id='<project>'`. A change drops the queued or finished PR job of the old command.
+
+Cached local results include the tested command and timeout. Changing either makes the PR pending until the new command passes; older results without this provenance are tested again. Existing infrastructure and exhausted-timeout holds still require owner recovery.

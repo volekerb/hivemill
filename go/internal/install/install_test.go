@@ -613,7 +613,7 @@ func TestFetchVerifiedRefusesWrongSizeAndHash(t *testing.T) {
 func TestToolsAreInstalledOnlyWhenVerified(t *testing.T) {
 	f := newFake(t)
 	f.login(t)
-	f.tools = map[string]bool{"git": true, "python3": true, "claude": true, "go": true}
+	f.tools = map[string]bool{"git": true, "hc": true, "python3": true, "claude": true, "go": true}
 	f.assets[HerdrAssets["x86_64"].URL] = []byte("tampered")
 	rc, out, _ := runMain(t, f, "--yes", "--no-systemd")
 	if rc != 1 || !strings.Contains(out, "RESULT FAIL step=tools") || !strings.Contains(out, "size mismatch") {
@@ -851,7 +851,7 @@ func TestDarwinMissingGitHintsXcode(t *testing.T) {
 func darwinToolsFake(t *testing.T, zb []byte) (*fakeHost, *Ctx) {
 	t.Helper()
 	f := newDarwin(t)
-	f.tools = map[string]bool{"git": true, "python3": true, "claude": true, "herdr": true, "go": true}
+	f.tools = map[string]bool{"git": true, "hc": true, "python3": true, "claude": true, "herdr": true, "go": true}
 	f.assets[GHAssets["darwin/aarch64"].URL] = zb
 	c := NewCtx(f, &Args{}, &bytes.Buffer{}, false)
 	c.tmp = t.TempDir()

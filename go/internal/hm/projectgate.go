@@ -22,16 +22,37 @@ func (r *Runner) projectGate(project string) (string, time.Duration) {
 
 // readProjectGate is projectGate that tells a failed read from a project without a gate command.
 func (r *Runner) readProjectGate(project string) (string, time.Duration, error) {
+	return r.readGate(project, false)
+}
+
+// readPRGate is readProjectGate for a PR head: pr_gate_cmd when the project sets one, else gate_cmd. Main always uses
+// readProjectGate, so gate_cmd stays the full run there.
+func (r *Runner) readPRGate(project string) (string, time.Duration, error) {
+	return r.readGate(project, true)
+}
+
+func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error) {
 	s, ok := r.Store.(*SQLite)
 	if !ok || project == "" {
 		return "", 0, nil
 	}
-	var cmd string
+	var cmd, prCmd string
 	var secs int
-	if err := s.db.QueryRow(`SELECT gate_cmd, gate_timeout_s FROM projects WHERE id=?`, project).Scan(&cmd, &secs); errors.Is(err, sql.ErrNoRows) {
+	// main reads never touch pr_gate_cmd, so they work on a DB that lacks the column
+	q, dest := `SELECT gate_cmd, gate_timeout_s FROM projects WHERE id=?`, []any{&cmd, &secs}
+	if pr {
+		q, dest = `SELECT gate_cmd, gate_timeout_s, pr_gate_cmd FROM projects WHERE id=?`, []any{&cmd, &secs, &prCmd}
+	}
+	if err := s.db.QueryRow(q, project).Scan(dest...); errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	} else if err != nil {
 		return "", 0, err
+	}
+	if pr && strings.TrimSpace(prCmd) != "" {
+		if strings.TrimSpace(cmd) == "" {
+			return "", 0, errors.New("pr_gate_cmd requires a nonempty gate_cmd for main")
+		}
+		cmd = prCmd
 	}
 	if secs <= 0 {
 		value, err := r.Store.CfgErr("local_ci_timeout_s")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The Go port of judge_ci_gate=none (docs/judge-ci-gate.md, "Go runner"): the project has no PR checks to read, so its
@@ -14,9 +15,11 @@ import (
 
 // LocalCI is the last gate_cmd result of a run on a project with ci_gate none. It counts only for its own head.
 type LocalCI struct {
-	Head string `json:"head"`
-	RC   int    `json:"rc"`
-	Tail string `json:"tail"`
+	Cmd    string `json:"cmd,omitempty"`
+	LimitS int64  `json:"limit_s,omitempty"`
+	Head   string `json:"head"`
+	RC     int    `json:"rc"`
+	Tail   string `json:"tail"`
 	// Private: the public-text guard did not pass the whole log, so no part of it goes on the PR.
 	Private bool `json:"private,omitempty"`
 	// TimedOut: gate_cmd ended at the runner's time limit twice on this head. The owner decides; no session fixes it.
@@ -112,10 +115,15 @@ func (c *LocalCI) verdict(head string) (string, []string) {
 // localCI makes sure gate_cmd has a result on head: it keeps the recorded one, else it looks at the background job of
 // (run, head), starting it when there is none. It never waits: without a result the error says since when it runs.
 func (r *Runner) localCI(run *Run, head string) error {
-	if run.LocalCI != nil && run.LocalCI.Head == head {
+	cmd, limit, err := r.readPRGate(run.Project)
+	if err != nil {
+		return err
+	}
+	if run.LocalCI.matches(head, cmd, limit) || run.LocalCI.blocked(head) {
 		return nil
 	}
-	cmd, limit := r.projectGate(run.Project)
+	run.LocalCI = nil
+	run.CIPosted = ""
 	if strings.TrimSpace(cmd) == "" {
 		return errors.New("ci_gate none and the project has no gate_cmd: never merged untested")
 	}
@@ -252,4 +260,10 @@ func (r *Runner) RetryGate(id string) error {
 	}
 	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: map[string]any{"head": head}})
 	return nil
+}
+
+// Older results without command provenance must be tested again. Blocked
+// infrastructure/timeouts remain owner-held, independently of this cache key.
+func (c *LocalCI) matches(head, cmd string, limit time.Duration) bool {
+	return c != nil && c.Head == head && c.Cmd != "" && c.Cmd == cmd && c.LimitS == int64(limit/time.Second)
 }

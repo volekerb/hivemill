@@ -777,3 +777,104 @@ func TestLocalCIJobDefaultLimit(t *testing.T) {
 		t.Fatalf("project override: %s %v", limit, err)
 	}
 }
+
+// ciQueueSecond fills the one slot with T-0001, queues T-0002 and T-0003 behind it (T-0002 passed its gate first), makes
+// a todo task depend on dep and frees the slot. It returns the task that started second.
+func ciQueueSecond(t *testing.T, third, dep string) string {
+	t.Helper()
+	f, dir := jobFake(t)
+	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	add := func(task, state, gated string) *Run {
+		run := *f.run
+		run.Task, run.State, run.Gated = task, state, gated
+		if err := f.s.PutRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		return &run
+	}
+	if err := f.r.localCI(f.run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI running since ") {
+		t.Fatalf("first: %v", err)
+	}
+	waitFor(t, "the first job", func() bool { return started(dir) == "T-0001" })
+	for _, run := range []*Run{add("T-0002", Gated, at(1)), add("T-0003", Gated, at(2))} {
+		if err := f.r.localCI(run, headA); err == nil || !strings.HasPrefix(err.Error(), "local CI queued since ") {
+			t.Fatalf("%s: %v", run.Task, err)
+		}
+	}
+	if third != Gated { // queued at rank 1, then the run moved on: only the merging check can put it first
+		run := add("T-0003", third, at(2))
+		if err := f.s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES('T-0004','G-001','waits','todo',?)`, `["`+dep+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	var got string
+	waitFor(t, "the second start", func() bool {
+		fs := strings.Fields(started(dir))
+		if len(fs) < 2 {
+			return false
+		}
+		got = fs[1]
+		return true
+	})
+	return got
+}
+
+func TestCIQueueUnblockersFirst(t *testing.T) {
+	if got := ciQueueSecond(t, Gated, "T-0003"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want T-0003 (a todo task depends on it)", got)
+	}
+}
+
+func TestCIQueueMergingFirst(t *testing.T) {
+	// T-0002 has an earlier gate; T-0002 has a dependent, T-0003 is merging.
+	if got := ciQueueSecond(t, Merging, "T-0002"); got != "T-0003" {
+		t.Fatalf("second to start is %s, want the merging T-0003", got)
+	}
+}
+
+func TestCIQueueDependentChains(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	for _, row := range []struct{ id, status, deps string }{
+		{"T-0101", "todo", `["T-0100","T-0100"]`},
+		{"T-0102", "todo", `["T-0100","T-0101"]`},
+		{"T-0103", "todo", `["T-0102","T-0104"]`},
+		{"T-0104", "todo", `["T-0103"]`},
+		{"T-0105", "done", `["T-0100"]`},
+		{"T-0106", "todo", `["T-0105"]`},
+	} {
+		if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES(?,'G-001','dependency',?,?)`, row.id, row.status, row.deps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := f.r.todoDependents()
+	for _, task := range []string{"T-0100", "T-0100", "T-0101", "T-0103", "T-0104", "T-9999"} {
+		want := map[string]int{"T-0100": 4, "T-0101": 3, "T-0103": 1, "T-0104": 1}[task]
+		if got := count(task); got != want {
+			t.Fatalf("%s: %d dependents, want %d", task, got, want)
+		}
+	}
+}
+
+func TestCIQueueRankAndStableTies(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	older := &ciJob{Task: "T-0100", Rank: 1, Order: now}
+	newer := &ciJob{Task: "T-0101", Rank: 1, Order: now.Add(time.Second)}
+	judged := &ciJob{Task: "T-0102", Rank: 0, Order: now.Add(time.Minute)}
+	retry := &ciJob{Task: "T-0103", Rank: -1, Order: now.Add(time.Hour)}
+	tie := &ciJob{Task: "T-0104", Rank: 1, Order: now}
+	queued := []*ciJob{newer, older, judged, retry, tie}
+	f.r.sortQueuedCIJobs(queued)
+	for i, want := range []*ciJob{retry, judged, older, tie, newer} {
+		if queued[i] != want {
+			t.Fatalf("position %d: %s, want %s", i, queued[i].Task, want.Task)
+		}
+	}
+}
