@@ -194,3 +194,11 @@ Three read-only commands the guard refused to a pm on 2026-11-15 now pass, in Py
 The native Go guard rejects command substitutions, backticks, braced parameters, ANSI-C quotes and brace lists in a worker's Git subcommand, transport arguments, or diff arguments. These can become executable options such as `--upload-pack` or `--ext-diff` after static validation. The rule applies to push-capable worker roles; HQ mode and the existing read-only role policy remain unchanged. Shell wrappers and `cd ... &&` are checked too.
 
 Write transport and diff arguments literally. `git diff origin/main...HEAD`, ordinary fetches and log formats still work; substituted commit messages remain supported. Substituted merge-base arguments in `git diff` are now refused. The token parser cannot distinguish every quoted literal from an expansion, so matching literal strings are conservatively refused. Native tests in `go/internal/guard/gitexpansion_test.go` cover the blocked matrix and permitted controls; no Python hook is required.
+
+## Non-coder ref changes (T-0336)
+
+Non-coder workers cannot run `merge`, `stash`, `reset`, `cherry-pick`, `revert`, `am`, `pull`, `update-ref` or `symbolic-ref`. The native guard checks parsed Git calls through shell wrappers and global options; dynamic subcommands fail closed. Existing shared-checkout restrictions still apply first. Coder and HQ behavior is unchanged.
+
+This completes the remaining judge/cleaner restrictions from the older T-0336 proposal without widening the current read-only allow-list. The existing exceptions are explicit: judge may still `commit`, and judge/cleaner may still `rebase`, subject to all other guard checks. Cleaner worktree cleanup and scoped branch deletion retain their existing policy. This is not a blanket claim that every non-coder operation is read-only.
+
+QA and reviewer continue to use `git merge-tree --write-tree origin/main <head>` followed by `factory src <tree-id> <scratchpad>/merged`, as their current role instructions specify. The older proposed `commit-tree` / detached-worktree recipe is not enabled. Their existing Git allow-list and refusal diagnostics remain unchanged. Tests in `go/internal/guard/refmove_test.go` cover the role matrix, wrappers, existing exceptions and this read-only boundary.
