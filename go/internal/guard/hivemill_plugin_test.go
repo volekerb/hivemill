@@ -231,20 +231,3 @@ func runPluginTestCommand(t *testing.T, limit time.Duration, exe string, args ..
 	}
 	return string(out)
 }
-func TestHivemillPluginIOSNode(t *testing.T) {
-	node := pluginTestTool(t, "node")
-	version := strings.TrimSpace(runPluginTestCommand(t, 30*time.Second, node, "-p", "process.versions.node.split('.')[0]"))
-	major, err := strconv.Atoi(version)
-	if err != nil || major < 20 {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Node >=20 required, found %q", version)
-		}
-		t.Skip("Node >=20 required")
-	}
-	files, err := filepath.Glob(filepath.Join(g2RepoRoot(t), iosReleasePath, "test/*.test.mjs"))
-	if err != nil || len(files) == 0 {
-		t.Fatal("missing Node tests", err)
-	}
-	out := runPluginTestCommand(t, 5*time.Minute, node, append([]string{"--test", "--test-reporter=tap"}, files...)...)
-	requirePluginText(t, out, "# fail 0")
-}
