@@ -12,13 +12,29 @@ import (
 
 func TestCLIPlanNeedsNoPrivilegesAndDoesNotRun(t *testing.T) {
 	var out, errs bytes.Buffer
-	code := Main(context.Background(), []string{"--dry-run", "--go-bin", "/opt/go/bin/go"}, os.Stdin, &out, &errs)
+	dir := t.TempDir()
+	code := Main(context.Background(), []string{"--dry-run", "--go-bin", "/opt/go/bin/go", "--out", filepath.Join(dir, "results"), "--gh-token-file", filepath.Join(dir, "missing-token")}, os.Stdin, &out, &errs)
 	if code != 0 || !strings.Contains(out.String(), "RESULT PLAN") || !strings.Contains(out.String(), "delete only the owned account") {
 		t.Fatalf("code=%d output=%s errors=%s", code, &out, &errs)
 	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("plan created files", entries, err)
+	}
+	last := -1
+	for _, step := range []string{"require Linux", "create a private results file", "install verified dependencies", "start hc, daemon, obs, planner", "always log out", "RESULT PLAN"} {
+		at := strings.Index(out.String(), step)
+		if at <= last {
+			t.Fatalf("missing or unordered step %q: %s", step, &out)
+		}
+		last = at
+	}
+	if strings.Contains(out.String(), "RESULT PASS") {
+		t.Fatal("plan claimed installation evidence")
+	}
 }
 func TestCLIRejectsInvalidInputsBeforeMutation(t *testing.T) {
-	for _, args := range [][]string{{"--user", "root"}, {"--user", "../owner"}, {"--port", "0"}, {"--login-timeout", "0"}, {"--login-timeout", "9223372036854775807"}, {"--ref", "-bad"}, {"--go-bin", "relative"}, {"unexpected"}} {
+	for _, args := range [][]string{{"--user", "root"}, {"--user", "../owner"}, {"--port", "0"}, {"--login-timeout", "0"}, {"--login-timeout", "9223372036854775807"}, {"--ref", "-bad"}, {"--go-bin", "relative"}, {"unexpected"}, {"--max-total-claude", "4"}, {"--herdr-bin", "/opt/legacy"}} {
 		args = append([]string{"--dry-run", "--go-bin", "/opt/go/bin/go"}, args...)
 		var out, errs bytes.Buffer
 		if code := Main(context.Background(), args, os.Stdin, &out, &errs); code != 2 {

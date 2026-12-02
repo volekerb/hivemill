@@ -1128,3 +1128,30 @@ native coverage. Account commands remain mocked; no test creates a system user.
 The remaining legacy fresh-box tests and utility stay until their login,
 preflight, download and reporting contracts are mapped. These synthetic tests do
 not constitute a real authenticated installation or task-to-merge acceptance run.
+
+### Native fresh-box preflight, plan and redaction
+
+Retired 24 more methods from `tests/test_freshbox_test.py`: `DryRun` (3),
+`FactoryUp` (9), `Preflight` (9), `CleanupSkipped` (2) and `Redaction` (1).
+
+- `TestCLIPlanNeedsNoPrivilegesAndDoesNotRun` checks native step order, does not
+  read a missing token input or create the requested report, and distinguishes
+  PLAN from PASS. CLI validation refuses removed legacy flags.
+- `TestPreflight` covers root/TTY/invoker requirements, existing accounts,
+  occupied ports, leftover homes/mailboxes, report boundaries and lookup errors.
+  The preflight host interface is read-only; it cannot start account commands.
+- `TestCleanupRetriesAndVerifies` checks core stop after startup;
+  `TestCleanupContinuesAfterLogoutFailure` checks no stop before core startup.
+- `TestRedactsLegacyPatternsAndExactToken` covers all legacy GitHub token types,
+  Anthropic tokens, authorization headers and URL credentials, while preserving
+  ordinary text. Exact supplied tokens are additionally redacted.
+- The boss/director process-count cap, `--herdr-bin`, `--max-total-claude`, and
+  INCONCLUSIVE status belong to the retired startup model, not native startup.
+  `TestRuntimeRequiresPlannerHealthAndNativeAPI` instead requires a live planner,
+  healthy daemon, owned processes and native observability data; unhealthy startup
+  fails. `TestTrialAlwaysCleansOwnedAccount` prevents cleanup failure from passing.
+
+The legacy Python dry-run `/proc` dependency is not carried into the native plan.
+Remaining login, download and report tests still exercise the legacy utility
+until their replacement coverage is established. This retirement does not remove
+factory workload limits or alter live factory configuration.

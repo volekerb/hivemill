@@ -16,11 +16,18 @@ func (closedWriter) Write([]byte) (int, error) { return 0, errors.New("closed") 
 func TestRedactsLegacyPatternsAndExactToken(t *testing.T) {
 	exact := strings.Repeat("custom", 5)
 	secrets := []string{"gh" + "p_" + strings.Repeat("a", 22), "gh" + "o_" + strings.Repeat("a_", 11), "github_" + "pat_" + strings.Repeat("b_", 12), "sk-" + "ant-" + strings.Repeat("c", 12), "Authorization: Bearer hidden", "https://user:password" + "@" + "example.test/repo", exact}
+	for _, prefix := range []string{"ghs", "ghu", "ghr"} {
+		secrets = append(secrets, prefix+"_"+strings.Repeat("d", 30))
+	}
 	for _, secret := range secrets {
 		out := Redact("before "+secret+" after", exact)
 		if strings.Contains(out, secret) || !strings.Contains(out, "[REDACTED]") {
 			t.Fatalf("secret survived redaction")
 		}
+	}
+	plain := "plain text, sk-learn, ghost"
+	if Redact(plain, "") != plain {
+		t.Fatal("ordinary text changed")
 	}
 	for _, bad := range []string{"", "short", strings.Repeat("a", 20) + " x"} {
 		if _, err := ValidateToken(bad); err == nil {
