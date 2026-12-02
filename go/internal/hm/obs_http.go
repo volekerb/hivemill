@@ -249,51 +249,52 @@ type sourceLine struct {
 }
 
 type obsPage struct {
-	Kind      string
-	Section   string // sidebar entry: now, spend, flow, machines
-	Theme     string // light, dark or "" (follow the system)
-	PFilter   string // header project filter ("" = all)
-	Projects  []string
-	Sel       url.Values // the request query, for links that keep the page's selection
-	NowPg     *NowPage
-	SpendPg   *SpendPage
-	FlowPg    *FlowPage
-	MachPg    *MachinesPage
-	BoardPg   *Board
-	HubPg     *HubPage
-	HubOnly   bool   // a hub with no factory behind it: no factory pages to link
-	HasHub    bool   // this server has the All factories page
-	HubURL    string // another server's All factories page (config obs_hub_url)
-	Label     string // this factory's display name (config obs_label)
-	Title     string
-	Crumbs    []crumb
-	F         ObsFilter
-	Days      int
-	Machines  []string
-	Harnesses []string
-	Now       string
-	Me        string
-	Portfolio []ProjectLine
-	Sources   []sourceLine
-	Project   string
-	Goals     []GoalLine
-	Goal      string
-	GoalTitle string
-	Tasks     []*ObsTask
-	Task      *ObsTask
-	TaskTitle string
-	Foreign   bool // the task is from another machine's log: its title and prompt texts are not here
-	Run       *RunView
-	Head      *NowTop  // the Overview page's top, from the summary
-	Rail      *obsRail // the shell's rail and the top bar's count (obs_shell.go)
-	Sessions  []*ObsSession
-	Session   *ObsSession
-	Events    []Event
-	AsksLocal bool
-	NotFound  string
-	LoadErr   string // a failed load: the message the plain-text 500 used to carry
-	obs       *Obs
-	path      string
+	Kind       string
+	Section    string // sidebar entry: now, spend, flow, machines
+	Theme      string // light, dark or "" (follow the system)
+	PFilter    string // header project filter ("" = all)
+	Projects   []string
+	Sel        url.Values // the request query, for links that keep the page's selection
+	NowPg      *NowPage
+	SpendPg    *SpendPage
+	FlowPg     *FlowPage
+	MachPg     *MachinesPage
+	BoardPg    *Board
+	HubPg      *HubPage
+	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
+	HasHub     bool   // this server has the All factories page
+	HubURL     string // another server's All factories page (config obs_hub_url)
+	Label      string // this factory's display name (config obs_label)
+	Title      string
+	Crumbs     []crumb
+	F          ObsFilter
+	Days       int
+	Machines   []string
+	Harnesses  []string
+	Now        string
+	Me         string
+	Portfolio  []ProjectLine
+	Sources    []sourceLine
+	Project    string
+	Goals      []GoalLine
+	Goal       string
+	GoalTitle  string
+	Tasks      []*ObsTask
+	Task       *ObsTask
+	TaskTitle  string
+	Foreign    bool // the task is from another machine's log: its title and prompt texts are not here
+	Run        *RunView
+	Head       *NowTop  // the Overview page's top, from the summary
+	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
+	Sessions   []*ObsSession
+	Session    *ObsSession
+	Transcript *Transcript // the session page's transcript
+	Events     []Event
+	AsksLocal  bool
+	NotFound   string
+	LoadErr    string // a failed load: the message the plain-text 500 used to carry
+	obs        *Obs
+	path       string
 }
 
 // ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
@@ -808,6 +809,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		x := p.Session
 		p.Title, p.Events = "Session "+x.ID, x.Events
+		p.Transcript = SessionTranscript(s.r.Env.UserHome, x.ID)
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t
 			p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
