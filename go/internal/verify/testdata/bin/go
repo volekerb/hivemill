@@ -1,0 +1,4 @@
+#!/bin/sh
+# Validate the native build target and provide a deterministic fake CLI.
+[ "$1" = build ] && [ "$2" = -o ] && [ "$4" = ./cmd/hivemill ] || exit 9
+cp ../bin/hivemill "$3" && chmod +x "$3"
