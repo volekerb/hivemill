@@ -892,3 +892,18 @@ origin. Every remote ref is unchanged, including a newer branch tip and PR
 head. Existing native cleanup safety tests remain. No cleanup implementation,
 permissions, or live repository changes. The legacy runtime and its remaining
 credential tests stay until their separate consumers are audited.
+
+
+### Retired CLI parity dispatch
+
+The temporary Python test harness no longer selects a second CLI or runs two
+implementations for comparison. The former Go compatibility CLI has already
+been deleted; native runner tests exercise `go/internal/hm` directly. Removed
+its binary staging, Python fallback symlink, database snapshots, timing masks,
+and seven tests of the obsolete dispatch/comparison interface. These tests are
+retired, not claimed as ports of native runner behavior.
+
+The remaining harness callers still use the legacy Python CLI until their own
+contracts are migrated. Its subprocess/in-process execution, temporary homes,
+Git isolation, cleanup and restoration checks remain in place. Historical
+release notes retain the description of the former parity feature.
