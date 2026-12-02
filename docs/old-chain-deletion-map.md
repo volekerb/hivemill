@@ -664,3 +664,25 @@ all twelve original methods passed. Four native guard tests retain its checks:
 
 Only README test references change. Vendored text/data, skill content, licenses,
 source commits, and role prompts remain unchanged.
+
+
+### Native retained-role permission contracts
+
+Removed `test_role_settings.py` (11 methods) and its timing entry after the
+original eleven methods passed. Four native tests render every retained settings
+template using the existing escaping/refusal-tested Go renderer:
+
+- `TestRoleSettingsPermissionNames`: at least twelve settings, valid allow/deny
+  tool names, MCP exception, and invalid/valid detector fixtures. Ask entries stay
+  separate and do not alter allow/deny validation.
+- `TestRoleSettingsRequiredPermissions`: every director/judge/cleaner required
+  allow, auto-mode default entries, and director host-steering ask patterns.
+- `TestRoleSettingsOwnerCaps`: no rm or blanket config allow, and all eleven
+  historical owner-cap keys prohibited. The copied list was checked against the
+  old CLI before removing that dependency; it is a compatibility fixture, not
+  a new inventory of native runtime configuration.
+- `TestRoleSettingsPushBoundaries`: sole coder refspec, no mutating PR allow or
+  git-C bypass, exact main/force/additional-refspec denials, and no push/PR-create
+  permission for the other six worker roles.
+
+No settings template, role prompt, runtime permission, or guard policy changes.
