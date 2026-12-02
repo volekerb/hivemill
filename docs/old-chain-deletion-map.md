@@ -1551,3 +1551,21 @@ The acceptance check executes the actual documented deletion-filter pipeline
 against deleted bullets, empty lines, ordinary lines and an additions-only diff.
 The stale QA marker “0 tests ran” becomes the current no-tests/fewer-than-claimed
 failure rule. No role, skill, lesson, setting or runtime command is changed.
+
+### Native test-count briefing rule
+
+`TestNativeCountGuidance` and `TestMergedEvidenceRecipe` replace the five
+methods in `test_prompt_rules_testcount.py`; its module and timing entry are
+removed. The lead and worker-brief skill no longer instruct agents to count
+Python definitions or pass tree ids to a counter. They require native counts
+from merged/base checkout directories, explicit unavailable evidence and explained
+removals with replacement coverage. The Cursor coder and acceptance-template
+pointer use the same policy. The lead's pinned role fixture changes only for this
+intentional rule update; lesson references are retained.
+
+The native tests preserve the QA/judge merged-tree recipe and prohibit an actual
+merge or worktree creation in those instructions. They reject retired Python
+count rules throughout role Markdown. The former requirement that every count
+reference repeat one Python sentence is retired; existing native counter tests
+cover count failures and unexplained drops. Updated instructions apply to newly
+loaded/reinstalled prompts; this change does not restart running sessions.

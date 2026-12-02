@@ -22,7 +22,6 @@
  "test_priv_guard.py": 72.6,
  "test_project_remote.py": 3.0,
  "test_prompt_rules_coder.py": 0.1,
- "test_prompt_rules_testcount.py": 0.0,
  "test_public_repo_safety.py": 33.2,
  "test_remote_url_check.py": 0.4,
  "test_repo_hygiene.py": 2.6,
