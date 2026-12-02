@@ -263,6 +263,7 @@ type obsPage struct {
 	MachPg     *MachinesPage
 	BoardPg    *Board
 	LimitsPg   *Limits
+	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -343,10 +344,10 @@ func (p *obsPage) Q(path string, kv ...string) string {
 	return path + "?" + v.Encode()
 }
 
-// ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by).
+// ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by"} {
+	for _, k := range []string{"p", "g", "k", "s", "by", "t"} {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -412,6 +413,8 @@ var obsFuncs = template.FuncMap{
 	"doneLine":   doneLine,
 	"emptyCol":   func(id string) string { return boardEmpty[id] },
 	"causeName":  causeName,
+	"groupName":  groupName,
+	"holdsCard":  holdsCard,
 	"prNum":      func(u string) string { return u[strings.LastIndex(u, "/")+1:] },
 	"cardParts":  cardParts,
 	"clock": func(ts string) string {
@@ -708,6 +711,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
 		p.BoardPg = s.board(o, p.PFilter)
+		if key := q.Get("t"); key != "" {
+			p.Panel = s.boardPanel(o, key)
+		}
 	case "/limits":
 		p.Kind, p.Section, p.Title = "limits", "limits", "Limits"
 		sum, _ := s.summary() // without it the settings still list; only the readings are missing
