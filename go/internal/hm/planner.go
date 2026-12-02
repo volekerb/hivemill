@@ -358,22 +358,19 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		return false
 	}
 	evs, evFPs, cursor := r.wakeEvents()
-	projs := csv(r.Store.Cfg("projects"))
-	if reds := redProjects(s, projs); len(reds) > 0 && !force {
-		allRed := len(reds) == len(projs) // none_startable names no project: quiet only when every project is red
-		// a red main is the owner's news, not the planner's: a short queue there is no reason to wake it
-		var kept []string
+	// a red main is the owner's news, not the planner's: a short queue there is no reason to wake the planner. The levels stay
+	// live (their rows and fingerprints survive the red spell); only their wake is held back.
+	muted := map[string]bool{}
+	if reds, all := redProjects(s, csv(r.Store.Cfg("projects"))); len(reds) > 0 && !force {
 		for _, x := range levels {
 			kind, ref := levelRow(x)
-			if (kind == "none_startable" && allRed) || (kind == "queue_low" && reds[strings.ToLower(ref)]) {
-				continue
+			if (kind == "none_startable" && all) || (kind == "queue_low" && reds[strings.ToLower(ref)]) { // none_startable names no project
+				muted[kind+":"+ref] = true
 			}
-			kept = append(kept, x)
 		}
-		if len(kept) < len(levels) {
+		if len(muted) > 0 {
 			r.noteSkip(now, "main is red: queue_low and none_startable do not wake the planner")
 		}
-		levels = kept
 	}
 	r.observeState(evFPs, levels)
 	if manual != "" {
@@ -385,13 +382,22 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		kind, ref, _ := strings.Cut(x, ":")
 		current[kind+":"+ref] = true
 	}
-	if r.enqueuePlannerWork(evs, levels, true) { // the cursor moves only once the events are rows
+	if r.enqueuePlannerWork(evs, levels, true, muted) { // the cursor moves only once the events are rows
 		_ = r.Store.SetMeta("planner_cursor", strconv.FormatInt(cursor, 10))
 	}
 	work, err := s.OpenPlannerWork()
 	if err != nil {
 		r.printf("planner: work queue: %v\n", err)
 		return false
+	}
+	if len(muted) > 0 {
+		var kept []PlannerWork
+		for _, w := range work {
+			if !muted[w.Kind+":"+w.Ref] {
+				kept = append(kept, w)
+			}
+		}
+		work = kept
 	}
 	if !force && r.plannerStuck(s, now, work) { // before the delivery, which would mark an unacked row as just typed
 		return false
@@ -495,15 +501,36 @@ func (r *Runner) plannerMinGap() int {
 	return cfgInt(r.Store, "planner_min_gap_s")
 }
 
-// redProjects are the projects among ps whose main is red.
-func redProjects(s *SQLite, ps []string) map[string]bool {
-	out := map[string]bool{}
-	for _, p := range ps {
-		if _, red := s.RedMain(strings.ToLower(p)); red {
-			out[strings.ToLower(p)] = true
+// redProjects are the projects among ps (by lowercased id) whose main is red; all says every one of them is. Red state is
+// kept per repo, so each project is looked up by its GitHub repo.
+func redProjects(s *SQLite, ps []string) (map[string]bool, bool) {
+	repo := map[string]string{}
+	if all, err := s.Projects(); err == nil {
+		for _, p := range all {
+			repo[strings.ToLower(p.ID)] = strings.ToLower(p.GHRepo)
 		}
 	}
-	return out
+	out := map[string]bool{}
+	all, n := true, 0
+	for _, p := range ps {
+		id := strings.ToLower(strings.TrimSpace(p))
+		if id == "" {
+			continue
+		}
+		if _, dup := out[id]; dup {
+			continue
+		}
+		n++
+		_, red := s.RedMain(repo[id])
+		out[id] = red
+		all = all && red
+	}
+	for id, red := range out {
+		if !red {
+			delete(out, id)
+		}
+	}
+	return out, all && n > 0
 }
 
 // noteSkip emits planner.wake_skipped for a reason at most once an hour, so the obs page shows why without a line per pass.
@@ -651,7 +678,7 @@ func levelRow(level string) (kind, ref string) {
 // enqueuePlannerWork records wake reasons as open planner_work rows ("task.failed:T-1" is kind task.failed, ref T-1). A level
 // ("queue_low:www=0/3", kind queue_low, ref www) is a state: its row is open while it holds, a closed one is opened again,
 // and it is closed as cleared once the level no longer holds. It reports whether every row was recorded.
-func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bool {
+func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool, muted ...map[string]bool) bool {
 	s, err := r.sq()
 	if err != nil {
 		return false
@@ -700,7 +727,7 @@ func (r *Runner) enqueuePlannerWork(events, levels []string, syncLevels bool) bo
 	for _, x := range levels {
 		kind, ref := levelRow(x)
 		live[kind+":"+ref] = true
-		if unchanged(kind, ref) {
+		if unchanged(kind, ref) || (len(muted) > 0 && muted[0][kind+":"+ref]) {
 			continue
 		}
 		add(kind, ref)

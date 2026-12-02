@@ -910,7 +910,7 @@ func TestPlannerQuietWhileMainRed(t *testing.T) {
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetCfg("projects", "www")
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
-	if err := s.SetRedMain("www", map[string]any{"run": "main-ci:abc"}); err != nil {
+	if err := s.SetRedMain("zz-test/www", map[string]any{"run": "main-ci:abc"}); err != nil { // red state is kept per repo, not per project id
 		t.Fatal(err)
 	}
 	t0 := time.Now()
