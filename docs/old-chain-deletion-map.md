@@ -856,3 +856,20 @@ refusal reason remains asserted. Probe commands are parsed, never executed.
 
 Symlink target checks now run in archives too; only Git-index inspection skips.
 No workflow, permission, skill, or runtime policy changes.
+
+
+### Native review-workflow contracts
+
+Removed `test_review_workflow.py` (23 methods) and its timing entry. All 22
+retained methods passed before removal; the one old reviewer-spawn/plugin-dir
+method is retired, not ported. Two static guard tests preserve metadata, model
+and parallel limits, read-only prompt rules, return shape, skill/brief wording,
+object argument instructions, pointer byte budget, and documented limits.
+
+`TestReviewWorkflowNodeContracts` in `internal/pluginintegration` preserves the
+Node syntax check, all three review/verifier outcomes, and every argument
+acceptance/refusal case (including zero calls before rejection and three calls
+on success). It uses stub agents, never real sessions or GitHub operations.
+Commands have a thirty-second deadline; Node is required in CI, while a missing
+local Node skips explicitly. Full `go test ./...` includes the integration;
+focused guard runs do not launch Node. No workflow or skill content changes.
