@@ -154,3 +154,17 @@ func TestRoleSettingsPushBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleSettingsPRWrapperBoundary(t *testing.T) {
+	p := rolePermissionSettings(t)["coder"].Permissions
+	for _, rule := range []string{"Bash(factory pr create *)", "Bash(factory pr ready)"} {
+		if !slices.Contains(p.Allow, rule) {
+			t.Errorf("missing wrapper permission %q", rule)
+		}
+	}
+	for _, rule := range []string{"Bash(gh pr create*)", "Bash(gh pr ready*)"} {
+		if !slices.Contains(p.Deny, rule) || slices.Contains(p.Allow, rule) {
+			t.Errorf("raw PR mutation not denied: %q", rule)
+		}
+	}
+}

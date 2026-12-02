@@ -24,7 +24,6 @@
  "test_local_fast_policy.py": 0.0,
  "test_no_duplicate_defs.py": 5.6,
  "test_pr_template.py": 0.0,
- "test_pr_wrapper.py": 3.5,
  "test_prcheck.py": 29.8,
  "test_pre_push_public_text.py": 2.0,
  "test_priv_guard.py": 72.6,
