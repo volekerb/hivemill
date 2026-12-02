@@ -224,7 +224,7 @@ func cmdMachine(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdAffected is `hivemill affected --base REF [--head REF] [--list|--run] [--quick] [--budget S] [--root DIR]`, the Go
-// port of ci/affected.py (the tests it selects are the factory repo's Python tests, run with python3).
+// validation entry point. Changed Go checkouts run the full package suite within the requested deadline.
 func cmdAffected(args []string, stdout, stderr io.Writer) int {
 	return affected.Main(args, stdout, stderr)
 }
