@@ -437,7 +437,7 @@ func (r *Runner) contains(dir, head, tip string) bool {
 // worktreeSaved says why removing wt would lose work ("" = it would not): HEAD must be merged, part of a closed PR
 // or on origin, and a clone must hold no stash and no other local commit. mergedHead is the head of the merged PR
 // ("" = no merged PR is known). The local record and git are asked first; the GitHub API only when they do not answer.
-// Remote-tracking refs other than the base are not trusted: the branch may be gone on origin, so origin is asked.
+// Remote-tracking refs are not proof: they can be stale or changed locally, so origin is asked.
 func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (mergedHead, why string) {
 	rc, head, errs := r.Tools.Git(wt, "rev-parse", "HEAD")
 	if rc != 0 {
@@ -455,7 +455,28 @@ func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (merge
 			mergedHead = run.Head
 		}
 	}
-	saved := r.contains(wt, mergedHead, head) || r.contains(wt, "refs/remotes/origin/"+t.Base, head)
+	// Resolve the base on origin once, rather than trusting the clone's writable tracking ref.
+	baseHead, baseAsked := "", false
+	onBase := func(tip string) bool {
+		if !baseAsked {
+			baseAsked = true
+			if t.Base != "" {
+				ref := "refs/heads/" + t.Base
+				rc, out, _ := r.Tools.Git(wt, "ls-remote", "origin", ref)
+				if rc == 0 {
+					for _, line := range strings.Split(out, "\n") {
+						fields := strings.Fields(line)
+						if len(fields) == 2 && fields[1] == ref {
+							baseHead = fields[0]
+							break
+						}
+					}
+				}
+			}
+		}
+		return r.contains(wt, baseHead, tip)
+	}
+	saved := r.contains(wt, mergedHead, head) || onBase(head)
 	if !saved {
 		for _, b := range []string{branch, t.Branch} {
 			if b == "" {
@@ -499,7 +520,7 @@ func (r *Runner) worktreeSaved(wt string, t *Task, run *Run, linked bool) (merge
 	for _, line := range strings.Split(out, "\n") {
 		name, tip, ok := strings.Cut(strings.TrimSpace(line), " ")
 		if !ok || tip == head || r.contains(wt, mergedHead, tip) || r.contains(wt, closedHead, tip) ||
-			r.contains(wt, "refs/remotes/origin/"+t.Base, tip) {
+			onBase(tip) {
 			continue
 		}
 		if !asked {
