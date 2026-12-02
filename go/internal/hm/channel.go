@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,23 +76,23 @@ func (r *Runner) stableFor(project string) string {
 	return bin
 }
 
-// stableSum is the checksum of the promoted binary, read again only when its size or time changed: a pass asks for it
-// once per run row.
+// stableSum hashes the current bytes. File size and mtime can survive a
+// replacement or overwrite, so they cannot authenticate a cached digest.
 func (r *Runner) stableSum(bin string) string {
-	st, err := os.Stat(bin)
+	f, err := os.Open(bin)
 	if err != nil {
 		return ""
 	}
-	key := fmt.Sprintf("%s|%d|%d", bin, st.Size(), st.ModTime().UnixNano())
-	if v, ok := r.stableSums.Load(key); ok {
-		return v.(string)
-	}
-	sum, _, err := fileSum(bin)
-	if err != nil {
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
 		return ""
 	}
-	r.stableSums.Store(key, sum)
-	return sum
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // runningStable identifies the promoted executable, including hard-linked paths.
@@ -205,6 +206,7 @@ func (r *Runner) StablePassLimit(project string) time.Duration {
 func (r *Runner) clearStableFail(project string) {
 	if key := "stable_fail:" + project; r.Store.Meta(key) != "" {
 		_ = r.Store.SetMeta(key, "")
+		_ = r.Store.SetMeta("stable_notified:"+project, "")
 		_ = r.Store.CloseAlert("hivemill-stable", project)
 	}
 }
@@ -253,14 +255,18 @@ func (r *Runner) stableResult(project string, rc int) {
 	n, _ := strconv.Atoi(r.Store.Meta(key))
 	n++
 	_ = r.Store.SetMeta(key, strconv.Itoa(n))
-	if n != stableFailAlert {
+	if n < stableFailAlert || r.Store.Meta("stable_notified:"+project) == "yes" {
 		return
 	}
-	_ = r.Log.Emit("release.stable_failed", nil, Event{Data: map[string]any{"project": project, "exit": rc, "passes": n}})
+	if n == stableFailAlert {
+		_ = r.Log.Emit("release.stable_failed", nil, Event{Data: map[string]any{"project": project, "exit": rc, "passes": n}})
+	}
 	_ = r.Store.AlertFeed("hivemill-stable", project, "hivemill run --project "+project)
 	if _, err := r.Alert("hivemill stable passes fail", fmt.Sprintf("Project %s: %d stable passes failed in a row (exit %d). "+
 		"It does not advance. Run `hivemill run --project %s` to see why.", project, n, rc, project)); err != nil {
 		r.printf("alert: %v\n", err)
+	} else if err := r.Store.SetMeta("stable_notified:"+project, "yes"); err != nil {
+		r.printf("stable alert receipt: %v\n", err)
 	}
 }
 

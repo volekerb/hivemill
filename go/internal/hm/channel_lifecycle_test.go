@@ -167,3 +167,64 @@ func TestDispatchLockContentionRefusesStart(t *testing.T) {
 		t.Fatalf("contention: %v", err)
 	}
 }
+
+func TestStableBinaryReplacementInvalidatesChecksum(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "overwrite", true: "rename"}[replace], func(t *testing.T) {
+			r, _, bin := promotedTestRunner(t)
+			if r.stableFor("www") != bin {
+				t.Fatal("promoted binary unavailable")
+			}
+			st, err := os.Stat(bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := bin
+			if replace {
+				dst = bin + ".replacement"
+			}
+			if err := os.WriteFile(dst, []byte("#!/bin/xx\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(dst, st.ModTime(), st.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if replace {
+				if err := os.Rename(dst, bin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := r.stableFor("www"); got != "" {
+				t.Fatalf("changed same-size/same-mtime binary accepted: %s", got)
+			}
+		})
+	}
+}
+
+func TestStableFailureAlertRetriesUntilDelivered(t *testing.T) {
+	r, s, _ := promotedTestRunner(t)
+	if err := s.SetCfg("alert_cmd", "notify"); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, _ ...string) (int, string) {
+		calls++
+		if calls == 1 {
+			return 1, "offline"
+		}
+		return 0, ""
+	}
+	for range stableFailAlert + 3 {
+		r.stableResult("www", 1)
+	}
+	if calls != 2 {
+		t.Fatalf("alert deliveries=%d, want failed attempt then one success", calls)
+	}
+	r.stableResult("www", 0)
+	for range stableFailAlert {
+		r.stableResult("www", 1)
+	}
+	if calls != 3 {
+		t.Fatalf("new failure streak deliveries=%d, want 3", calls)
+	}
+}

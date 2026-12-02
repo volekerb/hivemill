@@ -63,7 +63,6 @@ type Runner struct {
 	stepErrs      int                    // run steps of the last pass that failed
 	passSkipped   bool                   // the last pass did not run: another one held the lock
 	outMu         sync.Mutex             // guards Out
-	stableSums    sync.Map               // path|size|mtime of the stable binary to its checksum
 	stableRunning sync.Map               // projects whose stable pass runs
 	stableWG      sync.WaitGroup         // the stable passes
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
@@ -703,7 +702,16 @@ func (r *Runner) PassProject(project string, startNew bool) error {
 // pass runs the projects of this process, or only the project `only`, which has its own pass lock.
 func (r *Runner) pass(only string, startNew bool) error {
 	r.stepErrs, r.passSkipped = 0, false
-	lockName, mine := "pass", func(p string) bool { return r.Delegate(p) == "" }
+	// Resolve each project's routing once per pass, not once per run row.
+	owned := map[string]bool{}
+	lockName, mine := "pass", func(p string) bool {
+		if yes, seen := owned[p]; seen {
+			return yes
+		}
+		yes := r.Delegate(p) == ""
+		owned[p] = yes
+		return yes
+	}
 	if only != "" && r.stableFor(only) == "" { // an edge project: never beside the full pass
 		mine = func(p string) bool { return p == only }
 	} else if only != "" {
