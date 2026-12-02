@@ -522,12 +522,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			queued = append(queued, j)
 		}
 	}
-	slices.SortStableFunc(queued, func(a, b *ciJob) int {
-		if a.Rank != b.Rank {
-			return a.Rank - b.Rank
-		}
-		return a.Order.Compare(b.Order)
-	})
+	r.sortQueuedCIJobs(queued)
 	limit := max(1, cfgInt(r.Store, "local_ci_jobs"))
 	for _, j := range queued {
 		if err := down[j.Machine]; err != nil {
@@ -560,6 +555,78 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 	}
 	return errs
+}
+
+// sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
+// todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
+// todo tasks per pass; nothing else is asked.
+func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
+	if len(queued) < 2 {
+		return
+	}
+	merging := map[*ciJob]bool{}
+	for _, j := range queued {
+		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && run != nil && run.State == Merging {
+			merging[j] = true
+		}
+	}
+	unblocks := r.todoDependents()
+	slices.SortStableFunc(queued, func(a, b *ciJob) int {
+		if merging[a] != merging[b] {
+			if merging[a] {
+				return -1
+			}
+			return 1
+		}
+		if a.Rank != b.Rank {
+			return a.Rank - b.Rank
+		}
+		if da, db := unblocks(a.Task), unblocks(b.Task); da != db {
+			return db - da
+		}
+		return a.Order.Compare(b.Order)
+	})
+}
+
+// todoDependents returns a counter of the todo tasks that depend on a task, directly or through a chain of todo tasks.
+func (r *Runner) todoDependents() func(task string) int {
+	src, ok := r.Store.(interface {
+		Tasks(goal, status string) ([]Task, error)
+	})
+	if !ok {
+		return func(string) int { return 0 }
+	}
+	todo, err := src.Tasks("", "todo")
+	if err != nil {
+		return func(string) int { return 0 }
+	}
+	waiting := map[string][]string{} // task -> todo tasks that list it in depends_on
+	for _, t := range todo {
+		var deps []string
+		_ = json.Unmarshal([]byte(t.DependsOn), &deps)
+		for _, d := range deps {
+			waiting[d] = append(waiting[d], t.ID)
+		}
+	}
+	counts := map[string]int{}
+	return func(task string) int {
+		if n, ok := counts[task]; ok {
+			return n
+		}
+		seen := map[string]bool{}
+		for stack := []string{task}; len(stack) > 0; {
+			id := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, w := range waiting[id] {
+				if !seen[w] && w != task {
+					seen[w] = true
+					stack = append(stack, w)
+				}
+			}
+		}
+		counts[task] = len(seen)
+		return counts[task]
+	}
 }
 
 // timeOutCIJob records exit 124 for a job that was killed at its limit, unless it finished before the kill.
