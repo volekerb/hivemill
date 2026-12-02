@@ -561,3 +561,28 @@ This completes administration only: per-goal token accounting and the 80% warnin
 still require native integration. No legacy goal-token tests are removed yet.
 Task, project-day and weekly USD caps are separate existing controls; a displayed
 token limit is not a new hard stop or a claim that its warning is already active.
+
+
+### Native risk-tier classifier contracts
+
+Removed `tests/test_risk_tier.py` (27 methods) and its timing entry after all
+27 original methods passed. This removes one direct `tests/harness.py` consumer.
+The Python runtime classifier remains for its remaining callers; this change
+does not retire it or alter tier rules.
+
+Coverage mapping:
+
+- Nine path/size methods, role exclusions, nested CI paths, and Go path methods:
+  `TestClassifierBoundaryContracts` plus existing fixed pure/range expectations.
+  Exact 150/151 and 600/601 boundaries and full sensitive-path reasons are checked.
+- Sensitive edits/additions/removals, schema changes, malformed Python, all merge
+  and train/verdict function names, and harmless definitions:
+  `TestClassifierSensitiveDefinitionContracts` plus existing range expectations.
+  Historical source spellings are synthetic fixtures, never executed.
+- Escalation and missing rules: existing `TestMaxTier` and
+  `TestLoadRulesFailsClosed`, with the empty/empty case added to boundary contracts.
+- Real Git ranges: binary and small changes remain in `TestRiskRangeExpectations`;
+  `TestClassifierUnicodeAndRefContracts` adds Unicode-sensitive paths and rejects
+  option-like refs in both positions.
+
+No runtime code, rules, role assets, or guard policies change.
