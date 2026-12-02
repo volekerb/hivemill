@@ -1052,3 +1052,14 @@ term loading through environment and explicit options, and fail-closed missing,
 empty, or unreadable inputs. The 200 KB clean-input scan uses a five-second ceiling
 to accommodate race instrumentation rather than the old interpreter timing limit.
 Python robustness and Git history tests remain until separately accounted for.
+
+### Published Git history exclusion
+
+The five `PushSkipsPublicMainTests` methods are replaced by native
+`TestPushSkipsPublishedHistory`, exercising both worker and command scanners and
+the command entrypoint on real repositories. Remote default history is excluded;
+new branch messages/authors, merge messages, and conflict-resolution content remain
+scanned. Missing or dangling remote refs scan the complete range. A symbolic
+`origin/HEAD` supports a non-main default but cannot exclude a local branch.
+The exclusion resolves to a commit ID before invoking Git log. This closes a
+native behavior gap rather than deleting the old contracts without replacement.

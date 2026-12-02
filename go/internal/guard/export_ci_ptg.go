@@ -30,7 +30,11 @@ func ciCheckPush(repo, base, head string, sc *ciScanner, allow *ciAllowlist) ([]
 	}
 	format := "--format=" + mark + "H%H%n" + mark + "A%an <%ae>%n" + mark + "C%cn <%ce>%n" + mark + "M%n%B" + mark + "E"
 	args := append([]string{"log", "--cc"}, logFlags...)
-	args = append(args, base+".."+head, format, "--")
+	args = append(args, base+".."+head)
+	if public := ptPublicCommit(repo); public != "" {
+		args = append(args, "--not", public)
+	}
+	args = append(args, format, "--")
 	out, err := ptGit(repo, args...)
 	if err != nil {
 		return nil, err

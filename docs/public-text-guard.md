@@ -25,6 +25,12 @@ is a hit). A merge commit is diffed with `--cc`: only lines new against every pa
 `main` does not report content `BASE` already published, while a line added in the merge itself does. Added lines honour `ci/scrub_allowlist.txt` by path and pattern id exactly as `scrub_scan --tree` does;
 owner-term, `ipv4` and `private-host` hits are never allowlisted. Messages, identities, paths and ref names have no allowlist.
 
+The native Go scanners also exclude commits reachable from the locally recorded remote default branch
+(`origin/HEAD`, otherwise `origin/main`). They resolve that ref to a commit ID before scanning. This avoids
+re-reporting published commit identities when a feature branch merges main; new branch commits and merge
+resolutions remain scanned. Missing or unusable refs exclude nothing. A symbolic `origin/HEAD` must stay
+under `refs/remotes/origin/`. This check does not fetch or establish the freshness of remote-tracking refs.
+
 Image binaries: an added or changed blob that is a verified image (PNG, JPEG, WebP or GIF magic and a well-formed
 structure with only known chunks, CRC-checked for PNG, nothing after the end marker) has its compressed pixel data
 skipped, because random bytes can match an owner term by chance. Its text-bearing parts are still scanned: PNG
