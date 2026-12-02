@@ -608,3 +608,107 @@ func TestReleaseOutcomeWaitsForRemainingProcesses(t *testing.T) {
 		g.want(t, "in_progress", releaseRunning)
 	}
 }
+
+func TestReleasePreservesPreexistingWorktreePath(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	wt := filepath.Join(g.r.Env.Home, "worktrees", "release-"+g.task)
+	if err := os.MkdirAll(wt, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, filepath.Join(wt, "notes"), "unsaved work", 0600)
+	g.start(t)
+	g.want(t, "blocked", releaseFailed)
+	if len(g.lines(t)) != 0 {
+		t.Fatal("release executed despite existing work")
+	}
+	b, err := os.ReadFile(filepath.Join(wt, "notes"))
+	if err != nil || string(b) != "unsaved work" {
+		t.Fatalf("lost existing work: %s %v", b, err)
+	}
+}
+
+func TestReleaseCleanupPreservesReplacementAndFailedRemoval(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	task, err := g.s.Task(g.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "worktree")
+	if err := os.Mkdir(wt, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := os.Lstat(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(wt, wt+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(wt, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, filepath.Join(wt, "notes"), "keep", 0600)
+	calls := 0
+	g.r.Tools.Git = func(string, ...string) (int, string, string) { calls++; return 1, "", "refused" }
+	if err := g.r.dropReleaseWorktree(task, wt, owned); err == nil || calls != 0 {
+		t.Fatalf("replacement cleanup: %v calls=%d", err, calls)
+	}
+	owned, err = os.Lstat(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.dropReleaseWorktree(task, wt, owned); err == nil || calls != 1 {
+		t.Fatalf("failed Git removal hidden: %v calls=%d", err, calls)
+	}
+	b, err := os.ReadFile(filepath.Join(wt, "notes"))
+	if err != nil || string(b) != "keep" {
+		t.Fatalf("fallback removed work: %s %v", b, err)
+	}
+}
+
+func TestReleaseLastTaskChecksGoalWithoutChangingSharedCheckout(t *testing.T) {
+	for _, pass := range []bool{false, true} {
+		t.Run(strconv.FormatBool(pass), func(t *testing.T) {
+			g := newReleaseRig(t, "", releaseOK)
+			g.r.Tools.Sh = RealTools(g.r.Env).Sh
+			if _, err := g.s.db.Exec(`UPDATE tasks SET status='done' WHERE id<>?`, g.task); err != nil {
+				t.Fatal(err)
+			}
+			proof := `test -z "$(git status --porcelain)" && test -f .hivemill/ios-release.json`
+			if !pass {
+				proof = "false"
+			}
+			if _, err := g.s.db.Exec(`UPDATE goals SET success_criteria=? WHERE id='G-001'`, "1. verify release goal - cmd:"+proof+" => exit 0"); err != nil {
+				t.Fatal(err)
+			}
+			task, err := g.s.Task(g.task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := gitT(t, task.RepoPath, "status", "--porcelain")
+			branch := gitT(t, task.RepoPath, "symbolic-ref", "HEAD")
+			g.start(t)
+			result := g.want(t, "done", releaseDone)
+			want := "fail"
+			if pass {
+				want = "pass"
+			}
+			if !strings.Contains(result, `"goal_check":"`+want+`"`) {
+				t.Fatalf("missing proof result: %s", result)
+			}
+			if len(g.lines(t)) != 2 {
+				t.Fatal("goal verification reran the release")
+			}
+			if got := gitT(t, task.RepoPath, "status", "--porcelain"); got != before {
+				t.Fatalf("shared work changed: %q -> %q", before, got)
+			}
+			if got := gitT(t, task.RepoPath, "symbolic-ref", "HEAD"); got != branch {
+				t.Fatal("shared checkout branch changed")
+			}
+			leftovers, err := filepath.Glob(filepath.Join(g.r.Env.Home, "worktrees", "release-check-*"))
+			if err != nil || len(leftovers) != 0 {
+				t.Fatalf("goal worktree leftovers %v %v", leftovers, err)
+			}
+		})
+	}
+}

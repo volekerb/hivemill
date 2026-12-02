@@ -126,11 +126,21 @@ func (r *Runner) HoldRelease(task string) (io.Closer, error) {
 	return l, nil
 }
 
-func (r *Runner) dropReleaseWorktree(t *Task) {
-	wt := filepath.Join(r.Env.Home, "worktrees", "release-"+t.ID)
-	r.Tools.Git(t.RepoPath, "worktree", "remove", "--force", wt)
-	_ = os.RemoveAll(wt)
-	r.Tools.Git(t.RepoPath, "worktree", "prune")
+// dropReleaseWorktree removes only the directory this invocation created.
+// A replaced path, a failed Git removal, or a stale previous run is never an
+// excuse to recursively delete arbitrary contents at a predictable path.
+func (r *Runner) dropReleaseWorktree(t *Task, wt string, owned os.FileInfo) error {
+	current, err := os.Lstat(wt)
+	if err != nil {
+		return err
+	}
+	if owned == nil || !current.IsDir() || !os.SameFile(owned, current) {
+		return fmt.Errorf("release worktree identity changed; preserving %s", wt)
+	}
+	if rc, _, out := r.Tools.Git(t.RepoPath, "worktree", "remove", "--force", wt); rc != 0 {
+		return fmt.Errorf("release worktree cleanup failed; preserving %s: %s", wt, out)
+	}
+	return nil
 }
 
 func (r *Runner) releaseLock(task string) string {
@@ -256,7 +266,6 @@ func (r *Runner) sweepReleases() {
 		state, _, err := s.Release(id)
 		if t, terr := s.Task(id); err == nil && terr == nil && (state == releaseQueued || state == releaseRunning) &&
 			!lockHeld(r.releaseLock(id)) && !r.releaseOrphaned(id) {
-			r.dropReleaseWorktree(t)
 			b, _ := os.ReadFile(r.ReleaseLog(id))
 			res := releaseResult{why: "the release job died; check App Store Connect for an uploaded build before a new release",
 				exit: -1, tail: lastLines(string(b), releaseTailLines)}
@@ -330,6 +339,18 @@ func (r *Runner) recordRelease(t *Task, res releaseResult) error {
 	}
 	// The release state is written last: until then it is live, and sweepReleases repairs a record that stopped half way.
 	if res.ok {
+		check := r.releaseGoalCheck(t)
+		if check != "" {
+			if res.summary == nil {
+				res.summary = map[string]any{}
+			}
+			res.summary["goal_check"] = check
+			b, err := json.Marshal(res.summary)
+			if err != nil {
+				return err
+			}
+			result = redactRelease(string(b))
+		}
 		r.releaseEvent(t, event, map[string]any{"build": res.summary["build"]})
 		r.printf("%s: release done: %s\n", t.ID, result)
 		return s.SetRelease(t.ID, state, result)
@@ -365,7 +386,7 @@ func (r *Runner) releaseEvent(t *Task, name string, data map[string]any) {
 }
 
 // release runs the project's release_cmd in a fresh worktree: dry run, then for real.
-func (r *Runner) release(t *Task) releaseResult {
+func (r *Runner) release(t *Task) (result releaseResult) {
 	failed := func(why string, args ...any) releaseResult {
 		return releaseResult{why: fmt.Sprintf(why, args...), exit: -1}
 	}
@@ -424,12 +445,9 @@ func (r *Runner) release(t *Task) releaseResult {
 		return releaseResult{why: "git fetch origin failed", exit: rc, tail: lastLines(all.String(), releaseTailLines)}
 	}
 	wt := filepath.Join(r.Env.Home, "worktrees", "release-"+t.ID)
-	r.dropReleaseWorktree(t) // what a job that died left behind
-	defer func() {
-		if !r.releaseOrphaned(t.ID) {
-			r.dropReleaseWorktree(t)
-		}
-	}()
+	if _, err := os.Lstat(wt); !errors.Is(err, fs.ErrNotExist) {
+		return failed("release worktree already exists or cannot be inspected; preserve it and check the previous upload before recovery: %s", wt)
+	}
 	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
 		return failed("%v", err)
 	}
@@ -438,6 +456,19 @@ func (r *Runner) release(t *Task) releaseResult {
 		return releaseResult{why: "git worktree add of origin/" + t.Base + " failed", exit: rc,
 			tail: lastLines(all.String(), releaseTailLines)}
 	}
+	owned, err := os.Lstat(wt)
+	if err != nil || !owned.IsDir() {
+		return failed("cannot identify newly created release worktree: %v", err)
+	}
+	defer func() {
+		if !r.releaseOrphaned(t.ID) {
+			if err := r.dropReleaseWorktree(t, wt, owned); err != nil {
+				result.ok = false
+				result.why = err.Error() + "; check for an uploaded build before retrying"
+				result.exit = -1
+			}
+		}
+	}()
 	external, err := submitExternal(argv, wt)
 	if err != nil {
 		return failed("refused: %v", err)
@@ -717,4 +748,67 @@ func releaseBuildNumber(v any) string {
 		return ""
 	}
 	return n
+}
+
+// releaseGoalCheck verifies the last task's goal independently of the uploaded
+// build outcome. Failed proofs ask the planner for follow-up; they never trigger
+// a second upload. The shared project checkout is never checked out or cleaned.
+func (r *Runner) releaseGoalCheck(t *Task) (result string) {
+	open, criteria, err := r.Store.GoalOpenTasks(t.Goal)
+	if err == nil && open > 0 {
+		return ""
+	}
+	run := &Run{Task: t.ID, Goal: t.Goal, Project: t.Project, Base: t.Base}
+	var proofs []Rerun
+	defer func() {
+		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": result, "checks": proofs}})
+	}()
+	if err != nil {
+		return "fail: cannot read goal checks"
+	}
+	var checks []Criterion
+	for _, c := range Criteria(criteria) {
+		if c.Kind == "cmd" {
+			checks = append(checks, c)
+		}
+	}
+	if len(checks) == 0 {
+		return "skipped: the goal defines no cmd: check"
+	}
+	if rc, _, _ := r.Tools.Git(t.RepoPath, "fetch", "--quiet", "origin", t.Base); rc != 0 {
+		return "fail: cannot fetch goal-check base"
+	}
+	parent := filepath.Join(r.Env.Home, "worktrees")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "fail: cannot create goal-check directory"
+	}
+	wt, err := os.MkdirTemp(parent, "release-check-"+t.ID+"-")
+	if err != nil {
+		return "fail: cannot create goal-check directory"
+	}
+	if rc, _, _ := r.Tools.Git(t.RepoPath, "worktree", "add", "--quiet", "--detach", wt, "origin/"+t.Base); rc != 0 {
+		_ = os.Remove(wt) // empty directory only; never recursively delete a failed checkout
+		return "fail: cannot create goal-check worktree"
+	}
+	owned, err := os.Lstat(wt)
+	if err != nil || !owned.IsDir() {
+		return "fail: cannot identify goal-check worktree"
+	}
+	defer func() {
+		if err := r.dropReleaseWorktree(t, wt, owned); err != nil {
+			result = "fail: goal-check worktree cleanup requires recovery"
+		}
+	}()
+	run.Worktree = wt
+	dir := filepath.Join(r.releaseDir(t.ID), "goal-check")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "fail: cannot create goal-check log directory"
+	}
+	proofs = r.RerunProofs(run, checks, dir)
+	for _, p := range proofs {
+		if p.OK == nil || !*p.OK {
+			return "fail"
+		}
+	}
+	return "pass"
 }
