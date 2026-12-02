@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,8 +14,8 @@ import (
 	"testing"
 )
 
-// Test helpers: the Go tool is built once and run as a subprocess; the Python original (ci/*.py of the checkout) is
-// the parity reference and its tests skip with a message when python3 or the script is absent.
+// Native tools run as subprocesses against real files and Git repositories.
+// Recorded reference contracts require no Python executable.
 
 // syntheticTerms are made-up owner terms: a long one (substring match) and a short one (whole word only).
 const syntheticTerms = "Zorbulonic\nqux\n"
@@ -45,18 +47,6 @@ func repoRoot(t *testing.T) string {
 		t.Fatal("cannot locate the test file")
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-}
-
-func needPython(t *testing.T, script string) string {
-	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not found: parity tests compare against the Python reference and need it")
-	}
-	p := filepath.Join(repoRoot(t), script)
-	if _, err := os.Stat(p); err != nil {
-		t.Skipf("reference script %s not found: parity tests need the Python original", script)
-	}
-	return p
 }
 
 func goBin(t *testing.T, name string) string {
@@ -139,15 +129,81 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// compare runs the Python script and the Go tool with the same arguments and requires equal exit code and stdout
-// (stderr too when sameStderr: it holds the term count and the warnings).
-func compare(t *testing.T, py, bin, dir string, environ []string, stdin string, sameStderr bool, args ...string) result {
+type contract struct {
+	Input          string
+	Code           int
+	Stdout, Stderr string
+}
+
+var contractCalls = map[string]int{}
+
+func contractKey(t *testing.T, dir, stdin string, sameStderr bool, args []string) (string, string, func(string) string) {
 	t.Helper()
-	p := run(t, dir, environ, stdin, append([]string{"python3", "-I", py}, args...)...)
+	n := contractCalls[t.Name()]
+	if n == 0 {
+		t.Cleanup(func() { delete(contractCalls, t.Name()) })
+	}
+	contractCalls[t.Name()] = n + 1
+	normalize := func(s string) string { return strings.ReplaceAll(s, filepath.Dir(dir), "<temp>") }
+	normalized := make([]string, len(args))
+	for i, a := range args {
+		normalized[i] = normalize(a)
+	}
+	input, err := json.Marshal(struct {
+		Args   []string
+		Stdin  string
+		Stderr bool
+	}{normalized, normalize(stdin), sameStderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%s/%02d", t.Name(), n), fmt.Sprintf("%x", sha256.Sum256(input)), normalize
+}
+
+// compare requires the captured exit code and stdout, plus stderr where the
+// original differential test compared it. Only the test's temporary root changes.
+func compare(t *testing.T, bin, dir string, environ []string, stdin string, sameStderr bool, args ...string) result {
+	t.Helper()
+	key, digest, normalize := contractKey(t, dir, stdin, sameStderr, args)
+	// Resolve fixture identities from Git, independently of scanner output. This
+	// preserves attribution to each commit without publishing random-looking IDs.
+	if sameStderr && len(args) > 1 && args[0] == "--history" {
+		first := strings.TrimSpace(git(t, args[1], environ, "rev-parse", "HEAD^"))
+		second := strings.TrimSpace(git(t, args[1], environ, "rev-parse", "HEAD"))
+		tempNormalize := normalize
+		normalize = func(s string) string {
+			return strings.NewReplacer(first, "<first-commit>", second, "<second-commit>").Replace(tempNormalize(s))
+		}
+	}
+
+	b, err := os.ReadFile("testdata/contracts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]contract
+	if err = json.Unmarshal(b, &all); err != nil {
+		t.Fatal(err)
+	}
+	want, ok := all[key]
+	if !ok || want.Input != digest {
+		t.Fatalf("missing or changed input contract %s", key)
+	}
+	if strings.HasSuffix(key, "/00") {
+		count := 0
+		for k := range all {
+			if strings.HasPrefix(k, t.Name()+"/") {
+				count++
+			}
+		}
+		t.Cleanup(func() {
+			if got := contractCalls[t.Name()]; got != count {
+				t.Errorf("executed %d of %d contracts", got, count)
+			}
+		})
+	}
 	g := run(t, dir, environ, stdin, append([]string{bin}, args...)...)
-	if p.code != g.code || p.stdout != g.stdout || (sameStderr && p.err != g.err) {
-		t.Errorf("args %v differ:\npython: exit %d\nstdout:\n%s\nstderr:\n%s\ngo: exit %d\nstdout:\n%s\nstderr:\n%s",
-			args, p.code, p.stdout, p.err, g.code, g.stdout, g.err)
+	if g.code != want.Code || normalize(g.stdout) != want.Stdout || (sameStderr && normalize(g.err) != want.Stderr) {
+		t.Errorf("%s: exit %d stdout %q stderr %q; want exit %d stdout %q stderr %q", key, g.code, normalize(g.stdout), normalize(g.err), want.Code, want.Stdout, want.Stderr)
 	}
 	return g
 }

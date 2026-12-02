@@ -223,3 +223,12 @@ process or availability skip. They retain ten push scenarios, four argument-erro
 cases, two unreadable-config homes, missing-base refusal and 21 URL contracts.
 The ref-name refusal now uses a valid clean commit in the same repository and
 requires the owner-term hit, rather than accidentally passing on a missing base.
+
+The public-text and scrub command tests retain all 45 original differential
+invocations as native executable contracts (24 public-text, 21 scrub), plus their
+existing direct error assertions. Real files, trees, Git histories, image metadata,
+Unicode cases and allowlists remain exercised. Temporary roots and known synthetic
+history IDs (resolved independently from Git) are normalized;
+complete outputs and the original stderr comparison policy remain checked. Input
+digests and per-test invocation counts reject missing or stale contracts. Neither
+package skips when Python is absent.
