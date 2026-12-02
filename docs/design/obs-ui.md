@@ -50,7 +50,7 @@ The series colours are chosen per theme and validated as a set (see Charts). In 
 
 ### Type scale
 
-Families: `--sans` is `"Inter"` and `--mono` is `"JetBrains Mono"`, each followed by the system faces. No font file ships yet, so a machine without the two fonts shows its system faces. Bundling them is two font-face rules for the same family names and `font-src 'self'` in the content security policy.
+Families: `--sans` is `"Inter"` and `--mono` is `"JetBrains Mono"`, each followed by the system faces. Both ship in the binary as Latin subsets (`assets/obs/fonts/`, about 44 KB together): Inter as one variable file for weights 400 to 600, JetBrains Mono at 400 and 500. The `@font-face` rules open `app.css` with `font-display: swap`, and the content security policy has `font-src 'self'`. The system faces show while a file loads and for characters outside Latin. A font's address carries the start of its hash, so it is cached for a year; everything else stays `no-store`.
 
 | Token | Size | Use |
 |---|---|---|
@@ -189,7 +189,7 @@ Pages are rendered whole on the server, so the browser's own loading indicator i
 
 - Read-only: only GET and HEAD, loopback only, no action that writes. The filter form stays a GET.
 - Works without script where it does today, which is everywhere. Use links, forms and `<details>`.
-- The content security policy stays: no script, no inline style, nothing from another origin. Bundled fonts will need `font-src 'self'`.
+- The content security policy stays: no script, no inline style, nothing from another origin. The bundled fonts load under `font-src 'self'`.
 - Go `html/template` and the one embedded stylesheet. No framework, no build step, no icon library.
 - No new data collection. An addition that needs a value the page does not already load is a separate decision.
 

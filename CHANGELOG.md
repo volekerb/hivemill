@@ -11,6 +11,7 @@ v0.1.0 summarises the changes merged during private development.
 
 - obs: a read-only Limits page (`/limits`) lists every setting of `/api/obs/v1/limits` by group, with its value, its default, a mark when it was changed, the reading against the limit with a warning near it, and the command that changes it.
 - obs: the Board is six compact lanes whose cards fold under the reason they wait, and a card opens its task as a panel beside the lanes (`/board?t=<key>`: state, facts, current phase, latest steps, a link to the full task) instead of leaving the board. An empty lane is one narrow quiet line.
+- obs: Inter and JetBrains Mono ship inside the binary as Latin subsets (about 44 KB), so every machine shows the same type; the content security policy adds `font-src 'self'`.
 - obs: the Machines section, the Machines page and the Timeline say what is empty and the next step instead of showing an empty table.
 - Retire the Python worker guard and comparison tooling; retain complete Go corpus coverage and fail-closed shim routing.
 
