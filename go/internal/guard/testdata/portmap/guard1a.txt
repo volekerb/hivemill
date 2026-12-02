@@ -1,6 +1,6 @@
 # guard1a (T-1916): factorytest/guard1 env_split_string, env_value_options, flags_read and replay
 # -> go/internal/guard/g1a_test.go.
-# replay_test.go's TestMain is setup, not a case (ci/guard_port_check.py skips it), so it has no line here:
+# replay_test.go's TestMain is setup, not a case (the migration checker excluded it), so it has no line here:
 # TestMain -> duplicate-of TestMain (go/internal/guard/main_test.go; the in-process replay needs no extra setup).
 
 TestEnvSplitStringAllowForms -> TestG1EnvSplitStringAllowForms

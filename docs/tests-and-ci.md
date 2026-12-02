@@ -239,3 +239,8 @@ serve the old test selector and harness-isolation checks, but now build and run
 the native scanner instead of `ci/scrub_scan.py`. Keep this compatibility module
 until those callers are retired. Workflow activation is separate from this
 migration; a disabled workflow is not evidence that the repository scan passed.
+
+The migration-only `ci/guard_port_check.py` and its embedded self-test are retired
+now that `go/internal/factorytest` is gone. No workflow or runtime caller remained.
+Historical case maps and the native guard tests are retained, as is
+`ci/guard_mutation_check.sh`; see [the migration record](guard-port.md).
