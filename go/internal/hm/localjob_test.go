@@ -838,3 +838,43 @@ func TestCIQueueMergingFirst(t *testing.T) {
 		t.Fatalf("second to start is %s, want the merging T-0003", got)
 	}
 }
+
+func TestCIQueueDependentChains(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	for _, row := range []struct{ id, status, deps string }{
+		{"T-0101", "todo", `["T-0100","T-0100"]`},
+		{"T-0102", "todo", `["T-0100","T-0101"]`},
+		{"T-0103", "todo", `["T-0102","T-0104"]`},
+		{"T-0104", "todo", `["T-0103"]`},
+		{"T-0105", "done", `["T-0100"]`},
+		{"T-0106", "todo", `["T-0105"]`},
+	} {
+		if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES(?,'G-001','dependency',?,?)`, row.id, row.status, row.deps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := f.r.todoDependents()
+	for _, task := range []string{"T-0100", "T-0100", "T-0101", "T-0103", "T-0104", "T-9999"} {
+		want := map[string]int{"T-0100": 4, "T-0101": 3, "T-0103": 1, "T-0104": 1}[task]
+		if got := count(task); got != want {
+			t.Fatalf("%s: %d dependents, want %d", task, got, want)
+		}
+	}
+}
+
+func TestCIQueueRankAndStableTies(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	older := &ciJob{Task: "T-0100", Rank: 1, Order: now}
+	newer := &ciJob{Task: "T-0101", Rank: 1, Order: now.Add(time.Second)}
+	judged := &ciJob{Task: "T-0102", Rank: 0, Order: now.Add(time.Minute)}
+	retry := &ciJob{Task: "T-0103", Rank: -1, Order: now.Add(time.Hour)}
+	tie := &ciJob{Task: "T-0104", Rank: 1, Order: now}
+	queued := []*ciJob{newer, older, judged, retry, tie}
+	f.r.sortQueuedCIJobs(queued)
+	for i, want := range []*ciJob{retry, judged, older, tie, newer} {
+		if queued[i] != want {
+			t.Fatalf("position %d: %s, want %s", i, queued[i].Task, want.Task)
+		}
+	}
+}

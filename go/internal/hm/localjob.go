@@ -608,7 +608,11 @@ func (r *Runner) todoDependents() func(task string) int {
 			waiting[d] = append(waiting[d], t.ID)
 		}
 	}
+	counts := map[string]int{}
 	return func(task string) int {
+		if n, ok := counts[task]; ok {
+			return n
+		}
 		seen := map[string]bool{}
 		for stack := []string{task}; len(stack) > 0; {
 			id := stack[len(stack)-1]
@@ -620,7 +624,8 @@ func (r *Runner) todoDependents() func(task string) int {
 				}
 			}
 		}
-		return len(seen)
+		counts[task] = len(seen)
+		return counts[task]
 	}
 }
 
