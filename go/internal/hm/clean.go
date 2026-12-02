@@ -27,7 +27,7 @@ import (
 
 // `hivemill clean` (and the daemon, every clean_every_min) frees disk space without an agent: task worktrees of
 // finished tasks (dirty or unmerged ones are saved to the attic first), Go build caches over go_cache_max_gb or idle on
-// a full disk, temp leftovers (and, on a temp filesystem over clean_tmp_pressure_pct, every idle entry), Xcode DerivedData and simulator
+// a full disk, temp leftovers (and, on a temp filesystem over clean_tmp_pressure_pct, known idle build/test leftovers), Xcode DerivedData and simulator
 // clones of removed worktrees, old Maestro output, and old session transcripts (gzipped, never deleted). The other session machines get the same through the DB-free `hivemill local clean`.
 // Every check fails closed: what cannot be read is kept, with the reason.
 
@@ -1351,7 +1351,7 @@ func (r *Runner) cleanHere(ctx context.Context, spec MachineSpec, gate func() st
 }
 
 var tmpPatterns = []string{"wg-bin-*", "ci-tool-test-*", "docker-prune-bin-*", "zz-test-factory-*", "lg-*", "go-build*",
-	"hm-*", "qa-*", "Test*", "tmp.*"}
+	"hm-*"}
 
 // tmpKeep starts the names that pressure never removes: live sessions, caches and the sockets of the desktop.
 var tmpKeep = []string{"claude-", "factorytest-cache-", "systemd-", "tmux-", "ssh-", ".X", ".ICE", "keyring", "pulse-"}
@@ -1405,7 +1405,7 @@ func (r *Runner) sysTmp() []string {
 	return systemTmp
 }
 
-// pressureRoots are the temp directories whose every entry may go: the system temp directories themselves, never one
+// pressureRoots are the temp directories eligible for the shorter idle threshold: system directories, never one
 // below them. Inside a protected entry (a TMPDIR under claude-*, say) the tmpKeep names no longer guard anything, and a
 // TMPDIR elsewhere may hold work or the state of system services. A directory inside a home is none either.
 func (r *Runner) pressureRoots() []string {
@@ -1488,8 +1488,9 @@ func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now ti
 	}
 }
 
-// cleanTmpPressure empties a temp filesystem that is over pct percent used: every entry of this user that nothing wrote
-// for tmpPressIdle goes, except the tmpKeep names and what a process uses. Without the process cwds nothing goes.
+// cleanTmpPressure shortens the idle threshold for known build/test leftovers.
+// Pressure does not establish that arbitrary user files are disposable.
+// Without the process cwds nothing goes.
 func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport, now time.Time) {
 	if pct <= 0 {
 		return
@@ -1519,7 +1520,8 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 			}
 			return ""
 		}, func(name string) bool {
-			return !listed[filepath.Join(dir, name)] &&
+			return slices.ContainsFunc(tmpPatterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok }) &&
+				!listed[filepath.Join(dir, name)] &&
 				!slices.ContainsFunc(tmpKeep, func(p string) bool { return strings.HasPrefix(name, p) })
 		})
 		for i := from; i < len(rep.Removed); i++ {
@@ -1528,11 +1530,15 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 	}
 }
 
-// dirWrittenSince reports whether a directory at or below root changed its entries after t.
-func dirWrittenSince(root string, t time.Time) (found bool) {
+// tmpTreeProtected preserves Git work, recent directory changes, and unreadable trees.
+func tmpTreeProtected(ctx context.Context, root string, t time.Time) (found bool) {
 	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			if fi, err := d.Info(); err == nil && fi.ModTime().After(t) {
+		if ctx.Err() != nil || err != nil || d.Name() == ".git" {
+			found = true
+			return fs.SkipAll
+		}
+		if d.IsDir() {
+			if fi, err := d.Info(); err != nil || fi.ModTime().After(t) {
 				found = true
 				return fs.SkipAll
 			}
@@ -1584,7 +1590,7 @@ func removeStale(ctx context.Context, rep *CleanReport, kind string, now time.Ti
 			continue
 		}
 		// a new directory, a rename or an unpacked archive with old file times shows only in directory times
-		if kind == cleanTmp && e.IsDir() && dirWrittenSince(path, now.Add(-idle)) {
+		if kind == cleanTmp && e.IsDir() && tmpTreeProtected(ctx, path, now.Add(-idle)) {
 			continue
 		}
 		item := CleanItem{Kind: kind, Path: path, Bytes: size.Bytes}

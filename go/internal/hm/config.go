@@ -85,7 +85,7 @@ var Defaults = map[string]string{
 	"worktree_keep_h":        "24", // a done or cancelled task keeps its worktree this long
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
-	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses every entry idle for 2 h; off = never
+	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
 	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
 }

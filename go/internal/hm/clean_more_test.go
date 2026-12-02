@@ -581,8 +581,7 @@ func zzSleepIn(t *testing.T, dir string) {
 
 func TestCleanTmpKnownLeftovers(t *testing.T) {
 	f := newCleanFix(t)
-	known := []string{"wg-bin-1", "ci-tool-test-1", "docker-prune-bin-1", "zz-test-factory-1", "lg-1", "go-build1", "hm-1", "qa-1",
-		"TestGoldenRegenClean1", "tmp.Ab12"}
+	known := []string{"wg-bin-1", "ci-tool-test-1", "docker-prune-bin-1", "zz-test-factory-1", "lg-1", "go-build1", "hm-1"}
 	entries := map[string]time.Duration{"other": 4 * time.Hour, "tmp-no-dot": 4 * time.Hour, "qa-young": 150 * time.Minute}
 	for _, name := range known {
 		entries[name] = 4 * time.Hour
@@ -606,9 +605,9 @@ func TestCleanTmpKnownLeftovers(t *testing.T) {
 func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	f := newCleanFix(t)
 	kept := []string{"claude-1000", "factorytest-cache-1", "systemd-private-1", "tmux-1000", "ssh-abc", ".X11-unix", ".ICE-unix",
-		"keyring-1", "pulse-1", "busy-cwd", "holds-cwd", "open-file"}
+		"keyring-1", "pulse-1", "hm-busy-cwd", "hm-holds-cwd", "hm-open-file"}
 	entries := map[string]time.Duration{"young": time.Hour, "other": 150 * time.Minute, ".hidden": 150 * time.Minute,
-		"hm-old": 4 * time.Hour}
+		"hm-old": 4 * time.Hour, "go-build-pressure": 150 * time.Minute}
 	for _, name := range kept {
 		entries[name] = 4 * time.Hour
 	}
@@ -617,17 +616,17 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	zzWrite(t, file, "x")
 	zzOld(t, 4*time.Hour, file)
 	// old files, but a directory made just now: someone is working there
-	zzWrite(t, filepath.Join(tmp, "unpacked", "f"), "x")
-	zzOld(t, 4*time.Hour, filepath.Join(tmp, "unpacked"))
-	if err := os.MkdirAll(filepath.Join(tmp, "unpacked", "a", "new"), 0o755); err != nil {
+	zzWrite(t, filepath.Join(tmp, "hm-unpacked", "f"), "x")
+	zzOld(t, 4*time.Hour, filepath.Join(tmp, "hm-unpacked"))
+	if err := os.MkdirAll(filepath.Join(tmp, "hm-unpacked", "a", "new"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(filepath.Join(tmp, "unpacked"), time.Now().Add(-4*time.Hour), time.Now().Add(-4*time.Hour)); err != nil {
+	if err := os.Chtimes(filepath.Join(tmp, "hm-unpacked"), time.Now().Add(-4*time.Hour), time.Now().Add(-4*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	zzSleepIn(t, filepath.Join(tmp, "busy-cwd"))
-	zzSleepIn(t, filepath.Join(tmp, "holds-cwd", "sub"))
-	held, err := os.Open(filepath.Join(tmp, "open-file", "sub", "f"))
+	zzSleepIn(t, filepath.Join(tmp, "hm-busy-cwd"))
+	zzSleepIn(t, filepath.Join(tmp, "hm-holds-cwd", "sub"))
+	held, err := os.Open(filepath.Join(tmp, "hm-open-file", "sub", "f"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +637,7 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 		t.Fatalf("at the threshold: %v", got)
 	}
 	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 19, nil }
-	want := []string{filepath.Join(tmp, ".hidden"), file, filepath.Join(tmp, "hm-old"), filepath.Join(tmp, "other")}
+	want := []string{filepath.Join(tmp, "go-build-pressure"), filepath.Join(tmp, "hm-old")}
 	slices.Sort(want)
 	if got := removedPaths(f.clean(t, true), cleanTmp); !slices.Equal(got, want) || !exists(file) {
 		t.Fatalf("dry run: %v, want %v", got, want)
@@ -655,10 +654,13 @@ func TestCleanTmpPressureKeepsProtectedAndBusy(t *testing.T) {
 	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
 		t.Fatalf("removed %v, want %v", got, want)
 	}
-	if !exists(filepath.Join(tmp, "unpacked", "f")) {
+	if !exists(file) {
+		t.Error("unrelated log removed")
+	}
+	if !exists(filepath.Join(tmp, "hm-unpacked", "f")) {
 		t.Error("a tree with a new directory removed")
 	}
-	for _, name := range append(kept, "young") {
+	for _, name := range append(kept, "young", "other", ".hidden") {
 		if !exists(filepath.Join(tmp, name, "sub", "f")) {
 			t.Errorf("%s removed", name)
 		}
@@ -678,7 +680,7 @@ func TestCleanTmpPressureLeavesNestedTMPDIR(t *testing.T) {
 	f.r.TmpRoots, f.r.SysTmp = nil, []string{sys}
 	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 5, nil }
 	t.Setenv("TMPDIR", nested)
-	want := []string{leftover, filepath.Join(sys, "other")}
+	want := []string{leftover}
 	slices.Sort(want)
 	if got := removedPaths(f.clean(t, false), cleanTmp); !slices.Equal(got, want) {
 		t.Fatalf("removed %v, want %v", got, want)
@@ -751,5 +753,53 @@ func TestHealthWarnsTmpFull(t *testing.T) {
 	f.r.recordDiskUsage(&CleanReport{Disks: []MachineDisk{{Machine: "zz-worker", UsedPct: -1}}})
 	if a := warn(); a == nil {
 		t.Error("a machine that was not cleaned lost its warning")
+	}
+}
+
+func TestCleanTmpPressurePreservesUnrelatedWork(t *testing.T) {
+	f := newCleanFix(t)
+	names := []string{"notes", ".draft", "tmp.saved", "TestProject", "qa-research"}
+	entries := map[string]time.Duration{}
+	for _, name := range names {
+		entries[name] = 4 * time.Hour
+	}
+	tmp := zzTmp(t, f, entries)
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 100, 1, nil }
+	for _, dry := range []bool{true, false} {
+		rep := f.clean(t, dry)
+		if got := removedPaths(rep, cleanTmp); len(got) != 0 {
+			t.Errorf("dry=%v unrelated work selected: %v", dry, got)
+		}
+		for _, name := range names {
+			if !exists(filepath.Join(tmp, name, "sub", "f")) {
+				t.Errorf("deleted %s", name)
+			}
+		}
+	}
+}
+
+func TestCleanTmpPreservesGitWorkAndCancelledScan(t *testing.T) {
+	for _, markerDir := range []bool{false, true} {
+		root := t.TempDir()
+		marker := filepath.Join(root, "nested", ".git")
+		if markerDir {
+			if err := os.MkdirAll(marker, 0700); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			zzWrite(t, marker, "gitdir: elsewhere")
+		}
+		zzOld(t, 4*time.Hour, root)
+		if !tmpTreeProtected(context.Background(), root, time.Now().Add(-2*time.Hour)) {
+			t.Fatal("Git work not protected")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !tmpTreeProtected(ctx, t.TempDir(), time.Now()) {
+		t.Fatal("cancelled scan allowed cleanup")
+	}
+	if !tmpTreeProtected(context.Background(), filepath.Join(t.TempDir(), "missing"), time.Now()) {
+		t.Fatal("unreadable tree allowed cleanup")
 	}
 }
