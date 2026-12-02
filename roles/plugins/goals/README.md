@@ -35,4 +35,4 @@ Chosen by the director (M908, option (a)) after the T-0073 inspection: the skill
 1. Pick a new SHA (`gh api repos/nextlevelbuilder/ui-ux-pro-max-skill/commits/main --jq .sha`).
 2. Re-fetch each file with `gh api "repos/nextlevelbuilder/ui-ux-pro-max-skill/contents/<path>?ref=<SHA>" --jq .content | base64 -d`. Never git clone, never fetch without `?ref=`, never run a fetched file.
 3. Re-apply the modifications above (rewrite SKILL.md steps that call scripts, blank the typography and html-tailwind URL columns, re-check the dropped stacks), update the SHA and date here and in the SKILL.md source comment.
-4. The reviewer reads the full diff, and `python3 -m unittest tests.test_plugins tests.test_goal_plugins` and `cd go && go test ./internal/guard -run 'TestSkillAuthoring|TestGoalPluginContent'` must pass.
+4. The reviewer reads the full diff, and `cd go && go test ./internal/guard -run 'TestSkillAuthoring|TestGoalPluginContent|TestRolePlugin'` must pass.
