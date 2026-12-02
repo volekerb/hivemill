@@ -114,7 +114,7 @@ Question: what is stuck, and which stage is slow?
 Question: is the data fresh from every machine?
 
 - It stays a section of Now at `/#machines`; no new route.
-- Columns stay: machine, source, newest event, pulled. Add an age beside each timestamp and the word "stale" past a limit the build task sets.
+- Columns stay: machine, source, newest event, pulled. Add an age beside each timestamp and the word "stale" (in `--warn`, next to the age) past a limit of 30 minutes (`obsStaleAfter`). A row with no time shows neither.
 
 ### The /task/T-x trace page
 
