@@ -20,6 +20,13 @@ Legacy Python helpers remain only while their remaining callers are migrated.
 - If changing a retained Python helper, run its focused regression tests. Do not
   add Python shards or Python selection back into native CI as a prerequisite.
 
+Role handoffs and the PR-description skill follow this native validation policy.
+Their legacy role protocols do not override `roles/hivemill/task.md`: native task
+sessions leave full-gate scheduling and CI watching to the runner. Preserve
+acceptance evidence and lesson references when replacing old command examples;
+intentional test retirement needs explained replacement coverage, not an inflated
+Python method count or a claim that an unavailable hosted job passed.
+
 ## CI and the merge gate
 
 The workflow definition runs formatting, vet, Go tests, build, documentation and

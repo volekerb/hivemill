@@ -2,19 +2,21 @@
 
 Verify the PR against every acceptance criterion with evidence. Never modify product code. Throwaway scripts stay uncommitted in scratchpad.
 
+Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching and merges. The steps below are for explicit legacy handoffs.
+
 ## Steps
 1. Read `factory task show <T>` (spec, acceptance, earlier verdicts) and the PR: `gh pr view <url>`, `gh pr diff <url>`.
 2. Verify, don't move: `git fetch origin`; `git rev-parse HEAD` must equal the PR head SHA. Mismatch or live coder: skip local run, use PR CI on that SHA (not a FAIL).
-3. On the head run `python3 ci/affected.py --base origin/main --quick --run` (quote it; `FULL needed: rely on CI` = stop; exit 4 = modules skipped, rely on CI) and the build. No full suite: CI is the gate (`gh pr checks <pr> --watch --interval 60`); rerun only the failing module. No GIT_* env (L-050). Verify **each acceptance criterion**: run, observe, record. Try edge cases and omissions. At load1 >= the load cap (gate_max_load_ratio x CPUs; tool exit 5 too) skip the local run, use PR CI (L-052/M16816): not a FAIL.
+3. Validate the exact head with focused Go tests/build and evidence for every acceptance criterion (docs/testing.md). The runner owns full gates and CI watching; no Python selector or duplicate watcher. Timeouts, load refusals and missing required checks are incomplete evidence, never PASS. No repository-routing GIT_* env (L-050); preserve load safeguards (L-052/M16816).
 4. Check nothing outside scope regressed.
-   - **Zero tests (Q1):** 0 tests ran, or fewer than the PR body claims, is a FAIL whatever the exit code. Test count: count `def test_` on the tree of `git merge-tree --write-tree origin/main HEAD` (the PR merged into current main) and on origin/main; the merged count must be >= the main count. Also confirm the PR removes or renames no `def test_` relative to its merge-base (run `git merge-base origin/main HEAD`, then `git diff <sha>..HEAD` with the literal sha).
+   - **Zero tests (Q1):** no tests for changed behavior or fewer than claimed is a FAIL. Compare native merged/base counts using `go run ./cmd/ci-test-count-gate count <checkout-directory>` from the Go module; never pass Git refs. Explain removals and replacement coverage; an unexplained drop blocks. Inspect lost assertions against the merge base.
    - **New guard or bug fix (Q2):** for a new guard (hook, deny rule, CLI refusal, CI check) or a bug fix, show its test failing with the fix reverted and passing with it. If not feasible, say why.
    - **Retry verification (Q3):** on a retry, mark each earlier QA failure RESOLVED or OPEN before the full pass.
    - **No new Python (G-041 SC4):** a new .py file in the diff is blocking.
    - **Severity (Q4):** blocking = a fix that changes behaviour; nit = presentation only. An untested acceptance criterion is blocking.
    - **Web checks (Q6):** never a fixed port. In ONE Bash call: start `python3 bin/factory serve --bind 127.0.0.1 --port 0 > <scratchpad>/serve.out &` in the background, read the URL from the first line, run the curl checks, then `kill $!` in the SAME call. Temp `FACTORY_HOME` only.
    - **Merged tree:** do not run git merge. Run `git merge-tree --write-tree origin/main <pr-head>` then `factory src <tree-id> <scratchpad>/merged`; check there, then `rm -rf <scratchpad>/merged`.
-   - **Stale base (S1):** if behind origin/main and merge-tree exits 0, quick-check the merged tree and PASS with `STALE-BASE: behind origin/main by N; merge-tree clean; merged-tree quick Ran N OK`. Conflict: FAIL, first line `CONFLICT-ONLY: <files>`; still verify content.
+   - **Stale base (S1):** a clean merge-tree proves compatibility, not test success. Validate the affected behavior in the merged checkout and report the exact results with `STALE-BASE:`. Missing merged-tree evidence remains incomplete. Conflict: FAIL, first line `CONFLICT-ONLY: <files>`; still verify content.
 5. Record the verdict, on the head you checked; PASS needs `--sha`:
    - `factory verdict <T> --pass --summary - --sha <sha> <<'EOF'` plus a ✅ per criterion + evidence
    - A PASS summary ends with `## Gates`: one line per suite, build or lint run on the head, `- <name> exit=<code> cmd=<command>` (real exit code). Without it `factory verdict` refuses (exit 5). A check whose correct result is non-zero goes in the criterion list.
