@@ -732,3 +732,19 @@ and is retired, not counted as ported. The native runner launches task/planner
 roles through `internal/hm/session.go`; these retained-asset tests do not claim
 that it loads every historical role plugin. This removes one legacy harness
 consumer, not the remaining runtime or the whole migration task.
+
+
+### Native namespaced-workflow contracts
+
+Removed `test_workflow_by_name.py` (seven methods) and its timing entry after
+all seven original tests passed. Four native tests preserve six retained-asset
+contracts: exact single-role allow rules, no bare/wildcard/probe permission,
+plugin names, one script plus three tracked symlinks, no tracked project
+workflows, and namespaced caller instructions without host-specific paths.
+The link-target check now runs even in extracted trees; only the index check
+skips without `.git`. Linux validation initializes an index for full coverage.
+
+The old CLI source-text check for `ROLES_DIR` and `--plugin-dir` is retired,
+not ported: native task/planner sessions have a different launch path. This
+does not claim that retained historical workflows are loaded by that runner.
+No role settings, skill contents, or workflow script is changed.
