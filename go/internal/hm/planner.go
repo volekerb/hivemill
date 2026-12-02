@@ -1112,16 +1112,40 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 			out = append(out, "unstartable:"+b.Task.ID)
 		}
 	}
+	// Releases consume neither coding sessions nor the coding-work queue target.
+	ready = slices.DeleteFunc(ready, func(t Task) bool { return t.Kind == KindRelease })
+	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Task.Kind == KindRelease })
 	if why := r.noneStartable(ready, blocked); why != "" {
 		out = append(out, why)
 	}
 	for _, g := range goals {
+		ts, err := s.Tasks(g.ID, "")
+		if err != nil {
+			return nil, err
+		}
+		// The CLI's recurring release bucket is not a request for coding work or
+		// a goal to close after every upload. Mixed or explicitly named goals retain
+		// normal planning semantics.
+		releaseBucket := g.Title == "Releases" && g.Intent == "release builds" &&
+			!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
+		if releaseBucket {
+			if g.Project != "" && !dispatched[g.Project] {
+				out = append(out, "not_dispatched:"+g.Project)
+			}
+			for _, t := range ts {
+				if l := r.deadDepLevel(t); l != "" {
+					out = append(out, l)
+				}
+			}
+			continue
+		}
 		if g.Project != "" && !projects[g.Project] {
 			projects[g.Project] = true
 			startable, err := r.ReadyIn([]string{g.Project})
 			if err != nil {
 				return nil, err
 			}
+			startable = slices.DeleteFunc(startable, func(t Task) bool { return t.Kind == KindRelease })
 			if len(startable) < want {
 				out = append(out, fmt.Sprintf("queue_low:%s=%d/%d", g.Project, len(startable), want))
 			}
@@ -1129,14 +1153,20 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 				out = append(out, "not_dispatched:"+g.Project)
 			}
 		}
-		ts, err := s.Tasks(g.ID, "")
-		if err != nil {
-			return nil, err
-		}
 		open, done := 0, 0
 		for _, t := range ts {
 			if l := r.deadDepLevel(t); l != "" {
 				out = append(out, l)
+			}
+			if t.Kind == KindRelease && t.Status == "done" {
+				state, _, err := s.Release(t.ID)
+				if err != nil {
+					return nil, err
+				}
+				if state == releaseQueued || state == releaseRunning {
+					open++ // Its upload may be done while goal verification is still running.
+					continue
+				}
 			}
 			switch t.Status {
 			case "done":
@@ -1151,7 +1181,7 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 		}
 	}
 	sort.Strings(out)
-	return out, nil
+	return slices.Compact(out), nil
 }
 
 // syncHeldAsks files one owner question per held run (a run is never held silently), and withdraws the question once the

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -710,5 +711,110 @@ func TestReleaseLastTaskChecksGoalWithoutChangingSharedCheckout(t *testing.T) {
 				t.Fatalf("goal worktree leftovers %v %v", leftovers, err)
 			}
 		})
+	}
+}
+
+func TestReleaseRetryRequiresExplicitUploadRecovery(t *testing.T) {
+	g := newReleaseRig(t, "", releaseOK)
+	if err := g.s.SetRelease(g.task, releaseFailed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.TaskStatus(g.task, "blocked", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, requeue := range []bool{false, true} {
+		out, err := g.r.retryTask(g.task, "try again", requeue)
+		if err == nil || !strings.Contains(err.Error(), "existing upload") || out != "" {
+			t.Fatalf("misleading release retry: %q %v", out, err)
+		}
+		g.want(t, "blocked", releaseFailed)
+		if len(g.lines(t)) != 0 {
+			t.Fatal("retry executed a release")
+		}
+	}
+}
+
+func TestReleaseDoesNotFillCodingQueueOrFinishGoalWhileChecking(t *testing.T) {
+	r, store, _ := plannerRunner(t, "owner")
+	id, err := store.AddReleaseTask("G-001", "release", "", "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &releaseRig{r: r, s: store, task: id}
+	if _, err := g.s.db.Exec(`UPDATE tasks SET status='done' WHERE id<>?`, g.task); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.SetCfg("planner_queue_min", "1"); err != nil {
+		t.Fatal(err)
+	}
+	levels, err := g.r.PlannerLevels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(levels, "queue_low:www=0/1") {
+		t.Fatalf("release counted as coding work: %v", levels)
+	}
+	if err := g.s.SetRelease(g.task, releaseRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.TaskStatus(g.task, "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	levels, err = g.r.PlannerLevels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(levels, "goal_done:G-001") {
+		t.Fatalf("goal declared done before release verification ended: %v", levels)
+	}
+	if err := g.s.SetRelease(g.task, releaseDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	levels, err = g.r.PlannerLevels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(levels, "goal_done:G-001") {
+		t.Fatalf("completed goal never surfaced: %v", levels)
+	}
+}
+
+func TestReleaseBucketDoesNotRequestCodingOrGoalClosure(t *testing.T) {
+	r, s, _ := plannerRunner(t, "owner")
+	if err := s.SetGoalStatus("G-001", "done"); err != nil {
+		t.Fatal(err)
+	}
+	goal, err := s.NewGoal("www", "Releases", "release builds", "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.AddReleaseTask(goal, "release", "", "done", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRelease(task, releaseDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	levels, err := r.PlannerLevels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range levels {
+		if strings.HasPrefix(level, "queue_low:") || strings.HasPrefix(level, "goal_done:") {
+			t.Fatalf("release bucket created unnecessary planning work: %v", levels)
+		}
+	}
+	if _, err := s.AddTask(goal, "real coding work", "s", "1. works - cmd:true => exit 0", "todo", "[]", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCfg("planner_queue_min", "2"); err != nil {
+		t.Fatal(err)
+	}
+	levels, err = r.PlannerLevels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(levels, "queue_low:www=1/2") {
+		t.Fatalf("mixed goal lost coding planning: %v", levels)
 	}
 }
