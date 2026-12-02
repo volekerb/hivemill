@@ -201,26 +201,6 @@ svg.chart .s0 { fill:var(--s0); } svg.chart .s1 { fill:var(--s1); } svg.chart .s
 svg.chart .hit { fill:var(--fg); fill-opacity:0; }
 svg.chart .day:hover .hit { fill-opacity:.07; }
 
-/* Board: six tinted columns of task cards under the reason they wait. The held column's name is honey. */
-.board { display:grid; grid-template-columns:repeat(6,minmax(136px,1fr)); gap:var(--sp2); overflow-x:auto; align-items:start; margin:var(--sp2) 0 var(--sp4); }
-.board .col { min-width:0; padding:0 6px var(--sp2); background:var(--col); border-radius:5px; }
-.board .col h2 { margin:0; padding:8px 2px 4px; border:0; font-size:var(--t-m); }
-.board .col[aria-labelledby="col-held"] h2, .board .col[aria-labelledby="col-held"] h2 .n { color:var(--honey-fg); }
-.board .n { font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; margin-left:4px; }
-.board h3 { display:flex; align-items:center; min-height:24px; margin:var(--sp1) 0 0; padding:0 3px; font-size:var(--t-xs); font-weight:500; color:var(--muted); }
-.board h3 .n { margin-left:auto; }
-.board h3.bad { color:var(--bad); font-weight:600; }
-.board ul { list-style:none; margin:0; padding:0; }
-.board li { display:flex; flex-direction:column; min-width:0; margin-bottom:6px; padding:5px 8px; background:var(--card); border:1px solid var(--line); border-radius:4px; }
-.board li:hover { border-color:var(--edge); }
-.board .t { color:var(--fg); line-height:18px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.board a.t:hover { color:var(--honey-fg); }
-.board .m { display:flex; gap:0 7px; overflow:hidden; white-space:nowrap; font-size:var(--t-xs); line-height:16px; color:var(--muted); font-variant-numeric:tabular-nums; }
-.board .m a { margin-left:auto; }
-.board .note { font-size:var(--t-xs); line-height:16px; color:var(--muted); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
-.board p { margin:0; padding:0 3px 6px; font-size:var(--t-xs); }
-.board summary { padding:0 3px; font-size:var(--t-xs); }
-
 /* A task's page. Head: the id and title, the state in one sentence, the PR as the one button, quiet metadata, the
    key facts and the links down the page. Then phases (time as a thin bar), steps under their attempt (the latest
    open, a prompt's text and a long step opening in place), sessions and the reference data. */
@@ -295,7 +275,6 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
   header.top { position:static; }
   details.filters[open] { flex-basis:100%; }
   details.filters form { position:static; margin-bottom:var(--sp2); }
-  .board { grid-template-columns:repeat(6,200px); }
   .needs li { flex-direction:column; align-items:flex-start; }
 }
 
@@ -336,3 +315,63 @@ table.limits progress.is-near::-moz-progress-bar { background:var(--warn); }
 table.limits code { -webkit-user-select:all; user-select:all; }
 .chg { display:inline-flex; align-items:center; gap:4px; margin-left:var(--sp2); font-size:var(--t-xs); color:var(--honey-fg); white-space:nowrap; }
 .chg::before { content:""; flex:none; width:6px; height:6px; background:var(--honey); }
+/* Board (design c4): six lanes of compact cards, folded by the reason they wait; the held lane's name is honey.
+   A card opens its task as a panel beside the lanes (/board?t=<key>); the lanes then scroll inside their own box. */
+.bwrap { display:grid; grid-template-columns:minmax(0,1fr); gap:0 var(--sp4); align-items:start; max-width:none; }
+.bwrap.has-panel { grid-template-columns:minmax(0,1fr) clamp(340px,30vw,440px); }
+.bmain { min-width:0; }
+.board { display:flex; align-items:flex-start; gap:6px; overflow-x:auto; margin:var(--sp2) 0 var(--sp3); padding:2px; }
+.board .col { flex:1 1 0; min-width:136px; padding:0 4px 2px; background:var(--col); border-radius:5px; }
+.board .col.is-empty { flex:0 1 112px; min-width:96px; }
+.has-panel .board .col { min-width:168px; }
+.has-panel .board .col.is-empty { min-width:96px; }
+.board .col h2 { margin:0; padding:8px 4px 4px; border:0; font-size:var(--t-m); }
+.board .col[aria-labelledby="col-held"] :is(h2, h2 .n, h3) { color:var(--honey-fg); }
+.board .n { margin-left:4px; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; }
+.board p { max-width:none; margin:0; padding:0 4px 6px; font-size:var(--t-xs); }
+.board summary { align-items:flex-start; width:auto; padding:4px 4px; min-height:0; line-height:16px; color:var(--muted); font-size:var(--t-xs); }
+.board summary::before { margin-top:4px; }
+.board summary:hover { color:var(--fg); }
+.board h3 { flex:1; display:flex; align-items:baseline; min-width:0; margin:0; font-size:inherit; font-weight:500; color:inherit; }
+.board h3 .n { margin-left:auto; padding-left:6px; }
+.board h3.bad { color:var(--bad); font-weight:600; }
+.board details.more > summary { margin-bottom:4px; color:var(--honey-fg); }
+.board ul { list-style:none; margin:0; padding:0; }
+.board li { position:relative; min-width:0; margin-bottom:4px; padding:5px 7px; background:var(--card); border:1px solid var(--line); border-radius:4px; scroll-margin:96px 8px 8px; }
+.board li:hover { border-color:var(--edge); }
+.board li.on { border-color:var(--honey); outline:1px solid var(--honey); }
+.board .t { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; color:var(--fg); line-height:17px; }
+.board a.t::after { content:""; position:absolute; inset:0; border-radius:3px; }
+.board a.t:hover { color:var(--honey-fg); text-decoration:none; }
+.board a.t:focus-visible { outline:none; }
+.board a.t:focus-visible::after { outline:2px solid var(--honey-fg); outline-offset:1px; }
+.board .m { display:flex; align-items:baseline; gap:0 6px; margin-top:1px; white-space:nowrap; font-size:var(--t-xs); line-height:16px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.board .m > * { flex:none; }
+.board .m .note { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.board .m a { position:relative; margin-left:auto; }
+.tpanel { position:sticky; top:48px; max-height:calc(100vh - 56px); overflow:auto; margin:var(--sp3) 0 0; padding:var(--sp3) var(--sp4) var(--sp4); background:var(--panel); border:1px solid var(--line); border-radius:5px; }
+.tpanel .pbar { display:flex; justify-content:flex-end; gap:var(--sp2); max-width:none; margin:0 0 var(--sp3); }
+.tpanel .btn { color:var(--fg); font-weight:500; }
+.tpanel .ttl { font-size:var(--t-l); }
+.tpanel .state { font-size:var(--t-m); }
+.tpanel p { margin:var(--sp1) 0 0; }
+.tpanel h3 { margin:var(--sp4) 0 0; padding-top:var(--sp3); border-top:1px solid var(--line2); font-size:var(--t-xs); font-weight:500; color:var(--muted); }
+.tpanel .psteps { list-style:none; margin:var(--sp1) 0 0; padding:0; }
+.tpanel .psteps li { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--sp3); padding:3px 0; border-bottom:1px solid var(--line2); }
+.tpanel .psteps code { color:var(--muted); line-height:19.5px; }
+.tpanel .psteps li > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+@keyframes panel-in { from { opacity:0; transform:translateX(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tpanel { animation:panel-in 220ms var(--ease) both; view-transition-name:tpanel; }
+  .bmain { view-transition-name:board; }
+  ::view-transition-group(board), ::view-transition-group(tpanel) { animation:none; }
+  ::view-transition-old(board), ::view-transition-old(tpanel) { display:none; }
+  ::view-transition-new(board), ::view-transition-new(tpanel) { animation:none; mix-blend-mode:normal; }
+  ::view-transition-old(board):only-child { display:block; animation:fade-out 120ms var(--ease) both; }
+  ::view-transition-new(board):only-child { animation:rise var(--d2) var(--ease) both; }
+}
+@media (max-width:900px) {
+  .bwrap.has-panel { grid-template-columns:minmax(0,1fr); }
+  .tpanel { position:static; max-height:none; order:-1; }
+  .board .col, .has-panel .board .col { min-width:200px; }
+}
