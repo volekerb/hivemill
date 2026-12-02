@@ -389,7 +389,7 @@ func tierHeld(t *testing.T, answer string) (*Runner, *SQLite, *Run) {
 }
 
 func TestApproveTierHold(t *testing.T) {
-	r, s, run := tierHeld(t, "approved")
+	r, _, run := tierHeld(t, "approved")
 	r.checkHeld(run)
 	if run.State != Merging || run.MergeHold != "" || run.TierApproved != landHead {
 		t.Fatalf("run %s %q %q", run.State, run.MergeHold, run.TierApproved)
@@ -402,7 +402,6 @@ func TestApproveTierHold(t *testing.T) {
 	if d := Decide(in); d.Action != "block" {
 		t.Errorf("unapproved %+v", d)
 	}
-	_ = s
 }
 
 func TestApproveTierHoldStale(t *testing.T) {
