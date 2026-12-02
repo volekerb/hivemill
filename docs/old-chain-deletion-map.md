@@ -1265,3 +1265,24 @@ is available; the shipped wrapper's executable mode is checked then too. This
 supports Go-only proofs without requiring Python or downloading release assets.
 The preceding native pin test migration retains the removed module's earlier
 pin/documentation contract.
+
+### Native scrub tree and owner-term contracts
+
+The nine `TreeTests` and six `OwnerTermTests` methods in
+`tests/test_scrub_scan.py` are retired. Native command tests now verify:
+
+- Eight generic pattern counts, line attribution and masked output, plus clean
+  text and short-token exemptions.
+- Uppercase environment files, tracked-only scanning, default working directory,
+  non-repository refusal and five leading-zero network-address forms.
+- A roughly 200 KB token line under the existing two-second scan ceiling; this
+  is a bounded regression check, not an asymptotic complexity proof.
+- Owner terms from flags/environment, missing-file refusal, generic-only warning,
+  Unicode case folding and masking in both content and paths.
+
+`go/cmd/ci-scrub-scan/tree_contracts_test.go` invokes the built Go binary with
+real temporary Git repositories and an explicit fixture allowlist. It requires
+no Python. The explicit allowlist is necessary because a relocated binary must
+not discover a looser policy from its working directory. History and remaining
+allowlist/scanner contracts stay until their native coverage is mapped; runtime
+Python scanner callers are not removed by this test migration.
