@@ -80,6 +80,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stderr, "hivemill:", err)
 		return 3
 	}
+	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
+		return cmdBoundedProof(args[2:], stdout, stderr)
+	}
 	usage := "usage: hivemill run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +

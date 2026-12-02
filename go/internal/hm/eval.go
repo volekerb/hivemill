@@ -177,7 +177,7 @@ func (r *Runner) EvalGate(run *Run) *GateRecord {
 		}
 	}
 	for _, p := range rec.Problems {
-		if i := strings.Index(p, ": "); i > 0 && !strings.HasPrefix(p, "criterion ") {
+		if i := strings.Index(p, ": "); i > 0 && !strings.HasPrefix(p, "criterion ") && !strings.HasPrefix(p, specDefect) {
 			rec.Checks[p[:i]] = "FAIL " + p[i+2:]
 		}
 	}
