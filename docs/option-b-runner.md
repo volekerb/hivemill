@@ -107,6 +107,8 @@ None of these guards changes a config key.
 | `backup_target` | empty | `file:///path`, `s3://…` or `sftp://…` (see Backup) |
 | `standby_from` | empty | on a standby machine: where the primary's snapshots are, for the daemon's `standby check` ([standby.md](standby.md)); empty = no check |
 | `standby_check_days` | `30` | days between those checks; `0` = off |
+| `upstream` | empty | `TARGET:/FACTORY_HOME` of the factory runner, over ssh (see [Filing upstream](#filing-upstream)); empty = none |
+| `upstream_goal` | empty | the factory runner's goal that `upstream add` files under |
 | `max_five_hour_pct` | `92` | a fresh (under 3 h old) plan 5-hour usage reading at or over this holds new runs; same file and meaning as the old pipeline (`~/.claude/usage-limits.json`) |
 | `max_seven_day_pct` | `95` | the same for the 7-day usage |
 | `mem_floor_mb` | `1024` | MemAvailable below this holds new runs |
@@ -150,6 +152,23 @@ The settings files set the worker context caps from [token-discipline.md](token-
 Context findings do not count in the waste total. The `cache_rewrite` signal (cache writes after idle gaps) is not computed yet: the token rows have no per-request times.
 
 The alert goes out when the window had no outcome and waste passes `waste_alert_usd` or `waste_alert_pct`, once per kind per `alert_every_s`. Config keys: `waste_every_min` (15, 0 = off), `waste_window_h` (2), `waste_held_h` (4), `waste_window_usd` (3), `waste_alert_usd` (5), `waste_alert_pct` (40), `usd_per_pct` (16.5). The skill `roles/hivemill/skills/waste-triage/SKILL.md` has a cheap session explain the report.
+
+## Filing upstream
+
+A standalone runner's database has no factory backlog. Until one runner serves all projects, its planner files factory tasks on the factory runner over ssh:
+
+```
+hivemill config upstream TARGET:/path/to/factory-home   # ssh target, then FACTORY_HOME there
+hivemill config upstream_goal G-001                     # a goal of the factory runner
+hivemill upstream add --title T (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N]
+hivemill upstream status T-0042
+```
+
+- `add` runs the spec gate here, files with `hivemill task add` there and prints the new task id. `status` prints that task's state, PR and run.
+- The planner and the owner may call them. The planner gives the text itself or on stdin, never as a file path, and its hook refuses what the shell would expand there (`$`, `~`, `*`, `?`, `[`, a leading `=`). The factory runner refuses a filing into a goal that is not active.
+- Both runners write an `upstream.filed` event. Here the remote id is in `data.upstream_task` (it is not a local task id); `data.by` names who filed it. On the factory runner `data.from` names the filing machine, and the event adds no row to `report` or `obs`.
+- ssh runs in batch mode, so the key and host key must already be set up. The factory runner needs a `hivemill` that has `upstream`.
+- A filing receipt must name exactly one new task under the configured goal. Ambiguous replies or a different goal are not recorded as success. If `add` fails without a clear refusal, the task may exist: check the factory runner before filing again. There is no automatic retry or exactly-once guarantee after a lost SSH response.
 
 ## Running it
 
@@ -361,7 +380,7 @@ Each run writes one `eval.done` event (mode, outcome, gate problems, review find
 
 ## Event log and report
 
-Each step appends one line to `state/hivemill/events.jsonl`. The events are `task.dispatched`, `session.started`, `session.ended`, `session.closed`, `gate.blocked`, `gate.passed`, `review.findings`, `ci.red`, `pr.refreshed`, `pr.flow`, `pr.stale`, `ci.queue_slow`, `ci.rerun`, `pr.held_alert` (the last five: [pr-flow.md](pr-flow.md)), `judge.verdict`, `judge.unasked_ok` (`data.change`, `data.why`, `data.pr`), `merge.guarded`, `pr.merged`, `pr.reverted`, `pr.closed` (`data.pr`, `data.why`), `task.depends_repointed`, `task.failed`, `task.cancelled`, `goal.checked`, `run.guard_block` (`data.class`), `clean.kept` and `clean.done`. Each line has `ts`, `task_id`, `goal_id`, `project`, `harness` (`claude-code`) and `machine` (config `machine_name`, else the hostname). Where they apply, it also has `session_id`, `role` (task, judge or review), `model`, `effort` and `cost_usd`. `session.ended` (written when a run is merged, fails or is cancelled) carries the session's cost and tokens. When a run is merged, fails, is cancelled or is evaluated, the runner also ends its task and judge sessions on the machine they run on, and writes `session.closed` (with `data.agent` and `data.machine`) for each one that was still live. The worktree stays until `hivemill clean` removes it. `hivemill obs` and `hivemill otel export` read this log: see [hivemill-observability.md](hivemill-observability.md). Run records (state, rounds, gate results, verdicts) are in the `hm_runs` table, sessions in `hm_sessions`, and gate logs and verdicts in `state/hivemill/runs/<task>/`.
+Each step appends one line to `state/hivemill/events.jsonl`. The events are `task.dispatched`, `session.started`, `session.ended`, `session.closed`, `gate.blocked`, `gate.passed`, `review.findings`, `ci.red`, `pr.refreshed`, `pr.flow`, `pr.stale`, `ci.queue_slow`, `ci.rerun`, `pr.held_alert` (the last five: [pr-flow.md](pr-flow.md)), `judge.verdict`, `judge.unasked_ok` (`data.change`, `data.why`, `data.pr`), `merge.guarded`, `pr.merged`, `pr.reverted`, `pr.closed` (`data.pr`, `data.why`), `task.depends_repointed`, `task.failed`, `task.cancelled`, `goal.checked`, `run.guard_block` (`data.class`), `clean.kept` `clean.done` and `upstream.filed`. Each line has `ts`, `task_id`, `goal_id`, `project`, `harness` (`claude-code`) and `machine` (config `machine_name`, else the hostname). Where they apply, it also has `session_id`, `role` (task, judge or review), `model`, `effort` and `cost_usd`. `session.ended` (written when a run is merged, fails or is cancelled) carries the session's cost and tokens. When a run is merged, fails, is cancelled or is evaluated, the runner also ends its task and judge sessions on the machine they run on, and writes `session.closed` (with `data.agent` and `data.machine`) for each one that was still live. The worktree stays until `hivemill clean` removes it. `hivemill obs` and `hivemill otel export` read this log: see [hivemill-observability.md](hivemill-observability.md). Run records (state, rounds, gate results, verdicts) are in the `hm_runs` table, sessions in `hm_sessions`, and gate logs and verdicts in `state/hivemill/runs/<task>/`.
 
 `GET /api/obs/task?k=<machine>/<task>` on the `hivemill obs` server is one task's timeline as JSON: `task`, `goal`, `project`, `total_usd` (its sessions' costs summed) and `steps` in time order (dispatch, sessions, gate, review findings, red CI, judge verdicts, held, merged or failed, and `prompt.sent` with kind and path only). Each step has `ts`, `kind`, `role`, `summary`, `cost_usd` when known and `links` (the PR URL and the `/session` page). It takes the same `machine` and `harness` filters as the pages; an unknown key answers 404 with a JSON error, any method but GET 405.
 

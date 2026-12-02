@@ -15,8 +15,9 @@ import (
 // The planner commands: `planner start|stop|wake|status|hook`, the owner queue `ask add|list|answer|withdraw` and the
 // morning `digest` (docs/hivemill-planner.md).
 
-// plannerMay is what the planner session may run: goals and tasks, run status, the report, health and its side of the
-// owner queue. Never a dispatch, a merge, the config or an answer to its own question.
+// plannerMay is what the planner session may run: goals and tasks, run status, the report, health, filing and following
+// factory tasks upstream, owner-queue decisions and the existing queue/config controls.
+// Dispatch, direct merge and owner-reserved config remain unavailable.
 func plannerMay(args []string) bool {
 	sub := ""
 	if len(args) > 1 {
@@ -31,6 +32,8 @@ func plannerMay(args []string) bool {
 		return sub == "status"
 	case "planner":
 		return sub == "done" || sub == "wake"
+	case "upstream":
+		return sub == "add" || sub == "status"
 	case "ask":
 		return sub == "add" || sub == "list" || sub == "answer" || sub == "withdraw"
 	case "config":
