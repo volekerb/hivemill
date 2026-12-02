@@ -87,9 +87,9 @@ Nothing renders below 11px. Chart text stays 12px. Weights are 400, 500 for labe
 
 Question: what needs me, and what is running?
 
-- Order: Held for the owner and Open questions first, then Running, Planner, Projects, Machines.
-- Add one plain text line under the title with the counts of held, questions and running, each linking to its table.
-- Empty attention tables shrink to their one-line message.
+- Built as Overview: one sentence and six figures (working, in CI, held, needs you, spent today, planner), then four tabs as links with counts: Needs you (`/`), Worth a look (`?tab=look`), Activity (`?tab=activity`: Running, Planner, Machines) and Results (`?tab=results`: today's merges, Projects). The open tab has `aria-current="true"`.
+- With one row or none, Needs you also shows the first three Worth a look rows and a link to that tab.
+- An empty tab or table is one sentence: what is empty and what would show there.
 - Projects keeps its total row. Its explanatory footnote moves into a `<details>` block, and "(N pending)" gets a visible note, not only a `title` tooltip.
 
 ### Spend

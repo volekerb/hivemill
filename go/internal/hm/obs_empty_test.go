@@ -10,7 +10,7 @@ import (
 // in one muted line and draw no table.
 func TestObsEmptyMachinesAndTimeline(t *testing.T) {
 	r, _ := testRunner(t, "")
-	now := pageBody(t, r, "/")
+	now := pageBody(t, r, "/?tab=activity")
 	sec := now[strings.Index(now, `id="machines"`):]
 	if !strings.Contains(sec, "No machine has an event in this view") || strings.Contains(sec, "<table") {
 		t.Errorf("Now machines section: %.400s", sec)
@@ -21,7 +21,7 @@ func TestObsEmptyMachinesAndTimeline(t *testing.T) {
 	}
 	// with the fixture's events the tables stay and the empty lines are gone
 	fx := obsFixtureHandler(t)
-	if _, body := obsGet(t, fx, "/"); !strings.Contains(body, "gate proofs") || strings.Contains(body, "No machine has an event") {
+	if _, body := obsGet(t, fx, "/?tab=activity"); !strings.Contains(body, "gate proofs") || strings.Contains(body, "No machine has an event") {
 		t.Error("Now with events lost its machines table")
 	}
 	if _, body := obsGet(t, fx, "/machines"); strings.Contains(body, "No session machine has sent an event yet") {
