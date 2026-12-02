@@ -59,6 +59,9 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		if durable, ok := report.(interface{ Err() error }); ok && durable.Err() != nil {
 			code = 1
 		}
+		if ctx.Err() != nil {
+			code = 1
+		}
 		if code == 0 {
 			_ = report.Line("RESULT PASS native startup and cleanup")
 		} else {

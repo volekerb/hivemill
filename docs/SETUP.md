@@ -322,7 +322,9 @@ mode 600 and owned by the invoking user. Share only reviewed, scrubbed evidence.
 A successful real run ends with `RESULT PASS native startup and cleanup`; failure
 ends with `RESULT FAIL native fresh-box test`. Exit 0 means success (or a plan when
 `--dry-run` was requested), 1 means trial failure, and 2 means usage/preflight
-refusal. The legacy `INCONCLUSIVE` result and legacy process-cap flags do not apply.
+refusal. Cancellation, including an interrupt arriving with the final successful
+probe, prevents PASS and still cleans up owned resources. The legacy
+`INCONCLUSIVE` result and legacy process-cap flags do not apply.
 
 | Flag | Default | Meaning |
 |---|---|---|
