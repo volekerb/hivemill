@@ -55,8 +55,6 @@ const (
 	reasonSpecDefect = "spec_defect"
 )
 
-var durationRe = regexp.MustCompile(`\b\d+(\.\d+)?(ns|µs|ms|s)\b`)
-
 // GateRecord is what one gate run found (kept on the run for the judge packet and the report).
 type GateRecord struct {
 	SpecDefects map[int]string    `json:"spec_defects,omitempty"`
@@ -377,7 +375,7 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 	return out
 }
 
-func baseCheckout(wt string) string { return filepath.Join(wt, ".hivemill", "base") }
+func baseCheckout(wt string) string { return wt + ".hivemill-base" }
 
 // dropBaseCheckout removes the base checkout, also one an interrupted gate left half made: a proof that searches the
 // clone must not see the old code.
@@ -391,7 +389,7 @@ func dropBaseCheckout(at place, wt string) {
 
 // specDefects says which failed proofs are the spec's fault, by criterion id, and why: the command exits 2 or 127 (usage
 // error, command not found), or it fails with the same exit code and output on the base commit mb, checked out under
-// .hivemill for this. A proof that timed out, never ran or is over baseRunBudget is not run on the base.
+// a sibling checkout for this. A proof that timed out, never ran or is over baseRunBudget is not run on the base.
 func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Rerun, mb, logdir string) map[int]string {
 	out := map[int]string{}
 	failed := map[int]Rerun{}
@@ -425,7 +423,7 @@ func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Reru
 	base.Worktree = dir
 	logs := filepath.Join(logdir, "base")
 	_ = os.MkdirAll(logs, 0o700)
-	same := func(s string) string { return durationRe.ReplaceAllString(strings.ReplaceAll(s, dir, wt), "T") }
+	same := func(s string) string { return strings.ReplaceAll(s, dir, wt) }
 	for _, x := range r.rerunProofs(at, &base, onBase, logs, limits) {
 		head := failed[x.ID]
 		if x.OK != nil && !*x.OK && x.Log != "" && x.rc == head.rc && same(x.out) == same(head.out) {
@@ -940,7 +938,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if r.failBlocked(run) {
 		return nil
 	}
-	run.SpecDefect = "" // deferred or newer gates cannot inherit an old classification
+	run.SpecDefect, run.SpecDefectHead = "", "" // deferred or newer gates cannot inherit an old classification
 	// No PR yet: the session is mid-work (often waiting for a background /code-review that wakes it again). Let it
 	// stop without a block; the runner's idle watch nudges a session that stays idle with no PR.
 	if t, err := r.Store.Task(run.Task); err == nil && t.PRURL == "" && r.findPR(run, t) == "" {
@@ -1014,6 +1012,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	for _, x := range rec.Reruns {
 		if why := rec.SpecDefects[x.ID]; why != "" {
 			run.SpecDefect = fmt.Sprintf("%s criterion %d: %s", specDefect, x.ID, why)
+			run.SpecDefectHead = rec.Head
 			break
 		}
 	}

@@ -100,17 +100,22 @@ func TestGateSpecDefect(t *testing.T) {
 	if len(rec.Problems) == 0 || !strings.HasPrefix(rec.Problems[0], "spec defect:") {
 		t.Errorf("spec defects lead the problems: %q", rec.Problems)
 	}
-	if _, err := os.Stat(filepath.Join(wt, ".hivemill", "base")); !os.IsNotExist(err) || strings.Count(git("worktree", "list"), "\n") != 0 {
+	if _, err := os.Stat(baseCheckout(wt)); !os.IsNotExist(err) || strings.Count(git("worktree", "list"), "\n") != 0 {
 		t.Errorf("the base checkout is removed: %v %s", err, git("worktree", "list"))
 	}
 
 	// a checkout an interrupted gate left is gone before the proofs run; over the time budget nothing runs on the base
-	write(".hivemill/base/state", "left over\n")
+	if err := os.MkdirAll(baseCheckout(wt), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseCheckout(wt), "state"), []byte("left over\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	old := baseRunBudget
 	baseRunBudget = 0
 	rec = r.Gate(run)
 	baseRunBudget = old
-	if _, err := os.Stat(filepath.Join(wt, ".hivemill", "base")); !os.IsNotExist(err) {
+	if _, err := os.Stat(baseCheckout(wt)); !os.IsNotExist(err) {
 		t.Errorf("a left over base checkout is removed: %v", err)
 	}
 	if p := problem("3"); p == "" || strings.HasPrefix(p, "spec defect:") {
@@ -150,7 +155,7 @@ func TestGateSpecDefect(t *testing.T) {
 		if c.want != nil {
 			classified = c.block
 		}
-		r.fail(&Run{Task: "T-0001", LastBlock: c.block, SpecDefect: classified}, c.reason)
+		r.fail(&Run{Task: "T-0001", LastBlock: c.block, SpecDefect: classified, SpecDefectHead: git("rev-parse", "HEAD"), Worktree: wt}, c.reason)
 		if k := failedKind(); k != c.want {
 			t.Errorf("%q after %q: reason_kind %v, want %v", c.reason, c.block, k, c.want)
 		}

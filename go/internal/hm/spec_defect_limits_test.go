@@ -1,6 +1,8 @@
 package hm
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,5 +47,58 @@ func TestCommandTimeoutStopsDescendantPipes(t *testing.T) {
 	}
 	if elapsed := time.Since(began); elapsed > 3*time.Second {
 		t.Fatalf("descendant retained pipes for %s", elapsed)
+	}
+}
+
+func TestSpecDefectKeepsDifferentDurationFailuresDistinct(t *testing.T) {
+	r, _ := testRunner(t, "")
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
+	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 1, "latency 2s exceeded limit" }
+	bad := false
+	crit := []Criterion{{ID: 1, Kind: "cmd", Proof: "false", Expect: "exit 0"}}
+	head := []Rerun{{ID: 1, Kind: "cmd", OK: &bad, rc: 1, out: "latency 1s exceeded limit", Log: "head.log"}}
+	got := r.specDefects(r.at(&Run{}), &Run{Worktree: t.TempDir()}, crit, head, strings.Repeat("a", 40), t.TempDir())
+	if len(got) != 0 {
+		t.Fatalf("different measurements treated as identical: %v", got)
+	}
+}
+
+func TestBaseProofCannotInheritTaskAncestorFiles(t *testing.T) {
+	r, _ := testRunner(t, "")
+	real := RealTools(r.Env)
+	r.Tools.Git, r.Tools.Sh = real.Git, real.Sh
+	wt := t.TempDir()
+	zzGit(t, wt, "init", "-q", "-b", "main")
+	zzWrite(t, filepath.Join(wt, "base.txt"), "base")
+	zzGit(t, wt, "add", "base.txt")
+	zzGit(t, wt, "commit", "-q", "-m", "base")
+	base := zzGit(t, wt, "rev-parse", "HEAD")
+	zzWrite(t, filepath.Join(wt, "head-only"), "head")
+	zzGit(t, wt, "add", "head-only")
+	zzGit(t, wt, "commit", "-q", "-m", "head")
+	proof := `d=$PWD; while [ "$d" != / ]; do if [ -f "$d/head-only" ]; then echo inherited-head; exit 1; fi; d=$(dirname "$d"); done; exit 0`
+	crit := []Criterion{{ID: 1, Kind: "cmd", Proof: proof, Expect: "exit 0"}}
+	task := &Run{Worktree: wt, Task: "T-0001"}
+	head := r.rerunProofs(r.at(task), task, crit, t.TempDir())
+	if head[0].OK == nil || *head[0].OK {
+		t.Fatal("head fixture must fail")
+	}
+	if got := r.specDefects(r.at(task), task, crit, head, strings.TrimSpace(base), t.TempDir()); len(got) != 0 {
+		t.Fatalf("baseline inherited task files: %v", got)
+	}
+}
+
+func TestSpecDefectDoesNotSurviveChangedHead(t *testing.T) {
+	r, _ := testRunner(t, "")
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, strings.Repeat("b", 40), "" }
+	r.fail(&Run{Task: "T-0001", Worktree: t.TempDir(), SpecDefect: "spec defect: old proof", SpecDefectHead: strings.Repeat("a", 40)}, "stalled: idle")
+	evs, err := r.Log.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Event == "task.failed" && e.Data["reason_kind"] == reasonSpecDefect {
+			t.Fatal("stale classification used for changed code")
+		}
 	}
 }

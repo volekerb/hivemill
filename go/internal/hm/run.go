@@ -612,7 +612,11 @@ func (r *Runner) fail(run *Run, reason string) {
 	// to re-file. Budget, a closed PR and other failures are not about the proof, whatever the last block said.
 	defect := ""
 	if strings.HasPrefix(reason, "gate blocked ") || strings.HasPrefix(reason, "stalled: ") {
-		defect = run.SpecDefect
+		if run.SpecDefect != "" && commitRe.MatchString(run.SpecDefectHead) {
+			if rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD"); rc == 0 && strings.TrimSpace(head) == run.SpecDefectHead {
+				defect = run.SpecDefect
+			}
+		}
 	}
 	if defect != "" && !strings.Contains(reason, specDefect) {
 		reason += "; " + defect // a stall's reason does not quote the block
@@ -655,7 +659,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		}
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
-	run.SpecDefect = ""
+	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted = ""
