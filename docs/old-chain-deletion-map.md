@@ -930,3 +930,9 @@ The legacy Git-environment injection suite still exercises `test_scrub_clean`;
 its reference to the removed selector suite is dropped. The old Python selector
 itself remains temporarily because the legacy CLI and risk classifier still
 call it. Removing those consumers is required before deleting that tool.
+
+T-2249 continuation: run-root selection and sandbox availability diagnostics now
+run as native Go contracts against the trusted shell driver, replacing two Python
+methods in `test_gate_shards.py`. Filesystem and namespace probes are stubbed;
+these checks do not claim a live Linux sandbox or transport acceptance. Twelve
+remote-transport methods and six old shard/report methods remain in that file.

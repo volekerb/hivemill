@@ -237,41 +237,6 @@ class RemoteGate(unittest.TestCase):
         self.assertIn(f"removed gate-host:{run_dir}", p.stdout)
         self.assertEqual(self.run_dirs(p.stdout), [], "run dir left behind")
 
-    def test_run_root_pick_prefers_disk_and_keeps_socket_paths_short(self):
-        # the driver's --pick-root, with `stat` stubbed at the process boundary: any dir named ram* is tmpfs
-        stub = self.tmp / "stat-stub"
-        stub.mkdir()
-        (stub / "stat").write_text('#!/bin/bash\ncase "$5" in */ram*) echo tmpfs ;; *) echo ext2/ext3 ;; esac\n')
-        (stub / "stat").chmod(0o755)
-        env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
-        short = Path(tempfile.mkdtemp(prefix="zz-", dir="/tmp"))  # a long $TMPDIR would pass the socket path limit
-        self.addCleanup(shutil.rmtree, short, True)
-        for d in ("ram1", "disk1", "ram2"):
-            (short / d).mkdir()
-        ram1, disk1, ram2, gone = (str(short / d) for d in ("ram1", "disk1", "ram2", "gone"))
-
-        def pick(tail, *roots):
-            return subprocess.run(["bash", str(ROOT / "ci" / "remote_gate_driver.sh"), "--pick-root", str(tail), *roots],
-                                  env=env, capture_output=True, text=True, timeout=scaled(30))
-
-        p = pick(0, gone, ram1, disk1, ram2)  # disk wins over an earlier tmpfs; a missing dir is skipped
-        self.assertEqual((p.returncode, p.stdout), (0, disk1 + "\n"), p.stderr)
-        self.assertIn(f"{ram1} skipped: tmpfs is RAM-backed", p.stderr)
-        p = pick(0, ram1, ram2)  # no disk: the last usable candidate, said out loud
-        self.assertEqual((p.returncode, p.stdout), (0, ram2 + "\n"), p.stderr)
-        self.assertIn("WARNING: no disk-backed run root", p.stderr)
-        # a disk dir whose <root>/fg-XXXXXX/tmp + 82 socket chars passes 107 bytes is not used
-        tail = 107 - len("/fg-XXXXXX/tmp") - len(disk1)
-        self.assertEqual(pick(tail, disk1, ram1).stdout, disk1 + "\n")
-        p = pick(tail + 1, disk1, ram1)
-        self.assertEqual(p.stdout, ram1 + "\n", p.stderr)
-        self.assertIn("exceeds a unix socket path", p.stderr)
-        p = pick(0, gone)
-        self.assertEqual((p.returncode, p.stdout), (2, ""))
-        self.assertIn("no usable run root", p.stderr)
-        self.assertEqual(pick("x", disk1).returncode, 2)
-        # the gate's own candidates with the real 82-char socket tail: /var/tmp fits
-        self.assertEqual(pick(82, "/var/tmp").stdout, "/var/tmp\n")
 
     def test_passing_run_exits_zero_and_removes_the_run_dir(self):
         # a main checkout whose driver passes: the run dir still goes (cleanup on success, not only on failure)
@@ -411,21 +376,6 @@ class RemoteGate(unittest.TestCase):
         self.env["GATE_RUN_ROOTS"] = "/x;rm"
         self.assertEqual(self.gate().returncode, 2)
 
-    def test_sandbox_note_names_both_branches(self):
-        drv = ROOT / "ci" / "remote_gate_driver.sh"
-        stub = self.tmp / "nsstub"
-        stub.mkdir()
-        (stub / "unshare").write_text("#!/bin/sh\necho 'unshare: unshare failed: Operation not permitted' >&2\nexit 1\n")
-        (stub / "unshare").chmod(0o755)
-        env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}
-        no = subprocess.run(["bash", str(drv), "--sandbox-note"], capture_output=True, text=True, env=env)
-        self.assertEqual(no.returncode, 0, no.stderr)
-        self.assertIn("user namespaces unavailable", no.stdout)
-        self.assertIn("Operation not permitted", no.stdout)
-        (stub / "unshare").write_text("#!/bin/sh\nexit 0\n")
-        yes = subprocess.run(["bash", str(drv), "--sandbox-note"], capture_output=True, text=True, env=env)
-        self.assertIn("user namespaces available", yes.stdout)
-        self.assertIn("nsbox-dependent tests run", yes.stdout)
 
     def test_sigterm_to_the_process_group_removes_the_remote_dir(self):
         self.commit_head(sleep=int(scaled(120)))  # longer than the wait below: only the TERM can end it in time
