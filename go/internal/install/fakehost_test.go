@@ -58,7 +58,7 @@ func newFake(t *testing.T) *fakeHost {
 	env := map[string]string{"PATH": filepath.Join(home, ".local", "bin") + ":/usr/bin"}
 	f := &fakeHost{
 		OSHost: &OSHost{HomeDir: home, Env: env}, euid: 1000, machine: "x86_64", mem: 16, cpus: 8,
-		tools:  map[string]bool{"git": true, "herdr": true, "gh": true, "claude": true, "python3": true, "go": true},
+		tools:  map[string]bool{"git": true, "hc": true, "herdr": true, "gh": true, "claude": true, "python3": true, "go": true},
 		ghAuth: true, systemd: true, tags: testTags, origin: testRepo, assets: map[string][]byte{}, httpRC: map[string]int{},
 	}
 	return f

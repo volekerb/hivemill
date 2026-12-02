@@ -237,6 +237,12 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 		add("missing", "gh", "not found")
 		add("missing", "gh-auth", "gh is not installed")
 	}
+	rc, out = h.Run([]string{"hc", "--version"}, "", 0, false)
+	if rc == 0 && coreVersionOK(out) {
+		add("ok", "hc", pyStrip(out))
+	} else {
+		add("missing", "hc", "herdr-core is required by the native runner")
+	}
 	rc, out = h.Run([]string{"herdr", "--version"}, "", 0, false)
 	if rc == 0 {
 		add("ok", "herdr", pyStrip(out))
@@ -504,6 +510,13 @@ func stepTools(c *Ctx) (string, error) {
 		}
 	}
 	goos := c.host.GOOS()
+	core, err := installCore(c)
+	if err != nil {
+		return "", err
+	}
+	if core != "" {
+		done = append(done, core)
+	}
 	if !have(c, "herdr", "--version") {
 		as, err := assetFor(HerdrAssets, goos, machine, "herdr")
 		if err != nil {
@@ -577,7 +590,7 @@ func stepTools(c *Ctx) (string, error) {
 		done = append(done, "claude installer sha256 "+digest)
 	}
 	if len(done) == 0 {
-		return "herdr, gh and claude already present", nil
+		return "hc, herdr, gh and claude already present", nil
 	}
 	return strings.Join(done, "; "), nil
 }

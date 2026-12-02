@@ -12,6 +12,7 @@ Every command here was run on this branch under a temporary `HOME` and `FACTORY_
 |---|---|---|
 | Claude Code | `claude --version`, and you are logged in | Agents of the default `claude` org are Claude Code sessions. **Not run in CI.** |
 | Cursor Agent CLI | `agent --version` | Optional: only for the `cursor` org and the daily retro agent. Log in with `agent login` or set `CURSOR_API_KEY`. See [runtimes.md](runtimes.md). **Not run in CI.** |
+| hc | `hc --version` | Required by the native Go runner. The installer preserves an existing working command, or installs a size- and SHA-256-verified herdr-core release. On macOS it verifies the signed app bundle before installation. |
 | herdr | `herdr --version` | The terminal multiplexer that hosts the agent panes. Install: see [Install herdr](#install-herdr). **Not run in CI.** |
 | gh | `gh auth status` | Used for PRs, CI status and merges. Install: <https://github.com/cli/cli/blob/trunk/docs/install_linux.md>. **Not run in CI.** |
 | git | `git --version` | Each task gets its own worktree. |
@@ -89,7 +90,7 @@ plugins/hivemill/scripts/install --yes
 
 The last line of a run is `RESULT PASS url=... version=...` or `RESULT FAIL step=...`.
 
-What it installs: missing `herdr`, `gh` and Claude Code (herdr and gh are pinned releases checked against size and sha256, into `~/.local/bin`), a clone in `~/factory`, the `factory` link in `~/.local/bin`, the database, the config, the systemd user units, and a smoke test. The web UI binds to `127.0.0.1` only.
+What it installs: missing `hc` (herdr-core), legacy `herdr`, `gh` and Claude Code (herdr and gh are pinned releases checked against size and sha256, into `~/.local/bin`), a clone in `~/factory`, the `factory` link in `~/.local/bin`, the database, the config, the systemd user units, and a smoke test. The web UI binds to `127.0.0.1` only.
 
 Claude Code, if missing, comes from Anthropic's own installer script: the installer downloads it to a file and logs its sha256, but does not pin it, and that script is not part of this installer. What it never does: it never uses elevated rights (no `sudo`), never edits your dotfiles itself (if `~/.local/bin` is not on your `PATH` it prints the line to add), and never prompts. It never reads, prints or stores a token. You create the tokens yourself in your own terminal: `gh auth login`, and `claude` followed by `/login`. If either is missing the installer stops with exit 3 and the command to run.
 
