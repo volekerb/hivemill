@@ -966,3 +966,10 @@ jobs, credential exclusion, tracked-tree isolation, failure propagation and
 cleanup. This replaces three Python driver environment methods. Only two
 transport lifetime/lock methods and six old shard/report methods remain. Project
 Go commands are probes; this does not claim a real project build or factory run.
+
+T-2249 transport retirement is complete: native Linux contracts now send TERM
+to a running gate process group and verify run-directory cleanup, and hold the
+real lock until the supervisor is running, verify no project step starts, then
+release it and verify work, stable lock identity and cleanup. The last two
+Python RemoteGate methods and their obsolete SSH/Python-step fixture are removed.
+Six shard/report tests remain for the separately retained legacy shard runner.

@@ -256,8 +256,10 @@ and drop `factory` from `gate_fast_projects` (fast mode never runs `gate_cmd`).
   socket-short dir.
 - The `toolchain` step log has an `nsbox:` line: user namespaces available (nsbox-dependent tests run) or unavailable with
   the reason (those tests skip with `user namespaces unavailable`). Native preflight, run-root selection (disk preference and socket-path limits), and sandbox availability diagnostics are tested in `go/internal/citools/remotegate`; process lifetime and locking are tested in
-  `go/cmd/gate-supervisor`. The remaining Python transport tests in `tests/test_gate_shards.py` still describe the
-  pre-T-2255 execution fixture and are not run. Invalid timeout values are rejected before contacting a host.
+  `go/cmd/gate-supervisor`. Native Linux transport contracts exercise the real driver and supervisor for
+  environment isolation, failure cleanup, process-group cancellation and lock handoff. Their SSH and project Go
+  commands are stand-ins. The Python transport fixture is retired; `tests/test_gate_shards.py` retains only legacy
+  shard/report tests. Invalid timeout values are rejected before contacting a host.
 
 ## Gate on push, the merge signal (T-1828, M41466)
 

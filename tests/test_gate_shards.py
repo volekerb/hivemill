@@ -1,19 +1,14 @@
 """T-0515: tests/gate_shards.py, the parallel sharded suite a project's gate_cmd runs. Uses a tiny fake tree whose
 ci/shard.py is the real one and whose tests/ holds three stub modules; the real suite is never run here."""
-import fcntl
 import json
 import os
-import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
-import harness
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / "tests" / "gate_shards.py"
@@ -128,133 +123,6 @@ class TestSlowest(unittest.TestCase):
             with self.subTest(bad=bad):
                 _, slow = self.gate({"test_a.py": 2.0}, bad, {"test_b.py": 3.0})
                 self.assertEqual(slow, [{"module": "test_b.py", "s": 3.0}, {"module": "test_a.py", "s": 2.0}])
-
-
-# T-1633: ci/remote_gate.sh, the remote gate. ssh is the process boundary: a stub on PATH runs the "remote" command
-# locally under a temp fake remote home, so these run without the remote host. The fake tree is tiny, so every real step of
-# the remote driver fails fast; the tests check the contract around the steps (refusals, count, cleanup, lock, env).
-GATE_SH = ROOT / "ci" / "remote_gate.sh"
-RUN_DIR_RE = r"(?:/var)?/tmp/fg-[A-Za-z0-9]{6}"  # <root>/fg-XXXXXX, root /var/tmp (disk) or /tmp
-SSH_STUB = """#!/bin/bash
-printf '%s\\n' "$*" >> "$STUB_LOG"
-# Optional: run $STUB_FIRST_HOOK once, before the first remote command (simulates a change after the up-front checks).
-if [ -n "${STUB_FIRST_HOOK-}" ] && [ ! -e "$STUB_LOG.hooked" ]; then : > "$STUB_LOG.hooked"; bash -c "$STUB_FIRST_HOOK"; fi
-while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done
-shift
-cd "$FAKE_REMOTE_HOME"
-# Like a real client: the "remote" command is not our pid, and a TERM ends the client (the remote side sees the
-# connection drop) without waiting for the remote command.
-trap 'exit 143' TERM
-HOME="$FAKE_REMOTE_HOME" bash -c "$*" <&0 &
-wait "$!"
-"""
-FAKE_FACTORY = """#!/usr/bin/env python3
-import json, os, time
-mark = %r
-shipped = sorted(os.path.relpath(os.path.join(d, f)) for d, _, fs in os.walk(".") if ".git" not in d for f in fs)
-tmp = "%%s.%%d" %% (mark, os.getpid())  # several shards run this at once: write, then rename into place
-json.dump({"env": dict(os.environ), "cwd": os.getcwd(),
-           "modes": {k: oct(os.stat(p).st_mode & 0o777) for k, p in (("run", os.path.dirname(os.environ["HOME"])),
-                                                                      ("tmp", os.environ["TMPDIR"]))}, "files": sorted(os.listdir(".")), "shipped": shipped,
-           "cli": open("lib/cli.py").read()}, open(tmp, "w"))
-os.replace(tmp, mark)
-time.sleep(%d)
-"""
-
-
-def git(tree, *args):
-    return harness.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args,
-                       cwd=tree)
-
-
-class RemoteGate(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="zz-test-remote-gate-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.tree, self.remote, stub = self.tmp / "tree", self.tmp / "remote-home", self.tmp / "stub"
-        for d in (self.tree, self.remote, stub):
-            d.mkdir()
-        # The driver ends its run when its nearest `sshd*` ancestor goes away. Name the stub client `sshd`, so that is
-        # the process a TERM ends, not a real sshd above the test runner (a gate started from an ssh session).
-        (stub / "sshd").write_text(SSH_STUB)
-        (stub / "ssh").write_text(f'#!/bin/sh\nexec "{stub}/sshd" "$@"\n')
-        for f in ("sshd", "ssh"):
-            (stub / f).chmod(0o755)
-        self.log, self.mark = self.tmp / "ssh.log", self.tmp / "remote-env.json"
-        self.env = {**clean_env(), "PATH": f"{stub}:{os.environ['PATH']}", "STUB_LOG": str(self.log),
-                    "FAKE_REMOTE_HOME": str(self.remote), "GH_TOKEN": "gh-secret-test", "GITHUB_TOKEN": "gh-secret-test",
-                    "SSH_AUTH_SOCK": str(self.tmp / "agent.sock"), "FACTORY_AGENT": "claude-coder-x", "GATE_SHARDS": "12",
-                    "GATE_REMOTE_HOST": "gate-host"}
-        git(self.tree, "init", "-q", "-b", "main")
-        (self.tree / "tests").mkdir()
-        (self.tree / "tests" / "test_a.py").write_text(
-            "import unittest\nclass T(unittest.TestCase):\n    def test_one(self): pass\n    def test_two(self): pass\n")
-        git(self.tree, "add", "-A")
-        git(self.tree, "commit", "-q", "-m", "base")
-        git(self.tree, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.commit_head(sleep=0)
-
-    def commit_head(self, sleep):
-        for d in ("ci", "lib"):
-            (self.tree / d).mkdir(exist_ok=True)
-        (self.tree / "ci" / "shard.py").write_text(FAKE_FACTORY % (str(self.mark), sleep))
-        (self.tree / "lib" / "cli.py").write_text("X = 1\n")
-        git(self.tree, "add", "-A")
-        git(self.tree, "commit", "-q", "-m", f"head sleep {sleep}")
-
-    def gate(self, *args, **kw):
-        return subprocess.run(["bash", str(GATE_SH), *args], cwd=self.tree, env=self.env, capture_output=True,
-                              text=True, timeout=scaled(kw.get("timeout", 180)))
-
-    def ssh_calls(self):
-        return self.log.read_text().splitlines() if self.log.exists() else []
-
-    def run_dirs(self, out):
-        """The run dirs (<root>/fg-XXXXXX, T-1679) a gate run printed that still exist; asserts it printed one."""
-        dirs = re.findall(rf"\bdir ({RUN_DIR_RE})\b", out)
-        self.assertTrue(dirs, f"no run dir in the output: {out}")
-        for d in dirs:
-            self.addCleanup(shutil.rmtree, d, True)
-        return [d for d in dirs if os.path.exists(d)]
-
-    def test_sigterm_to_the_process_group_removes_the_remote_dir(self):
-        self.commit_head(sleep=int(scaled(120)))  # longer than the wait below: only the TERM can end it in time
-        p = subprocess.Popen(["bash", str(GATE_SH)], cwd=self.tree, env=self.env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
-        self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9))
-        deadline = time.monotonic() + scaled(60)
-        while not self.mark.exists() and p.poll() is None and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.assertTrue(self.mark.exists(), "the run never reached unittest")
-        run_dir = json.loads(self.mark.read_text())["env"]["HOME"].rsplit("/", 1)[0]
-        self.addCleanup(shutil.rmtree, run_dir, True)
-        self.assertTrue(os.path.isdir(run_dir), run_dir)
-        os.killpg(p.pid, signal.SIGTERM)
-        out, _ = p.communicate(timeout=scaled(60))
-        self.assertNotEqual(p.returncode, 0, out)
-        self.assertEqual(self.run_dirs(out), [], out)
-        self.assertFalse(os.path.exists(run_dir), out)
-
-    def test_second_run_waits_for_the_remote_lock(self):
-        (self.remote / "factory-gate").mkdir()
-        with open(self.remote / "factory-gate" / ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen(["bash", str(GATE_SH)], cwd=self.tree, env=self.env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, start_new_session=True)
-            self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9))
-            seen = []
-            for line in p.stdout:
-                seen.append(line)
-                if "waiting" in line:
-                    break
-            self.assertIn("another gate run holds", "".join(seen))
-            time.sleep(1)
-            self.assertFalse(self.mark.exists(), "a step ran while the lock was held")
-            fcntl.flock(lock, fcntl.LOCK_UN)
-        out, _ = p.communicate(timeout=scaled(180))
-        self.assertNotEqual(p.returncode, 0)
-        self.assertTrue(self.mark.exists(), "the run did not continue after the lock was released")
-        self.assertEqual(self.run_dirs("".join(seen) + out), [], out)
 
 
 if __name__ == "__main__":
