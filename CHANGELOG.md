@@ -45,6 +45,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Fixed
 
+- **The worker guard reads `case` patterns as data.** A pattern on its own line (`*)`) was taken for a command word, and the glob `*` matched `doas`, so an argument-parsing `while`/`case` loop was blocked as privilege escalation. Privilege words in a case arm's commands, and a quoted `"case"`, stay blocked (T-2223).
+
 - **The obs board took seconds to load on a busy factory.** `/api/obs/v1/board` and `/board` read the spending caps (a sum over the week's session transcripts) on every request. They are now read only when a task is ready to start, at most once a minute, and a board is served from memory for 10 seconds.
 
 - **The Herdr dashboard's Board opened on an idle factory.** Board and Traces now open on the factory with the most open runs, each factory's chip shows its open count, and an empty board says so in a sentence with a link to the busy factory.
