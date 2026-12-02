@@ -1338,3 +1338,23 @@ replaced by the three command tests in
 The retained scanner Python suite falls from 76 to 66 tests. Remaining history
 surface and committed-policy-file tests are not retired by this change. Runtime
 scanner code, policy lookup and legacy callers remain unchanged.
+
+### Native Git history surfaces
+
+Eight more `HistoryAllowlistTests` methods (h10–h11, both h13 methods, h14 and
+h18–h20) move to four native tests in
+`go/cmd/ci-scrub-scan/history_git_contracts_test.go`. The built scanner must:
+
+- Produce identical findings under global and repository-local presentation
+  settings, including mailmap, color, prefixes and output encoding. Replacement
+  refs cannot hide an original commit.
+- Scan blobs despite binary markers, `-diff` attributes and textconv configuration,
+  and scan a symlink target without following it.
+- Report and mask branch names, annotated tag messages and tagger identities.
+  Control bytes in commit/tag messages cannot hide their findings.
+- Attribute content introduced only by a merge resolution to that merge commit.
+
+The retained Python scanner suite falls from 66 to 58 tests. The committed-policy
+file exemption, unusual-path attribution and remaining scanner contracts stay
+until their native mapping is complete. Runtime behavior and factory state are
+unchanged.
