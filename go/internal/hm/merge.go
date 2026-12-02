@@ -35,9 +35,10 @@ type MergeInput struct {
 	IdentityOK     bool     `json:"identity_ok"`
 	PublicTextOK   bool     `json:"public_text_ok"`
 	PublicTextNote string   `json:"public_text_note,omitempty"`
-	Train          bool     `json:"train,omitempty"`   // this merge may go out while main's push run is pending
-	Files          []string `json:"files,omitempty"`   // the files the PR changes, for the merge train
-	T3Auto         bool     `json:"t3_auto,omitempty"` // t3_auto_merge is on and the task has no manual: criterion
+	Train          bool     `json:"train,omitempty"`         // this merge may go out while main's push run is pending
+	Files          []string `json:"files,omitempty"`         // the files the PR changes, for the merge train
+	TierApproved   bool     `json:"tier_approved,omitempty"` // the owner approved the tier hold of this head
+	T3Auto         bool     `json:"t3_auto,omitempty"`       // t3_auto_merge is on and the task has no manual: criterion
 }
 
 // MergeDecision is what to do now.
@@ -82,7 +83,7 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"hold", "required checks missing: " + strings.Join(in.MissingChecks, ", ")}
 	case in.Tier == "":
 		return MergeDecision{"block", "the risk tier cannot be decided; the owner merges"}
-	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && in.T3Auto):
+	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && in.T3Auto) && !in.TierApproved:
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
 		if in.MainCI {
@@ -150,6 +151,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 			in.BehindOK = r.behindOK(run.Repo, wt, base, pr.HeadRefOid)
 		}
 	}
+	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
 		in.Tier = r.tierOf(t.Project, wt, base, pr.HeadRefOid)
 		auto, err := r.Store.CfgErr("t3_auto_merge")
@@ -393,7 +395,7 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return len(limits) > 0, limits, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
-	if in.Tier != "T3" || !in.T3Auto || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
+	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
 		return false, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}
@@ -495,8 +497,11 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		return
 	}
 	r.reopenOwnerOnly(run)
-	// only a rejecting (HOLD) verdict needs the approval; once it is "pass" a run held again is not approved again
-	if v, _, err := r.Store.LaneVerdict(run.Task, head); err != nil || v != "fail" {
+	// a rejecting (HOLD) verdict needs the approval; so does a passing verdict held only for the tier. A run with a
+	// pass held for another reason is not approved here.
+	v, _, err := r.Store.LaneVerdict(run.Task, head)
+	tierHold := v == "pass" && strings.HasPrefix(run.MergeHold, "tier ") && OwnerMerges(run.MergeHold)
+	if err != nil || (v != "fail" && !tierHold) {
 		return
 	}
 	s, err := r.sq()
@@ -525,6 +530,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, "pass", why, a.AnsweredBy); err != nil {
 			r.printf("%s: %v\n", run.Task, err)
 			return
+		}
+		if tierHold {
+			run.TierApproved = head
 		}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")

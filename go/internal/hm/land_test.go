@@ -376,3 +376,52 @@ func TestHeldQuestionReissuedForNewRun(t *testing.T) {
 		t.Fatal("fresh question cannot recover hold", run.State)
 	}
 }
+
+// tierHeld is a run held only for its tier: the judge passed the head, the owner's question is answered.
+func tierHeld(t *testing.T, answer string) (*Runner, *SQLite, *Run) {
+	t.Helper()
+	r, s, run := held(t, landHead, answer)
+	run.MergeHold = "tier T3 is above T2; the owner merges"
+	if err := s.Verdict(run.Task, landPR, landHead, "pass", "MERGE", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	return r, s, run
+}
+
+func TestApproveTierHold(t *testing.T) {
+	r, s, run := tierHeld(t, "approved")
+	r.checkHeld(run)
+	if run.State != Merging || run.MergeHold != "" || run.TierApproved != landHead {
+		t.Fatalf("run %s %q %q", run.State, run.MergeHold, run.TierApproved)
+	}
+	in := MergeInput{PRState: "OPEN", Mergeable: "MERGEABLE", Head: landHead, LaneVerdict: "pass", CI: "green", Tier: "T3", IdentityOK: true, PublicTextOK: true, TierApproved: true}
+	if d := Decide(in); d.Action != "merge" {
+		t.Errorf("approved tier hold %+v", d)
+	}
+	in.TierApproved = false
+	if d := Decide(in); d.Action != "block" {
+		t.Errorf("unapproved %+v", d)
+	}
+	_ = s
+}
+
+func TestApproveTierHoldStale(t *testing.T) {
+	r, _, run := tierHeld(t, "approved")
+	run.Dispatched = time.Now().Add(time.Hour).Format(time.RFC3339)
+	r.checkHeld(run)
+	if run.State != Held || run.TierApproved != "" {
+		t.Errorf("earlier dispatch: run %s", run.State)
+	}
+	r, _, run = tierHeld(t, "approved")
+	run.JudgeHead = strings.Repeat("c", 40)
+	r.checkHeld(run)
+	if run.State != Held || run.TierApproved != "" {
+		t.Errorf("older head: run %s", run.State)
+	}
+	r, _, run = tierHeld(t, "approved")
+	run.MergeHold = "CI is red"
+	r.checkHeld(run)
+	if run.State != Held {
+		t.Errorf("other hold: run %s", run.State)
+	}
+}
