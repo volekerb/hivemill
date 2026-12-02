@@ -28,7 +28,6 @@
  "test_herdr_app_dashboard.py": 0.4,
  "test_hermetic_spawn.py": 0.6,
  "test_judge_refresh.py": 35.5,
- "test_live_checkout_deny.py": 0.0,
  "test_live_home.py": 21.3,
  "test_load_gate.py": 0.5,
  "test_local_fast_policy.py": 0.0,
