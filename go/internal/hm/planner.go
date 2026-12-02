@@ -358,12 +358,14 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		return false
 	}
 	evs, evFPs, cursor := r.wakeEvents()
-	if reds := redProjects(s, csv(r.Store.Cfg("projects"))); len(reds) > 0 && !force {
+	projs := csv(r.Store.Cfg("projects"))
+	if reds := redProjects(s, projs); len(reds) > 0 && !force {
+		allRed := len(reds) == len(projs) // none_startable names no project: quiet only when every project is red
 		// a red main is the owner's news, not the planner's: a short queue there is no reason to wake it
 		var kept []string
 		for _, x := range levels {
 			kind, ref := levelRow(x)
-			if kind == "none_startable" || (kind == "queue_low" && reds[strings.ToLower(ref)]) {
+			if (kind == "none_startable" && allRed) || (kind == "queue_low" && reds[strings.ToLower(ref)]) {
 				continue
 			}
 			kept = append(kept, x)
