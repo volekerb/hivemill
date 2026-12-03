@@ -109,3 +109,35 @@ func TestEffectiveRulesBatchedProtectionEvidence(t *testing.T) {
 		})
 	}
 }
+
+// A failed observation is not permission, and must not hide a successful retry.
+func TestEffectiveRulesReadFailureDoesNotCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		rc        int
+	}{
+		{"unavailable", "[[]]", 1},
+		{"malformed", "{", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, s := testRunner(t, "")
+			calls := 0
+			r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+				if strings.Contains(strings.Join(args, " "), "/protection") {
+					return 1, "", "gh: Branch not protected (HTTP 404)"
+				}
+				calls++
+				if calls == 1 {
+					return tc.rc, tc.out, ""
+				}
+				return 0, "[[]]", ""
+			}
+			if r.protectionNotStrict("zz-test/www", "main") || s.Meta("stale_rules:v1:zz-test/www:main") != "" {
+				t.Fatal("failed rules read authorized or cached a decision")
+			}
+			if !r.protectionNotStrict("zz-test/www", "main") || !r.protectionNotStrict("zz-test/www", "main") || calls != 2 {
+				t.Fatalf("successful retry was not cached: calls=%d", calls)
+			}
+		})
+	}
+}

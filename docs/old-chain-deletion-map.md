@@ -1633,3 +1633,22 @@ results. The remaining 60 Python CLI cases and their helpers are unchanged;
 the module and its timing entry remain. This replaces expensive legacy CLI
 setup for parser contracts without claiming retirement of the entire PR-check
 or judge path.
+
+## Native effective branch-rule coverage
+
+The eight `StaleBehindOkRulesetTests` methods are retired from
+`tests/test_judge_refresh.py`; its 82 legacy refresh tests remain unchanged.
+`TestEffectiveBranchRules` covers strict and non-strict classic protection,
+strict rulesets, later-page strict rules, unavailable and malformed rules. Its
+request assertions require both pagination and slurping. Native policy checks
+rulesets even when classic protection is non-strict, rather than inheriting the
+old classic-only shortcut.
+
+`TestEffectiveRulesClassicAbsenceIsNotAccessFailure` distinguishes confirmed
+unprotected branches from ambiguous 404 and access errors, and asserts no
+rules query on those errors. `TestEffectiveRulesPolledBaseAndCache` verifies
+cache reuse, rejects the obsolete classic-only cache, and prevents cached rules
+from overriding fresh strict protection. `TestEffectiveRulesReadFailureDoesNotCache`
+adds explicit no-cache and successful-retry checks for unavailable and malformed
+rules after confirmed classic absence. No runtime policy changes in this step;
+the legacy runtime and the rest of its refresh suite are still present.
