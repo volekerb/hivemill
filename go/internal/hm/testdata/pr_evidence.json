@@ -1,0 +1,321 @@
+[
+ {
+  "name": "test_evidence_count_without_command_fails",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\nRan 5 in the new module, OK.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_backticked_file_name_is_not_a_command",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`test_ci_corpus_step.py`: Ran 7, OK.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_command_without_output_fails",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_x`\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_command_only_inside_details_fails",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\nRan 5, OK.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n`python3 -m unittest tests.test_x` -> Ran 5, OK\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_real_sections_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_guard_diff.SettingsCompareTests` -> Ran 13, OK (incl. new test_b4_deleted_template_is_loosened_with_repo_subdir, retry fix for B1: ls-tree --full-tree; fails with --full-tree removed, passes with it). Not run: the full module or the real corpus (load rules). Test count (merge-tree of origin/main + HEAD): 5678; origin/main: 5666. No `def test_` removed or renamed vs merge-base; no existing test changed.\nWith origin/main's guard_diff.py: Ran 12, FAILED (failures=9) (the 3 passes are the no-noise, legacy and no-base-dir cases).\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_real_sections_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n- `cd tests && python3 -m unittest test_worker_guard_flags_read test_guard_impl_coverage`: Ran 10, OK.\n- Hook change removed: new module Ran 5, FAILED (failures=90).\n- def test_ count: merged tree 5666, origin/main 5661.\n- guard-diff and unittest shards: from PR CI.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_real_sections_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_judge_hold_flag -v` → Ran 13 tests, OK (three consecutive runs).\n\n`python3 ci/affected.py --base origin/main --quick --run` → FULL needed: rely on CI (main changed bin/factory_cli.py).\n\nRegressions fail on 96b1939f: swapped `bin/factory_cli.py` to that rev, `test_historical_fails_latest_pass_spawns_when_hold_clear` and `test_exited_judge_row_does_not_block_autospawn` → FAIL.\n\nTest count: origin/main 5666 `def test_`, branch 5679 (+13 in new file).\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_real_sections_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\nPR CI run 41709408705 on 3ba705752, all jobs green:\n- `unittest-shard (8)` job, module tests.test_guard_shim (28 of 28 tests in that block) -> `Ran 28 tests in 6.060s`, `OK`\n- `GUARD_IMPL=diff python3 ci/guard_impl_unittest.py run` (guard-diff job; first module tests.test_worker_guard) -> `Ran 41 tests in 47.828s`, `OK`\n- go job: go vet, gofmt, `go test -race` clean\n- Test count (`git grep -E 'def test_' <tree> | wc -l`): main 9685854d7 5697; PR merged into main 5725; 0 removed vs merge-base. C4 done (unmapped shim exits 1).\nSelf-review: 0 findings (attempt 2 diff read in full; Python and Go rules identical, message only). Reviewer PASS on b1923434 (M19931).\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_real_sections_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest discover -s tests -p test_research_skills.py` and the flow, role and plugins modules: all OK. Merged 5682 tests vs main 5679. PR CI green. Details below.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_fenced_block_passes",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```\n$ python3 -m unittest tests.test_x\nRan 7 tests in 0.1s\nOK\n```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_fenced_block_without_output_fails",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```\npython3 -m unittest tests.test_x\n```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_ci_only_line_passes",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\nPR CI run 1 on abc1234: `unittest-shard (8)` job, `python3 -m unittest tests.test_x` -> `Ran 28 tests in 6.060s`, `OK`\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_chained_command_and_var_prefix_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`cd go && test -z x && go test -race ./...` -> ok\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_chained_command_and_var_prefix_pass",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`FOO=1 ci/affected.py --quick` -> rc=0\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_heading_mentioned_in_summary_passes",
+  "body": "## Summary\nAdds the ## Test evidence rule. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_x` -> Ran 7, OK\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_heading_mentioned_in_summary_empty_real_section_fails",
+  "body": "## Summary\nAdds the ## Test evidence rule. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_heading_inside_fence_is_not_the_section",
+  "body": "## Summary\n```\n## Test evidence\n`python3 -m unittest x` -> OK\n``` \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_fenced_heading_mention_with_valid_section_passes",
+  "body": "## Summary\n```\n## Test evidence\n``` \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_x` -> Ran 7, OK\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_heading_only_inside_fence_is_missing",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n```\n## Test evidence\n```\n\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "missing section heading"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_indented_fence_passes",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n- ran:\n  ```\n  $ python3 -m unittest tests.test_x\n  Ran 7 tests\n  ```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_tilde_fence_passes",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n~~~\n$ python3 -m unittest tests.test_x\nRan 7 tests\n~~~\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_lowercase_failed_count_is_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py`: 2 failed, 3 skipped\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_in_prose_is_not_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` The earlier attempt failed to start.\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_unclosed_fence_fails_closed",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```\n$ python3 -m unittest tests.test_x\nRan 7 tests, OK\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "never closed"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_unclosed_fence_hides_later_evidence_heading",
+  "body": "## Summary\n```\n## Test evidence\n`python3 -m unittest x` -> OK \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "never closed",
+   "missing section heading"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_closed_fence_has_no_unclosed_problem",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```\n$ python3 -m unittest tests.test_x\nRan 7 tests, OK\n```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": [
+   "never closed"
+  ]
+ },
+ {
+  "name": "test_evidence_heading_prefix_is_not_the_section",
+  "body": "## Summary\n\n## Test evidences\n`python3 -m unittest tests.test_x` -> Ran 7, OK\n \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no command in backticks"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_attempts_prose_is_not_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed attempts before the fix\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_pytest_failed_in_summary_is_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed in 0.5s\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_then_text_line_is_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed\nNext line of text\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_line_start_inline_triple_backticks_is_not_a_fence",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```x``` is inline text\n`python3 -m unittest tests.test_x` -> Ran 7, OK\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": [
+   "never closed"
+  ]
+ },
+ {
+  "name": "test_evidence_four_backtick_fence_with_inner_triple_passes",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n````\n$ python3 -m unittest tests.test_x\n```\nRan 7 tests, OK\n````\nmore text\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": [
+   "never closed"
+  ]
+ },
+ {
+  "name": "test_evidence_four_backtick_fence_unclosed_by_shorter_run_fails_closed",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n````\n$ python3 -m unittest tests.test_x\nRan 7 tests, OK\n```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "never closed"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_in_a_row_is_not_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed in a row\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_crlf_body_with_closed_fence_passes",
+  "body": "## Summary\r\nWhat changed. \r\n\r\n## Why\r\nT-0001 motivation.\r\n\r\n## Changes\r\n- one change\r\n\r\n## Test evidence\r\n```\r\n$ python3 -m unittest tests.test_x\r\nRan 7 tests, OK\r\n```\r\n\r\n## Risk / rollback\r\nRevert this PR.\r\n\r\n<details><summary>Acceptance walk</summary>\r\n\r\n## Acceptance walk\r\n1. met - cmd -> out\r\n</details>\r\n",
+  "valid": true,
+  "required": [],
+  "forbidden": [
+   "never closed",
+   "missing section"
+  ]
+ },
+ {
+  "name": "test_evidence_mixed_character_closer_does_not_close_backtick_fence",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n```\n$ python3 -m unittest tests.test_x\nRan 7 tests, OK\n```~~~\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "never closed"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_mixed_character_closer_does_not_close_tilde_fence",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n~~~\n$ python3 -m unittest tests.test_x\nRan 7 tests, OK\n~~~```\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "never closed"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_in_attempts_is_not_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed in 3 attempts\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": false,
+  "required": [
+   "no output line"
+  ],
+  "forbidden": []
+ },
+ {
+  "name": "test_evidence_failed_with_passed_and_duration_is_output",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`pytest tests/test_x.py` 2 failed, 3 passed in 1s\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "valid": true,
+  "required": [],
+  "forbidden": []
+ }
+]
