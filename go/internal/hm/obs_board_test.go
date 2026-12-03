@@ -12,9 +12,17 @@ import (
 
 func pageBody(t *testing.T, r *Runner, target string) string {
 	t.Helper()
+	return pageBodyAt(t, r, target, time.Time{})
+}
+
+func pageBodyAt(t *testing.T, r *Runner, target string, now time.Time) string {
+	t.Helper()
 	h, err := r.ObsHandler()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !now.IsZero() {
+		h.(*obsServer).now = func() time.Time { return now }
 	}
 	req := httptest.NewRequest("GET", target, nil)
 	req.Host = "127.0.0.1:7461"
@@ -28,8 +36,13 @@ func pageBody(t *testing.T, r *Runner, target string) string {
 
 func boardOf(t *testing.T, r *Runner, target string) *Board {
 	t.Helper()
+	return boardOfAt(t, r, target, time.Time{})
+}
+
+func boardOfAt(t *testing.T, r *Runner, target string, now time.Time) *Board {
+	t.Helper()
 	var b Board
-	if err := json.Unmarshal([]byte(pageBody(t, r, target)), &b); err != nil {
+	if err := json.Unmarshal([]byte(pageBodyAt(t, r, target, now)), &b); err != nil {
 		t.Fatal(err)
 	}
 	return &b
@@ -45,7 +58,8 @@ func (b *Board) col(id string) BoardColumn {
 }
 
 func TestBoardPutsEveryTaskInItsColumnWithItsCause(t *testing.T) {
-	r, s := summaryRunner(t)
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	r, s := summaryRunnerAt(t, now)
 	_ = s.SetCfg("projects", "www")
 	// T-0001 is the fixture's task; give T-3 a run record that says why its merge waits, and a title
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
@@ -54,10 +68,10 @@ func TestBoardPutsEveryTaskInItsColumnWithItsCause(t *testing.T) {
 	if err := s.PutRun(&Run{Task: "T-3", Project: "www", State: Merging, MergeHold: "hold: main's push run for its head is pending"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutRun(&Run{Task: "T-1", Project: "www", State: Working, IdleSince: time.Now().UTC().Format(time.RFC3339), IdleNudges: 1}); err != nil {
+	if err := s.PutRun(&Run{Task: "T-1", Project: "www", State: Working, IdleSince: now.Format(time.RFC3339), IdleNudges: 1}); err != nil {
 		t.Fatal(err)
 	}
-	b := boardOf(t, r, "/api/obs/v1/board")
+	b := boardOfAt(t, r, "/api/obs/v1/board", now)
 	var ids []string
 	for _, c := range b.Columns {
 		ids = append(ids, c.ID)
@@ -89,7 +103,7 @@ func TestBoardPutsEveryTaskInItsColumnWithItsCause(t *testing.T) {
 	if q := b.col("queued"); q.Count != 0 {
 		t.Fatalf("the fixture's only todo task has a run: %+v", q)
 	}
-	if other := boardOf(t, r, "/api/obs/v1/board?project=none-such"); other.col("working").Count+other.col("merge").Count != 0 || len(other.Projects) != 1 {
+	if other := boardOfAt(t, r, "/api/obs/v1/board?project=none-such", now); other.col("working").Count+other.col("merge").Count != 0 || len(other.Projects) != 1 {
 		t.Fatalf("project filter: %+v", other)
 	}
 }
@@ -322,5 +336,21 @@ func TestLimitsListSettingsWithDefaultsReadingsAndCommands(t *testing.T) {
 	}
 	if strings.Contains(body, "SECRET") || strings.Contains(body, "alert_cmd") {
 		t.Error("a key that can hold a command or a secret is never served")
+	}
+}
+
+// The fixture's failure is one hour old; "today" is a UTC calendar day.
+func TestBoardDoneTodayAcrossUTCMidnight(t *testing.T) {
+	for _, tc := range []struct{ hour, minute, want int }{
+		{0, 0, 0}, {0, 30, 0}, {1, 0, 1}, {12, 0, 1}, {23, 59, 1},
+	} {
+		now := time.Date(2026, 1, 2, tc.hour, tc.minute, 0, 0, time.UTC)
+		t.Run(now.Format("15:04"), func(t *testing.T) {
+			r, _ := summaryRunnerAt(t, now)
+			b := boardOfAt(t, r, "/api/obs/v1/board", now)
+			if b.Done.Failed != tc.want || b.col("done").Count != tc.want {
+				t.Fatalf("done at %s: %+v %+v", now, b.Done, b.col("done"))
+			}
+		})
 	}
 }

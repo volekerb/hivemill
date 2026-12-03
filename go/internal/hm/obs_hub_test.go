@@ -16,9 +16,13 @@ import (
 // a PR, one failed an hour ago, and one open owner question.
 func summaryRunner(t *testing.T) (*Runner, *SQLite) {
 	t.Helper()
+	return summaryRunnerAt(t, time.Now().UTC())
+}
+
+func summaryRunnerAt(t *testing.T, now time.Time) (*Runner, *SQLite) {
+	t.Helper()
 	r, s := testRunner(t, "")
 	r.Log.Machine = "box-a"
-	now := time.Now().UTC()
 	at := func(minAgo int) string { return now.Add(-time.Duration(minAgo) * time.Minute).Format(time.RFC3339) }
 	pr := "https://github.com/zz-test/www/pull/7"
 	writeEvents(t, r.Log.Path,
