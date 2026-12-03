@@ -1606,3 +1606,13 @@ output or role-specific SSH placement. Those old orchestration contracts are
 intentionally retired. Roles, settings, skills, runtime configuration and the
 still-referenced legacy CLI/harness are unchanged; their deletion remains a
 separate dependency boundary. Native test inventory is unchanged.
+
+### Native PR evidence output distinction
+
+The retained PR-check audit found that native `BodyProblems` accepted prose such
+as “2 failed attempts” as a test-output marker. The Go parser now preserves the
+documented failed-count suffix rule, accepting result lines and durations while
+rejecting lowercase prose continuations. `TestBodyEvidenceOutputMarkers` covers
+sixteen examples, including multiple matches and unrelated output markers.
+Five of those cases failed before the fix. The mixed legacy `test_prcheck.py`
+suite remains until its other contracts are mapped; this fix does not retire it.

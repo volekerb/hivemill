@@ -9,17 +9,19 @@ import (
 
 // PR body rules of docs/pr-descriptions.md (the same rules `factory prcheck` applies).
 var (
-	PRHeadings     = []string{"## Summary", "## Why", "## Changes", "## Test evidence", "## Risk / rollback"}
-	acceptanceWalk = "## Acceptance walk"
-	prWordsMax     = 300
-	detailsRe      = regexp.MustCompile(`(?is)<details\b.*?</details>`)
-	commentRe      = regexp.MustCompile(`(?s)<!--.*?-->`)
-	fenceOpenRe    = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
-	backtickRe     = regexp.MustCompile("`([^`\n]+)`")
-	envPrefixRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=\S*$`)
-	evidenceOutRe  = regexp.MustCompile(`\bRan \d+|\bOK\b|\bFAILED\b|\b\d+ failed\b|\bpass(?:ed|es)?\b|\brc=\d+|\bexit \d+|->|→`)
-	testsRemovedRe = regexp.MustCompile(`(?im)^\W*tests? removed:\s*\S`)
-	runners        = map[string]bool{"python3": true, "python": true, "pytest": true, "go": true, "bash": true, "sh": true, "zsh": true,
+	PRHeadings       = []string{"## Summary", "## Why", "## Changes", "## Test evidence", "## Risk / rollback"}
+	acceptanceWalk   = "## Acceptance walk"
+	prWordsMax       = 300
+	detailsRe        = regexp.MustCompile(`(?is)<details\b.*?</details>`)
+	commentRe        = regexp.MustCompile(`(?s)<!--.*?-->`)
+	fenceOpenRe      = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
+	backtickRe       = regexp.MustCompile("`([^`\n]+)`")
+	envPrefixRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=\S*$`)
+	evidenceOutRe    = regexp.MustCompile(`\bRan \d+|\bOK\b|\bFAILED\b|\bpass(?:ed|es)?\b|\brc=\d+|\bexit \d+|->|→`)
+	failedCountRe    = regexp.MustCompile(`\b\d+ failed\b`)
+	failedDurationRe = regexp.MustCompile(`^in[ \t]+\d[\d.]*(?:s|m)`)
+	testsRemovedRe   = regexp.MustCompile(`(?im)^\W*tests? removed:\s*\S`)
+	runners          = map[string]bool{"python3": true, "python": true, "pytest": true, "go": true, "bash": true, "sh": true, "zsh": true,
 		"make": true, "git": true, "gh": true, "grep": true, "factory": true, "hivemill": true, "npm": true, "pnpm": true, "node": true,
 		"npx": true}
 )
@@ -148,7 +150,7 @@ func BodyProblems(body string, testsDropped bool) []string {
 		if !cmd {
 			probs = append(probs, "`## Test evidence` has no command in backticks (2+ words starting with a runner such as python3, go, "+
 				"bash, make, git, gh, npm or ./...)")
-		} else if !evidenceOutRe.MatchString(text) {
+		} else if !hasEvidenceOutput(text) {
 			probs = append(probs, "`## Test evidence` has a command but no output line (Ran N, OK, FAILED, passed, rc=N, exit N, ->)")
 		}
 	}
@@ -156,4 +158,31 @@ func BodyProblems(body string, testsDropped bool) []string {
 		probs = append(probs, "the test count drops: add a line `Tests removed: <which and why>` outside <details>")
 	}
 	return probs
+}
+
+// hasEvidenceOutput preserves the documented distinction between a test result
+// ("2 failed in 0.5s") and prose ("2 failed attempts"). Go regexp has no
+// lookahead, so inspect the suffix of each failed-count match explicitly.
+func hasEvidenceOutput(text string) bool {
+	if evidenceOutRe.MatchString(text) {
+		return true
+	}
+	for _, loc := range failedCountRe.FindAllStringIndex(text, -1) {
+		tail := text[loc[1]:]
+		rest := strings.TrimLeft(tail, " \t")
+		if len(rest) == len(tail) || len(rest) == 0 || rest[0] < 'a' || rest[0] > 'z' {
+			return true
+		}
+		duration := failedDurationRe.FindString(rest)
+		if duration == "" {
+			continue
+		}
+		// A minute suffix must not be the beginning of a word such as "meetings".
+		n := len(duration)
+		if duration[n-1] == 'm' && len(rest) > n && rest[n] >= 'a' && rest[n] <= 'z' {
+			continue
+		}
+		return true
+	}
+	return false
 }
