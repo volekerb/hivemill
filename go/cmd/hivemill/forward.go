@@ -37,7 +37,7 @@ var (
 // runsHere are the subcommands that open no DB and act on this machine: the guard hook (every tool call: an ssh hop
 // each would be slow), the clone's pre-push check and the affected-test runner (the session's CPU, not the
 // coordinator's). They run on the worker even when it forwards. `guard export` reads the DB, so it forwards.
-var runsHere = map[string]bool{"guard": true, "check": true, "affected": true}
+var runsHere = map[string]bool{"guard": true, "check": true, "affected": true, "worker-credential": true}
 
 // coordinator is the ssh name this machine forwards to ("" = run here).
 func coordinator(getenv func(string) string, userHome string) string {
