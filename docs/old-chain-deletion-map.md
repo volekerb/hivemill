@@ -1586,3 +1586,23 @@ review calls, model selection, acceptance text and failed-angle handling.
 It makes no real agent calls. As before, execution is explicitly skipped when
 Node is unavailable; source contracts still run. The Python module and timing
 entry are removed.
+
+### Legacy spawn admission and resource tests
+
+Retired `tests/test_gate.py` and its timing entry: 99 collected cases target
+`factory spawn`, queued legacy agents, tick dequeue, `factory res`, old usage
+reopen latches, host-wide Claude process counting, legacy Darwin reapers and
+`worker_machines` placement. No retained test imports this module. This is not
+the native gate suite and its removal does not disable a current merge check.
+
+Current resource and dispatch contracts remain in the Go runner:
+`TestUsageAndDispatchCaps`, `TestUsageProbe`, `TestUsageNewestAcrossMachines`,
+`TestDailyUsageCapNativeLifecycle`, the dispatch/waiting tests in
+`runcap_test.go`, and the placement/probe tests in `placement_test.go`.
+The current cleanup suite checks busy/unknown process state and preservation of
+protected work. These tests cover the native policies, not one-to-one emulation
+of the old pane-count scheduler, reopen counters, reaper functions, resource
+output or role-specific SSH placement. Those old orchestration contracts are
+intentionally retired. Roles, settings, skills, runtime configuration and the
+still-referenced legacy CLI/harness are unchanged; their deletion remains a
+separate dependency boundary. Native test inventory is unchanged.
