@@ -172,10 +172,20 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	}
 	_, mainHead, _ := r.Tools.Git(wt, "rev-parse", "origin/"+base)
 	in.MainRun, in.Train = r.trainState(run.Repo, base, strings.TrimSpace(mainHead), r.mainRun(slug, wt, base), in.Files)
+	rc, logs, _ := r.Tools.Git(wt, "log", "--format=%ae%x09%ce", "origin/"+base+".."+pr.HeadRefOid)
+	if rc != 0 {
+		return in, pr, fmt.Errorf("cannot read commit identities (git log exit %d)", rc)
+	}
 	in.IdentityOK = true
-	_, logs, _ := r.Tools.Git(wt, "log", "--format=%ae%x09%ce", "origin/"+base+".."+pr.HeadRefOid)
-	for _, ln := range strings.Split(logs, "\n") {
-		if f := strings.Split(ln, "\t"); len(f) == 2 && (!r.isNoreply(f[0]) || !r.isNoreply(f[1])) {
+	for _, ln := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if ln == "" {
+			continue // a range with no commits has no identities to check
+		}
+		f := strings.Split(ln, "\t")
+		if len(f) != 2 {
+			return in, pr, fmt.Errorf("cannot read commit identities: malformed git log record")
+		}
+		if !r.isNoreply(f[0]) || !r.isNoreply(f[1]) {
 			in.IdentityOK = false
 		}
 	}
