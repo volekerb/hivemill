@@ -361,6 +361,14 @@ func (r *Runner) Merge(run *Run) {
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
 	case "refresh":
+		limit := cfgInt(r.Store, "merge_refresh_max")
+		if limit < 1 {
+			limit = 4
+		}
+		if run.Refreshes >= limit {
+			r.hold(run, fmt.Sprintf("refresh limit reached (%d successful refreshes); the owner merges", run.Refreshes))
+			return
+		}
 		// before the slot: a run that cannot refresh must not take it
 		if r.queueSlow {
 			run.MergeHold = "refresh: held while a PR waits for a CI runner over its budget"
