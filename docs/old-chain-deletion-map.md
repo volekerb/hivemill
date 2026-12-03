@@ -1616,3 +1616,20 @@ rejecting lowercase prose continuations. `TestBodyEvidenceOutputMarkers` covers
 sixteen examples, including multiple matches and unrelated output markers.
 Five of those cases failed before the fix. The mixed legacy `test_prcheck.py`
 suite remains until its other contracts are mapped; this fix does not retire it.
+
+### Native PR evidence format fixtures
+
+Thirty-four evidence-format methods move out of `test_prcheck.py` into
+`TestBodyEvidenceLegacyCases`. Its 39 explicit fixtures retain the original
+bodies and expected outcomes, including five historical PR evidence sections,
+command/output requirements, chained commands, environment prefixes, details
+exclusion, real versus quoted headings, CRLF, indentation, tilde/backtick fences,
+closer length and mixed-character refusal. Required refusal categories remain
+checked; legacy CLI rendering and example hints are not part of this parser test.
+
+The fixture expectations were copied from the original assertions, not computed
+by `BodyProblems`. Existing output-marker tests separately cover prose versus
+results. The remaining 60 Python CLI cases and their helpers are unchanged;
+the module and its timing entry remain. This replaces expensive legacy CLI
+setup for parser contracts without claiming retirement of the entire PR-check
+or judge path.
