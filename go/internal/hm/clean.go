@@ -586,7 +586,7 @@ const cwdScript = `if [ -e /proc/self/cwd ]; then
   done
   echo done
 else
-  out=$(lsof -w -a -d cwd -u "$(id -u)" -Fn 2>/dev/null)
+  out=$(lsof -n -P -w -a -d cwd -u "$(id -u)" -Fn 2>/dev/null)
   if [ -n "$out" ]; then printf '%s\n' "$out" | sed -n 's/^n/cwd /p'; echo done; fi
 fi`
 
@@ -667,9 +667,10 @@ func (r *Runner) processCwds(m string) (cwds []string, why string) {
 }
 
 // openPaths lists the executables and open files of this machine's processes that this user may see.
+// Numeric network output avoids DNS/service lookups; only filesystem paths are consumed.
 func (r *Runner) openPaths() (paths []string, why string) {
 	if GOOS == "darwin" {
-		rc, out := r.Tools.Sh("/", 2*time.Minute, nil, "lsof", "-w", "-Fn", "-u", strconv.Itoa(os.Getuid()))
+		rc, out := r.Tools.Sh("/", 2*time.Minute, nil, "lsof", "-n", "-P", "-w", "-Fn", "-u", strconv.Itoa(os.Getuid()))
 		for _, line := range strings.Split(out, "\n") {
 			if p, ok := strings.CutPrefix(line, "n/"); ok {
 				paths = append(paths, "/"+p)
