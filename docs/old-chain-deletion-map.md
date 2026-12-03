@@ -1652,3 +1652,18 @@ from overriding fresh strict protection. `TestEffectiveRulesReadFailureDoesNotCa
 adds explicit no-cache and successful-retry checks for unavailable and malformed
 rules after confirmed classic absence. No runtime policy changes in this step;
 the legacy runtime and the rest of its refresh suite are still present.
+
+## Retired tick remote-alert test consumer
+
+`tests/test_remote_url_check.py` and its timing entry are removed. Its seven
+methods exercised only the old `remote_url_alert` tick hook: director messages,
+deduplication/rearming, the legacy `factory_remote_url` setting, and URL masking
+in that message. The native runner has no such director/tick alert lifecycle;
+these messaging contracts are retired, not presented as a one-to-one Go port.
+
+Native `TestReusedCloneOriginBeforeFetch` and `TestRemoteReusedCloneOrigin`
+continue to verify refusal before fetching a changed, missing, multiple, or
+push-overridden clone origin, and that refusal messages do not leak credentials.
+The Python test-harness network guard remains: its explicit inert-remote user
+list drops only the deleted module, retaining the guard and other URL suites.
+The legacy CLI source and remaining harness consumers are not removed here.
