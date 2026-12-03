@@ -96,6 +96,7 @@ None of these guards changes a config key.
 | `pass_interval_s` | `60` | daemon: seconds between passes |
 | `ci_queue_max_min` | `40` | minutes a PR's checks may wait for a runner before `ci.queue_slow`; while any PR is over it, no other PR is refreshed (see [pr-flow.md](pr-flow.md)) |
 | `merge_train` | `3` | merges that may go out while main's push run is pending, when no two change the same file |
+| `merge_refresh_max` | `4` | successful base refreshes per run before holding for the owner; invalid or nonpositive values use 4 |
 | `stale_pr_min` | `90` | minutes without a flow state change before one `pr.stale` event |
 | `resume_max` | `3` | lost sessions resumed per run before FAIL `session lost` |
 | `run_max_working_min` | `180` | minutes a run may stay in `working` in one round without a passing gate. Then one resume; 30 minutes later FAIL `timed out: N minutes in working`. `0` or `off`: no limit |

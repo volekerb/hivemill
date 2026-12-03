@@ -175,3 +175,19 @@ factory report --goal G-058 --to boss "PR flow <date>: <merged> merged, median <
 
 Compare the merged count, the open-to-merge median and the `open over 6 h` count with the day before, and name
 the largest row of `stage hours` in the headline when it changed.
+
+### Bounded base refreshes
+
+`merge_refresh_max` defaults to 4 successful base refreshes per run. A positive
+integer overrides it; malformed, zero, or negative values use 4. The counter is
+stored on the run and survives daemon restarts. When another refresh would exceed
+the limit, the runner holds the task for the owner before taking a refresh slot
+or pushing another commit. It does not resume a coder or restart CI for that hold.
+Already-ready PRs can still merge at the limit: it restricts further refreshes,
+not merges. Failed pushes do not consume this successful-refresh counter.
+
+This owner hold is resolved by reviewing and merging the PR manually; it is not
+an automatic retry budget reset. Existing runs with four or more refreshes are
+held the next time they need another refresh. No GitHub check, conflict, identity,
+public-text, or exact-head requirement is bypassed. The old Python
+`judge_max_refreshes` setting is separate and is not read by the native runner.

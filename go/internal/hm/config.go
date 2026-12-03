@@ -15,12 +15,13 @@ var Defaults = map[string]string{
 	"goal_token_tally_s": "0", // cached local-transcript tally interval; 0 disables scans
 	// the PR flow controller (docs/pr-flow.md)
 	"ci_queue_max_min": "40", "merge_train": "3", "stale_pr_min": "90",
-	"max_concurrent": "2",                 // working runs at one time (working, judging)
-	"max_waiting":    "20",                // waiting runs (CI, merge, held for the owner): reached = no new run
-	"projects":       "",                  // project ids a plain `hivemill run` may pick ready tasks from; empty = explicit ids only
-	"model":          "claude-sonnet-5-5", // task session and judge
-	"risk_model":     "claude-opus-5-5",   // when a declared-scope or changed file is a sensitive path, or the task is T3
-	"effort":         "medium",            // --effort of every session
+	"merge_refresh_max": "4",                 // successful base refreshes per run before an owner hold
+	"max_concurrent":    "2",                 // working runs at one time (working, judging)
+	"max_waiting":       "20",                // waiting runs (CI, merge, held for the owner): reached = no new run
+	"projects":          "",                  // project ids a plain `hivemill run` may pick ready tasks from; empty = explicit ids only
+	"model":             "claude-sonnet-5-5", // task session and judge
+	"risk_model":        "claude-opus-5-5",   // when a declared-scope or changed file is a sensitive path, or the task is T3
+	"effort":            "medium",            // --effort of every session
 	// dynamic workflows (workflow.go): which task sessions get the owner's request to use the Workflow tool
 	"task_workflows":       "large", // off | large (4+ criteria, 6+ scope paths or T3) | all
 	"task_workflow_agents": "6",     // at most this many agents per workflow, as the request says
