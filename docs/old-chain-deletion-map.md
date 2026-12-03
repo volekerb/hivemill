@@ -1706,3 +1706,22 @@ This package is not yet wired into native sessions. The command adapter, secure
 per-agent configuration/shim creation, role selection, remote-session placement,
 and launch preflight remain required before deleting `scout/ghcred.py` or its
 worker-spawn tests. No authentication behavior changes in this foundation step.
+
+### Native credential command adapter
+
+The database-free `hivemill worker-credential` command now exposes
+`git-credential REPOS get|store|erase` and `gh-shim GH CONFIG_DIR [args...]`.
+It stays on the session machine even when ordinary commands forward to a
+coordinator. The evaluator home restriction still runs before this command.
+Arguments for the real `gh`, including `--help`, pass through unchanged.
+
+The shim requires absolute executable/config paths and a valid worker token,
+replaces `GH_CONFIG_DIR`, sets `GH_PROMPT_DISABLED=1`, and removes alternate
+GitHub token variables before replacing itself with the executable. Missing or
+invalid tokens prevent execution; exec failure reports no underlying diagnostic
+or arguments. A successful exec preserves the child exit status and signals.
+No database is opened. Tests use synthetic credentials only.
+
+Secure per-agent shim/config creation and session launch integration are still
+pending. This command adapter alone does not make native sessions honor legacy
+`worker_gh_roles` or permit deleting the Python credential helper.

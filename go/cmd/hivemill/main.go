@@ -83,6 +83,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stderr, "hivemill:", err)
 		return 3
 	}
+	if len(args) > 0 && args[0] == "worker-credential" {
+		return cmdWorkerCredential(args[1:], stdin, stdout, stderr)
+	}
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
