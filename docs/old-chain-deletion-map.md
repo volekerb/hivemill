@@ -1667,3 +1667,22 @@ push-overridden clone origin, and that refusal messages do not leak credentials.
 The Python test-harness network guard remains: its explicit inert-remote user
 list drops only the deleted module, retaining the guard and other URL suites.
 The legacy CLI source and remaining harness consumers are not removed here.
+
+## Retired tick schema and database relocation contracts
+
+The 15 `SchemaVersionTests`, `SchedulesTableTests`, and `MigrationTests` methods
+are removed from `tests/test_db_layout.py`, together with their private setup
+helpers and schema-source hashes. They tested the Python tick's full schema
+version, scheduler table, automatic relocation from `factory.db` to
+`db/factory.db`, late-writer triggers, director failure messages, and rollback
+of that relocation. Those old tick contracts are retired, not ported into the
+native initializer. The ten legacy path-isolation and role-settings tests remain
+unchanged, with the module's timing entry retained.
+
+Native `TestInitHomeIsIdempotent` checks the runner's required tables and does not
+claim the full legacy schema version. `TestInitHomeOnAnExistingFactoryDBChangesNothing`
+checks preservation of existing columns, a project row, schema version, and file
+mode. `TestFreshHomeIdlesAndIsHealthy` covers a fresh runner home. These are the
+native initialization contract, not evidence that an arbitrary old-layout
+database can be relocated automatically. No live database migration or recovery
+is performed by this test retirement.
