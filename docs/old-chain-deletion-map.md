@@ -1686,3 +1686,23 @@ mode. `TestFreshHomeIdlesAndIsHealthy` covers a fresh runner home. These are the
 native initialization contract, not evidence that an arbitrary old-layout
 database can be relocated automatically. No live database migration or recovery
 is performed by this test retirement.
+
+## Native worker credential protocol foundation
+
+`go/internal/workercred` now implements token-file reads and the repository-scoped
+Git credential request protocol formerly supplied by `scout/ghcred.py`.
+Files must be regular, owned by the process user, mode 0600, and not a final-path
+symlink. Reads use the checked descriptor, are bounded to 16 KiB, and reject
+empty, non-printable, invalid UTF-8, or whitespace-containing tokens. The
+explicit sandbox `GH_TOKEN` takes precedence; an invalid explicit token never
+falls back to the file. Tokens are read at call time for rotation.
+
+The Git helper answers only HTTPS requests for exactly `github.com` and an
+allowlisted repository path, with optional `.git`. Store/erase write nothing;
+refusal errors contain no request or token values. Requests are bounded to
+64 KiB. Tests use synthetic tokens and disposable files only.
+
+This package is not yet wired into native sessions. The command adapter, secure
+per-agent configuration/shim creation, role selection, remote-session placement,
+and launch preflight remain required before deleting `scout/ghcred.py` or its
+worker-spawn tests. No authentication behavior changes in this foundation step.
