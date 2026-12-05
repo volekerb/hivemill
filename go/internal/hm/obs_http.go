@@ -732,10 +732,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
 		p.HubPg = BuildHubPage(s.hub.Factories(req.Context(), sum))
 	case "/spend", "/api/obs/spend":
-		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
+		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
-		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
+		p.SpendPg.Limits, p.SpendPg.Waste = s.r.spendLimits(o, p.PFilter), s.r.spendWaste(o.Now)
 		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
 			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
