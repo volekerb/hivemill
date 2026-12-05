@@ -26,13 +26,13 @@
 <!-- SLOT:VIDEO (T-0708): replace only the bare user-attachments URL on the next line and keep the links below it. -->
 https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
 
-<p align="center"><a href="docs/demo/README.md">how it was made</a> · seeded demo data only · the film and screenshots show the <a href="#how-it-works">legacy pipeline</a></p>
+<p align="center"><a href="docs/demo/README.md">how it was made</a> · seeded demo data only · the film shows the <a href="#how-it-works">legacy pipeline</a>; the screenshots show <a href="#the-console">the console</a></p>
 
 <!-- SLOT:HERO (T-0480): one big screenshot. Swap the two paths (light in img src, dark in source srcset) and the alt text. -->
 <p align="center">
-  <a href="docs/images/home-light.png"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-    <img src="docs/images/home-light.png" width="860" alt="The overview page of the web UI: live agents, open PRs, goals, items waiting on the owner and usage">
+  <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/home-dark-desktop.png">
+    <img src="docs/images/obs-v2/home-light-desktop.png" width="860" alt="The console's Home page: the needs-you inbox with Approve merge and answer buttons, live agents, usage and what shipped">
   </picture></a>
 </p>
 
@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
 | Homelab | a systemd user unit with lingering and a health timer | snapshots to a network share, or Litestream to S3-compatible storage or sftp | an always-on box; you can close your laptop |
 | Company | systemd or your service manager on a server | built-in snapshots today | hosted Postgres and workers that pull work are planned, not built |
 
-Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You talk to the factory through the boss: run `hivemill boss start` once, then type in the Herdr tab `hivemill/boss`. You can also watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). The web UI and the Herdr desktop dashboard show the legacy pipeline, not runner state (see [The web UI](#the-web-ui)).
+Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You talk to the factory through the boss: run `hivemill boss start` once, then type in the Herdr tab `hivemill/boss`. You can also watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). Or open the console, the runner's own web page, with `hivemill obs` (see [The console](#the-console)).
 
 ## What you get
 
@@ -186,65 +186,89 @@ The pilots were 11 tasks. The median and the rounds share cover all 13 runner ta
 
 Works with: Claude Code, `gh`, [herdr-core](https://herdr.dev), systemd or launchd, and the [Moshi](#use-it-from-your-phone) phone app.
 
-## The web UI
+## The console
 
-The read-only web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables, so it does not show runner state; use `hivemill report` and `hivemill digest` for that. The screenshots come from fictional demo data only; click one for the full-size light image.
+The console is the runner's own web page. `hivemill obs` serves it at `http://127.0.0.1:7461/` (the port is the config key `obs_port`), and the installer runs it as a service next to the daemon. It reads the runner's event log and database, so it shows the runner's state on every machine. Details: [docs/hivemill-observability.md](docs/hivemill-observability.md) and the design in [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
-<!-- SLOT:GALLERY (T-0480): six page shots in a 3x2 table; swap paths and alt text only. -->
+Anyone who can reach the port can read the pages. To act on them, sign in: run `hivemill console login` on the factory's machine and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. `hivemill console logout` signs every browser out. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
+
+The pages:
+
+- **Home**: what needs you first. Each held run and open question has its buttons: answer, approve the merge, keep holding. Approving a T3 hold or a release goes through a confirm step. Then the agents, usage and what shipped.
+- **Board**, **Tasks** and **Goals**: the work, by stage, by task and by goal.
+- **Spend & tokens**, **Flow** and **Quality**: cost per day and per merged PR, how fast work moves, and how often it merges on the first try.
+- **Changelog**: what shipped, by day.
+- **Machines**: each machine's slots, memory and the sessions running on it.
+
+The settings, under Settings in the sidebar:
+
+- **Limits**, **Projects**, **Agents**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
+- **Skills** and **MCP**: the installed skills and plugins, and the MCP servers.
+- **Guardrails**: they can only be tightened here. Loosening one stays in the boss chat or the CLI.
+- **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
+- **Notifications** and **Audit**: where alerts go, and who changed what.
+
+The console is not the chat. You talk to the factory in the boss chat: run `hivemill boss start`, then type in the Herdr tab `hivemill/boss`. The console shows the state and takes the decisions that sit next to it.
+
+The old web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables and does not show runner state.
+
+The screenshots come from fictional demo data only; click one for the full-size light image.
+
+<!-- SLOT:GALLERY (T-0480): seven page shots in a 3-column table; swap paths and alt text only. -->
 <table>
   <tr>
     <td align="center" width="33%">
-      <a href="docs/images/home-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-        <img src="docs/images/home-light.png" width="280" alt="The overview page: a needs-you list, system gauges, goals with progress, live agents, shipped changes and quality">
+      <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/home-dark-desktop.png">
+        <img src="docs/images/obs-v2/home-light-desktop.png" width="280" alt="The Home page: the needs-you inbox with Approve merge and answer buttons, agents, usage and what shipped">
       </picture></a><br>
-      <sub><a href="docs/web-ui.md">Overview</a>: agents, PRs, goals and usage</sub>
+      <sub><a href="docs/hivemill-observability.md">Home</a>: what needs you, with the buttons</sub>
     </td>
     <td align="center" width="33%">
-      <a href="docs/images/goals-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/goals-dark.png">
-        <img src="docs/images/goals-light.png" width="280" alt="The goals page: goals grouped by status with progress bars and priority">
+      <a href="docs/images/obs-v2/tasks-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/tasks-dark-desktop.png">
+        <img src="docs/images/obs-v2/tasks-light-desktop.png" width="280" alt="The Tasks page: every task with its state, project, cost and PR">
       </picture></a><br>
-      <sub><a href="docs/web-ui.md">Goals</a>: status and priority</sub>
+      <sub><a href="docs/hivemill-observability.md">Tasks</a>: every task, its state and PR</sub>
     </td>
     <td align="center" width="33%">
-      <a href="docs/images/tasks-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.png">
-        <img src="docs/images/tasks-light.png" width="280" alt="The tasks page: tasks grouped by status with goal, assignee, PR and CI state">
+      <a href="docs/images/obs-v2/goals-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/goals-dark-desktop.png">
+        <img src="docs/images/obs-v2/goals-light-desktop.png" width="280" alt="The Goals page: goals with their progress, tasks and cost">
       </picture></a><br>
-      <sub><a href="docs/web-ui.md">Tasks</a>: status, assignee and PR</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="33%">
-      <a href="docs/images/agents-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
-        <img src="docs/images/agents-light.png" width="280" alt="The agents page: live Claude and Cursor agents by role and team with model and uptime">
-      </picture></a><br>
-      <sub><a href="docs/web-ui.md">Agents</a>: live agents by role and team</sub>
-    </td>
-    <td align="center" width="33%">
-      <a href="docs/images/throughput-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/throughput-dark.png">
-        <img src="docs/images/throughput-light.png" width="280" alt="The throughput page: merges per day and spawn-to-merge times as charts">
-      </picture></a><br>
-      <sub><a href="docs/web-ui.md">Throughput</a>: merged changes over time</sub>
-    </td>
-    <td align="center" width="33%">
-      <a href="docs/images/quality-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/quality-dark.png">
-        <img src="docs/images/quality-light.png" width="280" alt="The quality page: merge, rejection, retry and CI pass-rate cards with per-team scores">
-      </picture></a><br>
-      <sub><a href="docs/web-ui.md">Quality</a>: rejections and retries per team</sub>
+      <sub><a href="docs/hivemill-observability.md">Goals</a>: progress and cost per goal</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <a href="docs/images/goal-light.png"><picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/goal-dark.png">
-        <img src="docs/images/goal-light.png" width="280" alt="The goal detail page: a goal's intent, plan, teams, tasks and progress">
+      <a href="docs/images/obs-v2/spend-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/spend-dark-desktop.png">
+        <img src="docs/images/obs-v2/spend-light-desktop.png" width="280" alt="The Spend and tokens page: cost per day by role, cost per merged PR and a table by goal, task, model or machine">
       </picture></a><br>
-      <sub><a href="docs/web-ui.md">Goal detail</a>: intent, plan, teams and tasks</sub>
+      <sub><a href="docs/hivemill-observability.md">Spend &amp; tokens</a>: cost per day and per merged PR</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/obs-v2/machines-light.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/machines-dark.png">
+        <img src="docs/images/obs-v2/machines-light.png" width="280" alt="The Machines page: the spawn gate, each machine's sessions, memory, disk and load, and the live agents">
+      </picture></a><br>
+      <sub><a href="docs/hivemill-observability.md">Machines</a>: slots, memory and live agents</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/obs-v2/quality-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/quality-dark-desktop.png">
+        <img src="docs/images/obs-v2/quality-light-desktop.png" width="280" alt="The Quality page: first-try merge rate, rejections per merged PR, CI-blocked merges and merged per week">
+      </picture></a><br>
+      <sub><a href="docs/hivemill-observability.md">Quality</a>: first-try merges and rejections</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="docs/images/obs-v2/settings-agents-light-desktop.png"><picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/settings-agents-dark-desktop.png">
+        <img src="docs/images/obs-v2/settings-agents-light-desktop.png" width="280" alt="The Agents settings page: the boss, the planner and the models and efforts each role uses">
+      </picture></a><br>
+      <sub><a href="docs/adr/0010-obs-console-writes.md">Settings: Agents</a>: models, boss and planner</sub>
     </td>
   </tr>
 </table>

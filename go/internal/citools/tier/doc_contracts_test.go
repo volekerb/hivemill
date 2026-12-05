@@ -21,7 +21,7 @@ var readmeSections = []struct{ name, reason string }{
 	{"How it works", "G-012 T-0525 README v1 (owner M8819/M8828)"},
 	{"Features", "G-012 T-0525 README v1 (owner M8819/M8828)"},
 	{"How it compares", "G-012 T-0525 README v1 (owner M8819/M8828)"},
-	{"The web UI", "G-012 T-0525 README v1 (owner M8819/M8828)"},
+	{"The console", "G-012 T-0525 README v1 (owner M8819/M8828); heading renamed from The web UI to The console in the obs v2 docs PR (ADR 0010)"},
 	{"Herdr desktop dashboard", "G-046 T-1443 Herdr desktop dashboard picture and install (owner M35298 via boss)"},
 	{"Status and limits", "G-012 T-0525 README v1 (owner M8819/M8828)"},
 	{"Use it from your phone", "G-012 T-0525 README v1 (owner M8819/M8828)"},
