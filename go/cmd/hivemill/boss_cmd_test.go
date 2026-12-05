@@ -66,3 +66,44 @@ func TestBossResumeNeedsOwnerWords(t *testing.T) {
 		t.Fatalf("brief: %q", out)
 	}
 }
+
+func TestBossOwnerWordsBoundToCommand(t *testing.T) {
+	for _, c := range []struct {
+		args  []string
+		words string
+		ok    bool
+	}{
+		{[]string{"resume"}, "what's open in the queue?", false},
+		{[]string{"resume"}, "ok, resume the factory", true},
+		{[]string{"release", "promote"}, "looks good to me", false},
+		{[]string{"release", "promote"}, "promote the release", true},
+		{[]string{"task", "requeue", "T-0001"}, "that one looks fine", false},
+		{[]string{"task", "requeue", "T-0001"}, "requeue T-0001", true},
+		{[]string{"config", "max_seven_day_pct", "90"}, "please resume the factory", false},
+		{[]string{"config", "max_seven_day_pct", "90"}, "set the weekly cap to 90", true},
+	} {
+		if got := ownerWordsFit(c.args, c.words) == ""; got != c.ok {
+			t.Errorf("%v %q: fit %v, want %v", c.args, c.words, got, c.ok)
+		}
+	}
+	c, home := standalone(t)
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES('boss','boss','live')"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	c.ok("drain")
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	c.run(`{"session_id":"sid-1","prompt":"what's open in the queue?"}`, "boss", "hook")
+	if code, _, errs := c.run("", "resume", "--owner-words", "what's open in the queue?"); code != 3 || !strings.Contains(errs, "say it explicitly") {
+		t.Fatalf("resume on an unrelated quote: %d %s", code, errs)
+	}
+	c.run(`{"session_id":"sid-1","prompt":"set max_seven_day_pct to 90"}`, "boss", "hook")
+	if code, _, errs := c.run("", "config", "max_seven_day_pct", "90", "--owner-words", "set max_seven_day_pct to 90"); code != 0 {
+		t.Fatalf("config on the owner's words: %d %s", code, errs)
+	}
+}

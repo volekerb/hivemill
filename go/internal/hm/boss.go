@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -262,6 +263,24 @@ func splitViaBoss(answer string) (words, body string, ok bool) {
 		return "", answer, false
 	}
 	return w, strings.TrimSpace(rest[len(q):]), true
+}
+
+var ownerApproveRe = regexp.MustCompile(`(?i)\b(approve[sd]?|merge|ship)\b`)
+
+// ownerWordsApprove reports whether the owner's own words approve: an approving word, or the whole quote is yes, ok or go.
+func ownerWordsApprove(words string) bool {
+	switch normWords(strings.Trim(words, ".!")) {
+	case "yes", "ok", "go":
+		return true
+	}
+	return ownerApproveRe.MatchString(words)
+}
+
+// viaBossUnapproved reports an owner answer the boss recorded whose quoted owner words do not approve: it never
+// settles a T3 hard limit, whatever the boss wrote after the quote.
+func viaBossUnapproved(a Ask) bool {
+	words, _, ok := splitViaBoss(a.Answer)
+	return a.AnsweredBy == "owner" && ok && !ownerWordsApprove(words)
 }
 
 // approves reports whether an answer approves a hold ("approved..." or "merge it..."; for an owner decision the boss

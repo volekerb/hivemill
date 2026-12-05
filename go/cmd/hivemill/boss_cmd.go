@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -110,6 +111,32 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 	return ""
 }
 
+var (
+	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
+	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
+)
+
+// ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
+// owner asking for it, not any sentence the owner typed.
+func ownerWordsFit(args []string, words string) string {
+	ok := true
+	switch args[0] {
+	case "resume":
+		ok = resumeWordsRe.MatchString(words)
+	case "release":
+		ok = strings.Contains(strings.ToLower(words), "release")
+	case "task":
+		ok = requeueWordsRe.MatchString(words)
+	case "config":
+		low := strings.ToLower(words)
+		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
+	}
+	if ok {
+		return ""
+	}
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\" or the config key and value), then quote that"
+}
+
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
 // it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on).
 func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) int {
@@ -138,6 +165,12 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if err := r.AcceptOwnerWords(words, time.Now()); err != nil {
 		return fail(stderr, err)
+	}
+	if need != "" {
+		if why := ownerWordsFit(args, words); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s\n", need, why)
+			return 3
+		}
 	}
 	cmd := strings.Join(args[:min(2, len(args))], " ")
 	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})

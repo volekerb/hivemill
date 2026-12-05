@@ -372,3 +372,25 @@ func TestBossSettingsDenyAdminMerge(t *testing.T) {
 		t.Error("an unreadable hook input was allowed")
 	}
 }
+
+func TestBossT3ApprovalNeedsApprovingOwnerWords(t *testing.T) {
+	for _, c := range []struct {
+		words string
+		merge bool
+	}{{"what's open?", false}, {"approve 1432", true}, {"yes", true}} {
+		r, s, run := held(t, landHead, "not yet")
+		run.MergeHold = "T3 hard limits: guard path"
+		if _, err := s.db.Exec(`UPDATE hm_asks SET answer=?, answered_by='owner'`, OwnerViaBoss(c.words, "approved")); err != nil {
+			t.Fatal(err)
+		}
+		r.checkHeld(run)
+		if (run.State == Merging) != c.merge {
+			t.Errorf("%q: run %s, want merge=%v", c.words, run.State, c.merge)
+		}
+		var st string
+		_ = s.db.QueryRow(`SELECT status FROM hm_asks`).Scan(&st)
+		if want := map[bool]string{true: "answered", false: "open"}[c.merge]; st != want {
+			t.Errorf("%q: ask %s, want %s", c.words, st, want)
+		}
+	}
+}
