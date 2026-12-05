@@ -1,15 +1,55 @@
-{{define "machines"}}{{with .MachPg}}
-<div class="machines">
-{{range .Cards}}<section class="machine{{if .Down}} is-down{{end}}">
-  <h2>{{.Name}}{{if .Coordinator}} <span class="muted">coordinator</span>{{end}}{{if .Down}} <span class="bad">down</span>{{end}}</h2>
-  <dl class="kv">
-    <dt>running</dt><dd>{{if .Running}}<ul>{{range .Running}}<li>{{if .Key}}<a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a>{{else}}{{.Task}}{{end}}</li>{{end}}</ul>{{else}}<span class="muted">none</span>{{end}}</dd>
-    <dt>free slots</dt><dd>{{.FreeSlots}} of {{$.MachPg.Cap}}</dd>
-    <dt>memory available</dt><dd>{{if .MemMB}}{{.MemMB}} MB{{else}}<span class="muted">unknown</span>{{end}}</dd>
-    <dt>last seen</dt><dd>{{if .LastSeen}}{{when .LastSeen}}{{else}}<span class="muted">no event yet</span>{{end}}</dd>
-  </dl>
+{{define "machines"}}{{with .MachPg}}{{with .View}}{{$solo := .Solo}}
+<div class="phead"><p>Is every machine healthy, and can a new session start now?</p></div>
+{{if .ReadyWarn}}<p class="banner is-trouble" role="status">Warning: {{.ReadyWarn}}</p>{{end}}
+<div class="stats capacity">
+  <div class="stat"><span class="k">Session slots</span><span class="v">{{.Slots}}</span><span class="sub">max_concurrent, all machines</span></div>
+  <div class="stat"><span class="k">In use</span><span class="v">{{.InUse}}</span><span class="sub">working or judging</span></div>
+  <div class="stat{{if .ReadyWarn}} warn{{end}}"><span class="k">Free slots</span><span class="v">{{.Free}}</span><span class="sub">of {{.Slots}}</span></div>
+  <div class="stat{{if .ReadyWarn}} warn{{end}}"><span class="k">Ready tasks waiting</span><span class="v">{{.ReadyText}}</span><span class="sub"><a href="#agents">listed under Agents</a></span></div>
+</div>
+
+<section class="panel gate" aria-labelledby="gate-h">
+  <div class="ph"><h2 id="gate-h">Spawn gate</h2>{{if .Gate.Open}}<span class="chip ok"><i class="dot"></i>Open</span>{{else}}<span class="chip bad"><i class="dot"></i>Closed</span>{{end}}</div>
+  <div class="pb"><p class="lead">{{.Gate.Sentence}}</p>{{if .Gate.Note}}<p class="note">{{.Gate.Note}}</p>{{end}}</div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Spawn gate checks"><table>
+    <thead><tr><th scope="col">Check</th><th scope="col" class="num">Now</th><th scope="col">Limit</th><th scope="col">State</th></tr></thead>
+    <tbody>{{range .Gate.Checks}}
+      <tr><th scope="row">{{.Name}}{{if .Help}}<span class="help">{{.Help}}</span>{{end}}</th><td class="num">{{.Now}}</td><td class="lim">{{or .Limit "-"}}</td><td><span class="chip{{if .Tone}} {{.Tone}}{{end}}">{{.Word}}</span></td></tr>{{end}}
+    </tbody></table></div>
+</section>
+
+{{if not $solo}}<h2 class="msec">Machines <span class="n">{{len .Cards}}</span></h2>{{end}}
+<div class="mgrid{{if $solo}} solo{{end}}">
+{{range .Cards}}<section class="panel machine{{if .Down}} is-down{{end}}" aria-labelledby="{{.ID}}-h">
+  <div class="ph">{{if $solo}}<h2 id="{{.ID}}-h">{{else}}<h3 id="{{.ID}}-h">{{end}}{{.Title}}{{if .Alias}} <span class="nm">{{.Name}}</span>{{end}}{{if $solo}}</h2>{{else}}</h3>{{end}}
+    <span class="chips"><span class="chip">{{.Role}}</span><span class="chip {{.StateTone}}"><i class="dot"></i>{{.State}}</span></span></div>
+  <div class="pb">
+    <p class="meta">{{.Seen}}{{if .Stale}}, <span class="warn">stale</span>{{end}}{{range .Tags}}<span class="tag">{{.}}</span>{{end}}</p>
+    {{if .NoReading}}<p class="muted">{{.NoReading}}</p>{{end}}
+    <div class="meters">{{range .Meters}}
+      <div class="meter"><span class="k">{{.Label}}</span>{{if eq .Kind "meter"}}<meter min="0" max="{{.Max}}" value="{{.Value}}"{{if .Low}} low="{{.Low}}" high="{{.High}}" optimum="{{.Optimum}}"{{end}} aria-label="{{.Aria}}"></meter>{{else if eq .Kind "bar"}}<progress max="{{.Max}}" value="{{.Value}}" aria-label="{{.Aria}}"></progress>{{else}}<span class="nobar"></span>{{end}}<span class="val">{{.Text}}{{if .Word}} · <b class="{{.Tone}}">{{.Word}}</b>{{end}}</span><span class="sub">{{.Sub}}</span></div>{{end}}
+    </div>
+    <p class="k runs-h">Running here</p>
+    {{if .Running}}<ul class="runs">{{range .Running}}<li>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else}}<code>{{.Task}}</code>{{end}}</li>{{end}}</ul>{{else}}<p class="muted none">No session runs here now.</p>{{end}}
+  </div>
 </section>
 {{end}}</div>
-<p class="muted">Running counts what placement counts: working and judging runs, and waiting runs whose session is open. Free slots are <code>max_concurrent</code> minus that count; the cap is one limit for all machines together. Last seen is the time of the machine's newest event.</p>
-{{if .AnySeen}}{{if eq (len .Cards) 1}}<p class="muted">No other session machine: set <code>session_machines</code> to list more.</p>{{end}}{{else}}<p class="muted">No session machine has sent an event yet. Set <code>session_machines</code> to list more; see <code>docs/machines.md</code>.</p>{{end}}
-{{end}}{{end}}
+{{if $solo}}<p class="note">{{if not .AnySeen}}No session machine has sent an event yet. {{end}}One machine runs every session. To add one, list it in <code>session_machines</code>; see <code>docs/machines.md</code>.</p>
+{{else if not .AnySeen}}<p class="note">No session machine has sent an event yet. Set <code>session_machines</code> to list more; see <code>docs/machines.md</code>.</p>{{end}}
+
+<section class="panel agents" id="agents" aria-labelledby="agents-h">
+  <div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{.Agents.Live}} live</span></div>
+  <div class="pb">
+    <nav class="fbar" aria-label="Agents shown">{{range .Agents.Chips}}<a class="chip" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>{{end}}</nav>
+    {{if .Agents.Unread}}<p class="bad">{{.Agents.Unread}}</p>{{end}}
+  </div>
+  {{if .Agents.Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Agents"><table>
+    <thead><tr>{{range .Agents.Heads}}<th scope="col"{{if .Num}} class="num"{{end}}{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sort" href="{{.Href}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</th>{{end}}</tr></thead>
+    <tbody>{{range .Agents.Rows}}
+      <tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<code>{{.Name}}</code>{{end}}</td><td>{{.Role}}</td><td><code>{{.Model}}</code></td><td>{{.Machine}}</td><td><span class="chip{{if .Tone}} {{.Tone}}{{end}}">{{.State}}</span></td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}</td></tr>{{end}}
+    </tbody></table></div>
+  {{else}}<p class="empty">{{.Agents.Empty}} <a href="{{.Agents.EmptyHref}}">{{.Agents.EmptyLink}}</a></p>{{end}}
+  <p class="note">Live and ended sessions come from the agents table (ended: the last 24 hours, newest 20); queued rows are the ready tasks a pass would start. Activity is the run's state and the newest recorded event. Memory per agent: later, it is not recorded yet.</p>
+</section>
+<p class="note">In use counts what <code>max_concurrent</code> counts: working and judging runs. A card's sessions count what placement counts: those runs plus waiting runs whose session is still open. Last event is the time of the machine's newest event; past 30 minutes it is stale. The gate is read from the database and the usage file, kept a minute; it can differ from the runner's own pass for a moment.</p>
+{{end}}{{end}}{{end}}

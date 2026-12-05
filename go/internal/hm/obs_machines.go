@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type MachineCard struct {
 	MemMB       *int         `json:"mem_available_mb"` // null: unknown
 	LastSeen    string       `json:"last_seen"`        // the machine's newest event ("" = none)
 	MachineReadings
+	hcState string // the machine's state in `hc ls` ("" = not listed or hc did not answer)
 }
 
 // MachineReadings are the resource readings a machine's probe already takes. A reading that could not be taken is
@@ -54,10 +56,12 @@ type RunningRun struct {
 	Key  string `json:"-"` // the task page's key ("" = no page: no event under these filters)
 }
 
-// MachinesPage is the page's model; Cap is max_concurrent, one limit for all machines together.
+// MachinesPage is the page's model; Cap is max_concurrent, one limit for all machines together. View is the v2 page
+// built on the cards (obs_machines_v2.go); the summary and the rail use the cards only.
 type MachinesPage struct {
 	Cap   int           `json:"cap"`
 	Cards []MachineCard `json:"machines"`
+	View  *MachinesView `json:"-"`
 }
 
 // AnySeen is true when some listed machine has sent an event.
@@ -72,7 +76,8 @@ func (p *MachinesPage) AnySeen() bool {
 
 type machineProbe struct {
 	down bool
-	mem  int // MB, -1 unknown
+	hc   string // the state hc lists for it
+	mem  int    // MB, -1 unknown
 	res  MachineReadings
 	at   time.Time
 }
@@ -84,7 +89,9 @@ func (r *Runner) probeMachine(m string) machineProbe {
 	if !validMachine(m) {
 		return p
 	}
-	if p.down = machineDown(r.Tools, m); p.down {
+	var listed bool
+	if p.hc, listed = machineHCState(r.Tools, m); listed && p.hc != "connected" {
+		p.down = true
 		return p
 	}
 	var rc int
@@ -189,8 +196,29 @@ func (s *obsServer) machinesPage(o *Obs) *MachinesPage {
 	p.Cards = []MachineCard{local}
 	for _, m := range others {
 		c := card(m, active[m], probed[m].mem)
-		c.Down, c.MachineReadings = probed[m].down, probed[m].res
+		c.Down, c.MachineReadings, c.hcState = probed[m].down, probed[m].res, probed[m].hc
 		p.Cards = append(p.Cards, c)
 	}
 	return p
+}
+
+// machineHCState is machine m's state in `hc ls --json` and whether hc listed it; machineDown is this state not being
+// "connected". hc names only connected and disconnected today, so the page shows Asleep only when hc reports it.
+func machineHCState(t Tools, m string) (string, bool) {
+	rc, out, _ := t.HC("ls", "--json")
+	if rc != 0 {
+		return "", false
+	}
+	var doc struct {
+		Machines []struct{ Name, State string } `json:"machines"`
+	}
+	if json.Unmarshal([]byte(out), &doc) != nil {
+		return "", false
+	}
+	for _, x := range doc.Machines {
+		if x.Name == m {
+			return x.State, true
+		}
+	}
+	return "", false
 }

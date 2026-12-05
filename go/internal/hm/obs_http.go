@@ -98,6 +98,7 @@ type obsServer struct {
 	boards  map[string]*Board
 	capsWhy string // why dispatch is held, read at capsAt
 	capsAt  time.Time
+	mgate   gateCache // the Machines page's caps reading, kept a minute (obs_machines_v2.go)
 
 	pollMu   sync.Mutex
 	pollScan sync.Mutex           // one transcript scan at a time
@@ -766,7 +767,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
-		p.MachPg = s.machinesPage(o)
+		p.MachPg = s.machinesView(o, p)
 		if req.URL.Path == "/api/obs/machines" {
 			jsonOut(map[string]any{"now": o.Now, "cap": p.MachPg.Cap, "machines": p.MachPg.Cards})
 			return
