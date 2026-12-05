@@ -89,3 +89,13 @@ The console has one identity today, the owner (`by: "owner-ui"`). The session st
 - **Basic auth or a long-lived API token in the URL.** Rejected: browsers cache basic auth with no logout, and a token in a URL leaks through history and logs. The link here is single-use and short-lived.
 - **Script-based forms (fetch with a custom header) instead of CSRF tokens.** Rejected: the dashboard has no script by design, and its content security policy forbids it.
 - **Sessions in factory.db.** Rejected: backups, the standby copy and restore would carry live sessions, and the agents' DB access would reach them.
+
+## Amendment, 2026-12-05: the confirm page for owner-reserved changes
+
+The Agents and Review bot settings pages (`/settings/agents`, `/settings/review`) let a signed-in owner make a few owner-reserved changes, each only through a confirm page that restates old -> new and the effect before anything is saved:
+
+- the model and effort keys (`model`, `risk_model`, `effort`, `planner_model`, `planner_effort`, `boss_model`, `boss_effort`), through `Store.SetCfg` with `CheckModel` (never Fable) and an effort check;
+- `t3_auto_merge`, only from on to off (a tightening);
+- starting the boss or the planner, through the same `BossStart` and `PlannerStart` as the CLI. Stopping needs no confirm page.
+
+Each is audited as `console.change`. Everything else in "Guardrails only tighten from the UI" stands: the usage halt, budgets, guard and deny settings, secret-like keys, `auto_revert`, and any change that loosens a guardrail (such as turning `t3_auto_merge` on) stay read-only on the page. The Limits page still refuses every reserved key with 403.

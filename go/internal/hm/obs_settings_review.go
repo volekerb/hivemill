@@ -105,7 +105,7 @@ func (s *obsServer) reviewSettings(signed bool, entered, errs map[string]string)
 	t3row.Err = errs["t3_auto_merge"]
 	ar := val("auto_revert")
 	v.Merge = []setRow{t3row, {Key: "auto_revert", Name: "Revert a merge that turns main red",
-		Help:  "On: when a runner merge is the head of a failed main run and the newest runner merge in its repo, a revert PR is opened. A red main the main gate job recorded is never reverted. Owner-reserved: change it in the boss chat.",
+		Help:  "On: when a runner merge is the head of a failed main run and the newest runner merge in its repo, a revert PR is opened. It covers any merge the runner made, whatever its tier, including a T3 merge you approved. A red main the main gate job recorded is never reverted. Owner-reserved: change it in the boss chat.",
 		Shown: or(ar, "off"), Src: s.cfgSource("auto_revert"), Cmd: "hivemill config auto_revert " + map[bool]string{true: "off", false: "on"}[ar == "on"]}}
 	v.MergeEdit = t3row.Edit
 	for _, k := range reviewTimingKeys {
