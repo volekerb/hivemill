@@ -572,11 +572,11 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		}
 	case "/changelog", "/api/obs/changelog":
 		p.Kind, p.Section, p.Title = "changelog", "changelog", "Changelog"
-		p.ChangelogPg = o.BuildChangelog(p.Days, p.PFilter, p.Sel)
-		s.changelogTitles(p.ChangelogPg)
-		p.ChangelogPg.group()
+		p.ChangesPg = o.BuildChangelog(p.Days, p.PFilter, p.Sel)
+		s.changelogTitles(p.ChangesPg)
+		p.ChangesPg.group()
 		if path != "/changelog" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "changelog": p.ChangelogPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "changelog": p.ChangesPg}
 		}
 	}
 	return nil

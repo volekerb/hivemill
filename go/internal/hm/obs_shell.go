@@ -93,7 +93,7 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 
 // Scoped reports whether the page reads the project filter: the rail's project links keep such a page.
 func (p *obsPage) Scoped() bool {
-	return p.Top() && p.Kind != "machines" && p.Kind != "limits" && p.Kind != "hub"
+	return p.Top() && p.Kind != "machines" && p.Kind != "limits" && p.Kind != "hub" && p.Kind != "settings"
 }
 
 // ProjectQ is a rail project's link ("" = all projects): this screen narrowed to the project, or the board from a
@@ -175,4 +175,9 @@ func pageTheme(w http.ResponseWriter, req *http.Request) string {
 		return saved.Value
 	}
 	return ""
+}
+
+// SettingsTab reports whether this is the console page t (limits, projects, audit): its Settings entry is current.
+func (p *obsPage) SettingsTab(t string) bool {
+	return p.Kind == "settings" && p.Console != nil && p.Console.Tab == t
 }

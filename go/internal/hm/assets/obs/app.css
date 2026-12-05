@@ -301,13 +301,6 @@ tr.stale td, tr.stale td a { color:var(--text-2); }
 dl.kv { display:grid; grid-template-columns:max-content 1fr; gap:6px var(--sp5); margin:var(--sp3) 0; }
 dl.kv dt { color:var(--text-2); }
 dl.kv dd { margin:0; }
-.machines { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:var(--sp4); margin-top:var(--sec); font-variant-numeric:tabular-nums; }
-.machine { min-width:0; padding:var(--sp4); background:var(--surface); border:1px solid var(--border); border-radius:var(--r3); overflow-wrap:anywhere; }
-.machine.is-down { border-color:var(--bad); }
-.machine h2 { margin:0; padding:0; border:0; font-size:var(--t-l); }
-.machine h2 span { font-size:var(--t-s); font-weight:400; margin-left:8px; }
-.machine h2 .bad { font-weight:600; }
-.machine ul { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:0 var(--sp3); }
 
 /* Charts (docs/design/obs-ui.md, "Charts"): no frame, hairline grid, thin bars on the page's own background. The SVG
    draws at its own pixel size (at most 760 wide), so its 12px text never scales; a narrower window scrolls its box.
@@ -519,7 +512,7 @@ table.limits code { -webkit-user-select:all; user-select:all; }
 }
 
 /* Bundled fonts: Inter's tabular figures also widen the hyphen, so names inside a tabular block keep normal figures. */
-.mc b, .machine h2 { font-variant-numeric:normal; }
+.mc b { font-variant-numeric:normal; }
 /* Overview (c4): the factory in one sentence and six figures as stat tiles, four tabs as links (?tab=), then the
    open tab. Honey marks what waits for the owner; a tab's red count is trouble worth a look. */
 .ov { margin-top:var(--sp5); }
@@ -575,3 +568,58 @@ details.more > summary { min-height:28px; }
 .mc .warn progress { color:var(--warn); }
 .mc .warn progress::-webkit-progress-value { background:var(--warn); }
 .mc .warn progress::-moz-progress-bar { background:var(--warn); }
+/* Machines (v2): capacity tiles, the spawn gate as a checks table, one panel per machine (one wide "This machine" panel
+   on a single-machine factory) with its gauges as meters, then the agents table with filter chips and sort links. */
+.stat.warn .v { color:var(--warn); }
+.gate .lead { margin:0; }
+.gate .note { margin:var(--sp1) 0 0; }
+.gate th[scope="row"] { white-space:normal; padding-top:6px; padding-bottom:6px; line-height:20px; font-weight:500; }
+.gate th .help { display:block; max-width:60ch; color:var(--text-2); font-size:var(--t-s); font-weight:400; line-height:18px; }
+.gate tr:last-child th { border-bottom:0; }
+.gate td.lim { color:var(--text-2); font-size:var(--t-s); }
+h2.msec { margin-bottom:0; }
+h2.msec .n { margin-left:4px; color:var(--text-2); font-weight:400; font-variant-numeric:tabular-nums; }
+.mgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:var(--sp4); margin-top:var(--sp3); }
+.mgrid.solo { grid-template-columns:minmax(0,1fr); margin-top:var(--sp5); }
+.mgrid > .panel { margin-top:0; min-width:0; }
+.machine.is-down { border-color:var(--bad); }
+.machine > .ph { flex-wrap:wrap; padding-top:var(--sp2); padding-bottom:var(--sp2); }
+.machine > .ph :is(h2, h3) { margin:0; font-size:var(--t-l); font-weight:600; font-variant-numeric:normal; overflow-wrap:anywhere; }
+.machine > .ph .nm { margin-left:6px; color:var(--text-2); font-size:var(--t-s); font-weight:400; }
+.machine .chips { display:flex; flex-wrap:wrap; gap:var(--sp1); margin-left:auto; }
+.machine .meta { margin:0; color:var(--text-2); font-size:var(--t-s); }
+.machine .meta .tag { margin-left:var(--sp2); padding:0 6px; border:1px solid var(--border); border-radius:var(--r1); font-size:var(--t-xs); }
+.machine .meters { display:grid; gap:var(--sp3); margin:var(--sp3) 0 0; }
+.mgrid.solo .meters { grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:var(--sp4) var(--sp6); }
+.machine .meter { grid-template-columns:72px minmax(64px,1fr) max-content; }
+.machine .meter .k { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
+.machine .meter .val { font-size:var(--t-s); text-align:right; }
+.machine .meter .sub { grid-column:2 / -1; text-align:left; }
+.machine .meter progress { height:8px; margin:0; }
+.machine .meter .nobar { display:block; height:8px; border-radius:var(--pill); border:1px dashed var(--border); }
+.machine .runs-h { max-width:none; margin:var(--sp4) 0 var(--sp1); padding-top:var(--sp3); border-top:1px solid var(--divider); color:var(--text-2); font-size:var(--t-xs); font-weight:500; }
+.machine .runs { list-style:none; display:flex; flex-wrap:wrap; gap:var(--sp1) var(--sp3); margin:0; padding:0; }
+.machine .runs a { display:inline-flex; align-items:center; min-height:24px; font-family:var(--mono); font-size:var(--mono-s); }
+.machine .none { margin:0; font-size:var(--t-s); }
+.agents .fbar { margin:0; }
+.agents .fbar a.chip { min-height:24px; font-variant-numeric:tabular-nums; }
+.agents td.wrap { min-width:220px; max-width:420px; color:var(--text-2); font-size:var(--t-s); }
+.agents .empty { margin:0; padding:var(--sp3) var(--sp4); }
+.agents > .note { max-width:none; margin:0; padding:var(--sp3) var(--sp4); border-top:1px solid var(--divider); }
+@media (max-width:900px) {
+  .mgrid { grid-template-columns:minmax(0,1fr); }
+  .agents .fbar a.chip { min-height:36px; padding:0 12px; }
+}
+
+/* Console pages (/settings/*, obs_console.go): the panel, form-row, badge, chip and flash components above, plus the
+   few rules a posting form needs. An error is --bad text under its field with a --bad edge, never colour alone. */
+.frow input { width:20ch; max-width:100%; font-variant-numeric:tabular-nums; }
+.frow input[aria-invalid="true"] { border-color:var(--bad); }
+.frow .unit { color:var(--text-2); font-size:var(--t-s); }
+.frow .val { font-weight:600; font-variant-numeric:tabular-nums; }
+.flash p { margin:0; max-width:none; }
+.errsum { display:block; }
+.errsum p { font-weight:600; }
+.errsum ul { margin:var(--sp1) 0 0; padding-left:var(--sp4); }
+.errsum a { display:inline-flex; align-items:center; min-height:24px; color:var(--bad); text-decoration:underline; }
+form.inline { display:inline; margin:0; }

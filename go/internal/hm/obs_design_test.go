@@ -265,3 +265,33 @@ func TestObsShellReadOnlyNoScript(t *testing.T) {
 		}
 	}
 }
+
+// The console is the only write surface (docs/adr/0010-obs-console-writes.md): a POST is let through to its own checks
+// only on /settings/* and /act/*, and every other route answers 405 for anything but GET and HEAD.
+func TestObsWritesOnlyOnConsolePrefixes(t *testing.T) {
+	h := obsFixtureHandler(t)
+	post := func(method, path string) int {
+		req := httptest.NewRequest(method, path, strings.NewReader("x=1"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "http://127.0.0.1:7461")
+		req.Host = "127.0.0.1:7461"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	for _, path := range []string{"/settings/limits", "/settings/projects", "/act/x"} {
+		if code := post("POST", path); code != http.StatusUnauthorized {
+			t.Errorf("POST %s without a session: %d, want 401", path, code)
+		}
+		for _, m := range []string{"PUT", "DELETE", "PATCH"} {
+			if code := post(m, path); code != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s: %d, want 405", m, path, code)
+			}
+		}
+	}
+	for _, path := range append(obsShellPages, "/settingsx", "/actx", "/api/obs/v1/summary", "/api/settings/x", "/assets/obs/app.css") {
+		if code := post("POST", path); code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: %d, want 405", path, code)
+		}
+	}
+}
