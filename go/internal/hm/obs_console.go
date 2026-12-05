@@ -196,11 +196,14 @@ type consoleView struct {
 	Groups   []consoleGroup
 	Projects []consoleProject
 	Changes  []consoleChange
+	Agents   *agentSettingsView // /settings/agents (obs_settings_agents.go)
+	Review   *reviewView        // /settings/review (obs_settings_review.go)
+	Confirm  *setConfirm        // the confirm step of a reserved change on those pages
 }
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
-	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"audit", "Audit"}}
+	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"}, {"audit", "Audit"}}
 }
 
 func (s *obsServer) consoleDir() string { return ConsoleDir(s.r.Env) }
@@ -271,6 +274,12 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			s.postLimits(w, req, sess)
 		case "/settings/projects":
 			s.postProjects(w, req, sess)
+		case "/settings/agents":
+			s.postAgents(w, req, sess)
+		case "/settings/agents/session":
+			s.postAgentSession(w, req, sess)
+		case "/settings/review":
+			s.postReview(w, req, sess)
 		case "/act/answer", "/act/approve", "/act/hold":
 			s.act(w, req)
 		case "/settings/logout":
@@ -316,6 +325,10 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		cv.Projects = s.consoleProjects()
 		cv.Saved = savedLine(req.URL.Query().Get("saved"))
 		renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: projects", cv), http.StatusOK)
+	case "/settings/agents":
+		s.getAgents(w, req, cv)
+	case "/settings/review":
+		s.getReview(w, req, cv)
 	case "/settings/audit":
 		cv.Tab = "audit"
 		if cv.Signed {

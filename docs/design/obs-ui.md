@@ -400,7 +400,7 @@ Question: across factories, what needs me? Built: the Needs you table, then the 
 
 ### Settings
 
-Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects and Audit. A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`.
+Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects`, `/settings/agents`, `/settings/review` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects, Agents, Review bot and Audit. On Agents and Review bot, a model or effort key, turning `t3_auto_merge` off and starting the boss or planner go through a confirm page (ADR 0010 amendment). A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`.
 
 
 Every settings page has the same layout:
