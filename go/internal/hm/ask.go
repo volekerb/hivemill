@@ -46,16 +46,8 @@ func (r *Runner) AskAdd(a Ask) (int64, error) {
 
 // AskClose answers (answered=true) or withdraws a question. An answer is an ask.answered event, which wakes the planner.
 func (r *Runner) AskClose(id int64, answered bool, text string) error {
-	s, err := r.sq()
-	if err != nil {
-		return err
-	}
-	status, kind := "withdrawn", "ask.withdrawn"
-	if answered {
-		status, kind = "answered", "ask.answered"
-		if strings.TrimSpace(text) == "" {
-			return fmt.Errorf("%w: an empty answer", ErrRefused)
-		}
+	if answered && strings.TrimSpace(text) == "" {
+		return fmt.Errorf("%w: an empty answer", ErrRefused)
 	}
 	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
 	by := r.actor()
@@ -67,6 +59,29 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
+	}
+	return r.closeAsk(id, answered, text, by, via)
+}
+
+// AskAnswerConsole records an answer from the signed-in obs console (docs/adr/0010-obs-console-writes.md): the session
+// is the owner's, whatever the server's own environment, so the answer is answered_by owner, and its event says
+// via console.
+func (r *Runner) AskAnswerConsole(id int64, text string) error {
+	return r.closeAsk(id, true, text, "owner", "console")
+}
+
+// closeAsk closes a question as by, recorded via a channel ("" directly, the boss or the console).
+func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	status, kind := "withdrawn", "ask.withdrawn"
+	if answered {
+		status, kind = "answered", "ask.answered"
+		if strings.TrimSpace(text) == "" {
+			return fmt.Errorf("%w: an empty answer", ErrRefused)
+		}
 	}
 	if answered && actsForOwner(by) {
 		// the planner and the boss answer what another role asked, never their own question: that would be self-approval
@@ -80,7 +95,10 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	a, _ := s.Ask(id)
 	e := Event{Data: map[string]any{"id": id, "by": by}}
 	if via != "" {
-		e.Data["via"], e.Data["sha256"] = via, r.OwnerWordsSHA
+		e.Data["via"] = via
+	}
+	if via == BossName {
+		e.Data["sha256"] = r.OwnerWordsSHA
 	}
 	if a != nil {
 		e.Project, e.Data["task"], e.Data["goal"] = a.Project, a.Task, a.Goal

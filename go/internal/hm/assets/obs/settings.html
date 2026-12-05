@@ -8,7 +8,7 @@
 {{with .Saved}}<p class="flash ok" role="status"><i class="dot"></i>{{.}}</p>{{end}}
 {{if .Errs}}<div class="flash bad errsum" role="alert"><p>{{if not .Saved}}Nothing was saved. {{end}}Fix {{if eq (len .Errs) 1}}this value{{else}}these {{len .Errs}} values{{end}}:</p><ul>{{range .Errs}}<li><a href="#f-{{.Key}}">{{.Name}}: {{.Err}}</a></li>{{end}}</ul></div>{{end}}
 
-{{if eq .Tab "login"}}<div class="flash bad" role="alert"><p>{{.LoginErr}}. Run <code>hivemill console login</code> on the factory's machine for a new link. Each link works once, for 10 minutes. <a href="/">Back to Overview</a></p></div>{{end}}
+{{if eq .Tab "login"}}<div class="flash bad" role="alert"><p>{{.LoginErr}}. Run <code>hivemill console login</code> on the factory's machine for a new link. Each link works once, for 10 minutes. <a href="/">Back to Home</a></p></div>{{end}}
 
 {{if eq .Tab "limits"}}
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}</a>{{end}}</nav>

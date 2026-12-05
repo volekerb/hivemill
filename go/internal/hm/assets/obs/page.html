@@ -26,7 +26,7 @@
   <nav class="screens" aria-label="Screens">
     {{if not .HubOnly}}<p class="grp">Work</p>
     <ul>
-    <li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Overview</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-home"/></svg></li>
+    <li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Home</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-home"/></svg></li>
     <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-board"/></svg></li>
     </ul>
     <p class="grp">Insights</p>
@@ -87,7 +87,7 @@
     {{if and (eq .Kind "task") .Task}}<input type="hidden" name="k" value="{{.Task.Key}}">{{end}}
     {{if and (eq .Kind "session") .Session}}<input type="hidden" name="s" value="{{.Session.ID}}">{{end}}
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
-    {{if and .Tab (ne .Tab "needs")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
+    {{if and .Tab (ne .Tab "look")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
     <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
     <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
@@ -98,8 +98,8 @@
   {{end}}<span class="theme" role="group" aria-label="Theme: {{or .Theme "auto"}}" data-current="{{or .Theme "auto"}}"><a href="{{.ThemeQ "auto"}}">auto</a><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
 <div class="view">
-{{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p>{{end}}
-{{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p></section>{{end}}
+{{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p>{{end}}
+{{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p></section>{{end}}
 {{if eq .Kind "hub"}}{{template "hub" .}}{{end}}
 {{if eq .Kind "now"}}{{template "now" .}}{{end}}
 {{if eq .Kind "spend"}}{{template "spend" .}}{{end}}

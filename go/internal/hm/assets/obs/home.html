@@ -1,0 +1,65 @@
+{{define "inbox"}}{{with .HomePg}}<section class="panel inbox" id="inbox" aria-labelledby="inbox-h">
+<div class="ph"><h2 id="inbox-h">Needs you</h2><span class="n">{{len .Inbox}}</span>{{if .Signed}}<span class="chip ok">Signed in</span>{{end}}</div>
+{{if and (not .Signed) .Inbox}}<p class="signin">Sign in to answer: run <code>hivemill console login</code> on the factory's machine and open its link. Until then this list is read-only.</p>
+{{end}}{{with .InboxUnset}}<p class="empty bad">{{.}}</p>
+{{end}}{{if .Inbox}}<ul class="ibx">
+{{range $r := .Inbox}}<li id="{{$r.Anchor}}">
+  <p class="h">{{if $r.TaskHref}}<a href="{{$r.TaskHref}}"><code>{{$r.Task}}</code> {{$r.Name}}</a>{{else}}{{if $r.Task}}<code>{{$r.Task}}</code> {{end}}<span>{{$r.Name}}</span>{{end}}{{if $r.Held}}<span class="chip warn">Held</span>{{else if eq $r.Kind "held"}}<span class="chip warn">Held</span>{{else}}<span class="chip you">Question</span>{{end}}{{if $r.T3}}<span class="chip bad">T3 hard limit</span>{{end}}{{if $r.Release}}<span class="chip bad">Release build {{$r.Release}}</span>{{end}}</p>
+  <div class="m">{{if $r.AgeSec}}<span class="age">{{needWord $r.Kind}} {{dur $r.AgeSec}}</span>{{end}}{{if $r.Ask}}<span>question <code>#{{$r.Ask}}</code></span>{{end}}{{if $r.Project}}<span>{{$r.Project}}</span>{{end}}</div>
+  {{if and (eq $r.Kind "held") $r.Why}}<p class="why">Held: {{$r.Why}}</p>{{end}}
+  <p class="qtext">{{$r.Text}}</p>
+  <div class="iact">
+  {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
+  {{else}}<span class="btn" aria-disabled="true">Approve merge</span><span class="whynot">{{$r.NoApprove}}</span>
+  {{end}}<form method="post" action="/act/hold" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit">Keep holding</button></form>
+  {{end}}{{if $r.Open}}{{range $r.Options}}<form method="post" action="/act/answer" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}"><input type="hidden" name="answer" value="{{.Answer}}"><button type="submit">Answer {{.Label}}</button></form>
+  {{end}}{{end}}{{end}}{{with safeURL $r.PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR{{with $r.PRN}} {{.}}{{end}}</a>{{end}}
+  {{if and $.HomePg.Signed $r.Open}}<details class="answer"><summary>{{if $r.Held}}Answer with what to change{{else}}Write an answer{{end}}</summary>
+    <form method="post" action="/act/answer"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}">
+      <label for="a-{{$r.Ask}}">Your answer to question #{{$r.Ask}}</label>
+      <textarea id="a-{{$r.Ask}}" name="answer" rows="3" required></textarea>
+      <button type="submit"{{if not $r.Held}} class="primary"{{end}}>Send answer</button>
+    </form></details>{{end}}
+  </div>
+</li>
+{{end}}</ul>
+{{else if not .InboxUnset}}<p class="empty">Nothing needs you. A question or a held run shows here.</p>
+{{end}}</section>{{end}}{{end}}
+
+{{define "homeagents"}}{{with .HomePg}}{{with .Agents}}<section class="panel hagents" aria-labelledby="agents-h">
+<div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
+<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl></div>
+{{if .Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Working and judging sessions"><table>
+<thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Machine</th><th scope="col" class="num">Time</th><th scope="col">Doing now</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><span class="chip">{{.Role}}</span></td><td>{{.Machine}}</td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}</td></tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="empty">No session is working or judging. A task's session shows here from its start.{{with .Unread}} {{.}}{{end}}</p>
+{{end}}</section>{{end}}{{end}}{{end}}
+
+{{define "homeusage"}}{{with .HomePg}}<div class="hgrid">
+<section class="panel" aria-labelledby="usage-h">
+<div class="ph"><h2 id="usage-h">Usage</h2><a href="{{$.Q "/spend"}}">Spend and tokens</a></div>
+<div class="pb hmeters">
+{{range .Usage}}<div class="meter"><span class="k">{{.Label}}</span>{{if .Has}}<span class="mbar"><meter min="0" max="100" value="{{.Value}}" low="{{.Low}}" high="{{.High}}" optimum="0" aria-label="{{.Aria}}"></meter><svg class="tick" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line x1="{{.Stop}}" x2="{{.Stop}}" y1="0" y2="8"/></svg></span>{{else}}<span class="nobar"></span>{{end}}<span class="val">{{.Text}}{{if .Word}} · <b class="{{.Tone}}">{{.Word}}</b>{{end}}</span><span class="sub">{{.Sub}}</span></div>
+{{else}}<p class="empty">No usage reading: the summary did not load. <a href="{{$.Q "/limits"}}">See the limits</a>.</p>
+{{end}}<p class="spent"><span class="k">Spent today</span> <b>{{usd .SpentToday}}</b> <span class="muted">{{usd .SpentWeek}} this week{{if .WeekCap}} of {{usd .WeekCap}}{{end}}</span></p>
+</div></section>
+<section class="hship" aria-labelledby="shipped-h">
+<div class="shh"><h2 id="shipped-h">Shipped</h2><a href="{{$.TabQ "results"}}">Results by project</a></div>
+<div class="stats">
+<div class="stat"><span class="k">Merged, last 7 days</span><span class="v">{{.Shipped.Week}}</span><span class="sub">{{.Shipped.Today}} today</span>{{with .Shipped.Spark}}<svg class="spark" viewBox="0 0 160 24" preserveAspectRatio="none" role="img" aria-label="{{$.HomePg.Shipped.SparkLabel}}"><polyline points="{{.}}" vector-effect="non-scaling-stroke"/></svg>{{end}}</div>
+<div class="stat"><span class="k">First-try merges</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}merged in one round, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
+<div class="stat"><span class="k">Median time to merge</span><span class="v">{{.Shipped.Median}}</span><span class="sub">dispatch to merge, {{.Shipped.Days}} days</span></div>
+</div></section>
+</div>{{end}}{{end}}
+
+{{define "homeconfirm"}}{{with .HomePg}}{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
+<div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
+<div class="pb">
+<p class="what">{{.What}}</p>
+{{if .Answer}}<p class="k">Your answer</p><p class="qtext">{{.Answer}}</p>{{end}}
+<p class="k">The question</p><p class="qtext">{{.Question}}</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="confirm" value="yes">{{if .ID}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="answer" value="{{.Answer}}">{{end}}{{if .Task}}<input type="hidden" name="task" value="{{.Task}}">{{end}}
+{{if .Release}}<div class="frow"><label for="c-words">Type <code>release build {{.Release}}</code> to release it<span class="help">Exactly these words. Leave the field empty to answer without releasing.</span></label><div class="ctl"><input id="c-words" name="words" type="text" value="{{.Words}}" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="c-err"{{end}}></div>{{with .Err}}<p class="err" id="c-err">{{.}}</p>{{end}}</div>
+{{end}}<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.HomePg.Back}}">Cancel</a></p>
+</form></div></section>{{end}}{{end}}{{end}}

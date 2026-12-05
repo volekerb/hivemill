@@ -27,6 +27,9 @@ const (
 	consoleLoginTTL   = 10 * time.Minute
 	consoleSessionTTL = 12 * time.Hour
 	consoleCookie     = "hm_console"
+	// consoleFormCookie carries a session's form token (csrfToken) to every page, so Home can show its forms. It is
+	// not the session: a POST still needs the session cookie, which only /settings and /act receive.
+	consoleFormCookie = "hm_console_form"
 )
 
 // consolePaths are the paths the session cookie is scoped to: the read-only pages never receive it.
@@ -38,6 +41,7 @@ var ErrConsoleLogin = errors.New("this sign-in link is used or expired")
 type consoleToken struct {
 	Hash    string    `json:"hash"` // sha256 of the token, hex
 	Expires time.Time `json:"expires"`
+	Form    string    `json:"form,omitempty"` // a session's: sha256 of its form token, hex (validForm)
 }
 
 type consoleState struct {
@@ -153,7 +157,8 @@ func consumeLogin(dir, tok string, now time.Time) (string, error) {
 			}
 		}
 		if ok {
-			st.Sessions = append(pruneTokens(st.Sessions, now), consoleToken{Hash: tokenHash(sess), Expires: now.Add(consoleSessionTTL)})
+			st.Sessions = append(pruneTokens(st.Sessions, now), consoleToken{Hash: tokenHash(sess), Expires: now.Add(consoleSessionTTL),
+				Form: tokenHash(csrfToken(sess))})
 		}
 		return true
 	})
@@ -175,6 +180,24 @@ func validSession(dir, raw string, now time.Time) bool {
 	_ = consoleUpdate(dir, func(st *consoleState) bool {
 		for _, t := range st.Sessions {
 			if now.Before(t.Expires) && subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) == 1 {
+				ok = true
+			}
+		}
+		return false
+	})
+	return ok
+}
+
+// validForm reports whether tok is the form token of an open session: how a page outside /settings and /act, which
+// never sees the session, knows the reader is signed in.
+func validForm(dir, tok string, now time.Time) bool {
+	if len(tok) != 64 {
+		return false
+	}
+	h, ok := tokenHash(tok), false
+	_ = consoleUpdate(dir, func(st *consoleState) bool {
+		for _, t := range st.Sessions {
+			if t.Form != "" && now.Before(t.Expires) && subtle.ConstantTimeCompare([]byte(t.Form), []byte(h)) == 1 {
 				ok = true
 			}
 		}
@@ -233,6 +256,21 @@ func setSessionCookies(w http.ResponseWriter, req *http.Request, val string, max
 		http.SetCookie(w, &http.Cookie{Name: consoleCookie, Value: val, Path: p, MaxAge: max, HttpOnly: true,
 			SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
 	}
+	form := ""
+	if val != "" {
+		form = csrfToken(val)
+	}
+	http.SetCookie(w, &http.Cookie{Name: consoleFormCookie, Value: form, Path: "/", MaxAge: max, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
+}
+
+// formTokenOf is the form token a page outside the console received ("" when none).
+func formTokenOf(req *http.Request) string {
+	c, err := req.Cookie(consoleFormCookie)
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }
 
 func sessionOf(req *http.Request) string {
