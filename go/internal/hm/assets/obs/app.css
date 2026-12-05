@@ -122,7 +122,8 @@ html { scrollbar-color:var(--line) transparent; }
 .mc + .mc { border-top:1px solid var(--divider); }
 .mc p { display:flex; justify-content:space-between; align-items:baseline; gap:6px; margin:0; }
 .mc b { font-weight:600; overflow-wrap:anywhere; }
-.mc p span { flex:none; color:var(--text-2); }
+.mc p span { flex:none; }
+.mc p span:not(.bad) { color:var(--text-2); }
 .mc dl { display:flex; justify-content:space-between; margin:0; font-size:var(--t-xs); line-height:16px; }
 .mc dt { color:var(--text-2); }
 .mc dd { margin:0; }
@@ -161,9 +162,9 @@ details.filters .hint { grid-column:1 / -1; margin:0; padding-top:var(--sp2); bo
 button.primary, .btn.primary { min-height:var(--ctl-s); padding:0 var(--sp3); background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
 button.primary:hover, .btn.primary:hover { background:var(--accent); opacity:.9; }
 .theme, .seg { display:inline-flex; padding:2px; gap:2px; border:1px solid var(--border); border-radius:var(--r2); background:var(--surface-2); font-size:var(--t-s); }
-.theme a, .seg a { display:inline-flex; align-items:center; min-height:24px; padding:0 10px; border-radius:var(--r1); color:var(--text-2); }
+.theme a, .seg a { display:inline-flex; align-items:center; min-height:24px; padding:0 10px; border:1px solid transparent; border-radius:var(--r1); color:var(--text-2); }
 .theme a:hover, .seg a:hover { background:var(--surface); color:var(--text); text-decoration:none; }
-.seg a[aria-current], .theme[data-current="auto"] a:nth-child(1), .theme[data-current="light"] a:nth-child(2), .theme[data-current="dark"] a:nth-child(3) { background:var(--surface); color:var(--text); font-weight:600; outline:1px solid var(--border); }
+.seg a[aria-current], .theme[data-current="auto"] a:nth-child(1), .theme[data-current="light"] a:nth-child(2), .theme[data-current="dark"] a:nth-child(3) { background:var(--surface); color:var(--text); font-weight:600; border-color:var(--border); }
 .seg a:focus-visible, .theme a:focus-visible { outline-offset:-2px; }
 .view { padding:0 var(--gut) var(--gut); }
 :where(.view) > :where(:not(.board, .bwrap)) { max-width:1280px; }
@@ -413,6 +414,7 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
   .needs li { flex-direction:column; align-items:flex-start; }
   .frow { grid-template-columns:minmax(0,1fr); }
   .frow .ctl { justify-content:flex-start; }
+  .theme a, .seg a, details.filters > summary, .btn, button { min-height:36px; }
 }
 
 /* Session transcript: text turns in the open, each tool call a closed disclosure. Tokens only, so light and dark follow. */

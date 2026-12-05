@@ -106,7 +106,7 @@ Only colour, opacity and transform move. There is one `transition:` rule in the 
 
 ### Icons
 
-One authored set of 16px line icons, with a 1.5px stroke, round caps and `currentColor`. They live in an inline `<svg class="sprite">` at the top of `page.html` and are used with `<use href="#i-…">`. They are never a font, a CSS `url()`, an emoji or a Unicode glyph. A nav icon is a sibling drawn after its link, so the link's own text stays bare (screen readers and the tests read it). An icon is decoration (`aria-hidden`): the word next to it carries the meaning. Add a symbol in the same grid to add a page. Today the set is logo, home, board, spend, flow, machines, factories and limits.
+One authored set of 16px line icons, with a 1.5px stroke, round caps and `currentColor`. They live in an inline `<svg class="sprite">` at the top of `page.html` and are used with `<use href="#i-…">`. They are never a font, a CSS `url()`, an emoji or a Unicode glyph. A nav icon is a sibling drawn after its link, so the link's own text stays bare (screen readers and the tests read it). An icon is decoration (`aria-hidden`): the word next to it carries the meaning. Add a symbol in the same grid to add a page. Today the set is logo, home, board, spend, flow, machines, factories and limits. The logo's inner stroke is the one raw colour in markup (`#1c1c1a`, the on-accent ink), because a `<use>` copy cannot take a class from the page.
 
 ### Theme and refresh
 
