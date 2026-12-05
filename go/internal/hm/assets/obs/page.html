@@ -14,6 +14,8 @@
 <symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
 <symbol id="i-spend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M10 5.9c-.4-.6-1.1-.9-2-.9-1.2 0-2 .6-2 1.5 0 2 4 1 4 3 0 .9-.8 1.5-2 1.5-.9 0-1.6-.3-2-.9M8 4v1M8 11v1"/></symbol>
 <symbol id="i-flow" viewBox="0 0 16 16"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></symbol>
+<symbol id="i-quality" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/></symbol>
+<symbol id="i-changelog" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></symbol>
 <symbol id="i-machines" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/></symbol>
 <symbol id="i-factories" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
 <symbol id="i-projects" viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></symbol>
@@ -33,6 +35,8 @@
     <ul>
     <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-spend"/></svg></li>
     <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-flow"/></svg></li>
+    <li><a href="{{.Q "/quality"}}"{{if .Current "quality"}} class="on" aria-current="page"{{end}}>Quality</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-quality"/></svg></li>
+    <li><a href="{{.Q "/changelog"}}"{{if .Current "changelog"}} class="on" aria-current="page"{{end}}>Changelog</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-changelog"/></svg></li>
     </ul>
     {{end}}<p class="grp">System</p>
     <ul>
@@ -89,6 +93,7 @@
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
     {{if and .Tab (ne .Tab "needs")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
+    {{range .Keep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
     <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
     <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
     <label for="f-harness">Harness</label><select id="f-harness" name="harness"><option value="">All harnesses</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
@@ -104,6 +109,8 @@
 {{if eq .Kind "now"}}{{template "now" .}}{{end}}
 {{if eq .Kind "spend"}}{{template "spend" .}}{{end}}
 {{if eq .Kind "flow"}}{{template "flow" .}}{{end}}
+{{if eq .Kind "quality"}}{{template "quality" .}}{{end}}
+{{if eq .Kind "changelog"}}{{template "changelog" .}}{{end}}
 {{if eq .Kind "machines"}}{{template "machines" .}}{{end}}
 {{if eq .Kind "board"}}{{template "board" .}}{{end}}
 {{if eq .Kind "limits"}}{{template "limits" .}}{{end}}

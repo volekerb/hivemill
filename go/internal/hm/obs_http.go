@@ -272,7 +272,9 @@ type obsPage struct {
 	MachPg     *MachinesPage
 	BoardPg    *Board
 	LimitsPg   *Limits
-	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
+	QualityPg  *QualityPage   // /quality (obs_quality.go)
+	ChangesPg  *ChangelogPage // /changelog (obs_changelog.go)
+	Panel      *boardPanel    // the task opened beside the board (/board?t=<key>)
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -316,7 +318,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -357,7 +359,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -753,6 +755,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
+			return
+		}
+	case "/quality", "/changelog", "/api/obs/quality", "/api/obs/changelog":
+		if v := s.insightsPage(p, o, req.URL.Path); v != nil {
+			jsonOut(v)
 			return
 		}
 	case "/board":
