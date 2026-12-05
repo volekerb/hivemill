@@ -1,0 +1,185 @@
+{{define "settings-more"}}{{$csrf := .CSRF}}{{with .Ext}}
+{{with .Flash}}<p class="flash {{if $.Ext.FlashBad}}bad{{else}}ok{{end}}" role="{{if $.Ext.FlashBad}}alert{{else}}status{{end}}"><i class="dot"></i>{{.}}</p>{{end}}
+{{with .Err}}<div class="flash bad errsum" role="alert"><p>{{.}} The fields below say what to fix.</p></div>{{end}}
+{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
+<div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
+<div class="pb">
+<p class="what">{{.What}}</p>
+{{if .Old}}<p class="k">Now</p><p class="qtext"><code>{{.Old}}</code></p>{{end}}
+<p class="k">{{if .Old}}After{{else}}The rule{{end}}</p><p class="qtext"><code>{{.New}}</code></p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="{{if .Danger}}btn danger{{else}}primary{{end}}">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+</form></div></section>
+{{else}}{{if .Guard}}{{template "set-guard" .}}{{end}}{{if .Keys}}{{template "set-keys" .}}{{end}}{{if .Notify}}{{template "set-notify" .}}{{end}}{{end}}
+{{end}}{{end}}
+
+{{define "set-guard"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Guard}}
+<p class="note">What every agent session may and may not do. From this page a guardrail only tightens: add a deny rule or lower a usage stop. Removing a rule or loosening one is the owner's decision through a PR.</p>
+{{with .TemplateErr}}<p class="flash bad" role="alert"><i class="dot"></i>{{.}}</p>{{end}}
+<nav class="toc" aria-label="Parts of the guard"><span>Jump to</span><a href="#g-modes">Permission mode</a><a href="#g-add">Add a deny rule</a><a href="#g-deny">Deny rules</a><a href="#g-allow">Allow rules</a><a href="#g-guard">Worker guard</a><a href="#g-stops">Usage stops</a></nav>
+
+<section aria-labelledby="g-modes">
+<h2 id="g-modes">Permission mode per role</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Permission mode per role"><table class="fit">
+<tr><th scope="col">Role</th><th scope="col">Template</th><th scope="col">--permission-mode</th><th scope="col">defaultMode in settings</th></tr>
+{{range .Roles}}<tr><th scope="row">{{.Name}}</th><td><code>roles/hivemill/{{.Role}}.json.in</code></td><td><code>{{.Mode}}</code> <span class="src locked">code</span></td><td>{{.DefaultMode}}</td></tr>
+{{end -}}
+</table></div>
+<p class="note">Every role session starts with <code>--permission-mode {{(index .Roles 0).Mode}}</code> (set in the launcher, not in config). The deny rules below win over it and over every allow rule.</p>
+</section>
+
+<section aria-labelledby="g-add">
+<h2 id="g-add">Add a deny rule</h2>
+{{with .OverlayErr}}<p class="flash bad" role="alert"><i class="dot"></i>{{.}}</p>{{end}}
+{{if $signed}}<form method="post" action="/settings/guardrails" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="deny">
+<div class="frow"><div><label for="f-rule">Deny rule</label><span class="help" id="h-rule">A tool, or a tool and a pattern: <code>Bash(curl:*)</code>, <code>Edit(/@FACTORY_LIVE_HOME@/ci/**)</code>, <code>WebFetch</code>. It applies to every role's next session, on every machine.</span></div>
+<div class="ctl"><input id="f-rule" class="wide" name="rule" value="{{.Entered}}" autocomplete="off" spellcheck="false" maxlength="450"{{if .RuleErr}} aria-invalid="true" aria-describedby="e-rule h-rule"{{else}} aria-describedby="h-rule"{{end}}><span class="src">overlay</span></div>
+{{with .RuleErr}}<p class="err" id="e-rule">{{.}}</p>{{end}}</div>
+<div class="foot"><button type="submit" class="primary">Review deny rule</button></div></form>
+{{else}}<p class="note">Sign in to add a deny rule.</p>{{end}}
+<p class="note">Added rules live in <code>{{.OverlayPath}}</code> (mode 0600) on the factory's machine and are merged into every role's settings as extra deny entries. The page cannot remove one: to drop a rule added here, edit that file on the factory's machine.</p>
+</section>
+
+<section aria-labelledby="g-deny">
+<h2 id="g-deny">Deny rules <span class="chip">{{.DenyN}}</span></h2>
+<p class="note">From the role templates in <code>roles/hivemill</code>, plus the {{len .Overlay}} added here. Paths show as <code>&lt;live home&gt;</code>, <code>~</code> and <code>~/.config</code>.</p>
+{{range .Deny}}<details class="att" id="deny-{{.ID}}"><summary><b>{{.Name}}</b> <span>{{len .Rules}} {{if eq (len .Rules) 1}}rule{{else}}rules{{end}}</span> <span class="muted">{{.Why}}</span></summary>
+<div class="scroll" tabindex="0" role="region" aria-label="Deny: {{.Name}}"><table class="fit">
+<tr><th scope="col">Rule</th><th scope="col">Roles</th><th scope="col">Source</th></tr>
+{{range .Rules}}<tr><td class="wrap"><code>{{.Rule}}</code></td><td>{{.Roles}}</td><td>{{if .Added}}<span class="src set">added here</span>{{else}}<span class="src">template</span>{{end}}</td></tr>
+{{end -}}
+</table></div></details>
+{{else}}<p class="empty">No deny rule could be read. Check that the role templates are in <code>roles/hivemill</code>.</p>{{end}}
+</section>
+
+<section aria-labelledby="g-allow">
+<h2 id="g-allow">Allow rules <span class="chip">{{.AllowN}}</span></h2>
+<p class="note">Read-only. An allow rule lets a command run without a prompt; a deny rule above still wins.</p>
+{{range .Allow}}<details class="att" id="allow-{{.ID}}"><summary><b>{{.Name}}</b> <span>{{len .Rules}} {{if eq (len .Rules) 1}}rule{{else}}rules{{end}}</span> <span class="muted">{{.Why}}</span></summary>
+<div class="scroll" tabindex="0" role="region" aria-label="Allow: {{.Name}}"><table class="fit">
+<tr><th scope="col">Rule</th><th scope="col">Roles</th></tr>
+{{range .Rules}}<tr><td class="wrap"><code>{{.Rule}}</code></td><td>{{.Roles}}</td></tr>
+{{end -}}
+</table></div></details>
+{{else}}<p class="empty">No allow rule could be read.</p>{{end}}
+</section>
+
+<section aria-labelledby="g-guard">
+<h2 id="g-guard">Worker guard</h2>
+<p class="note">A hook runs the guard (<code>hivemill guard</code>) before every Bash, Read, Grep and edit call of every session. It blocks with a reason; it never allows what a deny rule denies.</p>
+<div class="rows">{{range .Checks}}<div class="frow"><div><span class="lbl">{{.K}}</span><span class="help">{{.V}}</span></div><div class="ctl"><span class="src locked">code</span></div></div>
+{{end}}</div>
+<h3>Protected trees</h3>
+<p class="note">Under any path containing:</p>
+<ul>{{range .Protected}}<li><code>{{.}}</code></li>{{end}}</ul>
+<h3>Guard export</h3>
+<p class="flash {{if eq .ExportState "ok"}}ok{{else}}bad{{end}}" role="status"><i class="dot"></i>{{.ExportLine}}</p>
+{{if .Export}}<div class="scroll" tabindex="0" role="region" aria-label="Guard export"><table class="fit">
+<tr><th scope="col">Value</th><th scope="col">In the export</th></tr>
+{{range .Export}}<tr><th scope="row"><code>{{.K}}</code></th><td>{{.V}}{{with .Note}} <span class="muted">({{.}})</span>{{end}}</td></tr>
+{{end -}}
+</table></div>{{end}}
+<h3>Network rules</h3>
+<p class="note">{{.Network}}</p>
+</section>
+
+<section aria-labelledby="g-stops">
+<h2 id="g-stops">Usage stops</h2>
+<p class="note">The full stop at {{.HaltPct}}% weekly usage is fixed: the factory drains and every session ends until the weekly reset. No override is offered here.</p>
+<div class="rows">
+<div class="frow"><div><span class="lbl">Full stop (usage halt)</span><span class="help">Weekly plan usage at or over this stops the whole factory.</span></div><div class="ctl"><span class="val">{{.HaltPct}}%</span><span class="src locked">fixed</span></div></div>
+{{range .Stops}}{{$k := .Key}}<div class="frow"><div>{{if and $signed .Lower}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div>
+<div class="ctl">{{if and $signed .Lower}}<form method="post" action="/settings/guardrails" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="lower"><input type="hidden" name="key" value="{{.Key}}"><input id="f-{{.Key}}" name="value" value="{{or .Entered .Value}}" inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}><span class="unit">%</span> <button type="submit" class="btn">Lower</button></form>{{else}}<span class="val">{{.Value}}{{if ne .Value "off"}}{{if eq .Key "usage_max_age_s"}} s{{else}}%{{end}}{{end}}</span>{{end}}
+<span class="src{{if eq .Source "config"}} set{{end}}">{{.Source}}</span>{{if not .Lower}}<span class="src locked">owner</span>{{end}}</div>
+{{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>
+{{end}}</div>
+<p class="note">A stop here can only go down, after a confirm step. Raising one, or changing the others, is the owner's decision in the boss chat.</p>
+</section>
+{{end}}{{end}}
+
+{{define "set-keys"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Keys}}
+<p class="note">The secrets the factory uses, by name. A value is never shown here, not even in part, and is never logged: the audit records the name only.</p>
+{{if not $signed}}<p class="empty">Sign in to see which secrets are set: run <code>hivemill console login</code> on the factory's machine.</p>{{else}}
+<section aria-labelledby="k-factory">
+<h2 id="k-factory">Used by the factory</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Secrets the factory uses"><table class="fit">
+<tr><th scope="col">Secret</th><th scope="col">Used for</th><th scope="col">State</th><th scope="col">Source</th><th scope="col">Changed</th></tr>
+{{range .Factory}}<tr><th scope="row">{{.Name}}</th><td>{{.Use}}</td><td>{{if .Set}}<span class="chip ok">set</span>{{else}}<span class="chip">not set</span>{{end}}</td><td><span class="src">{{.Source}}</span></td><td>{{or .Changed "unknown"}}</td></tr>
+{{end -}}
+</table></div>
+<h3>App Store Connect</h3>
+{{if .IOS}}<p class="note">iOS projects (with a release_cmd): {{range $i, $p := .IOS}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}. The release job reads these from its environment; the key itself stays a file named by <code>ASC_KEY_PATH</code>.</p>{{else}}<p class="note">No project has a release_cmd, so no App Store Connect key is needed.</p>{{end}}
+{{if .Env}}<div class="scroll" tabindex="0" role="region" aria-label="App Store Connect variables"><table class="fit">
+<tr><th scope="col">Variable</th><th scope="col">Used for</th><th scope="col">State</th><th scope="col">Changed</th></tr>
+{{range .Env}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{.Use}}</td><td>{{if .Set}}<span class="chip ok">set</span>{{else}}<span class="chip">not set</span>{{end}}</td><td>{{or .Changed "unknown"}}</td></tr>
+{{end -}}
+</table></div>{{end}}
+<p class="note">The runner reads no env file: these come from the environment of the process that starts it, as this dashboard sees it. Reading them through this page's store is later.</p>
+</section>
+
+<section aria-labelledby="k-stored">
+<h2 id="k-stored">Set from this page</h2>
+<p class="note">Stored in {{.StoreWhere}}. Write-only: a value can be replaced or deleted, never read back here.</p>
+{{with .StoreErr}}<p class="flash bad" role="alert"><i class="dot"></i>{{.}}</p>{{end}}
+{{if .Stored}}<div class="scroll" tabindex="0" role="region" aria-label="Secrets set from this page"><table class="fit">
+<tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Source</th><th scope="col">Changed</th><th scope="col"><span class="vh">Delete</span></th></tr>
+{{range .Stored}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{if .Set}}<span class="chip ok">set</span>{{else}}<span class="chip warn">missing</span>{{end}}</td><td><span class="src">{{.Source}}</span></td><td>{{or .Changed "unknown"}}</td>
+<td><form method="post" action="/settings/keys" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="btn danger" aria-label="Delete {{.Name}}">Delete</button></form></td></tr>
+{{end -}}
+</table></div>{{else}}<p class="empty">No secret is set from this page yet. Add one below; nothing reads these yet, consumers move over later.</p>{{end}}
+<h3 id="k-add">Add or replace a secret</h3>
+<form method="post" action="/settings/keys" class="rows" autocomplete="off" aria-labelledby="k-add"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="set">
+<div class="frow"><div><label for="f-sname">Name</label><span class="help" id="h-sname">Letters, digits, dots, dashes and underscores, up to 64. An existing name is replaced.</span></div>
+<div class="ctl"><input id="f-sname" name="name" value="{{.Name}}" autocomplete="off" spellcheck="false" maxlength="64"{{if .NameErr}} aria-invalid="true" aria-describedby="e-sname h-sname"{{else}} aria-describedby="h-sname"{{end}}></div>
+{{with .NameErr}}<p class="err" id="e-sname">{{.}}</p>{{end}}</div>
+<div class="frow"><div><label for="f-svalue">Value</label><span class="help" id="h-svalue">One line, sent once. It is not shown again, and not kept in this form after an error.</span></div>
+<div class="ctl"><input id="f-svalue" name="value" type="password" autocomplete="off" spellcheck="false"{{if .ValueErr}} aria-invalid="true" aria-describedby="e-svalue h-svalue"{{else}} aria-describedby="h-svalue"{{end}}></div>
+{{with .ValueErr}}<p class="err" id="e-svalue">{{.}}</p>{{end}}</div>
+<div class="foot"><button type="submit" class="primary">Save secret</button></div></form>
+</section>{{end}}
+{{end}}{{end}}
+
+{{define "set-notify"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Notify}}
+<p class="note">How owner alerts reach you, which events send one, and how often.</p>
+<section aria-labelledby="n-ch">
+<h2 id="n-ch">Channels</h2>
+<div class="rows">
+<div class="frow"><div><span class="lbl">alert_cmd</span><span class="help">The command each alert runs. Private: only whether it is set is shown. Set it in the boss chat.</span></div><div class="ctl">{{if .AlertCmd}}<span class="chip ok">set</span>{{else}}<span class="chip">not set</span>{{end}}<span class="src{{if eq .AlertSource "config"}} set{{end}}">{{.AlertSource}}</span><span class="src locked">owner</span></div></div>
+<div class="frow"><div><span class="lbl">ntfy topic</span><span class="help">The private topic the needs-you feed goes to, in a 0600 file under ~/.config/factory. Never shown.</span></div><div class="ctl">{{if .Ntfy}}<span class="chip ok">set</span>{{else}}<span class="chip">not set</span>{{end}}<span class="src">file</span>{{with .NtfyChanged}}<span class="muted">changed {{.}}</span>{{end}}</div></div>
+</div>
+<p class="note">{{.Delivery}}</p>
+</section>
+
+<section aria-labelledby="n-ev">
+<h2 id="n-ev">Events that alert</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Events that alert"><table class="fit">
+<tr><th scope="col">Alert</th><th scope="col">When</th></tr>
+{{range .Events}}<tr><th scope="row"><code>{{index . 0}}</code></th><td>{{index . 1}}</td></tr>
+{{end -}}
+</table></div>
+<p class="note">Every event goes to the same channel. A channel per event is later.</p>
+</section>
+
+<section aria-labelledby="n-int">
+<h2 id="n-int">How often</h2>
+{{if $signed}}<form method="post" action="/settings/notifications" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}">{{else}}<div class="rows">{{end}}
+{{range .Rows}}{{$k := .Key}}<div class="frow"><div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}} <code>{{.Key}}</code></span></div>
+<div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{else}}<span class="val">{{.Value}}</span>{{end}}<span class="unit">{{.Unit}}</span><span class="src{{if eq .Source "config"}} set{{end}}">{{.Source}}</span></div>
+{{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>
+{{end}}{{if $signed}}<div class="foot"><button type="submit" class="primary">Save intervals</button></div></form>{{else}}</div>{{end}}
+<div class="rows">
+<div class="frow"><div><span class="lbl">Morning digest</span><span class="help">Set by the digest timer, not by config. Changing it from here is later.</span></div><div class="ctl"><span class="val">{{.Digest}}</span><span class="src">{{.DigestFrom}}</span></div></div>
+</div>
+</section>
+
+<section aria-labelledby="n-int2">
+<h2 id="n-int2">Integrations</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Integrations"><table class="fit">
+<tr><th scope="col">Integration</th><th scope="col">State</th><th scope="col">Detail</th></tr>
+<tr><th scope="row">GitHub</th><td>{{if .Repos}}<span class="chip ok">in use</span>{{else}}<span class="chip">no project</span>{{end}}</td><td>{{range $i, $r := .Repos}}{{if $i}}, {{end}}<code>{{$r.Project}}</code>: {{$r.Repo}}{{else}}Register a project with <code>hivemill project add</code>.{{end}}</td></tr>
+<tr><th scope="row">Slack</th><td><span class="chip">later</span></td><td>Not built yet.</td></tr>
+<tr><th scope="row">Linear</th><td><span class="chip">later</span></td><td>Not built yet.</td></tr>
+</table></div>
+<p class="note">Read-only. A project's repo is set with <code>hivemill project add</code>.</p>
+</section>
+{{end}}{{end}}

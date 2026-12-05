@@ -639,6 +639,9 @@ svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .group { flex-wrap:wrap; }
 .group .seg { flex-wrap:wrap; max-width:100%; }
 .group .seg a { white-space:nowrap; }
+.phead .seg { flex-wrap:wrap; max-width:100%; }
+.phead .seg a { white-space:nowrap; }
+.frow input.wide { width:44ch; }
 
 /* Console pages (/settings/*, obs_console.go): the panel, form-row, badge, chip and flash components above, plus the
    few rules a posting form needs. An error is --bad text under its field with a --bad edge, never colour alone. */

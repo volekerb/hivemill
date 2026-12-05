@@ -203,12 +203,14 @@ type consoleView struct {
 	Skills     *setSkills         // /settings/skills (obs_settings_skills.go)
 	MCP        *setMCP            // /settings/mcp (obs_settings_mcp.go)
 	SysConfirm *sysConfirm        // the confirm step of a placement change on /settings/machines
+	Ext        *settingsExt       // guardrails, keys, notifications (obs_settings_more.go)
 }
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
 	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"},
-		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"audit", "Audit"}}
+		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
+		{"keys", "API keys & secrets"}, {"notifications", "Notifications"}, {"audit", "Audit"}}
 }
 
 func (s *obsServer) consoleDir() string { return ConsoleDir(s.r.Env) }
@@ -274,6 +276,9 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "form token refused: reload the page and try again", http.StatusForbidden)
 			return
 		}
+		if s.settingsMorePost(w, req, sess) {
+			return
+		}
 		switch path {
 		case "/settings/limits":
 			s.postLimits(w, req, sess)
@@ -320,6 +325,9 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 	cv := &consoleView{Signed: validSession(s.consoleDir(), sess, s.now())}
 	if cv.Signed {
 		cv.CSRF = csrfToken(sess)
+	}
+	if s.settingsMoreGet(w, req, cv) {
+		return
 	}
 	switch path {
 	case "/settings/limits":

@@ -65,16 +65,31 @@ func renderRole(srcHome string, e Env, role string) (string, error) {
 		return "", fmt.Errorf("cannot read %s: %w", src, err)
 	}
 	text := string(b)
-	for k, v := range map[string]string{"@FACTORY_LIVE_HOME@": e.Home, "@FACTORY_HOME_DIR@": e.UserHome,
-		"@FACTORY_USER_CONFIG@": filepath.Join(e.UserHome, ".config")} {
+	// the owner's added deny rules (guard_overlay.go): the factory home's overlay, merged before the token check
+	deny, err := readGuardOverlay(srcHome)
+	if err != nil {
+		return "", err
+	}
+	tokens := map[string]string{"@FACTORY_LIVE_HOME@": e.Home, "@FACTORY_HOME_DIR@": e.UserHome,
+		"@FACTORY_USER_CONFIG@": filepath.Join(e.UserHome, ".config")}
+	for k, v := range tokens {
 		q, _ := json.Marshal(v)
 		text = strings.ReplaceAll(text, k, string(q[1:len(q)-1]))
+		for i := range deny {
+			deny[i] = strings.ReplaceAll(deny[i], k, v)
+		}
+	}
+	if text, err = mergeGuardOverlay(text, deny); err != nil {
+		return "", fmt.Errorf("%s with the guard overlay: %w", src, err)
 	}
 	if strings.Contains(text, "@FACTORY_") {
 		return "", fmt.Errorf("%s has an unknown @FACTORY_ token", src)
 	}
 	return text, nil
 }
+
+// SessionPermissionMode is the --permission-mode of every role session (shown on the console's Guardrails page).
+const SessionPermissionMode = "auto"
 
 // Launch is one interactive Claude Code session started in an hc terminal (never `claude -p`).
 type Launch struct {
@@ -132,7 +147,7 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 		return "", err
 	}
 	sid := uuid4()
-	args := []string{"--model", l.Model, "--effort", l.Effort, "--permission-mode", "auto", "--settings", settings,
+	args := []string{"--model", l.Model, "--effort", l.Effort, "--permission-mode", SessionPermissionMode, "--settings", settings,
 		"--append-system-prompt-file", sysprompt, "--add-dir", h.Home, "-n", l.Name,
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`}
 	if l.Resume != "" {
