@@ -104,7 +104,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	reopen := requeue && t.Status == "cancelled"
-	if reopen && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+	if reopen && r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
 		return "", fmt.Errorf("%w: only the owner may requeue a cancelled task", ErrRefused)
 	}
 	old, err := r.Store.Run(id)

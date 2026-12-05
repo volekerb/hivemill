@@ -416,7 +416,7 @@ func projectExists(s *hm.SQLite, id string) bool {
 // cmdConfig is `hivemill config [KEY [VALUE]]`: the runner's keys (hm_config) and the factory keys a standalone home
 // needs (noreply_email, scrub_terms_file, public_text_repos, frozen_repos, required_checks), each checked.
 func cmdConfig(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 2 && (args[0] == "max_day_pct" || args[0] == "day_start_hour") && r.Env.Actor != "" && r.Env.Actor != "owner" {
+	if len(args) == 2 && (args[0] == "max_day_pct" || args[0] == "day_start_hour") && r.Env.Actor != "" && r.Env.Actor != "owner" && r.OwnerWords == "" {
 		fmt.Fprintln(stderr, "daily usage settings require the owner")
 		return 3
 	}

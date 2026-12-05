@@ -542,14 +542,15 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	if err != nil {
 		return
 	}
-	// the planner's approval covers a judge HOLD and a tier hold (owner 2026-12-02: the planner acts like the old boss);
-	// a T3 hard limit is the owner's alone
+	// the planner's and the boss's approval covers a judge HOLD and a tier hold (owner 2026-12-02: the planner acts like
+	// the old boss); a T3 hard limit is the owner's alone (an owner decision the boss recorded with the owner's words is
+	// answered_by owner)
 	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits")
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
 		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
-		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (a.AnsweredBy == PlannerName && !ownerOnly)) || !approvalRe.MatchString(a.Answer) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
 		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
@@ -939,8 +940,8 @@ func (r *Runner) refreshHolder(run *Run) string {
 	return ""
 }
 
-// reopenOwnerOnly puts a planner approval of an owner-only hold (a T3 hard limit)
-// back in the owner's queue: the planner may not settle it, and a closed question would strand the run.
+// reopenOwnerOnly puts a planner or boss approval of an owner-only hold (a T3 hard limit)
+// back in the owner's queue: neither may settle it, and a closed question would strand the run.
 func (r *Runner) reopenOwnerOnly(run *Run) {
 	if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		return
@@ -959,11 +960,15 @@ func (r *Runner) reopenOwnerOnly(run *Run) {
 	}
 	for _, a := range asks {
 		asked, err := time.Parse(time.RFC3339, a.Asked)
-		if a.AnsweredBy != PlannerName || a.Ref != heldRef(run) || err != nil || asked.Before(since) || !approvalRe.MatchString(a.Answer) {
+		if !(actsForOwner(a.AnsweredBy) || viaBossUnapproved(a)) || a.Ref != heldRef(run) || err != nil || asked.Before(since) || !approves(a.Answer) {
 			continue
 		}
-		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, PlannerName); e == nil {
-			r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner approved question #%d, but %s is owner-only: it is open again for the owner", a.ID, run.Task))
+		if _, e := s.db.Exec(`UPDATE hm_asks SET status='open', answer='', answered_by='', answered='' WHERE id=? AND status='answered' AND answered_by=?`, a.ID, a.AnsweredBy); e == nil {
+			who := a.AnsweredBy
+			if who == "owner" {
+				who = "boss (the quoted owner words do not approve)"
+			}
+			r.ownerAlert("hivemill-"+strings.Fields(who)[0]+"-answer", fmt.Sprintf("the %s approved question #%d, but %s is owner-only: it is open again for the owner", who, a.ID, run.Task))
 		}
 	}
 }
