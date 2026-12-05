@@ -39,6 +39,8 @@
 </table></div>{{end}}
 </section>{{end}}
 
+{{if .Confirm}}{{template "set-confirm" .}}{{else if eq .Tab "machines"}}{{template "set-machines" .}}{{else if eq .Tab "skills"}}{{template "set-skills" .}}{{else if eq .Tab "mcp"}}{{template "set-mcp" .}}{{end}}
+
 {{if eq .Tab "audit"}}<section class="panel" aria-labelledby="aud-h">
 <div class="ph"><h2 id="aud-h">Changes made from this page</h2></div>
 {{if not $signed}}<div class="pb"><p class="empty">Sign in to see the changes: they name the address each came from.</p></div>

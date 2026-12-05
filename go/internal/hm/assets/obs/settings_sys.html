@@ -1,0 +1,130 @@
+{{define "set-src"}}<span class="src{{if eq .Word "config"}} set{{end}}" title="{{.Title}}">{{.Word}}</span>{{end}}
+
+{{define "set-confirm"}}{{$csrf := .CSRF}}{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
+<div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
+<div class="pb">
+<p class="what">{{.What}}</p>
+<p class="k">Setting</p><p><code>{{.Key}}</code> <span class="src locked">owner</span></p>
+<p class="k">Now</p><p><code>{{.Old}}</code></p>
+<p class="k">After</p><p><code>{{.New}}</code></p>
+<p class="k">Effect</p><p>{{.Effect}}</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+</form></div></section>{{end}}{{end}}
+
+{{define "set-machines"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Machines}}{{$solo := .Solo}}
+<p class="note">Which machines take task sessions, and under which caps. Adding a machine stays a command in a terminal: this page never opens ssh.</p>
+{{with .NoReading}}<p class="note">{{.}}</p>{{end}}{{if $solo}}<p class="note">Environment variables per machine: later, hivemill does not record them yet.</p>{{end}}
+
+<section aria-labelledby="cap-h">
+<h2 id="cap-h">Capacity</h2>
+{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="cap">{{else}}<div class="rows">{{end}}
+{{range .Cap}}<div class="frow">
+<div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
+<div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{else}}<span class="val">{{.Value}}</span>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{end}}
+{{template "set-src" .Src}}</div>
+{{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}
+</div>
+{{end}}{{if $signed}}<div class="foot"><button type="submit" class="primary">Save capacity</button></div></form>{{else}}</div>{{end}}
+<p class="note">A memory floor only rises here. Lower one, or set a cap per machine (later), in the boss chat.</p>
+</section>
+
+{{if not $solo}}<section aria-labelledby="mach-h">
+<h2 id="mach-h">Machines</h2>
+<p class="note">Placement list (<code>session_machines</code>, owner-reserved): {{if .Placement}}<code>{{.List}}</code>{{else}}empty, so every session runs on this machine{{end}}. Each machine's environment variables: later, hivemill does not record them yet.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Machines"><table class="smach">
+<tr><th scope="col">Machine</th><th scope="col">Mode</th><th scope="col">Takes sessions</th><th scope="col">State</th><th scope="col" class="num">Running</th><th scope="col">Last event</th></tr>
+{{range .Machines}}<tr><th scope="row"><a href="#{{.ID}}">{{.Name}}</a></th><td>{{.Mode}}</td><td>{{if .Listed}}<span class="chip ok">place {{.Order}}</span>{{else if .Coordinator}}<span class="chip">fallback</span>{{else}}<span class="chip warn">not listed</span>{{end}}</td><td>{{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</td><td class="num">{{.Running}}</td><td>{{if .LastSeen}}<code>{{when .LastSeen}}</code>{{else}}none{{end}}</td></tr>
+{{end -}}
+</table></div>
+</section>{{end}}
+
+{{range .Machines}}<section aria-labelledby="{{.ID}}">
+<h2 id="{{.ID}}">{{.Title}}{{if ne .Title .Name}} <code class="mname">{{.Name}}</code>{{end}} {{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</h2>
+{{$m := .}}{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="label"><input type="hidden" name="name" value="{{.Name}}">{{else}}<div class="rows">{{end}}
+<div class="frow"><div><span class="lbl">Mode</span><span class="help">{{.ModeHelp}}</span></div><div class="ctl"><span class="val">{{.Mode}}</span>{{template "set-src" .ModeSrc}}</div></div>
+{{range .Facts}}<div class="frow"><div><span class="lbl">{{.Name}}</span></div><div class="ctl">{{if .Tone}}<span class="chip {{.Tone}}">{{.Value}}</span>{{else}}<span class="fact">{{.Value}}</span>{{end}}</div></div>
+{{end}}{{with .Label}}<div class="frow"><div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
+<div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="label" value="{{.Value}}" maxlength="40" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{else}}<span class="fact">{{or .Value "not set"}}</span>{{end}}{{template "set-src" .Src}}</div>
+{{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}</div>{{end}}
+{{if $signed}}<div class="foot"><button type="submit" aria-label="Save the label of {{.Name}}">Save label</button></div></form>
+{{if or .CanUnlist .CanList}}<form method="post" action="/settings/machines" class="mplace"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}">{{if .CanUnlist}}<input type="hidden" name="op" value="unlist"><button type="submit" class="danger">Stop placing sessions on {{.Name}}</button>{{else}}<input type="hidden" name="op" value="list"><button type="submit">Place sessions on {{.Name}}</button>{{end}}<span class="help">A confirm step follows: the placement list is owner-reserved.</span></form>{{end}}{{else}}</div>{{end}}
+</section>
+{{end}}
+
+<section aria-labelledby="add-h">
+<h2 id="add-h">{{if $solo}}Add a second machine{{else}}Add a machine{{end}}</h2>
+{{if $solo}}<p class="note">One machine runs every session today. A second one takes task sessions when this one is busy or short of memory, while the runner and the database stay here. It needs ssh in both directions and its own Claude and GitHub logins; nothing is shared.</p>{{end}}
+<ol class="checklist">
+<li>On the new machine, install <code>claude</code>, <code>git</code>, <code>gh</code> and <code>go</code> where a plain ssh shell finds them.</li>
+<li>On the new machine, run <code>claude</code> once and log in, then <code>gh auth login</code> and <code>gh auth setup-git</code>.</li>
+<li>Make <code>ssh</code> from the new machine to this one work without a prompt (key and known_hosts), and connect the new machine to hc under its ssh name.</li>
+<li>If a public-text terms file is configured, put your own copy at the same place under the new machine's home.</li>
+<li>On this machine, run this. It checks every step above and refuses the machine if one fails:
+<pre class="cmd"><code>{{.AddCmd}}</code></pre></li>
+<li>Give it sessions. Run this, or use Place sessions on NAME once it shows above:
+<pre class="cmd"><code>{{.ListCmd}}</code></pre></li>
+</ol>
+<p class="note">Replace NAME with the machine's ssh name. More in docs/machines.md.</p>
+</section>
+{{end}}{{end}}
+
+{{define "set-skills"}}{{with .Skills}}
+<p class="note">The third-party skills hivemill registers, and whether each is installed on this machine at its pinned commit. Installing runs the author's code, so this page only shows the command. Adding a skill is a pull request to <code>kit/skills.json</code>: the owner's decision. Install, update and remove from this page: later.</p>
+<section aria-labelledby="sk-h">
+<h2 id="sk-h">Third-party skills {{template "set-src" .Src}}</h2>
+{{if not .Skills}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else}}
+{{if .Missing}}<p class="note">{{if eq .Missing 1}}1 skill is{{else}}{{.Missing}} skills are{{end}} not installed at the pin on this machine. Run its command below in a terminal here.</p>{{end}}
+<div class="scroll" tabindex="0" role="region" aria-label="Third-party skills"><table class="sskills">
+<tr><th scope="col">Skill</th><th scope="col">Author</th><th scope="col">Pinned commit</th><th scope="col">Licence</th><th scope="col">Use when</th><th scope="col">On this machine</th></tr>
+{{range .Skills}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{if .Repo}}<a href="{{.Repo}}" rel="noreferrer">{{or .Author .Repo}}</a>{{else}}{{.Author}}{{end}}</td><td><code title="{{.Commit}}">{{.Short}}</code></td><td>{{.License}} {{template "set-src" .LicSrc}}</td><td class="wrap">{{.UseWhen}}</td><td><span class="chip {{.Tone}}">{{.State}}</span>{{with .Why}}<span class="sub">{{.}}</span>{{end}}</td></tr>
+{{end -}}
+</table></div>
+{{range .Skills}}{{if .Install}}<div class="install" id="inst-{{.Name}}"><h3>Install {{.Name}} at {{.Short}}</h3>
+{{with .Unlink}}<p class="note">Another pin is linked. Remove the link first:</p><pre class="cmd"><code>{{.}}</code></pre>{{end}}
+<pre class="cmd"><code>{{.Install}}</code></pre></div>
+{{end}}{{end}}{{end}}
+</section>
+
+<section aria-labelledby="rp-h">
+<h2 id="rp-h">Role plugins</h2>
+{{if .RolePlugins}}<p class="note">Skill plugins per role, in <code>roles/plugins</code>.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Role plugins"><table class="splug">
+<tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col" class="num">Skills</th><th scope="col">Where</th><th scope="col">What it is</th></tr>
+{{range .RolePlugins}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{or .Version "none"}}</td><td class="num">{{.Skills}}</td><td><code>{{.Where}}</code></td><td class="wrap">{{.Description}}</td></tr>
+{{end -}}
+</table></div>{{else if .NoRepo}}<p class="empty">No repo checkout in the factory home, so <code>roles/plugins</code> cannot be listed. A standalone install has the built-in role settings only.</p>{{else}}<p class="empty">No plugin in <code>roles/plugins</code>. A role plugin is a folder with <code>.claude-plugin/plugin.json</code>; see <code>roles/plugins/AUTHORING.md</code>.</p>{{end}}
+</section>
+
+<section aria-labelledby="kp-h">
+<h2 id="kp-h">Kit plugins</h2>
+{{if .KitPlugins}}<div class="scroll" tabindex="0" role="region" aria-label="Kit plugins"><table class="splug">
+<tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col" class="num">Skills</th><th scope="col">Where</th><th scope="col">What it is</th></tr>
+{{range .KitPlugins}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{or .Version "none"}}</td><td class="num">{{.Skills}}</td><td><code>{{.Where}}</code></td><td class="wrap">{{.Description}}</td></tr>
+{{end -}}
+</table></div>{{else if .NoRepo}}<p class="empty">No repo checkout in the factory home, so <code>plugins/</code> cannot be listed.</p>{{else}}<p class="empty">No plugin in <code>plugins/</code>.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "set-mcp"}}{{with .MCP}}
+<p class="note">The MCP servers each role's sessions get. Read-only: adding or removing a server changes what a session can reach past the guard, so it stays a reviewed change to the role settings. Editing here: later.</p>
+<section aria-labelledby="mr-h">
+<h2 id="mr-h">Servers per role</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="MCP servers per role"><table class="smcp">
+<tr><th scope="col">Role</th><th scope="col">Settings template</th><th scope="col">MCP servers</th><th scope="col">claude.ai connectors</th></tr>
+{{range .Roles}}<tr><th scope="row">{{.Role}}</th><td><code>{{.Template}}</code> {{template "set-src" .Src}}</td><td>{{if .Err}}<span class="chip bad">{{.Err}}</span>{{else}}none{{end}}</td><td>{{if eq .Connectors "off"}}<span class="chip ok">off</span>{{else if eq .Connectors "on"}}<span class="chip warn">on</span>{{else}}<span class="chip">unknown</span>{{end}}</td></tr>
+{{end -}}
+</table></div>
+<p class="note">Every session starts with <code>{{.Strict}}</code>, so no MCP configuration from a template, a project's <code>.mcp.json</code> or the user's settings reaches it.</p>
+</section>
+
+<section aria-labelledby="ms-h">
+<h2 id="ms-h">Configured servers</h2>
+{{if .Servers}}<p class="note">Declared in a template or a project file. Names only: values of environment variables, headers and arguments are never shown.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Configured MCP servers"><table class="smcp">
+<tr><th scope="col">Server</th><th scope="col">Transport</th><th scope="col">Command or URL</th><th scope="col">Environment</th><th scope="col">Headers</th><th scope="col">From</th><th scope="col">Roles</th><th scope="col">State</th></tr>
+{{range .Servers}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{.Transport}}</td><td><code>{{.Target}}</code><span class="sub">{{.ArgsText}}</span></td><td class="wrap">{{.Names .EnvNames}}</td><td class="wrap">{{.Names .HeaderNames}}</td><td><code>{{.From}}</code> {{template "set-src" .Src}}</td><td>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</td><td><span class="chip {{.Tone}}">{{.State}}</span></td></tr>
+{{end -}}
+</table></div>{{else}}<p class="empty">No MCP server is declared in a role template or in a registered project's <code>.mcp.json</code>. To give a role one, change its template and the launch flags in a pull request.</p>{{end}}
+</section>
+{{end}}{{end}}

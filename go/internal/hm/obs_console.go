@@ -196,11 +196,16 @@ type consoleView struct {
 	Groups   []consoleGroup
 	Projects []consoleProject
 	Changes  []consoleChange
+	Machines *setMachines // /settings/machines (obs_settings_machines.go)
+	Skills   *setSkills   // /settings/skills (obs_settings_skills.go)
+	MCP      *setMCP      // /settings/mcp (obs_settings_mcp.go)
+	Confirm  *setConfirm  // the confirm step of an owner-reserved change
 }
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
-	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"audit", "Audit"}}
+	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"machines", "Machines & environments"},
+		{"mcp", "Connectors / MCP"}, {"skills", "Skills & plugins"}, {"audit", "Audit"}}
 }
 
 func (s *obsServer) consoleDir() string { return ConsoleDir(s.r.Env) }
@@ -271,6 +276,8 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			s.postLimits(w, req, sess)
 		case "/settings/projects":
 			s.postProjects(w, req, sess)
+		case "/settings/machines":
+			s.postMachines(w, req, sess)
 		case "/act/answer", "/act/approve", "/act/hold":
 			s.act(w, req)
 		case "/settings/logout":
@@ -316,6 +323,12 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		cv.Projects = s.consoleProjects()
 		cv.Saved = savedLine(req.URL.Query().Get("saved"))
 		renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: projects", cv), http.StatusOK)
+	case "/settings/machines":
+		s.machinesConsole(w, req, cv)
+	case "/settings/skills":
+		s.skillsConsole(w, req, cv)
+	case "/settings/mcp":
+		s.mcpConsole(w, req, cv)
 	case "/settings/audit":
 		cv.Tab = "audit"
 		if cv.Signed {
