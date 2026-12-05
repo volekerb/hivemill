@@ -1,0 +1,90 @@
+# ADR 0010: obs console, a writable settings area in the read-only dashboard
+
+## Status
+
+Proposed, 2026-12-05. The owner approved the design in chat on 2026-12-05; that approval has no factory message id. The first PR builds the foundation: sign-in, the write guard, the audit trail, and editable Limits and Projects pages.
+
+## Context
+
+`hivemill obs` is read-only by design (docs/design/obs-ui.md): GET and HEAD only, no script, a strict content security policy, html/template and one stylesheet. Each row of the Limits page shows the `hivemill config KEY VALUE` command that changes it, so the owner copies the command into a terminal on the factory's machine, or asks in the boss chat.
+
+That works for one person at a terminal. It does not work for the three audiences hivemill now has:
+
+- **Enterprise.** Several people watch one factory. They need to change a capacity knob from the page they already read, with a record of who changed what. Later they will need single sign-on.
+- **Power user.** One owner runs several factories on several machines and reads them through the hub. Opening a shell on the right machine to change `max_concurrent` is the slow part.
+- **Single Mac.** One owner on one laptop. They want a settings page like any other app, and no shell for routine knobs.
+
+### Threat model
+
+The dashboard binds to 127.0.0.1 by default. Many owners set `obs_listen` to a LAN address so they can read it from a phone or another machine, and there is no login. Today that is acceptable because nothing on the page writes. A writable page changes the stakes:
+
+- **Anyone on the LAN** can open the page. Read access stays as it is, but a write must need more than reaching the port.
+- **Any web page the owner visits** can make the browser send a form POST to the LAN address (cross-site request forgery), and DNS rebinding can make a hostile name resolve to the factory.
+- **A prefetcher, proxy log or shoulder** can see a URL. A sign-in link must be worthless after one use and after a few minutes.
+- **The repo is public, and agents read config.** A value that is a command, a host or a credential must never reach a page, an event or a log line.
+- **Agents act through the CLI and the boss chat.** The page must not become a way around the planner's limits (`PlannerConfigRefused`) or the owner's reserved keys.
+
+## Decision
+
+The dashboard gets a console: a small writable area under `/settings/*`, plus `/act/*` reserved for later actions. Everything else stays exactly as read-only as before.
+
+### Write surface
+
+- Only `POST /settings/*` and `POST /act/*` are accepted. Every other route still answers 405 for any method but GET and HEAD, and `obs_design_test.go` holds that rule.
+- The Host check (loopback, or an IP literal when bound wide) and the content security policy are unchanged. There is still no script. The forms are plain HTML and post to `'self'`, which `form-action 'self'` already allows.
+
+### Authentication
+
+- `hivemill console login`, run by the owner on the factory's machine, prints a one-time link. The link carries a random 32-byte token that is valid for 10 minutes and works once. An unknown, used or expired link gets 403 and the same message.
+- Opening the link trades the token for a session: another random 32-byte value, set as an HttpOnly, SameSite=Strict cookie for 12 hours, with Secure when the page is served over https. The cookie is scoped to `/settings` and `/act`, so the read-only pages never receive it and keep working without a login.
+- Link tokens and sessions are stored only as SHA-256 hashes, in `state/hivemill/console/sessions.json` (directory 0700, file 0600), under a file lock shared by the CLI and the server. They are never in factory.db: a DB backup, restore or standby copy carries no session.
+- `hivemill console logout` revokes every session and every unused link. The page's Sign out ends its own session.
+- `console` is owner-only: an agent (`FACTORY_AGENT` other than `owner`) is refused.
+
+### Cross-site request forgery
+
+- Every form carries a per-session token, an HMAC of the session value, compared in constant time. A wrong or missing token gets 403.
+- Every POST must come from this server's own origin. The Origin header must equal the request's scheme and Host; without an Origin, the Referer must start with it. `Origin: null`, a missing pair, another port or scheme, and `Sec-Fetch-Site` other than `same-origin` are refused. This is also why the dashboard's `Referrer-Policy` changes from `no-referrer` to `same-origin`: under `no-referrer` a browser sends `Origin: null` with a form POST. Nothing is sent to another origin either way.
+- The order is origin, then session (401), then token (403), so a forged request learns nothing about the session.
+
+### Audit
+
+- Every write emits `console.change` to the event log with `{by: "owner-ui", what, old, new, ip}`. For a secret-like key, only the name is logged.
+- A write goes through the same Go function as `hivemill config KEY VALUE` (`Store.SetCfg`, with its checks: no Fable model, the daily usage and workflow checks, and so on). The console adds its own checks on top and never fewer.
+- `/settings/audit` lists the newest console changes, for a signed-in owner (the rows name the address each change came from).
+
+### Guardrails only tighten from the UI
+
+- **Owner-reserved keys are read-only on the page,** with the note "change these in the boss chat". They are the usage halt percentages and their override, guard and deny settings, budgets and money caps, every model and effort key, `alert_cmd`, `backup_target`, and every other secret-like or factory key. The server refuses such a key in a POST with 403 and changes nothing in that form, whatever the page showed.
+- **Editable keys are an allowlist:** the capacity, patience and housekeeping groups of the Limits page. A key not on it is refused. Every model and effort key is owner-reserved, as the boss chat's reserved list already says.
+- **A guardrail among the editable keys may only move to the safe side.** Retries, resumes, judge and CI rounds, gate blocks and the longest working time may only fall (never to "no limit"). The memory floor may only rise. Loosening a guardrail stays a deliberate act in the boss chat or the CLI, where the owner and the planner's rules see it.
+- A form is all or nothing: one refused value saves none of the form. The page shows each error under its field and keeps what was entered.
+
+### Secrets
+
+- The page never renders the value of a secret-like key (the planner's `plannerConfigSecret` list plus keys that name a command, host, path or credential). It shows only "set" or "not set".
+- When the console learns to set secrets, they will be write-only: a form can replace a value but never read it back. Their values will live outside factory.db, in the macOS keychain on a Mac and in a 0600 file under the factory's state directory on Linux. The DB will hold only a reference, and the audit event only the name. This PR builds no secret form.
+
+### Theme
+
+- `POST /settings/theme` sets the dashboard's one theme cookie, `obs_theme`, the same one `?theme=` sets (light or dark for a year; auto clears it), and needs no login, only the origin check. It is a view preference, so it is not audited. The shell honours it below `?theme=` and falls back to `prefers-color-scheme`.
+
+### Single sign-on later
+
+The console has one identity today, the owner (`by: "owner-ui"`). The session store is the seam for SSO: an OIDC sign-in would create the same session record with a named user, the audit `by` becomes that user, and the reserved-key list becomes a role. Until then a shared factory relies on the one-time link, which only someone with a shell on the factory's machine can make.
+
+## Consequences
+
+- The owner can change routine knobs from any browser that reaches the page, after one `hivemill console login` per 12 hours per browser.
+- Reaching the port is still enough to read, as before, and no longer enough to write. The LAN warning of `obs --listen` still holds for reading.
+- One more file under `state/hivemill/` holds hashes only. Deleting it signs everyone out, and a damaged file signs everyone out rather than letting anyone in.
+- docs/design/obs-ui.md drops "read-only: only GET and HEAD" for the `/settings` and `/act` prefixes and points here.
+- Every new console page must follow the same path: an allowlisted key, the CLI's Go function, a `console.change` event, and a test that the non-console routes still answer 405.
+
+## Alternatives
+
+- **Keep the dashboard read-only and improve the copyable commands.** Rejected: it keeps the enterprise and single-Mac audiences in a terminal for routine changes.
+- **A password set in config.** Rejected: it would live in factory.db or a dotfile, be reused across browsers, and need its own reset flow. The one-time link uses the trust the owner already has, a shell on the machine.
+- **Basic auth or a long-lived API token in the URL.** Rejected: browsers cache basic auth with no logout, and a token in a URL leaks through history and logs. The link here is single-use and short-lived.
+- **Script-based forms (fetch with a custom header) instead of CSRF tokens.** Rejected: the dashboard has no script by design, and its content security policy forbids it.
+- **Sessions in factory.db.** Rejected: backups, the standby copy and restore would carry live sessions, and the agents' DB access would reach them.
