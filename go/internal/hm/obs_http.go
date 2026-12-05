@@ -259,7 +259,7 @@ type sourceLine struct {
 type obsPage struct {
 	Kind       string
 	Section    string // sidebar entry: now, spend, flow, machines, limits
-	Theme      string // light, dark or "" (follow the system)
+	Theme      string // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
 	PFilter    string // header project filter ("" = all)
 	Projects   []string
 	Sel        url.Values // the request query, for links that keep the page's selection
@@ -592,9 +592,7 @@ func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error
 	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
 		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
-	if th := q.Get("theme"); th == "light" || th == "dark" {
-		p.Theme = th
-	}
+	p.Theme = pageTheme(w, req)
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	p.Rail = s.rail(p)
 	var buf bytes.Buffer
@@ -697,9 +695,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
 	}
-	if th := q.Get("theme"); th == "light" || th == "dark" {
-		p.Theme = th
-	}
+	p.Theme = pageTheme(w, req)
 	pset := map[string]bool{}
 	for _, t := range o.Tasks {
 		pset[or(t.Project, NoProject)] = true
