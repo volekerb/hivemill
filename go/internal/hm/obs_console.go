@@ -187,23 +187,28 @@ type consoleChange struct {
 
 // consoleView is the model of a /settings page.
 type consoleView struct {
-	Tab      string // limits | projects | audit | login
-	Signed   bool
-	CSRF     string
-	Saved    string // the line after a successful save
-	Errs     []consoleRow
-	LoginErr string
-	Groups   []consoleGroup
-	Projects []consoleProject
-	Changes  []consoleChange
-	Agents   *agentSettingsView // /settings/agents (obs_settings_agents.go)
-	Review   *reviewView        // /settings/review (obs_settings_review.go)
-	Confirm  *setConfirm        // the confirm step of a reserved change on those pages
+	Tab        string // limits | projects | audit | login
+	Signed     bool
+	CSRF       string
+	Saved      string // the line after a successful save
+	Errs       []consoleRow
+	LoginErr   string
+	Groups     []consoleGroup
+	Projects   []consoleProject
+	Changes    []consoleChange
+	Agents     *agentSettingsView // /settings/agents (obs_settings_agents.go)
+	Review     *reviewView        // /settings/review (obs_settings_review.go)
+	Confirm    *setConfirm        // the confirm step of a reserved change on those pages
+	Machines   *setMachines       // /settings/machines (obs_settings_machines.go)
+	Skills     *setSkills         // /settings/skills (obs_settings_skills.go)
+	MCP        *setMCP            // /settings/mcp (obs_settings_mcp.go)
+	SysConfirm *sysConfirm        // the confirm step of a placement change on /settings/machines
 }
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
-	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"}, {"audit", "Audit"}}
+	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"},
+		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"audit", "Audit"}}
 }
 
 func (s *obsServer) consoleDir() string { return ConsoleDir(s.r.Env) }
@@ -280,6 +285,8 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			s.postAgentSession(w, req, sess)
 		case "/settings/review":
 			s.postReview(w, req, sess)
+		case "/settings/machines":
+			s.postMachines(w, req, sess)
 		case "/act/answer", "/act/approve", "/act/hold":
 			s.act(w, req)
 		case "/settings/logout":
@@ -329,6 +336,12 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		s.getAgents(w, req, cv)
 	case "/settings/review":
 		s.getReview(w, req, cv)
+	case "/settings/machines":
+		s.machinesConsole(w, req, cv)
+	case "/settings/skills":
+		s.skillsConsole(w, req, cv)
+	case "/settings/mcp":
+		s.mcpConsole(w, req, cv)
 	case "/settings/audit":
 		cv.Tab = "audit"
 		if cv.Signed {
