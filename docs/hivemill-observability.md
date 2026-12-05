@@ -58,11 +58,28 @@ hivemill obs sources             # the logs it reads
 ```
 
 - **Runs by default.** The installer and `hivemill init` set obs up as a service next to the daemon, and `hivemill health` reports when it does not answer: see [supervision](option-b-runner.md#supervision).
-- **Binding and requests.** The page binds to 127.0.0.1 by default and answers only GET and HEAD. A request whose `Host` is not a loopback name gets 403, which blocks DNS rebinding.
-- **Other machines.** `--listen HOST`, or the config key `obs_listen`, picks the bind address: an IP address or `localhost`. A host name is a usage error (exit 2). An IPv4 address, `0.0.0.0` included, is served over IPv4 only. When the address is not loopback, one `WARNING` line goes to stderr: the page is read-only but readable by anyone on that network. It has no authentication, so use it only on a network you trust. A `Host` that is an IP address is then answered too; a DNS name still gets 403.
+- **Binding and requests.** The page binds to 127.0.0.1 by default and answers only GET and HEAD, except the console's POST routes (see [Console](#console-sign-in-and-settings)). A request whose `Host` is not a loopback name gets 403, which blocks DNS rebinding.
+- **Other machines.** `--listen HOST`, or the config key `obs_listen`, picks the bind address: an IP address or `localhost`. A host name is a usage error (exit 2). An IPv4 address, `0.0.0.0` included, is served over IPv4 only. When the address is not loopback, one `WARNING` line goes to stderr: the page is read-only but readable by anyone on that network. Reading needs no sign-in, so use a wide bind only on a network you trust; a change needs `hivemill console login` (see [Console](#console-sign-in-and-settings)). A `Host` that is an IP address is then answered too; a DNS name still gets 403.
 - **Self-contained.** It is plain HTML from `html/template` with one embedded stylesheet (`app.css`). There is no script, and nothing is loaded from another origin; the CSP header starts with `default-src 'none'` and allows stylesheets only from its own origin, so inline styles are blocked. The only outbound links are the PRs' own `https://github.com/...` URLs.
 - **Filters.** `machine`, `harness` and `days` are query parameters, and every link keeps them. `GET /api/portfolio` returns the same filters' portfolio as JSON.
 - **Open owner questions.** This machine's come from its `hm_asks` table. A pulled machine's are counted from its log: `ask.added` minus `ask.answered` and `ask.withdrawn` (same id).
+
+## Console (sign-in and settings)
+
+The pages are read-only for anyone who can reach the port. A signed-in owner can also act: answer questions and approve held runs from Home, and change settings under `/settings/*`. These are the only routes that accept POST (`/settings/*` and `/act/*`); every other route still answers GET and HEAD only.
+
+```
+hivemill console login    # prints a one-time link: 10 minutes, single use; the session lasts 12 hours
+hivemill console logout   # signs out every browser and voids unused links
+```
+
+- **Who.** `console login` is owner-only and runs on the factory's machine, so signing in needs a shell there. Agents are refused.
+- **Checks.** A write must come from the page's own origin and carry the session's form token. It goes through the same Go function as `hivemill config KEY VALUE`, with the console's own checks on top.
+- **Settings.** Limits, Projects, Agents, Review bot, Machines, Skills, MCP, Guardrails, API keys & secrets, Notifications and Audit. Guardrails only tighten from the page. Owner-reserved keys need a confirm page or stay in the boss chat. A secret is write-only: the page shows "set" or "not set", never the value.
+- **Confirm step.** Approving a T3 hold or a release on Home, and every owner-reserved change, asks again and restates what changes.
+- **Audit.** Every change emits `console.change` (`by`, `what`, old and new value, address; only the name for a secret) and shows under Settings, Audit.
+
+The design, threat model and the list of reserved keys are in [ADR 0010](adr/0010-obs-console-writes.md).
 
 ## Several factories: the summary API and the hub
 
