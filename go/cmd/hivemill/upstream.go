@@ -14,8 +14,8 @@ const upstreamUsage = "usage: hivemill upstream add --title TEXT (--spec TEXT|--
 
 // cmdUpstream is `hivemill upstream add|status`: factory tasks of a standalone runner, filed on the factory runner.
 func cmdUpstream(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if r.Env.Actor != "" && r.Env.Actor != "owner" && !isPlanner(r) {
-		return fail(stderr, fmt.Errorf("%w: only the planner or the owner may use upstream", hm.ErrRefused))
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !isPlanner(r) && r.Store.AgentRole(r.Env.Actor) != hm.BossName {
+		return fail(stderr, fmt.Errorf("%w: only the planner or the owner (or the boss) may use upstream", hm.ErrRefused))
 	}
 	r.Warn = stderr
 	switch {

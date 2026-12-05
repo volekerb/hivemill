@@ -50,6 +50,9 @@ func TestBossResumeNeedsOwnerWords(t *testing.T) {
 	if code, _, _ := c.run("", "config", "max_concurrent", "3"); code != 0 {
 		t.Fatalf("boss could not set a queue knob: %d", code)
 	}
+	if _, _, errs := c.run("", "upstream", "status", "T-0001"); strings.Contains(errs, "only the planner or the owner") {
+		t.Fatalf("boss refused upstream: %s", errs)
+	}
 	if code, _, _ := c.run("", "boss", "start"); code != 3 {
 		t.Fatalf("boss started a boss: %d", code)
 	}

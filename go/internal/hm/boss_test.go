@@ -276,13 +276,13 @@ func TestRunnerNeverPromptsBoss(t *testing.T) {
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
 	r.PlannerPass(time.Now())
 	r.PlannerPass(time.Now().Add(time.Hour))
+	if err := r.Pass(true); err != nil { // one whole daemon pass
+		t.Logf("pass: %v", err)
+	}
 	for _, c := range f.calls {
 		if slices.Contains(c, BossName) {
 			t.Errorf("the runner touched the boss: %v", c)
 		}
-	}
-	if len(f.sent()) == 0 {
-		t.Log("no planner wake was due; the boss check still holds")
 	}
 }
 
