@@ -303,9 +303,10 @@ type obsPage struct {
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
-	Head       *NowTop  // the Overview page's top, from the summary
-	Tab        string   // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
+	Head       *NowTop   // the Overview page's top, from the summary
+	HomePg     *HomePage // Home's inbox, agents, usage and shipped (obs_home.go)
+	Tab        string    // the Overview's open tab: needs, look, activity or results
+	Rail       *obsRail  // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
 	Transcript *Transcript // the session page's transcript
@@ -783,7 +784,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title, p.Tab = "now", "Overview", overviewTab(q.Get("tab"))
+		p.Kind, p.Title, p.Tab = "now", "Home", overviewTab(q.Get("tab"))
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
@@ -813,6 +814,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				"machines": o.Machines, "harnesses": o.Harnesses, "sources": p.Sources, "open_asks_local_only": true})
 			return
 		}
+		s.home(w, req, p, o)
 	case "/project":
 		p.Kind, p.Project = "project", q.Get("p")
 		p.Title = "Project " + p.Project

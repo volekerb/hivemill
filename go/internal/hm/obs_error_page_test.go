@@ -30,7 +30,7 @@ func TestObsLoadFailureInShell(t *testing.T) {
 		if code != http.StatusInternalServerError {
 			t.Fatalf("%s: status %d, want 500", path, code)
 		}
-		for _, want := range []string{`<aside class="side">`, `<header class="top">`, `class="bad">obs: `, "reload to retry", `<a href="/">Back to Overview</a>`} {
+		for _, want := range []string{`<aside class="side">`, `<header class="top">`, `class="bad">obs: `, "reload to retry", `<a href="/">Back to Home</a>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the error page lacks %q\n%s", path, want, body)
 			}

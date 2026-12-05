@@ -64,15 +64,15 @@ type OvTab struct{ Key, Label, N, Tone, Hint string }
 // overviewTab is the tab a query value names; anything unknown is the first tab.
 func overviewTab(v string) string {
 	switch v {
-	case "look", "activity", "results":
+	case "activity", "results":
 		return v
 	}
-	return "needs"
+	return "look" // the questions and held runs are Home's inbox, above the tabs
 }
 
 // TabQ is the Overview with one tab open, keeping the filters. The first tab is the page's plain address.
 func (p *obsPage) TabQ(key string) string {
-	if key == "needs" {
+	if key == "look" {
 		return p.Q("/")
 	}
 	return p.Q("/", "tab", key)
@@ -103,8 +103,8 @@ func (p *obsPage) Tabs() []OvTab {
 		return tone
 	}
 	n := strconv.Itoa(needs)
-	return []OvTab{{"needs", "Needs you", n, tone(n, "you"), "held runs and open questions"},
-		{"look", "Worth a look", look, tone(look, "bad"), "failed and stuck runs, and system notes"},
+	_ = n // the count of what waits is the inbox's own, above the tabs
+	return []OvTab{{"look", "Worth a look", look, tone(look, "bad"), "failed and stuck runs, and system notes"},
 		{"activity", "Activity", strconv.Itoa(len(p.NowPg.Running)), "", "runs in progress"},
 		{"results", "Results", strconv.Itoa(merged), "", fmt.Sprintf("merged in the last %d days", p.Days)}}
 }

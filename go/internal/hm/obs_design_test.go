@@ -207,7 +207,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
+	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {
@@ -239,8 +239,8 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	}
 	code, body := obsGet(t, h, "/nope")
 	if code != 404 || !strings.Contains(body, `<aside class="side">`) || !strings.Contains(body, `<p class="bad notfound">`) ||
-		!strings.Contains(body, ">Back to Overview</a>") {
-		t.Errorf("/nope: %d, want the full shell with a --bad message and a link to Overview\n%s", code, body)
+		!strings.Contains(body, ">Back to Home</a>") {
+		t.Errorf("/nope: %d, want the full shell with a --bad message and a link to Home\n%s", code, body)
 	}
 }
 

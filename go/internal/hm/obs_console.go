@@ -271,6 +271,8 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			s.postLimits(w, req, sess)
 		case "/settings/projects":
 			s.postProjects(w, req, sess)
+		case "/act/answer", "/act/approve", "/act/hold":
+			s.act(w, req)
 		case "/settings/logout":
 			endSession(s.consoleDir(), sess)
 			setSessionCookies(w, req, "", -1)

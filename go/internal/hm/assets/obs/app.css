@@ -652,3 +652,59 @@ svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .errsum ul { margin:var(--sp1) 0 0; padding-left:var(--sp4); }
 .errsum a { display:inline-flex; align-items:center; min-height:24px; color:var(--bad); text-decoration:underline; }
 form.inline { display:inline; margin:0; }
+
+/* Home (obs_home.go): the needs-you inbox with its answers in place, the agents strip, usage meters with their stop
+   as a drawn tick, and what shipped. The whole question stays visible; an action is a POST form (signed in only). */
+.homelead { margin:var(--sp5) 0 0; }
+.inbox, .hagents, .hgrid, .ov { margin-top:var(--sp4); }
+.inbox .signin { margin:0; padding:var(--sp3) var(--sp4); border-bottom:1px solid var(--divider); color:var(--text-2); font-size:var(--t-s); max-width:none; }
+.inbox > .empty, .hagents > .empty { margin:0; padding:var(--sp3) var(--sp4); }
+.ibx { list-style:none; margin:0; padding:0; }
+.ibx > li { display:grid; gap:var(--sp2); padding:var(--sp3) var(--sp4); }
+.ibx > li + li { border-top:1px solid var(--divider); }
+.ibx .h { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2); margin:0; font-weight:600; }
+.ibx .h code { color:var(--text-2); }
+.ibx .m { display:flex; flex-wrap:wrap; gap:0 var(--sp3); color:var(--text-2); font-size:var(--t-s); font-variant-numeric:tabular-nums; }
+.ibx .age { color:var(--accent-text); font-weight:600; }
+.ibx .why { margin:0; color:var(--warn); font-weight:500; }
+.qtext { margin:0; max-width:72ch; white-space:pre-wrap; overflow-wrap:anywhere; }
+.iact { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2); }
+.iact .whynot { color:var(--text-2); font-size:var(--t-s); }
+details.answer { flex-basis:100%; }
+details.answer form { display:grid; gap:var(--sp2); max-width:72ch; margin-top:var(--sp2); }
+details.answer label { font-weight:500; }
+details.answer button { justify-self:start; }
+.hagents .roles { display:flex; flex-wrap:wrap; gap:var(--sp2) var(--sp5); margin:0; }
+.hagents .roles div { display:flex; align-items:center; gap:var(--sp2); }
+.hagents .roles dt { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
+.hagents .roles dd { margin:0; }
+.hagents .scroll { border-top:1px solid var(--divider); }
+.hagents td.wrap { min-width:220px; color:var(--text-2); font-size:var(--t-s); }
+.hgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:var(--sp4); align-items:start; }
+.hmeters { display:grid; gap:var(--sp3); }
+.hmeters .meter .k { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
+.hmeters .meter .val { font-size:var(--t-s); text-align:right; }
+.hmeters .meter .nobar { display:block; height:8px; border-radius:var(--pill); border:1px dashed var(--border); }
+.mbar { display:grid; align-items:center; }
+.mbar > * { grid-area:1 / 1; }
+svg.tick { display:block; width:100%; height:14px; overflow:visible; }
+svg.tick line { stroke:var(--text); stroke-width:2; vector-effect:non-scaling-stroke; }
+.hmeters .spent { margin:0; padding-top:var(--sp3); border-top:1px solid var(--divider); font-variant-numeric:tabular-nums; max-width:none; }
+.hmeters .spent .k, .hconfirm .k { color:var(--text-2); font-size:var(--t-xs); font-weight:500; }
+.hship .shh { display:flex; align-items:center; gap:var(--sp3); min-height:44px; }
+.hship h2 { margin:0; font-size:var(--t-m); }
+.hship .shh a { margin-left:auto; font-size:var(--t-s); }
+.hship .stats { margin:0; grid-template-columns:repeat(auto-fill,minmax(148px,1fr)); }
+.hconfirm { margin-top:var(--sp5); max-width:880px; }
+.hconfirm .pb { display:grid; gap:var(--sp2); }
+.hconfirm .what { margin:0; font-weight:600; max-width:72ch; }
+.hconfirm .k { margin:var(--sp2) 0 0; }
+.hconfirm form { margin-top:var(--sp2); }
+.hconfirm .frow { padding:var(--sp3) 0; }
+.hconfirm .acts { display:flex; gap:var(--sp2); margin:var(--sp2) 0 0; }
+@media (max-width:900px) {
+  .iact .btn, .iact button, details.answer > summary { min-height:36px; }
+  .hmeters .meter { grid-template-columns:minmax(0,1fr) max-content; }
+  .hmeters .meter .mbar, .hmeters .meter .nobar { grid-column:1 / -1; grid-row:2; }
+  .hmeters .meter .sub { grid-column:1 / -1; text-align:left; }
+}

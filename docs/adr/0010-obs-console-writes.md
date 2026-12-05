@@ -38,6 +38,7 @@ The dashboard gets a console: a small writable area under `/settings/*`, plus `/
 - `hivemill console login`, run by the owner on the factory's machine, prints a one-time link. The link carries a random 32-byte token that is valid for 10 minutes and works once. An unknown, used or expired link gets 403 and the same message.
 - Opening the link trades the token for a session: another random 32-byte value, set as an HttpOnly, SameSite=Strict cookie for 12 hours, with Secure when the page is served over https. The cookie is scoped to `/settings` and `/act`, so the read-only pages never receive it and keep working without a login.
 - Link tokens and sessions are stored only as SHA-256 hashes, in `state/hivemill/console/sessions.json` (directory 0700, file 0600), under a file lock shared by the CLI and the server. They are never in factory.db: a DB backup, restore or standby copy carries no session.
+- A second cookie, `hm_console_form` (HttpOnly, SameSite=Strict, `Path=/`, the same lifetime), carries only the session's form token, so Home can show its inbox forms; the session file keeps the token's hash per session, so a revoked session's forms disappear. It is not the session: every POST still needs the session cookie, which only `/settings` and `/act` receive.
 - `hivemill console logout` revokes every session and every unused link. The page's Sign out ends its own session.
 - `console` is owner-only: an agent (`FACTORY_AGENT` other than `owner`) is refused.
 
