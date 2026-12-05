@@ -572,3 +572,16 @@ details.more > summary { min-height:28px; }
 .mc .warn progress { color:var(--warn); }
 .mc .warn progress::-webkit-progress-value { background:var(--warn); }
 .mc .warn progress::-moz-progress-bar { background:var(--warn); }
+
+/* Console pages (/settings/*, obs_console.go): the panel, form-row, badge, chip and flash components above, plus the
+   few rules a posting form needs. An error is --bad text under its field with a --bad edge, never colour alone. */
+.frow input { width:20ch; max-width:100%; font-variant-numeric:tabular-nums; }
+.frow input[aria-invalid="true"] { border-color:var(--bad); }
+.frow .unit { color:var(--text-2); font-size:var(--t-s); }
+.frow .val { font-weight:600; font-variant-numeric:tabular-nums; }
+.flash p { margin:0; max-width:none; }
+.errsum { display:block; }
+.errsum p { font-weight:600; }
+.errsum ul { margin:var(--sp1) 0 0; padding-left:var(--sp4); }
+.errsum a { display:inline-flex; align-items:center; min-height:24px; color:var(--bad); text-decoration:underline; }
+form.inline { display:inline; margin:0; }

@@ -135,6 +135,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdAffected(args[1:], stdout, stderr)
 	case "proofs": // a project's gate command: no runner, any actor
 		return cmdProofs(args[1:], stdout, stderr)
+	case "console": // sign-in for the obs console (console_cmd.go), owner only
+		return cmdConsole(args[1:], stdout, stderr)
 	case "obs": // a hub over the peers named on the command line: read-only, no runner, so no factory is needed here
 		if hubWithoutRunner(args[1:]) {
 			return cmdObsHub(args[1:], nil, stdout, stderr)
