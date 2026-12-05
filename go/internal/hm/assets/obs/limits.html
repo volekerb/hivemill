@@ -1,5 +1,5 @@
 {{define "limits"}}{{with .LimitsPg}}
-<p class="lim-intro">This page is read-only. To change a setting, run the command in its row on the factory's machine.</p>
+<p class="lim-intro">This page is read-only. To change a setting, run the command in its row on the factory's machine, or sign in and edit it under <a href="/settings/limits">Settings</a>.</p>
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}{{if .Changed}}<span class="n">{{.Changed}} changed</span>{{end}}</a>{{end}}</nav>
 {{range .Groups}}<section aria-labelledby="lim-{{.ID}}">
 <h2 id="lim-{{.ID}}">{{.Name}}<span class="n">{{len .Limits}} setting{{if ne (len .Limits) 1}}s{{end}}{{if .Changed}}, {{.Changed}} changed{{end}}</span></h2>

@@ -13,6 +13,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [hivemill-planner.md](hivemill-planner.md): the `hivemill` planner session (keeps ready queues full), the owner queue (`hivemill ask`), wakes, starvation alerts and the morning digest.
 - [hivemill-observability.md](hivemill-observability.md): `hivemill obs` (read-only local page: portfolio, project, goal, task, session), `obs pull` from other machines, and the OpenTelemetry export of tasks as traces.
 - [design/obs-ui.md](design/obs-ui.md): the design direction for the `hivemill obs` pages: tokens, per-page rules, states and accessibility.
+- [design/obs-ui-audit.md](design/obs-ui-audit.md): the December 2026 design audit of the `hivemill obs` pages that the v2 design system answers.
 - [design/multi-factory.md](design/multi-factory.md): the UX and tech design for several factories: each factory's own UI, the hub over all of them, and the overview in the Herdr app.
 - [hivemill-machines.md](hivemill-machines.md): `hivemill` task sessions on other hc machines (`session_machines`), forwarding a worker's `hivemill` to the coordinator, and running on macOS.
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
@@ -140,6 +141,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [adr/0007-hivemill-kit.md](adr/0007-hivemill-kit.md): Hivemill Kit design (standalone skills, three levels, evals and a catalog; proposed).
 - [adr/0008-resource-hygiene.md](adr/0008-resource-hygiene.md): deterministic resource hygiene (hm-clean; proposed, nothing installed).
 - [adr/0009-option-b-runner.md](adr/0009-option-b-runner.md): ADR 0009 (Accepted): why the runner replaced the chain of agents, with the pilot results and the judge fix.
+- [adr/0010-obs-console-writes.md](adr/0010-obs-console-writes.md): ADR 0010 (Proposed): the obs console, a writable settings area with one-time link sign-in, CSRF and origin checks, an audit trail, and guardrails that only tighten.
 
 ### Legacy pipeline (paused)
 

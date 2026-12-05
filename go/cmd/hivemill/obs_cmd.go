@@ -157,7 +157,7 @@ func cmdObs(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	addr := hm.ObsAddr(host, *port)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	fmt.Fprintf(stdout, "hivemill obs: http://%s/ (read-only; Ctrl-C stops)\n", addr)
+	fmt.Fprintf(stdout, "hivemill obs: http://%s/ (read-only without sign-in; /settings and /act need `hivemill console login`; Ctrl-C stops)\n", addr)
 	if err := r.ServeObs(ctx, addr); err != nil {
 		fmt.Fprintln(stderr, "hivemill: obs:", err)
 		return 1

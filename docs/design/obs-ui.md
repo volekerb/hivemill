@@ -400,6 +400,9 @@ Question: across factories, what needs me? Built: the Needs you table, then the 
 
 ### Settings
 
+Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects and Audit. A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`.
+
+
 Every settings page has the same layout:
 
 - The settings sub-nav (General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
@@ -508,7 +511,7 @@ The per-day charts of Spend and Flow use one builder, `barChart` in `go/internal
 - **No JavaScript, no framework, no build step.** Go `html/template` and one embedded stylesheet. Icons are the inline sprite.
 - **CSP:** `default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. No inline style attribute anywhere, including SVG. A server-drawn SVG uses presentation attributes and classes.
 - **Fonts:** Inter (variable, 400 to 600) and JetBrains Mono (400, 500) as Latin subsets under 64 KB, opened by the `@font-face` rules at the top of `app.css`, cached for a year by content hash. The system faces show while a file loads.
-- **Writes (spec).** Today every route answers GET and HEAD only, and the tests hold that. The v2 write paths are a separate, security-reviewed decision. Proposed shape:
+- **Writes.** Every route answers GET and HEAD only, except POST under `/settings/*` and `/act/*`, the console decided in docs/adr/0010-obs-console-writes.md (sign-in with `hivemill console login`, a per-session form token, a same-origin check, an audit event per change). The tests hold both rules. The shape:
   - POST-only routes under `/act/`.
   - A per-session CSRF token in a hidden field, checked against an HttpOnly cookie.
   - The same loopback or listen rules as the pages.
