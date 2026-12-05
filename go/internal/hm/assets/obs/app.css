@@ -716,3 +716,16 @@ svg.tick line { stroke:var(--text); stroke-width:2; vector-effect:non-scaling-st
 .frow .peek pre { margin:var(--sp2) 0 0; padding:var(--sp2) 10px; max-height:240px; max-width:80ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); border:1px solid var(--border); border-radius:var(--r2); color:var(--text); line-height:1.5; }
 .frow .peek ul.lessons { margin:var(--sp2) 0 0; padding-left:var(--sp4); max-width:80ch; }
 .frow .peek ul.lessons li + li { margin-top:var(--sp1); }
+
+/* Settings, Machines, Skills and MCP (obs_settings_*.go): a numbered checklist of commands, a command to copy (one
+   click selects all of it), and the per-machine sections. */
+ol.checklist { max-width:80ch; margin:var(--sp3) 0 0; padding-left:var(--sp5); }
+ol.checklist li + li { margin-top:var(--sp3); }
+pre.cmd { margin:var(--sp2) 0 0; padding:var(--sp2) 10px; max-width:96ch; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); border:1px solid var(--border); border-radius:var(--r2); color:var(--text); line-height:1.5; user-select:all; }
+.install { margin-top:var(--sp5); }
+.install h3 { margin:0; font-size:var(--t-m); }
+.phead .seg { flex-wrap:wrap; max-width:100%; }
+h2 code.mname { font-weight:400; color:var(--text-2); }
+form.mplace { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2) var(--sp3); margin-top:var(--sp3); }
+form.mplace .help { color:var(--text-2); font-size:var(--t-s); }
+table.sskills td .sub, table.smcp td .sub { display:block; color:var(--text-2); font-size:var(--t-xs); white-space:normal; }
