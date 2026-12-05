@@ -257,63 +257,65 @@ type sourceLine struct {
 }
 
 type obsPage struct {
-	Kind       string
-	Section    string // sidebar entry: now, spend, flow, machines, limits
-	Theme      string // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
-	PFilter    string // header project filter ("" = all)
-	Projects   []string
-	Sel        url.Values // the request query, for links that keep the page's selection
-	NowPg      *NowPage
-	SpendPg    *SpendPage
-	FlowPg     *FlowPage
-	MachPg     *MachinesPage
-	BoardPg    *Board
-	LimitsPg   *Limits
-	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
-	HubPg      *HubPage
-	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
-	HasHub     bool   // this server has the All factories page
-	HubURL     string // another server's All factories page (config obs_hub_url)
-	Label      string // this factory's display name (config obs_label)
-	Title      string
-	Crumbs     []crumb
-	F          ObsFilter
-	Days       int
-	Machines   []string
-	Harnesses  []string
-	Now        string
-	Me         string
-	Portfolio  []ProjectLine
-	Sources    []sourceLine
-	Project    string
-	Goals      []GoalLine
-	Goal       string
-	GoalTitle  string
-	Tasks      []*ObsTask
-	Task       *ObsTask
-	TaskTitle  string
-	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
-	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
-	Run        *RunView
-	Head       *NowTop  // the Overview page's top, from the summary
-	Tab        string   // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
-	Sessions   []*ObsSession
-	Session    *ObsSession
-	Transcript *Transcript // the session page's transcript
-	Events     []Event
-	AsksLocal  bool
-	NotFound   string
-	LoadErr    string // a failed load: the message the plain-text 500 used to carry
-	obs        *Obs
-	path       string
+	Kind        string
+	Section     string // sidebar entry: now, spend, flow, machines, limits
+	Theme       string // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
+	PFilter     string // header project filter ("" = all)
+	Projects    []string
+	Sel         url.Values // the request query, for links that keep the page's selection
+	NowPg       *NowPage
+	SpendPg     *SpendPage
+	FlowPg      *FlowPage
+	MachPg      *MachinesPage
+	BoardPg     *Board
+	LimitsPg    *Limits
+	QualityPg   *QualityPage   // /quality (obs_quality.go)
+	ChangelogPg *ChangelogPage // /changelog (obs_changelog.go)
+	Panel       *boardPanel    // the task opened beside the board (/board?t=<key>)
+	HubPg       *HubPage
+	HubOnly     bool   // a hub with no factory behind it: no factory pages to link
+	HasHub      bool   // this server has the All factories page
+	HubURL      string // another server's All factories page (config obs_hub_url)
+	Label       string // this factory's display name (config obs_label)
+	Title       string
+	Crumbs      []crumb
+	F           ObsFilter
+	Days        int
+	Machines    []string
+	Harnesses   []string
+	Now         string
+	Me          string
+	Portfolio   []ProjectLine
+	Sources     []sourceLine
+	Project     string
+	Goals       []GoalLine
+	Goal        string
+	GoalTitle   string
+	Tasks       []*ObsTask
+	Task        *ObsTask
+	TaskTitle   string
+	TermsNote   string // set when no terms file is configured: the pages say owner terms are not redacted
+	Foreign     bool   // the task is from another machine's log: its title and prompt texts are not here
+	Run         *RunView
+	Head        *NowTop  // the Overview page's top, from the summary
+	Tab         string   // the Overview's open tab: needs, look, activity or results
+	Rail        *obsRail // the shell's rail and the top bar's count (obs_shell.go)
+	Sessions    []*ObsSession
+	Session     *ObsSession
+	Transcript  *Transcript // the session page's transcript
+	Events      []Event
+	AsksLocal   bool
+	NotFound    string
+	LoadErr     string // a failed load: the message the plain-text 500 used to carry
+	obs         *Obs
+	path        string
 }
 
 // ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -354,7 +356,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -741,6 +743,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
+			return
+		}
+	case "/quality", "/changelog", "/api/obs/quality", "/api/obs/changelog":
+		if v := s.insightsPage(p, o, req.URL.Path); v != nil {
+			jsonOut(v)
 			return
 		}
 	case "/board":

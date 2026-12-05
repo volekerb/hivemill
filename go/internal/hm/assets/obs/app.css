@@ -345,8 +345,11 @@ svg.chart .day:hover .hit { fill-opacity:.07; }
 .toc a { display:inline-flex; align-items:center; min-height:28px; }
 table.phases { width:auto; min-width:min(100%,560px); }
 table.phases th[scope="row"] { font-weight:600; }
-table.phases td.bar { width:120px; min-width:72px; }
-table.phases td.bar progress { margin:0; }
+td.bar { width:120px; min-width:72px; }
+td.bar progress { margin:0; }
+/* A group row inside a table (a day or a goal of the Changelog): a tinted band that names the rows under it. */
+th[scope="rowgroup"] { background:var(--surface-2); color:var(--text); font-weight:600; }
+th[scope="rowgroup"] .n { color:var(--text-2); font-weight:400; }
 table.phases td.wrap { min-width:200px; }
 table.phases tr.now progress { color:var(--honey); }
 table.phases tr.now progress::-webkit-progress-value { background:var(--honey); }
