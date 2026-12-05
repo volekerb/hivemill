@@ -121,7 +121,8 @@ func TestObsMachinesPage(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, body)
 	}
-	for _, want := range []string{"box-a", "box-b", "box-c", ">coordinator<", ">down<", "unknown", "T-0001", "4000 MB",
+	// v2 (obs_machines_v2.go): the role and the state are chips with a capital, and memory reads in GB with its word
+	for _, want := range []string{"box-a", "box-b", "box-c", ">Coordinator<", ">Offline<", "unknown", "T-0001", "3.9 GB free",
 		`href="/machines" class="on" aria-current="page"`, `href="/task?k=box-a%2fT-0001"`} {
 		if !strings.Contains(strings.ReplaceAll(body, "%2F", "%2f"), want) {
 			t.Errorf("page lacks %q", want)

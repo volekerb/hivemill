@@ -7,7 +7,8 @@ import (
 )
 
 // With an empty event log, the Machines section of Now, the Machines page and the Timeline each say what is empty
-// in one muted line and draw no table.
+// in one muted line and draw no table. The v2 Machines page keeps its spawn-gate table, which reads the config and the
+// DB rather than events; what it must not draw is an agents table with no agent in it.
 func TestObsEmptyMachinesAndTimeline(t *testing.T) {
 	r, _ := testRunner(t, "")
 	now := pageBody(t, r, "/?tab=activity")
@@ -16,7 +17,8 @@ func TestObsEmptyMachinesAndTimeline(t *testing.T) {
 		t.Errorf("Now machines section: %.400s", sec)
 	}
 	mp := pageBody(t, r, "/machines")
-	if !strings.Contains(mp, "No session machine has sent an event yet") || !strings.Contains(mp, "docs/machines.md") || strings.Contains(mp, "<table") {
+	if !strings.Contains(mp, "No session machine has sent an event yet") || !strings.Contains(mp, "docs/machines.md") ||
+		strings.Contains(mp, `aria-label="Agents"`) || !strings.Contains(mp, "No agent is live, queued or ended") || !strings.Contains(mp, "This machine") {
 		t.Errorf("Machines page: %.600s", mp)
 	}
 	// with the fixture's events the tables stay and the empty lines are gone
