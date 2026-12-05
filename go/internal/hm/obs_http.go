@@ -272,6 +272,9 @@ type obsPage struct {
 	MachPg     *MachinesPage
 	BoardPg    *Board
 	LimitsPg   *Limits
+	TasksPg    *TasksPage     // /tasks (obs_tasks.go)
+	GoalsPg    *GoalsPage     // /goals (obs_goals.go)
+	GoalPg     *GoalPage      // /goal?g= (obs_goals.go)
 	QualityPg  *QualityPage   // /quality (obs_quality.go)
 	ChangesPg  *ChangelogPage // /changelog (obs_changelog.go)
 	Panel      *boardPanel    // the task opened beside the board (/board?t=<key>)
@@ -318,7 +321,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab"}, insightKeys...) {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -359,7 +362,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab"}, insightKeys...) {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -820,23 +823,18 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			p.Goals = append(p.Goals, g)
 		}
+	case "/tasks":
+		p.Kind, p.Section, p.Title = "tasks", "tasks", "Tasks"
+		p.TasksPg = s.tasksPage(o, p, q)
+	case "/goals":
+		p.Kind, p.Section, p.Title = "goals", "goals", "Goals"
+		p.GoalsPg = s.goalsPage(o, p, q)
 	case "/goal":
-		p.Kind, p.Goal = "goal", q.Get("g")
-		p.Tasks = o.TaskList("", p.Goal)
-		if pr := q.Get("p"); pr != "" {
-			p.Tasks = o.TaskList(projectKey(pr), p.Goal)
-			p.Project = pr
-		} else if len(p.Tasks) > 0 {
-			p.Project = or(p.Tasks[0].Project, NoProject)
+		p.Kind, p.Section = "goals", "goals"
+		var ok bool
+		if code, ok = s.goalPage(w, req, o, p, q); !ok {
+			return
 		}
-		for _, t := range p.Tasks {
-			if t.Origin == p.Me {
-				p.GoalTitle = s.goalTitle(p.Goal)
-				break
-			}
-		}
-		p.Title = "Goal " + or(p.Goal, "(none)")
-		p.Crumbs = append(p.Crumbs, crumb{p.Project, p.Q("/project", "p", p.Project)}, crumb{or(p.Goal, "(no goal)"), ""})
 	case "/task":
 		p.Kind = "task"
 		p.Task = o.Tasks[q.Get("k")]

@@ -12,6 +12,8 @@
 <symbol id="i-logo" viewBox="0 0 20 20"><path d="M10 1.8 17.1 5.9v8.2L10 18.2 2.9 14.1V5.9z" fill="currentColor"/><path d="M10 6.2 13.3 8.1v3.8L10 13.8 6.7 11.9V8.1z" fill="none" stroke="#1c1c1a" stroke-width="1.4" stroke-linejoin="round"/></symbol>
 <symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7 8 2.5 13.5 7v6.5h-3.5v-4h-4v4H2.5z"/></symbol>
 <symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+<symbol id="i-tasks" viewBox="0 0 16 16"><path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.75 4h.01M2.75 8h.01M2.75 12h.01"/></symbol>
+<symbol id="i-goals" viewBox="0 0 16 16"><path d="M3.5 14V2.5M3.5 3h8.5l-2 2.75 2 2.75H3.5"/></symbol>
 <symbol id="i-spend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M10 5.9c-.4-.6-1.1-.9-2-.9-1.2 0-2 .6-2 1.5 0 2 4 1 4 3 0 .9-.8 1.5-2 1.5-.9 0-1.6-.3-2-.9M8 4v1M8 11v1"/></symbol>
 <symbol id="i-flow" viewBox="0 0 16 16"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></symbol>
 <symbol id="i-quality" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/></symbol>
@@ -30,6 +32,8 @@
     <ul>
     <li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Overview</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-home"/></svg></li>
     <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-board"/></svg></li>
+    <li><a href="{{.Q "/tasks"}}"{{if .Current "tasks"}} class="on" aria-current="page"{{end}}>Tasks</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tasks"/></svg></li>
+    <li><a href="{{.Q "/goals"}}"{{if .Current "goals"}} class="on" aria-current="page"{{end}}>Goals</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-goals"/></svg></li>
     </ul>
     <p class="grp">Insights</p>
     <ul>
@@ -83,7 +87,7 @@
   </div>
   {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
   <span class="rendered">rendered {{.Now}}</span>
-  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (eq .Kind "tasks") (eq .Kind "goals") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
     {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
@@ -115,7 +119,8 @@
 {{if eq .Kind "board"}}{{template "board" .}}{{end}}
 {{if eq .Kind "limits"}}{{template "limits" .}}{{end}}
 {{if eq .Kind "settings"}}{{template "settings" .}}{{end}}
-{{if or (eq .Kind "project") (eq .Kind "goal") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
+{{if eq .Kind "tasks"}}{{template "work-tasks" .}}{{end}}{{if eq .Kind "goals"}}{{template "work-goals" .}}{{template "work-goal" .}}{{end}}
+{{if or (eq .Kind "project") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
 <footer>{{if .HubOnly}}hivemill obs hub, read-only. <a href="/api/obs/v1/factories">JSON</a>.{{else}}hivemill obs on {{.Me}}. The pages are read-only without sign-in; /settings and /act change settings after <code>hivemill console login</code>. <a href="{{.Q "/api/obs/now"}}">JSON</a>.{{end}} Docs: docs/hivemill-observability.md.</footer>
 </div>
 </main>
