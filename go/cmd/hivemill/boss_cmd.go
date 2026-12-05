@@ -1,0 +1,150 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"factory/go/internal/hm"
+)
+
+// The boss chat (docs/hivemill-planner.md#boss-chat): `boss start|stop|status`, the boss's hooks `boss hook`
+// (UserPromptSubmit) and `boss guard` (PreToolUse), `brief`, and the owner-words check of a boss command.
+
+func cmdBoss(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
+	usage := "usage: hivemill boss start|stop|status"
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	var err error
+	switch args[0] {
+	case "start":
+		err = r.BossStart()
+	case "stop":
+		err = r.BossStop()
+	case "status":
+		err = r.BossStatus()
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err != nil {
+		return fail(stderr, err)
+	}
+	return 0
+}
+
+// cmdBossGuard is the boss's PreToolUse hook. It needs no DB and fails closed: exit 2 blocks the tool call.
+func cmdBossGuard(stdin io.Reader, stderr io.Writer) int {
+	if why := hm.BossGuard(stdin); why != "" {
+		fmt.Fprintln(stderr, "hivemill boss guard:", why)
+		return 2
+	}
+	return 0
+}
+
+// cmdBrief is `hivemill brief [--since-cursor]`: the factory at a glance, or (with --since-cursor) only what changed
+// since the last cursor read, which moves the cursor (the boss hook reads it the same way).
+func cmdBrief(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
+	switch {
+	case len(args) == 0:
+		fmt.Fprintln(stdout, hm.BriefText(r.Brief(time.Now())))
+	case len(args) == 1 && args[0] == "--since-cursor":
+		fmt.Fprintln(stdout, r.BriefDelta(time.Now()))
+	default:
+		fmt.Fprintln(stderr, "usage: hivemill brief [--since-cursor]")
+		return 2
+	}
+	return 0
+}
+
+// takeOwnerWords removes `--owner-words TEXT` (or `--owner-words=TEXT`) from args, wherever it is.
+func takeOwnerWords(args []string) (string, []string, error) {
+	var out []string
+	words, seen := "", false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		v, eq := strings.CutPrefix(a, "--owner-words=")
+		if a != "--owner-words" && !eq {
+			out = append(out, a)
+			continue
+		}
+		if seen {
+			return "", nil, fmt.Errorf("--owner-words given twice")
+		}
+		seen = true
+		if !eq {
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("--owner-words needs the owner's exact words")
+			}
+			v = args[i+1]
+			i++
+		}
+		words = v
+	}
+	return words, out, nil
+}
+
+// bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
+// task and the owner-reserved config keys. The boss runs them only with the owner's words.
+func bossOwnerOnly(r *hm.Runner, args []string) string {
+	switch args[0] {
+	case "resume":
+		return "resume"
+	case "release":
+		return "release " + strings.Join(args[1:], " ")
+	case "task":
+		if len(args) > 2 && args[1] == "requeue" {
+			if t, err := r.Store.Task(strings.ToUpper(args[2])); err == nil && t != nil && t.Status == "cancelled" {
+				return "requeue of the cancelled task " + strings.ToUpper(args[2])
+			}
+		}
+	case "config":
+		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
+			return "config " + args[1]
+		}
+	}
+	return ""
+}
+
+// ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
+// it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on).
+func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) int {
+	if actor == "" || actor == "owner" {
+		return 0 // the owner's own command needs no quote; a given one is ignored
+	}
+	role := r.Store.AgentRole(actor)
+	if role != hm.BossName {
+		if words != "" {
+			fmt.Fprintln(stderr, "hivemill: --owner-words is the boss's: it records what the owner typed in the boss pane")
+			return 3
+		}
+		return 0
+	}
+	if args[0] == "boss" {
+		fmt.Fprintln(stderr, "hivemill: boss start|stop|status is for the owner")
+		return 3
+	}
+	need := bossOwnerOnly(r, args)
+	if words == "" {
+		if need != "" {
+			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message\n", need)
+			return 3
+		}
+		return 0
+	}
+	if err := r.AcceptOwnerWords(words, time.Now()); err != nil {
+		return fail(stderr, err)
+	}
+	cmd := strings.Join(args[:min(2, len(args))], " ")
+	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
+	if need != "" { // ask answer alerts by itself
+		if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
+			fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
+		}
+	}
+	return 0
+}

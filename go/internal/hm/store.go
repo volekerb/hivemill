@@ -440,7 +440,7 @@ func (s *SQLite) SetCfg(key, value string) error {
 	} else if _, ok := Defaults[key]; !ok && !machineLabelCfg(key) {
 		return fmt.Errorf("unknown key %s; known: %s", key, strings.Join(DefaultKeys(), ", "))
 	}
-	if key == "model" || key == "risk_model" || key == "planner_model" {
+	if key == "model" || key == "risk_model" || key == "planner_model" || key == "boss_model" {
 		if err := CheckModel(value); err != nil {
 			return err
 		}

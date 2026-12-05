@@ -41,6 +41,9 @@ func (r *Runner) herdrTab(role, task string) (space, title string) {
 	if role == "planner" {
 		return herdrPlannerSpace, PlannerName
 	}
+	if role == BossName { // the owner's chat, next to the planner
+		return herdrPlannerSpace, BossName
+	}
 	title = task
 	if t, err := r.Store.Task(task); err == nil && t != nil {
 		if name := strings.Join(strings.Fields(t.Title), " "); name != "" {
@@ -79,7 +82,7 @@ type HerdrTab struct {
 	Name     string `json:"name"`
 }
 
-// HerdrNames lists the spaces and tabs of the live runner sessions, and the planner while it is on.
+// HerdrNames lists the spaces and tabs of the live runner sessions, and the planner and the boss while they are on.
 func (r *Runner) HerdrNames() ([]HerdrSpace, error) {
 	s, err := r.sq()
 	if err != nil {
@@ -89,12 +92,16 @@ func (r *Runner) HerdrNames() ([]HerdrSpace, error) {
 	if err != nil {
 		return nil, err
 	}
-	hasPlanner := false
+	hasPlanner, hasBoss := false, false
 	for _, x := range sessions {
 		hasPlanner = hasPlanner || x.name == PlannerName
+		hasBoss = hasBoss || x.name == BossName
 	}
 	if !hasPlanner && r.Store.Meta("planner") == "on" {
 		sessions = append(sessions, liveSession{name: PlannerName, role: "planner"})
+	}
+	if !hasBoss && r.Store.Meta("boss") == "on" {
+		sessions = append(sessions, liveSession{name: BossName, role: BossName})
 	}
 	core := r.coreName()
 	spaces := map[[2]string]*HerdrSpace{}
@@ -133,7 +140,7 @@ type liveSession struct{ name, role, task string }
 // liveSessions are the agents rows of the runner's own live sessions.
 func (s *SQLite) liveSessions() ([]liveSession, error) {
 	rows, err := s.db.Query(`SELECT name, role, COALESCE(task_id,'') FROM agents WHERE status='live'
-		AND role IN ('planner','task','task-judge')`)
+		AND role IN ('planner','boss','task','task-judge')`)
 	if err != nil {
 		return nil, err
 	}

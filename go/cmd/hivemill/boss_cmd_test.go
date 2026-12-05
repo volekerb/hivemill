@@ -1,0 +1,65 @@
+package main
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBossResumeNeedsOwnerWords(t *testing.T) {
+	c, home := standalone(t)
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, role := range []string{"boss", "planner"} {
+		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain := func() string {
+		var v string
+		_ = db.QueryRow("SELECT value FROM hm_config WHERE key='meta:drain'").Scan(&v)
+		return v
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	c.ok("drain")
+	if code, _, errs := c.run("", "resume"); code != 3 || !strings.Contains(errs, "--owner-words") {
+		t.Fatalf("resume without the owner's words: %d %s", code, errs)
+	}
+	if code, _, errs := c.run("", "resume", "--owner-words", "please resume the factory"); code != 3 || !strings.Contains(errs, "not in what the owner typed") {
+		t.Fatalf("resume on words the owner never typed: %d %s", code, errs)
+	}
+	// the owner types in the boss pane: the SessionStart hook names the session, the prompt hook records the words
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	if code, out, _ := c.run(`{"session_id":"sid-1","hook_event_name":"UserPromptSubmit","prompt":"OK, please resume the factory now"}`, "boss", "hook"); code != 0 || !strings.Contains(out, "additionalContext") {
+		t.Fatalf("boss hook: %d %s", code, out)
+	}
+	if code, _, errs := c.run("", "resume", "--owner-words", "please resume the factory"); code != 0 {
+		t.Fatalf("resume with the owner's words: %d %s", code, errs)
+	}
+	if drain() == "on" {
+		t.Fatal("resume with the owner's words left the drain on")
+	}
+	// the same gate holds the owner-reserved config keys and the boss commands
+	if code, _, _ := c.run("", "config", "max_seven_day_pct", "99"); code != 3 {
+		t.Fatalf("boss set the usage halt without the owner's words: %d", code)
+	}
+	if code, _, _ := c.run("", "config", "max_concurrent", "3"); code != 0 {
+		t.Fatalf("boss could not set a queue knob: %d", code)
+	}
+	if code, _, _ := c.run("", "boss", "start"); code != 3 {
+		t.Fatalf("boss started a boss: %d", code)
+	}
+	// only the boss carries the owner's words
+	t.Setenv("FACTORY_AGENT", "planner")
+	if code, _, errs := c.run("", "ask", "list", "--owner-words", "please resume the factory"); code != 3 || !strings.Contains(errs, "the boss's") {
+		t.Fatalf("planner with --owner-words: %d %s", code, errs)
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	if out := c.ok("brief"); !strings.Contains(out, "state: drain off") {
+		t.Fatalf("brief: %q", out)
+	}
+}

@@ -62,10 +62,16 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	if answered && by == PlannerName {
-		// the planner answers what the runner or another role asked, never its own question: that would be self-approval
-		if a, err := s.Ask(id); err != nil || a == nil || a.AskedBy == PlannerName {
-			return fmt.Errorf("%w: the planner does not answer its own question; the owner does", ErrRefused)
+	via := ""
+	if answered && by == BossName && r.OwnerWords != "" {
+		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
+		// pane (AcceptOwnerWords), go first in the answer
+		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
+	}
+	if answered && actsForOwner(by) {
+		// the planner and the boss answer what another role asked, never their own question: that would be self-approval
+		if a, err := s.Ask(id); err != nil || a == nil || a.AskedBy == by {
+			return fmt.Errorf("%w: the %s does not answer its own question; the owner does", ErrRefused, by)
 		}
 	}
 	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
@@ -73,18 +79,24 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	}
 	a, _ := s.Ask(id)
 	e := Event{Data: map[string]any{"id": id, "by": by}}
+	if via != "" {
+		e.Data["via"], e.Data["sha256"] = via, r.OwnerWordsSHA
+	}
 	if a != nil {
 		e.Project, e.Data["task"], e.Data["goal"] = a.Project, a.Task, a.Goal
 	}
 	_ = r.Log.Emit(kind, nil, e)
-	// the planner acts for the owner (it may approve held merges and judge HOLDs, never a release): each of its answers
-	// is told to the owner so it stays auditable.
-	if answered && by == PlannerName {
+	if via == BossName { // the owner sees every decision recorded in their name
+		r.ownerAlert("hivemill-boss-answer", fmt.Sprintf("boss recorded your answer to #%d: %s", id, strings.TrimSpace(text)))
+	}
+	// the planner and the boss act for the owner (they may approve held merges and judge HOLDs, never a T3 hard limit or
+	// a release): each of their answers is told to the owner so it stays auditable.
+	if answered && actsForOwner(by) {
 		what := "question"
 		if a != nil {
 			what = fmt.Sprintf("question #%d (%s)", a.ID, or(strings.TrimSpace(a.Task+" "+a.Goal+" "+a.Project), "-"))
 		}
-		r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner answered %s: %s", what, strings.TrimSpace(text)))
+		r.ownerAlert("hivemill-"+by+"-answer", fmt.Sprintf("the %s answered %s: %s", by, what, strings.TrimSpace(text)))
 	}
 	return nil
 }
