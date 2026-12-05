@@ -199,11 +199,13 @@ type consoleView struct {
 	Agents   *agentSettingsView // /settings/agents (obs_settings_agents.go)
 	Review   *reviewView        // /settings/review (obs_settings_review.go)
 	Confirm  *setConfirm        // the confirm step of a reserved change on those pages
+	Ext      *settingsExt       // guardrails, keys, notifications (obs_settings_more.go)
 }
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
-	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"}, {"audit", "Audit"}}
+	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"}, {"guardrails", "Guardrails"},
+		{"keys", "API keys & secrets"}, {"notifications", "Notifications"}, {"audit", "Audit"}}
 }
 
 func (s *obsServer) consoleDir() string { return ConsoleDir(s.r.Env) }
@@ -269,6 +271,9 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "form token refused: reload the page and try again", http.StatusForbidden)
 			return
 		}
+		if s.settingsMorePost(w, req, sess) {
+			return
+		}
 		switch path {
 		case "/settings/limits":
 			s.postLimits(w, req, sess)
@@ -313,6 +318,9 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 	cv := &consoleView{Signed: validSession(s.consoleDir(), sess, s.now())}
 	if cv.Signed {
 		cv.CSRF = csrfToken(sess)
+	}
+	if s.settingsMoreGet(w, req, cv) {
+		return
 	}
 	switch path {
 	case "/settings/limits":

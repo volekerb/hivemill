@@ -23,6 +23,9 @@
 <symbol id="i-projects" viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></symbol>
 <symbol id="i-agents" viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5c.6-2.4 2.3-3.75 4.5-3.75s3.9 1.35 4.5 3.75"/></symbol>
 <symbol id="i-review" viewBox="0 0 16 16"><path d="M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/><path d="M5.75 8.25l1.5 1.5 3-3"/></symbol>
+<symbol id="i-guard" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+<symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="2.5"/><path d="M7.3 8.7L13 3M11 5l1.5 1.5"/></symbol>
+<symbol id="i-bell" viewBox="0 0 16 16"><path d="M4 11.5V7.5a4 4 0 0 1 8 0v4l1 1H3zM6.5 14h3"/></symbol>
 <symbol id="i-audit" viewBox="0 0 16 16"><path d="M4 2.5h8v11H4zM6 5.5h4M6 8h4M6 10.5h2.5"/></symbol>
 <symbol id="i-limits" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></symbol>
 </svg>
@@ -56,6 +59,9 @@
     <li><a href="/settings/projects"{{if .SettingsTab "projects"}} class="on" aria-current="page"{{end}}>Projects</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-projects"/></svg></li>
     <li><a href="/settings/agents"{{if .SettingsTab "agents"}} class="on" aria-current="page"{{end}}>Agents</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-agents"/></svg></li>
     <li><a href="/settings/review"{{if .SettingsTab "review"}} class="on" aria-current="page"{{end}}>Review bot</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-review"/></svg></li>
+    <li><a href="/settings/guardrails"{{if .SettingsTab "guardrails"}} class="on" aria-current="page"{{end}}>Guardrails</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-guard"/></svg></li>
+    <li><a href="/settings/keys"{{if .SettingsTab "keys"}} class="on" aria-current="page"{{end}}>API keys &amp; secrets</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-key"/></svg></li>
+    <li><a href="/settings/notifications"{{if .SettingsTab "notifications"}} class="on" aria-current="page"{{end}}>Notifications</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-bell"/></svg></li>
     <li><a href="/settings/audit"{{if .SettingsTab "audit"}} class="on" aria-current="page"{{end}}>Audit</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-audit"/></svg></li>
     </ul>{{end}}
   </nav>

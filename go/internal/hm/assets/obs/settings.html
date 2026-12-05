@@ -50,4 +50,5 @@
 </table></div>{{else}}<div class="pb"><p class="empty">No change was made from this page yet. Changes made with <code>hivemill config</code> are not listed here.</p></div>{{end}}
 </section>{{end}}
 {{if .Confirm}}{{template "setconfirm" .}}{{else if eq .Tab "agents"}}{{template "setagents" .}}{{else if eq .Tab "review"}}{{template "setreview" .}}{{end}}
+{{if .Ext}}{{template "settings-more" .}}{{end}}
 {{end}}{{end}}
