@@ -15,7 +15,7 @@ import (
 
 // The tokens of docs/design/obs-ui.md, each set in the light and the dark theme.
 var obsDocTokens = []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--line2", "--honey-bg", "--fg", "--muted", "--line", "--edge",
-	"--honey", "--honey-fg", "--ok", "--warn", "--bad", "--s0", "--s1", "--s2"}
+	"--honey", "--honey-fg", "--ok", "--warn", "--bad", "--ok-bg", "--warn-bg", "--bad-bg", "--s0", "--s1", "--s2"}
 
 const obsCSP = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -182,7 +182,8 @@ func TestObsShellContrastAA(t *testing.T) {
 	light, dark := obsThemes(t, css)
 	for name, set := range map[string]map[string]string{"light": light, "dark": dark} {
 		for _, fg := range []string{"--fg", "--muted", "--honey-fg", "--ok", "--warn", "--bad"} {
-			for _, bg := range []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--honey-bg"} {
+			// The state tints (--ok-bg, --warn-bg, --bad-bg) are the backgrounds of chips, flashes and the trouble banner.
+			for _, bg := range []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--honey-bg", "--ok-bg", "--warn-bg", "--bad-bg"} {
 				if r := obsContrast(t, set[fg], set[bg]); r < 4.5 {
 					t.Errorf("%s: %s on %s is %.2f:1, below 4.5", name, fg, bg, r)
 				}

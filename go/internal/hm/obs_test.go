@@ -825,7 +825,7 @@ func TestObsPagesRender(t *testing.T) {
 				target += "?theme=" + theme
 			}
 			code, body := obsGet(t, h, target)
-			if code != 200 || strings.Contains(body, "<svg") == (path == "/") || !strings.Contains(body, `class="on"`) {
+			if code != 200 || strings.Contains(body, `<svg class="chart"`) == (path == "/") || !strings.Contains(body, `class="on"`) {
 				t.Fatalf("%s: %d\n%s", target, code, body)
 			}
 			if theme != "" && !strings.Contains(body, `data-theme="`+theme+`"`) || theme == "" && strings.Contains(body, "data-theme") {

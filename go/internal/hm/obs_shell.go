@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"html/template"
+	"net/http"
 )
 
 // The shell of every obs page (assets/obs/page.html): the rail with this factory's projects, the other factories and
@@ -152,3 +153,26 @@ func (m SummaryMachine) LoadText() string {
 
 // Pressed is a memory reading of 0: macOS reports memory pressure (counted as no memory), or nothing is left.
 func (m SummaryMachine) Pressed() bool { return m.MemMB != nil && *m.MemMB == 0 }
+
+// obsThemeCookie keeps the theme a reader chose, so it holds on every page and the next visit.
+const obsThemeCookie = "obs_theme"
+
+// pageTheme is the theme of this request: ?theme=light or dark (saved in the cookie for a year), ?theme=auto (the
+// cookie is cleared), else the saved choice. "" follows the system setting.
+func pageTheme(w http.ResponseWriter, req *http.Request) string {
+	c := &http.Cookie{Name: obsThemeCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	switch th := req.URL.Query().Get("theme"); th {
+	case "light", "dark":
+		c.Value, c.MaxAge = th, 365*24*3600
+		http.SetCookie(w, c)
+		return th
+	case "auto":
+		c.MaxAge = -1
+		http.SetCookie(w, c)
+		return ""
+	}
+	if saved, err := req.Cookie(obsThemeCookie); err == nil && (saved.Value == "light" || saved.Value == "dark") {
+		return saved.Value
+	}
+	return ""
+}

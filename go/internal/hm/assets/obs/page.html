@@ -8,9 +8,41 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" aria-hidden="true" focusable="false">
+<symbol id="i-logo" viewBox="0 0 20 20"><path d="M10 1.8 17.1 5.9v8.2L10 18.2 2.9 14.1V5.9z" fill="currentColor"/><path d="M10 6.2 13.3 8.1v3.8L10 13.8 6.7 11.9V8.1z" fill="none" stroke="#1c1c1a" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+<symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7 8 2.5 13.5 7v6.5h-3.5v-4h-4v4H2.5z"/></symbol>
+<symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+<symbol id="i-spend" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M10 5.9c-.4-.6-1.1-.9-2-.9-1.2 0-2 .6-2 1.5 0 2 4 1 4 3 0 .9-.8 1.5-2 1.5-.9 0-1.6-.3-2-.9M8 4v1M8 11v1"/></symbol>
+<symbol id="i-flow" viewBox="0 0 16 16"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></symbol>
+<symbol id="i-machines" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/></symbol>
+<symbol id="i-factories" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
+<symbol id="i-limits" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></symbol>
+</svg>
 <div class="app">
 <aside class="side">
-  <div class="brand">hivemill{{if .Label}} <span class="label">{{.Label}}</span>{{end}}</div>
+  <div class="brand"><svg class="logo" aria-hidden="true" focusable="false"><use href="#i-logo"/></svg>hivemill{{if .Label}} <span class="label">{{.Label}}</span>{{end}}</div>
+  <nav class="screens" aria-label="Screens">
+    {{if not .HubOnly}}<p class="grp">Work</p>
+    <ul>
+    <li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Overview</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-home"/></svg></li>
+    <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-board"/></svg></li>
+    </ul>
+    <p class="grp">Insights</p>
+    <ul>
+    <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-spend"/></svg></li>
+    <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-flow"/></svg></li>
+    </ul>
+    {{end}}<p class="grp">System</p>
+    <ul>
+    {{if not .HubOnly}}<li><a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-machines"/></svg></li>
+    {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
+    {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
+    {{end}}</ul>
+    {{if not .HubOnly}}<p class="grp">Settings</p>
+    <ul>
+    <li><a href="{{.Q "/limits"}}"{{if .Current "limits"}} class="on" aria-current="page"{{end}}>Limits</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
+    </ul>{{end}}
+  </nav>
   {{with .Rail}}{{if or (not $.HubOnly) .Peers}}<nav aria-label="Factories and projects">
     <p class="grp">Factories and projects</p>
     <ul>
@@ -20,19 +52,6 @@
     {{end}}</ul>
     {{if .Waits}}<p class="legend"><i class="dot"></i>something waits for you</p>{{end}}
   </nav>{{end}}{{end}}
-  <nav aria-label="Screens">
-    <p class="grp">Screens</p>
-    <ul>
-    {{if not .HubOnly}}<li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Overview</a></li>
-    <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a></li>
-    <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend</a></li>
-    <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a></li>
-    <li><a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a></li>
-    <li><a href="{{.Q "/limits"}}"{{if .Current "limits"}} class="on" aria-current="page"{{end}}>Limits</a></li>
-    {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a></li>
-    {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a></li>
-    {{end}}</ul>
-  </nav>
   {{with .Rail}}{{if .Machines}}<section class="mach" aria-labelledby="rail-machines">
     <p class="grp" id="rail-machines">Machines<span class="n">{{.Running}}{{if .Cap}} of {{.Cap}} session{{if ne .Cap 1}}s{{end}}{{else}} running{{end}}</span></p>
     {{if .Cap}}<progress max="{{.Cap}}" value="{{.Running}}" aria-label="Sessions running on all machines"></progress>{{end}}
@@ -72,7 +91,7 @@
     <p class="act">{{if or .F.Machine .F.Harness (ne .Days 30)}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
     <p class="hint">The project is picked in the left rail.</p>
   </form></details>
-  {{end}}<span class="theme"><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
+  {{end}}<span class="theme" role="group" aria-label="Theme: {{or .Theme "auto"}}" data-current="{{or .Theme "auto"}}"><a href="{{.ThemeQ "auto"}}">auto</a><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
 <div class="view">
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Overview</a>{{end}}</p>{{end}}

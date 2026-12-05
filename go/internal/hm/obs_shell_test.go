@@ -1,6 +1,8 @@
 package hm
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -131,5 +133,36 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 	_, body = obsGet(t, alone, "/all")
 	if !strings.Contains(body, want) || strings.Contains(body, ">Board</a>") || !strings.Contains(body, `<a class="you" href="/all"><i class="dot"></i>1 thing waits for you</a>`) {
 		t.Errorf("the hub's own rail:\n%s", shellSection(t, body, `<aside class="side">`, "</aside>"))
+	}
+}
+
+// The theme a reader picks is kept in a cookie, so it holds on the next visit without ?theme=; auto clears it.
+func TestObsShellThemeCookie(t *testing.T) {
+	h := obsFixtureHandler(t)
+	get := func(path string, cookie *http.Cookie) (*httptest.ResponseRecorder, string) {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = "127.0.0.1:7461"
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w, w.Body.String()
+	}
+	w, body := get("/spend?theme=dark", nil)
+	set := w.Result().Cookies()
+	if len(set) != 1 || set[0].Name != obsThemeCookie || set[0].Value != "dark" || set[0].MaxAge <= 0 || !set[0].HttpOnly ||
+		!strings.Contains(body, `data-current="dark"`) {
+		t.Fatalf("?theme=dark saves the choice: %v", set)
+	}
+	if _, body := get("/flow", set[0]); !strings.Contains(body, `<html lang="en" data-theme="dark">`) || !strings.Contains(body, `data-current="dark"`) {
+		t.Error("a saved theme applies to a page without ?theme=")
+	}
+	w, body = get("/?theme=auto", set[0])
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].MaxAge >= 0 || strings.Contains(body, "data-theme") || !strings.Contains(body, `data-current="auto"`) {
+		t.Errorf("?theme=auto clears the cookie and follows the system: %v", c)
+	}
+	if _, body := get("/", &http.Cookie{Name: obsThemeCookie, Value: "neon"}); strings.Contains(body, "data-theme") {
+		t.Error("an unknown saved value is ignored")
 	}
 }

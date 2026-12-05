@@ -1,204 +1,559 @@
-# obs UI design direction
+# obs UI design, v2: the product console
 
-The target look and behaviour of `hivemill obs`, for the tasks that build the pages. The shell and the tokens below are built (`go/internal/hm/assets/obs/page.html` and `app.css`); the page sections describe each screen's own step.
+The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2 turns the read-only dashboard into the product console for three kinds of reader: an enterprise team, a power user with several machines, and a single-Mac user. The functional reference is a team dashboard for coding agents: a left sidebar, a state-first agent list, settings as compact label-and-control rows, policy-source badges and admin tables with filters. The look will be tuned against reference screenshots later, so every colour, size and radius here is a token and a retune is a token edit.
 
-## Direction
+What is built and what is spec:
 
-Design read: a read-only product UI for engineers who scan it to find what is running, stuck or costly. It should feel modern, calm and dense.
+- **Built** (PR "obs: v2 design system and sidebar shell"): the tokens, the components in `go/internal/hm/assets/obs/app.css`, the grouped sidebar and top bar in `page.html`, the theme cookie (`pageTheme` in `obs_shell.go`), and the existing pages moved onto them.
+- **Spec**: every page in "Pages" that does not exist yet, the write paths (answer, approve, settings forms) and the live refresh. Other tasks build those from this document.
 
-The owner approved one design: a compact rail, a slim top bar, honey on graphite. What it keeps to:
+The audit that led here is `docs/design/obs-ui-audit.md`.
 
-- **Dense information.** Tables and the board are the main content. No cards around numbers and no big-number hero blocks.
-- **Calm type.** Inter for text, JetBrains Mono for what is read character by character (ids, times, code). Few sizes, tabular figures where numbers line up.
-- **Strong hierarchy.** Each page answers one question first. Size, weight, space and hairlines carry the order, not boxes or colour.
-- **Honey is spent on four things.** Links and PR numbers, what waits for the owner, the current screen, and the focus ring. Ids, counts and metadata stay neutral. Red is trouble only.
-- **Motion only where it explains state.** Colours ease on hover and focus, and a screen change cross-fades the content. Nothing else moves.
+## Principles
 
-Dials: low layout variance, very low motion, high density. The brand stays: the name `hivemill`, honey as the one accent, hairlines, no shadows. URLs stay. The first screen is called Overview.
+1. **State first.** Each page opens with what needs the reader, then what is running, then the record. A count that needs the reader is honey; trouble is red with a word; everything else is neutral.
+2. **One question per page.** The page title names the area, the first block answers its question, and the rest is reference that can be scrolled past.
+3. **Dense, not cramped.** Tables and lists are the main content, with 32px rows, a 14px body and a 12px floor. Surfaces (panels, tiles) group things that belong together. They never stand in for content, and they never nest.
+4. **Act where you read.** In v2 a decision the owner makes (answer a question, approve a held run, change a limit) sits next to the thing it is about. It is a form that posts, with a confirm step when it cannot be undone. A CLI command stays visible as a secondary path, not the only one.
+5. **Words carry meaning, colour repeats it.** State always comes as a word, and colour, a chip or an icon only repeats it. Numbers line up (tabular figures, right-aligned).
+6. **Calm motion.** Colours ease on hover and focus, a screen change cross-fades, and a panel slides in once. Nothing else moves. Every motion sits behind `prefers-reduced-motion: no-preference`.
+7. **No script, ever.** The pages use links, GET forms, `<details>` and server-drawn SVG, under a strict CSP. That keeps the console fast, safe and printable, and it shapes the component list below.
 
-## Tokens
+## Design system
 
-Both themes use the same names, so components never hold a raw colour. The theme follows `prefers-color-scheme` unless `?theme=light` or `?theme=dark` is set.
+Three layers, all in `app.css`:
+
+1. **The palette.** Hex values, set per theme. `obs_design_test.go` measures them.
+2. **Semantic aliases.** These are what components use: `--surface`, `--accent` and the rest.
+3. **Scales.** Type, space, radius, size and motion.
+
+A component never names a hex value. A retune edits layer 1, and edits layer 2 only when a role should move to another palette entry.
 
 ### Colour
 
-| Token | Light | Dark | Use |
+The theme follows `prefers-color-scheme`. A reader can pick Light or Dark, which is saved in the `obs_theme` cookie for a year, or Auto, which clears the cookie. `?theme=light|dark|auto` sets the choice and links carry it, so a shared URL keeps its theme.
+
+Palette (both themes use the same names):
+
+| Token | Light | Dark | Role |
 |---|---|---|---|
-| `--bg` | `#f7f7f5` | `#161618` | page |
-| `--panel` | `#ffffff` | `#1d1d20` | top bar, inputs, buttons |
-| `--head` | `#eeeeeb` | `#26262a` | row hover |
-| `--rail` | `#eeeeeb` | `#161618` | the rail |
-| `--col` | `#eeeeeb` | `#1d1d20` | a board column |
+| `--bg` | `#f7f7f5` | `#161618` | the page (elevation 0) |
+| `--panel` | `#ffffff` | `#1d1d20` | surfaces: panels, tiles, inputs, buttons (elevation 1) |
+| `--head` | `#eeeeeb` | `#26262a` | the second surface: row hover, segmented-control track, form footer |
+| `--rail` | `#efefec` | `#121214` | the sidebar |
+| `--col` | `#eeeeeb` | `#1d1d20` | a board lane |
 | `--card` | `#ffffff` | `#26262a` | a board card |
-| `--sel` | `#e3e3df` | `#2e2e33` | the current item, hover in the rail and on buttons |
+| `--sel` | `#e3e3df` | `#2e2e33` | the selected item: current nav entry, target row |
 | `--fg` | `#1c1c1a` | `#ececea` | text |
-| `--muted` | `#5f5f58` | `#a5a59e` | secondary text |
-| `--line` | `#dcdcd7` | `#343439` | hairlines under headings and table heads |
-| `--line2` | `#e9e9e5` | `#2a2a2e` | hairlines between rows |
-| `--edge` | `#85857d` | `#6e6e76` | input and button edges |
-| `--honey` | `#b7791f` | `#f0b23a` | accent marks: the waits dot, the current screen's outline |
-| `--honey-fg` | `#85560c` | `#f0b23a` | accent text and the focus ring |
-| `--honey-bg` | `#f6ead2` | `#3a2e14` | text selection |
-| `--ok` | `#256b39` | `#6cc686` | success |
-| `--warn` | `#7a5000` | `#e8b64a` | held, pending |
-| `--bad` | `#a8221b` | `#ff8a80` | failure |
-| `--s0` | `#b7791f` | `#c98500` | first chart series (task, merged): honey |
-| `--s1` | `#2a78d6` | `#3987e5` | second chart series (judge): blue |
-| `--s2` | `#199e70` | `#199e70` | third chart series (planner): green |
+| `--muted` | `#5f5f58` | `#a5a59e` | secondary text, labels, table heads |
+| `--line` | `#dcdcd7` | `#343439` | borders of surfaces, the rule under table heads |
+| `--line2` | `#e9e9e5` | `#2a2a2e` | dividers between rows |
+| `--edge` | `#85857d` | `#6e6e76` | control edges (3:1 on every background) |
+| `--honey` | `#b7791f` | `#f0b23a` | the accent fill: primary button, current icon, waits dot |
+| `--honey-fg` | `#85560c` | `#f0b23a` | accent text: links, counts that wait for you, the focus ring |
+| `--honey-bg` | `#f6ead2` | `#3a2e14` | accent tint: the "waits for you" pill, a user turn, selection |
+| `--ok` / `--ok-bg` | `#256b39` / `#e4f2e7` | `#6cc686` / `#18291d` | success word and its tint |
+| `--warn` / `--warn-bg` | `#7a5000` / `#f8ecd2` | `#e8b64a` / `#2f2712` | held, pending, near a limit |
+| `--bad` / `--bad-bg` | `#a8221b` / `#fbe5e2` | `#ff8a80` / `#3a1c1a` | failure, down, past a limit, a destructive action |
+| `--s0` `--s1` `--s2` | `#b7791f` `#2a78d6` `#199e70` | `#c98500` `#3987e5` `#199e70` | chart series (see Charts) |
 
-The series colours are chosen per theme and validated as a set (see Charts). In light `--s0` is `--honey`; in dark the accent is too light for a filled bar, so the series takes a deeper step of the same hue. Status colours mean state only and always come with a word. Measured contrast: every text colour (`--fg`, `--muted`, `--honey-fg`, `--ok`, `--warn`, `--bad`) is at least 4.9:1 on every background above in both themes, and `--edge` is at least 3.2:1 on the page, the bar and the rail. `obs_design_test.go` holds the 4.5:1 and 3:1 floors.
+Semantic aliases: `--surface` (panel), `--surface-2` (head), `--sunken` (bg), `--nav-bg` (rail), `--selected` (sel), `--text`, `--text-2`, `--border` (line), `--divider` (line2), `--control` (edge), `--accent`, `--accent-text`, `--accent-bg`, `--on-accent`, `--focus`.
 
-### Type scale
+Honey is spent on four things: what waits for the reader, links, the current place, and the focus ring. Red is trouble only. The state tints exist for chips, flashes and the trouble banner, so a state can be a filled shape and not only coloured text.
 
-Families: `--sans` is `"Inter"` and `--mono` is `"JetBrains Mono"`, each followed by the system faces. Both ship in the binary as Latin subsets (`assets/obs/fonts/`, about 44 KB together): Inter as one variable file for weights 400 to 600, JetBrains Mono at 400 and 500. The `@font-face` rules open `app.css` with `font-display: swap`, and the content security policy has `font-src 'self'`. The system faces show while a file loads and for characters outside Latin. A font's address carries the start of its hash, so it is cached for a year; everything else stays `no-store`.
+Measured: every text colour (`--fg`, `--muted`, `--honey-fg`, `--ok`, `--warn`, `--bad`) is at least 4.5:1 on every background (`--bg`, `--panel`, `--head`, `--rail`, `--col`, `--card`, `--sel` and the four tints) in both themes, and `--edge` is at least 3:1 on the page. `TestObsShellContrastAA` holds this. Add any new background to its list.
+
+### Type
+
+Inter for text, JetBrains Mono for what is read character by character (ids, times, code). Both are bundled as Latin subsets and cached for a year (see "Fonts" in the constraints). The scale is fixed rem, with a ratio of about 1.15 (Operate mode: no fluid type).
 
 | Token | Size | Use |
 |---|---|---|
-| `--t-xs` | 0.6875rem | rail labels, table heads, card metadata |
-| `--t-s` | 0.75rem | section headings (600), controls, footnotes, counts |
-| `--t-m` | 0.8125rem | body text and tables, line height 1.5 |
-| `--t-l` | 0.875rem | the brand, the breadcrumb and its `h1`, names |
-| `--mono-s` | 0.6875rem | mono text |
+| `--t-xs` | 12px | labels, table heads, badges, sidebar group names, chart text |
+| `--t-s` | 13px | secondary text, controls, notes, the breadcrumb |
+| `--t-m` | 14px | body text and tables (line height 1.5) |
+| `--t-l` | 16px | section titles (`h2`), names, the lead sentence |
+| `--t-xl` | 20px | the page title (`h1`), a task's title |
+| `--t-2xl` | 24px | the value in a stat tile |
+| `--mono-s` | 12.5px | mono text |
 
-Nothing renders below 11px. Chart text stays 12px. Weights are 400, 500 for labels and 600 for names and headings. Numbers that line up use `font-variant-numeric: tabular-nums` and align right. Prose notes stop at 70ch.
+Weights: 400 for text, 500 for labels and controls, 600 for names, titles and values. Nothing renders below 12px. Tracking tightens slightly with size (−0.006em on body text, −0.015em on titles, −0.02em on stat values). Prose stops at 72ch. Numbers that line up use `font-variant-numeric: tabular-nums` and align right. No uppercase eyebrows.
 
-### Spacing, shape and motion
+### Space, size and density
 
-- Scale: 4, 8, 12, 16, 24, 32px (`--sp1` to `--sp6`). Inside a group 4 or 8. `--gut` is the page gutter and `--sec` the space above a section: 24px, and 16px below 1200px wide.
-- Table rows are 27px high with a 12px gap between columns.
-- Radius: 4px on inputs, buttons and cards, 5px on a board column, 0 elsewhere. No shadows.
-- Motion: one curve, `cubic-bezier(.2,.8,.2,1)`. Hover and focus ease colours in 100ms. A screen change is a cross-document view transition (`@view-transition { navigation: auto; }`): the old content fades out in 120ms and the new one fades in with 6px of rise in 160ms, while the rail and the bar stay still. Only colours, opacity and transform move, never a property that causes layout. All of it sits inside `@media (prefers-reduced-motion: no-preference)`.
+- Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 32px, 24px below 1200px and 16px below 900px.
+- Sizes: `--bar` is the 56px top bar, `--nav-w` the 232px sidebar, `--row` a 32px table row, `--ctl` a 32px control, `--ctl-s` a 28px compact control. A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
+- Content is capped at 1280px wide, except the board.
+
+### Radius and elevation
+
+- Radius: `--r1` 4px (badges, small controls, the focus ring), `--r2` 6px (buttons, inputs, segmented controls, cards), `--r3` 10px (panels, tiles, lanes, popovers), `--pill` (chips, counts, meters).
+- Elevation, without shadows (the stylesheet has no `box-shadow`, and a test holds that):
+  - Level 0 is the page (`--sunken`).
+  - Level 1 is a surface (`--surface` with a `--border` hairline).
+  - Level 2 is an overlay, the filters popover (`--surface` with a `--control` border).
+  - Selection is `--selected`. Hover inside a surface is `--surface-2`.
+
+### Motion
+
+One curve, `cubic-bezier(.2,.8,.2,1)`:
+
+- 100ms (`--d1`) for colour on hover and focus.
+- 160ms (`--d2`) for a screen change. This is a cross-document view transition: the content fades out in 120ms and rises 6px in 160ms, while the sidebar and the bar stay still.
+- 220ms (`--d3`) for the board's task panel.
+
+Only colour, opacity and transform move. There is one `transition:` rule in the file, and the test holds it.
+
+### Icons
+
+One authored set of 16px line icons, with a 1.5px stroke, round caps and `currentColor`. They live in an inline `<svg class="sprite">` at the top of `page.html` and are used with `<use href="#i-…">`. They are never a font, a CSS `url()`, an emoji or a Unicode glyph. A nav icon is a sibling drawn after its link, so the link's own text stays bare (screen readers and the tests read it). An icon is decoration (`aria-hidden`): the word next to it carries the meaning. Add a symbol in the same grid to add a page. Today the set is logo, home, board, spend, flow, machines, factories and limits. The logo's inner stroke is the one raw colour in markup (`#1c1c1a`, the on-accent ink), because a `<use>` copy cannot take a class from the page.
+
+### Theme and refresh
+
+- The theme switch is a segmented control: Auto, Light, Dark. The current choice is marked by `data-current` on the group and by its `aria-label` ("Theme: dark").
+- Live refresh (spec, to match the old UI): pages that show live state (Home, Board, Tasks, Spend, Flow, Machines, All factories) carry `<meta http-equiv="refresh" content="60">`. The top bar shows "Live, every 60 s · Pause". Pause is a link to the same URL with `live=off`, which drops the meta tag on that view.
+- A page with a form, a settings page, a task or goal detail and an error page never refreshes, because a refresh would discard typed input and a flash message (WCAG 2.2.1 needs the pause).
+
+## Components
+
+Each one has a class contract in `app.css`. A page combines these and adds nothing that looks new without adding it here first.
+
+### Sidebar navigation (`aside.side`)
+
+The sidebar holds, from the top:
+
+1. **The brand row**: the logo, `hivemill`, and the factory label.
+2. **Screens** (`nav.screens`, label "Screens"): entries in named groups (`p.grp`).
+3. **The scope tree** (`nav[aria-label="Factories and projects"]`): this factory with its open runs, its projects, and the hub's other factories. A honey dot means something waits.
+4. **The machines block** (`section.mach`): sessions against the cap as a bar, then each machine with memory, swap, disk and load.
+
+States:
+
+- An entry is a 30px row with a 16px icon and its name.
+- Hover is `--selected`.
+- The current entry has `aria-current="page"`, the `--selected` fill, weight 600 and a honey icon. There is no outline and no side bar.
+- A count on an entry (for example "Needs you 3") is a sibling `.n` pill, honey when it waits for the reader.
+
+Groups and entries, in order. Only routes that exist are rendered: a group with no built page is left out, never shown as "soon".
+
+| Group | Entries |
+|---|---|
+| Work | Home (agents), Board, Tasks, Goals |
+| Insights | Spend & tokens, Flow, Quality, Changelog |
+| System | Machines, All factories |
+| Settings | General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit |
+| Admin | later (organisation, members, roles, billing) |
+
+Today's labels stay until their page is rebuilt: Overview becomes Home, Spend becomes Spend & tokens, and Limits becomes General & limits. Once Settings has more than four entries, it folds into one "Settings" entry that opens a second-level list on the settings pages (the reference's settings layout), so the sidebar stays under about 14 rows.
+
+Below 900px the sidebar opens up. The brand and the screens become a strip above the page, with screens as a row that scrolls sideways (the group names are hidden). The scope tree and the machines move under the content, and the top bar stops sticking. This is CSS only, with one `nav`, so `aria-current` is never duplicated.
+
+### Top bar and page header
+
+The top bar (`header.top`) is 56px and sticky. From the left, it holds:
+
+- The breadcrumb (`div.crumb`): the factory, then the project or "all projects", then the trail, at 13px.
+- The page's `h1` at 20px.
+- The "N things wait for you" pill (`.you`, honey tint).
+- The live line with the render time.
+- The filters popover (`details.filters`).
+- The theme switch.
+
+The page header (`.phead`) sits under the top bar: a one-line description of the page in `--text-2` and the page's own actions on the right (`.acts`, at most one primary). A page with nothing to say leaves it out.
+
+### Panel (`section.panel`)
+
+A level-1 surface that holds one section. Its head (`.ph`) holds the section's `h2` at 14px/600, an optional count (`.n`) and, on the right, one link ("All goals") or one control (a segmented control). The body (`.pb`) has 12/16px padding. A table can sit directly in a panel: its first and last columns get the panel's padding, and its last row loses its divider.
+
+Do not put a panel inside a panel or inside a tile. Do not put a panel around a single sentence.
+
+### Stat tile (`.stats > .stat`; on Overview, `dl.nums`)
+
+- **Anatomy:** a label (`.k`, 12px/500 muted), one value (`.v`, 24px/600 tabular), an optional sub-line (`.sub`: a delta with its period, "+0.03 vs last 14 days", or a word such as "off" or "of 2 sessions") and an optional sparkline.
+- **Layout:** tiles sit in a grid of at least 148 to 168px per tile and wrap.
+- **States:** the value is honey (`.stat.you`) when it waits for the reader and red (`.stat.bad`) when it is trouble.
+- **Rules:**
+  - At most six tiles in a row.
+  - A tile shows a number the page explains elsewhere: each tile is a link to its table or carries its definition in the page's notes.
+  - A tile never holds prose.
+
+### Meter and gauge
+
+- **Meter** (`.meter` with `<meter>`). It shows a value against a limit: 5-hour and weekly usage, sessions of the cap, disk.
+  - **Anatomy:** a label, the bar (8px, a round track) and the value with its unit and a word ("38% · OK", "92% · near the stop").
+  - **Colour:** it comes from `low`, `high` and `optimum`, so the state is native. Green is optimum, amber is sub-optimum and red is even less good.
+  - **Threshold marks:** a limit tick is drawn by the server as an SVG line over the bar, because the CSP forbids inline positions.
+- **Gauge** (`svg.gauge`). A server-drawn half arc for one headline ratio, for example the first-try merge rate on Quality. It has a track, the value arc, and the number in the middle as SVG text. `.is-warn` and `.is-bad` change the arc's colour. Use one per page at most, and put a meter in its place in a list.
+- **Progress** (`<progress>`, 4px). A ratio inside a table cell (phase time, disk), with no state colour.
+
+### Sparkline (`svg.spark`)
+
+A server-drawn polyline, 24px high and at most 160px wide, inside a stat tile or a table cell beside its number. It has the `--s0` stroke, an optional `.area` fill in `--accent-bg` and an optional end dot. It has no axes and no labels. It only repeats a trend whose numbers are in a table on the same page or the next one. It has `role="img"` and an `aria-label` that states the trend in words ("Cost per day, last 14 days, rising").
+
+### Table with sort and filter links
+
+- **Rows:** 32px (`--row`) with hairline dividers, 12px muted heads and row hover in `--surface-2`. There is no zebra striping and no vertical rule, except `colgroup.rule` to separate totals.
+- **Numbers:** right-aligned and tabular. The total row (`tr.total`) has a stronger rule and weight 600.
+- **Sort:** a sortable head is a link that sets `?sort=<col>&dir=asc|desc`. The `th` carries `aria-sort`, and a drawn chevron shows the direction. Clicking the sorted column flips it.
+- **Filters:** a filter bar (`.fbar`) above the table.
+  - Its chips are links that set one query value each: All · Waiting on you · Working · Failed. The current chip has `aria-current` and is drawn inverted.
+  - Free filters go in a small GET form on the right (a text field and selects) with an Apply button.
+  - Every filter and sort lives in the URL, so a view can be shared and the back button works.
+- **Long tables:** paged with "Show 50 more" links (`?limit=`). Never an endless page.
+- **Wide tables:** they scroll inside their own focusable box (`div.scroll[tabindex=0][role=region][aria-label]`), never the page.
+
+### Chip (`.chip`)
+
+A 22px pill for a state or a category: `.ok`, `.warn`, `.bad`, `.you` (honey) and neutral. It may lead with a 6px dot. A chip always holds a word ("Held", "Failed", "On"). It is never a colour on its own, and it never wraps.
+
+### Policy-source badge (`.src`)
+
+A 20px outlined badge next to a setting's control that says where the value comes from:
+
+- `default`, the built-in value (neutral outline).
+- `factory`, set for this factory (`.src.set`, honey outline).
+- `project: <name>`, set for one project (`.set`).
+- `env`, set by an environment variable (neutral).
+- `locked`, set by an organisation policy (`.src.locked`, filled). The control beside it is then disabled, and the badge's title says who set it.
+
+A badge never replaces the value. A changed value also gets a "Reset to default" quiet button.
+
+### Button
+
+One shape, 28px compact or 32px (`.lg`), radius 6px and weight 500:
+
+- `.btn` (secondary) on a surface, with a control edge.
+- `.btn.primary` (honey fill, dark text). At most one per view, for the action the page exists for: Answer, Approve, Save.
+- `.btn.danger` (red text and edge, red tint on hover): Cancel run, Revoke key.
+- `.btn.quiet`, a button the size of a link, for secondary actions in rows.
+
+A button names its action with a verb and an object ("Approve merge", not "OK"). A link that navigates is an `<a>`, an action that changes state is a `<button>` in a POST form. Disabled is `aria-disabled` with a reason next to it.
+
+### Confirm step (`details.confirm`)
+
+An action that cannot be undone (cancel a run, revoke a key, delete a project) is a `<details class="confirm">`:
+
+1. The summary names the action in red ("Cancel run…").
+2. Opening it shows one sentence on what will happen and the real POST button ("Cancel T-204"), on a red tint.
+
+There is no modal and no script. An action that can be undone has no confirm step: it goes straight through and the flash offers Undo.
+
+### Flash message (`.flash`)
+
+The result of the last action, rendered once by the page the POST redirects to (post/redirect/get). A one-shot cookie carries it, never a query value someone could forge in a link.
+
+- It sits under the page header and stays until the next page. It is not a toast and it never fades on a timer.
+- `.flash.ok` is "Answer sent to the planner" and `.flash.bad` is "Could not save: the limit must be a number".
+- It carries `role="status"` (ok) or `role="alert"` (bad).
+- An error about a field also shows under that field (`.frow .err`).
+
+### Form row (`.rows > .frow`)
+
+A settings group is one surface (`.rows`) of rows. Each row has:
+
+- On the left, the label (`<label for>`, 500 weight) and one line of help (`.help`, 13px muted).
+- On the right (`.ctl`), the control, its unit and its source badge.
+- A validation error under the row.
+
+The group ends in a footer (`.foot`) with Save (primary) and Discard. Controls are native: `select`, `input[type=number|text]`, a checkbox styled as a switch through `appearance`. Below 900px the label stacks over the control. One form per group, so Save is never ambiguous.
+
+### Empty state
+
+- **In a table or list** (`.empty`): one muted line where the content would be. It says what is empty and what would appear there, with a link to the next step ("No task in this range. Show the last 90 days").
+- **For a page or panel with nothing yet** (`.empty-box`): a dashed box with a bold title, one sentence and one action ("No machines yet. Add this Mac with `hivemill machine add`" plus a Copy command button once copy exists). On a single Mac the Machines page never shows an empty box: it shows the "This Mac" card.
+- **Rules:** never a bare "nothing here". Never the same empty sentence repeated across six lanes: fold the empty lanes and say once "4 lanes are empty".
+
+### Banner
+
+A recommendation is one line behind a honey dot (`.banner`). Real trouble (`.banner.is-trouble`) is a full hairline box in `--warn` on `--warn-bg`. Never a bar down one side.
+
+### Tabs and segmented control
+
+- **Tabs** (`nav.tabs`) switch between views of one page, as links with `aria-current`. Each tab carries a count pill: honey when it waits for you, red when it is trouble.
+- **Segmented control** (`.seg`, `.theme`) chooses among two to five options of one setting (group by, range, theme). The current option is raised onto `--surface`.
 
 ## Pages
 
-### Shared shell
+Each page states its question, its route, its layout and the data it shows.
 
-- A 200px rail, fixed while the content scrolls, with three blocks. "Factories and projects": this factory (its `obs_label`, else "This factory") with its open runs, then its projects, each a link that narrows the current screen to it (or opens the board from a screen with no project filter) with its count of open runs. The hub's other factories follow as links to their own dashboards. A honey dot marks what has a held run or an open question. "Screens": Overview, Board, Spend, Flow, Machines, Limits, and All factories when there is a hub; the current one has a honey outline and `aria-current="page"`. "Machines", at the bottom: each machine's running sessions of `max_concurrent` as a meter, and its available memory.
-- A 40px top bar: the breadcrumb (factory, then the project or "all projects", then the page's `h1`; a drill-down page lists its project and goal), "N things wait for you" in honey linking to Overview when the summary counts any, the render time, the filters and the light and dark links. The filters (project, range, machine, harness) are a `<details>` named "Filters" that shows the range and opens the same GET form as before.
-- The rail's numbers come from the cached summary (`/api/obs/v1/summary`) and the hub's last answers, so a page probes no machine and waits for no peer.
-- Below 900px the rail is a block above the content and the bar is not sticky. Wide tables and the board scroll inside their own box, never the whole page.
-- Tables: hairline row separators, small muted heads, row hover, no zebra, no vertical rules.
-- `<details>` has a drawn chevron that turns when it opens.
-- Charts follow the Charts section below.
-- A banner is a recommendation, so it is one calm line of text behind a honey dot. Only real trouble (on Spend: polling above half of the money) gets a full hairline border and the `--warn` colour. Never a bar down one side.
-- A choice between views of one table (Spend's "Group by") is a segmented row of links, built like the theme links; the current one has `aria-current` and the `--sel` background.
+- **Data labels.**
+  - *summary*: the cached `/api/obs/v1/summary`.
+  - *events*: the event logs (this machine's and the pulled ones).
+  - *DB*: the factory DB, read through the store API.
+  - *config*: `hivemill config`.
+  - *new*: data the console does not read yet. Each *new* item is a separate decision before it is built.
+- **Rules for every page.**
+  - The page title is the sidebar entry's name.
+  - The live pages refresh as in "Theme and refresh".
+  - Scope (factory and project) comes from the sidebar's tree and stays in the URL.
 
-### Now
+### Work
 
-Question: what needs me, and what is running?
+#### Home (agents), `/`
 
-- Built as Overview: one sentence and six figures (working, in CI, held, needs you, spent today, planner), then four tabs as links with counts: Needs you (`/`), Worth a look (`?tab=look`), Activity (`?tab=activity`: Running, Planner, Machines) and Results (`?tab=results`: today's merges, Projects). The open tab has `aria-current="true"`.
-- With one row or none, Needs you also shows the first three Worth a look rows and a link to that tab.
-- An empty tab or table is one sentence: what is empty and what would show there.
-- Projects keeps its total row. Its explanatory footnote moves into a `<details>` block, and "(N pending)" gets a visible note, not only a `title` tooltip.
+Question: what needs me, and what are my agents doing?
 
-### Spend
+1. **Needs you** (a panel, first, always). The inbox of questions and held runs, oldest first. Each row has:
+   - The task id and title, the reason clamped to two lines, and the age in honey.
+   - The project and the full question behind a disclosure.
+   - The actions on the right: **Answer** (an inline `<details>` with a textarea and a primary "Send answer"), **Approve merge** for a held run (primary), Open PR (secondary) and Dismiss (quiet).
 
-Question: where did the money go?
+   Data: *summary* and *DB* (asks). Writes: *new*.
+2. **Agents by state**: three groups as panels, in this order:
+   - **Waiting on you**: agents blocked on the inbox above, with a count.
+   - **Working**: each agent as a row with its role chip (boss, planner, worker, judge), name, task, machine, time in state, cost so far, and a sparkline of its tokens over the session.
+   - **Idle**: agents with no work, folded behind "N idle".
 
-- The page opens with the total for the range as one bold line of text, not a tile, and under it the cost per merged PR, today's cost and the sessions with no cost yet.
-- Then "Cost per day, by role": the takeaway sentence, the legend with each role's cost, the chart, and its values behind "Values per day".
-- Then "Cost by goal" (or task, model, machine): the "Group by" choice and the table. A goal or task row shows its title next to its id, for the goals and tasks of this factory's own DB. The total row is set apart by a stronger rule and weight.
-- The cost of sessions that belong to no task is a quiet note under the table.
+   A filter bar of role chips (All · Boss · Planner · Workers · Judges) sits on top. Data: *summary*, *events*, and the session's tokens (*new*: per-session token series).
+3. **Today**: six stat tiles: Working, In CI, Held, Needs you, Spent today with a 7-day sparkline, and Planner (on/off, or lost). Data: *summary*.
+4. Empty: "Nothing needs you. A question or a held run shows here." On a fresh install: "No agent has run yet. Start one with `hivemill run`" in an empty box.
 
-### Flow
+#### Board, `/board`
 
-Question: what is stuck, and which stage is slow?
+Question: where is every open task? Six lanes (Queued, Working, In CI, To merge, Held for you, Done today).
 
-- Order stays: Stuck now, Time per stage, Merged per day.
-- Stuck rows lead with the task link and the time in stage.
-- Time per stage separates the held and total columns with a rule. The stage meanings move directly under its heading.
+- Cards are folded by the reason they wait, and a card opens its task as a panel beside the lanes (`?t=`); built.
+- v2 changes: empty lanes fold into one narrow column that says "4 lanes are empty", the held lane carries the Approve button on each card, and the project filter chips sit above the lanes.
+- Data: *summary* and *events*.
 
-### Machines
+#### Tasks, `/tasks`
 
-Question: is the data fresh from every machine?
+Question: find any task and see its state.
 
-- It stays a section of Now at `/#machines`; no new route.
-- Columns stay: machine, source, newest event, pulled. Add an age beside each timestamp and the word "stale" (in `--warn`, next to the age) past a limit of 30 minutes (`obsStaleAfter`). A row with no time shows neither.
+- A sortable, filterable table:
+  - **Columns:** id, title, state chip, project, goal, agent (role and machine), attempts, time in state, cost, updated.
+  - **Filter chips:** All · Open · Waiting on you · Failed · Merged.
+  - **Form filters:** project, goal, machine, harness, a text search on id and title.
+  - **Sort:** any column. The default is "updated, newest first".
+- Pages of 50.
+- A row links to the task page.
+- Data: *events* and *DB* (titles).
 
-### The /task/T-x trace page
+#### Task, `/task?k=`
 
-The real route is `/task?k=<key>`, and it does not change.
+The trace page (built; see "The task trace page" below). v2 adds Approve, Answer and Cancel run (with a confirm step) to the head when the task is held or open.
 
-Question: what happened to this task, and what did it cost?
+#### Goals, `/goals` and `/goal?g=`
 
-The page is a flow of four answers, built (`obs_trace_page.go`, the `task` template in `drill.html`):
+- **Index.** A tree, the old UI's goal tree:
+  - Each goal is a row with its id, title, priority chip and harness chip, a progress meter of tasks done out of total, criteria met out of total, "needs you N" in honey, and last activity.
+  - Its sub-goals or teams are rows under a disclosure, each with its lead, its state chip ("Running", "not running") and its counts.
+  - Goals that need the reader sort first.
+- **Detail.**
+  - The head: the goal's title and state sentence, its criteria as a checklist (met in `--ok` with a word), and its tasks as the Tasks table pre-filtered to the goal.
+  - Then cost by task as a small table.
+- Data: *DB* (goals, criteria) and *events*.
 
-1. **What is it, what state is it in, does it need me.** The id in mono and the title; one state sentence whose first part carries the colour and a word (held is `--warn`, failed or past a limit is `--bad`, merged is `--ok`), then the reason, clamped to three lines; "Open PR N" as the one button; project, goal with its title, machine and harness on one quiet line. Under it at most five facts as label and sentence (cost, attempts, gate, judge and CI, criteria), and one line of links down the page.
-2. **Where did the time and money go.** Phases: one row each for build, gate, CI, judge and merge (and held when it happened), with the time, a 3px `<progress>` bar relative to the longest phase, the cost and a sentence. A phase the task never reached says "not reached". The bar of the phase the task is in is honey. Time between attempts is not counted.
-3. **What happened.** Steps under their attempt. A new attempt starts at each dispatch or resume; attempts are `<details>`, newest first, only the latest open, and a closed one says when, how long, how many steps and how it ended. A step is one line: time, phase (shown where it changes), sentence. Equal steps in a row are one line with a count. Trouble is red. A step longer than two lines is clamped and opens in place. A prompt opens its text in an 80ch mono block that scrolls after 420px.
-4. **Reference.** Sessions as one table (role, model, machine, started, took, cost, tokens as one number), then the trace id, a link to the JSON and the raw events closed under "All events (N)".
+### Insights
 
-Patterns this page adds:
+#### Spend & tokens, `/spend`
 
-- **State sentence.** A page about one thing starts with its state as a sentence, not a list of fields. Colour sits on the first part only and always with the word.
-- **Attempt disclosure.** A long history is cut where the work restarted; the summary line of a closed part must say how it ended.
-- **Clamp with the full text in reach.** Text is clamped only when the whole text opens in place (`details.long`). A text cut on the server ends in "…".
-- **What the skills changed here.** ui-ux-pro-max: clamp only with an expand path, long tokens wrap with `overflow-wrap`, a wide table scrolls in its own named box, colour never without a word. impeccable (Operate mode): the flow was written down before the code, state and step wording went through its clarify pass, and its critique rubric scored the first render 25 of 36 and the final one 31 of 36. The 44px touch target and the 16px body size were not adopted, to keep the density.
-- **Jumps.** A link in the head goes to a row's anchor when the row is in the open attempt, and to the attempt when it is closed, so it works in every browser. The target row is tinted with `--sel`. Jumps scroll smoothly for those who have not asked for less motion.
-- Breadcrumbs keep project, goal, task. The project, goal and session drill pages follow the same table and list rules.
+Question: where did the money and the tokens go, and how close are the limits?
+
+1. **Limits now**: two meters, 5-hour usage and weekly usage, each with its stop threshold as a tick, the reset time and the age of the reading. "No reading" says why and links to Limits. Data: *summary* (usage readings).
+2. **Totals**: stat tiles for cost in range with a sparkline, tokens in range, cost per merged PR, cache read share, and requests.
+3. **Cost per day, by role**: the built chart (see Charts).
+4. **Breakdown**: a segmented control (By goal · task · agent · model · machine) over one table. Its columns are tokens, share, in/out, cache read and write, requests, cost, and a total row (built for goal, task, model and machine; agent is *new*).
+5. **Waste**: a panel with the polling estimate (built), plus sessions that ended with no merged work and the cost of failed attempts, each with its share of the total and a link to the rows. A share above the banner threshold gets the trouble banner.
+
+#### Flow, `/flow`
+
+Question: what is stuck, and which stage is slow? Order (built): Stuck now, Time per stage, Merged per day.
+
+v2 adds:
+
+- A stage summary above the per-task table: median and 90th percentile per stage, as a small table with a sparkline per stage.
+- The per-task table becomes the Tasks table component: sortable by any stage, filterable by outcome, in pages of 50. It is no longer one table of every task in the range.
+
+#### Quality, `/quality`
+
+Question: is the work getting better?
+
+- Four stat tiles with deltas against the previous period: rejections per merged PR, first-try merge rate (as the page's one gauge), CI-blocked merges, and median attempts.
+- Then "Bouncing now": tasks on their second or later attempt, as a list with the rejection count.
+- Then two tables: by team or goal (merged, rejections, rejections per merged PR), and rejections by source (reviewer, QA, judge, CI, gate) with a progress bar for each.
+- Then merged per week as a bar chart.
+- Data: *events*.
+
+#### Changelog, `/changelog`
+
+Question: what shipped? Merged PRs grouped by day, newest first. Each row has the PR number and title, the goal, the task and the cost. A filter by project and goal. Data: *events* and *DB*.
+
+### System
+
+#### Machines, `/machines`
+
+Question: is every machine healthy and fresh?
+
+- One card per machine, each a panel with:
+  - The name and a state chip (Online, Down, Stale).
+  - Meters for sessions of its slots, memory free, disk and load.
+  - What runs there, as task links.
+  - Last seen with its age.
+  - The machine's environment (OS, harnesses) under a disclosure.
+- **A single Mac** shows one card named "This Mac", with no hub language and no "add a machine" nag. A quiet line under the card says how to add one.
+- Data: *summary* and *events*. The environment is *new*.
+
+#### All factories, `/all`
+
+Question: across factories, what needs me? Built: the Needs you table, then the factories table. v2 turns the factories table into a table with sort and filter links, and gives each factory row a state chip and a cost sparkline.
+
+### Settings
+
+Every settings page has the same layout:
+
+- The settings sub-nav (General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
+- A page header with one line of purpose.
+- Then one or more form-row groups, each with its own Save.
+- Every row carries a policy-source badge.
+- A change posts, redirects back with a flash, and writes an audit entry.
+- Until the write paths exist, a page renders the same rows read-only, with the `hivemill config` command as the row's help. That is today's Limits page.
+
+| Page | Rows (examples) | Data |
+|---|---|---|
+| General & limits | factory label, money caps (per task, per project per day, weekly), usage stops (5-hour, weekly), capacity (sessions, waiting runs, CI jobs), patience timers, housekeeping | *config* (built read-only as `/limits`) |
+| Projects | a table of projects (name, repo, default branch, open runs, cost 7d, state); a project page with its overrides of the factory limits, each badged `project` | *DB*, *config* |
+| Machines & environments | a table of machines (role, slots, harnesses, last seen) with Add and Remove (confirm); per machine: slots, memory floor, environment variables (names only) | *config*, *summary* |
+| Agents | the roles (boss, planner, worker, judge): model, harness, effort, concurrency, prompt files, each with its source badge | *config* |
+| Review bot | on/off, which PRs, the rubric file, the auto-merge tier | *config* |
+| Guardrails | the guard rules (blocked commands, paths, privilege words) as a table with on/off, the scrub terms file, the redaction status | *config* |
+| Connectors / MCP | MCP servers as a table (name, transport, scope, state chip), Add (form) and Remove (confirm) | *new* |
+| Skills & plugins | installed skills (name, version, source, pinned commit), Update and Remove | *config* (`kit/skills.json`) |
+| API keys & secrets | names, scope, created, last used, and a masked value. Create shows the value once in a flash; Revoke has a confirm step. Values are never rendered after creation. | *new* |
+| Integrations | GitHub, chat and issue tracker connections, with a state chip and Connect/Disconnect | *new* |
+| Notifications | what notifies whom: needs-you, failures, budget near, digest. Each has a channel select. | *new* |
+| Audit | a table of every change (when, who, what, old → new, source), with filters by area and person. Read-only, paged. | *new* |
+
+### Admin
+
+Later: organisation, members and roles, policy locks (what makes a `locked` badge), billing. It reuses the table, form-row and badge components unchanged.
+
+### The task trace page
+
+Built (`obs_trace_page.go`, the `task` template in `drill.html`); kept from v1. The route is `/task?k=<key>`. Question: what happened to this task, and what did it cost? The page answers four things in order:
+
+1. **What it is, its state, and whether it needs me.**
+   - The id in mono and the title.
+   - One state sentence whose first part carries the colour and a word: held is `--warn`, failed or past a limit is `--bad`, merged is `--ok`.
+   - "Open PR N" as the one button.
+   - Project, goal, machine and harness on one quiet line.
+   - At most five facts, then one line of links down the page.
+2. **Where the time and money went.** One row per phase, each with the time, a 4px bar relative to the longest phase, the cost and a sentence. The bar of the current phase is honey. A phase the task never reached says "not reached".
+3. **What happened.**
+   - Steps under their attempt. Attempts are `<details>`, newest first, with only the latest open. A closed attempt says when, how long, how many steps and how it ended.
+   - Equal steps in a row become one line with a count. Trouble is red.
+   - Long steps and prompts open in place.
+4. **Reference.** The sessions table, the trace id, a link to the JSON, and the raw events behind "All events (N)".
+
+Patterns it adds:
+
+- **State sentence.** It opens the page.
+- **Attempt disclosure.** History is cut where the work restarted.
+- **Clamp with the full text in reach.** Text is clamped only when the whole of it opens in place.
+- **Jumps to anchors.** They work whether the target is in an open or a closed attempt.
 
 ## Charts
 
-The per-day charts of Spend and Flow are one builder, `barChart` in `go/internal/hm/obs_chart.go`. Its rules, in the order they were decided (form first, colour last):
+The per-day charts of Spend and Flow use one builder, `barChart` in `go/internal/hm/obs_chart.go`. Its rules, in the order they were decided (form first, colour last), are kept from v1:
 
 - **Form.** Days on one shared axis, so thin bars: stacked by role on Spend, one series on Flow. One y axis, never two.
 - **Words first.** One sentence above the chart says what it shows: the role with the largest share and the highest day.
-- **Marks.** A bar is at most 24px wide, grows from the baseline, and has 4px rounded corners at the data end only. Stacked segments are separated by a 2px gap of the page's colour, never by a stroke. No frame, no panel, no shadow.
-- **Axes.** Hairline gridlines in `--line2`, a baseline in `--line`, no vertical axis line and no tick marks. The y axis has at most five labels on round numbers in one style: whole dollars in full below $10,000 (`$500`, `$1,000`), `k` on an axis that reaches it (`$20k`), cents only when the steps need them, whole numbers for counts. The left margin is sized to the widest label, so none is clipped. Dates read `26 Nov`, about one every 56px, and the newest day is always labelled.
-- **Labels.** One direct label, on the highest day. The axis, the hover text and the table carry every other value. Text is `--fg` or `--muted`, never a series colour, 12px with tabular figures.
-- **Legend.** Two or more series get a legend above the chart: a 10px mark beside the role's name and its cost in the range. The order is fixed (task, judge, planner), so a role keeps its colour when another has no cost. One series gets no legend: the heading names it.
-- **Empty days.** The days before the first value are not drawn, though never fewer than 14 days, and a note under the chart says so. A short run keeps 44px per day instead of spreading over the full width. The table keeps every day. With no value at all there is no chart, only a sentence and a link to a wider range.
-- **Hover.** There is no script, so each day is a group with an SVG `<title>` ("27 Nov 2026: $728.69 (task $623.40, judge $66.21, planner $39.08)") and a transparent hit area as wide as the day's slot and taller than the plot, which tints on hover. Hover only repeats what the table says.
-- **Table.** Each chart has its values in a table behind a `<details>` block right under it.
-- **Size.** The SVG is drawn at its own pixel size, at most 760px wide, so its text never scales. It does not scroll at 1100px; in a narrower window it scrolls inside its own named, focusable box.
-- **Colour.** The series are a categorical set in a fixed order, chosen per theme and checked with the dataviz skill's `validate_palette.js` against the page background, all pairs: light `#b7791f`, `#2a78d6`, `#199e70` on `#f7f7f5` and dark `#c98500`, `#3987e5`, `#199e70` on `#161618`. Both pass the lightness band, the chroma floor, colour-blind separation (worst pair 9.4 light, 8.4 dark, target 8), the normal-vision floor (18.3 and 19.8, floor 15) and 3:1 against the page. Run it again before changing a series colour. Red, `--ok` and `--warn` are never series colours.
+- **Marks.** A bar is at most 24px wide, grows from the baseline, and has 4px rounded corners at the data end only. Stacked segments are separated by a 2px gap of the page's colour. No frame, no panel, no shadow.
+- **Axes.**
+  - Hairline gridlines in `--line2`, a baseline in `--line`, no vertical axis line and no ticks.
+  - The y axis has at most five labels on round numbers: whole dollars below $10,000 and `k` above, cents only when the steps need them.
+  - The left margin is sized to the widest label.
+  - Dates read `26 Nov`, about one every 56px, and the newest day is always labelled.
+- **Labels.** One direct label, on the highest day. Text is `--fg` or `--muted`, 12px with tabular figures.
+- **Legend.** Two or more series get a legend above the chart, with each role's cost. The order is fixed (task, judge, planner).
+- **Empty days.** The days before the first value are not drawn, though never fewer than 14 days, and a note says so. With no value at all there is no chart, only a sentence and a link to a wider range.
+- **Hover.** Each day has an SVG `<title>` and a transparent hit area that tints on hover. Hover only repeats what the table says.
+- **Table.** Each chart has its values in a table behind a `<details>` right under it.
+- **Size.** The SVG is drawn at its own pixel size, at most 760px wide. In a narrower window it scrolls inside its own named, focusable box.
+- **Colour.** The series are a categorical set in a fixed order, checked with the dataviz skill's `validate_palette.js` in both themes:
+  - Light: `#b7791f`, `#2a78d6`, `#199e70` on `#f7f7f5`.
+  - Dark: `#c98500`, `#3987e5`, `#199e70` on `#161618`.
+
+  Both pass colour-blind separation (worst pair 9.4 light, 8.4 dark) and 3:1 against the page. Run the validator again before changing a series colour. `--ok`, `--warn` and `--bad` are never series colours.
+- **New charts.** Sparklines, meters, gauges and the Quality weekly bars use the same series tokens, text sizes and rules.
 
 ## States
 
-### Empty
-
-Say what is empty and why, in one muted line where the content would be. Keep today's wording and add the next step where one exists:
-
-- Tables: "no task in this range" plus a link to a wider range.
-- Charts: a message in place of an empty frame.
-- Machines (the Now section and the page) and Timeline: one muted line that says what is empty and why, with the next step (built).
-
-### Loading
-
-Pages are rendered whole on the server, so the browser's own loading indicator is the loading state. No skeletons and no spinners. No auto-refresh is added.
-
-### Error
-
-- Unknown page, task or session: keep the 404, show the message in `--bad` inside the shell, and link back to Overview.
-- Load failure: built. An HTML page answers 500 in the same shell with what failed (the same `obs: <err>` text as before, in `--bad`), "reload to retry" and a link to Overview. A JSON route keeps its plain-text error, and a shell that cannot render falls back to the plain-text 500.
-- A render failure mid-page stays visible and is never styled to look like empty data.
+- **Empty**: see the empty state component. Every table, list, chart and page has its own sentence and next step.
+- **Loading**: pages render whole on the server, so the browser's indicator is the loading state. No skeletons and no spinners.
+- **Error**:
+  - An unknown page, task or session is a 404 in the shell, with the message in `--bad` and a link back to Home.
+  - A load failure is a 500 in the shell with the `obs: <err>` text, "reload to retry" and the link home (built).
+  - A failed action redirects with a `.flash.bad` and keeps the typed values.
+  - A render failure stays visible and never looks like empty data.
 
 ## Accessibility
 
-- Targets are WCAG AA: 4.5:1 for body text, 3:1 for large text and for control edges.
-- The token colours are measured (see Colour). Chart series are at least 3:1 against the page in both themes, measured by the palette validator (see Charts).
-- Colour is never the only signal: outcomes, warnings and series also carry a word or a legend label.
-- A 2px `--honey-fg` `:focus-visible` outline on every link, input and button.
-- A "skip to content" link, one `main`, the rail's blocks as named `nav` landmarks, headings in order, `th` with `scope`, labelled filters, and SVG charts with `role="img"` and a label.
-- Scrolling table wrappers are focusable and named. Click targets are at least 24px high.
-- Zoom to 200% keeps content usable.
-- Reduced motion: every transition and the view transition are declared inside `@media (prefers-reduced-motion: no-preference)`.
+- WCAG 2.2 AA:
+  - 4.5:1 for text, 3:1 for large text and control edges, measured per theme (see Colour).
+  - Colour is never the only signal.
+  - A 2px `--honey-fg` `:focus-visible` outline on every link, input and button.
+- **Structure.**
+  - A skip link and one `main`.
+  - Named `nav` landmarks: Screens, Factories and projects, Breadcrumb.
+  - Headings in order and `th` with `scope`.
+  - Sortable heads with `aria-sort` and filter chips with `aria-current`.
+  - Labelled controls (a visible `<label>`, never a placeholder alone).
+  - Errors next to their field, and the flash in a live role.
+- **Targets.** At least 24px everywhere, and 36 to 44px for nav and buttons on a phone. Zoom to 200% keeps content usable. Wide tables scroll in their own named, focusable box.
+- **Motion.** Every transition and the view transition are declared inside `prefers-reduced-motion: no-preference`. The 60 s refresh has a pause.
 
 ## Constraints
 
-- Read-only: only GET and HEAD, loopback only, no action that writes. The filter form stays a GET.
-- Works without script where it does today, which is everywhere. Use links, forms and `<details>`.
-- The content security policy stays: no script, no inline style, nothing from another origin. The bundled fonts load under `font-src 'self'`.
-- Go `html/template` and the one embedded stylesheet. No framework, no build step, no icon library.
-- No new data collection. An addition that needs a value the page does not already load is a separate decision.
+- **No JavaScript, no framework, no build step.** Go `html/template` and one embedded stylesheet. Icons are the inline sprite.
+- **CSP:** `default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. No inline style attribute anywhere, including SVG. A server-drawn SVG uses presentation attributes and classes.
+- **Fonts:** Inter (variable, 400 to 600) and JetBrains Mono (400, 500) as Latin subsets under 64 KB, opened by the `@font-face` rules at the top of `app.css`, cached for a year by content hash. The system faces show while a file loads.
+- **Writes (spec).** Today every route answers GET and HEAD only, and the tests hold that. The v2 write paths are a separate, security-reviewed decision. Proposed shape:
+  - POST-only routes under `/act/`.
+  - A per-session CSRF token in a hidden field, checked against an HttpOnly cookie.
+  - The same loopback or listen rules as the pages.
+  - Post/redirect/get with the flash cookie.
+  - An audit entry for every change.
+  - No action through GET.
+- **No new data collection without a decision.** Items marked *new* in Pages are that decision.
 
-## UI skills
+## Review checklist
 
-The three skills registered in `kit/skills.json`. Only taste-skill was installed in the session that wrote this. For the other two, the guidance files were read at the registered commits; nothing was installed or run.
+Reviewers mark each line met or not met for the page under review. Sources: ui-ux-pro-max (UX), impeccable (Operate mode, craft floor), taste-skill (secondary check).
 
-- **ui-ux-pro-max** (read, not run): the 12px floor, the data table behind each chart, colour never alone, focus outlines, the skip link, empty states with a next step, and 24px targets. Its 16px body size was not adopted, to keep table density.
-- **taste-skill** (loaded; it says dashboards are outside its scope, so only general rules were used): the design read and dials, one accent, one radius rule, no cards at high density, the neutral light page instead of cream, and keeping navigation, URLs and brand.
-- **impeccable** (read, not run): the fixed rem type scale with a small step ratio, no uppercase eyebrow headings, no side-bar banners, no hero-metric tiles, more space above headings than below, and 150ms state-only motion.
+| # | Rule | Source |
+|---|---|---|
+| 1 | Text contrast at least 4.5:1, large text and control edges at least 3:1, in both themes; any new background added to the contrast test | ui-ux-pro-max §1, impeccable |
+| 2 | Colour is never the only signal: every state has a word, a chip label or a legend entry | ui-ux-pro-max §1, §10 |
+| 3 | Every link, button and input shows the 2px focus ring, and the tab order follows the visual order | ui-ux-pro-max §1 |
+| 4 | Every control has a visible label, never a placeholder alone; errors sit next to their field | ui-ux-pro-max §8 |
+| 5 | Targets at least 24px; nav and buttons 36 to 44px on a phone; 8px between targets | ui-ux-pro-max §2 |
+| 6 | No text under 12px; body 14px; prose under 72ch; numbers tabular and right-aligned | ui-ux-pro-max §6, impeccable type |
+| 7 | Uses tokens only: no hex, px font size or radius outside the token blocks | ui-ux-pro-max §6, impeccable theming |
+| 8 | Works at 390px with no horizontal page scroll; wide tables scroll in their own named box | ui-ux-pro-max §5 |
+| 9 | Motion only on colour, opacity and transform, 100 to 220ms, all inside reduced-motion: no-preference | ui-ux-pro-max §7, impeccable motion |
+| 10 | Each page answers one question first; the title is the sidebar name; more space above a heading than below | impeccable hierarchy |
+| 11 | Empty states say what is empty, why, and the next step; no repeated empty sentences | ui-ux-pro-max §8, impeccable states |
+| 12 | Every interactive component has default, hover, focus, active, disabled and error states | impeccable Operate |
+| 13 | One primary button per view; buttons are verb plus object; destructive actions use the confirm step | ui-ux-pro-max §8, impeccable |
+| 14 | No nested surfaces; no card holding one sentence; no panel around a lone number | impeccable craft floor |
+| 15 | No eyebrow labels, gradient text, glass, side-stripe borders, emoji or glyph icons, or shadows | impeccable craft floor, taste-skill |
+| 16 | Stat tiles, sparklines, meters and gauges carry data the page also states as a number and a word | impeccable craft floor (override, see below) |
+| 17 | Sort, filter, tab and range live in the URL; the back button and a shared link restore the view | ui-ux-pro-max §9 |
+| 18 | Nav entries for unbuilt pages are absent, not "soon"; `aria-current` appears exactly once | ui-ux-pro-max §9 |
+| 19 | No script, no inline style, nothing from another origin; the CSP header is unchanged | constraints |
+| 20 | Light and dark screenshots at 1440 and 390 of demo data are attached to the PR | impeccable verify |
 
-The charts and the Spend page were then redone with the dataviz skill (its procedure, mark specs and palette validator, see Charts), ui-ux-pro-max (its chart and number rules: a table behind each chart, a legend near the chart, quiet gridlines, grouped digits) and impeccable in its Operate mode (familiar controls, one vocabulary for the same control, no tile for the total).
+Adopted and rejected:
+
+- **ui-ux-pro-max.**
+  - Adopted: the 12px floor, labels, inline errors, URL-driven filters, the confirm step for destructive actions, "no auto-dismiss for errors" (the flash is not a toast), and a table behind each chart.
+  - Not adopted:
+    - Its `--design-system` suggestion (IBM Plex from Google Fonts, a green accent, GSAP scroll reveals, a landing-page pattern). It does not fit a console and breaks the CSP and the bundled-fonts rule.
+    - The 16px body size. 14px keeps table density.
+    - 44px targets everywhere on desktop. 44px applies on phones only.
+- **impeccable.**
+  - Adopted: Operate mode, a fixed rem scale with about a 1.15 ratio, restrained colour with one accent, standard nav patterns, the state vocabulary, and the detector's tiny-text and flat-hierarchy findings, now fixed.
+  - Overridden by the brief: its craft floor refuses sparklines and "the hero-metric template". The owner asked for stat tiles, sparklines and gauges at parity with the old UI. They are kept as data-bearing components under rule 16.
+  - Accepted warning: "Inter is overused". The face is bundled and pinned by the fonts test, and Operate mode favours a familiar sans. A face change is a token edit if the reference screenshots ask for one.
+- **taste-skill.** Secondary only. It targets marketing sites, so only its general rules were used: one accent, one radius scale, one button pair, no violet, no fade-in on scroll, no emoji.
