@@ -309,6 +309,11 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
+	if req.Method != http.MethodGet && req.Method != http.MethodHead { // a hub has no console: it never writes
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "read-only", http.StatusMethodNotAllowed)
+		return
+	}
 	if serveObsAsset(w, req) {
 		return
 	}

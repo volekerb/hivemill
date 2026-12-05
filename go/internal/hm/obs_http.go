@@ -19,7 +19,8 @@ import (
 	"time"
 )
 
-// `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
+// `hivemill obs`: a dashboard, read-only without sign-in (the console under /settings and /act writes after
+// `hivemill console login`, obs_console.go), on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
 // nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines, Limits) and the machines
 // (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
 // owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
@@ -41,7 +42,7 @@ func ObsListen(flagHost, cfgHost string, stderr io.Writer) (string, error) {
 		return "", err
 	}
 	if !loopbackHost(host) {
-		fmt.Fprintf(stderr, "WARNING: hivemill obs listens on %s: the page is read-only but readable by anyone on that network\n", host)
+		fmt.Fprintf(stderr, "WARNING: hivemill obs listens on %s: anyone on that network can read the pages without sign-in; /settings and /act change settings only after 'hivemill console login'\n", host)
 	}
 	return host, nil
 }
@@ -97,6 +98,7 @@ type obsServer struct {
 	boards  map[string]*Board
 	capsWhy string // why dispatch is held, read at capsAt
 	capsAt  time.Time
+	mgate   gateCache // the Machines page's caps reading, kept a minute (obs_machines_v2.go)
 
 	pollMu   sync.Mutex
 	pollScan sync.Mutex           // one transcript scan at a time
@@ -258,9 +260,10 @@ type sourceLine struct {
 
 type obsPage struct {
 	Kind       string
-	Section    string // sidebar entry: now, spend, flow, machines, limits
-	Theme      string // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
-	PFilter    string // header project filter ("" = all)
+	Section    string       // sidebar entry: now, spend, flow, machines, limits
+	Theme      string       // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
+	Console    *consoleView // a /settings page (obs_console.go)
+	PFilter    string       // header project filter ("" = all)
 	Projects   []string
 	Sel        url.Values // the request query, for links that keep the page's selection
 	NowPg      *NowPage
@@ -505,20 +508,25 @@ func eventSummary(e Event) string {
 	return truncate(strings.Join(parts, " "), 400)
 }
 
-// obsGuard sets the headers of every answer and refuses what obs never serves: a method that is not GET or HEAD, and
-// a Host that is not loopback (or, bound wide, an IP literal). false: the answer is written.
+// obsGuard sets the headers of every answer and refuses what obs never serves: a method that is not GET or HEAD (a
+// POST only on the console's /settings/* and /act/*), and a Host that is not loopback (or, bound wide, an IP literal).
+// false: the answer is written.
 func obsGuard(w http.ResponseWriter, req *http.Request, wide bool) bool {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" with a form POST, and the
+	// console's origin check (obs_console_auth.go) needs the real one. Nothing is sent to another origin.
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	if req.URL.Path == "/api/obs/task" && req.Method != http.MethodGet {
 		h.Set("Allow", "GET")
 		http.Error(w, "read-only", http.StatusMethodNotAllowed)
 		return false
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+	if req.Method == http.MethodPost && isConsolePath(req.URL.Path) {
+		// the console (obs_console.go) checks the origin, the session and the form token itself
+	} else if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		h.Set("Allow", "GET, HEAD")
 		http.Error(w, "read-only", http.StatusMethodNotAllowed)
 		return false
@@ -628,6 +636,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if serveObsAsset(w, req) {
+		return
+	}
+	if isConsolePath(req.URL.Path) {
+		s.console(w, req)
 		return
 	}
 	jsonOut := func(v any) {
@@ -758,7 +770,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
-		p.MachPg = s.machinesPage(o)
+		p.MachPg = s.machinesView(o, p)
 		if req.URL.Path == "/api/obs/machines" {
 			jsonOut(map[string]any{"now": o.Now, "cap": p.MachPg.Cap, "machines": p.MachPg.Cards})
 			return

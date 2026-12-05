@@ -18,6 +18,8 @@
 <symbol id="i-flow" viewBox="0 0 16 16"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></symbol>
 <symbol id="i-machines" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/></symbol>
 <symbol id="i-factories" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
+<symbol id="i-projects" viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></symbol>
+<symbol id="i-audit" viewBox="0 0 16 16"><path d="M4 2.5h8v11H4zM6 5.5h4M6 8h4M6 10.5h2.5"/></symbol>
 <symbol id="i-limits" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></symbol>
 </svg>
 <div class="app">
@@ -44,7 +46,9 @@
     {{end}}</ul>
     {{if not .HubOnly}}<p class="grp">Settings</p>
     <ul>
-    <li><a href="{{.Q "/limits"}}"{{if .Current "limits"}} class="on" aria-current="page"{{end}}>Limits</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
+    <li><a href="{{.Q "/limits"}}"{{if or (.Current "limits") (.SettingsTab "limits")}} class="on" aria-current="page"{{end}}>Limits</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
+    <li><a href="/settings/projects"{{if .SettingsTab "projects"}} class="on" aria-current="page"{{end}}>Projects</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-projects"/></svg></li>
+    <li><a href="/settings/audit"{{if .SettingsTab "audit"}} class="on" aria-current="page"{{end}}>Audit</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-audit"/></svg></li>
     </ul>{{end}}
   </nav>
   {{with .Rail}}{{if or (not $.HubOnly) .Peers}}<nav aria-label="Factories and projects">
@@ -79,7 +83,7 @@
   </div>
   {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
   <span class="rendered">rendered {{.Now}}</span>
-  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "tasks") (eq .Kind "goals") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (eq .Kind "tasks") (eq .Kind "goals") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
     {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
@@ -107,9 +111,10 @@
 {{if eq .Kind "machines"}}{{template "machines" .}}{{end}}
 {{if eq .Kind "board"}}{{template "board" .}}{{end}}
 {{if eq .Kind "limits"}}{{template "limits" .}}{{end}}
+{{if eq .Kind "settings"}}{{template "settings" .}}{{end}}
 {{if eq .Kind "tasks"}}{{template "work-tasks" .}}{{end}}{{if eq .Kind "goals"}}{{template "work-goals" .}}{{template "work-goal" .}}{{end}}
 {{if or (eq .Kind "project") (eq .Kind "task") (eq .Kind "session")}}{{template "drill" .}}{{end}}
-<footer>{{if .HubOnly}}hivemill obs hub, read-only. <a href="/api/obs/v1/factories">JSON</a>.{{else}}hivemill obs on {{.Me}}, read-only. <a href="{{.Q "/api/obs/now"}}">JSON</a>.{{end}} Docs: docs/hivemill-observability.md.</footer>
+<footer>{{if .HubOnly}}hivemill obs hub, read-only. <a href="/api/obs/v1/factories">JSON</a>.{{else}}hivemill obs on {{.Me}}. The pages are read-only without sign-in; /settings and /act change settings after <code>hivemill console login</code>. <a href="{{.Q "/api/obs/now"}}">JSON</a>.{{end}} Docs: docs/hivemill-observability.md.</footer>
 </div>
 </main>
 </div>
