@@ -77,7 +77,7 @@ func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
 	for _, want := range []string{
 		`<html lang="en" data-theme="dark">`,
 		`<nav aria-label="Breadcrumb"><a href="/?theme=dark">Workshop</a><span class="sl">/</span><span>www</span><span class="sl">/</span></nav>`,
-		`<h1>Spend</h1>`,
+		`<h1>Spend &amp; tokens</h1>`, // v2: Spend became Spend & tokens (docs/design/obs-ui.md, sidebar)
 		`<details class="filters"><summary>Filters <span class="n on">7 days</span></summary>`,
 		`<form method="get" action="/spend">`,
 		`<input type="hidden" name="by" value="task">`,
@@ -88,7 +88,7 @@ func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
 		`<a class="fac" href="/spend?by=task&amp;days=7&amp;theme=dark">`,
 		`<a class="prj" href="/spend?by=task&amp;days=7&amp;project=www&amp;theme=dark" aria-current="true">`,
 		`<a href="/board?days=7&amp;project=www&amp;theme=dark">Board</a>`,
-		`<a href="/spend?days=7&amp;project=www&amp;theme=dark" class="on" aria-current="page">Spend</a>`,
+		`<a href="/spend?days=7&amp;project=www&amp;theme=dark" class="on" aria-current="page">Spend &amp; tokens</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the filtered page lacks %s", want)

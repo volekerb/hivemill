@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -264,6 +265,11 @@ type SpendDay struct {
 	Task    float64 `json:"task"`
 	Judge   float64 `json:"judge"`
 	Planner float64 `json:"planner"`
+	// The day's tokens, over every role.
+	Input      int64 `json:"input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	CacheRead  int64 `json:"cache_read_tokens"`
+	CacheWrite int64 `json:"cache_write_tokens"`
 }
 
 // SpendRow is one row of the grouped table.
@@ -276,9 +282,13 @@ type SpendRow struct {
 	CacheRead  int64   `json:"cache_read_tokens"`
 	CacheWrite int64   `json:"cache_write_tokens"`
 	Pending    int     `json:"cost_pending"`
-	TaskKey    string  `json:"task_key,omitempty"` // by=task: the drill-in target
-	GoalID     string  `json:"goal,omitempty"`     // by=goal
-	Project    string  `json:"project,omitempty"`  // by=goal
+	// Merged is the PRs merged in the range by the row's tasks (by goal, task, machine and project; a PR is not one
+	// role's or one model's, so those rows have none). PerMergedUSD is USD over Merged, 0 with none.
+	Merged       int     `json:"merged_prs"`
+	PerMergedUSD float64 `json:"per_merged_pr_usd"`
+	TaskKey      string  `json:"task_key,omitempty"` // by=task: the drill-in target
+	GoalID       string  `json:"goal,omitempty"`     // by=goal
+	Project      string  `json:"project,omitempty"`  // by=goal
 	// Title is the goal's or the task's title, for rows of this factory's own goals and tasks (the server fills it).
 	Title   string          `json:"title,omitempty"`
 	taskID  string          // by=task: the id in its own factory DB
@@ -310,6 +320,17 @@ type SpendPage struct {
 	Daily               []SpendDay    `json:"daily"`
 	Rows                []SpendRow    `json:"rows"`
 	Chart               template.HTML `json:"-"` // the cost-per-day SVG, empty with no cost
+	// TokenChart is the tokens-per-day SVG (cache read, cache write, input and output), empty with no tokens;
+	// TokenNote says which leading days it left out. Tokens is every token of the range.
+	TokenChart template.HTML `json:"-"`
+	TokenNote  string        `json:"-"`
+	Tokens     SessUsage     `json:"tokens"`
+	// ProjectModel is the cost and tokens per project and model, most cost first.
+	ProjectModel []SpendPM `json:"project_model"`
+	// Limits is the usage meters, the halt and today's spend against the day cap (the server fills it).
+	Limits *SpendLimits `json:"limits"`
+	// Waste is the last `hivemill waste` report (the server fills it).
+	Waste *SpendWaste `json:"waste"`
 	// TodayUSD is the last day of Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
 	// it (0 with none merged). Sessions is the sum of the rows' sessions.
 	TodayUSD     float64 `json:"today_usd"`
@@ -372,7 +393,7 @@ func (p *SpendPage) Takeaway() string {
 func (p *SpendPage) PollingTrouble() bool { return p.PollingPct > 50 }
 
 // SpendGroups are the groupings of the table.
-var SpendGroups = []string{"goal", "task", "model", "machine"}
+var SpendGroups = []string{"goal", "task", "role", "model", "machine", "project"}
 
 // spendRole is the chart series a session belongs to.
 func spendRole(s *ObsSession) string {
@@ -412,11 +433,15 @@ func (p *SpendPage) pollingBanners(pct int) []string {
 // BuildSpend sums the sessions that started in the window. A session's whole cost counts on its start day, as in the
 // portfolio and the digest, so the total is the sum of the report's per-session costs.
 func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
-	if by != "task" && by != "model" && by != "machine" {
+	if by == "agent" { // no agent identity is recorded yet: the role is the closest grouping
+		by = "role"
+	}
+	if !slices.Contains(SpendGroups, by) {
 		by = "goal"
 	}
 	p := &SpendPage{Days: days, By: by, Wider: widerRange(days)}
 	wN := windowStart(o.Now, days)
+	merged := map[string]int{}  // row key -> PRs merged in the range by its tasks
 	for _, t := range o.Tasks { // merged PRs in the range, counted as the Flow page counts them
 		if t.Row.Eval || !projectMatches(project, t.Project) {
 			continue
@@ -424,9 +449,13 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		for _, e := range t.Events {
 			if e.Event == "pr.merged" && evTime(e).After(wN) {
 				p.MergedPRs++
+				if k := spendTaskKey(by, t); k != "" {
+					merged[k]++
+				}
 			}
 		}
 	}
+	pm := map[[2]string]*SpendPM{}
 	byDay := map[string]*SpendDay{}
 	list := dayList(o.Now, days)
 	for _, d := range list {
@@ -446,6 +475,10 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			continue
 		}
 		if d := byDay[at.UTC().Format("2006-01-02")]; d != nil {
+			d.Input += s.Usage.Input
+			d.Output += s.Usage.Output
+			d.CacheRead += s.Usage.CacheRead
+			d.CacheWrite += s.Usage.CacheWrite
 			switch spendRole(s) {
 			case "judge":
 				d.Judge += s.Usage.USD
@@ -484,6 +517,10 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			r = get(or(s.Model, "(unknown)"))
 		case "machine":
 			r = get(or(s.Machine, "(unknown)"))
+		case "role":
+			r = get(or(s.Role, "(unknown)"))
+		case "project":
+			r = get(or(s.Project, NoProject))
 		default:
 			g := ""
 			if t != nil {
@@ -513,7 +550,16 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			}
 		}
 		p.Total += s.Usage.USD
+		p.Tokens = spendAddUsage(p.Tokens, s.Usage)
+		k := [2]string{or(s.Project, NoProject), or(s.Model, "(unknown)")}
+		if pm[k] == nil {
+			pm[k] = &SpendPM{Project: k[0], Model: k[1]}
+		}
+		pm[k].Sessions++
+		pm[k].USD += s.Usage.USD
+		pm[k].Tokens += s.Usage.Tokens()
 	}
+	p.ProjectModel = spendPMList(pm)
 	if p.Total > 0 {
 		p.UnattributedPct = 100 * p.Unattributed / p.Total
 		p.PollingPct = 100 * p.PollingUSD / p.Total
@@ -527,17 +573,21 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			p.Roles = append(p.Roles, *r)
 		}
 	}
-	var bars []chartBar
+	var bars, toks []chartBar
 	for _, d := range list {
 		x := byDay[d]
 		p.Daily = append(p.Daily, *x)
 		bars = append(bars, chartBar{Day: d, Vals: []float64{x.Task, x.Judge, x.Planner}})
+		toks = append(toks, chartBar{Day: d, Vals: []float64{float64(x.CacheRead), float64(x.CacheWrite), float64(x.Input + x.Output)}})
 		p.TodayUSD = x.Task + x.Judge + x.Planner
 	}
 	if p.MergedPRs > 0 {
 		p.PerMergedUSD = p.Total / float64(p.MergedPRs)
 	}
-	for _, r := range rows {
+	for k, r := range rows {
+		if r.Merged = merged[k]; r.Merged > 0 {
+			r.PerMergedUSD = r.USD / float64(r.Merged)
+		}
 		p.Rows = append(p.Rows, *r)
 	}
 	sort.Slice(p.Rows, func(i, j int) bool {
@@ -550,6 +600,8 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		return fmt.Sprintf("%s (task %s, judge %s, planner %s)", usd(b.Vals[0]+b.Vals[1]+b.Vals[2]), usd(b.Vals[0]), usd(b.Vals[1]), usd(b.Vals[2]))
 	}})
 	p.Chart, p.ChartNote = chart, chartNote(list, skip, "cost")
+	p.TokenChart, skip = barChart(toks, tokenChartSpec)
+	p.TokenNote = chartNote(list, skip, "tokens")
 	return p
 }
 

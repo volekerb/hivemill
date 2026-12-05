@@ -18,6 +18,8 @@ type Usage struct {
 	FiveHour, SevenDay *float64
 	Found              bool // the file exists and parses
 	AgeS               int  // seconds since updated_at; -1 unknown
+	// FiveHourReset and SevenDayReset are when each window resets, from the reading (zero when it has none).
+	FiveHourReset, SevenDayReset time.Time
 }
 
 func pctField(v any) *float64 {
@@ -71,6 +73,12 @@ func parseUsage(b []byte, now time.Time) (u Usage, dated bool) {
 	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.FiveHour != nil {
 		z := 0.0
 		u.FiveHour = &z
+	}
+	if r := pctField(m["seven_day_resets_at"]); r != nil && *r > 0 {
+		u.SevenDayReset = time.Unix(int64(*r), 0)
+	}
+	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 {
+		u.FiveHourReset = time.Unix(int64(*r), 0)
 	}
 	ts := pctField(m["updated_at"])
 	if ts != nil {
