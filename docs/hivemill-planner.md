@@ -1,6 +1,6 @@
 # hivemill planner, owner queue and digest
 
-The runner ([option-b-runner.md](option-b-runner.md)) runs only the tasks it is given or finds ready. Before the planner, nobody kept the ready queue full: with `projects` empty, or with backlog specs that fail the spec gate, a night passed with no dispatch. Work held for the owner also waited without the owner being told. The planner replaces the old boss chat agent for this lane.
+The runner ([option-b-runner.md](option-b-runner.md)) runs only the tasks it is given or finds ready. Before the planner, nobody kept the ready queue full: with `projects` empty, or with backlog specs that fail the spec gate, a night passed with no dispatch. Work held for the owner also waited without the owner being told. The planner replaces the old director for planning; the owner talks to the factory through the [boss chat](#boss-chat), a separate session that only the owner types into.
 
 ## Planner session
 
@@ -15,7 +15,7 @@ hivemill planner stop           # turn it off and close the terminal
 - Prompt: `roles/hivemill/planner.md`. Settings: `roles/hivemill/planner.json.in`. Both are built into the binary like the task roles (`go generate ./internal/hm`).
 - Its agents row has role `planner`, and its session ids go to `hm_sessions` with task `planner`. They never count toward a run's budget or the scoreboard.
 - The planner owns the active goals. It keeps each project's ready queue at `planner_queue_min` (default 3) lint-passing tasks, sized for one session under `task_budget_usd`, and splits oversized ones. A failed run is retried in place: `hivemill task retry T-x --note TEXT` (after `hivemill task update` when the spec or a proof was wrong) starts a fresh session on the same branch, which updates the same PR, up to `retry_max` (default 2) times; after that it becomes an owner question. The same command restarts a run that `hivemill run stop` ended (task `todo`) once the cause of the stop is gone, on its branch and PR and without using a retry. A re-file (`task add --refile-of`) is refused while the old task's PR is open, and `hivemill task cancel` closes the task's open PR (the branch stays), so a split cannot leave an orphan PR.
-- **What it may run.** The CLI lets the `planner` role run `goal`, `task`, `run status`, `report`, `health`, `upstream add|status`, `ask add|list|answer|withdraw`, `config` (it sets only `projects`, `max_concurrent` and `planner_queue_min`; limits, budgets, models, retries, alerts and guard keys are the owner's, and secret values are not readable), `drain`, `resume`, `planner wake` and `planner done ID... [--note TEXT]`. It acts for the owner like the old boss: a planner answer approves a judge HOLD (not a T3 hard limit or an owner-only merge) and is recorded `by=planner` with one owner alert line; a release stays owner-only. Starting and stopping the planner remain owner-only. It refuses `task update` on a task with an active run, and a status of `done`, `in_progress` or `in_review`. Its PreToolUse hook (`hivemill planner hook`, fail closed) allows in Bash only those hivemill commands, read-only `git` (`-C DIR` allowed, no `-c`, no `--output`) and `gh pr|issue|run list|view`, optionally piped into `head`, `tail`, `wc`, `grep`, `cut`, `sort` or `jq`, which read stdin only (no file operands, no file-reading flags; `git --no-index` is refused). It refuses `;`, `&&`, `||`, redirects and command substitution. One quoted heredoc (`<<'EOF'`) may feed stdin. Edit, Write and NotebookEdit are refused. Read, Grep and Glob are refused under hidden directories of the home directory (a relative path is resolved against the session's cwd first).
+- **What it may run.** The CLI lets the `planner` role run `goal`, `task`, `run status`, `report`, `health`, `upstream add|status`, `ask add|list|answer|withdraw`, `config` (it sets only `projects`, `max_concurrent` and `planner_queue_min`; limits, budgets, models, retries, alerts and guard keys are the owner's, and secret values are not readable), `drain` (never `resume`: lifting a pause is the owner's), `planner wake` and `planner done ID... [--note TEXT]`. It acts for the owner like the old boss: a planner answer approves a judge HOLD (not a T3 hard limit or an owner-only merge) and is recorded `by=planner` with one owner alert line; a release stays owner-only. Starting and stopping the planner remain owner-only. It refuses `task update` on a task with an active run, and a status of `done`, `in_progress` or `in_review`. Its PreToolUse hook (`hivemill planner hook`, fail closed) allows in Bash only those hivemill commands, read-only `git` (`-C DIR` allowed, no `-c`, no `--output`) and `gh pr|issue|run list|view`, optionally piped into `head`, `tail`, `wc`, `grep`, `cut`, `sort` or `jq`, which read stdin only (no file operands, no file-reading flags; `git --no-index` is refused). It refuses `;`, `&&`, `||`, redirects and command substitution. One quoted heredoc (`<<'EOF'`) may feed stdin. Edit, Write and NotebookEdit are refused. Read, Grep and Glob are refused under hidden directories of the home directory (a relative path is resolved against the session's cwd first).
 
 ## Wakes
 
@@ -36,14 +36,38 @@ A work item still open after three deliveries and another `planner_ack_s` (defau
 
 The old terminal must be confirmed stopped before a replacement is launched. A failed kill or unavailable terminal listing preserves the restart budget and delivery history for the next pass. Successful termination resumes the planner session and marks open work for redelivery. These recoveries share the `resume_max` rolling 24-hour budget with crash recovery. At the limit the live planner stays running and the owner is alerted once per stuck work item. `planner.restarted` records the cause. The planner acknowledges handled items with `hivemill planner done`; reopening work without resolving its cause can exhaust this budget.
 
+## Boss chat
+
+```
+hivemill boss start     # start the owner's chat (resumes the last boss session when it can)
+hivemill boss status    # terminal, model, session, recorded owner prompts
+hivemill boss stop      # close the terminal (its transcript stays resumable)
+hivemill brief [--since-cursor]   # the factory at a glance, or only what changed since the last cursor read
+```
+
+- One interactive Claude Code session in an hc terminal named `boss`, launched by `StartSession` like the planner, in `state/hivemill/boss`. Model `boss_model` (default `claude-opus-5-5`, never Fable), effort `boss_effort` (`medium`). `boss start` resumes the session id in meta `boss_sid` with `claude --resume` and falls back to a new session. It sends no kickoff: the owner types first. Its tab is `hivemill/boss` in Herdr.app, next to the planner.
+- Only the owner types into it. The daemon never revives, wakes or prompts it (`Prompt` refuses the name `boss`), and `boss start|stop` are the owner's.
+- Prompt: `roles/hivemill/boss.md`. Settings: `roles/hivemill/boss.json.in`. Its agents row has role `boss`, which the CLI lets run every command, with these limits:
+  - Its PreToolUse hook `hivemill boss guard` (fail closed) and its deny rules refuse `gh pr merge`, any `--admin`, `sqlite3`, `git push` and `git commit`, `hc send|run|kill`, `herdr pane send`, `hivemill boss`, the event log and the DB file, and Edit and Write. Code changes go only through hivemill tasks.
+  - Owner-only commands need `--owner-words` (checked as for `ask answer`): `resume`, `release promote`, `task requeue` of a cancelled task, and `config` of an owner-reserved key (the usage halt keys, the budgets, `t3_auto_merge`, `auto_revert`, `alert_cmd`, the models, the `boss_*` keys, any key with `guard` in its name, and every factory key). Each such command is logged (`boss.owner_words`) and sent to the owner as one alert line.
+- Its UserPromptSubmit hook (`hivemill boss hook`) runs only when the owner submits a prompt:
+  - It records the prompt as an `owner.said` event `{sid, ts, sha256, text}` (secrets scrubbed, text up to 2000 characters). Meta `boss_said` keeps the last day's prompts for the quote check. A prompt from a session that is not the current `boss_sid` is not recorded.
+  - It adds the change since the previous prompt as context: the `hivemill brief` lines that are new (meta `boss_brief` is the cursor), or one line `factory: N asks open, nothing new`. Nothing runs while nobody types.
+- `hivemill brief` prints at most about 1500 characters: drain, drained projects, weekly usage and the planner's state; each open ask (id, scope, 100 characters); held runs; failed runs the planner has not handled yet; and the queue levels (`queue_low`, `none_startable`, ...).
+- To pass a request to the planner, the boss runs `hivemill planner wake 'owner: ...'`. To change code, it files a task.
+
 ## Owner queue
 
 ```
-hivemill ask add [--task T|--goal G|--project P] TEXT   # planner or owner
+hivemill ask add [--task T|--goal G|--project P] TEXT   # planner, boss or owner
 hivemill ask list [--all]
-hivemill ask answer N TEXT                              # owner or planner (by=planner is alerted to the owner; only the owner releases); wakes the planner (ask.answered)
+hivemill ask answer N TEXT                              # owner, planner or boss; wakes the planner (ask.answered)
+hivemill ask answer N --owner-words 'VERBATIM' TEXT     # the boss records an owner decision (by=owner)
 hivemill ask withdraw N [WHY]
 ```
+
+- An owner answer is `by=owner`. A planner or boss answer is `by=planner` or `by=boss`: it may approve a judge HOLD or a tier hold, never a T3 hard limit (such an approval is reopened for the owner) or a release, and each one is sent to the owner as one alert line.
+- With `--owner-words`, the boss records the owner's own decision. The quote must be part of a prompt the owner typed in the boss pane, in the current boss session, within `boss_quote_ttl_s` (whitespace and case do not count; a quote under 8 characters must be the whole prompt). The answer is stored `by=owner` as `owner (via boss): "VERBATIM" TEXT`, `ask.answered` carries `via=boss` and the prompt's sha256, and the owner gets the alert line `boss recorded your answer to #N: ...`. A release needs "release build N" inside the owner's quoted words, not in the boss's text.
 
 There is one table, `hm_asks`. A question never blocks other work: the planner keeps filing and the runner keeps dispatching unblocked tasks.
 
@@ -93,7 +117,7 @@ A terminal shows in Herdr.app only when it carries the labels `herdr.space=<id>`
 --label where=<machine label> · <space> / <tab title>
 ```
 
-The planner is in the space `hivemill`, task and judge sessions are in `workers`. The tab title is `planner`, `T-1234 · <task title>`, or the same plus ` (judge)`. The machine label is `machine_label.<hc machine>` (`hivemill config machine_label.worker1 "Build box"`), else the hc machine name. A daemon with the planner enabled starts its terminal before the first pass, so the `hivemill` space exists as soon as hivemill runs. Labels are set when a terminal starts: one that already runs gets none until it is restarted (`hivemill planner stop`, then `start`).
+The planner and the boss are in the space `hivemill`, task and judge sessions are in `workers`. The tab title is `planner`, `boss`, `T-1234 · <task title>`, or the same plus ` (judge)`. The machine label is `machine_label.<hc machine>` (`hivemill config machine_label.worker1 "Build box"`), else the hc machine name. A daemon with the planner enabled starts its terminal before the first pass, so the `hivemill` space exists as soon as hivemill runs. Labels are set when a terminal starts: one that already runs gets none until it is restarted (`hivemill planner stop`, then `start`).
 
 `hivemill herdr names` prints the names the app should show, for a Herdr mod or a namer script. It lists the planner, task and judge sessions the runner records as live (and the planner while it is enabled), one entry per space and hc machine:
 
@@ -109,6 +133,9 @@ The planner is in the space `hivemill`, task and judge sessions are in `workers`
 | `planner_queue_min` | `3` | lint-passing ready tasks wanted per project with an active goal |
 | `planner_model` | `claude-opus-5-5` | the planner's model (never Fable) |
 | `planner_effort` | `medium` | its `--effort` |
+| `boss_model` | `claude-opus-5-5` | the boss's model (never Fable) |
+| `boss_effort` | `medium` | its `--effort` |
+| `boss_quote_ttl_s` | `1800` | an owner quote (`--owner-words`) must come from a prompt this recent |
 | `planner_min_gap_s` | `900` | at most one wake per this many seconds |
 | `planner_level_quiet_s` | `3600` | a level that comes back within this long of the last wake that carried it does not wake again; 0 = off |
 | `idle_alert_min` | `20` | starvation alert after this many minutes without a dispatch (20 minutes) |
@@ -119,4 +146,5 @@ The planner is in the space `hivemill`, task and judge sessions are in `workers`
 ## Rollback
 
 - `hivemill planner stop` turns the planner off. The daemon then only files questions for held runs.
+- `hivemill boss stop` closes the boss. Nothing else depends on it; the owner can answer with `hivemill ask answer` directly.
 - The tables and meta keys are only read by `hivemill`. Reverting the PR leaves `hm_asks` unused.

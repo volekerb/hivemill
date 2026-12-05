@@ -14,6 +14,7 @@
       "Bash(hc kill:*)",
       "Bash(hc rm:*)",
       "Bash(hc run:*)",
+      "Bash(hc send:*)",
       "Bash(herdr workspace close:*)",
       "Bash(herdr tab close:*)",
       "Bash(herdr pane close:*)",

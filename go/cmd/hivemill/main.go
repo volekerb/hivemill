@@ -38,7 +38,9 @@
 //	hivemill clean [--dry-run]     free disk on every machine: ended worktrees, Go caches, tmp, DerivedData, Maestro, transcripts
 //	hivemill planner start|stop|status|wake [REASON]   the planner session (keeps ready queues full; woken by the daemon)
 //	hivemill planner done ID [ID...] [--note TEXT]     close planner work rows (planner status lists the open ones)
-//	hivemill ask add|list|answer|withdraw              the owner queue
+//	hivemill ask add|list|answer|withdraw              the owner queue (a boss records an owner decision with --owner-words)
+//	hivemill boss start|stop|status                    the owner's boss chat session (never woken or typed into by the daemon)
+//	hivemill brief [--since-cursor]                     the factory at a glance: asks, held and failed runs, drain, usage, queue
 //	hivemill herdr names                                space and tab names the Herdr app should show, as JSON
 //	hivemill digest [--date D] [--json] [--send]        the morning digest of one day (default yesterday)
 //	hivemill obs [--listen HOST] [--port N] [--json] | obs pull --from HOST:PATH | obs sources   read-only page, multi-machine roll-up
@@ -93,7 +95,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
-		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
+		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
 		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
@@ -116,6 +118,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	}
 	if args[0] == "planner" && len(args) > 1 && args[1] == "hook" {
 		return cmdPlannerHook(stdin, stderr) // fails closed, needs no DB
+	}
+	if args[0] == "boss" && len(args) > 1 && args[1] == "guard" {
+		return cmdBossGuard(stdin, stderr) // fails closed, needs no DB
 	}
 	switch args[0] {
 	case "inbox":
@@ -156,6 +161,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return 1
 	}
 	defer r.Store.Close()
+	// --owner-words is checked once, here: only a boss passes it, and it must quote the owner (ownerWordsGate)
+	words, args, err := takeOwnerWords(args)
+	if err != nil {
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 2
+	}
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
 	arg := func(i int) string {
 		if len(args) > i {
 			return args[i]
@@ -175,6 +190,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
 			fmt.Fprintf(stderr, "hivemill: %s is for the owner or the director, not %s\n", args[0], env.Actor)
 			return 3
+		}
+	}
+	if !hook {
+		if code := ownerWordsGate(r, env.Actor, args, words, stderr); code != 0 {
+			return code
 		}
 	}
 	if bin := stableStep(r, args, env.Actor); bin != "" {
@@ -470,6 +490,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdPlanner(r, args[1:], stdout, stderr)
 	case "ask":
 		return cmdAsk(r, args[1:], stdout, stderr)
+	case "boss":
+		if arg(1) == "hook" { // the boss's UserPromptSubmit hook: never blocks the owner's prompt
+			err = r.BossHook(stdin, stdout, time.Now())
+			break
+		}
+		return cmdBoss(r, args[1:], stdout, stderr)
+	case "brief":
+		return cmdBrief(r, args[1:], stdout, stderr)
 	case "digest":
 		return cmdDigest(r, args[1:], stdout, stderr)
 	case "obs": // read-only page, JSON portfolio, pull other machines (docs/hivemill-observability.md)

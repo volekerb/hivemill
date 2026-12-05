@@ -103,7 +103,7 @@ func cmdHerdr(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] TEXT | ask list [--all] | ask answer N TEXT | ask withdraw N [WHY]"
+	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] TEXT | ask list [--all] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1

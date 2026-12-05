@@ -52,6 +52,9 @@ type Runner struct {
 	Poll  time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
+	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
+	// command acts with the owner's authority. OwnerWordsSHA is the sha256 of the prompt it was found in.
+	OwnerWords, OwnerWordsSHA string
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).

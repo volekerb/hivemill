@@ -91,6 +91,9 @@ type Launch struct {
 // kickoff. It returns the session id given to claude with --session-id, so spend maps to the task from the first request.
 // run is nil for a session that belongs to no run (the planner): its events then carry no task.
 func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
+	if l.Name == BossName && l.Kickoff != "" {
+		return "", fmt.Errorf("%w: the boss gets no kickoff: only the owner types into it", ErrRefused)
+	}
 	task, goal := l.Task, ""
 	if run != nil {
 		task, goal = run.Task, run.Goal
@@ -222,8 +225,10 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 		r.Close(l.Name) // never answer the prompt: the owner trusts the folder, then the run is retried
 		return "", err
 	}
-	if rc, _, errs := r.Tools.HC("send", l.Name, l.Kickoff); rc != 0 {
-		return sid, fmt.Errorf("hc send %s: exit %d: %s", l.Name, rc, firstLine(errs))
+	if l.Kickoff != "" { // the boss starts with no prompt: the owner types first
+		if rc, _, errs := r.Tools.HC("send", l.Name, l.Kickoff); rc != 0 {
+			return sid, fmt.Errorf("hc send %s: exit %d: %s", l.Name, rc, firstLine(errs))
+		}
 	}
 	role := "task"
 	if l.Role == "task-judge" {
@@ -265,8 +270,12 @@ func (r *Runner) waitReady(name string, max time.Duration) error {
 	return r.stuckAtTrust(name)
 }
 
-// Prompt types text into a session (a warm resume: same session, same cache).
+// Prompt types text into a session (a warm resume: same session, same cache). It never types into the boss: only the
+// owner does.
 func (r *Runner) Prompt(name, text string) error {
+	if name == BossName {
+		return fmt.Errorf("%w: the runner never types into the boss session", ErrRefused)
+	}
 	if rc, _, errs := r.Tools.HC("send", name, text); rc != 0 {
 		return fmt.Errorf("hc send %s: exit %d: %s", name, rc, firstLine(errs))
 	}

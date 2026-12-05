@@ -44,17 +44,18 @@ https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
 | Homelab | a systemd user unit with lingering and a health timer | snapshots to a network share, or Litestream to S3-compatible storage or sftp | an always-on box; you can close your laptop |
 | Company | systemd or your service manager on a server | built-in snapshots today | hosted Postgres and workers that pull work are planned, not built |
 
-Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). The web UI and the Herdr desktop dashboard show the legacy pipeline, not runner state (see [The web UI](#the-web-ui)).
+Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You talk to the factory through the boss: run `hivemill boss start` once, then type in the Herdr tab `hivemill/boss`. You can also watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). The web UI and the Herdr desktop dashboard show the legacy pipeline, not runner state (see [The web UI](#the-web-ui)).
 
 ## What you get
 
 You write a task with acceptance criteria. Each criterion names its proof. Hivemill starts one Claude Code session for the task, checks the work with code before the session may stop, asks a fresh read-only judge whether the diff does what was asked and nothing else, and merges mechanically when every check passes.
 
-There are three AI roles. A deterministic Go runner, `hivemill`, does everything else.
+There are four AI roles. A deterministic Go runner, `hivemill`, does everything else.
 
 | Role | What it does |
 |---|---|
-| **Planner** | One long-running session. It keeps each project's queue of ready tasks full, splits tasks that are too big, turns failures into new tasks, and asks you when it needs a decision. |
+| **Boss** | Your chat with the factory: one session that only you type into. It answers from the factory's state, records your decisions with your exact words, wakes the planner and files tasks. Nothing else types into it. |
+| **Planner** | One long-running session. It keeps each project's queue of ready tasks full, splits tasks that are too big, turns failures into new tasks, and files a question in the owner queue when it needs your decision; the boss shows it to you. |
 | **Task session** | One Claude Code session per task. It implements the task, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR. |
 | **Judge** | A fresh, read-only session that never wrote the code. It lists every behaviour change in the diff and maps each one to a criterion. It answers MERGE, REJECT or HOLD. |
 
@@ -80,7 +81,7 @@ export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
 ```
 
-To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
+To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, start your chat with `hivemill boss start` (then open the Herdr tab `hivemill/boss`), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
 
 ## A task's life in commands
 
@@ -107,7 +108,10 @@ Acceptance criteria with proofs look like this. A `test:` proof with a space is 
 
 ```mermaid
 flowchart LR
-    owner([owner]) <-->|"asks and answers"| planner
+    owner([owner]) <-->|"chat"| boss
+    boss -->|"owner requests (wakes)"| planner
+    planner -->|"questions"| asks[("owner queue")]
+    asks -->|"brief"| boss
     planner -->|"ready tasks"| specgate["spec gate"]
     specgate --> task["task session: build, test, /code-review, PR"]
     task --> stopgate["Stop-hook gate: re-runs proofs"]
@@ -116,11 +120,13 @@ flowchart LR
     ci -->|"red"| task
     ci -->|"green"| judge{"fresh judge"}
     judge -->|"REJECT"| task
-    judge -->|"HOLD"| owner
+    judge -->|"HOLD"| asks
     judge -->|"MERGE"| merge["mechanical merge checks"]
-    merge -->|"T3"| owner
+    merge -->|"T3"| asks
     merge --> main["merged to main"]
 ```
+
+**Who talks to whom.** You talk only to the boss. It answers from the factory's state, records your decisions with your exact words (`hivemill ask answer N --owner-words '...'`), passes requests to the planner (`hivemill planner wake 'owner: ...'`) and code changes to tasks. The planner plans and is woken by factory events; task sessions and judges do the work. The daemon wakes the planner but never types into the boss.
 
 **Why the judge matters.** The judge does not only check that the asked-for change is there. It must also list every behaviour change in the diff (failure paths, defaults, limits, timers, shared functions) and quote the criterion that asks for each one. A change with no criterion turns a MERGE into a REJECT, unless the judge marks it plausibly fine and says why: then it merges and is listed for you. In a risk-tier path, or where the judge cannot tell safe from unsafe, it is a HOLD for you. The judge packet also flags files changed outside the task's declared scope. This rule exists because the first version missed things: in the second pilot the judge passed three side effects that no criterion asked for. The fix shipped in [#904](https://github.com/volekerb/hivemill/pull/904) ([ADR 0009](docs/adr/0009-option-b-runner.md#pilot-results)).
 
@@ -149,6 +155,7 @@ Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-plan
 | Backup | SQLite snapshots, file copies or Litestream replication | [backup](docs/option-b-runner.md#backup) |
 | **Work with you** | | |
 | Planner | Keeps ready queues full, splits tasks, files questions | [planner](docs/hivemill-planner.md) |
+| Boss chat | Your one chat with the factory; records your decisions with your exact words | [boss chat](docs/hivemill-planner.md#boss-chat) |
 | Owner queue | Questions wait in one queue and never block other work (`hivemill ask`) | [owner queue](docs/hivemill-planner.md#owner-queue) |
 | Morning digest | Merges, cost, failures, holds and open questions for one day | [digest](docs/hivemill-planner.md#morning-digest) |
 
@@ -261,14 +268,14 @@ Not affiliated with Anthropic. Claude and Claude Code are products of Anthropic.
 
 ## Use it from your phone
 
-Install [Moshi](https://getmoshi.app) on your phone and connect to your box over SSH. Run `hivemill run status` or `hivemill ask list` there, and answer a question with `hivemill ask answer`. Moshi is a third-party app, not part of Hivemill.
+Install [Moshi](https://getmoshi.app) on your phone and connect to your box over SSH. Run `hivemill brief` or `hivemill ask list` there, and answer a question with `hivemill ask answer`. At a desk, tell the boss instead. Moshi is a third-party app, not part of Hivemill.
 
 <p align="right"><a href="#readme-top">back to top</a></p>
 
 ## Resources
 
 - [docs/option-b-runner.md](docs/option-b-runner.md): the runner in full: flow, gate, judge, merge, config keys, daemon, backup and deployment profiles.
-- [docs/hivemill-planner.md](docs/hivemill-planner.md): the planner, the owner queue, alerts and the morning digest.
+- [docs/hivemill-planner.md](docs/hivemill-planner.md): the planner, the boss chat, the owner queue, alerts and the morning digest.
 - [docs/adr/0009-option-b-runner.md](docs/adr/0009-option-b-runner.md): the decision record and the pilot results.
 - [docs/README.md](docs/README.md): index of every docs page.
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [THIRD_PARTY.md](THIRD_PARTY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

@@ -40,7 +40,7 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 			answer = a
 		}
 	}
-	if answer == nil || approvalRe.MatchString(answer.Answer) {
+	if answer == nil || approves(answer.Answer) {
 		return
 	}
 	t, err := r.Store.Task(run.Task)
