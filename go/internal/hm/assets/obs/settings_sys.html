@@ -1,6 +1,6 @@
 {{define "set-src"}}<span class="src{{if eq .Word "config"}} set{{end}}" title="{{.Title}}">{{.Word}}</span>{{end}}
 
-{{define "set-confirm"}}{{$csrf := .CSRF}}{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
+{{define "set-confirm"}}{{$csrf := .CSRF}}{{with .SysConfirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
 <div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
 <div class="pb">
 <p class="what">{{.What}}</p>

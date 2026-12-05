@@ -708,6 +708,11 @@ svg.tick line { stroke:var(--text); stroke-width:2; vector-effect:non-scaling-st
   .hmeters .meter .mbar, .hmeters .meter .nobar { grid-column:1 / -1; grid-row:2; }
   .hmeters .meter .sub { grid-column:1 / -1; text-align:left; }
 }
+/* settings: agents and review bot (obs_settings_agents.go) */
+.frow .peek { grid-column:1 / -1; }
+.frow .peek pre { margin:var(--sp2) 0 0; padding:var(--sp2) 10px; max-height:240px; max-width:80ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); border:1px solid var(--border); border-radius:var(--r2); color:var(--text); line-height:1.5; }
+.frow .peek ul.lessons { margin:var(--sp2) 0 0; padding-left:var(--sp4); max-width:80ch; }
+.frow .peek ul.lessons li + li { margin-top:var(--sp1); }
 
 /* Settings, Machines, Skills and MCP (obs_settings_*.go): a numbered checklist of commands, a command to copy (one
    click selects all of it), and the per-machine sections. */

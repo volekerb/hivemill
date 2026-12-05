@@ -23,22 +23,22 @@ import (
 type setSrc struct{ Word, Title string }
 
 var (
-	srcDefault = setSrc{"default", "The built-in default"}
-	srcConfig  = setSrc{"config", "Set in the factory config (hivemill config)"}
+	sysSrcDefault = setSrc{"default", "The built-in default"}
+	sysSrcConfig  = setSrc{"config", "Set in the factory config (hivemill config)"}
 )
 
 // cfgSrc is where key's value comes from: config when the DB holds one, else the default.
 func (s *obsServer) cfgSrc(key string) setSrc {
 	if st, ok := s.r.Store.(interface{ CfgStored(string) (string, bool) }); ok {
 		if _, set := st.CfgStored(key); set {
-			return srcConfig
+			return sysSrcConfig
 		}
-		return srcDefault
+		return sysSrcDefault
 	}
 	if strings.TrimSpace(s.r.Store.Cfg(key)) != Defaults[key] {
-		return srcConfig
+		return sysSrcConfig
 	}
-	return srcDefault
+	return sysSrcDefault
 }
 
 // cfgKeysLike lists the stored config keys that start with prefix, sorted.
@@ -58,8 +58,8 @@ func (s *SQLite) cfgKeysLike(prefix string) []string {
 	return out
 }
 
-// setRow is one form row of a settings page that is not on Limits.
-type setRow struct {
+// sysRow is one form row of a settings page that is not on Limits.
+type sysRow struct {
 	Key, Name, Help, Unit string
 	Value                 string // what the input holds: the value, or what was entered when it failed
 	Src                   setSrc
@@ -80,7 +80,7 @@ type setMachine struct {
 	State, Tone     string
 	LastSeen        string
 	Running         int
-	Label           setRow
+	Label           sysRow
 	Facts           []setFact
 	CanList         bool // set up but not listed: "Place sessions here"
 	CanUnlist       bool
@@ -90,7 +90,7 @@ type setMachine struct {
 type setMachines struct {
 	Solo      bool
 	Placement bool // session_machines is set
-	Cap       []setRow
+	Cap       []sysRow
 	CapErr    bool
 	Machines  []setMachine
 	List      string // session_machines as it is
@@ -99,8 +99,8 @@ type setMachines struct {
 	NoReading string
 }
 
-// setConfirm is the second step of an owner-reserved change: it restates old -> new and the effect.
-type setConfirm struct {
+// sysConfirm is the second step of an owner-reserved change: it restates old -> new and the effect.
+type sysConfirm struct {
 	Action, Verb, What, Key, Old, New, Effect string
 	Fields                                    [][2]string // hidden fields posted again with confirm=yes
 	Back                                      string
@@ -203,7 +203,7 @@ func (s *obsServer) settingsMachines(entered, errs map[string]string) *setMachin
 	v.Solo = len(order) == 1
 	for _, k := range machineCapKeys(v.Placement) {
 		t := machineCapText[k]
-		row := setRow{Key: k, Name: t[0], Help: t[1], Unit: t[2], Value: strings.TrimSpace(st.Cfg(k)), Src: s.cfgSrc(k)}
+		row := sysRow{Key: k, Name: t[0], Help: t[1], Unit: t[2], Value: strings.TrimSpace(st.Cfg(k)), Src: s.cfgSrc(k)}
 		if e, ok := entered[k]; ok {
 			row.Value = e
 		}
@@ -232,25 +232,25 @@ func (s *obsServer) settingsMachines(entered, errs map[string]string) *setMachin
 		mode := strings.TrimSpace(st.Cfg("machine_" + name + "_mode"))
 		switch {
 		case m.Coordinator:
-			m.Mode, m.ModeHelp, m.ModeSrc = "Coordinator", "Runs the runner and holds the factory database.", srcDefault
+			m.Mode, m.ModeHelp, m.ModeSrc = "Coordinator", "Runs the runner and holds the factory database.", sysSrcDefault
 		case mode == modeClone:
-			m.Mode, m.ModeHelp, m.ModeSrc = "Clone", "Its own clone of each repo, over ssh; set up by hivemill machine add.", srcConfig
+			m.Mode, m.ModeHelp, m.ModeSrc = "Clone", "Its own clone of each repo, over ssh; set up by hivemill machine add.", sysSrcConfig
 		case mode == modeShared:
-			m.Mode, m.ModeHelp, m.ModeSrc = "Shared home", "Recorded as shared: a refused or unfinished machine add leaves this. It takes sessions only if it shares this factory home.", srcConfig
+			m.Mode, m.ModeHelp, m.ModeSrc = "Shared home", "Recorded as shared: a refused or unfinished machine add leaves this. It takes sessions only if it shares this factory home.", sysSrcConfig
 		default:
-			m.Mode, m.ModeHelp, m.ModeSrc = "Shared home", "Uses this factory home over a share, at the same paths.", srcDefault
+			m.Mode, m.ModeHelp, m.ModeSrc = "Shared home", "Uses this factory home over a share, at the same paths.", sysSrcDefault
 		}
 		if v.Solo {
 			m.Title = "This machine"
 		}
 		lk := machineLabelKey + name
-		m.Label = setRow{Key: lk, Name: "Label", Help: "The name the Herdr app shows for this machine's sessions. Empty uses " + name + ".",
+		m.Label = sysRow{Key: lk, Name: "Label", Help: "The name the Herdr app shows for this machine's sessions. Empty uses " + name + ".",
 			Value: strings.TrimSpace(st.Cfg(lk)), Src: s.cfgSrc(lk)}
 		if e, ok := entered[lk]; ok {
 			m.Label.Value = e
 		}
 		m.Label.Err = errs[lk]
-		if m.Label.Src == srcDefault {
+		if m.Label.Src == sysSrcDefault {
 			m.Label.Src = setSrc{"default", "Not set: the machine's own name"}
 		}
 
@@ -493,10 +493,10 @@ func (s *obsServer) postMachineList(w http.ResponseWriter, req *http.Request, se
 	}
 	val := strings.Join(next, ",")
 	if req.PostForm.Get("confirm") != "yes" {
-		c := &setConfirm{Action: "/settings/machines", Verb: verb, What: "session_machines is owner-reserved: this step restates the change before it is made.",
+		c := &sysConfirm{Action: "/settings/machines", Verb: verb, What: "session_machines is owner-reserved: this step restates the change before it is made.",
 			Key: "session_machines", Old: or(old, "(empty: this machine only)"), New: or(val, "(empty: this machine only)"), Effect: effect,
 			Fields: [][2]string{{"op", op}, {"name", name}}, Back: "/settings/machines"}
-		cv := &consoleView{Tab: "machines", Signed: true, CSRF: csrfToken(sess), Confirm: c}
+		cv := &consoleView{Tab: "machines", Signed: true, CSRF: csrfToken(sess), SysConfirm: c}
 		renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Confirm", cv), http.StatusOK)
 		return
 	}
