@@ -26,6 +26,13 @@ var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/li
 // the newest day is yesterday and the fixture falls in the page's window (as ci/obs_screens.sh does).
 func obsFixtureHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := obsFixture(t)
+	return h
+}
+
+// obsFixture is obsFixtureHandler and its runner, for a test that adds files beside the logs (usage, waste.json).
+func obsFixture(t *testing.T) (http.Handler, *Runner) {
+	t.Helper()
 	r, _ := testRunner(t, "")
 	r.Log.Machine = "box-a"
 	day := regexp.MustCompile(`("ts":")(\d{4}-\d\d-\d\d)`)
@@ -62,7 +69,7 @@ func obsFixtureHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return h, r
 }
 
 // obsThemes parses the stylesheet's light set (the first :root block) and its forced dark set ([data-theme="dark"]),
@@ -200,7 +207,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
+	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {

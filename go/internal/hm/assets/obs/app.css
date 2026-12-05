@@ -338,8 +338,11 @@ svg.chart .day:hover .hit { fill-opacity:.07; }
 .toc a { display:inline-flex; align-items:center; min-height:28px; }
 table.phases { width:auto; min-width:min(100%,560px); }
 table.phases th[scope="row"] { font-weight:600; }
-table.phases td.bar { width:120px; min-width:72px; }
-table.phases td.bar progress { margin:0; }
+td.bar { width:120px; min-width:72px; }
+td.bar progress { margin:0; }
+/* A group row inside a table (a day or a goal of the Changelog): a tinted band that names the rows under it. */
+th[scope="rowgroup"] { background:var(--surface-2); color:var(--text); font-weight:600; }
+th[scope="rowgroup"] .n { color:var(--text-2); font-weight:400; }
 table.phases td.wrap { min-width:200px; }
 table.phases tr.now progress { color:var(--honey); }
 table.phases tr.now progress::-webkit-progress-value { background:var(--honey); }
@@ -607,6 +610,35 @@ h2.msec .n { margin-left:4px; color:var(--text-2); font-weight:400; font-variant
   .mgrid { grid-template-columns:minmax(0,1fr); }
   .agents .fbar a.chip { min-height:36px; padding:0 12px; }
 }
+
+/* Spend & tokens: the usage meters with their stop ticks drawn over the bar (a server SVG in the bar's own grid cell,
+   so no inline position), the waste table and the polling disclosure inside the Waste panel. */
+.sp-limits .meters { display:grid; gap:var(--sp3); margin:var(--sp1) 0 var(--sp3); }
+.sp-limits .meter { grid-template-columns:minmax(132px,max-content) minmax(120px,1fr) minmax(156px,max-content); }
+.sp-limits .meter .k { font-weight:500; }
+.sp-limits .meter .sub { grid-column:2 / 4; text-align:left; }
+.mbar { display:grid; align-items:center; min-height:14px; }
+.mbar > * { grid-area:1 / 1; }
+svg.mticks { display:block; width:100%; height:14px; overflow:visible; }
+svg.mticks line { stroke-width:2; }
+svg.mticks .t-new, .tk { stroke:var(--warn); background:var(--warn); }
+svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
+.tk { display:inline-block; width:2px; height:10px; margin-right:5px; vertical-align:-1px; }
+.mv { display:inline-flex; align-items:center; gap:var(--sp2); justify-content:flex-end; font-weight:600; }
+.sp-limits .note, .sp-waste .note { margin:0; }
+.sp-waste .pb + .pb { padding-top:0; }
+.sp-waste table.waste td.hint { min-width:28ch; max-width:72ch; color:var(--text-2); }
+.sp-waste table.waste code { overflow-wrap:anywhere; }
+.sp-waste details.poll { padding:var(--sp2) var(--sp4) var(--sp3); border-top:1px solid var(--divider); }
+.sp-waste details.poll > summary { min-height:28px; font-size:var(--t-s); }
+@media (max-width:900px) {
+  .sp-limits .meter { grid-template-columns:1fr max-content; }
+  .sp-limits .meter .mbar { grid-column:1 / -1; grid-row:2; }
+  .sp-limits .meter .sub { grid-column:1 / -1; }
+}
+.group { flex-wrap:wrap; }
+.group .seg { flex-wrap:wrap; max-width:100%; }
+.group .seg a { white-space:nowrap; }
 
 /* Console pages (/settings/*, obs_console.go): the panel, form-row, badge, chip and flash components above, plus the
    few rules a posting form needs. An error is --bad text under its field with a --bad edge, never colour alone. */

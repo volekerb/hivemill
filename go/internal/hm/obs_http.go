@@ -272,7 +272,12 @@ type obsPage struct {
 	MachPg     *MachinesPage
 	BoardPg    *Board
 	LimitsPg   *Limits
-	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
+	TasksPg    *TasksPage     // /tasks (obs_tasks.go)
+	GoalsPg    *GoalsPage     // /goals (obs_goals.go)
+	GoalPg     *GoalPage      // /goal?g= (obs_goals.go)
+	QualityPg  *QualityPage   // /quality (obs_quality.go)
+	ChangesPg  *ChangelogPage // /changelog (obs_changelog.go)
+	Panel      *boardPanel    // the task opened beside the board (/board?t=<key>)
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -317,7 +322,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -358,7 +363,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -733,10 +738,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
 		p.HubPg = BuildHubPage(s.hub.Factories(req.Context(), sum))
 	case "/spend", "/api/obs/spend":
-		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
+		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
 		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
-		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
+		p.SpendPg.Limits, p.SpendPg.Waste = s.r.spendLimits(o, p.PFilter), s.r.spendWaste(o.Now)
 		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
 			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
@@ -754,6 +759,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {
 			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
+			return
+		}
+	case "/quality", "/changelog", "/api/obs/quality", "/api/obs/changelog":
+		if v := s.insightsPage(p, o, req.URL.Path); v != nil {
+			jsonOut(v)
 			return
 		}
 	case "/board":
@@ -815,23 +825,18 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			p.Goals = append(p.Goals, g)
 		}
+	case "/tasks":
+		p.Kind, p.Section, p.Title = "tasks", "tasks", "Tasks"
+		p.TasksPg = s.tasksPage(o, p, q)
+	case "/goals":
+		p.Kind, p.Section, p.Title = "goals", "goals", "Goals"
+		p.GoalsPg = s.goalsPage(o, p, q)
 	case "/goal":
-		p.Kind, p.Goal = "goal", q.Get("g")
-		p.Tasks = o.TaskList("", p.Goal)
-		if pr := q.Get("p"); pr != "" {
-			p.Tasks = o.TaskList(projectKey(pr), p.Goal)
-			p.Project = pr
-		} else if len(p.Tasks) > 0 {
-			p.Project = or(p.Tasks[0].Project, NoProject)
+		p.Kind, p.Section = "goals", "goals"
+		var ok bool
+		if code, ok = s.goalPage(w, req, o, p, q); !ok {
+			return
 		}
-		for _, t := range p.Tasks {
-			if t.Origin == p.Me {
-				p.GoalTitle = s.goalTitle(p.Goal)
-				break
-			}
-		}
-		p.Title = "Goal " + or(p.Goal, "(none)")
-		p.Crumbs = append(p.Crumbs, crumb{p.Project, p.Q("/project", "p", p.Project)}, crumb{or(p.Goal, "(no goal)"), ""})
 	case "/task":
 		p.Kind = "task"
 		p.Task = o.Tasks[q.Get("k")]

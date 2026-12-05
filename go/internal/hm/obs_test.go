@@ -400,7 +400,7 @@ func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
 		t.Fatalf("project:\n%s", body)
 	}
 	_, body, _ = get("GET", "/goal?g=G-1&p=www", "127.0.0.1")
-	if !strings.Contains(body, `href="/task?k=box-a%2FT-1"`) || !strings.Contains(body, "FAIL: gate") {
+	if !strings.Contains(body, `href="/task?k=box-a%2FT-1"`) || !strings.Contains(body, ">Failed</span>") || !strings.Contains(body, "· gate") {
 		t.Fatalf("goal:\n%s", body)
 	}
 	_, body, _ = get("GET", "/task?k=box-a%2FT-1", "127.0.0.1")

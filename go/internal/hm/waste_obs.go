@@ -1,29 +1,57 @@
 package hm
 
 import (
-	"fmt"
+	"math"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// wasteBanners are the Spend page lines for the last waste.json: one headline and up to wasteBannerRows findings, as
-// small text rows. Nothing when there is no report, it is older than a day, or it found no waste.
-const wasteBannerRows = 5
+// The Waste panel of the Spend & tokens page: the last waste.json, as a table of findings. It replaced the banner
+// lines the page used to print for the same report.
 
-func (r *Runner) wasteBanners(now time.Time) []string {
-	rep := r.Env.LoadWaste()
-	if rep == nil || rep.WasteUSD <= 0 {
-		return nil
-	}
-	if at, err := time.Parse(time.RFC3339, rep.At); err != nil || now.Sub(at) > 24*time.Hour {
-		return nil
-	}
-	out := []string{fmt.Sprintf("Waste in the last %s: $%.2f of $%.2f spend (%.0f%%), %d outcomes. Action: run hivemill waste --since 24h.",
-		rep.Window, rep.WasteUSD, rep.SpendUSD, rep.WastePct, rep.Outcomes)}
-	for _, f := range rep.Findings {
-		if f.Soft || f.USD <= 0 || len(out) > wasteBannerRows {
-			continue
-		}
-		out = append(out, fmt.Sprintf("%s  %s  $%.2f  x%d  since %.16s  %s", f.Kind, f.Subject, f.USD, f.Count, f.Since, f.Hint))
-	}
-	return out
+// SpendWaste is the last `hivemill waste` report, as the page shows it.
+type SpendWaste struct {
+	Found    bool           `json:"found"`
+	Age      string         `json:"age,omitempty"`
+	Old      bool           `json:"old"`    // written more than a day ago
+	Hours    string         `json:"window"` // "24 h"
+	WasteUSD float64        `json:"waste_usd"`
+	SpendUSD float64        `json:"spend_usd"`
+	WastePct float64        `json:"waste_pct"`
+	Outcomes int            `json:"outcomes"`
+	Findings []WasteFinding `json:"findings"` // waste first, most $ first; then the context findings
+	Context  int            `json:"context"`  // soft findings: not counted in the waste $
 }
+
+// spendWaste reads waste.json. A missing or unreadable file is "not found", never an empty report.
+func (r *Runner) spendWaste(now time.Time) *SpendWaste {
+	rep := r.Env.LoadWaste()
+	if rep == nil {
+		return &SpendWaste{Findings: []WasteFinding{}}
+	}
+	w := &SpendWaste{Found: true, WasteUSD: rep.WasteUSD, SpendUSD: rep.SpendUSD, WastePct: rep.WastePct, Outcomes: rep.Outcomes,
+		Hours: rep.Window, Findings: []WasteFinding{}}
+	if d, err := time.ParseDuration(rep.Window); err == nil {
+		w.Hours = strconv.FormatFloat(d.Hours(), 'f', -1, 64) + " h"
+	}
+	if at, err := time.Parse(time.RFC3339, rep.At); err == nil {
+		w.Age = dur(int64(math.Max(0, now.Sub(at).Seconds())))
+		w.Old = now.Sub(at) > 24*time.Hour
+	}
+	for _, f := range rep.Findings {
+		if !f.Soft && f.USD > 0 {
+			w.Findings = append(w.Findings, f)
+		}
+	}
+	for _, f := range rep.Findings {
+		if f.Soft {
+			w.Findings = append(w.Findings, f)
+			w.Context++
+		}
+	}
+	return w
+}
+
+// KindText is a finding's kind in words: "idle wake".
+func (f WasteFinding) KindText() string { return strings.ReplaceAll(f.Kind, "_", " ") }
