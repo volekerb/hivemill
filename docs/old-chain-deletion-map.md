@@ -1737,9 +1737,11 @@ checked; `tests/fixtures/public_text_corpus.json` stays because the Go corpus
 test reads it.
 
 Kept callers moved to Go. The legacy `bin/factory` judge and `pr create` text
-checks run `go run ./cmd/ci-public-text-guard` from the main checkout's `go/`,
-never the PR tree, and pass the main checkout's `ci/scrub_allowlist.txt` to push
-checks. Its pre-push hook runs `hivemill check public-text`. The three
+checks run `ci-public-text-guard` built once from the main checkout's `go/`
+into the lib dir (`go run` of that `go/` when no current build exists), never
+the PR tree, and pass the main checkout's `ci/scrub_allowlist.txt` to push
+checks. Its pre-push hook execs the lib-built `ci-pre-push-public-text
+--home <factory home>` and refuses the push when that binary is missing. The three
 `tier_rules.json` copies list the three Go command directories as T3 in place of
 the Python guard. The history allowlist keeps its entries for the deleted test
 file, because history scans still read those old blobs.

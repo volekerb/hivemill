@@ -7528,10 +7528,28 @@ PUBLIC_GUARD_BIN = "ci-public-text-guard"
 PRE_PUSH_BIN = "ci-pre-push-public-text"
 
 
+def public_text_lib():
+    """Where the public-text binaries of this home live: the shared lib dir for a live home; for any other home (tests,
+    dry homes) HOME/run/public-text-lib, so its go/ tree never replaces the live binaries. That dir borrows the shared
+    lib's go/ (module and build caches, content-addressed) so the offline build finds the same modules."""
+    if home_is_live():
+        return guard_lib_dir()
+    lib = HOME / "run" / "public-text-lib"
+    try:
+        lib.mkdir(parents=True, exist_ok=True)
+        shared = guard_lib_dir() / "go"
+        if shared.is_dir() and not (lib / "go").exists():
+            (lib / "go").symlink_to(shared)
+    except OSError:
+        pass
+    return lib
+
+
 def public_text_binary(name, tick=True):
-    """<lib>/<name> built from go/cmd/<name> of the main checkout (HOME), never of a PR tree, stamped with HEAD:go of
-    HOME (build_guard_go: rebuilt only when go/ changes). Quiet. The path when it is current, else None."""
-    lib = guard_lib_dir()
+    """<lib>/<name> (public_text_lib) built from go/cmd/<name> of the main checkout (HOME), never of a PR tree,
+    stamped with HEAD:go of HOME (build_guard_go: rebuilt only when go/ changes). Quiet. The path when it is current,
+    else None."""
+    lib = public_text_lib()
     with contextlib.redirect_stderr(io.StringIO()):
         build_guard_go(HOME, lib, tick=tick, name=name, pkg=f"./cmd/{name}")
         srchash = guard_srchash(HOME)
@@ -7539,6 +7557,8 @@ def public_text_binary(name, tick=True):
     if srchash and _read_line(lib / f"{name}.stamp") == srchash and os.access(binary, os.X_OK):
         return binary
     return None
+
+
 TERMS_ENV = "SCRUB_TERMS_FILE"
 
 
@@ -7564,7 +7584,7 @@ class _GoPublicGuard:
         return ["--terms-file", path] if path else []
 
     def _run(self, args, stdin=""):
-        lib = guard_lib_dir()
+        lib = public_text_lib()
         env = {**guard_build_env(lib), "LC_ALL": "C"}
         if os.environ.get(TERMS_ENV):
             env[TERMS_ENV] = os.environ[TERMS_ENV]
@@ -7596,7 +7616,7 @@ class _GoPublicGuard:
     def check_push(self, repo, base, head, terms):
         # `go run` builds into a temp dir, so the guard cannot find ci/scrub_allowlist.txt next to itself: name the
         # main checkout's copy (never the PR tree's)
-        return self._run(["push", *terms, "--repo", str(repo), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
+        return self._run(["push", *terms, "--repo", str(Path(repo).resolve()), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
                           base, head])
 
     _HIT_RE = re.compile(r"(\S+) (line \d+|commit:[0-9a-f]+:(?:author|committer|message|path)|ref:\S*"
@@ -11987,9 +12007,10 @@ def pre_push_hook_body():
     """The pre-push hook text: `<lib>/ci-pre-push-public-text --home <factory home>`, the Go pre-push public-text check
     that install_pre_push_hook builds from the main checkout (public_text_binary): a fixed path, never a PATH lookup.
     git treats any non-zero exit, a missing binary included, as a refused push."""
-    bin_ = str(guard_lib_dir() / PRE_PUSH_BIN)
+    bin_ = shlex.quote(str(public_text_lib() / PRE_PUSH_BIN))
     return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-            f"exec {shlex.quote(bin_)} --home {shlex.quote(str(HOME))} \"$@\"\n")
+            f"[ -x {bin_} ] || {{ echo 'pre-push: refused (public-text guard not built; run factory up)' >&2; exit 1; }}\n"
+            f"exec {bin_} --home {shlex.quote(str(HOME))} \"$@\"\n")
 
 
 def legacy_pre_push_hook_body():
@@ -12010,8 +12031,8 @@ def install_pre_push_hook(repo):
     hooks = Path(repo, p.stdout.strip()).resolve() / "hooks"
     body = pre_push_hook_body()
     dst = hooks / "pre-push"
-    if public_text_binary(PRE_PUSH_BIN) is None and home_is_live():  # the hook still goes in: a push then fails closed
-        print(f"pre-push guard: {guard_lib_dir() / PRE_PUSH_BIN} is not built from {HOME}/go (run factory up); "
+    if public_text_binary(PRE_PUSH_BIN) is None:  # the hook still goes in: a push then fails closed
+        print(f"pre-push guard: {public_text_lib() / PRE_PUSH_BIN} is not built from {HOME}/go (run factory up); "
               "pushes from this clone are refused until it is", file=sys.stderr)
     try:
         hooks.mkdir(parents=True, exist_ok=True)

@@ -503,10 +503,11 @@ class GoGuardGlueTests(Base):
     def test_pre_push_hook_runs_the_lib_binary(self):
         with self.env.load_factory() as f:
             body = f.pre_push_hook_body()
-            self.assertIn(str(f.guard_lib_dir() / f.PRE_PUSH_BIN), body)
+            self.assertIn(str(f.public_text_lib() / f.PRE_PUSH_BIN), body)
+            self.assertNotEqual(f.public_text_lib(), f.guard_lib_dir())  # a test home never writes the shared lib
             # the standalone binary takes --home first (not the hivemill `check public-text` form): run the hook
             # against a stand-in that records its argv
-            lib = f.guard_lib_dir()
+            lib = f.public_text_lib()
             lib.mkdir(parents=True, exist_ok=True)
             out = self.env.user_home / "argv.txt"
             stub = lib / f.PRE_PUSH_BIN
