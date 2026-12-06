@@ -19,7 +19,8 @@ import (
 // The boss (docs/hivemill-planner.md#boss-chat) is the owner's chat: one interactive session, named `boss`, that only
 // the owner types into. It is on by default: an unset meta boss counts as on, and the daemon opens its terminal when the
 // factory starts and reopens it when it is lost (BossKeep, capped like the planner's restarts). `hivemill boss stop`
-// turns it off until `hivemill boss start`. The daemon never wakes or types into it. The planner stays the narrow, woken planning session. Each owner prompt in the boss pane is
+// turns it off until `hivemill boss start`. The daemon never wakes or types into it. The planner stays the narrow,
+// woken planning session. Each owner prompt in the boss pane is
 // recorded (owner.said) by the boss's UserPromptSubmit hook, so an owner decision the boss records carries the owner's
 // exact words (`--owner-words`), and the same hook hands the boss what changed in the factory since the last prompt.
 
