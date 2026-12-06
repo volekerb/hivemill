@@ -1725,3 +1725,24 @@ No database is opened. Tests use synthetic credentials only.
 Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
+
+### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
+
+Removed five Python modules and their timing and scrub allowlist entries:
+
+- `test_research_flow.py` (7 methods): role skill and role prompt text for the
+  old `factory msg` / `factory task reopen` research relay. Old roles runtime;
+  the native researcher skill contracts live in `guard/research_skills_test.go`.
+- `test_cursor_lead_goals.py` (18 methods): the lead/coder `factory goal show`
+  scope through the guard hook. Already covered natively by
+  `guard/lead_goals_test.go` (shell wrappers, local scripts, fail-closed
+  membership).
+- `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
+  `install/herdrapp_shipped_test.go`. The node suite for the mod's data layer
+  (`plugins/hivemill/herdr-app/tests`) is run directly with `node --test`.
+- `test_load_gate.py` (11 methods): the Python test-slot load gate
+  (`tests/_slot.py`, `ci/affected.py --run`). Old chain CI tooling; no Go port.
+- `test_project_remote.py` (18 methods): `git_config_refusal`, `cmd_refresh` and
+  `prepare_worktree` in `bin/factory`. Old chain; no Go port.
+  Follow-up: if the native refresh/spawn path gains a per-project remote check,
+  port the registered-clone, worktree, qa-clone and symlink cases with it.
