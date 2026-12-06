@@ -139,8 +139,14 @@ func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
 		}
 		before := "def cmd_judge(a):\n    return 1\n"
 		diff := map[string][2]string{path: {before, strings.Replace(before, "1", "2", 1)}}
-		if got, err := Tier(diff, []string{path}, 3, rules); got != "T3" || err != nil {
-			t.Errorf("%s: changed cmd_judge under shipped rules: %s %v, want T3", path, got, err)
+		why, werr := Reasons(diff, []string{path}, 3, rules)
+		if got, err := Tier(diff, []string{path}, 3, rules); got != "T3" || err != nil || werr != nil || !reflect.DeepEqual(why, []string{"sensitive def " + path + ":cmd_judge"}) {
+			t.Errorf("%s: changed cmd_judge under shipped rules: %s %v %v %v, want T3 from the def only", path, got, err, why, werr)
+		}
+		harmless := "def cmd_inbox(a):\n    return 1\n"
+		hdiff := map[string][2]string{path: {harmless, strings.Replace(harmless, "1", "2", 1)}}
+		if got, err := Tier(hdiff, []string{path}, 3, rules); got != "T1" || err != nil {
+			t.Errorf("%s: harmless change under shipped rules: %s %v, want T1", path, got, err)
 		}
 		if !strings.Contains(filepath.Base(path), ".") {
 			extless = true
