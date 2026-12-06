@@ -21,7 +21,7 @@ No team member creates the GitHub repository or changes its visibility. The curr
 
 ## Why a fresh repository
 
-The history of the private repository contains data that must not be public. Counts from `go run ./cmd/ci-scrub-scan --history ..` (run from `go/`) (generic patterns only, no owner terms file) at the time this document was written, on the branches present in a normal clone:
+The history of the private repository contains data that must not be public. Counts from `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --history ..` (run from `go/`) (generic patterns only, no owner terms file) at the time this document was written, on the branches present in a normal clone:
 
 | pattern | hits |
 |---|---|
@@ -107,6 +107,6 @@ The author identity is decided (owner decision Q1, M3357/M3360): the GitHub hand
 
 ## Rerunning
 
-- From `go/`: tree: `go run ./cmd/ci-scrub-scan --tree <dir>`; the export (with the reviewed lines): `go run ./cmd/ci-scrub-scan --history <out> --history-allowlist ../ci/scrub_history_allowlist.txt`; history of the private repo: `go run ./cmd/ci-scrub-scan --history <dir>`; single files: `go run ./cmd/ci-scrub-scan --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
-- The history counts above: `go run ./cmd/ci-scrub-scan --history ..` (from `go/`), `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
+- From `go/`: tree: `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --tree <dir>`; the export (with the reviewed lines): `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --history <out> --history-allowlist ../ci/scrub_history_allowlist.txt`; history of the private repo: `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --history <dir>`; single files: `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
+- The history counts above: `go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --history ..` (from `go/`), `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
 - The export: the command in the procedure, into a new `--out` each time. Tests: `go -C go test ./internal/citools/freshexport`.

@@ -7524,24 +7524,33 @@ def judge_train_run(con, plan, proj):
 
 
 PUBLIC_GUARD = "go/cmd/ci-public-text-guard"
+TERMS_ENV = "SCRUB_TERMS_FILE"
 
 
 class _GoPublicGuard:
     """The Go public-text guard (ci-public-text-guard) of the MAIN checkout (HOME), never of the PR tree: a PR must not
     be able to switch it off. Each check is one `go run` of it; hits are (pattern id, location, masked) tuples, already
-    masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins)."""
+    masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins).
+    The go run gets a fixed environment (guard_build_env): caller GOFLAGS, GOENV, GOROOT, GOWORK or a GOCACHE cannot
+    change what is built; the guard needs the standard library only, so GOPROXY stays off."""
 
     class NoTermsError(Exception):
         pass
 
     @staticmethod
     def load_terms_or_fail(env, path):
+        if (env or {}).get(TERMS_ENV):  # the env var wins over the configured file, as before
+            return []
         return ["--terms-file", path] if path else []
 
     def _run(self, args, stdin=""):
+        lib = guard_lib_dir()
+        env = {**guard_build_env(lib), "LC_ALL": "C"}
+        if os.environ.get(TERMS_ENV):
+            env[TERMS_ENV] = os.environ[TERMS_ENV]
+        Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
         p = subprocess.run([str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args], cwd=HOME / "go",
-                           input=stdin, capture_output=True, text=True, timeout=600,
-                           env={**os.environ, "GOTOOLCHAIN": "local"})
+                           input=stdin, capture_output=True, text=True, timeout=600, env=env)
         lines = [x for x in p.stdout.splitlines() if x.strip()]
         if lines and re.fullmatch(r"\d+ hits", lines[-1].strip()):
             lines = lines[:-1]
@@ -7564,21 +7573,17 @@ class _GoPublicGuard:
         return self._run(["push", *terms, "--repo", str(repo), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
                           base, head])
 
-    @staticmethod
-    def _split_hit(line):
-        """(id, location, masked) from a guard output line "<id> <location> <masked>". The location may hold spaces
-        (a path); the masked match is owner-term#N or at most 4 characters then ***. The longest masked form that
-        follows a space wins, so a location never carries a piece of the matched text."""
-        pid, _, rest = line.partition(" ")
-        m = re.search(r" (owner-term#\d+)$", rest)
+    _HIT_RE = re.compile(r"(\S+) (line \d+|commit:[0-9a-f]+:(?:author|committer|message|path)|ref:\S*|.*?:\d+) (.*)")
+
+    @classmethod
+    def _split_hit(cls, line):
+        """(id, location, masked) from a guard output line "<id> <location> <masked>", parsed by the guard's location
+        forms (line N, commit:SHA:part, ref:NAME, path:N), so the masked text never leaks into the location."""
+        m = cls._HIT_RE.fullmatch(line)
         if m:
-            return pid, rest[:m.start()], m.group(1)
-        if rest.endswith("***"):
-            for k in range(4, -1, -1):
-                cut = len(rest) - 3 - k
-                if cut >= 1 and rest[cut - 1] == " ":
-                    return pid, rest[:cut - 1], rest[cut:]
-        return pid, rest, ""
+            return m.group(1), m.group(2), m.group(3)
+        pid, _, rest = line.partition(" ")
+        return pid, "?", ""
 
     def locate_text(self, text, terms, label):
         """[(pattern id, 'label:line N')] for every hit in text: where it is, never the matched text."""
@@ -11954,11 +11959,19 @@ PRE_PUSH_MARK = "# factory pre-push public-text guard (G-021 T-0696)"
 
 def pre_push_hook_body():
     """The pre-push hook text: `hivemill check public-text --home <factory home>` (the Go pre-push public-text check,
-    same arguments, stdin and exit codes as ci-pre-push-public-text) of the hivemill binary on PATH, else
-    ~/.local/bin/hivemill. git treats any non-zero exit, a missing binary included, as a refused push."""
-    bin_ = shutil.which("hivemill") or str(Path.home() / ".local" / "bin" / "hivemill")
+    same arguments, stdin and exit codes as ci-pre-push-public-text) of ~/.local/bin/hivemill: a fixed path, never a
+    PATH lookup. git treats any non-zero exit, a missing binary included, as a refused push."""
+    bin_ = str(Path.home() / ".local" / "bin" / "hivemill")
     return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
             f"exec {shlex.quote(bin_)} check public-text --home {shlex.quote(str(HOME))} \"$@\"\n")
+
+
+def legacy_pre_push_hook_body():
+    """The pre-push hook earlier releases wrote (python3 running the retired Python pre-push script): git_hooks_refusal
+    still accepts it, so install_pre_push_hook can replace it in an existing clone."""
+    script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text" ".py"
+    return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
+            f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
 
 
 def install_pre_push_hook(repo):
@@ -12039,7 +12052,7 @@ def git_hooks_refusal(clone):
                 bad.append(f.name)
             elif f.name.endswith(".sample"):
                 continue
-            elif f.name == "pre-push" and f.read_text() == body:
+            elif f.name == "pre-push" and f.read_text() in (body, legacy_pre_push_hook_body()):
                 continue
             elif f.name == "commit-msg" and f.read_text() == commit_msg_hook_body():  # T-1624
                 continue
