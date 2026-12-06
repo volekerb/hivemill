@@ -1,12 +1,15 @@
 package install
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestHerdrAppShippedModFiles checks the dashboard files --herdr-app copies from plugins/hivemill/herdr-app: the mod is
@@ -53,5 +56,27 @@ func TestHerdrAppShippedModFiles(t *testing.T) {
 		if !strings.Contains(src, k+":") {
 			t.Errorf("data.js DEFAULTS must know every example key: %s", k)
 		}
+	}
+}
+
+// TestHerdrAppNodeSuite runs the mod's own node tests (plugins/hivemill/herdr-app/tests) when node is installed.
+func TestHerdrAppNodeSuite(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH: the mod's tests need node 22 or newer")
+	}
+	files, err := filepath.Glob(filepath.Join("..", "..", "..", "plugins", "hivemill", "herdr-app", "tests", "*.test.mjs"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no node test files found: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, append([]string{"--test"}, files...)...).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "fail 0") {
+		tail := out
+		if len(tail) > 3000 {
+			tail = tail[len(tail)-3000:]
+		}
+		t.Fatalf("node --test: %v\n%s", err, tail)
 	}
 }

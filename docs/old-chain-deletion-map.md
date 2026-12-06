@@ -1730,7 +1730,8 @@ pending. This command adapter alone does not make native sessions honor legacy
 
 None of these ran in CI after G-048 (main is Go only). Removing their timing
 entries left `test_judge_refresh.py` alone on a shard above the 15% bound, so
-`test_shard` now accepts a shard that holds only the second-biggest module.
+`test_shard` now accepts that one shard when it holds only the second-biggest
+module, and still bounds the other 8 shards.
 Removed five Python modules and their timing and scrub allowlist entries:
 
 - `test_research_flow.py` (7 methods): exact text in the old `factory msg` /
@@ -1745,9 +1746,8 @@ Removed five Python modules and their timing and scrub allowlist entries:
   Follow-up: add a non-HQ lead `trap 'factory goal show G-001' EXIT` case, and
   assert `broad factory reads` on the coder sibling-goal denial there.
 - `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
-  `install/herdrapp_shipped_test.go`. The node suite for the mod's data layer
-  (`plugins/hivemill/herdr-app/tests`) is now manual only (`node --test`).
-  Follow-up: run it from a CI step or a Go test when node is present.
+  `install/herdrapp_shipped_test.go`, which also runs the mod's node suite
+  (`plugins/hivemill/herdr-app/tests`) when node is on PATH and skips otherwise.
 - `test_load_gate.py` (11 methods): the Python test-slot load gate
   (`tests/_slot.py` `load_state`/`acquire`/`local_run_gate`, `ci/affected.py --run`).
   Python CI tooling that the Go gate does not use; no Go port. The code stays
