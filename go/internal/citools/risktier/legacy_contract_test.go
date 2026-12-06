@@ -1,8 +1,6 @@
 package risktier
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -115,50 +113,24 @@ func TestClassifierUnicodeAndRefContracts(t *testing.T) {
 	}
 }
 
-// The shipped rules keep their old-chain sensitive definitions until step 6 of
-// docs/old-chain-deletion-map.md deletes the files they protect: each entry
-// names a file that still exists and carries the full pattern list the
-// definition tests use.
-func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
+// The shipped rules name no sensitive definitions: the old chain's entries left
+// with step 6 of docs/old-chain-deletion-map.md. Definition matching stays
+// tested through the fixture entry (defRules); with the shipped rules a changed
+// definition in a source file is classified by size alone.
+func TestShippedSensitiveDefsEmpty(t *testing.T) {
 	rules, err := LoadRules(rulesPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules.SensitiveDefs) != 2 {
-		t.Fatalf("shipped sensitive_defs has %d entries, want 2 until step 6 (update this test with the rules)", len(rules.SensitiveDefs))
+	if len(rules.SensitiveDefs) != 0 {
+		t.Fatalf("shipped sensitive_defs = %v, want none", rules.SensitiveDefs)
 	}
-	root := repoRoot(t)
-	_, rerr := os.Stat(filepath.Join(root, "ci", "tier_rules.json"))
-	extless := false
-	for path, pats := range rules.SensitiveDefs {
-		if !reflect.DeepEqual(pats, defPatterns) {
-			t.Errorf("%s patterns %v, want %v", path, pats, defPatterns)
-		}
-		if !strings.HasPrefix(path, "bin/") {
-			t.Errorf("%s: shipped sensitive_defs must stay on the old CLI under bin/ until step 6", path)
-		}
-		before := "def cmd_judge(a):\n    return 1\n"
-		diff := map[string][2]string{path: {before, strings.Replace(before, "1", "2", 1)}}
-		why, werr := Reasons(diff, []string{path}, 3, rules)
-		if got, err := Tier(diff, []string{path}, 3, rules); got != "T3" || err != nil || werr != nil || !reflect.DeepEqual(why, []string{"sensitive def " + path + ":cmd_judge"}) {
-			t.Errorf("%s: changed cmd_judge under shipped rules: %s %v %v %v, want T3 from the def only", path, got, err, why, werr)
-		}
-		harmless := "def cmd_inbox(a):\n    return 1\n"
-		hdiff := map[string][2]string{path: {harmless, strings.Replace(harmless, "1", "2", 1)}}
-		if got, err := Tier(hdiff, []string{path}, 3, rules); got != "T1" || err != nil {
-			t.Errorf("%s: harmless change under shipped rules: %s %v, want T1", path, got, err)
-		}
-		if !strings.Contains(filepath.Base(path), ".") {
-			extless = true
-		}
-		if rerr != nil {
-			continue // go/ extracted alone: the protected files are outside it
-		}
-		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
-			t.Errorf("%s: protected file missing (%v); remove its entry and update this test in the same change", path, err)
-		}
+	before := "def cmd_judge(a):\n    return 1\n"
+	diff := map[string][2]string{defPath: {before, strings.Replace(before, "1", "2", 1)}}
+	if got, err := Tier(diff, []string{defPath}, 3, rules); got != "T1" || err != nil {
+		t.Fatalf("cmd_judge change under shipped rules: %s %v, want T1", got, err)
 	}
-	if !extless {
-		t.Error("shipped sensitive_defs lost its extensionless entry (the old CLI launcher)")
+	if got, err := Tier(diff, []string{defPath}, 3, defRules(t)); got != "T3" || err != nil {
+		t.Fatalf("cmd_judge change under fixture rules: %s %v, want T3", got, err)
 	}
 }

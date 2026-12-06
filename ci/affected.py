@@ -13,9 +13,6 @@ word FULL with the rule that triggered it. --run executes the selection (all mod
     (test_guard_impl_coverage, test_git_env_hermetic, test_repo_hygiene, test_no_duplicate_defs, test_scrub_clean; T-1017: a bad new test module is otherwise only
     caught by main's full run). A diff touching no tests/ path does not add them. Never FULL by itself.
   2 ci/X.py -> modules mentioning "ci/X" or "X.py", plus tests/test_X.py.
-  3 bin/factory -> top-level defs whose source changed (ast, base vs head). SCHEMA, DEFAULT_CONFIG, main, db, an
-    unnamed top-level statement or a def with >= 15 call sites -> FULL; else modules mentioning a changed def name
-    (cmd_judge also "judge") as a whole word.
   3b any other .py file also selects modules that import it (`from web.views import home`, `import web.views.home`).
   4 roles/** -> modules mentioning "roles/" or the role file name; docs/** and *.md -> the smoke set.
   5 smoke set (config key affected_smoke, default below) is always added; over 40% of the modules -> FULL.
@@ -43,9 +40,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
 DEFAULT_SMOKE = "test_db_layout.py test_inbox.py test_judge.py"
 CAP = 0.40
-HUB_CALLS = 15
-FULL_DEFS = {"SCHEMA", "DEFAULT_CONFIG", "main", "db"}
-BIN = "bin/factory_cli.py"
 SHARD_TEST = "test_shard.py"
 # Whole-tree test lints (T-1017): each walks every tests/*.py (guard_impl_coverage: os.listdir(HERE); git_env_hermetic:
 # TESTS.glob/rglob) or every tracked file incl. tests/ (repo_hygiene: git ls-files; no_duplicate_defs:
@@ -186,30 +180,6 @@ def changed_defs(base_src, head_src):
     return names
 
 
-def select_bin_factory(root, base, head, tests_dir, modules):
-    base_src = git(root, "show", "%s:%s" % (base, BIN)) if _exists(root, base, BIN) else ""
-    head_src = git(root, "show", "%s:%s" % (head, BIN)) if _exists(root, head, BIN) else ""
-    try:
-        names = changed_defs(base_src, head_src)
-        calls = call_sites(head_src) if head_src else {}
-    except SyntaxError as e:
-        raise Full("rule 3: %s does not parse (%s)" % (BIN, e.msg))
-    sel = set()
-    for n in sorted(names):
-        if n == "<stmt>" or n in FULL_DEFS:
-            raise Full("rule 3: %s changed (%s)" % (n if n != "<stmt>" else "a top-level statement", BIN))
-        if calls.get(n, 0) >= HUB_CALLS:
-            raise Full("rule 3: %s has %d call sites (>= %d)" % (n, calls[n], HUB_CALLS))
-        sel |= mentions(tests_dir, modules, n, word=True)
-        if n.startswith("cmd_") and len(n) > 4:
-            sel |= mentions(tests_dir, modules, n[4:], word=True)
-    return sel
-
-
-def _exists(root, rev, path):
-    return subprocess.run(["git", "-C", root, "cat-file", "-e", "%s:%s" % (rev, path)], capture_output=True).returncode == 0
-
-
 def select(root, base, head, tests_dir=None):
     """(modules, rule note) or ('FULL', rule). Raises AffectedError on git failure."""
     tests_dir = tests_dir or os.path.join(root, "tests")
@@ -248,9 +218,6 @@ def _select(root, base, head, tests_dir, modules):
             sel |= mentions(tests_dir, modules, "ci/" + x) | mentions(tests_dir, modules, x + ".py")
             if "test_%s.py" % x in modules:
                 sel.add("test_%s.py" % x)
-            continue
-        if path == BIN:
-            sel |= select_bin_factory(root, base, head, tests_dir, modules)
             continue
         if path.startswith("roles/"):
             sel |= mentions(tests_dir, modules, "roles/") | mentions(tests_dir, modules, os.path.basename(path))
