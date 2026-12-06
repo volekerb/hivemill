@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -11,9 +12,11 @@ func TestHerdrNamesCLI(t *testing.T) {
 	var doc struct {
 		Spaces []json.RawMessage `json:"spaces"`
 	}
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Spaces == nil || len(doc.Spaces) != 0 {
-		t.Fatalf("empty factory names: %q, %v", out, err)
+	// a new factory names only the boss tab: the boss chat is on by default
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Spaces) != 1 || !strings.Contains(out, `"tab-boss"`) {
+		t.Fatalf("new factory names: %q, %v", out, err)
 	}
+	// (boss off -> an empty list: TestHerdrNamesJSON; `boss stop` here would kill a real hc terminal)
 	for _, args := range [][]string{{"herdr"}, {"herdr", "start"}, {"herdr", "names", "extra"}} {
 		if code, _, _ := c.run("", args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)

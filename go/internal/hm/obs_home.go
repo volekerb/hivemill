@@ -310,7 +310,7 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 	switch {
 	case bossLive:
 		ha.Boss, ha.BossTone = "Live", "ok"
-	case s.r.Store.Meta("boss") == "on":
+	case s.r.bossOn():
 		ha.Boss, ha.BossTone = "On, no session", "warn"
 	default:
 		ha.Boss = "Off"
