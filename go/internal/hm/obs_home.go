@@ -245,6 +245,7 @@ func (s *obsServer) inbox(p *obsPage, top *NowTop) []InboxRow {
 	for _, g := range l.Groups {
 		for _, nr := range append(append([]NeedRow{}, g.Rows...), g.Rest...) {
 			row := InboxRow{NeedRow: nr, Text: or(nr.Full, nr.Text)}
+			row.Name = s.redactor().title(row.Name)
 			if nr.Ask != 0 {
 				row.Anchor = "ask-" + strconv.FormatInt(nr.Ask, 10)
 				if sq != nil {

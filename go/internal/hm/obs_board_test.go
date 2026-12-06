@@ -292,7 +292,7 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 	writeEvents(t, r.Log.Path,
 		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
 	body := pageBody(t, r, "/task?k=box-a%2FT-4")
-	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Steps</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
+	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Prompts &amp; actions</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
 		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("task page lacks %q", want)

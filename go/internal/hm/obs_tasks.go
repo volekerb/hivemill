@@ -373,20 +373,33 @@ func (p *obsPage) taskTable(rows []TaskRow, path string, base map[string]string,
 	limit = min(limit, tasksMax)
 	sorted := append([]TaskRow(nil), rows...)
 	sortTaskRows(sorted, t.Sort, t.Desc)
-	for _, st := range taskStates {
-		g := TaskGroup{State: st}
-		for _, r := range sorted {
-			if r.State != st.ID {
-				continue
-			}
-			g.N++
-			if t.Shown < limit {
-				g.Rows = append(g.Rows, r)
-				t.Shown++
-			}
+	if path == "/tasks" && t.Sort == "updated" {
+		// Page the global activity order before state grouping can hide old runs
+		// behind a large queue. Rows without recorded activity already sort last.
+		t.Shown = min(limit, len(sorted))
+		word := "Latest activity"
+		if !t.Desc {
+			word = "Oldest activity"
 		}
-		if g.N > 0 {
-			t.Groups = append(t.Groups, g)
+		if t.Total > 0 {
+			t.Groups = []TaskGroup{{State: taskState{Label: word}, N: t.Total, Rows: sorted[:t.Shown]}}
+		}
+	} else {
+		for _, st := range taskStates {
+			g := TaskGroup{State: st}
+			for _, r := range sorted {
+				if r.State != st.ID {
+					continue
+				}
+				g.N++
+				if t.Shown < limit {
+					g.Rows = append(g.Rows, r)
+					t.Shown++
+				}
+			}
+			if g.N > 0 {
+				t.Groups = append(t.Groups, g)
+			}
 		}
 	}
 	if t.Shown < t.Total {

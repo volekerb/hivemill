@@ -62,7 +62,7 @@ func checkShell(t *testing.T, body, current string) {
 
 func TestTasksPageGroupsByStateAndLinksTheTrace(t *testing.T) {
 	r, now := workRunner(t)
-	code, body, _ := workGet(t, r, "/tasks", now)
+	code, body, _ := workGet(t, r, "/tasks?sort=id", now)
 	if code != 200 {
 		t.Fatalf("GET /tasks: %d", code)
 	}
@@ -70,7 +70,7 @@ func TestTasksPageGroupsByStateAndLinksTheTrace(t *testing.T) {
 	for _, want := range []string{`<h1>Tasks</h1>`, `scope="rowgroup" colspan="12">Waiting on you`, `scope="rowgroup" colspan="12">In CI`,
 		`scope="rowgroup" colspan="12">To merge`, `scope="rowgroup" colspan="12">Failed`, `scope="rowgroup" colspan="12">Queued`,
 		`href="/task?k=box-a%2FT-4"`, "tier T3 is above T2; the owner merges", "a question waits for you", "<code>T-9</code>",
-		`aria-sort="descending"><a href="/tasks?dir=asc&amp;sort=updated">Updated`, `role="region" aria-label="tasks"`,
+		`aria-sort="ascending"><a href="/tasks?dir=desc&amp;sort=id">ID`, `role="region" aria-label="tasks"`,
 		`<label for="tk-q">Search</label>`, `<label for="tk-goal">Goal</label>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/tasks lacks %q:\n%s", want, body)

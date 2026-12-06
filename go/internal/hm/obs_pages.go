@@ -791,8 +791,10 @@ func projectKeyLabel(p string) string { return or(p, NoProject) }
 // Top reports whether the page is a top section (now, spend, flow, machines) rather than a drill-down or a not-found page.
 func (p *obsPage) Top() bool { return p.Kind == p.Section }
 
-// Current reports whether the sidebar entry for section s is the page being shown; only top sections have one.
-func (p *obsPage) Current(s string) bool { return p.Top() && p.Section == s }
+// Current reports whether the sidebar entry for section s is the page being shown; task and session details stay under Tasks.
+func (p *obsPage) Current(s string) bool {
+	return (p.Top() || p.Kind == "task" || p.Kind == "session") && p.Section == s
+}
 
 // dur is a seconds count as "1h 05m", "12m" or "40s".
 func dur(sec int64) string {

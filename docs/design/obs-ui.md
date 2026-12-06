@@ -330,9 +330,9 @@ Question: find any task and see its state.
   - **Columns:** id, title, state chip, project, goal, agent (role and machine), attempts, time in state, cost, updated.
   - **Filter chips:** All · Open · Waiting on you · Failed · Merged.
   - **Form filters:** project, goal, machine, harness, a text search on id and title.
-  - **Sort:** any column. The default is "updated, newest first".
+  - **Sort:** any column. The default is "updated, newest first", across states before pagination, with never-started tasks last. Other columns retain state groups.
 - Pages of 50.
-- A row links to the task page.
+- A started row explicitly links to **Prompts & actions** on its task page; a task without a recorded run says **Not started**. Home working, held and question rows also link to recorded history. Task and session pages keep Tasks selected in the sidebar.
 - Data: *events* and *DB* (titles).
 
 #### Task, `/task?k=`

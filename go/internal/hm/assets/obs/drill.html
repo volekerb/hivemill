@@ -57,7 +57,7 @@
 {{if $run.Facts}}<dl class="kv facts">
 {{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
-<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Steps</a>{{end}}<a href="#sessions">Sessions</a><a href="#reference">All events</a></nav>
+<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}<a href="#sessions">Transcripts &amp; tool calls</a><a href="#reference">All events</a></nav>
 </section>
 {{end}}
 {{if $run.Attempts}}
@@ -71,22 +71,23 @@
 <p class="muted">Build: the agent works on the task, also after the judge rejects. Gate: it fixes what the gate blocked. CI: the gate passed and the PR waits for CI or repairs it. Judge: the judge session runs. Merge: the judge approved and the PR waits for the merge. Held: the run waits for you. Times come from the events, costs from the sessions.</p>
 </details>
 
-<h2 id="steps">Steps</h2>
+<h2 id="steps">Prompts &amp; actions</h2>
+<p class="summary">Expand a prompt to read what the agent was asked. Open a transcript for its conversation, tool inputs and results.</p>
 <p class="summary muted">{{if gt (len $run.Attempts) 1}}The latest attempt is open. A new attempt starts at each dispatch or resume.{{else}}One attempt so far, oldest step first.{{end}}</p>
 {{range $run.Attempts}}<details class="att" id="attempt-{{.N}}"{{if .Open}} open{{end}}>
 <summary><b>Attempt {{.N}}</b><span>{{.When}}</span>{{if .Sec}}<span>{{dur .Sec}}</span>{{end}}<span>{{plural .Steps "step" "steps"}}</span><span{{if .Bad}} class="bad"{{end}}>{{.End}}</span></summary>
 <div class="scroll" tabindex="0" role="region" aria-label="steps of attempt {{.N}}"><table class="steps">
 <tr><th scope="col">time</th><th scope="col">phase</th><th scope="col">what happened</th></tr>
-{{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.Q "/session" "s" .Session}}">Open the session</a></span>{{end}}{{with .Prompt}}
+{{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.Q "/session" "s" .Session}}">Read transcript &amp; tool calls</a></span>{{end}}{{with .Prompt}}
 <details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td></tr>
 {{end}}</table></div>
 </details>
 {{end}}{{end}}
 
-<h2 id="sessions">Sessions</h2>
+<h2 id="sessions">Transcripts &amp; tool calls</h2>
 {{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
 <tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
-{{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
+{{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link"><a href="{{$.Q "/session" "s" .ID}}#transcript">Read transcript</a></span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
 <td class="num">{{if .CostKnown}}{{usd .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if .Usage.Tokens}}{{tokens .Usage.Tokens}}{{end}}</td></tr>
 {{end}}</table></div>
 <p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
