@@ -668,6 +668,11 @@ svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .group .seg, .phead .seg { border-radius:var(--r-in); }
 .group .seg a, .phead .seg a { border-radius:var(--r2); }
 .frow input.wide { width:44ch; }
+.model-roles { display:flex; flex-direction:column; align-items:flex-start; gap:var(--sp2); }
+.model-link { display:inline-flex; align-items:center; min-height:var(--sp5); }
+@media (max-width:900px) {
+  .model-link { min-height:var(--row); }
+}
 
 /* Console pages (/settings/*, obs_console.go): the panel, form-row, badge, chip and flash components above, plus the
    few rules a posting form needs. An error is --bad text under its field with a --bad edge, never colour alone. */
