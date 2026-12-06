@@ -119,7 +119,7 @@ func machineCapKeys(placement bool) []string {
 }
 
 var machineCapText = map[string][3]string{
-	"max_concurrent":       {"Sessions at one time", "Working and judging runs, over all machines together. There is no cap per machine yet.", ""},
+	"max_concurrent":       {"Sessions at one time", "Working and judging runs, over all machines together. There is no cap per machine yet. Only decreases here; raising it adds cost, so raise it in the boss chat.", ""},
 	"mem_floor_mb":         {"Memory floor, this machine", "No new run starts while this machine has less memory available.", "MB"},
 	"machine_mem_floor_mb": {"Memory floor, session machines", "A machine in the placement list needs this much memory available to take a new task session.", "MB"},
 }

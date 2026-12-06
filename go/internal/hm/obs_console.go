@@ -56,9 +56,9 @@ func consoleSecret(k string) bool {
 
 // consoleReserved reports whether a key is the owner's: never changed from the page.
 func consoleReserved(k string) bool {
-	if k == "goal_token_tally_s" {
+	if k == "goal_token_tally_s" || k == "waste_alert_usd" {
 		return false
-	} // exact numeric-only allowlist exception
+	} // exact numeric-only allowlist exceptions: a timer, and an alert threshold that only lowers (routineRules)
 	if consoleSecret(k) {
 		return true
 	}
@@ -104,6 +104,8 @@ func consoleEditable(k string) (limitDef, bool) {
 var consoleTighten = map[string]string{
 	"retry_max": "down", "resume_max": "down", "judge_rounds_max": "down", "ci_rounds_max": "down",
 	"gate_max_blocks": "down", "run_max_working_min": "down", "mem_floor_mb": "up",
+	// more sessions or more waiting runs add cost: raising them is the owner's (ADR 0010)
+	"max_concurrent": "down", "max_waiting": "down",
 }
 
 // consoleOffOK are the editable keys where off (or 0) is a valid setting.
@@ -116,6 +118,15 @@ var consoleZeroOK = map[string]bool{"retry_max": true, "resume_max": true, "clea
 func consoleCheck(k, old, v string) error {
 	if rule, ok := routineRules[k]; ok {
 		return rule.check(old, v)
+	}
+	switch k {
+	case "obs_label": // display text; empty shows no name
+		return checkMachineLabel(v)
+	case "herdr_spaces":
+		if v != "on" && v != "off" {
+			return fmt.Errorf("enter on or off")
+		}
+		return nil
 	}
 	if v == "" {
 		return fmt.Errorf("enter a value")
@@ -157,6 +168,8 @@ func consoleCheck(k, old, v string) error {
 	case "down":
 		if o, err := strconv.Atoi(old); err == nil && o > 0 && n > o {
 			return fmt.Errorf("a guardrail only tightens here: at most %d; raise it in the boss chat", o)
+		} else if err != nil && (k == "max_concurrent" || k == "max_waiting") {
+			return fmt.Errorf("the current limit could not be verified; correct it in the boss chat")
 		}
 	case "up":
 		if o, err := strconv.Atoi(old); err == nil && n < o {
@@ -449,7 +462,7 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 				continue
 			}
 			row := consoleRow{Key: d.key, Name: d.name, Help: d.help, Unit: d.unit, Value: raw,
-				Shown: limitShow(raw, d.unit), Default: limitShow(def, d.unit), Reserved: consoleReserved(d.key)}
+				Shown: limitShowKey(d.key, raw, d.unit), Default: limitShowKey(d.key, def, d.unit), Reserved: consoleReserved(d.key)}
 			row.EditorLink, row.EditorLabel = consoleEditor(d.key)
 			if rule, ok := routineRules[d.key]; ok {
 				row.Help += fmt.Sprintf(" Whole numbers from %d to %d%s.", rule.Min, rule.Max, rule.disabledHelp())

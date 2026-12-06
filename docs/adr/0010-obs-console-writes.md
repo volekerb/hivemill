@@ -162,3 +162,39 @@ remain hidden/reserved. Workflow mode, delegation count, goal mode and turn limi
 remain read-only with reasons. The morning digest explains that its schedule
 belongs to the installed system timer. No runner defaults, live values, credential
 handling, money/usage policy or MCP allowlist model change.
+
+### Amendment 2026-12-06: usage tightening, reports group and tighter existing editors
+
+Guardrails adds three owner-reserved usage-hold keys. Each change may only tighten and goes through the existing confirm
+step, then Store.SetCfg and console.change; a loosening POST is refused with 403. The Limits endpoint still refuses
+these keys.
+
+| Setting | UI range | Direction |
+|---|---|---|
+| max_day_pct | 1–100 points | set when off, or decrease; clearing or raising stays in the boss chat |
+| usage_max_age_s | 300–3600 s | decrease only; the reading refreshes only while an interactive session renders its status line |
+| usage_require_5h | on | off to on only |
+
+Limits adds a Display and reports group. waste_alert_usd is an exact numeric-key exception to the reserved words,
+like goal_token_tally_s; no other usd or token key is opened (waste_window_usd and usd_per_pct stay read-only).
+
+| Setting | UI range | Direction |
+|---|---|---|
+| obs_label | one line, at most 40 characters, or empty | either |
+| obs_banner_polling_pct, obs_banner_rounds_pct, obs_banner_stage_pct | 1–100% | either |
+| waste_every_min | 1–1440 min, 0 | either; 0 turns the report off |
+| waste_window_h, waste_held_h | 1–168 h | either |
+| waste_alert_usd | $1–1000 | decrease only |
+| waste_alert_pct | 1–100% | decrease only |
+| herdr_spaces | on, off | either |
+
+Existing editors now only tighten where a raise adds cost or silences alerts:
+
+| Setting | UI range | Direction |
+|---|---|---|
+| max_concurrent, max_waiting (Limits, Machines) | whole numbers above 0 | decrease only; raising adds cost |
+| alert_every_s, blocker_alert_s, ci_timeout_s | 60–86400 s | decrease only |
+| ask_alert_h, idle_alert_h | 1–24 h | decrease only |
+| idle_alert_min | 1–1440 min | decrease only; 0 (use the hours) compares as the hours and is set in the boss chat |
+
+frozen_repos, required_checks and public_text_repos stay read-only: opening them as add-only needs the owner's decision.
