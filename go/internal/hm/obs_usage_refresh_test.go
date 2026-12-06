@@ -24,13 +24,6 @@ func waitUsageRefresh(t *testing.T, s *obsServer) {
 }
 
 func TestObsUsageRefreshFailureRetainsCostsAndAge(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run(map[bool]string{false: "corrupt", true: "removed"}[missing], func(t *testing.T) { testObsUsageRefreshFailure(t, missing) })
-	}
-}
-
-func testObsUsageRefreshFailure(t *testing.T, missing bool) {
-	t.Helper()
 	r := pollingToolFixture(t)
 	r.Log.Machine = "box-a"
 	e := ev(time.Now().UTC().Format(time.RFC3339), "session.started", "T-0001", "", "p1", "s-one", "task", nil)
@@ -46,14 +39,7 @@ func testObsUsageRefreshFailure(t *testing.T, missing bool) {
 	oldAt := time.Now().Add(-2 * time.Minute)
 	s.priced, s.priceAttempt = oldAt, oldAt
 	p := filepath.Join(r.Env.UserHome, ".claude", "projects", "p", "s-one.jsonl")
-	if missing {
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.RemoveAll(p[:len(p)-len(".jsonl")]); err != nil {
-			t.Fatal(err)
-		}
-	} else if err := os.WriteFile(p, []byte("not valid JSON\n"), 0600); err != nil {
+	if err := os.WriteFile(p, []byte("not valid JSON\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s.usages([]string{"s-one"})
@@ -158,5 +144,31 @@ func TestObsUsageRefreshReusesOneInFlightRead(t *testing.T) {
 		if got["known"] != old || s.pricing != done {
 			t.Fatal("request replaced the in-flight refresh or lost the completed costs")
 		}
+	}
+}
+
+func TestObsUsageRefreshRetainsPrunedSession(t *testing.T) {
+	r := pollingToolFixture(t)
+	s := &obsServer{r: r}
+	t.Cleanup(func() { waitUsageRefresh(t, s) })
+	before, _ := s.usages([]string{"s-one"})
+	oldAt := time.Now().Add(-2 * time.Minute)
+	s.priced, s.priceAttempt = oldAt, oldAt
+	path := filepath.Join(r.Env.UserHome, ".claude", "projects", "p", "s-one")
+	if err := os.Remove(path + ".jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"s-one", "s-two"}
+	s.usages(ids)
+	waitUsageRefresh(t, s)
+	after, status := s.usages(ids)
+	if status.Failed || status.At == oldAt.UTC().Format(time.RFC3339) || after["s-one"] != before["s-one"] || after["s-two"].USD <= 0 {
+		t.Fatalf("retention blocked refresh or dropped known costs: %+v %+v", after, status)
+	}
+	if len(before) != 1 {
+		t.Fatal("refresh mutated the previous snapshot")
 	}
 }

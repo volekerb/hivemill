@@ -2,7 +2,6 @@ package hm
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"path/filepath"
 	"time"
@@ -59,10 +58,11 @@ func (s *obsServer) usages(ids []string) (map[string]SessUsage, ObsUsageRead) {
 	publish := func(usage map[string]SessUsage, err error) {
 		if err == nil {
 			for _, id := range ids {
-				if _, known := s.usage[id]; known {
+				if previous, known := s.usage[id]; known {
 					if _, present := usage[id]; !present {
-						err = fmt.Errorf("previously priced session %q has no transcript", id)
-						break
+						// Retention removes old transcripts deliberately. Keep their
+						// known costs without stopping updates to sessions still present.
+						usage[id] = previous
 					}
 				}
 			}
