@@ -136,7 +136,14 @@ func checkMachineCap(k, old, v string) error {
 	if err != nil || n <= 0 {
 		return fmt.Errorf("enter a whole number of MB above 0")
 	}
-	if o, err := strconv.Atoi(old); err == nil && floorUpOnly[k] && n < o {
+	if !floorUpOnly[k] {
+		return nil
+	}
+	o, err := strconv.Atoi(strings.TrimSpace(old))
+	if err != nil || o < 0 {
+		return fmt.Errorf("the current floor could not be verified; correct it in the boss chat")
+	}
+	if n < o {
 		return fmt.Errorf("a guardrail only tightens here: at least %d MB; lower it in the boss chat", o)
 	}
 	return nil

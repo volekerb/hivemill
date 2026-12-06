@@ -164,17 +164,34 @@ func consoleCheck(k, old, v string) error {
 	if k == "disk_trim_pct" && n > 100 {
 		return fmt.Errorf("enter a percentage up to 100")
 	}
-	switch consoleTighten[k] {
-	case "down":
-		if o, err := strconv.Atoi(old); err == nil && o > 0 && n > o {
-			return fmt.Errorf("a guardrail only tightens here: at most %d; raise it in the boss chat", o)
-		} else if err != nil && (k == "max_concurrent" || k == "max_waiting") {
-			return fmt.Errorf("the current limit could not be verified; correct it in the boss chat")
-		}
-	case "up":
-		if o, err := strconv.Atoi(old); err == nil && n < o {
-			return fmt.Errorf("a guardrail only tightens here: at least %d; lower it in the boss chat", o)
-		}
+	return consoleDirection(k, old, n)
+}
+
+// consoleOffIsLoosest are the decrease-only keys where 0 or off means no limit at all, so setting any number from
+// there tightens. For every other decrease-only key 0 is the tightest value (a hold, no retries, no rounds), so a
+// raise from 0 loosens like any other raise.
+var consoleOffIsLoosest = map[string]bool{"run_max_working_min": true}
+
+// consoleDirection refuses a value that moves a consoleTighten key to the unsafe side of its current value. A
+// current value that does not parse (or is negative) cannot be compared and refuses every change.
+func consoleDirection(k, old string, n int) error {
+	dir := consoleTighten[k]
+	if dir == "" {
+		return nil
+	}
+	old = strings.TrimSpace(old)
+	if dir == "down" && consoleOffIsLoosest[k] && (old == "off" || old == "0") {
+		return nil // no limit now: any limit tightens
+	}
+	o, err := strconv.Atoi(old)
+	if err != nil || o < 0 {
+		return fmt.Errorf("the current limit could not be verified; correct it in the boss chat")
+	}
+	if dir == "down" && n > o {
+		return fmt.Errorf("a guardrail only tightens here: at most %d; raise it in the boss chat", o)
+	}
+	if dir == "up" && n < o {
+		return fmt.Errorf("a guardrail only tightens here: at least %d; lower it in the boss chat", o)
 	}
 	return nil
 }

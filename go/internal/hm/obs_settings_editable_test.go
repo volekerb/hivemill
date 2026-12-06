@@ -186,8 +186,51 @@ func TestConsoleReportsGroup(t *testing.T) {
 	}
 }
 
+// A decrease-only key whose current value is 0 is at its tightest (a hold, no retries, no rounds): any raise from it
+// loosens and is refused, on Limits and on Machines. run_max_working_min 0/off means no limit, so any limit tightens.
+// A current value that does not parse refuses every change.
+func TestConsoleZeroIsTightestForDecreaseOnly(t *testing.T) {
+	for _, k := range []string{"max_concurrent", "max_waiting", "retry_max", "resume_max", "judge_rounds_max", "ci_rounds_max", "gate_max_blocks"} {
+		c := newConsoleRig(t)
+		sess := c.login()
+		if err := c.sq.SetCfg(k, "0"); err != nil {
+			t.Fatal(err)
+		}
+		if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, k: {"1"}}, sess); w.Code != http.StatusUnprocessableEntity || c.sq.Cfg(k) != "0" {
+			t.Errorf("Limits %s 0 -> 1: %d, value %s", k, w.Code, c.sq.Cfg(k))
+		}
+		if k == "max_concurrent" {
+			w := c.post("/settings/machines", url.Values{"csrf": {csrfToken(sess)}, "op": {"cap"}, k: {"1"}}, sess)
+			if w.Code != http.StatusUnprocessableEntity || c.sq.Cfg(k) != "0" {
+				t.Errorf("Machines %s 0 -> 1: %d, value %s", k, w.Code, c.sq.Cfg(k))
+			}
+		}
+		if n := len(consoleChangeKeys(t, c)); n != 0 {
+			t.Errorf("%s: %d audit events after refusals", k, n)
+		}
+	}
+	c := newConsoleRig(t)
+	sess := c.login()
+	for _, old := range []string{"off", "0"} {
+		_ = c.sq.SetCfg("run_max_working_min", old)
+		if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, "run_max_working_min": {"120"}}, sess); w.Code != http.StatusSeeOther || c.sq.Cfg("run_max_working_min") != "120" {
+			t.Errorf("run_max_working_min %s -> 120: %d", old, w.Code)
+		}
+	}
+	for _, k := range []string{"max_waiting", "mem_floor_mb"} {
+		_ = c.sq.SetCfg(k, "lots")
+		if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, k: {"5"}}, sess); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "could not be verified") {
+			t.Errorf("%s from a malformed value: %d", k, w.Code)
+		}
+	}
+	_ = c.sq.SetCfg("mem_floor_mb", "lots")
+	if w := c.post("/settings/machines", url.Values{"csrf": {csrfToken(sess)}, "op": {"cap"}, "mem_floor_mb": {"5"}}, sess); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("Machines floor from a malformed value: %d", w.Code)
+	}
+}
+
 // TestObsEditableScreens writes the signed-in Limits, Guardrails and Notifications pages of the demo fixture, light
-// and dark at 1440px and phone at 390px, when OBS_SHOTS and CHROME are set.
+// and dark at 1440px and at 390px, when OBS_SHOTS and CHROME are set.
 func TestObsEditableScreens(t *testing.T) {
 	dir, chrome := os.Getenv("OBS_SHOTS"), os.Getenv("CHROME")
 	if dir == "" || chrome == "" {
@@ -202,7 +245,8 @@ func TestObsEditableScreens(t *testing.T) {
 		{"settings-notifications-intervals", "/settings/notifications#n-int", "2600"},
 	} {
 		for _, v := range []struct{ suffix, theme, size string }{
-			{"light-desktop", "light", "1440," + p.tall}, {"dark-desktop", "dark", "1440," + p.tall}, {"light-phone", "light", "390," + p.tall}} {
+			{"light-desktop", "light", "1440," + p.tall}, {"dark-desktop", "dark", "1440," + p.tall}, {"light-phone", "light", "390," + p.tall},
+			{"dark-phone", "dark", "390," + p.tall}} {
 			out := filepath.Join(dir, p.name+"-"+v.suffix+".png")
 			path, frag, _ := strings.Cut(p.path, "#")
 			u := srv.URL + path + "?theme=" + v.theme + "#" + frag
