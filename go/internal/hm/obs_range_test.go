@@ -156,7 +156,17 @@ func TestObsCustomRangePollingEndAndCache(t *testing.T) {
 	}
 	server := h.(*obsServer)
 	x, _ := server.pollingByToolRange(a, b, "")
+	if x != nil {
+		t.Fatal("cold polling read must be pending")
+	}
+	waitPollingReads(t, server)
+	x, _ = server.pollingByToolRange(a, b, "")
 	y, _ := server.pollingByToolRange(a, time.Time{}, "")
+	if y != nil {
+		t.Fatal("another range must start its own read")
+	}
+	waitPollingReads(t, server)
+	y, _ = server.pollingByToolRange(a, time.Time{}, "")
 	if x == nil || y == nil || x.Runs != 1 || y.Runs != 2 {
 		t.Errorf("range cache collision: %+v %+v", x, y)
 	}
