@@ -247,7 +247,7 @@ func TestConsoleOwnerReservedRefused(t *testing.T) {
 	// The reserved groups render read-only with the note.
 	page := c.do("GET", "/settings/limits", nil, sess, nil).Body.String()
 	if strings.Contains(page, `name="weekly_budget_usd"`) || strings.Contains(page, `name="max_five_hour_pct"`) || strings.Contains(page, `name="model"`) ||
-		strings.Contains(page, `name="effort"`) || !strings.Contains(page, "change these in the boss chat") ||
+		strings.Contains(page, `name="effort"`) || !strings.Contains(page, "other changes stay in the boss chat") ||
 		!strings.Contains(page, `name="max_concurrent"`) {
 		t.Error("money and usage keys must render read-only, capacity editable")
 	}

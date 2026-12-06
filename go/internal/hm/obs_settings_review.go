@@ -12,14 +12,14 @@ import (
 // /settings/review, the Review bot: the judge, the gate and the merge rules hivemill already has, each with a plain
 // description and its source. Judge rounds, CI rounds and gate blocks are editable and only tighten (consoleCheck);
 // t3_auto_merge is owner-reserved and may only be turned off here, through the confirm page. Turning it on, auto_revert
-// and every other key stay read-only, with the command that changes them.
+// stay read-only. Effective timing controls use bounded ranges and tighten gate limits.
 
 // reviewRoundKeys are the editable guardrails of the review loop, in the order shown.
 var reviewRoundKeys = []string{"gate_max_blocks", "judge_rounds_max", "ci_rounds_max"}
 
-// reviewTimingKeys are the gate, CI and merge keys of config.go shown read-only, with a plain description.
+// reviewTimingKeys are the gate, CI and merge settings, including legacy/reference rows.
 var reviewTimingKeys = []struct{ key, name, help, unit string }{
-	{"gate_wait_s", "Wait for a test slot", "The gate waits this long for a local test slot, then leaves the affected tests to CI.", "s"},
+	{"gate_wait_s", "Wait for a test slot", "Legacy setting: the current runner does not read it. Changing it has no effect.", "s"},
 	{"local_ci_timeout_s", "Local gate timeout", "Used when a project sets no gate timeout of its own.", "s"},
 	{"ci_poll_s", "Read CI at most every", "A gated run reads its PR's checks at most this often.", "s"},
 	{"ci_timeout_s", "CI pending alert after", "Checks still pending after this send you one alert; the run stays.", "s"},
@@ -51,6 +51,7 @@ type reviewView struct {
 	Merge       []setRow
 	MergeEdit   bool
 	Timing      []setRow
+	TimingEdit  bool
 	Tiers       []reviewTier
 	Limits      []reviewLimit
 	Rules       []reviewRules
@@ -109,8 +110,24 @@ func (s *obsServer) reviewSettings(signed bool, entered, errs map[string]string)
 		Shown: or(ar, "off"), Src: s.cfgSource("auto_revert"), Cmd: "hivemill config auto_revert " + map[bool]string{true: "off", false: "on"}[ar == "on"]}}
 	v.MergeEdit = t3row.Edit
 	for _, k := range reviewTimingKeys {
-		r := setRow{Key: k.key, Name: k.name, Help: k.help, Shown: limitShow(val(k.key), k.unit), Src: s.cfgSource(k.key)}
-		r.Cmd = "hivemill config " + k.key + " " + or(val(k.key), "off")
+		r := setRow{Key: k.key, Name: k.name, Help: k.help, Value: val(k.key), Shown: limitShow(val(k.key), k.unit), Src: s.cfgSource(k.key)}
+		if rule, ok := reviewTimingRules[k.key]; ok {
+			r.Edit = signed
+			r.Help += rule.help()
+			if unit := map[string]string{"s": "seconds", "min": "minutes"}[k.unit]; unit != "" {
+				r.Help += " Values are in " + unit + "."
+			}
+			if x, ok := entered[k.key]; ok {
+				r.Value = x
+			}
+			r.Err = errs[k.key]
+			if !signed {
+				r.Cmd = "hivemill config " + k.key + " " + or(val(k.key), "off")
+			}
+		} else if k.key == "ci_timeout_s" {
+			r.Link, r.LinkText = "/settings/notifications#f-ci_timeout_s", "Change on Notifications"
+		}
+		v.TimingEdit = v.TimingEdit || r.Edit
 		v.Timing = append(v.Timing, r)
 	}
 	// Tiers: risktier's classes, MaxMechTier and the T3 rule of Decide (merge.go).
@@ -198,8 +215,12 @@ func (s *obsServer) postReview(w http.ResponseWriter, req *http.Request, sess st
 		}
 	case "merge":
 		allowed["t3_auto_merge"] = true
+	case "timing":
+		for k := range reviewTimingRules {
+			allowed[k] = true
+		}
 	default:
-		http.Error(w, "group is rounds or merge", http.StatusBadRequest)
+		http.Error(w, "group is rounds, merge or timing", http.StatusBadRequest)
 		return
 	}
 	var keys []string
@@ -233,6 +254,8 @@ func (s *obsServer) postReview(w http.ResponseWriter, req *http.Request, sess st
 			case v == "on":
 				err = errString("turning T3 auto-merge on loosens a merge guard: do it in the boss chat")
 			}
+		} else if group == "timing" {
+			err = reviewTimingRules[k].check(old, v)
 		} else {
 			err = consoleCheck(k, old, v)
 		}
@@ -245,7 +268,7 @@ func (s *obsServer) postReview(w http.ResponseWriter, req *http.Request, sess st
 	cv := &consoleView{Tab: "review", Signed: true, CSRF: csrfToken(sess)}
 	fail := func() {
 		cv.Review = s.reviewSettings(true, entered, errs)
-		for _, r := range append(append([]setRow{}, cv.Review.Rounds...), cv.Review.Merge...) {
+		for _, r := range append(append(append([]setRow{}, cv.Review.Rounds...), cv.Review.Merge...), cv.Review.Timing...) {
 			if r.Err != "" {
 				cv.Errs = append(cv.Errs, consoleRow{Key: r.Key, Name: r.Name, Err: r.Err})
 			}

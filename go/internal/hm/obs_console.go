@@ -159,13 +159,14 @@ func consoleCheck(k, old, v string) error {
 
 // consoleRow is one setting on /settings/limits.
 type consoleRow struct {
-	Key, Name, Help, Unit string
-	Value                 string // the raw value, or what was entered when it failed; "" for a secret
-	Shown                 string // the value as the read-only table shows it
-	Default               string
-	Reserved, Secret      bool
-	Changed               bool // differs from the default: the "set" badge
-	Err                   string
+	EditorLink, EditorLabel string
+	Key, Name, Help, Unit   string
+	Value                   string // the raw value, or what was entered when it failed; "" for a secret
+	Shown                   string // the value as the read-only table shows it
+	Default                 string
+	Reserved, Secret        bool
+	Changed                 bool // differs from the default: the "set" badge
+	Err                     string
 }
 
 type consoleGroup struct {
@@ -440,6 +441,7 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 			}
 			row := consoleRow{Key: d.key, Name: d.name, Help: d.help, Unit: d.unit, Value: raw,
 				Shown: limitShow(raw, d.unit), Default: limitShow(def, d.unit), Reserved: consoleReserved(d.key)}
+			row.EditorLink, row.EditorLabel = consoleEditor(d.key)
 			row.Changed = row.Shown != row.Default
 			if v, ok := entered[d.key]; ok {
 				row.Value = v
@@ -463,6 +465,7 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 			raw = strings.TrimSpace(s.r.Store.Cfg(k))
 		}
 		row := consoleRow{Key: k, Name: k, Reserved: true, Secret: consoleSecret(k)}
+		row.EditorLink, row.EditorLabel = consoleEditor(k)
 		switch {
 		case row.Secret && raw == "":
 			row.Shown = "not set"

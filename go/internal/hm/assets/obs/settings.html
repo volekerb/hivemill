@@ -15,10 +15,10 @@
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}</a>{{end}}</nav>
 {{range .Groups}}{{$edit := and $signed (not .Reserved)}}<section aria-labelledby="lim-{{.ID}}">
 <h2 id="lim-{{.ID}}">{{.Name}}{{if .Reserved}} <span class="src locked">owner</span>{{end}}</h2>
-{{if .Reserved}}<p class="note">Read-only here: change these in the boss chat.</p>{{end}}
+{{if .Reserved}}<p class="note">Read-only on this page. Follow an editor link where available; other changes stay in the boss chat.</p>{{end}}
 {{if $edit}}<form method="post" action="/settings/limits" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="{{.ID}}">{{else}}<div class="rows">{{end}}
 {{range .Rows}}<div class="frow">
-<div>{{if and $edit (not .Reserved)}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{if .Help}}<span class="help" id="h-{{.Key}}">{{.Help}}</span>{{end}}</div>
+<div>{{if and $edit (not .Reserved)}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{if .Help}}<span class="help" id="h-{{.Key}}">{{.Help}}</span>{{end}}{{if .EditorLink}}<span class="setting-editor"><a href="{{.EditorLink}}">{{.EditorLabel}}</a></span>{{end}}</div>
 <div class="ctl">{{if and $edit (not .Reserved)}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}{{if .Help}} h-{{.Key}}{{end}}"{{else if .Help}} aria-describedby="h-{{.Key}}"{{end}}>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{else}}<span class="val">{{.Shown}}</span>{{end}}
 {{if .Reserved}}<span class="src locked" title="Owner-reserved: change it in the boss chat">{{if and .Secret (eq .Shown "set")}}value hidden{{else}}owner{{end}}</span>{{else if .Changed}}<span class="src set" title="Default {{.Default}}">set</span>{{else}}<span class="src">default</span>{{end}}</div>
 {{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}
