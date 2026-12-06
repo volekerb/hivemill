@@ -12,7 +12,7 @@
     "[roles/a/b/c.md]/5": "T1|",
     "[roles/plugins/p/readme.md]/5": "T1|",
     "[roles/role.md]/5": "T3|sensitive path roles/role.md",
-    "[ci/tier_rules.json]/1": "T3|sensitive path ci/tier_rules.json",
+    "[scout/nsbox.py]/1": "T3|sensitive path scout/nsbox.py",
     "[tests/helper.py]/500": "T2|",
     "[tests/test_x.py tests/fixtures/a/b.json]/500": "T1|"
   },

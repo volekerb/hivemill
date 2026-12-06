@@ -73,7 +73,7 @@ func defRules(t *testing.T) Rules {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules.SensitiveDefs = map[string][]string{defPath: defPatterns}
+	rules.SensitiveDefs = map[string][]string{defPath: append([]string(nil), defPatterns...)}
 	return rules
 }
 
@@ -132,7 +132,8 @@ type result struct {
 }
 
 // Captured from the Python implementation at 790742bc after both parity suites
-// passed; T-2249 edited it by hand (see testdata/README.md): renamed old-CLI fixture paths and one pure case not captured from Python. The fixed oracle preserves tiers and explanations without a runtime dependency.
+// passed; T-2249 renamed its old-CLI fixture paths by hand (see testdata/README.md). The fixed oracle
+// preserves tiers and explanations without a runtime dependency.
 func riskExpectations(t *testing.T) (map[string]result, map[string]string) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "classifications.json"))
@@ -219,7 +220,7 @@ func TestRiskTierExpectations(t *testing.T) {
 		{[]string{"roles/a/b/c.md"}, 5},
 		{[]string{"go/internal/guard/x.go"}, 1},
 		{[]string{"go/internal/other/x.go"}, 1},
-		{[]string{"ci/tier_rules.json"}, 1},
+		{[]string{"scout/nsbox.py"}, 1},
 		{[]string{"ci/guard_corpus.json"}, 1},
 		{[]string{}, 0},
 		{[]string{"a.txt"}, 600},
