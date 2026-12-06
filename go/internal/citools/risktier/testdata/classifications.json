@@ -12,7 +12,7 @@
     "[roles/a/b/c.md]/5": "T1|",
     "[roles/plugins/p/readme.md]/5": "T1|",
     "[roles/role.md]/5": "T3|sensitive path roles/role.md",
-    "[scout/nsbox.py]/1": "T3|sensitive path scout/nsbox.py",
+    "[go/internal/install/x.go]/1": "T3|sensitive path go/internal/install/x.go",
     "[tests/helper.py]/500": "T2|",
     "[tests/test_x.py tests/fixtures/a/b.json]/500": "T1|"
   },
@@ -25,9 +25,9 @@
     },
     "deleted sensitive file": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:SCHEMA",
-        "sensitive def bin/factory_cli.py:cmd_judge",
-        "sensitive def bin/factory_cli.py:judge_pick"
+        "sensitive def lib/merge_policy.py:SCHEMA",
+        "sensitive def lib/merge_policy.py:cmd_judge",
+        "sensitive def lib/merge_policy.py:judge_pick"
       ],
       "tier": "T3"
     },
@@ -59,13 +59,13 @@
     },
     "sensitive def": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:cmd_judge"
+        "sensitive def lib/merge_policy.py:cmd_judge"
       ],
       "tier": "T3"
     },
     "sensitive def by glob": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:judge_pick"
+        "sensitive def lib/merge_policy.py:judge_pick"
       ],
       "tier": "T3"
     },
@@ -95,13 +95,13 @@
     },
     "top-level statement in bin": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:<stmt>"
+        "sensitive def lib/merge_policy.py:<stmt>"
       ],
       "tier": "T3"
     },
     "unreadable sensitive file": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:<unparsable>"
+        "sensitive def lib/merge_policy.py:<unparsable>"
       ],
       "tier": "T3"
     }

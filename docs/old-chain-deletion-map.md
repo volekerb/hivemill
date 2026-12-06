@@ -1725,3 +1725,13 @@ No database is opened. Tests use synthetic credentials only.
 Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
+
+## Step 6 kept-set cut, ci/ and Go part (T-2249)
+
+`ci/affected.py` no longer has the old-CLI selection rule or its constants.
+`ci/tier_rules.json` and its two Go copies name no old-chain path or
+definition (`sensitive_defs` is empty); the classifier tests use a fixture
+path for definition matching. Still pending: `tests/harness.py`, the tests
+that run the old CLI through it, and the stub docstrings. The guard corpus,
+guard tests and the role prompt goldens keep their old-CLI strings (guard and
+`roles/` scope).
