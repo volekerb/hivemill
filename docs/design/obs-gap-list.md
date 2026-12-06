@@ -57,6 +57,7 @@ Columns:
 | Autofix mode (new branch or same branch) with a severity threshold | Code review bot | Rounds before a task fails; fixes land on the same PR | partial | power | W2 |
 | Incremental review with a team default and a personal override | Code review bot | One factory default | missing | enterprise | W3 |
 | Who merges each risk tier, auto-merge | (not in the reference) | Review bot: who merges each tier, merging | have | all | - |
+| Add-only merge guards in the console: frozen_repos, required_checks, public_text_repos | (not in the reference) | Read-only under Owner only on Limits; ADR 0010 reserves every factory key, so this needs an owner decision (an ADR 0010 amendment) first | missing | all | W2 |
 
 ## Chat assistant and team bot policy
 

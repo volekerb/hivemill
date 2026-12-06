@@ -324,6 +324,8 @@ func TestPlannerPassRestartsADeadPlannerThenAlerts(t *testing.T) {
 	r, s, f := plannerRunner(t, "")
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetMeta("planner_sid", "11111111-2222-4333-8444-555555555555")
+	saveTranscript(t, r, "11111111-2222-4333-8444-555555555555")
+	f.terms = []Terminal{{Name: PlannerName, Agent: "claude-code", Status: "idle"}} // each launch comes up, never live
 	t0 := time.Now()
 	for i := 0; i < 3; i++ {
 		r.PlannerPass(t0.Add(time.Duration(i) * time.Minute))

@@ -477,8 +477,8 @@ func TestSettingsNotifications(t *testing.T) {
 			t.Errorf("notifications page lacks %q", want)
 		}
 	}
-	w = c.post("/settings/notifications", url.Values{"csrf": {csrf}, "alert_every_s": {"7200"}, "ask_alert_h": {"1"}}, sess)
-	if w.Code != http.StatusSeeOther || c.sq.Cfg("alert_every_s") != "7200" {
+	w = c.post("/settings/notifications", url.Values{"csrf": {csrf}, "alert_every_s": {"1800"}, "ask_alert_h": {"1"}}, sess)
+	if w.Code != http.StatusSeeOther || c.sq.Cfg("alert_every_s") != "1800" {
 		t.Fatalf("save: %d %s", w.Code, c.sq.Cfg("alert_every_s"))
 	}
 	w = c.post("/settings/notifications", url.Values{"csrf": {csrf}, "alert_every_s": {"5"}, "blocker_alert_s": {"900"}}, sess)

@@ -327,6 +327,10 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
 	r.redeliverOpenWork()
 	sid := r.Store.Meta("planner_sid")
+	if sid != "" && !r.resumable(sid) { // never saved: `claude --resume` of it exits at once
+		r.printf("planner: no transcript for %s; starting a new session\n", sid)
+		sid = ""
+	}
 	cause := "it was lost"
 	if why != "session lost" {
 		cause = "it was stuck: " + why
@@ -336,6 +340,16 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 		kick = r.plannerKickoff()
 	}
 	err := r.launchPlanner(sid, kick)
+	if err == nil {
+		err = r.launchedLive(PlannerName)
+	}
+	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // one fresh session, never a loop
+		r.printf("planner: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
+		r.Close(PlannerName)
+		if err = r.launchPlanner("", r.plannerKickoff()); err == nil {
+			err = r.launchedLive(PlannerName)
+		}
+	}
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the restart kickoff counts as a wake
 	data := map[string]any{"resumed": sid, "restarts_24h": len(recent), "why": why}
 	if err != nil {
