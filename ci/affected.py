@@ -13,7 +13,7 @@ word FULL with the rule that triggered it. --run executes the selection (all mod
     (test_guard_impl_coverage, test_git_env_hermetic, test_repo_hygiene, test_no_duplicate_defs, test_scrub_clean; T-1017: a bad new test module is otherwise only
     caught by main's full run). A diff touching no tests/ path does not add them. Never FULL by itself.
   2 ci/X.py -> modules mentioning "ci/X" or "X.py", plus tests/test_X.py.
-  3b any other .py file also selects modules that import it (`from web.views import home`, `import web.views.home`).
+  3 any other .py file also selects modules that import it (`from lib.views import home`, `import lib.views.home`).
   4 roles/** -> modules mentioning "roles/" or the role file name; docs/** and *.md -> the smoke set.
   5 smoke set (config key affected_smoke, default below) is always added; over 40% of the modules -> FULL.
 Quick mode (T-0642): `--quick` (or `--budget SECONDS`, default 120) is the role-facing form: only the

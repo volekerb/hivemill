@@ -114,7 +114,8 @@ func TestClassifierUnicodeAndRefContracts(t *testing.T) {
 }
 
 // The shipped rules name no sensitive definitions: the old chain's entries left
-// with step 6 of docs/old-chain-deletion-map.md. Definition matching stays
+// with step 2 of docs/old-chain-deletion-map.md (that chain is paused; the
+// runner's judge, merge and gate code is T3 through sensitive_paths). Definition matching stays
 // tested through the fixture entry (defRules); with the shipped rules a changed
 // definition in a source file is classified by size alone.
 func TestShippedSensitiveDefsEmpty(t *testing.T) {
