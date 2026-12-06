@@ -109,6 +109,7 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, n)
 		}
 	}
+	fmt.Fprintln(stdout, hm.BossInitNote)
 	fmt.Fprintf(stdout, "factory home %s ready; use FACTORY_HOME=%s\n", h, h)
 	return 0
 }

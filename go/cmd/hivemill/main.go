@@ -40,7 +40,7 @@
 //	hivemill planner start|stop|status|wake [REASON]   the planner session (keeps ready queues full; woken by the daemon)
 //	hivemill planner done ID [ID...] [--note TEXT]     close planner work rows (planner status lists the open ones)
 //	hivemill ask add|list|answer|withdraw              the owner queue (a boss records an owner decision with --owner-words)
-//	hivemill boss start|stop|status                    the owner's boss chat session (never woken or typed into by the daemon)
+//	hivemill boss start|stop|status                    the owner's boss chat session (on by default; the daemon reopens it, never types into it)
 //	hivemill brief [--since-cursor]                     the factory at a glance: asks, held and failed runs, drain, usage, queue
 //	hivemill herdr names                                space and tab names the Herdr app should show, as JSON
 //	hivemill digest [--date D] [--json] [--send]        the morning digest of one day (default yesterday)
@@ -382,6 +382,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "health":
 		ok, age := r.Health(time.Now())
 		fmt.Fprintf(stdout, "last good pass %s ago; drain %v\n", age.Round(time.Second), r.Draining())
+		if b := r.BossHealth(); b != "" {
+			fmt.Fprintln(stdout, b)
+		}
 		for _, u := range r.TmpUses() {
 			fmt.Fprintln(stdout, u)
 		}
