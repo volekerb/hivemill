@@ -59,8 +59,8 @@ var limitDefs = []struct {
 		{"usage_max_age_s", "Oldest usage reading trusted", "An older reading counts as unknown and holds new runs.", "s"},
 	}},
 	{"capacity", "Capacity", []limitDef{
-		{"max_concurrent", "Sessions at one time", "Working and judging runs, over all machines.", ""},
-		{"max_waiting", "Runs waiting at one time", "Runs in CI, waiting to merge or held. Reached: no new run.", ""},
+		{"max_concurrent", "Sessions at one time", "Working and judging runs, over all machines. Only decreases here; raising it adds cost, so raise it in the boss chat.", ""},
+		{"max_waiting", "Runs waiting at one time", "Runs in CI, waiting to merge or held. Reached: no new run. Only decreases here; raise it in the boss chat.", ""},
 		{"local_ci_jobs", "Local CI jobs per machine", "The rest queue.", ""},
 		{"mem_floor_mb", "Memory floor", "No new run while less memory than this is available.", "MB"},
 		{"disk_trim_pct", "Disk level that starts cleanup", "Above this, idle Go build caches are emptied. Only increases here, so cleanup starts later.", "%"},
@@ -113,12 +113,32 @@ var limitDefs = []struct {
 		{"health_max_age_s", "Oldest healthy pass trusted", "Older successful passes make the health check fail. Only decreases here.", "s"},
 		{"goal_token_tally_s", "Refresh goal token totals every", "Scans local transcripts for cached token totals. 0 disables scans.", "s"},
 	}},
+	{"reports", "Display and reports", []limitDef{
+		{"obs_label", "Factory name", "Shown in the page header and the API. One line, at most 40 characters; empty shows no name. Never a host name.", ""},
+		{"obs_banner_polling_pct", "Warn when polling is above", "The Spend page warns when polling is above this share of spend.", "%"},
+		{"obs_banner_rounds_pct", "Warn when review rounds are above", "The Flow page warns when more than this share of PRs needed two or more review rounds.", "%"},
+		{"obs_banner_stage_pct", "Warn when one stage holds more than", "The Flow page warns when one stage holds more than this share of stage hours.", "%"},
+		{"waste_every_min", "Waste report every", "The daemon writes the waste report this often. 0 turns the report off.", "min"},
+		{"waste_window_h", "Waste report window", "The hours each waste report covers; also the rolling window with no outcome.", "h"},
+		{"waste_held_h", "Held run counts as waste after", "A run held longer than this is a held-waiting finding.", "h"},
+		{"waste_alert_usd", "Waste alert above", "One owner alert when waste in the window passes this many dollars (API prices) and nothing merged. Only decreases here.", "$"},
+		{"waste_alert_pct", "Waste alert above share", "Or when waste is more than this share of the window's spend. Only decreases here.", "%"},
+		{"herdr_spaces", "Herdr app labels", "On: sessions start with the Herdr app's space labels. Off: without them. Enter on or off.", ""},
+	}},
 	{"workflow", "Workflow limits", []limitDef{
 		{"task_workflows", "Tasks using workflows", "Read-only: changes how task sessions delegate work; change it in the boss chat.", ""},
 		{"task_workflow_agents", "Agents per workflow", "Read-only: changes task delegation capacity; change it in the boss chat.", ""},
 		{"task_goal", "Start task sessions with a goal", "Read-only: changes session behavior; change it in the boss chat.", ""},
 		{"task_goal_turns", "Turns per task goal", "Read-only: changes the task execution limit; change it in the boss chat.", ""},
 	}},
+}
+
+// limitShowKey is limitShow, except that a text setting shows "not set" when empty, not "off".
+func limitShowKey(key, v, unit string) string {
+	if key == "obs_label" {
+		return or(strings.TrimSpace(v), "not set")
+	}
+	return limitShow(v, unit)
 }
 
 // limitShow writes a raw config value in the form the page shows.
@@ -164,9 +184,12 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 			if !known && raw == "" {
 				continue // not a key of this build
 			}
-			l := Setting{Key: d.key, Name: d.name, Help: d.help, Value: limitShow(raw, d.unit), Default: limitShow(def, d.unit)}
+			l := Setting{Key: d.key, Name: d.name, Help: d.help, Value: limitShowKey(d.key, raw, d.unit), Default: limitShowKey(d.key, def, d.unit)}
 			l.Changed = l.Value != l.Default
 			l.Cmd = "hivemill config " + d.key + " " + or(raw, "off")
+			if d.key == "obs_label" {
+				l.Cmd = "hivemill config obs_label " + strconv.Quote(or(raw, "NAME"))
+			}
 			if n, err := strconv.ParseFloat(raw, 64); err == nil && sum != nil {
 				l.Now, l.Pct = limitNow(d.key, n, sum)
 			} else if sum != nil {
