@@ -121,13 +121,15 @@ class PackTest(unittest.TestCase):
         rest = sorted(loads)[:-1]
         cut = (total_w - biggest) / 9 * 1.15
         if bins is not None and max(rest) > cut:
-            # A second-biggest module over the 9-shard bound cannot be split: it may sit alone, and the other 8
-            # shards are bound on their own. Modules are picked by name, so equal weights cannot swap them.
-            big = max(w, key=w.get)
-            sec = max((m for m in w if m != big), key=w.get)
+            # A second-biggest module over the 9-shard bound cannot be split: it may sit alone (zero-weight modules
+            # aside), and the other 8 shards are bound on their own. Ties break by name, and a bin is matched by the
+            # set of weighted modules it holds, so equal weights cannot swap big and sec.
+            big = max(w, key=lambda m: (w[m], m))
+            sec = max((m for m in w if m != big), key=lambda m: (w[m], m))
+            heavy = [frozenset(m for m in b if w[m] > 0) for b in bins]
             self.assertGreater(w[sec], cut, "over-bound shard, but the second-biggest module fits the bound: %s" % loads)
-            self.assertIn([sec], bins, "over-bound shard is not the second-biggest module alone: %s" % bins)
-            others = [sum(w[m] for m in b) for b in bins if b not in ([big], [sec])]
+            self.assertIn(frozenset([sec]), heavy, "over-bound shard is not the second-biggest module alone: %s" % bins)
+            others = [sum(w[m] for m in b) for b, h in zip(bins, heavy) if h not in (frozenset([big]), frozenset([sec]))]
             self.assertLessEqual(max(others), (total_w - biggest - w[sec]) / 8 * 1.15, loads)
             return
         self.assertLessEqual(max(rest), cut, loads)
@@ -143,6 +145,9 @@ class PackTest(unittest.TestCase):
         lone = dict(w, **{"test_s0.py": 13.0, "test_s1.py": 7.0})  # 13 > 90/9*1.15, but it is one module alone
         bins = [[m] for m in sorted(lone)]  # 10 modules, 10 shards
         self.assert_packed(lone, self.loads(bins, lone), bins)
+        zero = dict(lone, **{"test_zero.py": 0.0})  # a zero-weight module beside sec changes nothing
+        zbins = [b + ["test_zero.py"] if b == ["test_s0.py"] else b for b in bins]
+        self.assert_packed(zero, self.loads(zbins, zero), zbins)
         with self.assertRaises(AssertionError):  # without bins a lone module gets no exemption
             self.assert_packed(lone, self.loads(bins, lone))
         shared = dict(lone, **{"test_s1.py": 6.0, "test_s2.py": 1.0})  # the second-biggest shares its shard
