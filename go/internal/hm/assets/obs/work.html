@@ -21,7 +21,7 @@
 {{end}}{{end}}{{end}}
 
 {{/* The grouped task table of /tasks and /goal: a head row per state, the sorted column's head marked. */}}
-{{define "work-task-table"}}<div class="scroll" tabindex="0" role="region" aria-label="{{.Label}}"><table>
+{{define "work-task-table"}}{{if $.UsageRead.Pending}}<p class="note">Cost and token ordering is incomplete until the transcript read finishes.</p>{{end}}<div class="scroll" tabindex="0" role="region" aria-label="{{.Label}}"><table>
 <thead><tr><th scope="col">State</th>{{range .Heads}}<th scope="col"{{if .Num}} class="num"{{end}}{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.Href}}"{{if not .Sort}} class="sort"{{end}}>{{.Label}}</a></th>{{end}}</tr></thead>
 {{range .Groups}}<tbody>
 <tr><th scope="rowgroup" colspan="{{$.Cols}}">{{.State.Label}} <span class="muted">{{.N}}{{if lt (len .Rows) .N}}, {{len .Rows}} shown{{end}}</span></th></tr>
@@ -33,8 +33,8 @@
 <td>{{if .Machine}}{{.Machine}}{{else}}<span class="muted">not placed</span>{{end}}</td>
 <td>{{if .PR}}<a href="{{.PR}}" rel="noreferrer">#{{.PRNum}}</a>{{end}}</td>
 <td class="num">{{if .Key}}{{.Rounds}}{{end}}</td>
-<td class="num">{{if .Sessions}}{{if or .Costed .USD}}{{usd .USD}}{{else}}<span class="warn">pending</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
-<td class="num">{{if .Tokens}}{{tokens .Tokens}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Sessions}}{{if or .Costed .USD}}{{$.UsageRead.Cost .USD}}{{else}}<span class="warn">pending</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Tokens}}{{$.UsageRead.Tokens .Tokens}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td class="num">{{if .WallSec}}{{dur .WallSec}}{{else if .Key}}<span class="muted">open</span>{{end}}</td>
 <td class="num">{{if .Updated}}<span title="{{when .Updated}}">{{ago .Updated}} ago</span>{{end}}</td></tr>
 {{end}}</tbody>
@@ -68,7 +68,7 @@
 <td class="num">{{if .Failed}}<span class="bad">{{.Failed}}</span>{{else}}0{{end}}</td>
 <td>{{if .CritN}}{{if .Tagged}}{{.CritMet}} of {{.CritN}} met{{else}}{{.CritN}}, none tagged{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td>{{if .Needs}}<span class="chip you"><i class="dot"></i>Needs you {{.Needs}}</span>{{end}}</td>
-<td class="num">{{usd .USD}}</td>
+<td class="num">{{$.UsageRead.Cost .USD}}</td>
 <td class="num">{{if .Last}}<span title="{{when .Last}}">{{ago .Last}} ago</span>{{end}}</td></tr>
 {{end}}</tbody></table></div>
 {{end}}
@@ -85,7 +85,7 @@
 <div class="stat"><span class="k">Needs you</span><span class="v">{{.Needs}}</span><span class="sub">{{if .Needs}}see What blocks it{{else}}nothing waits{{end}}</span></div>
 <div class="stat"><span class="k">Active</span><span class="v">{{.Active}}</span><span class="sub">{{.Queued}} queued</span></div>
 <div class="stat{{if .Failed}} bad{{end}}"><span class="k">Failed</span><span class="v">{{.Failed}}</span></div>
-<div class="stat"><span class="k">Cost</span><span class="v">{{usd .USD}}</span><span class="sub">{{tokens .Tokens}} tokens</span></div>
+<div class="stat"><span class="k">Cost</span><span class="v">{{$.UsageRead.Cost .USD}}</span><span class="sub">{{$.UsageRead.Tokens .Tokens}} tokens</span></div>
 <div class="stat"><span class="k">Median to merge</span><span class="v">{{or .Median "none"}}</span><span class="sub">over {{.Timed}} merged</span></div>
 </div>
 <p class="note">Cost is at API prices, summed over the sessions of the goal's tasks. Median to merge runs from dispatch to merge.</p>

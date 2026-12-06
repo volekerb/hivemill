@@ -91,6 +91,7 @@ func boxB(day string) []Event {
 func obsRunner(t *testing.T) (*Runner, string) {
 	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	day := time.Now().UTC().Format("2006-01-02")
 	writeEvents(t, r.Log.Path, boxA(day)...)
@@ -633,8 +634,23 @@ func stampedBoxA(t *testing.T, r *Runner, day string) {
 	}
 }
 
+// Event-only fixtures have a valid but empty transcript tree. Missing sessions
+// stay pending; a missing/unreadable tree is tested separately as a read failure.
+func emptyObsTranscripts(t *testing.T, r *Runner) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(r.Env.UserHome, ".claude", "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func obsGet(t *testing.T, h http.Handler, target string) (int, string) {
 	t.Helper()
+	// Data assertions use a completed fixture read. Cold-start tests call the
+	// HTTP handler directly while a channel deliberately holds the scanner open.
+	if s, ok := h.(*obsServer); ok {
+		s.warmUsages()
+		waitUsageRefresh(t, s)
+	}
 	req := httptest.NewRequest("GET", target, nil)
 	req.Host = "127.0.0.1:7461"
 	w := httptest.NewRecorder()
@@ -726,6 +742,7 @@ func TestObsSpendMatchesReport(t *testing.T) {
 
 func TestObsSpendUnattributed(t *testing.T) {
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	ts := time.Now().UTC().Format("2006-01-02") + "T00:00:00Z"
 	writeEvents(t, r.Log.Path,
@@ -862,6 +879,7 @@ func TestObsPagesRender(t *testing.T) {
 func pollingFixture(t *testing.T, taskUSD, taskPolling, judgeUSD, judgePolling float64) (*Runner, http.Handler) {
 	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	ts := time.Now().UTC().Format("2006-01-02") + "T00:00:00Z"
 	ended := func(sid, role string, usd, polling float64) Event {

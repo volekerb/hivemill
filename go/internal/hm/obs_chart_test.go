@@ -109,6 +109,7 @@ func TestObsChartTakeawayHoverAndTrim(t *testing.T) {
 
 func TestObsSpendGoalAndTaskTitles(t *testing.T) {
 	r, s := testRunner(t, "") // its DB has goal G-001 "zz-test goal" with task T-0001 "zz-test task"
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	if _, err := s.db.Exec(`ALTER TABLE goals ADD COLUMN intent TEXT`); err != nil { // the test schema is older than goalCols
 		t.Fatal(err)

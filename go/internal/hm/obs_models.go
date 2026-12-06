@@ -14,6 +14,7 @@ import (
 // Models combines the existing Agents choices with Spend's session accounting.
 // Prices stay in tokens.Prices; this page never maintains another rate table.
 type modelsView struct {
+	UsageRead                  ObsUsageRead
 	Rows                       []modelRow
 	Week, PricesAsOf, SpendURL string
 	Sessions                   int
@@ -49,7 +50,7 @@ func (s *obsServer) models(o *Obs) *modelsView {
 	// Monday 00:00 UTC through today, using Spend's same session-start window.
 	days := (int(o.Now.UTC().Weekday())+6)%7 + 1
 	spend := o.BuildSpend(days, "", "model")
-	v := &modelsView{Week: windowStart(o.Now, days).Add(time.Nanosecond).Format("2 Jan 2006"),
+	v := &modelsView{UsageRead: o.UsageRead, Week: windowStart(o.Now, days).Add(time.Nanosecond).Format("2 Jan 2006"),
 		PricesAsOf: tokens.PricesAsOf, SpendURL: "/spend?by=model&days=" + strconv.Itoa(days), Sessions: spend.Sessions}
 	rows := map[string]*modelRow{}
 	get := func(name string) *modelRow {
@@ -112,5 +113,7 @@ func (s *obsServer) getModels(w http.ResponseWriter, req *http.Request, cv *cons
 		return
 	}
 	cv.Tab, cv.Models = "models", s.models(o)
-	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Models", cv), http.StatusOK)
+	p := s.consoleShell(w, req, "Models", cv)
+	p.UsageRead = o.UsageRead
+	renderObs(w, req, s.tmpl, p, http.StatusOK)
 }

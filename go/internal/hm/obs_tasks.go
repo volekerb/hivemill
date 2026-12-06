@@ -296,15 +296,16 @@ type TaskGroup struct {
 
 // TasksTable is the grouped, sorted, paged table.
 type TasksTable struct {
-	Label  string // the scroll box's name
-	Heads  []TaskHead
-	Groups []TaskGroup
-	Total  int // rows that match
-	Shown  int
-	More   string // the next page's link; "" when every row shows
-	MoreN  int
-	Sort   string
-	Desc   bool
+	UsageRead ObsUsageRead
+	Label     string // the scroll box's name
+	Heads     []TaskHead
+	Groups    []TaskGroup
+	Total     int // rows that match
+	Shown     int
+	More      string // the next page's link; "" when every row shows
+	MoreN     int
+	Sort      string
+	Desc      bool
 }
 
 // Cols is the table's column count.
@@ -341,7 +342,7 @@ func (p *obsPage) workLink(path string, base map[string]string, kv ...string) st
 
 // taskTable sorts, groups and pages rows. sortKey and dir come from the query; limit is the page size asked for.
 func (p *obsPage) taskTable(rows []TaskRow, path string, base map[string]string, label string) TasksTable {
-	t := TasksTable{Label: label, Sort: "updated", Desc: true, Total: len(rows)}
+	t := TasksTable{Label: label, Sort: "updated", Desc: true, Total: len(rows), UsageRead: p.UsageRead}
 	if ok, num := taskTableCol(base["sort"]); ok {
 		t.Sort, t.Desc = base["sort"], num
 		switch base["dir"] {

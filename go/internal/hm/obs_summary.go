@@ -236,7 +236,7 @@ func (r *Runner) refiled() map[string]bool {
 func (s *obsServer) summary() (*Summary, error) {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.sum != nil && s.now().Sub(s.sumAt) < summaryTTL {
+	if s.sum != nil && !s.sum.Spend.UsageRead.Pending() && s.now().Sub(s.sumAt) < summaryTTL {
 		return s.sum, nil
 	}
 	o, srcs, err := s.load(ObsFilter{})
@@ -251,6 +251,7 @@ func (s *obsServer) summary() (*Summary, error) {
 func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 	r, me := s.r, s.r.Machine()
 	out := &Summary{API: ObsAPI, Now: o.Now, NeedsYou: []Need{}, NeedKinds: map[string]int{}, Cap: cfgInt(r.Store, "max_concurrent")}
+	out.Spend.UsageRead = o.UsageRead
 	out.Runner = RunnerInfo{ID: r.RunnerID(), Label: strings.TrimSpace(r.Store.Cfg("obs_label")), Version: buildVersion(),
 		Projects: []string{}, Hub: strings.TrimSpace(r.Store.Cfg("obs_hub_url"))}
 

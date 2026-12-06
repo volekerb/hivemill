@@ -76,8 +76,9 @@ type obsServer struct {
 	mu           sync.Mutex
 	priced       time.Time
 	usage        map[string]SessUsage
-	pricing      chan struct{} // the one background refresh of a populated usage cache
-	priceAttempt time.Time     // last attempt, including failures, for retry backoff
+	pricing      chan struct{}                                // the one background read, including cold startup
+	readUsage    func([]string) (map[string]SessUsage, error) // nil uses local transcripts
+	priceAttempt time.Time                                    // last attempt, including failures, for retry backoff
 	priceFailed  bool
 	now          func() time.Time
 	wide         bool // bound beyond loopback: an IP literal Host is answered too
@@ -132,13 +133,7 @@ func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
 		return nil, nil, err
 	}
 	me := s.r.Machine()
-	var ids []string
-	for _, e := range evs {
-		if e.Session != "" && e.Machine == me {
-			ids = append(ids, e.Session)
-		}
-	}
-	usage, read := s.usages(uniq(ids))
+	usage, read := s.usages(obsUsageIDs(evs, me))
 	o := BuildObs(evs, f, me, usage, s.now())
 	o.UsageRead = read
 	s.r.listMachines(o, sources, s.coreName)
@@ -199,6 +194,9 @@ func serveObs(ctx context.Context, addr string, h http.Handler) error {
 	l, err := obsSocket(addr)
 	if err != nil {
 		return err
+	}
+	if s, ok := h.(*obsServer); ok {
+		s.warmUsages()
 	}
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -767,7 +765,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/spend", "/api/obs/spend":
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
-		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		if !o.UsageRead.Pending() {
+			p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		}
 		p.SpendPg.Limits, p.SpendPg.Waste = s.r.spendLimits(o, p.PFilter), s.r.spendWaste(o.Now)
 		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
@@ -842,7 +842,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/api/portfolio" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"now": o.Now, "filter": f, "days": days, "projects": p.Portfolio,
-				"machines": o.Machines, "harnesses": o.Harnesses, "sources": p.Sources, "open_asks_local_only": true})
+				"machines": o.Machines, "harnesses": o.Harnesses, "sources": p.Sources, "open_asks_local_only": true, "usage_read": o.UsageRead})
 			return
 		}
 		s.home(w, req, p, o)
@@ -899,7 +899,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "no task " + q.Get("k") + " (with these filters)"})
 			return
 		}
-		jsonOut(buildTrace(t))
+		trace := buildTrace(t)
+		trace.UsageRead = o.UsageRead
+		jsonOut(trace)
 		return
 	case "/session":
 		p.Kind, p.Section = "session", "tasks"
