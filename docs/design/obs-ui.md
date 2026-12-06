@@ -1,6 +1,6 @@
 # obs UI design, v2: the product console
 
-The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2 turns the read-only dashboard into the product console for three kinds of reader: an enterprise team, a power user with several machines, and a single-Mac user. The functional reference is a team dashboard for coding agents: a left sidebar, a state-first agent list, settings as compact label-and-control rows, policy-source badges and admin tables with filters. The look will be tuned against reference screenshots later, so every colour, size and radius here is a token and a retune is a token edit.
+The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2 turns the read-only dashboard into the product console for three kinds of reader: an enterprise team, a power user with several machines, and a single-Mac user. The functional reference is a team dashboard for coding agents: a left sidebar, a state-first agent list, settings as compact label-and-control rows, policy-source badges and admin tables with filters. Every colour, size and radius here is a token, so a retune is a token edit. The look was retuned in December 2026 against reference captures of such a dashboard (dark theme only; the light theme here is derived): warm graphite neutrals, borderless-looking 16px cards, a 264px sidebar, 28px page titles, 16/24 body text, 14/20 tables, 32px controls and a 32px page stack. Structure and spacing follow the reference; its fonts, names, logos and icons do not. What it has and this console lacks is in `docs/design/obs-gap-list.md`.
 
 What is built and what is spec:
 
@@ -13,7 +13,7 @@ The audit that led here is `docs/design/obs-ui-audit.md`.
 
 1. **State first.** Each page opens with what needs the reader, then what is running, then the record. A count that needs the reader is honey; trouble is red with a word; everything else is neutral.
 2. **One question per page.** The page title names the area, the first block answers its question, and the rest is reference that can be scrolled past.
-3. **Dense, not cramped.** Tables and lists are the main content, with 32px rows, a 14px body and a 12px floor. Surfaces (panels, tiles) group things that belong together. They never stand in for content, and they never nest.
+3. **Dense, not cramped.** Tables and lists are the main content, with 36px rows of 14px text, 16px prose and a 12px floor. Surfaces (panels, tiles) group things that belong together. They never stand in for content, and they never nest.
 4. **Act where you read.** In v2 a decision the owner makes (answer a question, approve a held run, change a limit) sits next to the thing it is about. It is a form that posts, with a confirm step when it cannot be undone. A CLI command stays visible as a secondary path, not the only one.
 5. **Words carry meaning, colour repeats it.** State always comes as a word, and colour, a chip or an icon only repeats it. Numbers line up (tabular figures, right-aligned).
 6. **Calm motion.** Colours ease on hover and focus, a screen change cross-fades, and a panel slides in once. Nothing else moves. Every motion sits behind `prefers-reduced-motion: no-preference`.
@@ -37,31 +37,34 @@ Palette (both themes use the same names):
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--bg` | `#f7f7f5` | `#161618` | the page (elevation 0) |
-| `--panel` | `#ffffff` | `#1d1d20` | surfaces: panels, tiles, inputs, buttons (elevation 1) |
-| `--head` | `#eeeeeb` | `#26262a` | the second surface: row hover, segmented-control track, form footer |
-| `--rail` | `#efefec` | `#121214` | the sidebar |
-| `--col` | `#eeeeeb` | `#1d1d20` | a board lane |
-| `--card` | `#ffffff` | `#26262a` | a board card |
-| `--sel` | `#e3e3df` | `#2e2e33` | the selected item: current nav entry, target row |
-| `--fg` | `#1c1c1a` | `#ececea` | text |
-| `--muted` | `#5f5f58` | `#a5a59e` | secondary text, labels, table heads |
-| `--line` | `#dcdcd7` | `#343439` | borders of surfaces, the rule under table heads |
-| `--line2` | `#e9e9e5` | `#2a2a2e` | dividers between rows |
-| `--edge` | `#85857d` | `#6e6e76` | control edges (3:1 on every background) |
-| `--honey` | `#b7791f` | `#f0b23a` | the accent fill: primary button, current icon, waits dot |
-| `--honey-fg` | `#85560c` | `#f0b23a` | accent text: links, counts that wait for you, the focus ring |
-| `--honey-bg` | `#f6ead2` | `#3a2e14` | accent tint: the "waits for you" pill, a user turn, selection |
-| `--ok` / `--ok-bg` | `#256b39` / `#e4f2e7` | `#6cc686` / `#18291d` | success word and its tint |
-| `--warn` / `--warn-bg` | `#7a5000` / `#f8ecd2` | `#e8b64a` / `#2f2712` | held, pending, near a limit |
-| `--bad` / `--bad-bg` | `#a8221b` / `#fbe5e2` | `#ff8a80` / `#3a1c1a` | failure, down, past a limit, a destructive action |
+| `--bg` | `#f5f5f3` | `#1e1d1d` | the page (elevation 0) |
+| `--panel` | `#ffffff` | `#282726` | surfaces: panels, tiles, inputs (elevation 1) |
+| `--head` | `#efefec` | `#302f2e` | the second surface: buttons, row hover, segmented-control track, form footer |
+| `--rail` | `#f5f5f3` | `#1e1d1d` | the sidebar (the same tone as the page; a hairline divides them) |
+| `--col` | `#efefec` | `#242322` | a board lane |
+| `--card` | `#ffffff` | `#2e2d2c` | a board card |
+| `--sel` | `#e7e6e2` | `#353433` | the selected item: current nav entry, target row, hover in the nav |
+| `--lift` | `#ffffff` | `#3c3b39` | the raised option of a segmented control |
+| `--fg` | `#1e1d1d` | `#e6e5e3` | text; also the primary button's fill |
+| `--muted` | `#686763` | `#a8a7a4` | secondary text, labels, table heads (the text colour at about 65%, made opaque) |
+| `--line` | `#dedcd8` | `#383836` | borders of surfaces, the rule under table heads |
+| `--line2` | `#ebeae6` | `#31302f` | dividers between rows |
+| `--edge` | `#81807b` | `#82817d` | control edges (3:1 on the page, the surfaces and the selection) |
+| `--honey` | `#b7791f` | `#f0b23a` | what waits for you: the waits dot, the banner dot, the open board card's outline |
+| `--honey-fg` | `#85560c` | `#f0b23a` | text that waits for you (ages, counts, the held lane) and the focus ring |
+| `--honey-bg` | `#f6ead2` | `#3a2e14` | honey tint: the "waits for you" pill, a user turn, selection |
+| `--blue` | `#0a6ad8` | `#1084fe` | what is on: the current tab's rule, a focused field's edge, a value set here (a mark, 3:1) |
+| `--blue-fg` | `#0b5cbd` | `#6db3ff` | links and disclosures (text, 4.5:1) |
+| `--ok` / `--ok-bg` | `#256b39` / `#e4f2e7` | `#6cc686` / `#1a2a1e` | success word and its tint |
+| `--warn` / `--warn-bg` | `#7a5000` / `#f8ecd2` | `#e8b64a` / `#302814` | held, pending, near a limit |
+| `--bad` / `--bad-bg` | `#a8221b` / `#fbe5e2` | `#ff8a80` / `#3b1e1c` | failure, down, past a limit, a destructive action |
 | `--s0` `--s1` `--s2` | `#b7791f` `#2a78d6` `#199e70` | `#c98500` `#3987e5` `#199e70` | chart series (see Charts) |
 
-Semantic aliases: `--surface` (panel), `--surface-2` (head), `--sunken` (bg), `--nav-bg` (rail), `--selected` (sel), `--text`, `--text-2`, `--border` (line), `--divider` (line2), `--control` (edge), `--accent`, `--accent-text`, `--accent-bg`, `--on-accent`, `--focus`.
+Semantic aliases: `--surface` (panel), `--surface-2` (head), `--sunken` (bg), `--nav-bg` (rail), `--selected` (sel), `--raised` (lift), `--text`, `--text-2`, `--border` (line), `--divider` (line2), `--control` (edge), `--accent`, `--accent-text`, `--accent-bg` (the honey set), `--on-accent`, `--focus`, `--link` (blue-fg), `--on` (blue), `--primary` (fg) and `--on-primary` (bg).
 
-Honey is spent on four things: what waits for the reader, links, the current place, and the focus ring. Red is trouble only. The state tints exist for chips, flashes and the trouble banner, so a state can be a filled shape and not only coloured text.
+Three colours carry meaning. Honey is what waits for the reader (and the focus ring, which a test pins). Blue is what is on or can be followed: links, the current tab, a focused field, a value set here. Red is trouble only. Everything else, the current nav entry included, is neutral; the primary button is the text colour as a fill, not a hue. The state tints exist for chips, flashes and the trouble banner, so a state can be a filled shape and not only coloured text.
 
-Measured: every text colour (`--fg`, `--muted`, `--honey-fg`, `--ok`, `--warn`, `--bad`) is at least 4.5:1 on every background (`--bg`, `--panel`, `--head`, `--rail`, `--col`, `--card`, `--sel` and the four tints) in both themes, and `--edge` is at least 3:1 on the page. `TestObsShellContrastAA` holds this. Add any new background to its list.
+Measured: every text colour (`--fg`, `--muted`, `--honey-fg`, `--blue-fg`, `--ok`, `--warn`, `--bad`) is at least 4.5:1 on every background (`--bg`, `--panel`, `--head`, `--rail`, `--col`, `--card`, `--sel`, `--lift` and the four tints) in both themes, `--edge` is at least 3:1 on the page, and `--blue` is at least 3:1 on the page, the surfaces and the selection. `TestObsShellContrastAA` holds this. Add any new background to its list.
 
 ### Type
 
@@ -70,24 +73,26 @@ Inter for text, JetBrains Mono for what is read character by character (ids, tim
 | Token | Size | Use |
 |---|---|---|
 | `--t-xs` | 12px | labels, table heads, badges, sidebar group names, chart text |
-| `--t-s` | 13px | secondary text, controls, notes, the breadcrumb |
-| `--t-m` | 14px | body text and tables (line height 1.5) |
-| `--t-l` | 16px | section titles (`h2`), names, the lead sentence |
-| `--t-xl` | 20px | the page title (`h1`), a task's title |
+| `--t-s` | 13px | secondary text, help under a label, notes, the breadcrumb |
+| `--t-m` | 14px | tables (20px line), controls and buttons, the sidebar |
+| `--t-l` | 16px | body text (24px line), settings labels, names, the lead sentence |
+| `--t-h2` | 17px | section titles (`h2`) |
+| `--t-xl` | 20px | a task's title |
 | `--t-2xl` | 24px | the value in a stat tile |
+| `--t-h1` | 28px | the page title (`h1`, 1.2 line height) |
 | `--mono-s` | 12.5px | mono text |
 
 Weights: 400 for text, 500 for labels and controls, 600 for names, titles and values. Nothing renders below 12px. Tracking tightens slightly with size (−0.006em on body text, −0.015em on titles, −0.02em on stat values). Prose stops at 72ch. Numbers that line up use `font-variant-numeric: tabular-nums` and align right. No uppercase eyebrows.
 
 ### Space, size and density
 
-- Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 32px, 24px below 1200px and 16px below 900px.
-- Sizes: `--bar` is the 56px top bar, `--nav-w` the 232px sidebar, `--row` a 32px table row, `--ctl` a 32px control, `--ctl-s` a 28px compact control. A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
+- Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 48px, 24px below 1200px and 16px below 900px.
+- Sizes: `--bar` is the 64px top bar, `--nav-w` the 264px sidebar, `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
 - Content is capped at 1280px wide, except the board.
 
 ### Radius and elevation
 
-- Radius: `--r1` 4px (badges, small controls, the focus ring), `--r2` 6px (buttons, inputs, segmented controls, cards), `--r3` 10px (panels, tiles, lanes, popovers), `--pill` (chips, counts, meters).
+- Radius: `--r1` 4px (badges, the focus ring), `--r2` 8px (buttons, board cards, nav entries), `--r-in` 10px (inputs, selects, a wrapping segmented control), `--r3` 16px (panels, tiles, lanes, popovers), `--pill` (chips, counts, meters, a one-line segmented control).
 - Elevation, without shadows (the stylesheet has no `box-shadow`, and a test holds that):
   - Level 0 is the page (`--sunken`).
   - Level 1 is a surface (`--surface` with a `--border` hairline).
@@ -129,9 +134,9 @@ The sidebar holds, from the top:
 
 States:
 
-- An entry is a 30px row with a 16px icon and its name.
+- An entry is a 32px row with a 16px icon and its name at 14px.
 - Hover is `--selected`.
-- The current entry has `aria-current="page"`, the `--selected` fill, weight 600 and a honey icon. There is no outline and no side bar.
+- The current entry has `aria-current="page"`, the `--selected` fill and weight 500; its icon takes the text colour. There is no outline and no side bar.
 - A count on an entry (for example "Needs you 3") is a sibling `.n` pill, honey when it waits for the reader.
 
 Groups and entries, in order. Only routes that exist are rendered: a group with no built page is left out, never shown as "soon".
@@ -150,7 +155,7 @@ Below 900px the sidebar opens up. The brand and the screens become a strip above
 
 ### Top bar and page header
 
-The top bar (`header.top`) is 56px and sticky. From the left, it holds:
+The top bar (`header.top`) is 64px and sticky. From the left, it holds:
 
 - The breadcrumb (`div.crumb`): the factory, then the project or "all projects", then the trail, at 13px.
 - The page's `h1` at 20px.
@@ -163,7 +168,7 @@ The page header (`.phead`) sits under the top bar: a one-line description of the
 
 ### Panel (`section.panel`)
 
-A level-1 surface that holds one section. Its head (`.ph`) holds the section's `h2` at 14px/600, an optional count (`.n`) and, on the right, one link ("All goals") or one control (a segmented control). The body (`.pb`) has 12/16px padding. A table can sit directly in a panel: its first and last columns get the panel's padding, and its last row loses its divider.
+A level-1 surface that holds one section. Its head (`.ph`) holds the section's `h2` at 16px/600, an optional count (`.n`) and, on the right, one link ("All goals") or one control (a segmented control). The body (`.pb`) has 12/16px padding. A table can sit directly in a panel: its first and last columns get the panel's padding, and its last row loses its divider.
 
 Do not put a panel inside a panel or inside a tile. Do not put a panel around a single sentence.
 
@@ -192,7 +197,7 @@ A server-drawn polyline, 24px high and at most 160px wide, inside a stat tile or
 
 ### Table with sort and filter links
 
-- **Rows:** 32px (`--row`) with hairline dividers, 12px muted heads and row hover in `--surface-2`. There is no zebra striping and no vertical rule, except `colgroup.rule` to separate totals.
+- **Rows:** 36px (`--row`, 14/20 text) with hairline dividers, 12/16 muted heads and row hover in `--surface-2`. There is no zebra striping and no vertical rule, except `colgroup.rule` to separate totals.
 - **Numbers:** right-aligned and tabular. The total row (`tr.total`) has a stronger rule and weight 600.
 - **Sort:** a sortable head is a link that sets `?sort=<col>&dir=asc|desc`. The `th` carries `aria-sort`, and a drawn chevron shows the direction. Clicking the sorted column flips it.
 - **Filters:** a filter bar (`.fbar`) above the table.
@@ -211,7 +216,7 @@ A 22px pill for a state or a category: `.ok`, `.warn`, `.bad`, `.you` (honey) an
 A 20px outlined badge next to a setting's control that says where the value comes from:
 
 - `default`, the built-in value (neutral outline).
-- `factory`, set for this factory (`.src.set`, honey outline).
+- `factory`, set for this factory (`.src.set`, blue outline).
 - `project: <name>`, set for one project (`.set`).
 - `env`, set by an environment variable (neutral).
 - `locked`, set by an organisation policy (`.src.locked`, filled). The control beside it is then disabled, and the badge's title says who set it.
@@ -220,10 +225,10 @@ A badge never replaces the value. A changed value also gets a "Reset to default"
 
 ### Button
 
-One shape, 28px compact or 32px (`.lg`), radius 6px and weight 500:
+One shape, 32px high, 14px text, 14px side padding, radius 8px and weight 500:
 
-- `.btn` (secondary) on a surface, with a control edge.
-- `.btn.primary` (honey fill, dark text). At most one per view, for the action the page exists for: Answer, Approve, Save.
+- `.btn` (secondary) on `--surface-2`, with a control edge.
+- `.btn.primary` (the text colour as a fill, page-coloured text). At most one per view, for the action the page exists for: Answer, Approve, Save.
 - `.btn.danger` (red text and edge, red tint on hover): Cancel run, Revoke key.
 - `.btn.quiet`, a button the size of a link, for secondary actions in rows.
 
@@ -251,7 +256,7 @@ The result of the last action, rendered once by the page the POST redirects to (
 
 A settings group is one surface (`.rows`) of rows. Each row has:
 
-- On the left, the label (`<label for>`, 500 weight) and one line of help (`.help`, 13px muted).
+- On the left, the label (`<label for>`, 16px at 400) and one line of help (`.help`, 13px muted). A row is at least 58px.
 - On the right (`.ctl`), the control, its unit and its source badge.
 - A validation error under the row.
 
@@ -270,7 +275,7 @@ A recommendation is one line behind a honey dot (`.banner`). Real trouble (`.ban
 ### Tabs and segmented control
 
 - **Tabs** (`nav.tabs`) switch between views of one page, as links with `aria-current`. Each tab carries a count pill: honey when it waits for you, red when it is trouble.
-- **Segmented control** (`.seg`, `.theme`) chooses among two to five options of one setting (group by, range, theme). The current option is raised onto `--surface`.
+- **Segmented control** (`.seg`, `.theme`) chooses among two to five options of one setting (group by, range, theme). The track is a pill on `--surface-2` and the current option is raised onto `--raised`; a control that wraps to two lines becomes a 10px-rounded box.
 
 ## Pages
 
@@ -531,7 +536,7 @@ Reviewers mark each line met or not met for the page under review. Sources: ui-u
 | 3 | Every link, button and input shows the 2px focus ring, and the tab order follows the visual order | ui-ux-pro-max §1 |
 | 4 | Every control has a visible label, never a placeholder alone; errors sit next to their field | ui-ux-pro-max §8 |
 | 5 | Targets at least 24px; nav and buttons 36 to 44px on a phone; 8px between targets | ui-ux-pro-max §2 |
-| 6 | No text under 12px; body 14px; prose under 72ch; numbers tabular and right-aligned | ui-ux-pro-max §6, impeccable type |
+| 6 | No text under 12px; body 16px, tables and controls 14px; prose under 72ch; numbers tabular and right-aligned | ui-ux-pro-max §6, impeccable type |
 | 7 | Uses tokens only: no hex, px font size or radius outside the token blocks | ui-ux-pro-max §6, impeccable theming |
 | 8 | Works at 390px with no horizontal page scroll; wide tables scroll in their own named box | ui-ux-pro-max §5 |
 | 9 | Motion only on colour, opacity and transform, 100 to 220ms, all inside reduced-motion: no-preference | ui-ux-pro-max §7, impeccable motion |
@@ -553,7 +558,7 @@ Adopted and rejected:
   - Adopted: the 12px floor, labels, inline errors, URL-driven filters, the confirm step for destructive actions, "no auto-dismiss for errors" (the flash is not a toast), and a table behind each chart.
   - Not adopted:
     - Its `--design-system` suggestion (IBM Plex from Google Fonts, a green accent, GSAP scroll reveals, a landing-page pattern). It does not fit a console and breaks the CSP and the bundled-fonts rule.
-    - The 16px body size. 14px keeps table density.
+    - Nothing on body size since the retune: prose is 16px and tables stay 14px for density.
     - 44px targets everywhere on desktop. 44px applies on phones only.
 - **impeccable.**
   - Adopted: Operate mode, a fixed rem scale with about a 1.15 ratio, restrained colour with one accent, standard nav patterns, the state vocabulary, and the detector's tiny-text and flat-hierarchy findings, now fixed.
