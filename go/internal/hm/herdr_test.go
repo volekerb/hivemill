@@ -99,6 +99,7 @@ func TestPlannerLaunchHasHerdrLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.SetMeta("planner", "on")
+	_ = s.SetMeta("boss", "off") // the planner alone (TestDaemonStartOpensDefaultBoss: the boss)
 	hc, startedBeforePass := r.Tools.HC, false
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		if args[0] == "run" {
@@ -123,6 +124,7 @@ func TestPlannerLaunchHasHerdrLabels(t *testing.T) {
 func TestDaemonStartTriesAFailingPlannerOnce(t *testing.T) {
 	r, s, f := plannerRunner(t, "")
 	_ = s.SetMeta("planner", "on")
+	_ = s.SetMeta("boss", "off")
 	r.Tools.HC = func(args ...string) (int, string, string) {
 		rc, out, errs := f.hc(args...)
 		if args[0] == "run" {
@@ -142,6 +144,10 @@ func TestDaemonStartTriesAFailingPlannerOnce(t *testing.T) {
 
 func TestHerdrNamesJSON(t *testing.T) {
 	r, s, _ := herdrRunner(t)
+	if spaces, err := r.HerdrNames(); err != nil || len(spaces) != 1 || spaces[0].Tabs[0].Terminal != BossName {
+		t.Fatalf("a new factory: %v %v, want the boss tab (on by default)", spaces, err)
+	}
+	_ = s.SetMeta("boss", "off")
 	if spaces, err := r.HerdrNames(); err != nil || spaces == nil || len(spaces) != 0 {
 		t.Fatalf("nothing runs: %v %v, want an empty list", spaces, err)
 	}
@@ -197,4 +203,29 @@ func TestHerdrSpacesOff(t *testing.T) {
 			t.Errorf("%s: labels %q while herdr_spaces is off", name, got)
 		}
 	}
+}
+
+func TestDaemonStartOpensDefaultBoss(t *testing.T) {
+	r, s, f := herdrRunner(t)
+	hc, startedBeforePass := r.Tools.HC, false
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if args[0] == "run" {
+			startedBeforePass = s.Meta("heartbeat") == ""
+		}
+		return hc(args...)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // one turn of the loop
+	if err := r.Daemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"herdr.space=hivemill", "herdr.tab=tab-boss", "where=core-a · hivemill / boss"}
+	if got := runLabels(t, f, BossName); !slices.Equal(got, want) {
+		t.Errorf("boss labels %q, want %q", got, want)
+	}
+	if !startedBeforePass || f.count("run") != 1 || s.Meta("boss") != "on" {
+		t.Errorf("daemon start: boss before the first pass %v, %d terminals started, meta boss %q", startedBeforePass,
+			f.count("run"), s.Meta("boss"))
+	}
+	noBossInput(t, f)
 }
