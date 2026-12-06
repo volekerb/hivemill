@@ -71,13 +71,16 @@ func CheckLoopback(addr string) error {
 }
 
 type obsServer struct {
-	r      *Runner
-	tmpl   *template.Template
-	mu     sync.Mutex
-	priced time.Time
-	usage  map[string]SessUsage
-	now    func() time.Time
-	wide   bool // bound beyond loopback: an IP literal Host is answered too
+	r            *Runner
+	tmpl         *template.Template
+	mu           sync.Mutex
+	priced       time.Time
+	usage        map[string]SessUsage
+	pricing      chan struct{} // the one background refresh of a populated usage cache
+	priceAttempt time.Time     // last attempt, including failures, for retry backoff
+	priceFailed  bool
+	now          func() time.Time
+	wide         bool // bound beyond loopback: an IP literal Host is answered too
 
 	coreMu sync.Mutex
 	coreAt time.Time // when hc was last asked
@@ -122,23 +125,6 @@ func (s *obsServer) coreName() string {
 	return s.core
 }
 
-// usages prices this machine's sessions from their transcripts at most once a minute.
-func (s *obsServer) usages(ids []string) map[string]SessUsage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	missing := false
-	for _, id := range ids {
-		if _, ok := s.usage[id]; !ok {
-			missing = true
-			break
-		}
-	}
-	if s.usage == nil || time.Since(s.priced) > time.Minute || (missing && time.Since(s.priced) > 10*time.Second) {
-		s.usage, s.priced = SessionUsages(s.r.Env.UserHome, ids), time.Now()
-	}
-	return s.usage
-}
-
 func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
 	srcs := s.r.ObsSources(true)
 	evs, sources, err := loadObs(srcs)
@@ -152,7 +138,9 @@ func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
 			ids = append(ids, e.Session)
 		}
 	}
-	o := BuildObs(evs, f, me, s.usages(uniq(ids)), s.now())
+	usage, read := s.usages(uniq(ids))
+	o := BuildObs(evs, f, me, usage, s.now())
+	o.UsageRead = read
 	s.r.listMachines(o, sources, s.coreName)
 	listed := srcs[:0]
 	for i, src := range srcs {
@@ -266,6 +254,7 @@ type obsPage struct {
 	PFilter    string       // header project filter ("" = all)
 	Projects   []string
 	Sel        url.Values // the request query, for links that keep the page's selection
+	UsageRead  ObsUsageRead
 	NowPg      *NowPage
 	SpendPg    *SpendPage
 	FlowPg     *FlowPage
@@ -727,7 +716,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		redactSources(srcs)
 	}
 	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"),
-		Me: s.r.Machine(), obs: o, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
+		Me: s.r.Machine(), obs: o, UsageRead: o.UsageRead, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
 		HasHub: s.hub != nil, Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
@@ -791,7 +780,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			p.SpendPg.PollingNote = "Only this machine's Claude Code transcripts are read: not shown for this filter."
 		}
 		if req.URL.Path == "/api/obs/spend" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "spend": p.SpendPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "spend": p.SpendPg, "usage_read": o.UsageRead})
 			return
 		}
 	case "/flow", "/api/obs/flow":
@@ -847,7 +836,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})
 		}
 		if req.URL.Path == "/api/obs/now" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "days": days, "page": p.NowPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "days": days, "page": p.NowPg, "usage_read": o.UsageRead})
 			return
 		}
 		if req.URL.Path == "/api/portfolio" {

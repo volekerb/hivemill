@@ -46,6 +46,7 @@ func TestBossSessionPermissions(t *testing.T) {
 		t.Fatal("boss_model accepted a Fable model")
 	}
 	_ = s.SetMeta("boss_sid", "old-sid")
+	saveTranscript(t, r, "old-sid")
 	f.terms = []Terminal{{Name: BossName, Agent: "claude-code", Status: "idle"}} // ready, not yet live
 	if err := r.BossStart(); err != nil {
 		t.Fatal(err)
@@ -270,7 +271,8 @@ func TestRunnerNeverPromptsBoss(t *testing.T) {
 	if _, err := r.StartSession(nil, Launch{Role: BossName, Name: BossName, Kickoff: "do things"}); err == nil {
 		t.Fatal("a boss launch with a kickoff was accepted")
 	}
-	// the daemon's planner step with the boss on and its terminal gone: no revive, no prompt
+	// the daemon's planner step and a whole pass with the boss on and its terminal gone: neither touches the boss
+	// (only BossKeep reopens it, and never with a prompt: boss_keep_test.go)
 	_ = s.SetMeta("boss", "on")
 	_ = s.SetMeta("planner", "on")
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}

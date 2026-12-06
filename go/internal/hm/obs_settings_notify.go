@@ -15,6 +15,19 @@ import (
 // command and the topic are private), which events alert, the dedupe intervals (editable, through Store.SetCfg), the
 // morning digest's time, and the integrations (GitHub read-only; Slack and Linear later).
 
+// notifyMax is the largest interval the page accepts: one day, in the key's unit. Raising an interval means fewer
+// alerts, so the page only lowers one (notifyCheck); raising it, or going past a day, is the owner's decision in the
+// boss chat.
+func notifyMax(unit string) int {
+	switch unit {
+	case "h":
+		return 24
+	case "min":
+		return 1440
+	}
+	return 86400
+}
+
 // notifyKeys are the editable intervals, with the smallest value each accepts.
 var notifyKeys = []struct {
 	key, name, help, unit string
@@ -106,7 +119,11 @@ func (s *obsServer) notifyPage(entered, errs map[string]string) *notifyPage {
 		n.Delivery = "Every alert is only written to logs/alerts.log. Set alert_cmd in the boss chat to have it sent to you."
 	}
 	for _, d := range notifyKeys {
-		r := notifyRow{Key: d.key, Name: d.name, Help: d.help, Unit: d.unit, Value: strings.TrimSpace(s.r.Store.Cfg(d.key)),
+		help := fmt.Sprintf("%s Whole numbers from %d to %d; only lowers here, raise it in the boss chat.", d.help, max(d.min, 1), notifyMax(d.unit))
+		if d.key == "idle_alert_min" {
+			help = fmt.Sprintf("%s Whole numbers from 1 to %d; only lowers here. Switching to the hours (0) or raising it is done in the boss chat.", d.help, notifyMax(d.unit))
+		}
+		r := notifyRow{Key: d.key, Name: d.name, Help: help, Unit: d.unit, Value: strings.TrimSpace(s.r.Store.Cfg(d.key)),
 			Source: s.settingsSource(d.key), Err: errs[d.key]}
 		if v, ok := entered[d.key]; ok {
 			r.Value = v
@@ -157,9 +174,8 @@ func (s *obsServer) postNotify(w http.ResponseWriter, req *http.Request, sess st
 			continue
 		}
 		entered[d.key] = v
-		n, err := strconv.Atoi(v)
-		if err != nil || n < d.min || n > 1_000_000 {
-			errs[d.key] = fmt.Sprintf("enter a whole number from %d", d.min)
+		if msg := notifyCheck(s.r.Store, d.key, d.unit, d.min, old, v); msg != "" {
+			errs[d.key] = msg
 			continue
 		}
 		changes = append(changes, change{d.key, old, v})
@@ -184,4 +200,27 @@ func (s *obsServer) postNotify(w http.ResponseWriter, req *http.Request, sess st
 		return
 	}
 	settingsDone(w, req, "/settings/notifications", "notify-saved."+strconv.Itoa(saved))
+}
+
+// notifyCheck refuses an interval outside min..notifyMax, or above its current value: a longer interval silences
+// alerts. idle_alert_min 0 means "use idle_alert_h", so it compares as idle_alert_h hours and is never offered here.
+func notifyCheck(st Store, key, unit string, min int, old, v string) string {
+	n, err := strconv.Atoi(v)
+	if key == "idle_alert_min" {
+		min = 1
+	}
+	if err != nil || n < min || n > notifyMax(unit) {
+		return fmt.Sprintf("enter a whole number from %d to %d", min, notifyMax(unit))
+	}
+	o, err := strconv.Atoi(old)
+	if err != nil {
+		return "the current interval could not be verified; change it in the boss chat"
+	}
+	if key == "idle_alert_min" && o == 0 {
+		o = cfgInt(st, "idle_alert_h") * 60 // the hours are in force: compare in minutes
+	}
+	if n > o {
+		return fmt.Sprintf("an interval only shortens here: at most %d; lengthen it in the boss chat", o)
+	}
+	return ""
 }
