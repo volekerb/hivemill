@@ -87,6 +87,7 @@ type Run struct {
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
+	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
 }
 
 // Session is one Claude session of a run (task, judge).

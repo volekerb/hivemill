@@ -59,7 +59,7 @@ var Defaults = map[string]string{
 	"health_max_age_s":         "300",  // `hivemill health` fails when the last good pass is older
 	"alert_every_s":            "3600", // at most one dead-man alert per this many seconds
 	"blocker_alert_s":          "1800", // no task could start for this long: one owner alert names the blocking tasks
-	"backup_interval":          "off",  // daemon snapshot schedule as a Go duration (6h, 30m); off = only `hivemill backup`
+	"backup_interval":          "off",  // recurring snapshot schedule (6h, 30m); startup snapshots still run when off
 	"backup_keep":              "7",    // snapshots kept (in backup_dir and in a file:// target)
 	"backup_dir":               "",     // empty = state/hivemill/backups
 	"backup_target":            "",     // file:///path (copy) | s3://bucket/path | sftp://host/path (litestream when installed)

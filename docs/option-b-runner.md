@@ -102,7 +102,7 @@ None of these guards changes a config key.
 | `run_max_working_min` | `180` | minutes a run may stay in `working` in one round without a passing gate. Then one resume; 30 minutes later FAIL `timed out: N minutes in working`. `0` or `off`: no limit |
 | `health_max_age_s` | `300` | `hivemill health` fails when the last good pass is older |
 | `alert_every_s` | `3600` | at most one dead-man alert per this many seconds |
-| `backup_interval` | `off` | daemon snapshot schedule (`6h`, `30m`) |
+| `backup_interval` | `off` | recurring daemon snapshot schedule (`6h`, `30m`); startup snapshots still run when off |
 | `backup_keep` | `7` | snapshots kept |
 | `backup_dir` | empty | snapshot dir; empty = `state/hivemill/backups` |
 | `backup_target` | empty | `file:///path`, `s3://…` or `sftp://…` (see Backup) |
@@ -295,7 +295,7 @@ Every side effect checks before it acts, so a pass that crashed half way can saf
 
 ### Backup
 
-- **Built in, no extra binary.** `hivemill backup` writes a consistent snapshot with SQLite `VACUUM INTO` to `backup_dir` (default `state/hivemill/backups`), keeping `backup_keep` (7). The daemon does it every `backup_interval` (a Go duration such as `6h`; default off).
+- **Built in, no extra binary.** `hivemill backup` writes a consistent snapshot with SQLite `VACUUM INTO` to `backup_dir` (default `state/hivemill/backups`), keeping `backup_keep` (7). The daemon takes one before its first pass unless a valid snapshot from the last five minutes exists, even when `backup_interval` is off. A startup backup failure logs and alerts the owner but allows the daemon to start. Recurring snapshots run every `backup_interval` (a Go duration such as `6h`; default off). For offline recovery of a damaged saved run, see [run repair](run-repair.md).
 - **Restore.** `hivemill restore <snapshot> --dry-run` runs `integrity_check` and counts the rows. Without `--dry-run`, it keeps the current DB as `<db>.pre-restore-<ts>` and refuses while a daemon runs. Stop the daemon and the factory tick first.
 - **Off-machine copies (`backup_target`).**
   - `file:///path` (a mounted disk or NAS share) gets a copy of each snapshot, with the same retention.

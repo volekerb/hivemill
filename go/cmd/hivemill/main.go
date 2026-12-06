@@ -4,6 +4,7 @@
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
 //	hivemill run stop T-1234
+//	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
 //	hivemill gate hook             Stop hook of a task session (reads the hook JSON on stdin)
 //	hivemill gate T-1234           run the gate checks of a run now and print them
@@ -91,7 +92,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
-	usage := "usage: hivemill --version | run [T-1234|status [T-1234]|stop T-1234] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+	usage := "usage: hivemill --version | run [T-1234|status [T-1234]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
@@ -143,6 +144,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	env := hm.LoadEnv()
+	if len(args) >= 2 && args[0] == "run" && args[1] == "repair" {
+		if info, err := os.Stat(env.DBPath()); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			fmt.Fprintln(stderr, "hivemill: run repair requires an existing database; check FACTORY_HOME")
+			return 3
+		}
+	}
 	hook := len(args) >= 2 && (args[1] == "hook" || args[1] == "hook-session")
 	if hook {
 		// a hook never loops the session: any failure is logged and the stop is allowed
@@ -231,6 +238,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdLesson(r, args[1:], stdin, stdout, stderr)
 	case "run":
 		switch a := arg(1); {
+		case a == "repair":
+			if !taskRe.MatchString(arg(2)) || !(len(args) == 3 || (len(args) == 4 && arg(3) == "--dry-run")) {
+				fmt.Fprintln(stderr, "usage: hivemill run repair T-id [--dry-run]")
+				return 2
+			}
+			var result *hm.RunRepair
+			result, err = r.RepairRun(strings.ToUpper(arg(2)), len(args) == 4)
+			if err == nil {
+				fmt.Fprintln(stdout, result.String())
+			}
 		case a == "":
 			err = r.Pass(true)
 		case a == "--project" && (len(args) == 3 || (len(args) == 4 && arg(3) == "--no-start")):

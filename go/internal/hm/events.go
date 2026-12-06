@@ -16,7 +16,7 @@ const Harness = "claude-code"
 // task.dispatched, session.started, session.ended, session.closed, gate.blocked, gate.passed, review.findings, ci.red,
 // pr.refreshed, judge.verdict, judge.unasked_ok, merge.guarded, pr.merged, pr.reverted, task.failed, task.cancelled, task.depends_repointed, pr.closed, goal.checked, prompt.sent, prompt.record_failed, dispatch.paused_waiting, run.guard_block, task.unstartable, run.long_working,
 // pr.flow, pr.stale, ci.queue_slow, ci.rerun, pr.held_alert (docs/pr-flow.md).
-// release.promoted, release.stable_failed, clean.kept, clean.done, upstream.filed.
+// release.promoted, release.stable_failed, clean.kept, clean.done, upstream.filed, run.repaired, backup.failed.
 type Event struct {
 	TS      string         `json:"ts"`
 	Event   string         `json:"event"`

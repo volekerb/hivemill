@@ -231,6 +231,11 @@ func (r *Runner) Start(id string) error {
 	if err != nil {
 		return err
 	}
+	if old, err := r.Store.Run(id); err != nil {
+		return err
+	} else if old != nil && old.RepairPending {
+		return fmt.Errorf("%w: %s was repaired; the owner must use hivemill task retry %s", ErrRefused, id, id)
+	}
 	if t.Status != "todo" && t.Status != "in_progress" {
 		return fmt.Errorf("%w: %s is %s; the runner starts todo or in_progress tasks", ErrRefused, id, t.Status)
 	}
