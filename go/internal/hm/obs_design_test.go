@@ -34,6 +34,7 @@ func obsFixtureHandler(t *testing.T) http.Handler {
 func obsFixture(t *testing.T) (http.Handler, *Runner) {
 	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	day := regexp.MustCompile(`("ts":")(\d{4}-\d\d-\d\d)`)
 	texts := map[string]string{}

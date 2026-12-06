@@ -4,7 +4,7 @@
 <div class="scroll"><table>
 <tr><th>goal</th><th>title</th><th class="num">tasks</th><th class="num">merged</th><th class="num">active</th><th class="num">failed</th><th class="num">$</th><th class="num">rounds</th><th>machines</th></tr>
 {{range .Goals}}<tr><td><a href="{{$.Q "/goal" "g" .Goal "p" $.Project}}">{{if .Goal}}{{.Goal}}{{else}}(no goal){{end}}</a></td><td class="wrap">{{.Title}}</td>
-<td class="num">{{.Tasks}}</td><td class="num">{{.Merged}}</td><td class="num">{{.Active}}</td><td class="num">{{.Failed}}</td><td class="num">{{usd .USD}}</td><td class="num">{{.Rounds}}</td><td>{{.MachineList}}</td></tr>
+<td class="num">{{.Tasks}}</td><td class="num">{{.Merged}}</td><td class="num">{{.Active}}</td><td class="num">{{.Failed}}</td><td class="num">{{$.UsageRead.Cost .USD}}</td><td class="num">{{.Rounds}}</td><td>{{.MachineList}}</td></tr>
 {{else}}<tr><td colspan="9" class="muted">no tasks</td></tr>{{end}}
 </table></div>
 {{end}}
@@ -16,8 +16,8 @@
 <dt>role / model / effort</dt><dd>{{.Role}} / {{.Model}} / {{.Effort}}</dd>
 <dt>machine / harness</dt><dd>{{.Machine}} / {{.Harness}}</dd>
 <dt>span</dt><dd>{{when .Start}} to {{if .End}}{{when .End}}{{else}}(open){{end}}</dd>
-<dt>$</dt><dd>{{if .CostKnown}}{{usd .Usage.USD}}{{else}}pending{{end}}</dd>
-<dt>tokens</dt><dd>in {{tokens .Usage.Input}}, out {{tokens .Usage.Output}}, cache read {{tokens .Usage.CacheRead}}, cache write {{tokens .Usage.CacheWrite}}</dd>
+<dt>$</dt><dd>{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}pending{{end}}</dd>
+<dt>tokens</dt><dd>in {{$.UsageRead.Tokens .Usage.Input}}, out {{$.UsageRead.Tokens .Usage.Output}}, cache read {{$.UsageRead.Tokens .Usage.CacheRead}}, cache write {{$.UsageRead.Tokens .Usage.CacheWrite}}</dd>
 </dl>
 {{end}}
 <h2 id="transcript">Transcript</h2>
@@ -65,7 +65,7 @@
 <p class="summary">{{$run.Lede}}</p>
 <div class="scroll" tabindex="0" role="region" aria-label="time and cost by phase"><table class="phases">
 <tr><th scope="col">phase</th><th scope="col" class="num">time</th><th scope="col"><span class="vh">share of the longest phase</span></th><th scope="col" class="num">cost</th><th scope="col">what happened</th></tr>
-{{range $run.Phases}}<tr{{if .Now}} class="now"{{end}}><th scope="row">{{.Name}}</th>{{if .Reached}}<td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="bar">{{if and .Sec $run.MaxSec}}<progress max="{{$run.MaxSec}}" value="{{.Sec}}" aria-hidden="true"></progress>{{end}}</td><td class="num">{{if .USD}}{{usd .USD}}{{end}}</td><td class="wrap">{{.Text}}</td>{{else}}<td colspan="4" class="muted">not reached</td>{{end}}</tr>
+{{range $run.Phases}}<tr{{if .Now}} class="now"{{end}}><th scope="row">{{.Name}}</th>{{if .Reached}}<td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="bar">{{if and .Sec $run.MaxSec}}<progress max="{{$run.MaxSec}}" value="{{.Sec}}" aria-hidden="true"></progress>{{end}}</td><td class="num">{{if .USD}}{{$.UsageRead.Cost .USD}}{{end}}</td><td class="wrap">{{.Text}}</td>{{else}}<td colspan="4" class="muted">not reached</td>{{end}}</tr>
 {{end}}</table></div>
 <details><summary>What the phases mean</summary>
 <p class="muted">Build: the agent works on the task, also after the judge rejects. Gate: it fixes what the gate blocked. CI: the gate passed and the PR waits for CI or repairs it. Judge: the judge session runs. Merge: the judge approved and the PR waits for the merge. Held: the run waits for you. Times come from the events, costs from the sessions.</p>
@@ -88,7 +88,7 @@
 {{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
 <tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
 {{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link"><a href="{{$.Q "/session" "s" .ID}}#transcript">Read transcript</a></span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
-<td class="num">{{if .CostKnown}}{{usd .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if .Usage.Tokens}}{{tokens .Usage.Tokens}}{{end}}</td></tr>
+<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Usage.Tokens}}{{$.UsageRead.Tokens .Usage.Tokens}}{{end}}</td></tr>
 {{end}}</table></div>
 <p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
 {{else}}<p class="muted">No session has started for this task.</p>{{end}}

@@ -568,7 +568,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		p.Kind, p.Section, p.Title = "quality", "quality", "Quality"
 		p.QualityPg = o.BuildQuality(p.Days, p.PFilter, s.r.Env.LoadWaste(), s.r.Machine(), p.Sel)
 		if path != "/quality" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "quality": p.QualityPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "usage_read": o.UsageRead, "quality": p.QualityPg}
 		}
 	case "/changelog", "/api/obs/changelog":
 		p.Kind, p.Section, p.Title = "changelog", "changelog", "Changelog"
@@ -576,7 +576,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		s.changelogTitles(p.ChangesPg)
 		p.ChangesPg.group()
 		if path != "/changelog" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "changelog": p.ChangesPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "usage_read": o.UsageRead, "changelog": p.ChangesPg}
 		}
 	}
 	return nil

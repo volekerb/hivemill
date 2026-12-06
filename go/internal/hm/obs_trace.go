@@ -11,11 +11,12 @@ import (
 
 // Trace is one task's timeline. TotalUSD is the sum of its sessions' costs, as on the task page.
 type Trace struct {
-	Task     string      `json:"task"`
-	Goal     string      `json:"goal,omitempty"`
-	Project  string      `json:"project,omitempty"`
-	Steps    []TraceStep `json:"steps"`
-	TotalUSD float64     `json:"total_usd"`
+	UsageRead ObsUsageRead `json:"usage_read"`
+	Task      string       `json:"task"`
+	Goal      string       `json:"goal,omitempty"`
+	Project   string       `json:"project,omitempty"`
+	Steps     []TraceStep  `json:"steps"`
+	TotalUSD  float64      `json:"total_usd"`
 }
 
 // TraceStep is one meaningful event. Kind is the event's name; Model and Machine are set on session steps.

@@ -8,7 +8,7 @@
 <tbody>{{range .Rows}}<tr><th scope="row"><code>{{.Name}}</code>{{if not .Allowed}}<br><span class="chip warn">Not allowed for new sessions</span>{{end}}</th>
 <td class="title"><div class="model-roles">{{range .Roles}}<a class="model-link" href="{{.Href}}">{{.Name}}</a>{{else}}<span class="muted">No assigned role</span>{{end}}</div></td>
 <td class="title">{{if .Allowed}}{{.Efforts}}{{else}}<span class="muted">Not available</span>{{end}}</td>
-<td class="num" title="{{.Tokens}} tokens">{{tokens .Tokens}}</td><td class="num">{{.Cost}}</td></tr>{{end}}</tbody>
+<td class="num">{{$.Models.UsageRead.Tokens .Tokens}}</td><td class="num">{{if $.Models.UsageRead.Pending}}{{$.Models.UsageRead.Waiting}}{{else}}{{.Cost}}{{end}}</td></tr>{{end}}</tbody>
 </table></div>
 <div class="pb"><p class="note">Tokens include input, output, cache reads and cache writes. Pending means some session costs are not available yet. Effort options are the values accepted by this factory.</p></div>
 </section>

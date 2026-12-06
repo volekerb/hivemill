@@ -339,6 +339,7 @@ func (r *Runner) promptText(rel string) (string, bool, bool) {
 func (s *obsServer) traceV1(o *Obs, t *ObsTask) *TraceV1 {
 	f := flowOf(t, o.Now)
 	out := &TraceV1{API: ObsAPI, Key: t.Key, PR: httpsURL(t.PR), Outcome: t.Row.Outcome, Stage: f.Stage, Trace: buildTrace(t), Prompts: map[int]*TracePrompt{}}
+	out.UsageRead = o.UsageRead
 	if t.Origin != s.r.Machine() {
 		return out // titles and prompt files are this factory's own
 	}

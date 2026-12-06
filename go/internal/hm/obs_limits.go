@@ -207,6 +207,9 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 
 // limitNow is what a limit is measured against right now, from the summary.
 func limitNow(key string, limit float64, sum *Summary) (string, *int) {
+	if (key == "project_daily_budget_usd" || key == "weekly_budget_usd") && sum.Spend.UsageRead.Pending() {
+		return sum.Spend.UsageRead.Waiting() + "; spend reading incomplete", nil
+	}
 	switch key {
 	case "project_daily_budget_usd":
 		return fmt.Sprintf("$%.2f spent today, all projects", sum.Spend.TodayUSD), nil

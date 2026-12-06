@@ -33,7 +33,7 @@
 {{range .Run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
 {{with .Phase}}<h3>{{if .Now}}Current phase{{else}}Last phase{{end}}</h3>
-<p><b>{{.Name}}</b>{{if .Sec}} for {{dur .Sec}}{{end}}{{if .USD}}, {{usd .USD}}{{end}}. <span class="muted">{{.Text}}</span></p>{{end}}
+<p><b>{{.Name}}</b>{{if .Sec}} for {{dur .Sec}}{{end}}{{if .USD}}, {{$.UsageRead.Cost .USD}}{{end}}. <span class="muted">{{.Text}}</span></p>{{end}}
 {{if .Steps}}<h3>Latest steps</h3>
 <ul class="psteps">
 {{range .Steps}}<li{{if .Bad}} class="bad"{{end}}><code>{{.Clock}}</code><span>{{.Text}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}</span></li>
