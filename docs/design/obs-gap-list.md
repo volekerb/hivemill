@@ -83,7 +83,7 @@ Columns:
 
 | Capability | Reference area | Here | Status | Audience | Wave |
 |---|---|---|---|---|---|
-| Installed plugins and MCP servers with team / personal scope, Create and Add | Plugins | Skills & plugins (read-only plus install commands), Connectors / MCP (read-only, names) | partial | power | W2 |
+| Installed plugins and MCP servers with team / personal scope, Create and Add | Plugins | Skills & plugins (read-only plus install commands), Connectors / MCP (read-only declarations; every session launches with strict empty MCP config, so editing needs an effective allowlist design first) | partial | power | W2 |
 | Skills catalog with descriptions and search | Plugins: skills | Third-party skills with version and pin, no descriptions or search | partial | power | W1 |
 | Marketplaces: add a source of plugins | Plugins: marketplaces | Kit pin only | missing | power | W2 |
 | Where connectors run (anywhere, or members' computers only) | Plugins | Servers per role | partial | enterprise | W2 |

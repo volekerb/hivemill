@@ -99,3 +99,19 @@ The Agents and Review bot settings pages (`/settings/agents`, `/settings/review`
 - starting the boss or the planner, through the same `BossStart` and `PlannerStart` as the CLI. Stopping needs no confirm page.
 
 Each is audited as `console.change`. Everything else in "Guardrails only tighten from the UI" stands: the usage halt, budgets, guard and deny settings, secret-like keys, `auto_revert`, and any change that loosens a guardrail (such as turning `t3_auto_merge` on) stay read-only on the page. The Limits page still refuses every reserved key with 403.
+
+
+## Amendment, 2026-12-06: bounded review timing controls
+
+A signed-in owner can edit the six effective Review timing keys through the existing same-origin, session and CSRF guard. The handler validates every submitted field before saving through Store.SetCfg and auditing each changed key. The allowlist is specific to the timing form; the Limits endpoint continues to reject these keys. Directional edits compare against the current stored value on every POST, including stale forms; an unreadable or nonpositive current guard limit is refused.
+
+| Key | Range | UI direction | Reason |
+|---|---|---|---|
+| local_ci_timeout_s | 60–86400 seconds | decrease only | Tightens the local gate watchdog. |
+| ci_poll_s | 30–3600 seconds | either | Read cadence; the floor prevents aggressive API polling. |
+| ci_queue_max_min | 1–1440 minutes | decrease only | A slow queue holds refreshes earlier. |
+| merge_train | 1–20 | decrease only | Fewer merges may proceed while main CI is pending. |
+| merge_refresh_max | 1–100 | decrease only | Fewer refresh attempts before the owner hold. |
+| stale_pr_min | 1–10080 minutes | either | Changes when stale events are reported, without bypassing a merge gate. |
+
+The legacy gate_wait_s key is read-only and labeled unused by the current runner. CI pending timeout links to its existing Notifications editor. Duplicate owner-reserved rows on Limits link to existing Agents, Machines, Review or Guardrails controls; those destinations retain their own confirmation and tightening rules. No other owner-reserved policy or access changes.

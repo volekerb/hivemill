@@ -776,3 +776,8 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
 @media (max-width:680px) {
   .trace-link a, .steps .go a, .task .toc a, .tx details.tool summary { min-height:var(--row); }
 }
+
+/* Links from duplicate read-only settings to the existing editor. */
+.setting-editor { display:block; margin-top:var(--sp2); }
+.setting-editor a { display:inline-flex; align-items:center; min-height:var(--sp5); font-size:var(--t-s); }
+@media (max-width:680px) { .setting-editor a, .review-timing input, .review-timing button { min-height:var(--row); } }
