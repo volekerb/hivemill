@@ -96,6 +96,8 @@ type SummaryBudget struct {
 	Usage7dCapPct      int      `json:"usage_7d_cap_pct"`
 	Usage5hCapPct      int      `json:"usage_5h_cap_pct"`
 	UsageAgeSec        *int     `json:"usage_age_sec"` // null: no reading
+	UsageStale         bool     `json:"usage_stale"`   // a reading older than usage_max_age_s (or undated): not trusted
+	UsageMaxAgeSec     int      `json:"usage_max_age_s"`
 }
 
 // SummaryMachine is one machine of the factory.
@@ -390,6 +392,8 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 		age := u.AgeS
 		out.Budget.UsageAgeSec = &age
 	}
+	out.Budget.UsageStale = u.Found && UsageStale(u, r.Store) != ""
+	out.Budget.UsageMaxAgeSec = cfgInt(r.Store, "usage_max_age_s")
 	if c := out.Budget.WeeklyCapUSD; c != nil && out.Spend.WeekUSD >= *c {
 		add(Need{Kind: "system", Text: "weekly budget reached: $" + strconv.FormatFloat(out.Spend.WeekUSD, 'f', 2, 64) + " of $" + strconv.FormatFloat(*c, 'f', 2, 64), Href: "/spend"})
 	}
