@@ -314,16 +314,15 @@ func TestConsoleApprovalHeadIsPersistedForTheRunner(t *testing.T) {
 		if a, _ := c.sq.Ask(ask.ID); a.ApprovedHead != landHead {
 			t.Fatalf("%s: approved head %q, want %.12s", path, a.ApprovedHead, landHead)
 		}
-		moved := *run
-		supersedeHead(t, c, &moved, strings.Repeat("b", 40))
-		c.r.approveHeld(&moved, moved.JudgeHead)
-		if moved.State != Held {
-			t.Fatalf("%s: an approval recorded at %.12s merged judged head %.12s", path, landHead, moved.JudgeHead)
+		at := *run // at its own head the approval counts
+		c.r.approveHeld(&at, landHead)
+		if at.State != Merging {
+			t.Fatalf("%s: the approval at its own head did not count: %s", path, at.State)
 		}
-		putRuns(t, c.sq, run) // back at the approved head: the same approval counts
-		c.r.approveHeld(run, landHead)
-		if run.State != Merging {
-			t.Fatalf("%s: the approval at its own head did not count: %s", path, run.State)
+		supersedeHead(t, c, run, strings.Repeat("b", 40))
+		c.r.approveHeld(run, run.JudgeHead)
+		if run.State != Held {
+			t.Fatalf("%s: an approval recorded at %.12s merged judged head %.12s", path, landHead, run.JudgeHead)
 		}
 	}
 }
@@ -422,5 +421,100 @@ func TestConsoleReviewOneClickApprovalCannotApproveNewRound(t *testing.T) {
 	}
 	if a.Status == "answered" && approves(a.Answer) {
 		t.Fatalf("old one-click approval for question %d approved new question %d (HTTP %d)", old.ID, next.ID, w.Code)
+	}
+}
+
+// A drifted approval is retired with its history kept, and the hold gets a fresh open question at the new head.
+func TestConsoleDriftedApprovalReasksTheOwner(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		c, run := heldRig(t, "judge HOLD")
+		ask := openAsk(t, c.sq)
+		if err := c.sq.CloseAsk(ask.ID, "answered", "approved", "owner"); err != nil {
+			t.Fatal(err)
+		}
+		head := run.JudgeHead
+		if legacy { // answered before approved_head existed
+			if _, err := c.sq.db.Exec(`UPDATE hm_asks SET approved_head=''`); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			head = strings.Repeat("b", 40)
+			supersedeHead(t, c, run, head)
+		}
+		c.r.approveHeld(run, head)
+		if run.State != Held {
+			t.Fatalf("legacy %v: a drifted approval merged", legacy)
+		}
+		old, _ := c.sq.Ask(ask.ID)
+		if old.Status != "answered" || old.Answer != "approved" || !strings.HasPrefix(old.Ref, "superseded:") {
+			t.Fatalf("legacy %v: the drifted answer was not retired with its history: %+v", legacy, old)
+		}
+		fresh := openAsk(t, c.sq)
+		if fresh.Ref != heldRef(run) || fresh.ID == ask.ID {
+			t.Fatalf("legacy %v: no fresh question for the hold: %+v", legacy, fresh)
+		}
+		c.r.approveHeld(run, head) // nothing more to retire: the fresh question stays open, once
+		if open, _ := c.sq.Asks("open"); len(open) != 1 || run.State != Held {
+			t.Fatalf("legacy %v: second pass: %d open, %s", legacy, len(open), run.State)
+		}
+		// the owner answers the fresh question at this head, and it counts
+		sess, form := homeSignIn(c)
+		if w := c.post("/act/approve", approvalForm(t, homeGet(c, "/", formCookie(form)).Body.String()), sess); w.Code != http.StatusSeeOther {
+			t.Fatalf("legacy %v: approving the fresh question: %d", legacy, w.Code)
+		}
+		c.r.approveHeld(run, head)
+		if run.State != Merging {
+			t.Fatalf("legacy %v: the fresh approval did not count: %s", legacy, run.State)
+		}
+	}
+}
+
+// The approved_head migration is idempotent: an old table gains the column once, and a DB that has it is untouched.
+func TestAskApprovedHeadMigrationIsIdempotent(t *testing.T) {
+	c := newConsoleRig(t)
+	db := c.sq.db
+	if _, err := db.Exec(`ALTER TABLE hm_asks DROP COLUMN approved_head`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := addAskApprovedHead(db); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('hm_asks') WHERE name='approved_head'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("approved_head columns %d %v", n, err)
+	}
+}
+
+// The reviewer's recovery probe, as written.
+func TestConsoleReviewHeadDriftReopensOwnerDecision(t *testing.T) {
+	c, run := heldRig(t, "T3 hard limits: guard path")
+	sess, _ := homeSignIn(c)
+	first := c.post("/act/approve", url.Values{"task": {run.Task}, "csrf": {csrfToken(sess)}}, sess)
+	if first.Code != 200 {
+		t.Fatalf("first step: %d", first.Code)
+	}
+	f := approvalForm(t, first.Body.String())
+	if w := c.post("/act/approve", f, sess); w.Code != 303 {
+		t.Fatalf("approval: %d", w.Code)
+	}
+	approvedHead := run.JudgeHead
+	run.Head, run.JudgeHead = strings.Repeat("b", 40), strings.Repeat("b", 40)
+	putRuns(t, c.sq, run)
+	if err := c.sq.Verdict(run.Task, run.PRURL, run.JudgeHead, "fail", "HOLD", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	c.r.approveHeld(run, run.JudgeHead)
+	if run.State == Merging {
+		t.Fatalf("approval for %.12s was reused to merge different judged head %.12s in the same round", approvedHead, run.JudgeHead)
+	}
+	c.r.fileHeldAsk(c.sq, run, run.MergeHold)
+	open, err := c.sq.Asks("open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) == 0 {
+		t.Fatal("head drift is safely held, but no open question exists for a new owner decision")
 	}
 }

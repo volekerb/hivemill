@@ -546,11 +546,16 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	// the old boss); a T3 hard limit is the owner's alone (an owner decision the boss recorded with the owner's words is
 	// answered_by owner)
 	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits")
+	var drifted []Ask // approvals recorded at another judged head (or none): they do not count here
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
 		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
-		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || a.ApprovedHead != head || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+			continue
+		}
+		if a.ApprovedHead != head {
+			drifted = append(drifted, a)
 			continue
 		}
 		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
@@ -566,6 +571,30 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", why)
 		_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "ask": a.ID}})
 		return
+	}
+	r.reaskDrifted(s, run, head, drifted)
+}
+
+// reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
+// is in the owner's inbox again instead of waiting on a question that is answered already. A retired answer keeps its
+// text, author and time; only its ref changes, which frees the hold's ref (AddAsk dedups on it in every status).
+func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask) {
+	retired := false
+	for _, a := range drifted {
+		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)
+		if err != nil {
+			r.printf("%s: cannot retire question #%d: %v\n", run.Task, a.ID, err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		retired = true
+		_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head,
+			"why": "the approval was given for another judged head"}})
+	}
+	if retired {
+		r.fileHeldAsk(s, run, run.MergeHold)
 	}
 }
 
