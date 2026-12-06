@@ -276,6 +276,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	r.startupBackup(time.Now()) // before the first pass, even when scheduled backups are off
 	bin, err := os.Executable()
 	if err != nil {
 		bin = "hivemill"

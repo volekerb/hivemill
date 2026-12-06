@@ -430,7 +430,7 @@ func (r *Runner) sweepPRs() {
 	left := prSweepCap
 	for _, id := range ids {
 		run := w.runs[id]
-		if run.Eval || run.State == Merged || Active(run.State) || r.Store.Meta(prSweptKey+id) == run.Dispatched {
+		if run.Eval || run.RepairPending || run.State == Merged || Active(run.State) || r.Store.Meta(prSweptKey+id) == run.Dispatched {
 			continue
 		}
 		if tried, err := time.Parse(time.RFC3339, r.Store.Meta(prTriedKey+id)); err == nil && time.Since(tried) < prDropGrace {
@@ -474,7 +474,7 @@ func (r *Runner) closeSuperseded(landed *Run) {
 	}
 	for _, o := range r.refileChain(landed.Task) {
 		run, err := r.Store.Run(o)
-		if err != nil || run == nil || run.Eval || run.State == Merged || Active(run.State) || heldForOwner(run) {
+		if err != nil || run == nil || run.Eval || run.RepairPending || run.State == Merged || Active(run.State) || heldForOwner(run) {
 			continue
 		}
 		r.closePR(run, supersededBy(landed.PRURL), landed.PRURL)

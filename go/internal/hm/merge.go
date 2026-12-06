@@ -2,6 +2,7 @@ package hm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -701,14 +702,8 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		r.joinTrain(run, run.Car.Files, run.Rode)
 		run.Car = nil
 	}
-	run.State, run.Outcome, run.Merged, run.Ended, run.MergeHold = Merged, "merged", or(pr.MergedAt, nowISO()), nowISO(), ""
-	_ = r.Store.TaskStatus(run.Task, "done", "")
-	_ = r.Store.Event(r.actor(), "task", run.Task, "merged", fmt.Sprintf("@%.8s by=hivemill: task-judge MERGE, mechanical merge", run.MergeSHA))
-	data := map[string]any{"merge_sha": run.MergeSHA, "pr": run.PRURL, "merged_at": run.Merged}
-	if run.Unattended {
-		data["unattended"] = true
-	}
-	_ = r.Log.Emit("pr.merged", run, Event{Data: data})
+	markMerged(run, pr, nowISO())
+	_ = r.recordMerged(run)
 	r.lessonsAfterMerge(run)
 	if !rejudging {
 		r.reportUnasked(run, pr.HeadRefOid)
@@ -719,6 +714,25 @@ func (r *Runner) finish(run *Run, pr *PR) {
 	r.endSessions(run)
 	r.closeSuperseded(run)
 	r.GoalCheck(run)
+}
+
+// markMerged and recordMerged are the bookkeeping shared with offline run repair.
+// Repair must not repeat finish's session, CI, lesson or proof side effects.
+func markMerged(run *Run, pr *PR, now string) {
+	if pr.MergeCommit != nil {
+		run.MergeSHA = pr.MergeCommit.Oid
+	}
+	run.State, run.Outcome, run.Merged, run.Ended, run.MergeHold = Merged, "merged", or(pr.MergedAt, now), now, ""
+}
+
+func (r *Runner) recordMerged(run *Run) error {
+	statusErr := r.Store.TaskStatus(run.Task, "done", "")
+	eventErr := r.Store.Event(r.actor(), "task", run.Task, "merged", fmt.Sprintf("@%.8s by=hivemill: task-judge MERGE, mechanical merge", run.MergeSHA))
+	data := map[string]any{"merge_sha": run.MergeSHA, "pr": run.PRURL, "merged_at": run.Merged}
+	if run.Unattended {
+		data["unattended"] = true
+	}
+	return errors.Join(statusErr, eventErr, r.Log.Emit("pr.merged", run, Event{Data: data}))
 }
 
 // GoalCheck runs the goal's cmd: checks (its success criteria, same proof format) on merged main when this was the
