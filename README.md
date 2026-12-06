@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
 | Homelab | a systemd user unit with lingering and a health timer | snapshots to a network share, or Litestream to S3-compatible storage or sftp | an always-on box; you can close your laptop |
 | Company | systemd or your service manager on a server | built-in snapshots today | hosted Postgres and workers that pull work are planned, not built |
 
-Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You talk to the factory through the boss: run `hivemill boss start` once, then type in the Herdr tab `hivemill/boss`. You can also watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). Or open the console, the runner's own web page, with `hivemill obs` (see [The console](#the-console)).
+Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep running after you log out. A reboot or a lost session is repaired on the next pass. You talk to the factory through the boss. It opens in the Herdr tab `hivemill/boss` when the daemon starts, and the daemon reopens it if it is lost (`hivemill boss stop` turns it off). You can also watch the runner from the terminal: `hivemill run status`, `hivemill report`, `hivemill ask list` and the morning digest (`hivemill digest`). Or open the console, the runner's own web page, with `hivemill obs` (see [The console](#the-console)).
 
 ## What you get
 
@@ -81,7 +81,7 @@ export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
 ```
 
-To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, start your chat with `hivemill boss start` (then open the Herdr tab `hivemill/boss`), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
+To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
 
 ## A task's life in commands
 
@@ -208,7 +208,7 @@ The settings, under Settings in the sidebar:
 - **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
 - **Notifications** and **Audit**: where alerts go, and who changed what.
 
-The console is not the chat. You talk to the factory in the boss chat: run `hivemill boss start`, then type in the Herdr tab `hivemill/boss`. The console shows the state and takes the decisions that sit next to it.
+The console is not the chat. You talk to the factory in the boss chat, in the Herdr tab `hivemill/boss` (it opens when the daemon starts). The console shows the state and takes the decisions that sit next to it.
 
 The old web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables and does not show runner state.
 

@@ -182,8 +182,13 @@ func (r *Runner) notePlannerBusy(now time.Time, idle bool) {
 
 // plannerRestarts are the restart times (unix seconds) of the last 24 h.
 func (r *Runner) plannerRestarts(now time.Time) []string {
+	return recentStamps(r.Store.Meta("planner_resumes"), now)
+}
+
+// recentStamps are the unix-second stamps of a comma list (meta planner_resumes, boss_resumes) from the last 24 h.
+func recentStamps(list string, now time.Time) []string {
 	var recent []string
-	for _, x := range csv(r.Store.Meta("planner_resumes")) {
+	for _, x := range csv(list) {
 		if ts, err := strconv.ParseInt(x, 10, 64); err == nil && now.Sub(time.Unix(ts, 0)) < 24*time.Hour {
 			recent = append(recent, x)
 		}
@@ -322,6 +327,10 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 	_ = r.Store.SetMeta("planner_busy_since", "") // the new session's busy time starts afresh
 	r.redeliverOpenWork()
 	sid := r.Store.Meta("planner_sid")
+	if sid != "" && !r.resumable(sid) { // never saved: `claude --resume` of it exits at once
+		r.printf("planner: no transcript for %s; starting a new session\n", sid)
+		sid = ""
+	}
 	cause := "it was lost"
 	if why != "session lost" {
 		cause = "it was stuck: " + why
@@ -331,6 +340,16 @@ func (r *Runner) plannerRevive(now time.Time, why string) {
 		kick = r.plannerKickoff()
 	}
 	err := r.launchPlanner(sid, kick)
+	if err == nil {
+		err = r.launchedLive(PlannerName)
+	}
+	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // one fresh session, never a loop
+		r.printf("planner: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
+		r.Close(PlannerName)
+		if err = r.launchPlanner("", r.plannerKickoff()); err == nil {
+			err = r.launchedLive(PlannerName)
+		}
+	}
 	_ = r.Store.SetMeta("planner_last_wake", strconv.FormatInt(now.Unix(), 10)) // the restart kickoff counts as a wake
 	data := map[string]any{"resumed": sid, "restarts_24h": len(recent), "why": why}
 	if err != nil {

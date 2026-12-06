@@ -39,14 +39,16 @@ The old terminal must be confirmed stopped before a replacement is launched. A f
 ## Boss chat
 
 ```
-hivemill boss start     # start the owner's chat (resumes the last boss session when it can)
+hivemill boss start     # turn the owner's chat back on and open it (resumes the last boss session when it can)
 hivemill boss status    # terminal, model, session, recorded owner prompts
-hivemill boss stop      # close the terminal (its transcript stays resumable)
+hivemill boss stop      # turn it off and close the terminal (its transcript stays resumable)
 hivemill brief [--since-cursor]   # the factory at a glance, or only what changed since the last cursor read
 ```
 
-- One interactive Claude Code session in an hc terminal named `boss`, launched by `StartSession` like the planner, in `state/hivemill/boss`. Model `boss_model` (default `claude-opus-5-5`, never Fable), effort `boss_effort` (`medium`). `boss start` resumes the session id in meta `boss_sid` with `claude --resume` and falls back to a new session. It sends no kickoff: the owner types first. Its tab is `hivemill/boss` in Herdr.app, next to the planner.
-- Only the owner types into it. The daemon never revives, wakes or prompts it (`Prompt` refuses the name `boss`), and `boss start|stop` are the owner's.
+- One interactive Claude Code session in an hc terminal named `boss`, launched by `StartSession` like the planner, in `state/hivemill/boss`. Model `boss_model` (default `claude-opus-5-5`, never Fable), effort `boss_effort` (`medium`). `boss start` resumes the session id in meta `boss_sid` with `claude --resume` and falls back to a new session. A session id with no transcript (`~/.claude/projects/*/<sid>.jsonl`; Claude Code saves none until someone types) is not resumed, and a resume whose terminal ends at once falls back to one new session. The planner's restart does the same. It sends no kickoff: the owner types first. Its tab is `hivemill/boss` in Herdr.app, next to the planner.
+- It is on by default. A factory where meta `boss` is unset (a new one, or one where nobody ran `boss stop`) counts as on. When the daemon starts (launchd on a Mac, systemd on Linux) and after each pass, it opens the boss terminal if it is missing: a resume of `boss_sid`, else a new session. Each open counts against `resume_max` in 24 hours, like the planner's restarts. Past that limit the boss stays closed, the owner gets one `hivemill-boss` alert, and `hivemill boss start` resets it. `hivemill boss stop` sets meta `boss` to `off`, and the daemon then never opens it until `boss start`.
+- Only the owner types into it. The daemon reopens a lost boss terminal but never wakes or prompts it and never presses a key (`Prompt` refuses the name `boss`, and a boss launch with a kickoff is refused). If the session stops at Claude Code's workspace trust prompt, it is closed unanswered and the owner gets one alert. The daemon then waits an hour before it tries again; `hivemill boss start` after trusting the folder opens it at once.
+- On a machine without Herdr/`hc` (hc cannot list terminals), the daemon skips the boss and `hivemill health` prints `boss: on, not opened: ...`. `hivemill health` also reports a boss that hit the restart limit or stopped at the trust prompt.
 - Prompt: `roles/hivemill/boss.md`. Settings: `roles/hivemill/boss.json.in`. Its agents row has role `boss`, which the CLI lets run every command, with these limits:
   - Its PreToolUse hook `hivemill boss guard` (fail closed) and its deny rules refuse `gh pr merge`, any `--admin`, `sqlite3`, `git push` and `git commit`, `hc send|run|kill`, `herdr pane send`, `hivemill boss`, the event log and the DB file, and Edit and Write. Code changes go only through hivemill tasks.
   - Owner-only commands need `--owner-words` (checked as for `ask answer`): `resume`, `release promote`, `task requeue` of a cancelled task, and `config` of an owner-reserved key (the usage halt keys, the budgets, `t3_auto_merge`, `auto_revert`, `alert_cmd`, the models, the `boss_*` keys, any key with `guard` in its name, and every factory key). Each such command is logged (`boss.owner_words`) and sent to the owner as one alert line.
@@ -117,7 +119,7 @@ A terminal shows in Herdr.app only when it carries the labels `herdr.space=<id>`
 --label where=<machine label> · <space> / <tab title>
 ```
 
-The planner and the boss are in the space `hivemill`, task and judge sessions are in `workers`. The tab title is `planner`, `boss`, `T-1234 · <task title>`, or the same plus ` (judge)`. The machine label is `machine_label.<hc machine>` (`hivemill config machine_label.worker1 "Build box"`), else the hc machine name. A daemon with the planner enabled starts its terminal before the first pass, so the `hivemill` space exists as soon as hivemill runs. Labels are set when a terminal starts: one that already runs gets none until it is restarted (`hivemill planner stop`, then `start`).
+The planner and the boss are in the space `hivemill`, task and judge sessions are in `workers`. The tab title is `planner`, `boss`, `T-1234 · <task title>`, or the same plus ` (judge)`. The machine label is `machine_label.<hc machine>` (`hivemill config machine_label.worker1 "Build box"`), else the hc machine name. A daemon with the planner enabled starts its terminal before the first pass, and the daemon opens the boss (on by default) at the same time, so the `hivemill` space exists as soon as hivemill runs. Labels are set when a terminal starts: one that already runs gets none until it is restarted (`hivemill planner stop`, then `start`).
 
 `hivemill herdr names` prints the names the app should show, for a Herdr mod or a namer script. It lists the planner, task and judge sessions the runner records as live (and the planner while it is enabled), one entry per space and hc machine:
 
@@ -146,5 +148,5 @@ The planner and the boss are in the space `hivemill`, task and judge sessions ar
 ## Rollback
 
 - `hivemill planner stop` turns the planner off. The daemon then only files questions for held runs.
-- `hivemill boss stop` closes the boss. Nothing else depends on it; the owner can answer with `hivemill ask answer` directly.
+- `hivemill boss stop` closes the boss, and the daemon no longer reopens it. Nothing else depends on it; the owner can answer with `hivemill ask answer` directly.
 - The tables and meta keys are only read by `hivemill`. Reverting the PR leaves `hm_asks` unused.
