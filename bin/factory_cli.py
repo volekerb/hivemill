@@ -4002,9 +4002,16 @@ def guard_tick(con, build=True, tick=True, src=None, lib=None, go=None):
         print(f"cli go build: tick step failed ({e})", file=sys.stderr)
     try:  # the public-text binaries of this home (the pre-push hook execs one); only for the home's own go/ tree
         if build and src is None and lib is None and go is None and cap is not None and load1() <= cap:
-            public_text_build(tick=tick)
+            for name, why in public_text_build(tick=tick).items():
+                print(f"public-text go build: {name} not current ({why}); pushes from task clones are refused "
+                      "until it is", file=sys.stderr)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"public-text go build: tick step failed ({e})", file=sys.stderr)
+    if src is None and lib is None and go is None:
+        try:
+            refresh_legacy_pre_push_hooks(con)
+        except (OSError, sqlite3.Error) as e:
+            print(f"pre-push hook refresh: tick step failed ({e})", file=sys.stderr)
 
 
 def _config_trap(fn, *args):
@@ -7552,22 +7559,37 @@ def public_text_lib():
 
 def public_text_build(tick=True):
     """Build (or keep) both public-text binaries of this home: `factory up` and the tick call it, so a push never waits on
-    a lazy build. Quiet; the names that are not current afterwards."""
-    return [n for n in (PRE_PUSH_BIN, PUBLIC_GUARD_BIN) if public_text_binary(n, tick=tick) is None]
+    a lazy build. In the tick at most one build runs (each has its own 120 s budget and the tick also builds worker-guard
+    and factory-go); the next tick builds the other. {name: why} for the names that are not current, reported only
+    when a build ran and failed or outside the tick (a backed-off failure stays quiet)."""
+    out = {}
+    for name in (PRE_PUSH_BIN, PUBLIC_GUARD_BIN):
+        result, path, err = _public_text_one(name, tick)
+        if path is None and (result == "failed" or not tick):
+            out[name] = err or result
+        if tick and result in ("built", "failed"):
+            break
+    return out
+
+
+def _public_text_one(name, tick):
+    """(build_guard_go result, binary path when current else None, first stderr line of the build)."""
+    lib = public_text_lib()
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        result = build_guard_go(HOME, lib, tick=tick, name=name, pkg=f"./cmd/{name}")
+        srchash = guard_srchash(HOME)
+    binary = lib / name
+    first = buf.getvalue().strip().splitlines()[:1]
+    current = srchash and _read_line(lib / f"{name}.stamp") == srchash and os.access(binary, os.X_OK)
+    return result, (binary if current else None), (first[0] if first else "")
 
 
 def public_text_binary(name, tick=True):
     """<lib>/<name> (public_text_lib) built from go/cmd/<name> of the main checkout (HOME), never of a PR tree,
     stamped with HEAD:go of HOME (build_guard_go: rebuilt only when go/ changes). Quiet. The path when it is current,
     else None."""
-    lib = public_text_lib()
-    with contextlib.redirect_stderr(io.StringIO()):
-        build_guard_go(HOME, lib, tick=tick, name=name, pkg=f"./cmd/{name}")
-        srchash = guard_srchash(HOME)
-    binary = lib / name
-    if srchash and _read_line(lib / f"{name}.stamp") == srchash and os.access(binary, os.X_OK):
-        return binary
-    return None
+    return _public_text_one(name, tick)[1]
 
 
 TERMS_ENV = "SCRUB_TERMS_FILE"
@@ -7600,12 +7622,13 @@ class _GoPublicGuard:
         env["PATH"] = f"{env['PATH']}:{os.environ.get('PATH', '')}"  # check_ref/check_push run git, wherever it lives
         if os.environ.get(TERMS_ENV):
             env[TERMS_ENV] = os.environ[TERMS_ENV]
-        Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
         if self._binary is None:
             self._binary = public_text_binary(PUBLIC_GUARD_BIN) or ""
         binary = self._binary
         cmd = [str(binary), *args] if binary else [str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args]
         try:
+            if not binary:  # only go run needs GOTMPDIR (go refuses a missing one); a read-only home still runs the binary
+                Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
             p = subprocess.run(cmd, cwd=HOME / "go", input=stdin, capture_output=True, text=True, timeout=600, env=env)
         except (OSError, subprocess.SubprocessError) as e:
             raise RuntimeError(f"{PUBLIC_GUARD} could not run: {e}") from e
@@ -12031,6 +12054,28 @@ def legacy_pre_push_hook_body():
     script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text" ".py"
     return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
             f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
+
+
+def refresh_legacy_pre_push_hooks(con):
+    """Rewrite every pre-push hook that still holds legacy_pre_push_hook_body (it runs a script that no longer exists, so
+    every push of that clone fails) in the main checkout and in the task worktrees, without waiting for a respawn.
+    Any other hook text is left alone. Never dies."""
+    legacy, body = legacy_pre_push_hook_body(), pre_push_hook_body()
+    repos = [HOME, *(Path(r[0]) for r in con.execute("SELECT DISTINCT worktree FROM tasks WHERE worktree IS NOT NULL"))]
+    for repo in repos:
+        if not repo.is_dir():
+            continue
+        p = git_run(repo, "rev-parse", "--git-common-dir", env={**os.environ, "LC_ALL": "C"})
+        if p.returncode != 0 or not p.stdout.strip():
+            continue
+        dst = Path(repo, p.stdout.strip()).resolve() / "hooks" / "pre-push"
+        try:
+            if dst.is_file() and not dst.is_symlink() and dst.read_text() == legacy:
+                dst.unlink()
+                dst.write_text(body)
+                dst.chmod(0o755)
+        except OSError as e:
+            print(f"pre-push hook refresh: {dst}: {e.strerror}", file=sys.stderr)
 
 
 def install_pre_push_hook(repo):
@@ -20333,8 +20378,8 @@ def cmd_up(a):
     con = db()
     require_role(con, "boss")
     render_all_settings()  # every role's rendered settings are rewritten before anything is (re)started
-    if cfg(con, "cli_impl") != "python":
-        fetch_cli_go_deps()  # the one network step of the Go CLI; the build below is offline
+    if home_is_live() or cfg(con, "cli_impl") != "python":  # the live home always: the pre-push binary needs sqlite
+        fetch_cli_go_deps()  # the one network step of the Go CLI and the public-text binaries; the builds are offline
     guard_tick(con, tick=False)
     agents = herdr_agents()
     if agents is None:  # let systemd show the failure instead of queueing everything against a dead server

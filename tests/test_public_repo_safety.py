@@ -521,6 +521,39 @@ class GoGuardGlueTests(Base):
             self.assertEqual(out.read_text().splitlines(),
                              ["--home", str(f.HOME), "origin", "https://example.invalid/r.git"])
 
+    def test_legacy_pre_push_hook_is_rewritten_without_a_respawn(self):
+        import sqlite3
+        with self.env.load_factory() as f:
+            repos = []
+            for n in ("legacy", "other"):
+                r = self.env.user_home / n
+                subprocess.run(["git", "init", "-q", str(r)], check=True)
+                repos.append(r)
+            (repos[0] / ".git" / "hooks").mkdir(exist_ok=True)
+            (repos[1] / ".git" / "hooks").mkdir(exist_ok=True)
+            (repos[0] / ".git" / "hooks" / "pre-push").write_text(f.legacy_pre_push_hook_body())
+            (repos[1] / ".git" / "hooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+            con = sqlite3.connect(":memory:")
+            con.execute("CREATE TABLE tasks (worktree TEXT)")
+            con.executemany("INSERT INTO tasks VALUES (?)", [(str(r),) for r in repos] + [(None,), ("/nonexistent",)])
+            f.refresh_legacy_pre_push_hooks(con)
+            self.assertEqual((repos[0] / ".git" / "hooks" / "pre-push").read_text(), f.pre_push_hook_body())
+            self.assertEqual((repos[1] / ".git" / "hooks" / "pre-push").read_text(), "#!/bin/sh\nexit 0\n")
+
+    def test_tick_runs_one_public_text_build(self):
+        with self.env.load_factory() as f:
+            calls = []
+
+            def one(name, tick):
+                calls.append(name)
+                return "failed", None, "boom"
+            f._public_text_one = one
+            self.assertEqual(f.public_text_build(tick=True), {f.PRE_PUSH_BIN: "boom"})
+            self.assertEqual(calls, [f.PRE_PUSH_BIN])
+            calls.clear()
+            self.assertEqual(f.public_text_build(tick=False), {f.PRE_PUSH_BIN: "boom", f.PUBLIC_GUARD_BIN: "boom"})
+            self.assertEqual(calls, [f.PRE_PUSH_BIN, f.PUBLIC_GUARD_BIN])
+
     def test_split_hit_parses_location_forms(self):
         with self.env.load_factory() as f:
             g = f._GoPublicGuard
