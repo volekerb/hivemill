@@ -500,13 +500,21 @@ class ConfigKeyTests(Base):
 
 
 class GoGuardGlueTests(Base):
+    def test_pre_push_hook_runs_the_lib_binary(self):
+        with self.env.load_factory() as f:
+            body = f.pre_push_hook_body()
+            self.assertIn(str(f.guard_lib_dir() / f.PRE_PUSH_BIN), body)
+            self.assertIn("--home", body)
+
     def test_split_hit_parses_location_forms(self):
         with self.env.load_factory() as f:
             g = f._GoPublicGuard
             for line, want in (("email line 3 ab***", ("email", "line 3", "ab***")),
                                ("owner commit:abc123:author owner-term#1", ("owner", "commit:abc123:author", "owner-term#1")),
                                ("host my dir/a b.txt:12 x***", ("host", "my dir/a b.txt:12", "x***")),
-                               ("ip ref:refs/heads/x ***", ("ip", "ref:refs/heads/x", "***"))):
+                               ("ip ref:refs/heads/x ***", ("ip", "ref:refs/heads/x", "***")),
+                               ("owner img.png:exif owner-term#2", ("owner", "img.png:exif", "owner-term#2")),
+                               ("email a.jpg:segment e1 ab c***", ("email", "a.jpg:segment e1", "ab c***"))):
                 self.assertEqual(g._split_hit(line), want, line)
 
     def test_terms_env_wins_over_configured_file(self):

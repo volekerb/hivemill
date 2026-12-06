@@ -7524,12 +7524,28 @@ def judge_train_run(con, plan, proj):
 
 
 PUBLIC_GUARD = "go/cmd/ci-public-text-guard"
+PUBLIC_GUARD_BIN = "ci-public-text-guard"
+PRE_PUSH_BIN = "ci-pre-push-public-text"
+
+
+def public_text_binary(name, tick=True):
+    """<lib>/<name> built from go/cmd/<name> of the main checkout (HOME), never of a PR tree, stamped with HEAD:go of
+    HOME (build_guard_go: rebuilt only when go/ changes). Quiet. The path when it is current, else None."""
+    lib = guard_lib_dir()
+    with contextlib.redirect_stderr(io.StringIO()):
+        build_guard_go(HOME, lib, tick=tick, name=name, pkg=f"./cmd/{name}")
+        srchash = guard_srchash(HOME)
+    binary = lib / name
+    if srchash and _read_line(lib / f"{name}.stamp") == srchash and os.access(binary, os.X_OK):
+        return binary
+    return None
 TERMS_ENV = "SCRUB_TERMS_FILE"
 
 
 class _GoPublicGuard:
     """The Go public-text guard (ci-public-text-guard) of the MAIN checkout (HOME), never of the PR tree: a PR must not
-    be able to switch it off. Each check is one `go run` of it; hits are (pattern id, location, masked) tuples, already
+    be able to switch it off. Each check runs the binary built once into the lib dir (public_text_binary), or `go run`
+    of HOME/go when no current build exists; hits are (pattern id, location, masked) tuples, already
     masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins).
     The go run gets a fixed environment (guard_build_env): caller GOFLAGS, GOENV, GOROOT, GOWORK or a GOCACHE cannot
     change what is built; the guard needs the standard library only, so GOPROXY stays off."""
@@ -7549,8 +7565,12 @@ class _GoPublicGuard:
         if os.environ.get(TERMS_ENV):
             env[TERMS_ENV] = os.environ[TERMS_ENV]
         Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
-        p = subprocess.run([str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args], cwd=HOME / "go",
-                           input=stdin, capture_output=True, text=True, timeout=600, env=env)
+        binary = public_text_binary(PUBLIC_GUARD_BIN)
+        cmd = [str(binary), *args] if binary else [str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args]
+        try:
+            p = subprocess.run(cmd, cwd=HOME / "go", input=stdin, capture_output=True, text=True, timeout=600, env=env)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise RuntimeError(f"{PUBLIC_GUARD} could not run: {e}") from e
         lines = [x for x in p.stdout.splitlines() if x.strip()]
         if lines and re.fullmatch(r"\d+ hits", lines[-1].strip()):
             lines = lines[:-1]
@@ -7573,17 +7593,20 @@ class _GoPublicGuard:
         return self._run(["push", *terms, "--repo", str(repo), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
                           base, head])
 
-    _HIT_RE = re.compile(r"(\S+) (line \d+|commit:[0-9a-f]+:(?:author|committer|message|path)|ref:\S*|.*?:\d+) (.*)")
+    _HIT_RE = re.compile(r"(\S+) (line \d+|commit:[0-9a-f]+:(?:author|committer|message|path)|ref:\S*"
+                         r"|.+?:(?:\d+|segment [0-9a-f]+|[^\s:]+)) (owner-term#\d+|.{0,4}\*\*\*)")
 
     @classmethod
     def _split_hit(cls, line):
         """(id, location, masked) from a guard output line "<id> <location> <masked>", parsed by the guard's location
-        forms (line N, commit:SHA:part, ref:NAME, path:N), so the masked text never leaks into the location."""
+        forms (line N, commit:SHA:part, ref:NAME, path:N, path:<image part>) and mask forms (owner-term#N, at most 4
+        characters then ***), so the masked text never leaks into the location."""
         m = cls._HIT_RE.fullmatch(line)
         if m:
             return m.group(1), m.group(2), m.group(3)
         pid, _, rest = line.partition(" ")
-        return pid, "?", ""
+        loc, _, masked = rest.rpartition(" ")
+        return pid, loc or "?", masked
 
     def locate_text(self, text, terms, label):
         """[(pattern id, 'label:line N')] for every hit in text: where it is, never the matched text."""
@@ -7618,10 +7641,7 @@ def judge_public_text_refusal(con, t, owner_repo, git_repo, base, head):
     if slugs and not set(slugs) & public:  # no slug at all while the list is set: treated as public (fail closed)
         return None
     why = lambda m: f"judge: refused (public text: {m})"
-    try:
-        guard = _public_guard()
-    except (OSError, ImportError, SyntaxError, AttributeError) as e:
-        return why(f"cannot load {PUBLIC_GUARD} from {HOME}: {e}")
+    guard = _public_guard()  # constructing it runs nothing; a guard that cannot run fails in the checks below
     try:
         terms = guard.load_terms_or_fail(os.environ, cfg(con, "scrub_terms_file") or None)
         p = subprocess.run(["gh", "pr", "view", t["pr_url"], "--json", "title,body,headRefName,comments,reviews,commits"],
@@ -11958,10 +11978,10 @@ PRE_PUSH_MARK = "# factory pre-push public-text guard (G-021 T-0696)"
 
 
 def pre_push_hook_body():
-    """The pre-push hook text: `hivemill check public-text --home <factory home>` (the Go pre-push public-text check,
-    same arguments, stdin and exit codes as ci-pre-push-public-text) of ~/.local/bin/hivemill: a fixed path, never a
-    PATH lookup. git treats any non-zero exit, a missing binary included, as a refused push."""
-    bin_ = str(Path.home() / ".local" / "bin" / "hivemill")
+    """The pre-push hook text: `<lib>/ci-pre-push-public-text --home <factory home>`, the Go pre-push public-text check
+    that install_pre_push_hook builds from the main checkout (public_text_binary): a fixed path, never a PATH lookup.
+    git treats any non-zero exit, a missing binary included, as a refused push."""
+    bin_ = str(guard_lib_dir() / PRE_PUSH_BIN)
     return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
             f"exec {shlex.quote(bin_)} check public-text --home {shlex.quote(str(HOME))} \"$@\"\n")
 
@@ -11984,6 +12004,9 @@ def install_pre_push_hook(repo):
     hooks = Path(repo, p.stdout.strip()).resolve() / "hooks"
     body = pre_push_hook_body()
     dst = hooks / "pre-push"
+    if public_text_binary(PRE_PUSH_BIN) is None and home_is_live():  # the hook still goes in: a push then fails closed
+        print(f"pre-push guard: {guard_lib_dir() / PRE_PUSH_BIN} is not built from {HOME}/go (run factory up); "
+              "pushes from this clone are refused until it is", file=sys.stderr)
     try:
         hooks.mkdir(parents=True, exist_ok=True)
         if not dst.is_file() or dst.is_symlink() or dst.read_text() != body:

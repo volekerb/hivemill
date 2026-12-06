@@ -1,7 +1,7 @@
-# Reviewed blob-content hits for `go run ./cmd/ci-scrub-scan --history DIR --history-allowlist ci/scrub_history_allowlist.txt` (from go/) (the fresh_export gate).
+# Reviewed blob-content hits for `go run ./cmd/ci-scrub-scan --history DIR --allowlist ../ci/scrub_allowlist.txt --history-allowlist ../ci/scrub_history_allowlist.txt` (from go/) (the fresh_export gate).
 # Format: path:pattern-id:sha256-of-the-raw-line  # reason   (path exact; hash over the line bytes without +/- and LF)
 # Every entry maps to a line already allowed by ci/scrub_allowlist.txt, except binary-blob false positives (docs/demo/hero.webp). Never add a line of real data; owner-term hits cannot be listed.
-# Generate a hash with: go run ./cmd/ci-scrub-scan --history DIR --show-line-hash (from go/). Adding a line needs a reviewer: see docs/scrub-scan.md.
+# Generate a hash with: go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --history DIR --show-line-hash (from go/). Adding a line needs a reviewer: see docs/scrub-scan.md.
 tests/test_scrub_scan.py:email:1208ae6e0e07c0e780323681d2dc12640d82cc27d945c87a1b3f0d56615f56cc  # asserts the fake fixture values are masked in output
 tests/test_scrub_scan.py:email:beb94e4c18b2b8d4e6c52b8474222e8b901ae1c9ae6c1eb283e07eef2b8569f8  # lookalike domain that must still hit
 tests/test_scrub_scan.py:email:80d3e04524708ebe0af07bd17ce2cdb4032346dfe7970ba935a17607d0f4707e  # the scanner's own test fixture: fake data
