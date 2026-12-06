@@ -780,4 +780,4 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
 /* Links from duplicate read-only settings to the existing editor. */
 .setting-editor { display:block; margin-top:var(--sp2); }
 .setting-editor a { display:inline-flex; align-items:center; min-height:var(--sp5); font-size:var(--t-s); }
-@media (max-width:680px) { .setting-editor a, .review-timing input, .review-timing button { min-height:var(--row); } }
+@media (max-width:680px) { .setting-editor a, .review-timing input, .review-timing button, .limit-settings input, .limit-settings button { min-height:var(--row); } }

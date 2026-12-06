@@ -115,3 +115,50 @@ A signed-in owner can edit the six effective Review timing keys through the exis
 | stale_pr_min | 1–10080 minutes | either | Changes when stale events are reported, without bypassing a merge gate. |
 
 The legacy gate_wait_s key is read-only and labeled unused by the current runner. CI pending timeout links to its existing Notifications editor. Duplicate owner-reserved rows on Limits link to existing Agents, Machines, Review or Guardrails controls; those destinations retain their own confirmation and tightening rules. No other owner-reserved policy or access changes.
+
+
+### Amendment 2026-12-06: routine numeric settings
+
+The Limits editor exposes local CI resource reservations, planner queue/timers,
+cleanup retention/pressure, daemon/health, standby-check and token-tally timers.
+They use the existing authenticated, same-origin, CSRF-checked configuration write
+and console audit path. Numeric bounds are shown beside each field and checked
+before any writes. Unsupported, malformed or reserved values reject the form.
+
+| Setting | UI range | Direction |
+|---|---|---|
+| local_ci_job_cpus | 1–256 | increase only |
+| local_ci_job_mem_gb | 1–1024 GB | increase only |
+| local_ci_jobs_max | 1–64 | decrease only |
+| planner_queue_min | 0–100 | either; 0 disables the queue target |
+| planner_min_gap_s | 60–86400 s | increase only; stored 0 means no delay |
+| planner_ack_s | 60–86400 s | either |
+| planner_level_quiet_s | 60–604800 s | increase only; stored 0 disables the throttle |
+| planner_busy_max_s | 60–86400 s | decrease only; stored 0 is unlimited |
+| clean_attic_after_d | 1–3650 d, off | increase only; off retains indefinitely |
+| clean_tmp_pressure_pct | 1–100%, 0/off | increase only; 0/off disables deletion |
+| pass_interval_s | 10–600 s | either |
+| health_max_age_s | 30–86400 s | decrease only |
+| standby_check_days | 1–30 d | decrease only; stored 0 disables checks |
+| goal_token_tally_s | 60–86400 s, 0 | either; 0 disables local scans |
+| worktree_keep_h | 1–87600 h | increase only |
+| transcript_keep_d | 1–3650 d | increase only |
+| backup_keep | 1–1000 | increase only |
+| disk_trim_pct | 1–100% | increase only |
+| go_cache_max_gb | 1–1024 GB, 0/off | increase only; 0/off disables trimming |
+| clean_every_min | 1–1440 min, 0/off | either; 0/off disables the schedule |
+
+Resource reservations increase, concurrency caps decrease, and retention/cleanup
+thresholds increase. Existing retention controls follow the same policy. Disabled
+upper bounds compare as unlimited, so an unlimited watchdog can be enabled but
+an active watchdog cannot be disabled. Disabled throttles compare as no delay.
+Directional edits with an unreadable current value fail closed. The planner's
+legacy `planner_wake_gap_s` value is displayed, audited and compared until the new
+key is explicitly stored; a stale form cannot overwrite a stricter current value.
+
+`goal_token_tally_s` is the sole exact-name exception to the token-name rule: it
+is a bounded numeric scan interval, never a credential. Other token/secret keys
+remain hidden/reserved. Workflow mode, delegation count, goal mode and turn limit
+remain read-only with reasons. The morning digest explains that its schedule
+belongs to the installed system timer. No runner defaults, live values, credential
+handling, money/usage policy or MCP allowlist model change.

@@ -168,7 +168,7 @@
 {{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>
 {{end}}{{if $signed}}<div class="foot"><button type="submit" class="primary">Save intervals</button></div></form>{{else}}</div>{{end}}
 <div class="rows">
-<div class="frow"><div><span class="lbl">Morning digest</span><span class="help">Set by the digest timer, not by config. Changing it from here is later.</span></div><div class="ctl"><span class="val">{{.Digest}}</span><span class="src">{{.DigestFrom}}</span></div></div>
+<div class="frow"><div><span class="lbl">Morning digest</span><span class="help">Read-only: scheduled by the installed system timer. Change that timer on the factory machine; there is no config value to save here.</span></div><div class="ctl"><span class="val">{{.Digest}}</span><span class="src">{{.DigestFrom}}</span></div></div>
 </div>
 </section>
 

@@ -21,7 +21,7 @@ const consoleBy = "owner-ui"
 
 // consoleReservedGroups are the limit groups shown read-only: money caps, the usage halt and the models (every model
 // and effort key) are the owner's, set in the boss chat.
-var consoleReservedGroups = map[string]bool{"money": true, "usage": true, "models": true}
+var consoleReservedGroups = map[string]bool{"money": true, "usage": true, "models": true, "workflow": true}
 
 // consoleOwnerKeys are the owner-reserved keys outside the Limits groups, shown read-only in "Owner only". A secret-like
 // one shows only whether it is set.
@@ -40,6 +40,9 @@ var consoleSecretWords = []string{"_cmd", "secret", "token", "password", "key", 
 
 // consoleSecret reports whether a key's value must never be rendered or logged.
 func consoleSecret(k string) bool {
+	if k == "goal_token_tally_s" {
+		return false
+	} // numeric timer; never a token value
 	if plannerConfigSecret[k] {
 		return true
 	}
@@ -53,6 +56,9 @@ func consoleSecret(k string) bool {
 
 // consoleReserved reports whether a key is the owner's: never changed from the page.
 func consoleReserved(k string) bool {
+	if k == "goal_token_tally_s" {
+		return false
+	} // exact numeric-only allowlist exception
 	if consoleSecret(k) {
 		return true
 	}
@@ -108,6 +114,9 @@ var consoleZeroOK = map[string]bool{"retry_max": true, "resume_max": true, "clea
 
 // consoleCheck refuses a value the page does not accept for an editable key; Store.SetCfg checks again (models, ...).
 func consoleCheck(k, old, v string) error {
+	if rule, ok := routineRules[k]; ok {
+		return rule.check(old, v)
+	}
 	if v == "" {
 		return fmt.Errorf("enter a value")
 	}
@@ -432,7 +441,7 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 		grp := consoleGroup{ID: g.id, Name: g.name, Reserved: consoleReservedGroups[g.id]}
 		for _, d := range g.defs {
 			def, known := Defaults[d.key]
-			raw := strings.TrimSpace(s.r.Store.Cfg(d.key))
+			raw := s.limitValue(d.key)
 			if raw == "" {
 				raw = def
 			}
@@ -442,6 +451,9 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 			row := consoleRow{Key: d.key, Name: d.name, Help: d.help, Unit: d.unit, Value: raw,
 				Shown: limitShow(raw, d.unit), Default: limitShow(def, d.unit), Reserved: consoleReserved(d.key)}
 			row.EditorLink, row.EditorLabel = consoleEditor(d.key)
+			if rule, ok := routineRules[d.key]; ok {
+				row.Help += fmt.Sprintf(" Whole numbers from %d to %d%s.", rule.Min, rule.Max, rule.disabledHelp())
+			}
 			row.Changed = row.Shown != row.Default
 			if v, ok := entered[d.key]; ok {
 				row.Value = v
@@ -503,7 +515,7 @@ func (s *obsServer) postLimits(w http.ResponseWriter, req *http.Request, sess st
 	}
 	for _, k := range keys {
 		v := strings.TrimSpace(req.PostForm.Get(k))
-		old := strings.TrimSpace(s.r.Store.Cfg(k))
+		old := s.limitValue(k)
 		if old == "" {
 			old = Defaults[k]
 		}
