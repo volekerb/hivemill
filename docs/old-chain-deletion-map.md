@@ -1754,7 +1754,7 @@ Methods whose only subject is old-chain code are retired: the Python tick, `expo
 | `test_remote_url_malformed_or_missing_live_origin_fails_closed` | retired: Python TOFU and `git_config_refusal` |
 | `test_remote_guard_refuses_changed_origin_through_the_tick` | retired: Python tick; worker pushes have `guard.TestG1LiveRemotePushCRemoteUrlRefusedForWorkers` |
 | `test_spawn_worktree_refuses_planted_config_before_fetch` | retired: Python `prepare_worktree` |
-| `test_worktree_add_does_not_run_includeif_smudge_filter` | retired: Python `prepare_worktree` |
+| `test_worktree_add_does_not_run_includeif_smudge_filter` | retired: Python `prepare_worktree`. Gap, not a lost Go test: Go `gitx` forces off hooks, fsmonitor, transports and signing but not smudge filters, merge drivers or `includeIf`, so the Go runner's `worktree add`, checkout and merge still run a planted filter. Follow-up for `gitx` |
 | `test_worktree_checkout_still_runs_after_guard` | retired: Python `prepare_worktree` |
 | `test_retry_switch_is_guarded` | retired: Python `prepare_worktree` |
 | `test_retry_switch_control_marker_appears_when_guard_bypassed` | retired: Python `prepare_worktree` |
@@ -1769,7 +1769,7 @@ Methods whose only subject is old-chain code are retired: the Python tick, `expo
 | Method | Go test, or retired and why |
 |---|---|
 | `ScrubTest.test_drops_repo_pointing_vars_keeps_identity` | partly: `gitx.TestEnvScrub`, `gitx.TestEnvExplicitEnvIsScrubbedToo` and `hm.TestRunnerGitIgnoresInheritedGitDir` cover `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`. Go `gitx` does not drop `GIT_INDEX_FILE` or `GIT_ALLOW_PROTOCOL`: a follow-up for `gitx`, not a lost Go test |
-| `InheritedGitDirTest.test_modules_refuse_inherited_git_dir_and_leave_scratch_repo_untouched` | `hm.TestRunnerGitIgnoresInheritedGitDir` |
+| `InheritedGitDirTest.test_modules_refuse_inherited_git_dir_and_leave_scratch_repo_untouched` | partly: `hm.TestRunnerGitIgnoresInheritedGitDir` covers the runner's git; the new hm tests clear inherited `GIT_DIR` before their plain-git setup, but no lint checks every Go test helper does |
 | `InheritedGitDirTest.test_unscrubbed_git_does_write_to_inherited_git_dir` | retired: control for the Python test modules |
 | Other `ScrubTest` methods (7) | retired: Python `_gitenv` scrub, leak check and import check |
 | `RemoteGuardTest` (7) | retired: Python harness remote guard and `set_gh` |

@@ -2,6 +2,7 @@ package hm
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,8 +17,12 @@ func plantedRepo(t *testing.T) (r *Runner, repo, marker string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_ALLOW_PROTOCOL", "") // registers the restore; an inherited value would override protocol.allow
-	os.Unsetenv("GIT_ALLOW_PROTOCOL")
+	// An inherited GIT_ALLOW_PROTOCOL would override protocol.allow, and an inherited GIT_DIR (a hook, `rebase -x`)
+	// would point the plain-git setup below at the developer's own repository. t.Setenv registers the restore.
+	for _, k := range []string{"GIT_ALLOW_PROTOCOL", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
 	r, _ = testRunner(t, "")
 	repo = t.TempDir()
 	marker = filepath.Join(t.TempDir(), "marker")
@@ -84,6 +89,13 @@ func TestRunnerGitRefusesNonHTTPSTransports(t *testing.T) {
 		}
 	}
 	assertNotRan(t, marker, "core.gitProxy")
+	// Control: plain git with the git transport allowed does run the planted proxy.
+	ctl := exec.Command("git", "-c", "protocol.allow=always", "ls-remote", "origin")
+	ctl.Dir = repo
+	_ = ctl.Run() // the proxy speaks no git protocol, so ls-remote fails; only the marker matters
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("control: the planted core.gitProxy did not run under plain git")
+	}
 }
 
 // TestRunnerCommitForcesSigningOff ports test_commit_gpgsign_is_forced_off: commit.gpgSign=true and a planted
