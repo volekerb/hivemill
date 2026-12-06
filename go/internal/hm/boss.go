@@ -17,8 +17,9 @@ import (
 )
 
 // The boss (docs/hivemill-planner.md#boss-chat) is the owner's chat: one interactive session, named `boss`, that only
-// the owner types into. It is started and stopped by the owner (`hivemill boss start|stop`); the daemon never revives,
-// wakes or types into it. The planner stays the narrow, woken planning session. Each owner prompt in the boss pane is
+// the owner types into. It is on by default: an unset meta boss counts as on, and the daemon opens its terminal when the
+// factory starts and reopens it when it is lost (BossKeep, capped like the planner's restarts). `hivemill boss stop`
+// turns it off until `hivemill boss start`. The daemon never wakes or types into it. The planner stays the narrow, woken planning session. Each owner prompt in the boss pane is
 // recorded (owner.said) by the boss's UserPromptSubmit hook, so an owner decision the boss records carries the owner's
 // exact words (`--owner-words`), and the same hook hands the boss what changed in the factory since the last prompt.
 
@@ -48,17 +49,37 @@ func (r *Runner) bossModel() (string, string, error) {
 	return m, eff, nil
 }
 
+// bossOn reports whether the boss chat is on. It is on by default: only an explicit `hivemill boss stop` (meta boss
+// "off") turns it off.
+func (r *Runner) bossOn() bool { return strings.TrimSpace(r.Store.Meta("boss")) != "off" }
+
 // BossStart starts the boss session unless it runs: `claude --resume` of meta boss_sid when there is one, with no
-// kickoff prompt (the owner types first).
+// kickoff prompt (the owner types first). It clears a lost or trust-prompt back-off of the daemon's BossKeep.
 func (r *Runner) BossStart() error {
 	if _, _, err := r.bossModel(); err != nil {
 		return err
 	}
+	l := r.lock(BossName, true) // a daemon pass never reopens the boss while it starts
+	if l != nil {
+		defer l.Close()
+	}
 	_ = r.Store.SetMeta("boss", "on")
+	for _, k := range []string{"boss_lost", "boss_resumes", "boss_trust", "boss_skip"} {
+		_ = r.Store.SetMeta(k, "")
+	}
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, BossName) {
 		r.printf("boss already runs (%s)\n", or(r.Store.Meta("boss_sid"), "-"))
 		return nil
 	}
+	if err := r.bossLaunch(); err != nil {
+		return err
+	}
+	r.printf("boss started (%s); open the Herdr tab %s/%s\n", r.Store.Meta("boss_sid"), herdrPlannerSpace, BossName)
+	return nil
+}
+
+// bossLaunch resumes meta boss_sid and falls back to a new session when that transcript is gone. It sends no prompt.
+func (r *Runner) bossLaunch() error {
 	sid := r.Store.Meta("boss_sid")
 	err := r.launchBoss(sid)
 	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // a transcript that is gone: a fresh session
@@ -66,19 +87,138 @@ func (r *Runner) BossStart() error {
 		r.Close(BossName)
 		err = r.launchBoss("")
 	}
-	if err != nil {
-		return err
-	}
-	r.printf("boss started (%s); open the Herdr tab %s/%s\n", r.Store.Meta("boss_sid"), herdrPlannerSpace, BossName)
-	return nil
+	return err
 }
 
-// BossStop closes the boss terminal (its transcript stays resumable).
+// BossStop closes the boss terminal (its transcript stays resumable). The daemon does not reopen it until
+// `hivemill boss start`.
 func (r *Runner) BossStop() error {
+	l := r.lock(BossName, true)
+	if l != nil {
+		defer l.Close()
+	}
 	_ = r.Store.SetMeta("boss", "off")
 	r.Close(BossName)
 	r.printf("boss off\n")
 	return nil
+}
+
+// bossTrustBackoff is how long BossKeep waits before it tries again after the boss stopped at the workspace trust prompt.
+const bossTrustBackoff = time.Hour
+
+// BossKeep is the daemon's boss step, run when the daemon starts and after each pass: while the boss is on (the
+// default) and its terminal is missing, it opens it (resume of boss_sid, else a new session). It never sends a prompt
+// or a key. Opens count against resume_max in 24 h like the planner's restarts; past that the boss is left closed and
+// the owner is alerted once (`hivemill boss start` resets it). A session that stops at the workspace trust prompt is
+// closed unanswered (StartSession), the owner is alerted once, and BossKeep waits bossTrustBackoff before it tries
+// again. Without a working hc (no Herdr on this machine) it does nothing; `hivemill health` says so (BossHealth).
+// It reports whether it tried to open the boss.
+func (r *Runner) BossKeep(now time.Time) (tried bool) {
+	if !r.bossOn() {
+		return
+	}
+	l := r.lock(BossName, false)
+	if l == nil {
+		return // `boss start|stop` holds it
+	}
+	defer l.Close()
+	if !r.bossOn() { // a `boss stop` that landed before the lock
+		return
+	}
+	if r.Store.Meta("boss") == "" {
+		_ = r.Store.SetMeta("boss", "on") // the default made explicit, for every reader of meta boss
+	}
+	if r.Store.Meta("boss_lost") != "" {
+		return
+	}
+	if ts, err := strconv.ParseInt(r.Store.Meta("boss_trust"), 10, 64); err == nil && now.Sub(time.Unix(ts, 0)) < bossTrustBackoff {
+		return
+	}
+	list, ok := Terminals(r.Tools)
+	if !ok {
+		r.bossSkip("hc cannot list terminals here (no Herdr/hc?)")
+		return // never open blind
+	}
+	if _, _, err := r.bossModel(); err != nil {
+		r.bossSkip(err.Error())
+		return
+	}
+	r.bossSkip("")
+	if alive(list, true, BossName) {
+		return
+	}
+	recent := recentStamps(r.Store.Meta("boss_resumes"), now)
+	if max := cfgInt(r.Store, "resume_max"); len(recent) >= max {
+		_ = r.Store.SetMeta("boss_lost", now.Format(time.RFC3339))
+		what := fmt.Sprintf("boss chat lost after %d opens in 24h", len(recent))
+		_ = r.Store.AlertFeed("hivemill-boss", what, "hivemill boss start")
+		r.ownerAlert("hivemill-boss", what+". Reopen it with `hivemill boss start`.")
+		_ = r.Log.Emit("boss.lost", nil, Event{Role: BossName, Data: map[string]any{"restarts_24h": len(recent)}})
+		r.printf("boss: lost after %d opens in 24h; owner alerted\n", len(recent))
+		return
+	}
+	sid := r.Store.Meta("boss_sid")
+	err := r.bossLaunch()
+	if errors.Is(err, ErrTrustPrompt) {
+		first := r.Store.Meta("boss_trust") == ""
+		_ = r.Store.SetMeta("boss_trust", strconv.FormatInt(now.Unix(), 10))
+		if first {
+			what := "boss chat stopped at the workspace trust prompt"
+			_ = r.Store.AlertFeed("hivemill-boss", what, "hivemill boss start")
+			r.ownerAlert("hivemill-boss", what+". The runner never answers it. "+TrustInstruction(r.Env.Home)+
+				", then run `hivemill boss start`.")
+		}
+		_ = r.Log.Emit("boss.trust_prompt", nil, Event{Role: BossName, Data: map[string]any{"alerted": first}})
+		r.printf("boss: stopped at the trust prompt; retry in %s\n", bossTrustBackoff)
+		return true
+	}
+	_ = r.Store.SetMeta("boss_trust", "")
+	recent = append(recent, strconv.FormatInt(now.Unix(), 10))
+	_ = r.Store.SetMeta("boss_resumes", strings.Join(recent, ","))
+	data := map[string]any{"resumed": sid, "restarts_24h": len(recent)}
+	if err != nil {
+		data["error"] = firstLine(err.Error())
+		r.printf("boss: open failed: %s\n", firstLine(err.Error()))
+	} else {
+		r.printf("boss: opened (%d in 24h); Herdr tab %s/%s\n", len(recent), herdrPlannerSpace, BossName)
+	}
+	_ = r.Log.Emit("boss.restarted", nil, Event{Session: sid, Role: BossName, Data: data})
+	return true
+}
+
+// bossSkip records why BossKeep cannot open the boss ("" = it can) and prints it once per change.
+func (r *Runner) bossSkip(why string) {
+	if r.Store.Meta("boss_skip") == why {
+		return
+	}
+	_ = r.Store.SetMeta("boss_skip", why)
+	if why != "" {
+		r.printf("boss: not opened: %s\n", why)
+	}
+}
+
+// BossHealth is the `hivemill health` line about the boss chat; "" when it is off or its terminal runs.
+func (r *Runner) BossHealth() string {
+	if !r.bossOn() {
+		return ""
+	}
+	if lost := r.Store.Meta("boss_lost"); lost != "" {
+		return "boss: lost since " + lost + " (restart limit); run `hivemill boss start`"
+	}
+	if r.Store.Meta("boss_trust") != "" {
+		return "boss: stopped at the workspace trust prompt; trust the folder, then run `hivemill boss start`"
+	}
+	list, ok := Terminals(r.Tools)
+	if !ok {
+		return "boss: on, not opened: hc cannot list terminals here (no Herdr/hc?); `hivemill boss stop` turns it off"
+	}
+	if !alive(list, true, BossName) {
+		if why := r.Store.Meta("boss_skip"); why != "" {
+			return "boss: on, not opened: " + why
+		}
+		return "boss: on, no terminal; the daemon opens it on its next pass"
+	}
+	return ""
 }
 
 func (r *Runner) launchBoss(resume string) error {
@@ -124,7 +264,7 @@ func (r *Runner) BossStatus() error {
 		}
 	}
 	model, effort, _ := r.bossModel()
-	r.printf("boss %s, terminal %s, %s effort %s, session %s\n", or(r.Store.Meta("boss"), "off"), term, model, effort,
+	r.printf("boss %s, terminal %s, %s effort %s, session %s\n", or(r.Store.Meta("boss"), "on (default)"), term, model, effort,
 		or(r.Store.Meta("boss_sid"), "-"))
 	r.printf("owner prompts recorded: %d (quotes valid for %ds)\n", len(r.ownerSaid()), cfgInt(r.Store, "boss_quote_ttl_s"))
 	return nil
@@ -501,3 +641,7 @@ func BossBash(cmd string) string {
 	}
 	return ""
 }
+
+// BossInitNote is the line `hivemill init` prints about the boss chat.
+const BossInitNote = "the boss chat opens in Herdr tab " + herdrPlannerSpace + "/" + BossName +
+	" when the daemon starts (on by default; `hivemill boss stop` turns it off)"

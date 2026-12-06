@@ -182,8 +182,13 @@ func (r *Runner) notePlannerBusy(now time.Time, idle bool) {
 
 // plannerRestarts are the restart times (unix seconds) of the last 24 h.
 func (r *Runner) plannerRestarts(now time.Time) []string {
+	return recentStamps(r.Store.Meta("planner_resumes"), now)
+}
+
+// recentStamps are the unix-second stamps of a comma list (meta planner_resumes, boss_resumes) from the last 24 h.
+func recentStamps(list string, now time.Time) []string {
 	var recent []string
-	for _, x := range csv(r.Store.Meta("planner_resumes")) {
+	for _, x := range csv(list) {
 		if ts, err := strconv.ParseInt(x, 10, 64); err == nil && now.Sub(time.Unix(ts, 0)) < 24*time.Hour {
 			recent = append(recent, x)
 		}
