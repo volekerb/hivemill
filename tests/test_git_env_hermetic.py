@@ -20,7 +20,7 @@ TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
 SPAWNS_GIT = re.compile(r"""\[\s*['"]git['"]|['"]git['"]|def git\b|_git\(|\.git\(""")
 # git-heavy modules that finish in seconds; the rest are covered by the static check below.
-RUN_WITH_GIT_DIR = ["test_scrub_clean.py"]
+RUN_WITH_GIT_DIR = ["test_db_layout.py"]
 
 
 def snapshot(git_dir):

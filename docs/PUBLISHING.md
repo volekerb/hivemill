@@ -12,7 +12,7 @@ So the public repository is a **fresh repository with one commit**, built from a
 
 All four must hold before the flip:
 
-1. Our scrub scanner (`ci/scrub_scan.py`) reports 0 hits on the export repository with `--history`: blobs as committed, path names, author, committer, message, ref names and tags of its single commit. Only the reviewed lines in `ci/scrub_history_allowlist.txt` are exempt.
+1. Our scrub scanner (`go/cmd/ci-scrub-scan`) reports 0 hits on the export repository with `--history`: blobs as committed, path names, author, committer, message, ref names and tags of its single commit. Only the reviewed lines in `ci/scrub_history_allowlist.txt` are exempt.
 2. Every G-012 success criterion is met.
 3. The director has signed off.
 4. Before the flip the director receives the scan report, the planned repository name and URL, and the commit author identity. The boss gives the owner a heads-up. The flip happens only on the director's explicit go.
@@ -21,7 +21,7 @@ No team member creates the GitHub repository or changes its visibility. The curr
 
 ## Why a fresh repository
 
-The history of the private repository contains data that must not be public. Counts from `python3 ci/scrub_scan.py --history .` (generic patterns only, no owner terms file) at the time this document was written, on the branches present in a normal clone:
+The history of the private repository contains data that must not be public. Counts from `go run ./cmd/ci-scrub-scan --history ..` (run from `go/`) (generic patterns only, no owner terms file) at the time this document was written, on the branches present in a normal clone:
 
 | pattern | hits |
 |---|---|
@@ -55,7 +55,7 @@ Rewriting this history (filter-repo, BFG) is not done: it would leave old object
    The tool extracts `git archive <ref>` (tracked files only, so `exports/`, `state/`, the database, `run/` and `worktrees/` are absent), runs `git init -b main`, makes one commit "Initial public release" with the given author and committer and a fixed date, and then checks the result:
 
    - structure (exit 2 and `--out` left empty if broken): one commit, only `refs/heads/main`, commit headers exactly tree, author and committer, and only file modes 100644, 100755 and 120000 (a gitlink or submodule is refused, in the source and in the export). A path with a control character or invalid UTF-8 is refused too;
-   - the gate, and the only pass/fail: `python3 ci/scrub_scan.py --history <out> --history-allowlist ci/scrub_history_allowlist.txt`. It scans what is published: blobs as committed (symlink targets and binary files included, so `.gitattributes` encodings and `export-subst` are covered), every path name, author, committer, message, ref names and tags. See `docs/scrub-scan.md`. The allowlist holds only exact reviewed fixture lines (path, pattern and the hash of the line); owner terms, path names, author, committer and message are never allowlisted.
+   - the gate, and the only pass/fail: `go run ./cmd/ci-scrub-scan --history <out> --history-allowlist ../ci/scrub_history_allowlist.txt` (run from `go/`). It scans what is published: blobs as committed (symlink targets and binary files included, so `.gitattributes` encodings and `export-subst` are covered), every path name, author, committer, message, ref names and tags. See `docs/scrub-scan.md`. The allowlist holds only exact reviewed fixture lines (path, pattern and the hash of the line); owner terms, path names, author, committer and message are never allowlisted.
 
    git runs with your global and system config ignored, so `core.autocrlf`, `.mailmap`, hooks or signing settings in your own setup cannot change the export. The tool adds no remote and pushes nothing. It refuses an `--out` that is non-empty or inside the live factory home, and `--author` is required (no default). Exit 0 means 0 hits; exit 1 means hits (the output lists them masked, never the value); exit 2 means a refusal or an error, and `--out` is left empty. The summary also prints the number of binary blobs, for visibility.
 2. **Scan report.** Keep the full tool output. It is the evidence for condition (i).
@@ -103,10 +103,10 @@ The author identity is decided (owner decision Q1, M3357/M3360): the GitHub hand
 - No publish: no GitHub repository is created and nothing is pushed anywhere.
 - No visibility change on any repository.
 - No history rewrite of this repository (no filter-repo, BFG, force-push).
-- No third-party scanner (gitleaks, trufflehog and the like); only `ci/scrub_scan.py`.
+- No third-party scanner (gitleaks, trufflehog and the like); only `go/cmd/ci-scrub-scan`.
 
 ## Rerunning
 
-- Tree: `python3 ci/scrub_scan.py --tree <dir>`; the export (with the reviewed lines): `python3 ci/scrub_scan.py --history <out> --history-allowlist ci/scrub_history_allowlist.txt`; history of the private repo: `python3 ci/scrub_scan.py --history <dir>`; single files: `python3 ci/scrub_scan.py --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
-- The history counts above: `python3 ci/scrub_scan.py --history .`, `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
+- From `go/`: tree: `go run ./cmd/ci-scrub-scan --tree <dir>`; the export (with the reviewed lines): `go run ./cmd/ci-scrub-scan --history <out> --history-allowlist ../ci/scrub_history_allowlist.txt`; history of the private repo: `go run ./cmd/ci-scrub-scan --history <dir>`; single files: `go run ./cmd/ci-scrub-scan --path <file>...`. Set `SCRUB_TERMS_FILE` for owner terms. See `docs/scrub-scan.md`.
+- The history counts above: `go run ./cmd/ci-scrub-scan --history ..` (from `go/`), `git rev-list --all --count`, and `git log origin/main --format=%s | grep -c '^state:'`.
 - The export: the command in the procedure, into a new `--out` each time. Tests: `go -C go test ./internal/citools/freshexport`.

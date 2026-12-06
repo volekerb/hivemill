@@ -1725,3 +1725,21 @@ No database is opened. Tests use synthetic credentials only.
 Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
+
+## Retired Python public-text and scrub tools
+
+T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py`,
+`ci/scrub_scan.py`, `tests/test_scrub_scan.py` and `tests/test_scrub_clean.py`.
+The Go commands `ci-public-text-guard`, `ci-pre-push-public-text` (and
+`hivemill check public-text`) and `ci-scrub-scan` are now the only tools. Their
+native tests and `go/internal/guard` cover the behavior the Python tests
+checked; `tests/fixtures/public_text_corpus.json` stays because the Go corpus
+test reads it.
+
+Kept callers moved to Go. The legacy `bin/factory` judge and `pr create` text
+checks run `go run ./cmd/ci-public-text-guard` from the main checkout's `go/`,
+never the PR tree, and pass the main checkout's `ci/scrub_allowlist.txt` to push
+checks. Its pre-push hook runs `hivemill check public-text`. The three
+`tier_rules.json` copies list the three Go command directories as T3 in place of
+the Python guard. The history allowlist keeps its entries for the deleted test
+file, because history scans still read those old blobs.

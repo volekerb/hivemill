@@ -4,7 +4,7 @@
   "tests_globs": ["tests/test_*.py", "tests/fixtures/**"],
   "sensitive_paths": [
     ".github/**",
-    "ci/public_text_guard.py", "ci/publish_repo.py", "ci/scrub_*", "ci/guard_*", "ci/test_count_gate.py",
+    "go/cmd/ci-public-text-guard/**", "go/cmd/ci-pre-push-public-text/**", "go/cmd/ci-scrub-scan/**", "ci/publish_repo.py", "ci/scrub_*", "ci/guard_*", "ci/test_count_gate.py",
     "ci/affected.py", "ci/risk_tier.py", "ci/tier_rules.json",
     "roles/settings/**", "roles/hooks/**", "roles/*.md",
     "scout/nsbox.py", "scout/sandbox.py", "scout/workerbox.py", "scout/egress.py",

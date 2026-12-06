@@ -7523,16 +7523,77 @@ def judge_train_run(con, plan, proj):
     sys.exit(0 if merged == n else 4)
 
 
-PUBLIC_GUARD = "ci/public_text_guard.py"
+PUBLIC_GUARD = "go/cmd/ci-public-text-guard"
+
+
+class _GoPublicGuard:
+    """The Go public-text guard (ci-public-text-guard) of the MAIN checkout (HOME), never of the PR tree: a PR must not
+    be able to switch it off. Each check is one `go run` of it; hits are (pattern id, location, masked) tuples, already
+    masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins)."""
+
+    class NoTermsError(Exception):
+        pass
+
+    @staticmethod
+    def load_terms_or_fail(env, path):
+        return ["--terms-file", path] if path else []
+
+    def _run(self, args, stdin=""):
+        p = subprocess.run([str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args], cwd=HOME / "go",
+                           input=stdin, capture_output=True, text=True, timeout=600,
+                           env={**os.environ, "GOTOOLCHAIN": "local"})
+        lines = [x for x in p.stdout.splitlines() if x.strip()]
+        if lines and re.fullmatch(r"\d+ hits", lines[-1].strip()):
+            lines = lines[:-1]
+        if p.returncode == 0 or (p.returncode == 1 and lines):
+            return [self._split_hit(x) for x in lines]
+        err = p.stderr.strip()
+        if "no owner terms" in err:
+            raise self.NoTermsError(err[-200:])
+        raise RuntimeError(f"{PUBLIC_GUARD} exit {p.returncode}: {err[-200:]}")
+
+    def check_text(self, text, terms):
+        return self._run(["text", *terms, "-"], text)
+
+    def check_ref(self, name, terms):
+        return self._run(["ref", *terms, name])
+
+    def check_push(self, repo, base, head, terms):
+        # `go run` builds into a temp dir, so the guard cannot find ci/scrub_allowlist.txt next to itself: name the
+        # main checkout's copy (never the PR tree's)
+        return self._run(["push", *terms, "--repo", str(repo), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
+                          base, head])
+
+    @staticmethod
+    def _split_hit(line):
+        """(id, location, masked) from a guard output line "<id> <location> <masked>". The location may hold spaces
+        (a path); the masked match is owner-term#N or at most 4 characters then ***. The longest masked form that
+        follows a space wins, so a location never carries a piece of the matched text."""
+        pid, _, rest = line.partition(" ")
+        m = re.search(r" (owner-term#\d+)$", rest)
+        if m:
+            return pid, rest[:m.start()], m.group(1)
+        if rest.endswith("***"):
+            for k in range(4, -1, -1):
+                cut = len(rest) - 3 - k
+                if cut >= 1 and rest[cut - 1] == " ":
+                    return pid, rest[:cut - 1], rest[cut:]
+        return pid, rest, ""
+
+    def locate_text(self, text, terms, label):
+        """[(pattern id, 'label:line N')] for every hit in text: where it is, never the matched text."""
+        return [(h[0], f"{label}:{h[1]}") for h in self.check_text(text, terms)]
+
+    @staticmethod
+    def format_locations(hits, terms, limit=10):
+        """'category@source' list for a refusal message, from (id, location) pairs; never includes matched text."""
+        seen = list(dict.fromkeys(f"{h[0]}@{h[1]}" for h in hits))
+        more = f" (+{len(seen) - limit} more)" if len(seen) > limit else ""
+        return "; ".join(seen[:limit]) + more
 
 
 def _public_guard():
-    """ci/public_text_guard.py of the MAIN checkout (HOME), never of the PR tree: a PR must not be able to switch it off."""
-    path = HOME / PUBLIC_GUARD
-    spec = importlib.util.spec_from_file_location("public_text_guard_main", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return _GoPublicGuard()
 
 
 def _judge_slugs(con, t, owner_repo):
@@ -7543,7 +7604,7 @@ def _judge_slugs(con, t, owner_repo):
 
 def judge_public_text_refusal(con, t, owner_repo, git_repo, base, head):
     """G-021 pre-merge text check. Only for a PR whose repo (PR url or project gh_repo) is in public_text_repos: title,
-    body, branch, comments, reviews, commit messages, identities, paths and added lines must pass ci/public_text_guard.py.
+    body, branch, comments, reviews, commit messages, identities, paths and added lines must pass the Go ci-public-text-guard.
     Returns the refusal message (masked, ids only) or None. Any failure to check refuses (fail closed)."""
     public = _cfg_slugs(con, "public_text_repos")
     if not public:
@@ -11891,17 +11952,24 @@ def make_task_clone(con, repo, wt, branch, base):
 PRE_PUSH_MARK = "# factory pre-push public-text guard (G-021 T-0696)"
 
 
+def pre_push_hook_body():
+    """The pre-push hook text: `hivemill check public-text --home <factory home>` (the Go pre-push public-text check,
+    same arguments, stdin and exit codes as ci-pre-push-public-text) of the hivemill binary on PATH, else
+    ~/.local/bin/hivemill. git treats any non-zero exit, a missing binary included, as a refused push."""
+    bin_ = shutil.which("hivemill") or str(Path.home() / ".local" / "bin" / "hivemill")
+    return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
+            f"exec {shlex.quote(bin_)} check public-text --home {shlex.quote(str(HOME))} \"$@\"\n")
+
+
 def install_pre_push_hook(repo):
-    """<git-common-dir>/hooks/pre-push runs ci/pre_push_public_text.py of the factory home, so every worktree of `repo`
+    """<git-common-dir>/hooks/pre-push runs `hivemill check public-text` of the factory home, so every worktree of `repo`
     (and a task clone's own repo) refuses a push to a public_text_repos remote that carries private text. A hook file,
     not core.hooksPath: git_config_refusal allows no such key. Dies (spawn refused) when it cannot be written."""
     p = git_run(repo, "rev-parse", "--git-common-dir", env={**os.environ, "LC_ALL": "C"})
     if p.returncode != 0 or not p.stdout.strip():
         die(f"spawn refused: cannot find the git dir of {repo} to install the pre-push guard: {p.stderr.strip()}", 4)
     hooks = Path(repo, p.stdout.strip()).resolve() / "hooks"
-    script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text.py"
-    body = (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-            f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
+    body = pre_push_hook_body()
     dst = hooks / "pre-push"
     try:
         hooks.mkdir(parents=True, exist_ok=True)
@@ -11964,9 +12032,7 @@ def git_hooks_refusal(clone):
     if not hooks.exists():
         return []
     try:
-        script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text.py"
-        body = (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-                f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
+        body = pre_push_hook_body()
         bad = []
         for f in sorted(hooks.iterdir()):
             if f.is_symlink() or not f.is_file():
@@ -12875,7 +12941,7 @@ def sandbox_prepare(con, role, name, cwd):
     return agent_dir
 
 
-SCRUB_TERMS_ROLES = ("coder", "reviewer", "qa", "judge")  # roles that run owner-term scans (ci/public_text_guard.py)
+SCRUB_TERMS_ROLES = ("coder", "reviewer", "qa", "judge")  # roles that run owner-term scans (ci-public-text-guard)
 
 GH_CRED_ROLES = ("coder", "qa", "reviewer", "judge", "cleaner", "pm")
 # credential sources that git or gh consult from the env; a worker with the worker token must not fall back to them

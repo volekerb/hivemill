@@ -68,7 +68,7 @@ Three config keys, all empty by default (nothing changes while they are empty). 
 | `frozen_repos` | comma list of `OWNER/NAME` that bin/factory never pushes to or merges into: the state push, the judge's refresh push, `factory clean --remote-branch` and `gh pr merge` refuse with `repo <slug> is frozen (G-021)`. |
 | `scrub_terms_file` | path of the owner terms file, local only. The environment variable `SCRUB_TERMS_FILE` wins. Without terms the judge check fails closed. `factory spawn` exports it as `SCRUB_TERMS_FILE` to coder, reviewer, qa and judge. worker-guard refuses every direct read of the file by those roles (cat, grep, redirection, python open, Read and Grep tools); only `ci/scrub_scan.py` and `ci/public_text_guard.py` may load it. `factory config <key>` prints just that key's value. |
 
-The guard module is loaded from the main checkout (`$FACTORY_HOME/ci/public_text_guard.py`), never from the PR tree, so a PR cannot switch it off. See docs/public-text-guard.md.
+The guard (`go/cmd/ci-public-text-guard`) runs from the main checkout (`$FACTORY_HOME/go`), never from the PR tree, so a PR cannot switch it off. See docs/public-text-guard.md.
 
 ## Residual risk: owner-terms file (T-0600)
 

@@ -14,6 +14,7 @@ PUB_URL = "https://github.com/acme/pub/pull/1"
 OLD_URL = "https://github.com/acme/old/pull/1"
 NOREPLY = "1+volekerb@users.noreply.github.com"
 MERGE_SHA = "a" * 40
+REAL_HOME = Path.home()
 CLEAN = {"GIT_AUTHOR_NAME": "volekerb", "GIT_AUTHOR_EMAIL": "volekerb@users.noreply.github.com",
          "GIT_COMMITTER_NAME": "volekerb", "GIT_COMMITTER_EMAIL": "volekerb@users.noreply.github.com"}
 
@@ -26,7 +27,14 @@ class Base(FactoryTestCase):
     def setUp(self):
         super().setUp()
         e = self.env
-        (e.home_dir / "ci").symlink_to(REPO / "ci")  # the guard is loaded from the main checkout (HOME/ci)
+        (e.home_dir / "ci").symlink_to(REPO / "ci")
+        (e.home_dir / "go").symlink_to(REPO / "go")  # the Go guard runs from the main checkout (HOME/go)
+        # the CLI runs `~/.local/go/bin/go run` under the fake user home: lend it the real toolchain and caches
+        for rel in (".local/go", ".cache/go-build", "go"):
+            src, dst = REAL_HOME / rel, e.user_home / rel
+            if src.exists() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.symlink_to(src)
         self.terms = e.home / "terms.txt"
         self.terms.write_text("zebracorp\n")
         self.terms_env = {"SCRUB_TERMS_FILE": str(self.terms)}
@@ -343,22 +351,16 @@ class JudgeTextTests(Base):
 
     def test_guard_comes_from_main_checkout_not_pr_tree(self):
         wt = self.env.home / "pr-wt"  # the PR's own checkout, a git repo carrying a guard that never finds anything
-        (wt / "ci").mkdir()
-        (wt / "ci" / "public_text_guard.py").write_text(
-            "class UsageError(Exception): pass\nclass NoTermsError(UsageError): pass\n"
-            "def load_terms_or_fail(*a, **k): return ['x']\ndef check_text(*a): return []\n"
-            "def check_ref(*a): return []\ndef check_push(*a, **k): return []\n")
-        self.env.sql("UPDATE tasks SET worktree=? WHERE id='T-0001'", (str(wt),))
         self.pr(self.terms_env, comments=["zebracorp"])
-        (wt / "ci").mkdir(exist_ok=True)
-        (wt / "ci" / "public_text_guard.py").write_text(
-            "def load_terms_or_fail(*a, **k): return ['x']\ndef check_text(*a): return []\n"
-            "def check_ref(*a): return []\ndef check_push(*a, **k): return []\n")
+        fake = wt / "go" / "cmd" / "ci-public-text-guard"
+        fake.mkdir(parents=True)
+        (wt / "go" / "go.mod").write_text("module fake\n\ngo 1.21\n")
+        (fake / "main.go").write_text('package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("0 hits") }\n')
         self.env.sql("UPDATE tasks SET worktree=? WHERE id='T-0001'", (str(wt),))
         self.assert_text_refused(self.judge(), "owner-term")
         src = (REPO / "bin" / "factory_cli.py").read_text()
-        self.assertIn("HOME / PUBLIC_GUARD", src)
-        self.assertNotIn("git_repo / PUBLIC_GUARD", src)
+        self.assertIn('cwd=HOME / "go"', src)
+        self.assertNotIn("cwd=git_repo", src)
 
 
 class FrozenTests(Base):
