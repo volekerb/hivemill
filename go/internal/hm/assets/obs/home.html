@@ -7,7 +7,7 @@
   <p class="h">{{if $r.TaskHref}}<a href="{{$r.TaskHref}}"><code>{{$r.Task}}</code> {{$r.Name}}</a>{{else}}{{if $r.Task}}<code>{{$r.Task}}</code> {{end}}<span>{{$r.Name}}</span>{{end}}{{if $r.Held}}<span class="chip warn">Held</span>{{else if eq $r.Kind "held"}}<span class="chip warn">Held</span>{{else}}<span class="chip you">Question</span>{{end}}{{if $r.T3}}<span class="chip bad">T3 hard limit</span>{{end}}{{if $r.Release}}<span class="chip bad">Release build {{$r.Release}}</span>{{end}}</p>
   <div class="m">{{if $r.AgeSec}}<span class="age">{{needWord $r.Kind}} {{dur $r.AgeSec}}</span>{{end}}{{if $r.Ask}}<span>question <code>#{{$r.Ask}}</code></span>{{end}}{{if $r.Project}}<span>{{$r.Project}}</span>{{end}}</div>
   {{if and (eq $r.Kind "held") $r.Why}}<p class="why">Held: {{$r.Why}}</p>{{end}}
-  <p class="qtext">{{$r.Text}}</p>
+  {{if or (ne $r.Kind "held") (ne $r.Text $r.Why)}}<p class="qtext">{{$r.Text}}</p>{{end}}
   <div class="iact">
   {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}">{{template "holdbind" $r}}<button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
   {{else}}<span class="btn" aria-disabled="true">Approve merge</span><span class="whynot">{{$r.NoApprove}}</span>

@@ -14,6 +14,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [hivemill-observability.md](hivemill-observability.md): `hivemill obs` (read-only local page: portfolio, project, goal, task, session), `obs pull` from other machines, and the OpenTelemetry export of tasks as traces.
 - [design/obs-ui.md](design/obs-ui.md): the design direction for the `hivemill obs` pages: tokens, per-page rules, states and accessibility.
 - [design/obs-ui-audit.md](design/obs-ui-audit.md): the December 2026 design audit of the `hivemill obs` pages that the v2 design system answers.
+- [design/obs-gap-list.md](design/obs-gap-list.md): what a reference team dashboard for coding agents has that the `hivemill obs` console lacks, by audience and wave.
 - [design/multi-factory.md](design/multi-factory.md): the UX and tech design for several factories: each factory's own UI, the hub over all of them, and the overview in the Herdr app.
 - [hivemill-machines.md](hivemill-machines.md): `hivemill` task sessions on other hc machines (`session_machines`), forwarding a worker's `hivemill` to the coordinator, and running on macOS.
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
