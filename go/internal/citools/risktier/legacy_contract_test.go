@@ -127,11 +127,15 @@ func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
 	if len(rules.SensitiveDefs) != 2 {
 		t.Fatalf("shipped sensitive_defs has %d entries, want 2 until step 6", len(rules.SensitiveDefs))
 	}
+	root := repoRoot(t)
+	if _, err := os.Stat(filepath.Join(root, "ci", "tier_rules.json")); err != nil {
+		t.Skipf("ci/tier_rules.json not present (go/ extracted alone): %v", err)
+	}
 	for path, pats := range rules.SensitiveDefs {
 		if !reflect.DeepEqual(pats, defPatterns) {
 			t.Errorf("%s patterns %v, want %v", path, pats, defPatterns)
 		}
-		if _, err := os.Stat(filepath.Join("..", "..", "..", "..", path)); err != nil {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
 			t.Errorf("%s: protected file missing (%v); remove its entry in the same change", path, err)
 		}
 	}
