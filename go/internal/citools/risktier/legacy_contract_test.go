@@ -35,7 +35,7 @@ func TestClassifierBoundaryContracts(t *testing.T) {
 			t.Errorf("%v/%d: %s %v, want %s", c.paths, c.lines, got, err, c.want)
 		}
 	}
-	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
+	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "bin/x.py", "scout/egress.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
 		got, err := Tier(nil, []string{p}, 5, rules)
 		why, whyErr := Reasons(nil, []string{p}, 5, rules)
 		if got != "T3" || err != nil || whyErr != nil || !reflect.DeepEqual(why, []string{"sensitive path " + p}) {
@@ -79,18 +79,16 @@ func TestClassifierSensitiveDefinitionContracts(t *testing.T) {
 			t.Errorf("sensitive change: %s %v", got, err)
 		}
 	}
-	for _, p := range []string{defPath} {
-		before := "def cmd_inbox(a):\n    return 1\n"
-		diff := map[string][2]string{p: {before, strings.Replace(before, "1", "2", 1)}}
-		for _, c := range []struct {
-			n    int
-			want string
-		}{{3, "T1"}, {300, "T2"}} {
-			got, err := Tier(diff, []string{p}, c.n, rules)
-			defs, de := SensitiveDefs(diff, rules)
-			if got != c.want || err != nil || de != nil || len(defs) != 0 {
-				t.Errorf("harmless %s: %s %v %v %v", p, got, err, defs, de)
-			}
+	before := "def cmd_inbox(a):\n    return 1\n"
+	diff := map[string][2]string{defPath: {before, strings.Replace(before, "1", "2", 1)}}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{{3, "T1"}, {300, "T2"}} {
+		got, err := Tier(diff, []string{defPath}, c.n, rules)
+		defs, de := SensitiveDefs(diff, rules)
+		if got != c.want || err != nil || de != nil || len(defs) != 0 {
+			t.Errorf("harmless %s: %s %v %v %v", defPath, got, err, defs, de)
 		}
 	}
 }

@@ -93,7 +93,7 @@
       "reasons": [],
       "tier": "T1"
     },
-    "top-level statement in bin": {
+    "top-level statement in def file": {
       "reasons": [
         "sensitive def lib/merge_policy.py:<stmt>"
       ],

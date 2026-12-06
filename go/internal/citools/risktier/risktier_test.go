@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-const binSrc = "def cmd_other():\n    return 1\n\n\ndef cmd_judge():\n    return 1\n\n\ndef judge_pick():\n    return 1\n\n\ndef helper():\n    return 1\n\n\nSCHEMA = 1\n"
+const defSrc = "def cmd_other():\n    return 1\n\n\ndef cmd_judge():\n    return 1\n\n\ndef judge_pick():\n    return 1\n\n\ndef helper():\n    return 1\n\n\nSCHEMA = 1\n"
 
 func baseFixture(t *testing.T) *fixture {
 	f := newFixture(t)
-	f.write(defPath, binSrc)
+	f.write(defPath, defSrc)
 	f.write("tests/test_a.py", "x = 1\n")
 	f.write("tests/fixtures/f.txt", "f\n")
 	f.write("src/app.py", "x = 1\n")
@@ -111,14 +111,14 @@ var scenarios = []scenario{
 	{"sensitive path", func(f *fixture) { f.write("roles/hooks/h.sh", "echo 2\n") }, "T3"},
 	{"sensitive roles markdown", func(f *fixture) { f.write("roles/role.md", "# r2\n") }, "T3"},
 	{"sensitive def", func(f *fixture) {
-		f.write(defPath, strings.Replace(binSrc, "def cmd_judge():\n    return 1", "def cmd_judge():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def cmd_judge():\n    return 1", "def cmd_judge():\n    return 2", 1))
 	}, "T3"},
 	{"sensitive def by glob", func(f *fixture) {
-		f.write(defPath, strings.Replace(binSrc, "def judge_pick():\n    return 1", "def judge_pick():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def judge_pick():\n    return 1", "def judge_pick():\n    return 2", 1))
 	}, "T3"},
-	{"top-level statement in bin", func(f *fixture) { f.write(defPath, binSrc+"import os\n") }, "T3"},
+	{"top-level statement in def file", func(f *fixture) { f.write(defPath, defSrc+"import os\n") }, "T3"},
 	{"harmless def", func(f *fixture) {
-		f.write(defPath, strings.Replace(binSrc, "def helper():\n    return 1", "def helper():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def helper():\n    return 1", "def helper():\n    return 2", 1))
 	}, "T1"},
 	{"unreadable sensitive file", func(f *fixture) { f.write(defPath, "x = (1,\n") }, "T3"},
 	{"binary file counts as large", func(f *fixture) { f.write("src/blob.bin", "\x00\x01\x00bin\x00") }, "T3"},

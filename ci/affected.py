@@ -13,6 +13,8 @@ word FULL with the rule that triggered it. --run executes the selection (all mod
     (test_guard_impl_coverage, test_git_env_hermetic, test_repo_hygiene, test_no_duplicate_defs, test_scrub_clean; T-1017: a bad new test module is otherwise only
     caught by main's full run). A diff touching no tests/ path does not add them. Never FULL by itself.
   2 ci/X.py -> modules mentioning "ci/X" or "X.py", plus tests/test_X.py.
+  3 bin/** -> FULL: the old CLI there is run by most harness tests (until step 6 of docs/old-chain-deletion-map.md
+    deletes bin/).
   3b any other .py file also selects modules that import it (`from web.views import home`, `import web.views.home`).
   4 roles/** -> modules mentioning "roles/" or the role file name; docs/** and *.md -> the smoke set.
   5 smoke set (config key affected_smoke, default below) is always added; over 40% of the modules -> FULL.
@@ -219,6 +221,8 @@ def _select(root, base, head, tests_dir, modules):
             if "test_%s.py" % x in modules:
                 sel.add("test_%s.py" % x)
             continue
+        if path.startswith("bin/"):
+            raise Full("rule 3: %s changed" % path)
         if path.startswith("roles/"):
             sel |= mentions(tests_dir, modules, "roles/") | mentions(tests_dir, modules, os.path.basename(path))
             continue

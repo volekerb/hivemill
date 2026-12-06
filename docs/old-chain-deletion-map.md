@@ -1728,10 +1728,12 @@ pending. This command adapter alone does not make native sessions honor legacy
 
 ## Step 6 kept-set cut, ci/ and Go part (T-2249)
 
-`ci/affected.py` no longer has the old-CLI selection rule or its constants.
-`ci/tier_rules.json` and its two Go copies name no old-chain path or
-definition (`sensitive_defs` is empty); the classifier tests use a fixture
-path for definition matching. Still pending: `tests/harness.py`, the tests
+`ci/affected.py` no longer has the old-CLI definition rule: any `bin/` change
+selects the full suite until step 6 deletes `bin/`. `ci/tier_rules.json` and its
+two Go copies name no old-CLI file or definition: `bin/**` is a sensitive path
+(stricter than the old definition list) and the four `scout/` sandbox paths stay
+until step 6. `sensitive_defs` is empty; the classifier tests use a fixture path
+for definition matching. Still pending: `tests/harness.py`, the tests
 that run the old CLI through it, and the stub docstrings. The guard corpus,
 guard tests and the role prompt goldens keep their old-CLI strings (guard and
 `roles/` scope).
