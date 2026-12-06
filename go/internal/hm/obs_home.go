@@ -249,8 +249,14 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 			bossLive = true
 		case "planner":
 			plannerLive = true
-		case "task", "judge":
-			ha.Rows = append(ha.Rows, r)
+		case "task": // as the rail counts: a gated run is in CI, a judged or merging one in Merge
+			if r.runState == Working {
+				ha.Rows = append(ha.Rows, r)
+			}
+		case "judge":
+			if r.runState == Judging {
+				ha.Rows = append(ha.Rows, r)
+			}
 		}
 	}
 	switch {
@@ -299,6 +305,19 @@ func homeMeters(sum *Summary) []HomeMeter {
 		}
 		h.Has, h.Value = true, min(100, max(0, int(*v+0.5)))
 		h.Text = strconv.Itoa(h.Value) + "%"
+		if b.UsageStale { // the same freshness decision as the spawn gate: an old reading is unknown, never OK
+			h.Has, h.Word, h.Tone = false, "Stale", "warn"
+			if h.Value >= stop {
+				h.Tone = "bad"
+			}
+			read := "undated"
+			if b.UsageAgeSec != nil {
+				read = dur(int64(*b.UsageAgeSec)) + " old"
+			}
+			h.Sub = fmt.Sprintf("last reading, %s (trusted up to %s); stops new runs at %d%%", read, dur(int64(b.UsageMaxAgeSec)), stop)
+			h.Aria = fmt.Sprintf("%s: unknown, the last reading (%s) is stale; new runs stop at %d%%", label, h.Text, stop)
+			return h
+		}
 		switch {
 		case h.Value >= stop:
 			h.Word, h.Tone = "Stopped", "bad"
