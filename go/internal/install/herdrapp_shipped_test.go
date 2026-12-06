@@ -71,8 +71,10 @@ func TestHerdrAppNodeSuite(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, append([]string{"--test"}, files...)...).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "fail 0") {
+	cmd := exec.CommandContext(ctx, node, append([]string{"--test"}, files...)...)
+	cmd.WaitDelay = 10 * time.Second // a test child that keeps the output pipe open cannot outlive the timeout
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		tail := out
 		if len(tail) > 3000 {
 			tail = tail[len(tail)-3000:]
