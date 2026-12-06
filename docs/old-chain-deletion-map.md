@@ -1768,7 +1768,7 @@ Methods whose only subject is old-chain code are retired: the Python tick, `expo
 
 | Method | Go test, or retired and why |
 |---|---|
-| `ScrubTest.test_drops_repo_pointing_vars_keeps_identity` | `gitx.TestEnvScrub`, `gitx.TestEnvExplicitEnvIsScrubbedToo`, `hm.TestRunnerGitIgnoresInheritedGitDir` |
+| `ScrubTest.test_drops_repo_pointing_vars_keeps_identity` | partly: `gitx.TestEnvScrub`, `gitx.TestEnvExplicitEnvIsScrubbedToo` and `hm.TestRunnerGitIgnoresInheritedGitDir` cover `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`. Go `gitx` does not drop `GIT_INDEX_FILE` or `GIT_ALLOW_PROTOCOL`: a follow-up for `gitx`, not a lost Go test |
 | `InheritedGitDirTest.test_modules_refuse_inherited_git_dir_and_leave_scratch_repo_untouched` | `hm.TestRunnerGitIgnoresInheritedGitDir` |
 | `InheritedGitDirTest.test_unscrubbed_git_does_write_to_inherited_git_dir` | retired: control for the Python test modules |
 | Other `ScrubTest` methods (7) | retired: Python `_gitenv` scrub, leak check and import check |
@@ -1777,6 +1777,11 @@ Methods whose only subject is old-chain code are retired: the Python tick, `expo
 | `EveryGitModuleUsesTheHelperTest` (1) | retired: lint over Python test files |
 | `RawGitRemoteGuardTest` (7) | retired: AST lint over Python test files |
 | `RemoteUrlsPassthroughTest` (4) | retired: Python harness git wrapper |
+
+The Python lints and harness guards above (`_gitenv`, `assert_hermetic`, the harness git wrapper) protect only the
+remaining Python test modules. Those no longer run in CI (G-048), so the tests of their guards retire with them. The
+Python tick code (`git_config_refusal`, `prepare_worktree`, `factory_remote_url`) is old-chain code that native Go does
+not run, so its tests retire too.
 
 `test_hermetic_spawn.py` (class `HermeticSpawnCase`, 7 methods): retired. All seven test the Python harness:
 `assert_hermetic`, `load_factory` and an in-process Python `spawn`.

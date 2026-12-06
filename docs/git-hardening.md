@@ -56,7 +56,7 @@ This guard rule is accident prevention, not a security boundary: a text check ca
 
 Since T-0226 the hook also refuses a worker's repo-config writes (`git config <key> <value>`, `git remote add|set-url|...`, Edit/Write/redirects to `<gitdir>/config*` and `info/attributes`) except `--file` inside the scratchpad or a clone inside it; see "Repo git config writes" in `docs/worker-guard.md`. Known gaps (tracked in T-0337, not chased in T-0226): path globs and shell-built paths for redirects (`echo x > ~/factory/.git/conf*`), non-listed writers (`python -c`, `git init --template`, `git worktree add` with `-c` keys, `git update-index`, `curl -o`), an alias defined in config rather than `-c`, `GIT_CONFIG_COUNT` env injection beyond the `GIT_CONFIG*=` text check, and a `git clone` inside the scratchpad whose later `cd` is built at run time (refused, not allowed).
 
-Tests: `tests/test_task_clones.py` (clones), `tests/test_git_hardening.py` (tick, spawn, protocol/proxy, worktree add, retry switch) and `tests/test_verdict_carry.py` (judge).
+Tests: `tests/test_task_clones.py` (clones), `go/internal/hm/git_hardening_test.go` (the runner's git: hooks, fsmonitor, protocol/proxy, signing, inherited `GIT_DIR`; the Python tick and spawn tests are retired, see `docs/old-chain-deletion-map.md`) and `tests/test_verdict_carry.py` (judge).
 
 ## Public and frozen repos (G-021)
 

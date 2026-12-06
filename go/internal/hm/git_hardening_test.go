@@ -16,6 +16,8 @@ func plantedRepo(t *testing.T) (r *Runner, repo, marker string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "") // registers the restore; an inherited value would override protocol.allow
+	os.Unsetenv("GIT_ALLOW_PROTOCOL")
 	r, _ = testRunner(t, "")
 	repo = t.TempDir()
 	marker = filepath.Join(t.TempDir(), "marker")
@@ -43,18 +45,24 @@ func assertNotRan(t *testing.T, marker, what string) {
 func TestRunnerGitSkipsPlantedHookAndFsmonitor(t *testing.T) {
 	r, repo, marker := plantedRepo(t)
 	plantScript(t, filepath.Join(repo, ".git", "hooks", "reference-transaction"), marker)
-	gitT(t, repo, "config", "core.fsmonitor", plantScript(t, filepath.Join(t.TempDir(), "fsm.sh"), marker))
+	fsmMarker := marker + "-fsmonitor"
+	gitT(t, repo, "config", "core.fsmonitor", plantScript(t, filepath.Join(t.TempDir(), "fsm.sh"), fsmMarker))
 	git := RealTools(r.Env).Git
 	for _, args := range [][]string{{"update-ref", "refs/heads/zz", "HEAD"}, {"status", "--porcelain"}} {
 		if rc, _, errs := git(repo, args...); rc != 0 {
 			t.Fatalf("git %v: rc %d: %s", args, rc, errs)
 		}
 	}
-	assertNotRan(t, marker, "planted hook or core.fsmonitor")
-	// Control: a plain git call does run the planted hook, so the check above proves something.
+	assertNotRan(t, marker, "planted reference-transaction hook")
+	assertNotRan(t, fsmMarker, "planted core.fsmonitor")
+	// Controls: plain git does run both planted scripts, so the checks above prove something.
 	gitT(t, repo, "update-ref", "refs/heads/zz2", "HEAD")
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("control: the planted reference-transaction hook did not run under plain git")
+	}
+	gitT(t, repo, "status", "--porcelain")
+	if _, err := os.Stat(fsmMarker); err != nil {
+		t.Fatal("control: the planted core.fsmonitor did not run under plain git")
 	}
 }
 
