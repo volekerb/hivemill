@@ -2,7 +2,7 @@
 {{if ne .Tab "login"}}<div class="phead">
 <nav class="seg" aria-label="Settings">{{range .Tabs}}<a href="/settings/{{index . 0}}"{{if eq (index . 0) $tab}} aria-current="true"{{end}}>{{index . 1}}</a>{{end}}</nav>
 {{if eq .Tab "models"}}<p class="session">Read-only model catalog. Change model and effort settings on <a href="/settings/agents">Agents</a>.</p>
-{{else if $signed}}<p>Signed in on this browser for up to 12 hours. Every change is logged.</p>
+{{end}}{{if $signed}}<p>Signed in on this browser for up to 12 hours. Every change is logged.</p>
 <form class="acts" method="post" action="/settings/logout"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn">Sign out</button></form>
 {{else}}<p class="session">Read-only without sign-in. To change settings, run <code>hivemill console login</code> on the factory's machine and open the link it prints.</p>
 {{end}}</div>{{end}}

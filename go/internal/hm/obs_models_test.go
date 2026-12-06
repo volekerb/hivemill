@@ -125,7 +125,19 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 					t.Errorf("missing %q", want)
 				}
 			}
-			for _, bad := range []string{"<form", "<script", `style=`, `http-equiv="refresh"`} {
+			wantForms := 0
+			if session != "" {
+				wantForms = 1
+				if !strings.Contains(body, `action="/settings/logout"`) || !strings.Contains(body, "Sign out") {
+					t.Error("signed-in Models lost its sign-out control")
+				}
+			} else if !strings.Contains(body, "hivemill console login") {
+				t.Error("signed-out Models lost its sign-in instructions")
+			}
+			if strings.Count(body, "<form") != wantForms || !strings.Contains(body, "Read-only model catalog") {
+				t.Error("Models has an editing form or lost its read-only notice")
+			}
+			for _, bad := range []string{"<script", `style=`, `http-equiv="refresh"`} {
 				if strings.Contains(body, bad) {
 					t.Errorf("read-only Models includes %q", bad)
 				}

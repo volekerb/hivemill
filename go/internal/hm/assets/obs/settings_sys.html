@@ -70,16 +70,20 @@
 {{end}}{{end}}
 
 {{define "set-skills"}}{{with .Skills}}
-<p class="note">The third-party skills hivemill registers, and whether each is installed on this machine at its pinned commit. Installing runs the author's code, so this page only shows the command. Adding a skill is a pull request to <code>kit/skills.json</code>: the owner's decision. Install, update and remove from this page: later.</p>
+<p class="note">Registered third-party skills on this machine. Descriptions come from installed <code>SKILL.md</code> files. Installing runs the author's code, so commands stay in the terminal. Add a skill through a reviewed change to <code>kit/skills.json</code>.</p>
 <section aria-labelledby="sk-h">
 <h2 id="sk-h">Third-party skills {{template "set-src" .Src}}</h2>
-{{if not .Skills}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else}}
+<form class="fbar skill-search" method="get" action="/settings/skills" role="search" aria-label="Search registered skills">
+<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="/settings/skills">Clear search</a>{{end}}
+</form><p id="skill-search-help" class="note">Search names and descriptions. {{len .Skills}} of {{.Total}} skills match.</p>
+{{if not .Total}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else if not .Skills}}<div class="empty-box"><h3>No skills match “{{.Query}}”</h3><p>Try a shorter name or a word from a description, or clear the search to see all registered skills.</p><a class="btn" href="/settings/skills">Show all skills</a></div>{{else}}
 {{if .Missing}}<p class="note">{{if eq .Missing 1}}1 skill is{{else}}{{.Missing}} skills are{{end}} not installed at the pin on this machine. Run its command below in a terminal here.</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Third-party skills"><table class="sskills">
-<tr><th scope="col">Skill</th><th scope="col">Author</th><th scope="col">Pinned commit</th><th scope="col">Licence</th><th scope="col">Use when</th><th scope="col">On this machine</th></tr>
-{{range .Skills}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{if .Repo}}<a href="{{.Repo}}" rel="noreferrer">{{or .Author .Repo}}</a>{{else}}{{.Author}}{{end}}</td><td><code title="{{.Commit}}">{{.Short}}</code></td><td>{{.License}} {{template "set-src" .LicSrc}}</td><td class="wrap">{{.UseWhen}}</td><td><span class="chip {{.Tone}}">{{.State}}</span>{{with .Why}}<span class="sub">{{.}}</span>{{end}}</td></tr>
+<tr><th scope="col">Skill and description</th><th scope="col">Author</th><th scope="col">Pinned commit</th><th scope="col">Licence</th><th scope="col">Role access</th><th scope="col">Use when</th><th scope="col">On this machine</th></tr>
+{{range .Skills}}<tr><th scope="row"><code>{{.Name}}</code><span class="skill-description">{{or .Description "no description"}}</span>{{with .DescriptionMore}}<details class="skill-more"><summary>Read full description</summary><p>{{.}}</p></details>{{end}}</th><td>{{if .Repo}}<a class="skill-author" href="{{.Repo}}" rel="noreferrer">{{or .Author .Repo}}</a>{{else}}{{.Author}}{{end}}</td><td><code title="{{.Commit}}">{{.Short}}</code></td><td>{{.License}} {{template "set-src" .LicSrc}}</td><td class="wrap">{{.Roles}}</td><td class="wrap">{{.UseWhen}}</td><td><span class="chip {{.Tone}}">{{.State}}</span>{{with .Why}}<span class="sub">{{.}}</span>{{end}}</td></tr>
 {{end -}}
 </table></div>
+<p class="note">Role access reflects this factory's role settings and guard denies, once a skill is installed. Session permissions still apply. Skills outside this registry and plugin summaries below are unchanged by this search.</p>
 {{range .Skills}}{{if .Install}}<div class="install" id="inst-{{.Name}}"><h3>Install {{.Name}} at {{.Short}}</h3>
 {{with .Unlink}}<p class="note">Another pin is linked. Remove the link first:</p><pre class="cmd"><code>{{.}}</code></pre>{{end}}
 <pre class="cmd"><code>{{.Install}}</code></pre></div>
