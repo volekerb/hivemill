@@ -127,29 +127,29 @@ func TestConsoleLoginLinkSingleUseAndExpiry(t *testing.T) {
 	if n, err := ConsoleLogout(c.r.Env, time.Now()); err != nil || n != 1 {
 		t.Errorf("logout: %d %v, want 1 session", n, err)
 	}
-	if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, "max_concurrent": {"3"}}, sess); w.Code != http.StatusUnauthorized {
+	if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, "max_concurrent": {"1"}}, sess); w.Code != http.StatusUnauthorized {
 		t.Errorf("after logout: %d, want 401", w.Code)
 	}
 }
 
 func TestConsolePostNeedsSessionAndToken(t *testing.T) {
 	c := newConsoleRig(t)
-	form := url.Values{"max_concurrent": {"3"}}
+	form := url.Values{"max_concurrent": {"1"}}
 	if w := c.post("/settings/limits", form, ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("no session: %d, want 401", w.Code)
 	}
-	if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken("made-up")}, "max_concurrent": {"3"}}, "made-up"); w.Code != http.StatusUnauthorized {
+	if w := c.post("/settings/limits", url.Values{"csrf": {csrfToken("made-up")}, "max_concurrent": {"1"}}, "made-up"); w.Code != http.StatusUnauthorized {
 		t.Errorf("unknown session: %d, want 401", w.Code)
 	}
 	sess := c.login()
 	if w := c.post("/settings/limits", form, sess); w.Code != http.StatusForbidden {
 		t.Errorf("no form token: %d, want 403", w.Code)
 	}
-	bad := url.Values{"csrf": {csrfToken("another-session")}, "max_concurrent": {"3"}}
+	bad := url.Values{"csrf": {csrfToken("another-session")}, "max_concurrent": {"1"}}
 	if w := c.post("/settings/limits", bad, sess); w.Code != http.StatusForbidden {
 		t.Errorf("another session's token: %d, want 403", w.Code)
 	}
-	if got := c.r.Store.Cfg("max_concurrent"); got == "3" {
+	if got := c.r.Store.Cfg("max_concurrent"); got == "1" {
 		t.Fatal("a refused POST changed the config")
 	}
 	if w := c.post("/act/anything", url.Values{"csrf": {csrfToken(sess)}}, sess); w.Code != http.StatusNotFound {
@@ -160,7 +160,7 @@ func TestConsolePostNeedsSessionAndToken(t *testing.T) {
 func TestConsoleCrossOriginRefused(t *testing.T) {
 	c := newConsoleRig(t)
 	sess := c.login()
-	form := url.Values{"csrf": {csrfToken(sess)}, "max_concurrent": {"3"}}
+	form := url.Values{"csrf": {csrfToken(sess)}, "max_concurrent": {"1"}}
 	for name, hdr := range map[string]map[string]string{
 		"other origin":    {"Origin": "http://evil.example"},
 		"other port":      {"Origin": "http://127.0.0.1:9999"},
@@ -177,7 +177,7 @@ func TestConsoleCrossOriginRefused(t *testing.T) {
 	if w := c.do("POST", "/settings/theme", url.Values{"theme": {"dark"}}, "", map[string]string{"Origin": "http://evil.example"}); w.Code != http.StatusForbidden {
 		t.Errorf("cross-origin theme: %d, want 403", w.Code)
 	}
-	if got := c.r.Store.Cfg("max_concurrent"); got == "3" {
+	if got := c.r.Store.Cfg("max_concurrent"); got == "1" {
 		t.Fatal("a cross-origin POST changed the config")
 	}
 	// A same-origin Referer alone is accepted.
@@ -189,12 +189,12 @@ func TestConsoleCrossOriginRefused(t *testing.T) {
 func TestConsoleChangeIsAuditedThroughSetCfg(t *testing.T) {
 	c := newConsoleRig(t)
 	sess := c.login()
-	w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, "group": {"capacity"}, "max_concurrent": {"3"}, "max_waiting": {Defaults["max_waiting"]}}, sess)
+	w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, "group": {"capacity"}, "max_concurrent": {"1"}, "max_waiting": {Defaults["max_waiting"]}}, sess)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings/limits?saved=1#lim-capacity" {
 		t.Fatalf("save: %d %q %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
-	if got := c.r.Store.Cfg("max_concurrent"); got != "3" {
-		t.Fatalf("max_concurrent = %q, want 3", got)
+	if got := c.r.Store.Cfg("max_concurrent"); got != "1" {
+		t.Fatalf("max_concurrent = %q, want 1", got)
 	}
 	evs, _ := c.r.Log.Read()
 	var got []Event
@@ -207,7 +207,7 @@ func TestConsoleChangeIsAuditedThroughSetCfg(t *testing.T) {
 		t.Fatalf("console.change events: %d, want 1 (an unchanged field is not a change)", len(got))
 	}
 	d := got[0].Data
-	if d["by"] != "owner-ui" || d["what"] != "max_concurrent" || d["old"] != Defaults["max_concurrent"] || d["new"] != "3" || d["ip"] != "192.0.2.7" {
+	if d["by"] != "owner-ui" || d["what"] != "max_concurrent" || d["old"] != Defaults["max_concurrent"] || d["new"] != "1" || d["ip"] != "192.0.2.7" {
 		t.Errorf("event data %v", d)
 	}
 	// The audit page lists the change for a signed-in owner only.
@@ -226,11 +226,11 @@ func TestConsoleOwnerReservedRefused(t *testing.T) {
 		"alert_cmd", "backup_target", "t3_auto_merge", "frozen_repos", "obs_listen", "max_day_pct",
 		"model", "risk_model", "effort", "planner_model", "planner_effort"} {
 		before := c.r.Store.Cfg(k)
-		w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, k: {"1"}, "max_concurrent": {"5"}}, sess)
+		w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, k: {"1"}, "max_concurrent": {"1"}}, sess)
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%s: %d, want 403", k, w.Code)
 		}
-		if c.r.Store.Cfg(k) != before || c.r.Store.Cfg("max_concurrent") == "5" {
+		if c.r.Store.Cfg(k) != before || c.r.Store.Cfg("max_concurrent") == "1" {
 			t.Errorf("%s: a refused form changed the config", k)
 		}
 	}

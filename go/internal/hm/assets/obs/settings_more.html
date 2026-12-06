@@ -88,12 +88,12 @@
 <p class="note">The full stop at {{.HaltPct}}% weekly usage is fixed: the factory drains and every session ends until the weekly reset. No override is offered here.</p>
 <div class="rows">
 <div class="frow"><div><span class="lbl">Full stop (usage halt)</span><span class="help">Weekly plan usage at or over this stops the whole factory.</span></div><div class="ctl"><span class="val">{{.HaltPct}}%</span><span class="src locked">fixed</span></div></div>
-{{range .Stops}}{{$k := .Key}}<div class="frow"><div>{{if and $signed .Lower}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div>
-<div class="ctl">{{if and $signed .Lower}}<form method="post" action="/settings/guardrails" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="lower"><input type="hidden" name="key" value="{{.Key}}"><input id="f-{{.Key}}" name="value" value="{{or .Entered .Value}}" inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}><span class="unit">%</span> <button type="submit" class="btn">Lower</button></form>{{else}}<span class="val">{{.Value}}{{if ne .Value "off"}}{{if eq .Key "usage_max_age_s"}} s{{else}}%{{end}}{{end}}</span>{{end}}
+{{range .Stops}}{{$k := .Key}}<div class="frow"><div>{{if and $signed .Lower .Unit}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div>
+<div class="ctl">{{if and $signed .Lower}}<form method="post" action="/settings/guardrails" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="lower"><input type="hidden" name="key" value="{{.Key}}">{{if .Unit}}<input id="f-{{.Key}}" name="value" value="{{or .Entered .Input}}"{{if not .Input}} placeholder="off"{{end}} inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}><span class="unit">{{.Unit}}</span>{{else}}<span class="val">{{.Value}}</span><input type="hidden" name="value" value="on">{{end}} <button type="submit" class="btn">{{.Btn}}</button></form>{{else}}<span class="val">{{.Value}}{{if and (ne .Value "off") .Unit}}{{if eq .Unit "s"}} s{{else}}%{{end}}{{end}}</span>{{end}}
 <span class="src{{if eq .Source "config"}} set{{end}}">{{.Source}}</span>{{if not .Lower}}<span class="src locked">owner</span>{{end}}</div>
 {{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>
 {{end}}</div>
-<p class="note">A stop here can only go down, after a confirm step. Raising one, or changing the others, is the owner's decision in the boss chat.</p>
+<p class="note">Each change here only tightens, after a confirm step. Raising a stop, clearing the daily cap or turning the 5-hour check off is the owner's decision in the boss chat.</p>
 </section>
 {{end}}{{end}}
 
