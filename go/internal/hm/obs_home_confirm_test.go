@@ -256,3 +256,171 @@ func TestConsoleReviewFreshT3ConfirmationStillWorks(t *testing.T) {
 		t.Fatalf("fresh confirmation refused: HTTP %d, status %s", w.Code, after.Status)
 	}
 }
+
+func TestConsoleOneClickApproveBoundToAskAndHead(t *testing.T) {
+	c, run := heldRig(t, "judge HOLD")
+	ask := openAsk(t, c.sq)
+	sess, form := homeSignIn(c)
+	f := approvalForm(t, homeGet(c, "/", formCookie(form)).Body.String())
+	if f.Get("hold_ask") != fmt.Sprint(ask.ID) || f.Get("head") != landHead || f.Get("round") != fmt.Sprint(run.Round) {
+		t.Fatalf("the one-click form is not bound to the hold it shows: %v", f)
+	}
+	supersedeHead(t, c, run, strings.Repeat("b", 40)) // same round, same question, another judged head
+	w := c.post("/act/approve", f, sess)
+	if a, _ := c.sq.Ask(ask.ID); a.Status != "open" {
+		t.Fatalf("a one-click approval shown for %.12s approved %.12s (HTTP %d)", landHead, run.JudgeHead, w.Code)
+	}
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "This hold changed since you saw it") {
+		t.Errorf("stale one-click: %d, want 409", w.Code)
+	}
+	// a typed approval in the row's answer form is bound the same way
+	typed := url.Values{"id": {fmt.Sprint(ask.ID)}, "answer": {"approved"}, "csrf": {csrfToken(sess)},
+		"hold_ask": {fmt.Sprint(ask.ID)}, "head": {landHead}, "round": {fmt.Sprint(run.Round)}}
+	if w := c.post("/act/answer", typed, sess); w.Code != http.StatusConflict {
+		t.Errorf("stale typed approval: %d, want 409", w.Code)
+	}
+	typed.Del("head")
+	if w := c.post("/act/answer", typed, sess); w.Code != http.StatusConflict {
+		t.Errorf("unbound typed approval: %d, want 409", w.Code)
+	}
+	if a, _ := c.sq.Ask(ask.ID); a.Status != "open" {
+		t.Fatal("a stale typed approval was recorded")
+	}
+	typed.Set("head", run.JudgeHead)
+	if w := c.post("/act/answer", typed, sess); w.Code != http.StatusSeeOther {
+		t.Fatalf("the current typed approval: %d", w.Code)
+	}
+	if a, _ := c.sq.Ask(ask.ID); a.ApprovedHead != run.JudgeHead {
+		t.Fatalf("the approval is not recorded at the judged head: %q", a.ApprovedHead)
+	}
+}
+
+// An approval counts only at the judged head it was recorded at, whichever path recorded it.
+func TestConsoleApprovalHeadIsPersistedForTheRunner(t *testing.T) {
+	for _, path := range []string{"console", "owner", "planner"} {
+		c, run := heldRig(t, "judge HOLD")
+		ask := openAsk(t, c.sq)
+		if path == "console" {
+			sess, form := homeSignIn(c)
+			if w := c.post("/act/approve", approvalForm(t, homeGet(c, "/", formCookie(form)).Body.String()), sess); w.Code != http.StatusSeeOther {
+				t.Fatalf("%s: approve: %d", path, w.Code)
+			}
+		} else {
+			c.r.Env.Actor, c.r.Env.AgentSession = path, false // hivemill ask answer from the owner's shell, or the planner
+			if err := c.r.AskClose(ask.ID, true, "approved"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if a, _ := c.sq.Ask(ask.ID); a.ApprovedHead != landHead {
+			t.Fatalf("%s: approved head %q, want %.12s", path, a.ApprovedHead, landHead)
+		}
+		moved := *run
+		supersedeHead(t, c, &moved, strings.Repeat("b", 40))
+		c.r.approveHeld(&moved, moved.JudgeHead)
+		if moved.State != Held {
+			t.Fatalf("%s: an approval recorded at %.12s merged judged head %.12s", path, landHead, moved.JudgeHead)
+		}
+		putRuns(t, c.sq, run) // back at the approved head: the same approval counts
+		c.r.approveHeld(run, landHead)
+		if run.State != Merging {
+			t.Fatalf("%s: the approval at its own head did not count: %s", path, run.State)
+		}
+	}
+}
+
+// A stored answer without a recorded head (one recorded before the column) approves nothing.
+// Positive control: a fresh one-click approval of an ordinary hold still approves, and the runner merges it.
+func TestConsoleFreshOneClickApprovalStillWorks(t *testing.T) {
+	c, run := heldRig(t, "judge HOLD")
+	ask := openAsk(t, c.sq)
+	sess, form := homeSignIn(c)
+	if w := c.post("/act/approve", approvalForm(t, homeGet(c, "/", formCookie(form)).Body.String()), sess); w.Code != http.StatusSeeOther {
+		t.Fatalf("fresh one-click approval: %d", w.Code)
+	}
+	if a, _ := c.sq.Ask(ask.ID); a.Status != "answered" || !approves(a.Answer) {
+		t.Fatalf("fresh one-click approval not recorded: %+v", a)
+	}
+	c.r.checkHeld(run)
+	if run.State != Merging {
+		t.Fatalf("fresh one-click approval did not merge: %s", run.State)
+	}
+}
+
+func TestConsoleApprovalWithoutHeadDoesNotCount(t *testing.T) {
+	c, run := heldRig(t, "judge HOLD")
+	ask := openAsk(t, c.sq)
+	if err := c.sq.CloseAsk(ask.ID, "answered", "approved", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.sq.db.Exec(`UPDATE hm_asks SET approved_head=''`); err != nil {
+		t.Fatal(err)
+	}
+	c.r.approveHeld(run, landHead)
+	if run.State != Held {
+		t.Fatal("an approval with no recorded head merged")
+	}
+}
+
+// The reviewer's follow-up probes, as written.
+func approvalForm(t *testing.T, body string) url.Values {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<form[^>]*action="/act/approve"[^>]*>(.*?)</form>`).FindStringSubmatch(body)
+	if len(m) != 2 {
+		t.Fatal("approve form missing")
+	}
+	f := url.Values{}
+	for _, a := range regexp.MustCompile(`<input\s+type="hidden"\s+name="([^"]*)"\s+value="([^"]*)"[^>]*>`).FindAllStringSubmatch(m[1], -1) {
+		f.Add(html.UnescapeString(a[1]), html.UnescapeString(a[2]))
+	}
+	return f
+}
+
+func TestConsoleReviewApprovalMustStayBoundUntilRunnerConsumesIt(t *testing.T) {
+	c, run := heldRig(t, "T3 hard limits: guard path")
+	sess, _ := homeSignIn(c)
+	first := c.post("/act/approve", url.Values{"task": {run.Task}, "csrf": {csrfToken(sess)}}, sess)
+	if first.Code != 200 {
+		t.Fatalf("first step: %d", first.Code)
+	}
+	f := approvalForm(t, first.Body.String())
+	if w := c.post("/act/approve", f, sess); w.Code != 303 {
+		t.Fatalf("approval: %d", w.Code)
+	}
+	approvedHead := run.JudgeHead
+	run.Head, run.JudgeHead = strings.Repeat("b", 40), strings.Repeat("b", 40)
+	putRuns(t, c.sq, run)
+	if err := c.sq.Verdict(run.Task, run.PRURL, run.JudgeHead, "fail", "HOLD", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	c.r.approveHeld(run, run.JudgeHead)
+	if run.State == Merging {
+		t.Fatalf("approval for %.12s was reused to merge different judged head %.12s in the same round", approvedHead, run.JudgeHead)
+	}
+}
+
+func TestConsoleReviewOneClickApprovalCannotApproveNewRound(t *testing.T) {
+	c, run := heldRig(t, "judge HOLD")
+	old := openAsk(t, c.sq)
+	sess, form := homeSignIn(c)
+	body := homeGet(c, "/", formCookie(form)).Body.String()
+	f := approvalForm(t, body)
+	if err := c.sq.CloseAsk(old.ID, "withdrawn", "superseded", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	run.Round++
+	run.Head, run.JudgeHead = strings.Repeat("b", 40), strings.Repeat("b", 40)
+	putRuns(t, c.sq, run)
+	if err := c.sq.Verdict(run.Task, run.PRURL, run.JudgeHead, "fail", "HOLD", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	c.r.fileHeldAsk(c.sq, run, run.MergeHold)
+	next := openAsk(t, c.sq)
+	w := c.post("/act/approve", f, sess)
+	a, err := c.sq.Ask(next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Status == "answered" && approves(a.Answer) {
+		t.Fatalf("old one-click approval for question %d approved new question %d (HTTP %d)", old.ID, next.ID, w.Code)
+	}
+}

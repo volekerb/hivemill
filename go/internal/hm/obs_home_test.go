@@ -211,7 +211,7 @@ func TestHomeApproveHeldRunMergesOnTheNextPass(t *testing.T) {
 	ask := openAsk(t, c.sq)
 	sess, form := homeSignIn(c)
 	body := homeGet(c, "/", formCookie(form)).Body.String()
-	for _, want := range []string{`<form method="post" action="/act/approve"`, `<input type="hidden" name="task" value="T-0001"><button type="submit" class="primary">Approve merge</button>`,
+	for _, want := range []string{`<form method="post" action="/act/approve"`, `<input type="hidden" name="task" value="T-0001"><input type="hidden" name="hold_ask" value="1"><input type="hidden" name="head" value="` + landHead + `"><input type="hidden" name="round" value="1"><button type="submit" class="primary">Approve merge</button>`,
 		`<form method="post" action="/act/hold"`, `Answer with what to change`, "T-0001 is held for you: judge HOLD."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held row lacks %q", want)
@@ -228,7 +228,12 @@ func TestHomeApproveHeldRunMergesOnTheNextPass(t *testing.T) {
 	if run.State != Held {
 		t.Fatalf("Keep holding moved the run: %s", run.State)
 	}
-	if w := c.post("/act/approve", url.Values{"task": {"T-0001"}, "csrf": {csrfToken(sess)}}, sess); w.Code != http.StatusSeeOther {
+	// the one-click form carries the hold it shows: an unbound approval is refused
+	if w := c.post("/act/approve", url.Values{"task": {"T-0001"}, "csrf": {csrfToken(sess)}}, sess); w.Code != http.StatusConflict {
+		t.Fatalf("unbound approve: %d, want 409", w.Code)
+	}
+	if w := c.post("/act/approve", url.Values{"task": {"T-0001"}, "csrf": {csrfToken(sess)}, "hold_ask": {hidden(body, "hold_ask")},
+		"head": {hidden(body, "head")}, "round": {hidden(body, "round")}}, sess); w.Code != http.StatusSeeOther {
 		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
 	}
 	a, _ := c.sq.Ask(ask.ID)

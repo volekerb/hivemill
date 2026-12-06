@@ -550,7 +550,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one
 		at, err := time.Parse(time.RFC3339, a.Answered)
 		asked, askedErr := time.Parse(time.RFC3339, a.Asked)
-		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
+		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || a.ApprovedHead != head || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
 		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
