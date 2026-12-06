@@ -1730,19 +1730,30 @@ pending. This command adapter alone does not make native sessions honor legacy
 
 Removed five Python modules and their timing and scrub allowlist entries:
 
-- `test_research_flow.py` (7 methods): role skill and role prompt text for the
-  old `factory msg` / `factory task reopen` research relay. Old roles runtime;
-  the native researcher skill contracts live in `guard/research_skills_test.go`.
-- `test_cursor_lead_goals.py` (18 methods): the lead/coder `factory goal show`
-  scope through the guard hook. Already covered natively by
-  `guard/lead_goals_test.go` (shell wrappers, local scripts, fail-closed
-  membership).
+None of these ran in CI after G-048 (main is Go only).
+
+- `test_research_flow.py` (7 methods): exact text in the old `factory msg` /
+  `factory task reopen` research relay assets (lead `research-flow`, pm
+  `research-plan`, director `delivery` skills, `roles/boss.md`,
+  `roles/_common.md`). Old roles runtime; no Go port. `guard/research_skills_test.go`
+  covers only `roles/plugins/researcher`, not these relay assets.
+  Follow-up: port the relay text checks if those assets move to the native runtime.
+- `test_cursor_lead_goals.py` (16 methods): the lead/coder `factory goal show`
+  scope through the guard hook. Mostly covered by `guard/lead_goals_test.go`
+  (shell wrappers, local scripts, fail-closed membership).
+  Follow-up: add a non-HQ lead `trap 'factory goal show G-001' EXIT` case, and
+  assert `broad factory reads` on the coder sibling-goal denial there.
 - `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
   `install/herdrapp_shipped_test.go`. The node suite for the mod's data layer
-  (`plugins/hivemill/herdr-app/tests`) is run directly with `node --test`.
+  (`plugins/hivemill/herdr-app/tests`) is now manual only (`node --test`).
+  Follow-up: run it from a CI step or a Go test when node is present.
 - `test_load_gate.py` (11 methods): the Python test-slot load gate
-  (`tests/_slot.py`, `ci/affected.py --run`). Old chain CI tooling; no Go port.
-- `test_project_remote.py` (18 methods): `git_config_refusal`, `cmd_refresh` and
-  `prepare_worktree` in `bin/factory`. Old chain; no Go port.
+  (`tests/_slot.py` `load_state`/`acquire`/`local_run_gate`, `ci/affected.py --run`).
+  Python CI tooling that the Go gate does not use; no Go port. The code stays
+  until those Python tools are retired.
+- `test_project_remote.py` (22 methods): the per-project remote rule in
+  `git_config_refusal`, used by `cmd_refresh`, `prepare_worktree` and the merge
+  paths in `bin/factory`. Old chain; no Go port.
   Follow-up: if the native refresh/spawn path gains a per-project remote check,
-  port the registered-clone, worktree, qa-clone and symlink cases with it.
+  port the registered-clone, worktree, qa-clone, symlink, NUL byte, dot
+  component, trailing newline, relative path, duplicate row and factory-row cases with it.
