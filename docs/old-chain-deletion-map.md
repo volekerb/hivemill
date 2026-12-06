@@ -1725,3 +1725,62 @@ No database is opened. Tests use synthetic credentials only.
 Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
+
+### Hermetic git and git hardening tests (T-2268)
+
+`tests/test_git_hardening.py`, `tests/test_git_env_hermetic.py` and `tests/test_hermetic_spawn.py` are deleted. The
+runner's git goes through `gitx` (`RealTools`, `gitAs`). New tests are in `go/internal/hm/git_hardening_test.go`.
+Methods whose only subject is old-chain code are retired: the Python tick, `export`, `prepare_worktree`, `clean`,
+`factory_remote_url` TOFU and `git_config_refusal`, the Python test harness, and `_gitenv`.
+
+`test_git_hardening.py` (class `TickGitHardeningTests`):
+
+| Method | Go test, or retired and why |
+|---|---|
+| `test_reference_transaction_hook_not_run_by_tick` | `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` |
+| `test_fsmonitor_config_is_refused_and_overridden` | `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` (override); the refusal event is old-chain tick |
+| `test_hook_runs_without_the_override` | control step in `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` |
+| `test_git_protocol_and_proxy_not_executed` | `hm.TestRunnerGitRefusesNonHTTPSTransports`; argv and env values in `gitx.TestArgvGolden`, `ghx.TestGitEnv` |
+| `test_commit_gpgsign_is_forced_off` | `hm.TestRunnerCommitForcesSigningOff`; values in `gitx.TestArgvGolden`, `ghx.TestGitEnv` |
+| `test_tick_refuses_and_takes_no_git_action` | retired: Python tick config allow-list (`git_config_refusal`), no Go port |
+| `test_export_alone_refuses_state_commit` | retired: Python `export` and state branch |
+| `test_global_config_is_out_of_scope_xdg_attributes_refuse` | retired: Python tick allow-list |
+| `test_live_like_config_passes` | retired: Python `git_config_refusal` |
+| `test_remote_url_shape_rejects_dot_segments` | retired: Python `_FACTORY_URL_SHAPE`; the guard copy has `guard.TestFactoryURLShapeOK` |
+| `test_remote_url_tofu_ignores_a_dot_segment_origin` | retired: Python `factory_remote_url` TOFU |
+| `test_config_set_factory_remote_url_validates_the_shape` | retired: Python `config` command |
+| `test_remote_url_tofu_stores_the_live_origin_and_records_an_event` | retired: Python TOFU |
+| `test_remote_url_configured_wins_over_the_live_checkout` | retired: Python TOFU |
+| `test_remote_url_malformed_or_missing_live_origin_fails_closed` | retired: Python TOFU and `git_config_refusal` |
+| `test_remote_guard_refuses_changed_origin_through_the_tick` | retired: Python tick; worker pushes have `guard.TestG1LiveRemotePushCRemoteUrlRefusedForWorkers` |
+| `test_spawn_worktree_refuses_planted_config_before_fetch` | retired: Python `prepare_worktree` |
+| `test_worktree_add_does_not_run_includeif_smudge_filter` | retired: Python `prepare_worktree` |
+| `test_worktree_checkout_still_runs_after_guard` | retired: Python `prepare_worktree` |
+| `test_retry_switch_is_guarded` | retired: Python `prepare_worktree` |
+| `test_retry_switch_control_marker_appears_when_guard_bypassed` | retired: Python `prepare_worktree` |
+| `test_guard_refusal_leaves_no_worktree_or_branch` | retired: Python `prepare_worktree` |
+| `test_failed_checkout_removes_half_made_worktree_and_branch` | retired: Python `prepare_worktree` |
+| `test_failed_checkout_keeps_preexisting_branch_and_other_worktree` | retired: Python `prepare_worktree` |
+| `test_clean_refuses_fetch_on_planted_config` | retired: Python `clean` |
+| `test_clean_repo_no_refusal_event` | retired: Python tick refusal event |
+
+`test_git_env_hermetic.py`:
+
+| Method | Go test, or retired and why |
+|---|---|
+| `ScrubTest.test_drops_repo_pointing_vars_keeps_identity` | `gitx.TestEnvScrub`, `gitx.TestEnvExplicitEnvIsScrubbedToo`, `hm.TestRunnerGitIgnoresInheritedGitDir` |
+| `InheritedGitDirTest.test_modules_refuse_inherited_git_dir_and_leave_scratch_repo_untouched` | `hm.TestRunnerGitIgnoresInheritedGitDir` |
+| `InheritedGitDirTest.test_unscrubbed_git_does_write_to_inherited_git_dir` | retired: control for the Python test modules |
+| Other `ScrubTest` methods (7) | retired: Python `_gitenv` scrub, leak check and import check |
+| `RemoteGuardTest` (7) | retired: Python harness remote guard and `set_gh` |
+| `NoRoutableIdentityTest` (2) | retired: lint over Python test files |
+| `EveryGitModuleUsesTheHelperTest` (1) | retired: lint over Python test files |
+| `RawGitRemoteGuardTest` (7) | retired: AST lint over Python test files |
+| `RemoteUrlsPassthroughTest` (4) | retired: Python harness git wrapper |
+
+`test_hermetic_spawn.py` (class `HermeticSpawnCase`, 7 methods): retired. All seven test the Python harness:
+`assert_hermetic`, `load_factory` and an in-process Python `spawn`.
+
+`ci/shard_timings.json` and `ci/scrub_allowlist.txt` lose their entries for these files. The
+`ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
+and the published history still holds that line.
