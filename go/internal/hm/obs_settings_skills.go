@@ -42,6 +42,8 @@ func (e *skillEntry) UnmarshalJSON(b []byte) error {
 // setSkill is one skill row.
 type setSkill struct {
 	Name, Description, UseWhen string
+	DescriptionMore            string
+	Roles                      string
 	Author, Repo               string
 	Commit, Short              string
 	License                    string
@@ -59,6 +61,8 @@ type setPlugin struct {
 
 // setSkills is the model of /settings/skills.
 type setSkills struct {
+	Query        string
+	Total        int
 	Src          setSrc // where kit/skills.json was read
 	Skills       []setSkill
 	Missing      int
@@ -210,16 +214,25 @@ func findPlugins(home, root string, depth int) []setPlugin {
 }
 
 // settingsSkills builds the page.
-func (s *obsServer) settingsSkills() *setSkills {
+func (s *obsServer) settingsSkills(query string) *setSkills {
 	home, user := s.r.Env.Home, s.r.Env.UserHome
-	v := &setSkills{}
+	v := &setSkills{Query: strings.TrimSpace(query)}
 	entries, src, _ := readSkillsJSON(home)
 	v.Src = src
 	tp := thirdParty(home)
 	v.ThirdPartyOK = tp != nil
+	roleRules := s.skillRoleRules()
 	for _, e := range entries {
-		row := setSkill{Name: e.Name, Description: e.Description, UseWhen: e.UseWhen, Repo: e.Repo, Commit: e.Commit,
+		description := installedSkillDescription(user, e.Name)
+		v.Total++
+		if v.Query != "" && !strings.Contains(strings.ToLower(e.Name+" "+description), strings.ToLower(v.Query)) {
+			continue
+		}
+		row := setSkill{Name: e.Name, Description: clip(description, 280), UseWhen: e.UseWhen, Repo: e.Repo, Commit: e.Commit,
 			License: e.License, LicSrc: setSrc{"skills.json", "kit/skills/THIRD_PARTY.md was not found: the licence field of kit/skills.json"}}
+		if row.Description != description {
+			row.DescriptionMore = description
+		}
 		row.Short = e.Commit
 		if len(row.Short) > 12 {
 			row.Short = row.Short[:12]
@@ -235,10 +248,18 @@ func (s *obsServer) settingsSkills() *setSkills {
 			}
 		}
 		var other bool
-		row.State, row.Tone, row.Why, other = skillState(user, e)
+		if plainSkillName(e.Name) {
+			row.State, row.Tone, row.Why, other = skillState(user, e)
+			row.Roles = skillRoles(e.Name, roleRules)
+		} else {
+			row.State, row.Tone, row.Why = "Invalid name", "bad", "A skill name must be a single directory name."
+			row.Roles = "Unknown"
+		}
 		if row.Tone != "ok" {
 			v.Missing++
-			row.Install = e.Install
+			if plainSkillName(e.Name) {
+				row.Install = e.Install
+			}
 			if other {
 				row.Unlink = "rm ~/.claude/skills/" + e.Name
 			}
@@ -256,6 +277,6 @@ func (s *obsServer) settingsSkills() *setSkills {
 // skillsConsole is the GET of /settings/skills.
 func (s *obsServer) skillsConsole(w http.ResponseWriter, req *http.Request, cv *consoleView) {
 	cv.Tab = "skills"
-	cv.Skills = s.settingsSkills()
-	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: skills", cv), http.StatusOK)
+	cv.Skills = s.settingsSkills(req.URL.Query().Get("q"))
+	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Skills & plugins", cv), http.StatusOK)
 }

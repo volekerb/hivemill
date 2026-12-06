@@ -760,3 +760,12 @@ h2 code.mname { font-weight:400; color:var(--text-2); }
 form.mplace { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2) var(--sp3); margin-top:var(--sp3); }
 form.mplace .help { color:var(--text-2); font-size:var(--t-s); }
 table.sskills td .sub, table.smcp td .sub { display:block; color:var(--text-2); font-size:var(--t-xs); white-space:normal; }
+table.sskills .skill-description { display:block; min-width:28ch; max-width:48ch; white-space:normal; font-weight:400; color:var(--text-2); margin-top:var(--sp1); }
+table.sskills td.wrap { min-width:16ch; max-width:24ch; }
+.skill-search input { width:28ch; max-width:100%; min-width:0; }
+.skill-author { display:inline-flex; align-items:center; min-height:var(--sp5); }
+.skill-more { font-weight:400; }
+.skill-more p { white-space:normal; max-width:48ch; }
+@media (max-width:900px) {
+  .skill-search input, .skill-search button.primary, .skill-author, .skill-more > summary { min-height:var(--row); }
+}
