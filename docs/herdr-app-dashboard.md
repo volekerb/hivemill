@@ -143,7 +143,7 @@ Turn it off again after the pictures. The Herdr app draws only while its window 
 - One copy of the mod at a time does the polling, using a short lease in the app's shared state. Every copy reads the same data. The bar and the tab never poll twice.
 - The polling intervals: each factory's Now every 30 s, its machines every minute, its Flow every 2 minutes and its spend every 5 minutes; the usage file and the machine probes every minute; agent screens every 2 minutes.
 - Only a small part of each answer is kept. The task list of Flow is read for today's failures and dropped.
-- The mod's data layer has node tests: `node --test plugins/hivemill/herdr-app/tests/*.test.mjs` (with node 24 the files must be named; a directory does not work). `go/internal/install/herdrapp_shipped_test.go` runs them when node is on PATH (and skips otherwise), and checks the shipped mod and example config files.
+- The mod's data layer has node tests: `node --test plugins/hivemill/herdr-app/tests/*.test.mjs` (with node 24 the files must be named; a directory does not work). `go/internal/install/herdrapp_shipped_test.go` runs them when node 22 or newer is on PATH (and skips otherwise), and checks the shipped mod and example config files.
 - `herdr-app check ~/.config/herdr-app/mods/hivemill` loads the mod once and reports errors.
 
 ## Limits

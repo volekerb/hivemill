@@ -67,10 +67,17 @@ func TestHerdrAppNodeSuite(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH: the mod's tests need node 22 or newer")
 	}
-	ver, err := exec.Command(node, "--version").Output()
-	major, _ := strconv.Atoi(strings.SplitN(strings.TrimPrefix(strings.TrimSpace(string(ver)), "v"), ".", 2)[0])
-	if err != nil || major < 22 {
-		t.Skipf("node %q is older than 22: the mod's tests need node 22 or newer", strings.TrimSpace(string(ver)))
+	raw, err := exec.Command(node, "--version").Output()
+	ver := strings.TrimSpace(string(raw))
+	if err != nil {
+		t.Fatalf("node --version: %v", err)
+	}
+	major, err := strconv.Atoi(strings.SplitN(strings.TrimPrefix(ver, "v"), ".", 2)[0])
+	if err != nil {
+		t.Fatalf("node --version printed %q: %v", ver, err)
+	}
+	if major < 22 {
+		t.Skipf("node %s is older than 22: the mod's tests need node 22 or newer", ver)
 	}
 	files, err := filepath.Glob(filepath.Join("..", "..", "..", "plugins", "hivemill", "herdr-app", "tests", "*.test.mjs"))
 	if err != nil || len(files) == 0 {
@@ -81,11 +88,13 @@ func TestHerdrAppNodeSuite(t *testing.T) {
 	cmd := exec.CommandContext(ctx, node, append([]string{"--test", "--test-reporter=tap"}, files...)...)
 	cmd.Env = append(os.Environ(), "NO_COLOR=1", "FORCE_COLOR=0")
 	cmd.WaitDelay = 10 * time.Second // a test child that keeps the output pipe open cannot outlive the timeout
-	out, err := cmd.CombinedOutput()
-	// The exit code, and the reporter's own summary lines: no failed and no cancelled tests.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	// The exit code, and the reporter's own summary lines on stdout: no failed and no cancelled tests.
 	summary := string(out)
 	if err != nil || !strings.Contains(summary, "\n# fail 0\n") || !strings.Contains(summary, "\n# cancelled 0\n") {
-		tail := out
+		tail := summary + stderr.String()
 		if len(tail) > 3000 {
 			tail = tail[len(tail)-3000:]
 		}

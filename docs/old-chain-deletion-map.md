@@ -1747,7 +1747,7 @@ Removed five Python modules and their timing and scrub allowlist entries:
   assert `broad factory reads` on the coder sibling-goal denial there.
 - `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
   `install/herdrapp_shipped_test.go`, which also runs the mod's node suite
-  (`plugins/hivemill/herdr-app/tests`) when node is on PATH and skips otherwise.
+  (`plugins/hivemill/herdr-app/tests`) when node 22 or newer is on PATH and skips otherwise.
 - `test_load_gate.py` (11 methods): the Python test-slot load gate
   (`tests/_slot.py` `load_state`/`acquire`/`local_run_gate`, `ci/affected.py --run`).
   Python CI tooling that the Go gate does not use; no Go port. The code stays
