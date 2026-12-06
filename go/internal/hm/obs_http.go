@@ -838,7 +838,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "/task":
-		p.Kind = "task"
+		p.Kind, p.Section = "task", "tasks"
 		p.Task = o.Tasks[q.Get("k")]
 		if p.Task == nil {
 			p.NotFound, code = "no task "+q.Get("k")+" (with these filters)", http.StatusNotFound
@@ -871,7 +871,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		jsonOut(buildTrace(t))
 		return
 	case "/session":
-		p.Kind = "session"
+		p.Kind, p.Section = "session", "tasks"
 		p.Session = o.Sessions[q.Get("s")]
 		if p.Session == nil {
 			p.NotFound, code = "no session "+q.Get("s")+" (with these filters)", http.StatusNotFound

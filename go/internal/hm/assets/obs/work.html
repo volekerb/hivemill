@@ -1,6 +1,6 @@
 {{/* Work: the Tasks page, the Goals page and a goal's page (obs_tasks.go, obs_goals.go). Design: docs/design/obs-ui.md. */}}
 {{define "work-tasks"}}{{with .TasksPg}}
-<div class="phead"><p>Every task of this factory, grouped by state. Sort by any column, or narrow the list by state, project, goal, machine or a search.</p></div>
+<div class="phead"><p>{{if eq .Sort "updated"}}{{if .Desc}}Latest{{else}}Oldest{{end}} activity first.{{else}}Tasks grouped by state, sorted by the selected column.{{end}} Open prompts and actions for any started task, or narrow the list with filters and search.</p></div>
 {{if not .Any}}<div class="empty-box"><b>No task yet</b><span>A task shows here once the planner files it or a session starts on it.</span><span>File one with <code>hivemill task add --goal G-001 --title "…"</code>.</span></div>
 {{else}}<div class="fbar">
 {{range .Chips}}<a class="chip{{if and .Tone (not .On)}} {{.Tone}}{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>
@@ -26,7 +26,7 @@
 <tr><th scope="rowgroup" colspan="{{$.Cols}}">{{.State.Label}} <span class="muted">{{.N}}{{if lt (len .Rows) .N}}, {{len .Rows}} shown{{end}}</span></th></tr>
 {{range .Rows}}<tr><td><span class="chip {{.Tone}}">{{.StateLabel}}</span></td>
 <td>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else}}<code>{{.Task}}</code>{{end}}</td>
-<td class="title">{{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Key}}No title on this machine{{else}}No title{{end}}</span>{{end}}{{with .Note}} <span class="muted">· {{.}}</span>{{end}}</td>
+<td class="title">{{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Key}}No title on this machine{{else}}No title{{end}}</span>{{end}}{{with .Note}} <span class="muted">· {{.}}</span>{{end}}<span class="trace-link">{{if .Href}}<a href="{{.Href}}#steps">Prompts &amp; actions</a>{{else}}<span class="muted">Not started</span>{{end}}</span></td>
 <td>{{if .Goal}}<a href="{{.GoalHref}}">{{.Goal}}</a>{{else}}<span class="muted">none</span>{{end}}</td>
 <td>{{or .Project "none"}}</td>
 <td>{{if .Machine}}{{.Machine}}{{else}}<span class="muted">not placed</span>{{end}}</td>

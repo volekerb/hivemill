@@ -420,7 +420,7 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 }
 
 /* Session transcript: text turns in the open, each tool call a closed disclosure. Tokens only, so light and dark follow. */
-.tx { display:grid; gap:var(--sp2); }
+.tx { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp2); }
 .tx .turn { display:grid; grid-template-columns:72px minmax(0,1fr); gap:var(--sp3); padding:var(--sp2) var(--sp3); border:1px solid var(--divider); border-radius:var(--r2); }
 .tx .turn.user { border-color:var(--accent); background:var(--accent-bg); }
 .tx .who { color:var(--text-2); font-size:var(--t-xs); font-weight:500; padding-top:2px; }
@@ -768,4 +768,11 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
 .skill-more p { white-space:normal; max-width:48ch; }
 @media (max-width:900px) {
   .skill-search input, .skill-search button.primary, .skill-author, .skill-more > summary { min-height:var(--row); }
+}
+
+/* Run history links in Tasks, Goals, Home and the task session list. */
+.trace-link { display:block; margin-top:var(--sp2); }
+.trace-link a, .steps .go a { display:inline-flex; align-items:center; min-height:var(--sp5); }
+@media (max-width:680px) {
+  .trace-link a, .steps .go a, .task .toc a, .tx details.tool summary { min-height:var(--row); }
 }

@@ -126,8 +126,8 @@ func TestTaskPageLayout(t *testing.T) {
 		`<details class="att" id="attempt-2" open>`, `<details class="att" id="attempt-1">`,
 		`<span class="bad">failed: stalled: the task session stayed idle</span></summary>`,
 		`<tr id="trouble" class="np">`, `<details class="long"><summary><span>Gate blocked: the check fails`,
-		`<a href="/session?s=s-task-5">Open the session</a>`,
-		`<h2 id="sessions">Sessions</h2>`, `<th scope="col" class="num">tokens</th>`,
+		`<a href="/session?s=s-task-5">Read transcript &amp; tool calls</a>`,
+		`<h2 id="sessions">Transcripts &amp; tool calls</h2>`, `<th scope="col" class="num">tokens</th>`,
 		`<h2 id="reference">Reference</h2>`, `<dt>Trace id</dt><dd><code>` + TraceID("box-a/T-5") + `</code></dd>`,
 		`<details class="raw" id="events"><summary>All events (5)</summary>`,
 	} {
