@@ -197,6 +197,7 @@ type consoleView struct {
 	Projects   []consoleProject
 	Changes    []consoleChange
 	Agents     *agentSettingsView // /settings/agents (obs_settings_agents.go)
+	Models     *modelsView        // /settings/models (obs_models.go), read-only
 	Review     *reviewView        // /settings/review (obs_settings_review.go)
 	Confirm    *setConfirm        // the confirm step of a reserved change on those pages
 	Machines   *setMachines       // /settings/machines (obs_settings_machines.go)
@@ -208,7 +209,7 @@ type consoleView struct {
 
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
-	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"review", "Review bot"},
+	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"models", "Models"}, {"review", "Review bot"},
 		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
 		{"keys", "API keys & secrets"}, {"notifications", "Notifications"}, {"audit", "Audit"}}
 }
@@ -342,6 +343,8 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: projects", cv), http.StatusOK)
 	case "/settings/agents":
 		s.getAgents(w, req, cv)
+	case "/settings/models":
+		s.getModels(w, req, cv)
 	case "/settings/review":
 		s.getReview(w, req, cv)
 	case "/settings/machines":
