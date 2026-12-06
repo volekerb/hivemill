@@ -63,7 +63,19 @@ var limitDefs = []struct {
 		{"max_waiting", "Runs waiting at one time", "Runs in CI, waiting to merge or held. Reached: no new run.", ""},
 		{"local_ci_jobs", "Local CI jobs per machine", "The rest queue.", ""},
 		{"mem_floor_mb", "Memory floor", "No new run while less memory than this is available.", "MB"},
-		{"disk_trim_pct", "Disk level that starts cleanup", "Above this, idle Go build caches are emptied.", "%"},
+		{"disk_trim_pct", "Disk level that starts cleanup", "Above this, idle Go build caches are emptied. Only increases here, so cleanup starts later.", "%"},
+	}},
+	{"local-ci", "Local CI resources", []limitDef{
+		{"local_ci_job_cpus", "CPUs reserved per CI job", "Used when Local CI jobs is auto. More reserved CPUs allow fewer jobs; only increases here.", ""},
+		{"local_ci_job_mem_gb", "Memory reserved per CI job", "Used when Local CI jobs is auto. More reserved memory allows fewer jobs; only increases here.", "GB"},
+		{"local_ci_jobs_max", "Automatic CI job cap", "Used when Local CI jobs is auto. Only decreases here.", ""},
+	}},
+	{"planner", "Planner queue and timing", []limitDef{
+		{"planner_queue_min", "Ready tasks wanted per project", "For each active goal. 0 disables this queue target; event-driven planning continues.", ""},
+		{"planner_min_gap_s", "Minimum time between planner wakes", "Owner answers and manual wakes bypass this delay. Only increases here; 0 means no delay. Uses the legacy wake gap until this key is saved.", "s"},
+		{"planner_ack_s", "Redeliver unanswered work after", "After three unacknowledged deliveries the planner may be restarted.", "s"},
+		{"planner_level_quiet_s", "Quiet period for repeated planner reasons", "Only increases here; 0 disables the quiet period. Disabling an active throttle stays in the boss chat.", "s"},
+		{"planner_busy_max_s", "Longest busy planner with work due", "Then restart it within the existing restart limit. Only decreases here. 0 means no timeout. You can set a timeout here when it is off; removing an active timeout stays in the boss chat.", "s"},
 	}},
 	{"patience", "Patience", []limitDef{
 		{"run_max_working_min", "Longest working time", "Per round. Then one resume; 30 minutes later the run fails as timed out.", "min"},
@@ -87,11 +99,25 @@ var limitDefs = []struct {
 	}},
 	{"housekeeping", "Housekeeping", []limitDef{
 		{"backup_interval", "Backup every", "Off: only when asked.", ""},
-		{"backup_keep", "Backups kept", "", ""},
-		{"worktree_keep_h", "Finished worktrees kept", "", "h"},
-		{"transcript_keep_d", "Transcripts kept before they are compressed", "", "d"},
+		{"backup_keep", "Backups kept", "Only increases here, to retain more backups.", ""},
+		{"worktree_keep_h", "Finished worktrees kept", "Only increases here, to keep worktrees longer.", "h"},
+		{"transcript_keep_d", "Transcripts kept before they are compressed", "Only increases here, to delay compression.", "d"},
 		{"clean_every_min", "Cleanup every", "", "min"},
-		{"go_cache_max_gb", "Go build cache cap", "", "GB"},
+		{"go_cache_max_gb", "Go build cache cap", "Only increases here; 0 or off disables cache trimming.", "GB"},
+		{"clean_attic_after_d", "Ended worktrees saved to attic after", "Dirty or unmerged worktrees are saved after this age. Only increases here; off leaves them in place indefinitely.", "d"},
+		{"clean_tmp_pressure_pct", "Temp disk level that starts cleanup", "Known build/test leftovers idle for two hours may be removed above this level. Only increases here; 0 or off disables this cleanup.", "%"},
+	}},
+	{"runtime", "Daemon and health", []limitDef{
+		{"pass_interval_s", "Time between daemon passes", "The running daemon reads this before its next wait.", "s"},
+		{"standby_check_days", "Check warm standby every", "Whole days, only decreases here. 0 disables checks; enabling is allowed, disabling stays in the boss chat. Requires a configured standby source.", "d"},
+		{"health_max_age_s", "Oldest healthy pass trusted", "Older successful passes make the health check fail. Only decreases here.", "s"},
+		{"goal_token_tally_s", "Refresh goal token totals every", "Scans local transcripts for cached token totals. 0 disables scans.", "s"},
+	}},
+	{"workflow", "Workflow limits", []limitDef{
+		{"task_workflows", "Tasks using workflows", "Read-only: changes how task sessions delegate work; change it in the boss chat.", ""},
+		{"task_workflow_agents", "Agents per workflow", "Read-only: changes task delegation capacity; change it in the boss chat.", ""},
+		{"task_goal", "Start task sessions with a goal", "Read-only: changes session behavior; change it in the boss chat.", ""},
+		{"task_goal_turns", "Turns per task goal", "Read-only: changes the task execution limit; change it in the boss chat.", ""},
 	}},
 }
 
@@ -131,7 +157,7 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 		grp := LimitGroup{ID: g.id, Name: g.name, Limits: []Setting{}}
 		for _, d := range g.defs {
 			def, known := Defaults[d.key]
-			raw := strings.TrimSpace(r.Store.Cfg(d.key))
+			raw := s.limitValue(d.key)
 			if raw == "" {
 				raw = def
 			}
