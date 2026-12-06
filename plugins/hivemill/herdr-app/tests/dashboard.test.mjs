@@ -659,13 +659,13 @@ test("button: Show them on stuck runs opens the Traces tab on this factory's nee
   assert.deepEqual(opened(), []);
 });
 
-test("button: Show them on failed runs opens the failed list, and on a down machine the look list", async () => {
+test("button: Show them on failed runs opens the failed list; a down machine has no button, it is under Resources", async () => {
   const t = await openTab();
   await t.press(`look-${FK()}-failed-go`);
   assert.deepEqual([t.dash.tab, t.dash.list], ["traces", "failed"]);
   t.dash.tab = "overview";
-  await t.press(`look-${FK()}-m-box-b-go`);
-  assert.deepEqual([t.dash.tab, t.dash.list], ["traces", "look"]);
+  assert.ok(G.find(t.tree(), `look-${FK()}-m-box-b`), "the down machine is still named");
+  assert.equal(G.find(t.tree(), `look-${FK()}-m-box-b-go`), null);
   assert.deepEqual(opened(), []);
 });
 

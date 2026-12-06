@@ -19,7 +19,7 @@ const pct = (v) => (v == null ? "–" : `${Math.round(Number(v))}%`);
 
 // A link to a page in the browser. Callers only offer it when there is an address; a failed open says so.
 async function openUrl(url) {
-  if (!url) return notify({ title: "Hivemill", body: "Set web_url on the factory in ~/.config/hivemill/dashboard.json to open its pages.", level: "info" });
+  if (!url) return;
   const r = await exec(window()?.platform === "macos" ? "open" : "xdg-open", [url]);
   if (r?.code) notify({ title: "Hivemill", body: `The browser did not open ${url}${r.stderr ? `: ${String(r.stderr).trim().slice(0, 120)}` : ""}`, level: "warning" });
 }
@@ -41,10 +41,8 @@ const plannerSpace = (v) => resolveSpace(v.factory.space, spaces());
 function showPlanner(v) {
   const sp = plannerSpace(v);
   if (sp) run("space.select", { id: sp.id });
-  else if (webUrl("/", v.factory)) openUrl(webUrl("/", v.factory));
+  else openUrl(webUrl("/", v.factory));
 }
-
-
 
 // Where an alert goes: the agent, the page that shows it, or the dashboard.
 function follow(a) {
@@ -287,13 +285,13 @@ export default class Dashboard extends View {
       const top = v.failed.groups.slice(0, 3).map((g) => `${g.n} ${clean(g.reason)}`).join(", ");
       lines.push({ id: "failed", strong: `${v.failed.n} run${v.failed.n === 1 ? "" : "s"} failed today.`, rest: ` ${top}${v.failed.groups.length > 3 ? ", and others" : ""}.`, list: "failed" });
     }
-    for (const m of v.machines.filter((x) => x.down)) lines.push({ id: `m-${m.name}`, strong: `Machine ${m.label} is down.`, rest: "", href: webUrl("/machines", v.factory), list: "look" });
+    for (const m of v.machines.filter((x) => x.down)) lines.push({ id: `m-${m.name}`, strong: `Machine ${m.label} is down.`, rest: " It is listed under Resources." });
     if (!lines.length) return null;
     return v_flex().child(this.heading(k, `Worth a look on ${v.label}`)).children(lines.map((l) =>
       h_flex().id(`look-${v.key}-${l.id}`).pb(6).gap(6).items_start().text_size(13)
         .child(div().flex_1().min_w(0).text_color(k.muted)
           .child(h_flex().flex_wrap().gap(0).child(div().font_semibold().text_color(k.fg).child(l.strong)).child(div().child(l.rest))))
-        .child(this.link(k, `look-${v.key}-${l.id}-go`, "Show them", (cx) => this.goTo(cx, "traces", v, l.list)))));
+        .when(Boolean(l.list), (el) => el.child(this.link(k, `look-${v.key}-${l.id}-go`, "Show them", (cx) => this.goTo(cx, "traces", v, l.list))))));
   }
 
   runsSection(k, v) {
@@ -495,6 +493,7 @@ export default class Dashboard extends View {
   // Show a view of a factory in this tab: no browser, no web address needed.
   goTo(cx, tab, v, list) {
     this.tab = tab;
+    this.shown = {};
     if (v) this.fac = v.key;
     if (list) this.list = list;
     this.askBoard(cx, true);

@@ -111,8 +111,8 @@ No button needs a browser address to act, and none does nothing without saying s
 | Button | What it does |
 |---|---|
 | Overview, Board, Traces, Spend | Switch the tab. |
-| Refresh | Asks every factory again; the header reads "refreshing…" until the next answer. |
-| Show them | Opens the Traces tab on that factory's list (needs a look, or failed today). |
+| Refresh | Asks every factory again; the header reads "refreshing…" until the next 15 s poll. |
+| Show them | Opens the Traces tab on that factory's list (needs a look, or failed today). A down machine has no button: it is named under Resources. |
 | All N runs | Opens the Traces tab on the Running list. |
 | Spend by day and task | Opens the Spend tab. |
 | A run, a Spend row, Open trace | Focuses the task's terminal when one is open, else shows its trace in the tab. |
