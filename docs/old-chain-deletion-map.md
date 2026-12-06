@@ -1725,3 +1725,24 @@ No database is opened. Tests use synthetic credentials only.
 Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
+
+### Native per-session credential setup
+
+`workercred.Prepare` creates private per-agent Git configuration and a `gh`
+wrapper under the selected account's state directory. Directory traversal uses
+owned, no-follow directory descriptors. Config and wrapper files are written
+atomically relative to those descriptors; an existing file symlink is replaced,
+not followed. Modes are 0700 for private directories/wrappers and 0600 for Git
+configuration. Only paths and commands are written, never token contents.
+
+Setup requires a valid token directly under the account's resolved
+`.config/factory` directory, absolute executable paths, an allowlist, a valid
+agent name, and absolute nonempty PATH entries. Returned environment values clear
+inherited token/askpass/config overrides and point to the worker files. Caller
+supplied identity values are quoted as Git configuration, and the wrapper uses
+shell-quoted command arguments. Tests parse the configuration with Git and run
+the wrapper against a harmless fake binary, including paths containing spaces.
+
+Role selection, identity lookup, local/remote setup invocation, launch preflight,
+and enforcing this environment in actual sessions remain to be integrated.
+The Python helper and its session tests are still required until that is done.
