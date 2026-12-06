@@ -294,6 +294,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	sdNotify("READY=1")
 	// an enabled planner's terminal exists before the first pass starts any session; wakes wait for that pass
 	started := r.plannerKeep(time.Now(), true, false)
+	bossTried := r.BossKeep(time.Now()) // the boss chat (on by default) opens when the factory starts
 	self, err := SelfBinary()
 	sum := ""
 	if err == nil {
@@ -333,6 +334,10 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		// keep the planner alive and wake it on events; a restart just tried is not retried at once (resume_max)
 		r.plannerKeep(time.Now(), !started, true)
 		started = false
+		if !bossTried { // reopen a lost boss chat (never a prompt or a key); an open just tried is not retried at once
+			r.BossKeep(time.Now())
+		}
+		bossTried = false
 		r.OtelTail(time.Now())  // otel_endpoint set: finished tasks go out as traces (never fails the pass)
 		r.WastePass(time.Now()) // waste reporting does not wake an agent
 		if r.BackupDue(time.Now()) {

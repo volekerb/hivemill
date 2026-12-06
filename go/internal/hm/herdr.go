@@ -100,7 +100,7 @@ func (r *Runner) HerdrNames() ([]HerdrSpace, error) {
 	if !hasPlanner && r.Store.Meta("planner") == "on" {
 		sessions = append(sessions, liveSession{name: PlannerName, role: "planner"})
 	}
-	if !hasBoss && r.Store.Meta("boss") == "on" {
+	if !hasBoss && r.bossOn() {
 		sessions = append(sessions, liveSession{name: BossName, role: BossName})
 	}
 	core := r.coreName()
