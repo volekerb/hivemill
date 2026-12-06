@@ -1758,6 +1758,10 @@ Removed five Python modules and their timing and scrub allowlist entries:
   Follow-up: if the native refresh/spawn path gains a per-project remote check,
   port the registered-clone, worktree, qa-clone, symlink, NUL byte, dot
   component, trailing newline, relative path, duplicate row and factory-row cases with it.
+  Follow-up: its two `email` lines in `ci/scrub_history_allowlist.txt` were removed
+  as the task asked, but the published history still holds those lines. If the
+  fresh_export history scan flags them, re-add the two hashes (the scan prints
+  them with `--show-line-hash`).
 
 ### Hermetic git and git hardening tests (T-2268)
 
