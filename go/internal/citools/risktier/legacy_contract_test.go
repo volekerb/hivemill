@@ -129,9 +129,21 @@ func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
 	}
 	root := repoRoot(t)
 	_, rerr := os.Stat(filepath.Join(root, "ci", "tier_rules.json"))
+	extless := false
 	for path, pats := range rules.SensitiveDefs {
 		if !reflect.DeepEqual(pats, defPatterns) {
 			t.Errorf("%s patterns %v, want %v", path, pats, defPatterns)
+		}
+		if !strings.HasPrefix(path, "bin/") {
+			t.Errorf("%s: shipped sensitive_defs must stay on the old CLI under bin/ until step 6", path)
+		}
+		before := "def cmd_judge(a):\n    return 1\n"
+		diff := map[string][2]string{path: {before, strings.Replace(before, "1", "2", 1)}}
+		if got, err := Tier(diff, []string{path}, 3, rules); got != "T3" || err != nil {
+			t.Errorf("%s: changed cmd_judge under shipped rules: %s %v, want T3", path, got, err)
+		}
+		if !strings.Contains(filepath.Base(path), ".") {
+			extless = true
 		}
 		if rerr != nil {
 			continue // go/ extracted alone: the protected files are outside it
@@ -139,5 +151,8 @@ func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
 			t.Errorf("%s: protected file missing (%v); remove its entry and update this test in the same change", path, err)
 		}
+	}
+	if !extless {
+		t.Error("shipped sensitive_defs lost its extensionless entry (the old CLI launcher)")
 	}
 }
