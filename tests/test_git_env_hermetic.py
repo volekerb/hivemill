@@ -142,7 +142,7 @@ class RemoteGuardTest(unittest.TestCase):
     def test_inert_remote_opt_in_only_in_the_url_parsing_modules(self):
         users = sorted(p.name for p in TESTS.glob("test_*.py") if p.name != Path(__file__).name
                        and "inert_remote=True" in p.read_text())
-        self.assertEqual(users, ["test_git_hardening.py", "test_project_remote.py", "test_public_repo_safety.py"])
+        self.assertEqual(users, ["test_git_hardening.py", "test_public_repo_safety.py"])
 
     def test_inert_remote_does_not_excuse_a_network_push(self):
         import harness

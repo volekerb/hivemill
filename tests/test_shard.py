@@ -91,11 +91,14 @@ class PackTest(unittest.TestCase):
         timings = shard.load_timings()
         self.assertTrue(timings, "ci/shard_timings.json is empty; regenerate it (docs/tests-and-ci.md)")
         w = shard.weights(mods, timings)
-        self.assert_packed(w, self.loads(shard.pack(mods, 10, timings), w))
+        bins = shard.pack(mods, 10, timings)
+        self.assert_packed(w, self.loads(bins, w), bins)
 
-    def assert_packed(self, w, loads):
+    def assert_packed(self, w, loads, bins=None):
         """Pack rule for 10 shards. A module bigger than total/10*1.15 must sit alone on a shard, and the
         other 9 shards must still pack within 15% of their own mean (no flat max(limit, largest) bound).
+        With bins given, a shard over that bound passes only when it is the second-biggest module alone; the
+        other 8 shards must then pack within 15% of their own mean.
         Split-by-id modules (T-1168) are excluded from the greedy loads but listed on every shard; only the
         remaining modules are checked for the 15% bound."""
         keys = list(w.keys())
@@ -116,7 +119,20 @@ class PackTest(unittest.TestCase):
             return
         self.assertAlmostEqual(max(loads), biggest, msg="big module shares its shard: %s" % loads)
         rest = sorted(loads)[:-1]
-        self.assertLessEqual(max(rest), (total_w - biggest) / 9 * 1.15, loads)
+        cut = (total_w - biggest) / 9 * 1.15
+        if bins is not None and max(rest) > cut:
+            # A second-biggest module over the 9-shard bound cannot be split: it may sit alone (zero-weight modules
+            # aside), and the other 8 shards are bound on their own. Ties break by name, and a bin is matched by the
+            # set of weighted modules it holds, so equal weights cannot swap big and sec.
+            big = max(w, key=lambda m: (w[m], m))
+            sec = max((m for m in w if m != big), key=lambda m: (w[m], m))
+            heavy = [frozenset(m for m in b if w[m] > 0) for b in bins]
+            self.assertGreater(w[sec], cut, "over-bound shard, but the second-biggest module fits the bound: %s" % loads)
+            self.assertIn(frozenset([sec]), heavy, "over-bound shard is not the second-biggest module alone: %s" % bins)
+            others = [sum(w[m] for m in b) for b, h in zip(bins, heavy) if h not in (frozenset([big]), frozenset([sec]))]
+            self.assertLessEqual(max(others), (total_w - biggest - w[sec]) / 8 * 1.15, loads)
+            return
+        self.assertLessEqual(max(rest), cut, loads)
 
     def test_oversize_rule_goes_red_on_unbalanced_rest_or_shared_big_shard(self):
         w = {"test_big.py": 100.0}
@@ -126,6 +142,27 @@ class PackTest(unittest.TestCase):
             self.assert_packed(w, [110.0] + [10.0] * 8 + [0.0])
         with self.assertRaises(AssertionError):  # rest unbalanced: 40 > 90/9*1.15 = 11.5
             self.assert_packed(w, [100.0, 40.0] + [5.0] * 8)
+        lone = dict(w, **{"test_s0.py": 13.0, "test_s1.py": 7.0})  # 13 > 90/9*1.15, but it is one module alone
+        bins = [[m] for m in sorted(lone)]  # 10 modules, 10 shards
+        self.assert_packed(lone, self.loads(bins, lone), bins)
+        zero = dict(lone, **{"test_zero.py": 0.0})  # a zero-weight module beside sec changes nothing
+        zbins = [b + ["test_zero.py"] if b == ["test_s0.py"] else b for b in bins]
+        self.assert_packed(zero, self.loads(zbins, zero), zbins)
+        with self.assertRaises(AssertionError):  # without bins a lone module gets no exemption
+            self.assert_packed(lone, self.loads(bins, lone))
+        shared = dict(lone, **{"test_s1.py": 6.0, "test_s2.py": 1.0})  # the second-biggest shares its shard
+        bins = [["test_big.py"], ["test_s0.py", "test_s2.py"]] + [["test_s%d.py" % i] for i in (1, 3, 4, 5, 6, 7, 8)] + [[]]
+        with self.assertRaisesRegex(AssertionError, "not the second-biggest module alone"):
+            self.assert_packed(shared, self.loads(bins, shared), bins)
+        fits = dict(w, **{"test_s0.py": 11.0})  # second 11 <= 91/9*1.15: no exemption, 20 on one shard fails
+        bins = [["test_big.py"], ["test_s0.py"], ["test_s1.py", "test_s2.py"]] + [["test_s%d.py" % i] for i in range(3, 9)] + [[]]
+        with self.assertRaisesRegex(AssertionError, "fits the bound"):
+            self.assert_packed(fits, self.loads(bins, fits), bins)
+        uneven = {"test_big.py": 100.0, "test_second.py": 40.0}
+        uneven.update({"test_s%d.py" % i: 5.0 for i in range(8)})  # the lone second does not excuse the other 8
+        bins = [["test_big.py"], ["test_second.py"], ["test_s%d.py" % i for i in range(8)]] + [[]] * 7
+        with self.assertRaises(AssertionError):
+            self.assert_packed(uneven, self.loads(bins, uneven), bins)
         small = {"test_s%d.py" % i: 10.0 for i in range(10)}  # biggest <= limit: plain bound still applies
         self.assert_packed(small, [10.0] * 10)
         with self.assertRaises(AssertionError):

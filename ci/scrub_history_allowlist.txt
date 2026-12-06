@@ -57,8 +57,6 @@ tests/test_advisor_deny.py:generic-secret:81c69f3c9bf73a6537cf84ac4e06c5a6bd6b65
 tests/test_context_baseline.py:generic-secret:25d8e8f9f212cdc3fcdd1f4a8d9c396010e294b34d10e2fa1e72be7ba1eecbf6  # fake sentinel secret fixture asserted not to leak
 tests/test_context_per_pr.py:generic-secret:979355e18b80b314a0bf8e4dedb9f3d60693fa52c861342499b39caf6c455e83  # fake sentinel secret fixture asserted not to leak
 tests/test_freshbox_test.py:generic-secret:d92846bd8dcb94200d08b635f76824aed04284c904041a5d6f2c82c9359895d1  # fake sentinel secret fixture asserted not to leak
-tests/test_project_remote.py:email:0ec944a328215c6b864b674bbfdaff56330a7d6311ca9d6af3c6287de2666c92  # fake example-org remote URLs the guard must classify
-tests/test_project_remote.py:email:39e0e1d4fabacb7afdb51e4b67389e6d0d6f926aab7c46182f8217b47eaae240  # fake example-org remote URLs the guard must classify
 tests/test_public_repo_safety.py:home-path:3ee1450024631d6fd5d106195267eb18de8a2dec1550b8f9f4d4feb7aa8df6aa  # fake fixture values (example mail, home path, remote URLs) the guard must catch
 tests/test_public_repo_safety.py:email:91f221afc6b1bfae7beb92830dec077fbb778ad9cf6cfa8c3b948b373ed4ed0b  # fake fixture values (example mail, home path, remote URLs) the guard must catch
 tests/test_public_repo_safety.py:email:7103eb332b8237dfe5591a0a36b2e239583f6d55fb55e79433b6270f275b95f5  # fake fixture values (example mail, home path, remote URLs) the guard must catch
