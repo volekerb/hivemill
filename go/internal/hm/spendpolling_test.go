@@ -175,6 +175,11 @@ func TestSpendPollingJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body := obsGet(t, h, "/api/obs/spend")
+	if code != 200 || !strings.Contains(body, "Still reading the transcripts") {
+		t.Fatalf("first spend request must return a pending estimate: %d %s", code, body)
+	}
+	waitPollingReads(t, h.(*obsServer))
+	code, body = obsGet(t, h, "/api/obs/spend")
 	if code != 200 || !strings.Contains(body, `"tool":"Bash gh"`) && !strings.Contains(body, `"tool": "Bash gh"`) {
 		t.Errorf("/api/obs/spend = %d %s", code, body)
 	}
