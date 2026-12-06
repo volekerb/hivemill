@@ -1,5 +1,5 @@
 {{define "quality"}}{{with .QualityPg}}
-<div class="phead"><p>Is the work getting better? The last {{.Days}} days{{if $.PFilter}} of {{$.PFilter}}{{end}}, each number against the {{.Days}} days before.{{if .NoPrev}} No PR merged in those days, so there is no change to show yet.{{end}}</p></div>
+<div class="phead"><p>Is the work getting better? {{$.RangeText}}{{if $.PFilter}} of {{$.PFilter}}{{end}}, each number against the {{.Days}} days before.{{if .NoPrev}} No PR merged in those days, so there is no change to show yet.{{end}}</p></div>
 <div class="stats">
 {{range .Tiles}}<div class="stat"><span class="k">{{.Label}}</span>{{if .Gauge}}{{.Gauge}}{{else}}<span class="v">{{.Value}}</span>{{end}}<span class="sub">{{.Sub}}</span>{{if .Delta}}<span class="sub{{if .Class}} {{.Class}}{{end}}">{{.Delta}}</span>{{end}}</div>
 {{end -}}
@@ -27,7 +27,7 @@
 </section>
 <h2 id="q-weeks">Rejections per week ({{.WeekTotal}} in {{len .Weeks}} weeks)</h2>
 {{if .Chart -}}
-<p class="takeaway">The most in one week: {{.WeekPeak.N}}, in the week starting {{insDay .WeekPeak.Day "2 Jan"}}. Gate, CI, judge and review together; weeks start on Monday (UTC).</p>
+<p class="takeaway">The most in one week: {{.WeekPeak.N}}, in the week starting {{insDay .WeekPeak.Day "2 Jan"}}. Gate, CI, judge and review together; weeks start on Monday (UTC).{{if $.Range.Custom}} Context includes {{len .Weeks}} weeks through {{$.Range.To}}; the final week stops on that date.{{end}}</p>
 {{.Chart}}
 <details><summary>Rejections per week as a table</summary>
 <div class="scroll" tabindex="0" role="region" aria-label="Rejections per week values"><table class="fit">
@@ -37,7 +37,7 @@
 </table></div>
 </details>
 {{- else -}}
-<p class="empty">No rejection in the last {{len .Weeks}} weeks, so there is no chart.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
+<p class="empty">No rejection in {{if $.Range.Custom}}the {{len .Weeks}} weeks ending {{$.Range.To}}{{else}}the last {{len .Weeks}} weeks{{end}}, so there is no chart.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
 {{- end}}
 <section class="panel" aria-labelledby="q-projects">
 <div class="ph"><h2 id="q-projects">By project</h2><span class="n">{{len .Projects}}</span></div>
@@ -48,7 +48,7 @@
 {{end -}}
 </table></div>
 {{- else -}}
-<p class="empty pb">No project merged or was sent back in the last {{.Days}} days.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
+<p class="empty pb">No project merged or was sent back in {{$.RangePeriod}}.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
 {{- end}}
 </section>
 <section class="panel" aria-labelledby="q-churn">

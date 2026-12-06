@@ -103,7 +103,7 @@
   </div>
   {{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}</a>{{end}}{{end}}
   <span class="rendered">rendered {{.Now}}</span>
-  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (eq .Kind "tasks") (eq .Kind "goals") .HubOnly)}}<details class="filters"><summary>Filters <span class="n{{if or .F.Machine .F.Harness (ne .Days 30)}} on{{end}}">{{.Days}} days{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
+  {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (and (eq .Kind "tasks") .TasksPg.Any) (eq .Kind "goals") .HubOnly)}}<details class="filters"{{if .RangeErr}} open{{end}}><summary>Filters <span class="n{{if or .F.Machine .F.Harness .RangeOn}} on{{end}}">{{if .DateFilters}}{{.RangeText}}{{else}}{{.Days}} days{{end}}{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
     {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
     {{if .Project}}<input type="hidden" name="p" value="{{.Project}}">{{end}}
@@ -113,16 +113,19 @@
     {{if .SpendPg}}<input type="hidden" name="by" value="{{.SpendPg.By}}">{{end}}
     {{if and .Tab (ne .Tab "look")}}<input type="hidden" name="tab" value="{{.Tab}}">{{end}}
     {{if .Theme}}<input type="hidden" name="theme" value="{{.Theme}}">{{end}}
+    {{range .RangeErrorKeep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
     {{range .Keep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
-    <label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>
+    {{if .DateFilters}}{{template "date-range" .}}{{else}}<label for="f-days">Range</label><select id="f-days" name="days">{{range .Ranges}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>Last {{.}} days</option>{{end}}</select>{{end}}
     <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
     <label for="f-harness">Harness</label><select id="f-harness" name="harness"><option value="">All harnesses</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
-    <p class="act">{{if or .F.Machine .F.Harness (ne .Days 30)}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
+    <p class="act">{{if or .F.Machine .F.Harness .RangeOn}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
     <p class="hint">The project is picked in the left rail.</p>
   </form></details>
   {{end}}<span class="theme" role="group" aria-label="Theme: {{or .Theme "auto"}}" data-current="{{or .Theme "auto"}}"><a href="{{.ThemeQ "auto"}}">auto</a><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
 <div class="view">
+{{if and .DateFilters (not .RangeErr)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
+{{if .RangeErr}}<p class="bad" role="alert">No results loaded. {{.RangeErr}} Correct the dates in Filters or choose a preset.</p>{{end}}
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p>{{end}}
 {{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p></section>{{end}}
 {{if eq .Kind "hub"}}{{template "hub" .}}{{end}}
@@ -143,3 +146,12 @@
 </div>
 </body>
 </html>
+
+{{define "date-range"}}
+<div class="range-presets" role="group" aria-label="Date range presets">{{range .Ranges}}<a href="{{$.PresetQ .}}"{{if and (not $.Range.Custom) (not $.RangeErr) (eq . $.Days) (ne $.PresetDays "")}} aria-current="true"{{end}}>Last {{.}} days</a>{{end}}{{if eq .Path "/tasks"}}<a href="{{.PresetQ 0}}">All activity</a>{{end}}</div>
+{{if .PresetDays}}<input type="hidden" name="days" value="{{.PresetDays}}">{{end}}
+<label for="f-from">From</label><input id="f-from" type="date" name="from" value="{{.Range.From}}" aria-describedby="range-help{{if .RangeErr}} range-error{{end}}"{{if .RangeErr}} aria-invalid="true"{{end}}>
+<label for="f-to">To</label><input id="f-to" type="date" name="to" value="{{.Range.To}}" aria-describedby="range-help{{if .RangeErr}} range-error{{end}}"{{if .RangeErr}} aria-invalid="true"{{end}}>
+<p id="range-help" class="hint">Custom dates include both days (UTC), up to 366 days. A preset clears the dates.</p>
+{{if .RangeErr}}<p id="range-error" class="range-error bad">{{.RangeErr}}</p>{{end}}
+{{end}}

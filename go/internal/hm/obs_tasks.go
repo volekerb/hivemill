@@ -477,6 +477,9 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 		if needle != "" && !strings.Contains(strings.ToLower(r.Task), needle) && !strings.Contains(strings.ToLower(r.Title), needle) {
 			continue
 		}
+		if (p.Range.Custom() || q.Get("days") != "") && !o.inRange(parseTS(r.Updated), p.Days) {
+			continue
+		}
 		scope = append(scope, r)
 	}
 	tp.Goals = setKeys(goals)
@@ -502,7 +505,7 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 		}
 	}
 	tp.TasksTable = p.taskTable(shown, "/tasks", base, "tasks")
-	for _, on := range []bool{p.PFilter != "", tp.Goal != "", p.F.Machine != "", p.F.Harness != ""} {
+	for _, on := range []bool{p.PFilter != "", tp.Goal != "", p.F.Machine != "", p.F.Harness != "", p.RangeOn()} {
 		if on {
 			tp.FilterN++
 		}
@@ -522,7 +525,7 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 		return out
 	}
 	tp.Search = keep("status", tp.Status, "g", tp.Goal, "sort", base["sort"], "dir", base["dir"], "project", p.PFilter,
-		"machine", p.F.Machine, "harness", p.F.Harness, "theme", p.Theme)
+		"machine", p.F.Machine, "harness", p.F.Harness, "theme", p.Theme, "from", p.Range.From, "to", p.Range.To, "days", p.PresetDays())
 	tp.Popover = keep("status", tp.Status, "q", tp.Query, "sort", base["sort"], "dir", base["dir"], "theme", p.Theme)
 	return tp
 }

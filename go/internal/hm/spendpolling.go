@@ -54,6 +54,10 @@ type PollingReport struct {
 // SpendPolling attributes the polling $ of the runs that ended since since (project "" = every project) to tool
 // calls, most expensive first; top > 0 keeps that many tools.
 func (r *Runner) SpendPolling(since time.Time, project string, top int) (*PollingReport, error) {
+	return r.spendPollingRange(since, time.Time{}, project, top)
+}
+
+func (r *Runner) spendPollingRange(since, until time.Time, project string, top int) (*PollingReport, error) {
 	runs, err := r.Store.Runs()
 	if err != nil {
 		return nil, err
@@ -64,7 +68,7 @@ func (r *Runner) SpendPolling(since time.Time, project string, top int) (*Pollin
 	for i := range runs {
 		run := &runs[i]
 		at := parseTS(or(run.Ended, run.Merged))
-		if Active(run.State) || run.State == Held || at.Before(since) || !projectMatches(project, run.Project) {
+		if Active(run.State) || run.State == Held || at.Before(since) || !until.IsZero() && !at.Before(until) || !projectMatches(project, run.Project) {
 			continue
 		}
 		sess, err := r.Store.Sessions(run.Task)
@@ -153,7 +157,14 @@ type pollRead struct {
 // background, one at a time, and a request that cannot wait gets the previous table. The note says why there is no
 // table, or why the table is an earlier read.
 func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingReport, string) {
+	return s.pollingByToolRange(since, time.Time{}, project)
+}
+
+func (s *obsServer) pollingByToolRange(since, until time.Time, project string) (*PollingReport, string) {
 	key := since.UTC().Format(time.RFC3339) + " " + project
+	if !until.IsZero() {
+		key = "custom " + since.UTC().Format(time.RFC3339Nano) + " " + until.UTC().Format(time.RFC3339Nano) + " " + project
+	}
 	s.pollMu.Lock()
 	if s.polls == nil {
 		s.polls = map[string]*pollRead{}
@@ -190,7 +201,7 @@ func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingRepo
 		done := make(chan struct{})
 		p.done = done
 		go func() {
-			rep, err := s.r.SpendPolling(since, project, pollingTools)
+			rep, err := s.r.spendPollingRange(since, until, project, pollingTools)
 			s.pollScan.Unlock()
 			s.pollMu.Lock()
 			defer s.pollMu.Unlock()

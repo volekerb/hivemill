@@ -8,6 +8,7 @@
 <label for="tk-q">Search</label><input id="tk-q" type="search" name="q" value="{{.Query}}" size="20" placeholder="id or words of the title"><button type="submit">Search</button></form>
 <details class="filters"><summary>Filters <span class="n{{if .FilterN}} on{{end}}">{{if .FilterN}}{{.FilterN}} on{{else}}none on{{end}}</span></summary>
 <form method="get" action="/tasks">{{range .Popover}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+{{template "date-range" $}}
 <label for="tk-project">Project</label><select id="tk-project" name="project"><option value="">All projects</option>{{range $.Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select>
 <label for="tk-goal">Goal</label><select id="tk-goal" name="g"><option value="">All goals</option>{{range .Goals}}<option{{if eq . $.TasksPg.Goal}} selected{{end}}>{{.}}</option>{{end}}</select>
 <label for="tk-machine">Machine</label><select id="tk-machine" name="machine"><option value="">All machines</option>{{range $.Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>

@@ -286,6 +286,8 @@ type obsPage struct {
 	Title      string
 	Crumbs     []crumb
 	F          ObsFilter
+	Range      obsDateRange
+	RangeErr   string
 	Days       int
 	Machines   []string
 	Harnesses  []string
@@ -342,7 +344,13 @@ func (p *obsPage) Q(path string, kv ...string) string {
 	if p.F.Harness != "" {
 		v.Set("harness", p.F.Harness)
 	}
-	if p.Days != 30 {
+	if p.Range.From != "" {
+		v.Set("from", p.Range.From)
+	}
+	if p.Range.To != "" {
+		v.Set("to", p.Range.To)
+	}
+	if !p.Range.Custom() && (p.Days != 30 || p.path == "/tasks" && p.Sel.Get("days") != "") {
 		v.Set("days", strconv.Itoa(p.Days))
 	}
 	if p.PFilter != "" {
@@ -352,6 +360,10 @@ func (p *obsPage) Q(path string, kv ...string) string {
 		v.Set("theme", p.Theme)
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i] == "days" {
+			v.Del("from")
+			v.Del("to")
+		}
 		v.Set(kv[i], kv[i+1])
 	}
 	if len(v) == 0 {
@@ -374,6 +386,9 @@ func (p *obsPage) ThemeQ(theme string) string {
 // Ranges are the time ranges of the header (days), plus the current one.
 func (p *obsPage) Ranges() []int {
 	out := []int{7, 30, 90}
+	if p.Range.Custom() || p.RangeErr != "" {
+		return out
+	}
 	for _, d := range out {
 		if d == p.Days {
 			return out
@@ -699,6 +714,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if days <= 0 || days > 3650 {
 		days = 30
 	}
+	rng, rangeErr := parseObsRange(q)
+	if rangePage(req.URL.Path) && rangeErr == nil && rng.Custom() {
+		days = rng.days()
+	}
 	o, srcs, err := s.load(f)
 	if err != nil {
 		s.loadFail(w, req, err)
@@ -713,6 +732,19 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
 	}
+	p.Range = rng
+	if rangePage(req.URL.Path) {
+		o.dateRange = rng
+		if rangeErr != nil {
+			p.RangeErr = rangeErr.Error()
+			if strings.HasPrefix(req.URL.Path, "/api/") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": p.RangeErr})
+				return
+			}
+		}
+	}
 	p.Theme = pageTheme(w, req)
 	pset := map[string]bool{}
 	for _, t := range o.Tasks {
@@ -724,6 +756,12 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	code := http.StatusOK
+	if p.RangeErr != "" {
+		p.Kind, p.Section, p.Title = "range-error", strings.TrimPrefix(p.path, "/"), map[string]string{"/spend": "Spend & tokens", "/flow": "Flow", "/quality": "Quality", "/changelog": "Changelog", "/tasks": "Tasks"}[p.path]
+		p.Rail = s.rail(p)
+		renderObs(w, req, s.tmpl, p, http.StatusBadRequest)
+		return
+	}
 	switch req.URL.Path {
 	case "/all":
 		if s.hub == nil {
@@ -744,12 +782,16 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.SpendPg.Limits, p.SpendPg.Waste = s.r.spendLimits(o, p.PFilter), s.r.spendWaste(o.Now)
 		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
-			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
+			since := o.rangeStart(days)
+			if o.dateRange.Custom() {
+				since = o.dateRange.start
+			}
+			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByToolRange(since, o.dateRange.end, p.PFilter)
 		} else {
 			p.SpendPg.PollingNote = "Only this machine's Claude Code transcripts are read: not shown for this filter."
 		}
 		if req.URL.Path == "/api/obs/spend" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "spend": p.SpendPg})
 			return
 		}
 	case "/flow", "/api/obs/flow":
@@ -758,7 +800,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.FlowPg.Banners = p.FlowPg.roundsBanners(cfgInt(s.r.Store, "obs_banner_rounds_pct"))
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "flow": p.FlowPg})
 			return
 		}
 	case "/quality", "/changelog", "/api/obs/quality", "/api/obs/changelog":

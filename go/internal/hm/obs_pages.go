@@ -164,7 +164,7 @@ func dayList(now time.Time, days int) []string {
 // BuildFlow is the Flow page over the last days days and one project (empty = all).
 func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: StuckAfter.String(), GuardBlocks: map[string]int{}, Wider: widerRange(days)}
-	wN := windowStart(o.Now, days)
+
 	perDay := map[string]int{}
 	keys := make([]string, 0, len(o.Tasks))
 	for k := range o.Tasks {
@@ -177,11 +177,11 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 			continue
 		}
 		for _, e := range t.Events {
-			if e.Event == "run.guard_block" && evTime(e).After(wN) {
+			if e.Event == "run.guard_block" && o.inRange(evTime(e), days) {
 				class, _ := e.Data["class"].(string)
 				p.GuardBlocks[class]++
 			}
-			if e.Event == "pr.merged" && evTime(e).After(wN) {
+			if e.Event == "pr.merged" && o.inRange(evTime(e), days) {
 				perDay[evTime(e).UTC().Format("2006-01-02")]++
 				p.Merged++
 			}
@@ -193,7 +193,7 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 		if f.LongPct > 0 {
 			p.Long = append(p.Long, f)
 		}
-		if parseTS(t.Last).After(wN) {
+		if o.inRange(parseTS(t.Last), days) {
 			p.Tasks = append(p.Tasks, f)
 			if t.PR != "" {
 				p.PRs++
@@ -207,7 +207,7 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 	sort.SliceStable(p.Stuck, func(i, j int) bool { return p.Stuck[i].AgeSec > p.Stuck[j].AgeSec })
 	sort.SliceStable(p.Long, func(i, j int) bool { return p.Long[i].WorkingSec > p.Long[j].WorkingSec })
 	var bars []chartBar
-	list := dayList(o.Now, days)
+	list := dayList(o.rangeDay(), days)
 	for _, d := range list {
 		p.MergedByDay = append(p.MergedByDay, DayCount{d, perDay[d]})
 		if perDay[d] >= p.Peak.N {
@@ -331,7 +331,7 @@ type SpendPage struct {
 	Limits *SpendLimits `json:"limits"`
 	// Waste is the last `hivemill waste` report (the server fills it).
 	Waste *SpendWaste `json:"waste"`
-	// TodayUSD is the last day of Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
+	// TodayUSD is the cost on the current UTC date, if that date is in Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
 	// it (0 with none merged). Sessions is the sum of the rows' sessions.
 	TodayUSD     float64 `json:"today_usd"`
 	MergedPRs    int     `json:"merged_prs"`
@@ -440,14 +440,14 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		by = "goal"
 	}
 	p := &SpendPage{Days: days, By: by, Wider: widerRange(days)}
-	wN := windowStart(o.Now, days)
+
 	merged := map[string]int{}  // row key -> PRs merged in the range by its tasks
 	for _, t := range o.Tasks { // merged PRs in the range, counted as the Flow page counts them
 		if t.Row.Eval || !projectMatches(project, t.Project) {
 			continue
 		}
 		for _, e := range t.Events {
-			if e.Event == "pr.merged" && evTime(e).After(wN) {
+			if e.Event == "pr.merged" && o.inRange(evTime(e), days) {
 				p.MergedPRs++
 				if k := spendTaskKey(by, t); k != "" {
 					merged[k]++
@@ -457,7 +457,7 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 	}
 	pm := map[[2]string]*SpendPM{}
 	byDay := map[string]*SpendDay{}
-	list := dayList(o.Now, days)
+	list := dayList(o.rangeDay(), days)
 	for _, d := range list {
 		byDay[d] = &SpendDay{Day: d}
 	}
@@ -471,7 +471,7 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 	for _, id := range ids {
 		s := o.Sessions[id]
 		at := parseTS(s.Start)
-		if !o.Filter.onMachine(s.Machine) || !at.After(wN) || !projectMatches(project, s.Project) {
+		if !o.Filter.onMachine(s.Machine) || !o.inRange(at, days) || !projectMatches(project, s.Project) {
 			continue
 		}
 		if d := byDay[at.UTC().Format("2006-01-02")]; d != nil {
@@ -579,7 +579,9 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		p.Daily = append(p.Daily, *x)
 		bars = append(bars, chartBar{Day: d, Vals: []float64{x.Task, x.Judge, x.Planner}})
 		toks = append(toks, chartBar{Day: d, Vals: []float64{float64(x.CacheRead), float64(x.CacheWrite), float64(x.Input + x.Output)}})
-		p.TodayUSD = x.Task + x.Judge + x.Planner
+		if d == o.Now.UTC().Format("2006-01-02") {
+			p.TodayUSD = x.Task + x.Judge + x.Planner
+		}
 	}
 	if p.MergedPRs > 0 {
 		p.PerMergedUSD = p.Total / float64(p.MergedPRs)
@@ -789,7 +791,7 @@ func (o *Obs) proofTime(rows []sourceLine, from time.Time) {
 func projectKeyLabel(p string) string { return or(p, NoProject) }
 
 // Top reports whether the page is a top section (now, spend, flow, machines) rather than a drill-down or a not-found page.
-func (p *obsPage) Top() bool { return p.Kind == p.Section }
+func (p *obsPage) Top() bool { return p.Kind == p.Section || p.Kind == "range-error" }
 
 // Current reports whether the sidebar entry for section s is the page being shown; task and session details stay under Tasks.
 func (p *obsPage) Current(s string) bool {

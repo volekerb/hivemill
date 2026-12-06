@@ -48,7 +48,7 @@
 </section>{{end}}
 
 <div class="stats">
-<div class="stat"><span class="k">Cost in {{.Days}} days</span><span class="v spend-total">{{usd .Total}}</span><span class="sub">{{if .Pending}}<span class="warn">Sessions with no cost yet: {{.Pending}}.</span>{{else}}{{usd .TodayUSD}} today (UTC){{end}}</span></div>
+<div class="stat"><span class="k">Cost in {{.Days}} days</span><span class="v spend-total">{{usd .Total}}</span><span class="sub">{{if .Pending}}<span class="warn">Sessions with no cost yet: {{.Pending}}.</span>{{else}}{{if $.Range.Custom}}Sessions starting in the selected dates{{else}}{{usd .TodayUSD}} today (UTC){{end}}{{end}}</span></div>
 <div class="stat"><span class="k">Tokens in {{.Days}} days</span><span class="v">{{tokens .Tokens.Tokens}}</span><span class="sub">{{.Sessions}} session{{if ne .Sessions 1}}s{{end}}</span></div>
 <div class="stat"><span class="k">Cost per merged PR</span><span class="v">{{if .MergedPRs}}{{usd .PerMergedUSD}}{{else}}none merged{{end}}</span><span class="sub">{{.MergedPRs}} merged</span></div>
 <div class="stat"><span class="k">Cache read share</span><span class="v">{{.CacheShare}}</span><span class="sub">of all tokens</span></div>

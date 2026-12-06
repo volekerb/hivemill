@@ -781,3 +781,12 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
 .setting-editor { display:block; margin-top:var(--sp2); }
 .setting-editor a { display:inline-flex; align-items:center; min-height:var(--sp5); font-size:var(--t-s); }
 @media (max-width:680px) { .setting-editor a, .review-timing input, .review-timing button, .limit-settings input, .limit-settings button { min-height:var(--row); } }
+
+/* UTC date filters share the existing filter popover and touch targets. */
+.range-presets { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:var(--sp2); }
+.range-presets a { display:inline-flex; align-items:center; min-height:24px; }
+.range-presets a[aria-current] { color:var(--text); font-weight:600; text-decoration:none; }
+details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--ctl); }
+.range-error { grid-column:1 / -1; margin:0; }
+.range-note { color:var(--text-2); margin:0 0 var(--sp4); }
+@media (max-width:640px) { .range-presets a, details.filters input[type="date"] { min-height:36px; } }
