@@ -75,6 +75,7 @@ func TestBossKeepExplicitOffNeverOpens(t *testing.T) {
 
 func TestBossKeepRestartsLostTerminalWithinCap(t *testing.T) {
 	r, s, f := bossRunner(t)
+	saveTranscript(t, r, "sid-1")
 	_ = s.SetCfg("resume_max", "2")
 	now := time.Now()
 	f.terms = []Terminal{{Name: BossName, State: "live", Agent: "claude-code", Status: "idle"}}
