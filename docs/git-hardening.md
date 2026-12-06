@@ -9,7 +9,7 @@ Every git call goes through `git_run` / `git_argv` (`_git`, `_git_rc` and `_git_
 
 and sets `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`. `gh pr merge`, which runs git itself, gets the same through `GIT_CONFIG_COUNT`. `protocol.allow=never` with only https allowed closes `git://`, `ssh`, `ext::` and remote helpers, so `core.gitProxy` (which only `git://` uses) can never run, including through `url.<x>.insteadOf` rewrites.
 
-`protocol.file.allow` is `never` under the live `FACTORY_HOME` and `always` under any other (temp) home, so tests with local bare remotes keep working. It depends only on `HOME` vs the live path; there is no env var or option to flip it. `tests/test_verdict_carry.py` fails if a literal `"git"` argv appears anywhere else in `bin/factory`.
+`protocol.file.allow` is `never` under the live `FACTORY_HOME` and `always` under any other (temp) home, so tests with local bare remotes keep working. It depends only on `HOME` vs the live path; there is no env var or option to flip it. The Python lint that refused a literal `"git"` argv elsewhere in `bin/factory` was retired with the legacy CLI tests.
 
 ## (b) Repo-scope allow-list guard
 Before every privileged git operation (tick sync and export, judge carry check and merge, `prepare_worktree`, `clean`'s fetch) `git_config_refusal(repo)` reads, **without includes**, `git config --file` on `<common-dir>/config`, every `<common-dir>/worktrees/*/config.worktree` and the target worktree's `config.worktree`. It refuses when:

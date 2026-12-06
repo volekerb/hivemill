@@ -19,10 +19,13 @@ func plantedRepo(t *testing.T) (r *Runner, repo, marker string) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	// An inherited GIT_ALLOW_PROTOCOL would override protocol.allow, and an inherited GIT_DIR (a hook, `rebase -x`)
 	// would point the plain-git setup below at the developer's own repository. t.Setenv registers the restore.
-	for _, k := range []string{"GIT_ALLOW_PROTOCOL", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
+	// Inherited -c settings (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT) or GIT_TEMPLATE_DIR would break the plain-git controls.
+	for _, k := range []string{"GIT_ALLOW_PROTOCOL", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
+	t.Setenv("LC_ALL", "C") // the transport test matches git's English refusal text
 	r, _ = testRunner(t, "")
 	repo = t.TempDir()
 	marker = filepath.Join(t.TempDir(), "marker")
@@ -122,6 +125,7 @@ func TestRunnerGitIgnoresInheritedGitDir(t *testing.T) {
 	}
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
 	if rc, _, errs := RealTools(r.Env).Git(repo, "config", "zz.key", "here"); rc != 0 {
 		t.Fatalf("git config: rc %d: %s", rc, errs)
 	}
