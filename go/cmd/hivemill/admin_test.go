@@ -46,6 +46,9 @@ func TestInitThenProjectGoalTask(t *testing.T) {
 	if out := c.ok("init"); !strings.Contains(out, "checked "+filepath.Join(home, "db", "factory.db")) {
 		t.Errorf("second init: %q", out)
 	}
+	if out := c.ok("init"); !strings.Contains(out, "the boss chat opens in Herdr tab hivemill/boss") {
+		t.Errorf("init does not say where the boss chat opens: %q", out)
+	}
 	repo := t.TempDir()
 	if code, _, errs := c.run("", "project", "add", "www", "--repo", "not a repo", "--path", repo); code != 2 || !strings.Contains(errs, "OWNER/NAME") {
 		t.Errorf("bad --repo: exit %d %q", code, errs)
