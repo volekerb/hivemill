@@ -7548,7 +7548,11 @@ class _GoPublicGuard:
     of HOME/go when no current build exists; hits are (pattern id, location, masked) tuples, already
     masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins).
     The go run gets a fixed environment (guard_build_env): caller GOFLAGS, GOENV, GOROOT, GOWORK or a GOCACHE cannot
-    change what is built; the guard needs the standard library only, so GOPROXY stays off."""
+    change what is built and GOPROXY stays off: ci-public-text-guard needs the standard library only, while
+    ci-pre-push-public-text (the hook) also needs the sqlite module that `factory up` fetches into the lib module cache.
+    The binary is looked up once per instance, so a judge pass with many checks builds or stats it once."""
+
+    _binary = None
 
     class NoTermsError(Exception):
         pass
@@ -7565,7 +7569,9 @@ class _GoPublicGuard:
         if os.environ.get(TERMS_ENV):
             env[TERMS_ENV] = os.environ[TERMS_ENV]
         Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
-        binary = public_text_binary(PUBLIC_GUARD_BIN)
+        if self._binary is None:
+            self._binary = public_text_binary(PUBLIC_GUARD_BIN) or ""
+        binary = self._binary
         cmd = [str(binary), *args] if binary else [str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args]
         try:
             p = subprocess.run(cmd, cwd=HOME / "go", input=stdin, capture_output=True, text=True, timeout=600, env=env)
@@ -11983,7 +11989,7 @@ def pre_push_hook_body():
     git treats any non-zero exit, a missing binary included, as a refused push."""
     bin_ = str(guard_lib_dir() / PRE_PUSH_BIN)
     return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-            f"exec {shlex.quote(bin_)} check public-text --home {shlex.quote(str(HOME))} \"$@\"\n")
+            f"exec {shlex.quote(bin_)} --home {shlex.quote(str(HOME))} \"$@\"\n")
 
 
 def legacy_pre_push_hook_body():
@@ -11995,7 +12001,7 @@ def legacy_pre_push_hook_body():
 
 
 def install_pre_push_hook(repo):
-    """<git-common-dir>/hooks/pre-push runs `hivemill check public-text` of the factory home, so every worktree of `repo`
+    """<git-common-dir>/hooks/pre-push runs the lib-built ci-pre-push-public-text of the factory home, so every worktree of `repo`
     (and a task clone's own repo) refuses a push to a public_text_repos remote that carries private text. A hook file,
     not core.hooksPath: git_config_refusal allows no such key. Dies (spawn refused) when it cannot be written."""
     p = git_run(repo, "rev-parse", "--git-common-dir", env={**os.environ, "LC_ALL": "C"})

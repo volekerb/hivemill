@@ -504,7 +504,21 @@ class GoGuardGlueTests(Base):
         with self.env.load_factory() as f:
             body = f.pre_push_hook_body()
             self.assertIn(str(f.guard_lib_dir() / f.PRE_PUSH_BIN), body)
-            self.assertIn("--home", body)
+            # the standalone binary takes --home first (not the hivemill `check public-text` form): run the hook
+            # against a stand-in that records its argv
+            lib = f.guard_lib_dir()
+            lib.mkdir(parents=True, exist_ok=True)
+            out = self.env.user_home / "argv.txt"
+            stub = lib / f.PRE_PUSH_BIN
+            stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {out}\n")
+            stub.chmod(0o755)
+            hook = self.env.user_home / "pre-push"
+            hook.write_text(body)
+            hook.chmod(0o755)
+            p = subprocess.run([str(hook), "origin", "https://example.invalid/r.git"], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(out.read_text().splitlines(),
+                             ["--home", str(f.HOME), "origin", "https://example.invalid/r.git"])
 
     def test_split_hit_parses_location_forms(self):
         with self.env.load_factory() as f:
