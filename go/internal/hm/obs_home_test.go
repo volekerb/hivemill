@@ -277,6 +277,12 @@ func TestHomeT3HoldNeedsTheConfirmStep(t *testing.T) {
 		t.Fatal("a T3 hold without the confirm was approved")
 	}
 	f.Set("confirm", "yes")
+	for _, k := range []string{"hold_ask", "head", "round"} { // the confirm binds the hold it showed
+		f.Set(k, hidden(body, k))
+	}
+	if f.Get("hold_ask") != fmt.Sprint(ask.ID) || f.Get("head") != run.JudgeHead {
+		t.Fatalf("the confirm is not bound to question #%d at %s: %v", ask.ID, run.JudgeHead, f)
+	}
 	if w := c.post("/act/approve", f, sess); w.Code != http.StatusSeeOther {
 		t.Fatalf("confirmed: %d", w.Code)
 	}
