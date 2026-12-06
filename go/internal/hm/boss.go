@@ -80,15 +80,51 @@ func (r *Runner) BossStart() error {
 }
 
 // bossLaunch resumes meta boss_sid and falls back to a new session when that transcript is gone. It sends no prompt.
+// A boss_sid without a transcript (a session nobody typed into is never saved) is not resumed: `claude --resume` of it
+// prints "No conversation found" and exits. A resume whose terminal ends at once also falls back to one fresh session.
 func (r *Runner) bossLaunch() error {
 	sid := r.Store.Meta("boss_sid")
+	if sid != "" && !r.resumable(sid) {
+		r.printf("boss: no transcript for %s; starting a new session\n", sid)
+		sid = ""
+	}
 	err := r.launchBoss(sid)
+	if err == nil {
+		err = r.launchedLive(BossName)
+	}
 	if err != nil && sid != "" && !errors.Is(err, ErrTrustPrompt) { // a transcript that is gone: a fresh session
 		r.printf("boss: resume of %s failed (%v); starting a new session\n", sid, firstLine(err.Error()))
 		r.Close(BossName)
-		err = r.launchBoss("")
+		if err = r.launchBoss(""); err == nil {
+			err = r.launchedLive(BossName)
+		}
 	}
 	return err
+}
+
+// resumable reports whether session sid has a transcript on this machine (~/.claude/projects/*/<sid>.jsonl, as
+// background.go finds it) that `claude --resume` can open.
+func (r *Runner) resumable(sid string) bool {
+	if sid == "" || strings.ContainsAny(sid, "/*?[\\") {
+		return false
+	}
+	m, err := filepath.Glob(filepath.Join(r.Env.UserHome, ".claude", "projects", "*", sid+".jsonl"))
+	return err == nil && len(m) > 0
+}
+
+// launchedLive is an error when the terminal a launch just started is no longer listed (hc hides a finished one) or
+// is listed as ended. A listing hc cannot give is no evidence either way.
+func (r *Runner) launchedLive(name string) error {
+	list, ok := Terminals(r.Tools)
+	if !ok {
+		return nil
+	}
+	for _, t := range list {
+		if t.Name == name && t.State != "finished" && t.State != "exited" && t.State != "dead" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: the terminal ended right after its launch", name)
 }
 
 // BossStop closes the boss terminal (its transcript stays resumable). The daemon does not reopen it until
