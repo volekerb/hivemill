@@ -46,6 +46,7 @@ func TestBossSessionPermissions(t *testing.T) {
 		t.Fatal("boss_model accepted a Fable model")
 	}
 	_ = s.SetMeta("boss_sid", "old-sid")
+	saveTranscript(t, r, "old-sid")
 	f.terms = []Terminal{{Name: BossName, Agent: "claude-code", Status: "idle"}} // ready, not yet live
 	if err := r.BossStart(); err != nil {
 		t.Fatal(err)
