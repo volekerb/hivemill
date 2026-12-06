@@ -215,7 +215,7 @@ func TestBossAnswerApprovesT3OnlyWithOwnerWords(t *testing.T) {
 	t3 := func(by, answer string) (*Run, *SQLite) {
 		r, s, run := held(t, landHead, "not yet")
 		run.MergeHold = "T3 hard limits: guard path" // with the judge's HOLD: only the owner's approval takes it on
-		if _, err := s.db.Exec(`UPDATE hm_asks SET answer=?, answered_by=?`, answer, by); err != nil {
+		if _, err := s.db.Exec(`UPDATE hm_asks SET answer=?, answered_by=?, approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`, answer, by); err != nil {
 			t.Fatal(err)
 		}
 		r.checkHeld(run)
@@ -238,7 +238,7 @@ func TestBossAnswerApprovesT3OnlyWithOwnerWords(t *testing.T) {
 	}
 	// a judge HOLD is the boss's to approve, like the planner's
 	r, s2, hr := held(t, landHead, "not yet")
-	if _, err := s2.db.Exec(`UPDATE hm_asks SET answer='approved, reason: small', answered_by=?`, BossName); err != nil {
+	if _, err := s2.db.Exec(`UPDATE hm_asks SET answer='approved, reason: small', answered_by=?, approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`, BossName); err != nil {
 		t.Fatal(err)
 	}
 	r.checkHeld(hr)
@@ -380,7 +380,7 @@ func TestBossT3ApprovalNeedsApprovingOwnerWords(t *testing.T) {
 	}{{"what's open?", false}, {"approve 1432", true}, {"yes", true}} {
 		r, s, run := held(t, landHead, "not yet")
 		run.MergeHold = "T3 hard limits: guard path"
-		if _, err := s.db.Exec(`UPDATE hm_asks SET answer=?, answered_by='owner'`, OwnerViaBoss(c.words, "approved")); err != nil {
+		if _, err := s.db.Exec(`UPDATE hm_asks SET answer=?, answered_by='owner', approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`, OwnerViaBoss(c.words, "approved")); err != nil {
 			t.Fatal(err)
 		}
 		r.checkHeld(run)

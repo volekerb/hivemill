@@ -12,7 +12,7 @@ func TestHeldMergePlannerApproval(t *testing.T) {
 		merge bool
 	}{{"planner", true}, {"owner", true}, {"task", false}, {"judge", false}, {"claude-director", false}} {
 		r, s, run := held(t, landHead, "not yet")
-		if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved, reason: small and tested', answered_by=?`, c.by); err != nil {
+		if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved, reason: small and tested', answered_by=?, approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`, c.by); err != nil {
 			t.Fatal(err)
 		}
 		r.checkHeld(run)
@@ -30,7 +30,7 @@ func TestHeldMergePlannerNotForOwnerOnlyHolds(t *testing.T) {
 		if err := s.Verdict(run.Task, landPR, landHead, "pass", "judge pass", "judge"); err != nil { // owner-only holds follow a pass
 			t.Fatal(err)
 		}
-		if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved', answered_by='planner'`); err != nil {
+		if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved', answered_by='planner', approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`); err != nil {
 			t.Fatal(err)
 		}
 		r.checkHeld(run)

@@ -70,8 +70,19 @@ func (r *Runner) AskAnswerConsole(id int64, text string) error {
 	return r.closeAsk(id, true, text, "owner", "console")
 }
 
+// AskAnswerConsoleAt is AskAnswerConsole for an answer given while the owner saw judged head seen: an approval of a held
+// run is refused when the run's judged head has moved since ("" checks nothing extra).
+func (r *Runner) AskAnswerConsoleAt(id int64, text, seen string) error {
+	return r.closeAskAt(id, true, text, "owner", "console", seen)
+}
+
 // closeAsk closes a question as by, recorded via a channel ("" directly, the boss or the console).
 func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
+	return r.closeAskAt(id, answered, text, by, via, "")
+}
+
+// closeAskAt is closeAsk with the judged head the answerer saw ("" for none: the head at answer time is recorded).
+func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string) error {
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -89,7 +100,7 @@ func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
 			return fmt.Errorf("%w: the %s does not answer its own question; the owner does", ErrRefused, by)
 		}
 	}
-	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
+	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
 		return err
 	}
 	a, _ := s.Ask(id)

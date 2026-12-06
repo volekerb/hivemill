@@ -3,7 +3,9 @@ package hm
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -46,6 +48,10 @@ type InboxRow struct {
 	T3        bool       // a T3 hard limit: approving needs the confirm step
 	Release   string     // the build number a release question names
 	Run       string     // the held run's task
+	// the hold this row shows, carried by its approve and answer forms (an older page cannot approve a newer hold)
+	HoldAsk int64
+	Head    string
+	Round   int
 }
 
 // InboxOpt is a one-click answer.
@@ -91,6 +97,12 @@ type HomeConfirm struct {
 	Release      string // the build number: the owner types "release build N"
 	Words        string // what the owner typed
 	Err          string
+	// a T3 approval is bound to the hold the owner saw: its question, the judged head that merges, and the round.
+	// The second POST carries them back, and the server compares them with the hold that stands then.
+	HoldAsk int64
+	Head    string
+	Round   int
+	Stale   bool // the hold changed so that this answer no longer approves it: nothing to confirm
 }
 
 var (
@@ -153,6 +165,37 @@ func releaseOf(q string) string {
 	}
 	return ""
 }
+
+// releaseWordBuilds are the builds an answer names with release words, each once. releaseWordsRe is no narrower
+// than ReleaseAllowed's matcher (any case, any word boundary), so a build ReleaseAllowed could accept is listed.
+func releaseWordBuilds(text string) []string {
+	var out []string
+	for _, m := range releaseWordsRe.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(out, m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// bindHold puts the hold the owner is shown into a T3 confirm.
+func bindHold(c *HomeConfirm, ask int64, run *Run) {
+	c.HoldAsk, c.Head, c.Round = ask, run.JudgeHead, run.Round
+}
+
+// heldBound says whether a confirmed T3 approval names the hold that stands now: its question, its judged head and
+// its round. Missing fields do not match.
+func heldBound(f url.Values, ask int64, run *Run) bool {
+	return run.JudgeHead != "" && strings.TrimSpace(f.Get("head")) == run.JudgeHead &&
+		strings.TrimSpace(f.Get("hold_ask")) == strconv.FormatInt(ask, 10) && strings.TrimSpace(f.Get("round")) == strconv.Itoa(run.Round)
+}
+
+// holdFields says whether a POST carries any of the fields that bind a hold.
+func holdFields(f url.Values) bool {
+	return f.Get("hold_ask") != "" || f.Get("head") != "" || f.Get("round") != ""
+}
+
+const holdChanged = "This hold changed since you saw it (a new question, judged head or round). Nothing was sent: review it again."
 
 // heldApproval says whether an owner's "approved" lifts a held run (approveHeld's own conditions), and why not.
 func (s *obsServer) heldApproval(run *Run) (bool, string) {
@@ -218,8 +261,12 @@ func (s *obsServer) inbox(p *obsPage, top *NowTop) []InboxRow {
 					row.Held, row.Run = true, run.Task
 					row.T3 = strings.HasPrefix(run.MergeHold, "T3 hard limits")
 					row.Approve, row.NoApprove = s.heldApproval(run)
-					if row.Approve && s.heldAsk(run) == nil {
+					ha := s.heldAsk(run)
+					if row.Approve && ha == nil {
 						row.Approve, row.NoApprove = false, "its question is answered already: the runner acts on that answer"
+					}
+					if ha != nil {
+						row.HoldAsk, row.Head, row.Round = ha.ID, run.JudgeHead, run.Round
 					}
 				}
 			}
@@ -509,15 +556,30 @@ func (s *obsServer) act(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		t3 := strings.HasPrefix(run.MergeHold, "T3 hard limits")
-		if t3 && !confirmed {
-			s.confirm(w, req, &HomeConfirm{Action: "/act/approve", Verb: "Approve merge of " + run.Task, Task: run.Task,
+		// an approval names the hold it was shown (the inbox row or the confirm): question, judged head and round. Only
+		// a T3 first step may come unbound, since it ends at a confirm that binds them.
+		bound := heldBound(f, a.ID, run)
+		stale := !bound && (confirmed || !t3 || holdFields(f))
+		if t3 && !confirmed || stale {
+			c := &HomeConfirm{Action: "/act/approve", Verb: "Approve merge of " + run.Task, Task: run.Task,
 				Question: a.Question, What: fmt.Sprintf("%s is held on a T3 hard limit (%s). Approving answers question #%d as you, "+
-					"and the runner merges PR %s at the judged head on its next pass. A merge cannot be undone here.",
-					run.Task, strings.TrimPrefix(run.MergeHold, "T3 hard limits: "), a.ID, or(run.PRURL, "-"))})
+					"and the runner merges PR %s at the judged head %.12s on its next pass. A merge cannot be undone here.",
+					run.Task, strings.TrimPrefix(run.MergeHold, "T3 hard limits: "), a.ID, or(run.PRURL, "-"), run.JudgeHead)}
+			if !t3 {
+				c.What = fmt.Sprintf("Approving answers question #%d as you, and the runner merges PR %s at the judged head %.12s on its next pass.",
+					a.ID, or(run.PRURL, "-"), run.JudgeHead)
+			}
+			bindHold(c, a.ID, run)
+			if stale {
+				c.Err = holdChanged
+				s.confirmCode(w, req, c, http.StatusConflict)
+				return
+			}
+			s.confirm(w, req, c)
 			return
 		}
 		text := "approved from the obs console: merge it"
-		if err := s.r.AskAnswerConsole(a.ID, text); err != nil {
+		if err := s.r.AskAnswerConsoleAt(a.ID, text, run.JudgeHead); err != nil {
 			s.actDone(w, req, "failed."+strconv.FormatInt(a.ID, 10))
 			return
 		}
@@ -537,19 +599,57 @@ func (s *obsServer) act(w http.ResponseWriter, req *http.Request) {
 		}
 		c := &HomeConfirm{Action: "/act/answer", ID: id, Answer: text, Question: a.Question, Task: a.Task}
 		need := false
+		var held *Run // the hold this answer approves, bound to what the page showed
+		t3 := false
 		if strings.HasPrefix(a.Ref, "held:") && approves(text) {
-			if run, err := s.r.Store.Run(a.Task); err == nil && run != nil && strings.HasPrefix(run.MergeHold, "T3 hard limits") {
-				need = true
+			if run, err := s.r.Store.Run(a.Task); err == nil && run != nil && run.State == Held {
+				held, t3 = run, strings.HasPrefix(run.MergeHold, "T3 hard limits")
+				need = t3
 				c.Verb = "Approve merge of " + run.Task
-				c.What = fmt.Sprintf("Your answer approves a T3 hard-limit hold: the runner merges PR %s at the judged head on its next pass. A merge cannot be undone here.", or(run.PRURL, "-"))
+				c.What = fmt.Sprintf("Your answer approves the hold: the runner merges PR %s at the judged head %.12s on its next pass.", or(run.PRURL, "-"), run.JudgeHead)
+				if t3 {
+					c.What = fmt.Sprintf("Your answer approves a T3 hard-limit hold: the runner merges PR %s at the judged head %.12s on its next pass. A merge cannot be undone here.", or(run.PRURL, "-"), run.JudgeHead)
+				}
+				bindHold(c, id, run)
+				if a.Ref != heldRef(run) {
+					c.Stale = true // an earlier hold's question: the hold now waits on another one
+				}
 			}
 		}
-		if n := or(releaseOf(a.Question), releaseOf(text)); n != "" {
+		named := releaseWordBuilds(text)
+		n := releaseOf(a.Question)
+		if n == "" && len(named) == 1 {
+			n = named[0]
+		}
+		if n == "" && len(named) == 0 {
+			n = releaseOf(text)
+		}
+		if n != "" {
 			need, c.Release = true, n
 			c.Verb = "Send answer to #" + strconv.FormatInt(id, 10)
 			c.What = fmt.Sprintf("Question #%d asks about a public release of build %s. Type release build %s below to release it: "+
 				"your words go on record as the owner's decision, and the release task may then submit build %s. "+
 				"Leave the field empty to answer without releasing.", id, n, n, n)
+		}
+		// one confirm releases one build: an answer that names release words for another build is refused, so the
+		// recorded text never carries release words the owner did not type in the confirm field
+		var other []string
+		for _, b := range named {
+			if b != n {
+				other = append(other, b)
+			}
+		}
+		if len(other) > 0 || len(named) > 0 && n == "" {
+			c.Words = strings.Join(strings.Fields(f.Get("words")), " ")
+			c.Err = fmt.Sprintf("Your answer names release build %s, but this confirm releases build %s only. "+
+				"Answer about one build: remove the other release words, or answer its own question.", strings.Join(other, ", "), or(n, "-"))
+			s.confirmCode(w, req, c, http.StatusUnprocessableEntity)
+			return
+		}
+		if held != nil && (c.Stale || !heldBound(f, id, held) && (confirmed || !t3 || holdFields(f))) {
+			c.Err = holdChanged
+			s.confirmCode(w, req, c, http.StatusConflict)
+			return
 		}
 		if need && !confirmed {
 			s.confirm(w, req, c)
@@ -571,7 +671,11 @@ func (s *obsServer) act(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 		}
-		if err := s.r.AskAnswerConsole(id, text); err != nil {
+		seen := ""
+		if held != nil {
+			seen = held.JudgeHead
+		}
+		if err := s.r.AskAnswerConsoleAt(id, text, seen); err != nil {
 			s.actDone(w, req, "failed."+strconv.FormatInt(id, 10))
 			return
 		}

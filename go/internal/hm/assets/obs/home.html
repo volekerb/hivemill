@@ -9,13 +9,13 @@
   {{if and (eq $r.Kind "held") $r.Why}}<p class="why">Held: {{$r.Why}}</p>{{end}}
   {{if or (ne $r.Kind "held") (ne $r.Text $r.Why)}}<p class="qtext">{{$r.Text}}</p>{{end}}
   <div class="iact">
-  {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
+  {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}">{{template "holdbind" $r}}<button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
   {{else}}<span class="btn" aria-disabled="true">Approve merge</span><span class="whynot">{{$r.NoApprove}}</span>
   {{end}}<form method="post" action="/act/hold" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit">Keep holding</button></form>
   {{end}}{{if $r.Open}}{{range $r.Options}}<form method="post" action="/act/answer" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}"><input type="hidden" name="answer" value="{{.Answer}}"><button type="submit">Answer {{.Label}}</button></form>
   {{end}}{{end}}{{end}}{{with safeURL $r.PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR{{with $r.PRN}} {{.}}{{end}}</a>{{end}}
   {{if and $.HomePg.Signed $r.Open}}<details class="answer"><summary>{{if $r.Held}}Answer with what to change{{else}}Write an answer{{end}}</summary>
-    <form method="post" action="/act/answer"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}">
+    <form method="post" action="/act/answer"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}">{{if $r.Held}}{{template "holdbind" $r}}{{end}}
       <label for="a-{{$r.Ask}}">Your answer to question #{{$r.Ask}}</label>
       <textarea id="a-{{$r.Ask}}" name="answer" rows="3" required></textarea>
       <button type="submit"{{if not $r.Held}} class="primary"{{end}}>Send answer</button>
@@ -53,13 +53,14 @@
 </div></section>
 </div>{{end}}{{end}}
 
+{{define "holdbind"}}{{if .Head}}<input type="hidden" name="hold_ask" value="{{.HoldAsk}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="round" value="{{.Round}}">{{end}}{{end}}
 {{define "homeconfirm"}}{{with .HomePg}}{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">
 <div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
 <div class="pb">
 <p class="what">{{.What}}</p>
 {{if .Answer}}<p class="k">Your answer</p><p class="qtext">{{.Answer}}</p>{{end}}
 <p class="k">The question</p><p class="qtext">{{.Question}}</p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="confirm" value="yes">{{if .ID}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="answer" value="{{.Answer}}">{{end}}{{if .Task}}<input type="hidden" name="task" value="{{.Task}}">{{end}}
-{{if .Release}}<div class="frow"><label for="c-words">Type <code>release build {{.Release}}</code> to release it<span class="help">Exactly these words. Leave the field empty to answer without releasing.</span></label><div class="ctl"><input id="c-words" name="words" type="text" value="{{.Words}}" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="c-err"{{end}}></div>{{with .Err}}<p class="err" id="c-err">{{.}}</p>{{end}}</div>
-{{end}}<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.HomePg.Back}}">Cancel</a></p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="confirm" value="yes">{{if .ID}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="answer" value="{{.Answer}}">{{end}}{{if .Task}}<input type="hidden" name="task" value="{{.Task}}">{{end}}{{if .Head}}<input type="hidden" name="hold_ask" value="{{.HoldAsk}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="round" value="{{.Round}}">{{end}}
+{{if and .Err (not .Release)}}<p class="err" id="c-err">{{.Err}}</p>{{end}}{{if .Release}}<div class="frow"><label for="c-words">Type <code>release build {{.Release}}</code> to release it<span class="help">Exactly these words. Leave the field empty to answer without releasing.</span></label><div class="ctl"><input id="c-words" name="words" type="text" value="{{.Words}}" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="c-err"{{end}}></div>{{with .Err}}<p class="err" id="c-err">{{.}}</p>{{end}}</div>
+{{end}}<p class="acts">{{if not .Stale}}<button type="submit" class="primary">{{.Verb}}</button>{{end}}<a class="btn" href="{{$.HomePg.Back}}">{{if .Stale}}Back{{else}}Cancel{{end}}</a></p>
 </form></div></section>{{end}}{{end}}{{end}}
