@@ -142,7 +142,6 @@ func (r *Runner) spendPollingRange(since, until time.Time, project string, top i
 const (
 	pollingTools = 10              // rows of the obs table
 	pollingTTL   = 5 * time.Minute // one read of the transcripts serves the page this long
-	pollingWait  = 5 * time.Second // a request waits this long for a read, then serves what it has
 )
 
 // pollRead is the cached table of one window and project, and the read that refreshes it.
@@ -154,7 +153,7 @@ type pollRead struct {
 }
 
 // pollingByTool is SpendPolling for the page: reading a month of transcripts can take minutes, so it runs in the
-// background, one at a time, and a request that cannot wait gets the previous table. The note says why there is no
+// background, one at a time, and requests immediately get the previous table. The note says why there is no
 // table, or why the table is an earlier read.
 func (s *obsServer) pollingByTool(since time.Time, project string) (*PollingReport, string) {
 	return s.pollingByToolRange(since, time.Time{}, project)
@@ -215,19 +214,12 @@ func (s *obsServer) pollingByToolRange(since, until time.Time, project string) (
 			close(done)
 		}()
 	}
-	done := p.done
-	s.pollMu.Unlock()
-	if done != nil {
-		select {
-		case <-done:
-		case <-time.After(pollingWait):
-		}
-	}
-	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 	switch {
 	case p.done != nil && p.rep != nil:
 		return p.rep, "This is an earlier read: refreshing the transcript estimates."
+	case p.done != nil:
+		return nil, "Still reading the transcripts. Reload in a minute."
 	case busy && p.rep != nil:
 		return p.rep, "This is an earlier read: another read of the transcripts is running. Reload in a minute."
 	case busy:
