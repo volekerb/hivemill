@@ -34,6 +34,15 @@ var routineRules = map[string]routineRule{
 	"disk_trim_pct":          {consoleNumberRule{1, 100, "up"}, false, false, false},
 	"go_cache_max_gb":        {consoleNumberRule{1, 1024, "up"}, true, true, true},
 	"clean_every_min":        {consoleNumberRule{1, 1440, "either"}, true, true, false},
+	// display and reports (the reports group): banner thresholds and the waste report
+	"obs_banner_polling_pct": {consoleNumberRule{1, 100, "either"}, false, false, false},
+	"obs_banner_rounds_pct":  {consoleNumberRule{1, 100, "either"}, false, false, false},
+	"obs_banner_stage_pct":   {consoleNumberRule{1, 100, "either"}, false, false, false},
+	"waste_every_min":        {consoleNumberRule{1, 1440, "either"}, true, false, false},
+	"waste_window_h":         {consoleNumberRule{1, 168, "either"}, false, false, false},
+	"waste_held_h":           {consoleNumberRule{1, 168, "either"}, false, false, false},
+	"waste_alert_usd":        {consoleNumberRule{1, 1000, "down"}, false, false, false},
+	"waste_alert_pct":        {consoleNumberRule{1, 100, "down"}, false, false, false},
 }
 
 func (r routineRule) number(v string) (int, bool, error) {

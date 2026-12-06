@@ -64,6 +64,8 @@ func takeMoreFlash(w http.ResponseWriter, req *http.Request) (string, bool) {
 		return "That deny rule is already in force. Nothing changed.", false
 	case "limit-lowered":
 		return "Lowered " + arg + ". New runs wait from the next dispatch.", false
+	case "limit-tightened":
+		return "Saved " + arg + ". New runs wait from the next dispatch.", false
 	case "nochange":
 		return "Nothing changed.", false
 	case "secret-set":
