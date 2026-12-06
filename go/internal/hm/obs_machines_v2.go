@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,8 +106,9 @@ type SortHead struct {
 // AgentRow is one session: live and recently ended ones from the agents table, queued ones from the ready tasks.
 type AgentRow struct {
 	Name, Href, Role, Model, Machine, State, Tone, Elapsed, Activity string
-	order                                                            int   // live 0, queued 1, ended 2
-	secs                                                             int64 // elapsed; -1 unknown
+	order                                                            int    // live 0, queued 1, ended or stale 2
+	secs                                                             int64  // elapsed; -1 unknown
+	runState                                                         string // a live task or judge session: its run's state
 }
 
 // gateCache keeps one ReadCaps answer a minute: reading the caps sums the week's session transcripts.
@@ -489,6 +491,23 @@ func (s *SQLite) obsAgents() ([]agentRec, error) {
 	return out, rows.Err()
 }
 
+// staleSession says why a task or judge session the agents table records as live is not live ("" = it is): the runner
+// marks the row exited when it closes the session, but a run that ended on another path (a crash, a lost machine, a
+// failed close) can leave it live for good. The run is the lifecycle record: a session is live only while its run is
+// unfinished and still names it. The boss and the planner have no run and are not judged here.
+func staleSession(a agentRec, run *Run) string {
+	switch {
+	case run == nil:
+		return "no run is recorded for its task"
+	case run.Ended != "" || !Active(run.State):
+		return "its run " + or(run.Outcome, run.State)
+	case a.Role == "task" && run.Agent != "" && run.Agent != a.Name,
+		a.Role == "task-judge" && len(run.Judges) > 0 && !slices.Contains(run.Judges, a.Name):
+		return "a newer session took over its run"
+	}
+	return ""
+}
+
 var agentRoleWord = map[string]string{"task": "task", "task-judge": "judge", "planner": "planner", "boss": "boss"}
 
 var runStateWord = map[string]string{Working: "working", Gated: "waiting for CI", Judging: "judging", Judged: "judged, waiting to merge",
@@ -534,10 +553,9 @@ func (s *obsServer) agentsView(o *Obs, p *obsPage, ready []Task, gate SpawnGate,
 		return or(labels[m], m)
 	}
 	runs := map[string]*Run{}
-	if list, err := s.r.Store.Runs(); err == nil {
-		for i := range list {
-			runs[list[i].Task] = &list[i]
-		}
+	list, runsErr := s.r.Store.Runs()
+	for i := range list {
+		runs[list[i].Task] = &list[i]
 	}
 	var all []AgentRow
 	sq, err := s.r.sq()
@@ -552,6 +570,15 @@ func (s *obsServer) agentsView(o *Obs, p *obsPage, ready []Task, gate SpawnGate,
 	for _, a := range recs {
 		live := a.Status == "live" || a.Status == "starting"
 		start, end := parseTS(a.Started), parseTS(a.Ended)
+		stale := ""
+		if live && runsErr == nil && a.Task != "" && (a.Role == "task" || a.Role == "task-judge") {
+			if stale = staleSession(a, runs[a.Task]); stale != "" {
+				live, end = false, start // ended when its run did, or else no later than it is known to have started
+				if run := runs[a.Task]; run != nil && !parseTS(run.Ended).IsZero() {
+					end = parseTS(run.Ended)
+				}
+			}
+		}
 		if !live && (end.IsZero() || now.Sub(end) > agentsEndedWithin || ended >= agentsEndedMax) {
 			continue
 		}
@@ -585,6 +612,9 @@ func (s *obsServer) agentsView(o *Obs, p *obsPage, ready []Task, gate SpawnGate,
 		}
 		if live {
 			row.State, row.Tone, row.order = "Live", "ok", 0
+			if run := runs[a.Task]; run != nil {
+				row.runState = run.State
+			}
 			av.Live++
 			if !start.IsZero() {
 				row.secs = int64(max(0, now.Sub(start).Seconds()))
@@ -602,6 +632,16 @@ func (s *obsServer) agentsView(o *Obs, p *obsPage, ready []Task, gate SpawnGate,
 				bits = append(bits, "last: "+eventAgo(e, now))
 			}
 			row.Activity = or(strings.Join(bits, "; "), "not recorded")
+		} else if stale != "" {
+			ended++
+			row.State, row.Tone, row.order = "Stale", "warn", 2
+			if !start.IsZero() && !end.Before(start) {
+				row.secs = int64(end.Sub(start).Seconds())
+			}
+			row.Activity = "recorded live, but " + stale
+			if !end.IsZero() {
+				row.Activity += " " + dur(int64(max(0, now.Sub(end).Seconds()))) + " ago"
+			}
 		} else {
 			ended++
 			row.State, row.Tone, row.order = "Ended", "", 2
