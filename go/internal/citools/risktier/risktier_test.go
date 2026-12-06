@@ -132,7 +132,7 @@ type result struct {
 }
 
 // Captured from the Python implementation at 790742bc after both parity suites
-// passed. The fixed oracle preserves tiers and explanations without a runtime dependency.
+// passed; T-2249 renamed its old-CLI fixture paths by hand (same tiers). The fixed oracle preserves tiers and explanations without a runtime dependency.
 func riskExpectations(t *testing.T) (map[string]result, map[string]string) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "classifications.json"))
