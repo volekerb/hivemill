@@ -167,7 +167,7 @@ button.primary:hover, .btn.primary:hover { background:var(--primary); opacity:.8
 .theme, .seg { display:inline-flex; padding:2px; gap:2px; border:1px solid var(--border); border-radius:var(--pill); background:var(--surface-2); font-size:var(--t-m); }
 .theme a, .seg a { display:inline-flex; align-items:center; min-height:26px; padding:0 12px; border:1px solid transparent; border-radius:var(--pill); color:var(--text-2); }
 .theme a:hover, .seg a:hover { background:var(--selected); color:var(--text); text-decoration:none; }
-.seg a[aria-current], .theme[data-current="auto"] a:nth-child(1), .theme[data-current="light"] a:nth-child(2), .theme[data-current="dark"] a:nth-child(3) { background:var(--raised); color:var(--text); font-weight:500; border-color:var(--border); }
+.seg a[aria-current], .theme[data-current="auto"] a:nth-child(1), .theme[data-current="light"] a:nth-child(2), .theme[data-current="dark"] a:nth-child(3) { background:var(--raised); color:var(--text); font-weight:600; border-color:var(--on); }
 .seg a:focus-visible, .theme a:focus-visible { outline-offset:-2px; }
 /* The theme switch in the top bar stays compact, so the bar holds one line at 1440px. */
 header.top .theme { font-size:var(--t-s); }
@@ -517,6 +517,23 @@ table.limits code { -webkit-user-select:all; user-select:all; }
   .board .col, .has-panel .board .col { min-width:200px; }
 }
 
+/* Phone: the shell and a page's introduction give way to the content. The top bar is one compact row (a smaller title,
+   no render time), the settings sub-nav is one scrolling line, and the intro text steps down to the secondary size. */
+@media (max-width:600px) {
+  :root { --bar:48px; }
+  .brand { height:44px; }
+  header.top { gap:var(--sp1) var(--sp2); padding-top:var(--sp1); padding-bottom:var(--sp2); }
+  .crumb { padding:var(--sp1) 0 0; flex-basis:100%; }
+  .crumb h1 { font-size:var(--t-xl); }
+  .rendered { display:none; }
+  header.top .theme a, header.top details.filters > summary { min-height:32px; }
+  .phead { margin-top:var(--sp4); }
+  .view .phead .seg { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; border-radius:var(--pill); }
+  .view .phead .seg a { border-radius:var(--pill); }
+  .view .phead .acts { margin-left:0; }
+  .phead p, .view > p, .homelead { font-size:var(--t-s); }
+  .view > h2:first-of-type, .ov, .homelead { margin-top:var(--sp4); }
+}
 /* Bundled fonts: Inter's tabular figures also widen the hyphen, so names inside a tabular block keep normal figures. */
 .mc b { font-variant-numeric:normal; }
 /* Overview (c4): the factory in one sentence and six figures as stat tiles, four tabs as links (?tab=), then the

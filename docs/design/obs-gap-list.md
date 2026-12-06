@@ -12,14 +12,17 @@ Columns:
 
 | Capability | Reference area | Here | Status | Audience | Wave |
 |---|---|---|---|---|---|
-| Usage this month against the plan, with when it resets | Overview | Home usage meters (5-hour and weekly stops), Spend & tokens | have | all | - |
-| Credit balance, top-up, monthly spend limit | Overview, Billing | Money caps on Limits (read-only, owner badge) | partial | enterprise | W3 |
+| Usage against limits | Overview | Home usage meters: rolling 5-hour and weekly percentages with their stops; Spend & tokens | have | all | - |
+| Monthly usage against a plan, with the reset date | Overview | No monthly window and no reset time (the meters are rolling) | missing | power | W1 |
+| Edit the spend caps from the page | Overview, Billing (monthly limit) | Money caps on Limits, read-only with an owner badge; changed in the boss chat | partial | power | W2 |
+| Prepaid credits, balance and automatic top-up | Overview, Billing | Model subscriptions are outside a self-hosted runner | not planned | - | - |
 | Setup checklist with a step count and a "done" mark per step (connect chat, connect tracker, invite, set up agents, add plugins, connect the code host) | Overview | `hivemill init` output and the Add a machine checklist on Settings: Machines | missing | single | W1 |
 | Team / personal scope switch on overview, usage, insights and settings | Overview, Usage, Insights, Agents prefs | One owner; project scope in the sidebar | missing | enterprise | W3 |
 | Metric switcher over one chart (share of committed changes made by agents, agent edits, messages) | Overview, Insights | Flow and Quality charts, one metric each | partial | power | W1 |
 | Profile: name, photo, id with a copy button | Personal settings | `hivemill console login` session only | missing | enterprise | W3 |
 | Theme: system, light, dark | Personal settings | Theme switch in the top bar, `obs_theme` cookie | have | all | - |
-| Active sessions with "sign out everywhere" | Personal settings | Console sessions exist; no list, no revoke-all | partial | power | W2 |
+| Active sessions with "sign out everywhere" | Personal settings | `hivemill console logout` revokes every session and unused link, and each settings page has Sign out; no session list in the browser and no revoke-all button | partial | power | W2 |
+| Notification sounds and link previews in chat | Personal settings | Notifications choose channels and events only | not planned | - | - |
 | Search across settings | Personal settings | None | missing | power | W1 |
 | Delete account, privacy and data-sharing choices | Personal settings | Not applicable to a self-hosted runner | not planned | - | - |
 
@@ -31,11 +34,13 @@ Columns:
 | Runs history: outcomes per day as a stacked chart plus a runs table | Cloud agents: runs | Flow (throughput), Tasks (table), Changelog | have | all | - |
 | Any date range (from/to), not only presets | Cloud agents, Logs, Usage, Insights | Presets only | partial | power | W1 |
 | Environments: named setups (image, setup script, secrets) per repository | Cloud agents | Machines & environments shows machines; environment variables are "later" | missing | power | W2 |
-| Self-hosted machines, on/off for the team and per person | Cloud agents | Machines, session placement, `session_machines` | have | power | - |
+| Own machines run agent sessions, with placement | Cloud agents | Machines, session placement, `session_machines` | have | power | - |
+| Machine use switched on for the team and opted into per person | Cloud agents | One owner decides placement; no team policy or personal opt-in | missing | enterprise | W3 |
 | Default model, repository, base branch and branch prefix for new runs | Cloud agents: preferences | Agents (model and effort per role), Projects (default branch) | partial | power | W2 |
 | Always open a pull request; post screenshots or recordings to the PR | Cloud agents: preferences | PRs always open; no artifacts | partial | power | W2 |
 | Automatically fix CI failures | Cloud agents: preferences | Gate failures retry in place (Review bot: rounds before a task fails) | have | all | - |
 | Automations: runs on a schedule or on an event | Cloud agents: preferences | Planner keeps the queue full; no user-defined schedule or trigger | missing | power | W2 |
+| Reply mode in chat threads (follow the thread, or answer only when mentioned) | Cloud agents: preferences | The boss chat answers the owner only | not planned | - | - |
 | Follow-up policy (who may continue an agent's work) | Cloud agents: security | Owner answers asks; no follow-up policy | missing | enterprise | W3 |
 | Restrict secret and environment editing to admins; no personal secrets | Cloud agents: security | One owner; API keys & secrets page | partial | enterprise | W3 |
 | Network access policy (allow all, or defaults plus an allow-list) and a lock on it | Cloud agents: security; chat blocked URLs | Guardrails cover commands and paths, not network | missing | enterprise | W2 |
@@ -58,7 +63,7 @@ Columns:
 | Capability | Reference area | Here | Status | Audience | Wave |
 |---|---|---|---|---|---|
 | Feature switches per team (web search, file and image uploads, voice) | Chat features | Not a chat product | not planned | - | - |
-| Retention in days for conversations, projects and skills, with audience per kind | Chat sharing and retention | Events log kept on disk; hourly disk cleaner; no retention setting | missing | enterprise | W2 |
+| Retention in days for conversations, projects and skills, with audience per kind | Chat sharing and retention | Events log kept on disk; hourly disk cleaner; no retention setting. The captured page showed an organization-membership error, so its defaults are not proof of an effective policy | missing | enterprise | W2 |
 | Guardrails list with New guardrail | Chat guardrails | Guardrails: permission modes, deny and allow rules, worker guard, usage stops | have | all | - |
 | Onboarding prompts shown to new members | Chat onboarding prompts | None | missing | enterprise | W3 |
 | Team bot: capability switches, local-execution policy (always, ask, never), sharing | Team chat bot | Boss chat and the planner; Agents shows each role | partial | power | W2 |
@@ -96,9 +101,11 @@ Columns:
 | SSO with domain verification; SCIM | Team settings | `hivemill console login` (owner only) | missing | enterprise | W3 |
 | Restrict analytics and usage settings to admins | Team settings | One owner | missing | enterprise | W3 |
 | Model routing policy (default to auto, lock to auto) | Team settings | Model per role, risky-change model | partial | power | W2 |
+| Router priorities (cost, balance, intelligence) and whether the chosen model is shown | Team settings | Models are fixed per role and always shown | missing | power | W2 |
+| Privacy mode (no training on team data), zero data retention for API use, output watermarking | Team settings | Set at the model provider's account, not by hivemill; no record of it in the console | missing | enterprise | W3 |
 | Remote control from another device | Team settings | `hivemill obs` on a listen address plus console login | have | power | - |
 | Data export | Team settings | JSON API per page (`/api/obs/...`); no bulk export | partial | power | W1 |
-| Audit log of every change | Team settings (enterprise only) | Settings: Audit | have | all | - |
+| Audit log of every change | Team settings (enterprise only) | Settings: Audit lists console changes; changes made with `hivemill config` or in the boss chat are not in it | partial | all | W2 |
 
 ## Usage, billing and insights
 
@@ -128,3 +135,5 @@ Columns:
 8. Insights: activity heatmap, invocations of skills, MCP servers and hooks, per-repository runs (power, W1 and W2).
 9. Editable team rules and commands library, and plugins with a scope and Add (power, W2).
 10. Members, roles, invites, SSO and a team / personal scope (enterprise, W3).
+
+Also worth a near wave: one audit feed for console, CLI and chat changes (W2), and a monthly window with a reset date beside the rolling usage meters (W1).

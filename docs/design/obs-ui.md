@@ -89,6 +89,7 @@ Weights: 400 for text, 500 for labels and controls, 600 for names, titles and va
 - Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 48px, 24px below 1200px and 16px below 900px.
 - Sizes: `--bar` is the 64px top bar, `--nav-w` the 264px sidebar, `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
 - Content is capped at 1280px wide, except the board.
+- Phone (600px and below): the top bar is one compact block (a 20px title, no render time), the settings sub-nav scrolls on one line, and page introductions step down to 13px, so the first card starts in the first screen.
 
 ### Radius and elevation
 
@@ -197,7 +198,7 @@ A server-drawn polyline, 24px high and at most 160px wide, inside a stat tile or
 
 ### Table with sort and filter links
 
-- **Rows:** 36px (`--row`, 14/20 text) with hairline dividers, 12/16 muted heads and row hover in `--surface-2`. There is no zebra striping and no vertical rule, except `colgroup.rule` to separate totals.
+- **Rows:** 36px (`--row`, 14/20 text) with hairline dividers, 12/16 muted heads. 36px is a chosen density for an operator console, not parity: the reference's populated tables measure about 49px. If a calmer table is wanted, add a 44 to 48px comfortable variant for admin lists rather than loosening every operational table and row hover in `--surface-2`. There is no zebra striping and no vertical rule, except `colgroup.rule` to separate totals.
 - **Numbers:** right-aligned and tabular. The total row (`tr.total`) has a stronger rule and weight 600.
 - **Sort:** a sortable head is a link that sets `?sort=<col>&dir=asc|desc`. The `th` carries `aria-sort`, and a drawn chevron shows the direction. Clicking the sorted column flips it.
 - **Filters:** a filter bar (`.fbar`) above the table.
@@ -275,7 +276,7 @@ A recommendation is one line behind a honey dot (`.banner`). Real trouble (`.ban
 ### Tabs and segmented control
 
 - **Tabs** (`nav.tabs`) switch between views of one page, as links with `aria-current`. Each tab carries a count pill: honey when it waits for you, red when it is trouble.
-- **Segmented control** (`.seg`, `.theme`) chooses among two to five options of one setting (group by, range, theme). The track is a pill on `--surface-2` and the current option is raised onto `--raised`; a control that wraps to two lines becomes a 10px-rounded box.
+- **Segmented control** (`.seg`, `.theme`) chooses among two to five options of one setting (group by, range, theme). The track is a pill on `--surface-2`. The current option is raised onto `--raised`, set at weight 600 and edged in `--on` (blue): the fill alone is only about 1.2:1 against the track, the blue edge is at least 3:1 on both (a test holds it). A control that wraps to two lines becomes a 10px-rounded box; on a phone the settings sub-nav is one scrolling line.
 
 ## Pages
 

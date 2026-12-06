@@ -200,11 +200,23 @@ func TestObsShellContrastAA(t *testing.T) {
 			t.Errorf("%s: --edge on --bg is %.2f:1, below 3", name, r)
 		}
 		// Blue marks what is on (the current tab, a focused field, a value set here): a non-text mark, 3:1 where it sits.
-		for _, bg := range []string{"--bg", "--panel", "--head", "--sel"} {
+		// --lift and --head: the current option of a segmented control is a blue edge on --lift inside a --head track.
+		for _, bg := range []string{"--bg", "--panel", "--head", "--sel", "--lift"} {
 			if r := obsContrast(t, set["--blue"], set[bg]); r < 3 {
 				t.Errorf("%s: --blue on %s is %.2f:1, below 3", name, bg, r)
 			}
 		}
+	}
+}
+
+// The current option of a segmented control (theme, group by, settings tabs) is marked by more than its fill: a
+// --raised fill is only about 1.2:1 on the track, so the option carries the --on (blue) edge, measured above.
+func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	rule := regexp.MustCompile(`\.seg a\[aria-current\][^{]*\{([^}]*)\}`).FindStringSubmatch(css)
+	if rule == nil || !strings.Contains(rule[1], "border-color:var(--on)") || !strings.Contains(rule[1], "background:var(--raised)") {
+		t.Errorf("the current segment rule: %q, want a --raised fill with a var(--on) border", rule)
 	}
 }
 
