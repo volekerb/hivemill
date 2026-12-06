@@ -2,12 +2,14 @@ package hm
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,6 +90,25 @@ func shotDemo(t *testing.T) *consoleRig {
 	return &consoleRig{t: t, r: r, sq: s, h: h}
 }
 
+// homeForm is the hidden fields of the Home form that posts to action and carries key=value, as a signed-in browser
+// sends them (the T3 approval, for one, binds the hold it shows: hold_ask, head and round).
+func homeForm(t *testing.T, c *consoleRig, sess, action, key, value string) url.Values {
+	t.Helper()
+	page := homeGet(c, "/", &http.Cookie{Name: consoleFormCookie, Value: csrfToken(sess)}).Body.String()
+	input := regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	for _, m := range regexp.MustCompile(`(?s)<form method="post" action="`+regexp.QuoteMeta(action)+`"[^>]*>(.*?)</form>`).FindAllStringSubmatch(page, -1) {
+		f := url.Values{}
+		for _, in := range input.FindAllStringSubmatch(m[1], -1) {
+			f.Set(in[1], html.UnescapeString(in[2]))
+		}
+		if f.Get(key) == value {
+			return f
+		}
+	}
+	t.Fatalf("Home has no %s form with %s=%s", action, key, value)
+	return nil
+}
+
 // confirmPage is the page a signed-in POST answers with when the action needs a second step.
 func confirmPage(t *testing.T, c *consoleRig, target string, form url.Values, sess, theme string) string {
 	t.Helper()
@@ -127,12 +148,12 @@ func TestObsConsoleScreens(t *testing.T) {
 		t.Fatalf("demo asks: %+v", asks)
 	}
 	confirm := map[string]string{
-		"/__shot/confirm-t3-light":      confirmPage(t, demo, "/act/approve", url.Values{"task": {"T-108"}}, sess, "light"),
-		"/__shot/confirm-release-dark":  confirmPage(t, demo, "/act/answer", url.Values{"id": {strconv.FormatInt(releaseAsk, 10)}, "answer": {"go ahead"}}, sess, "dark"),
+		"/__shot/confirm-t3-light":      confirmPage(t, demo, "/act/approve", homeForm(t, demo, sess, "/act/approve", "task", "T-108"), sess, "light"),
+		"/__shot/confirm-release-dark":  confirmPage(t, demo, "/act/answer", withAnswer(homeForm(t, demo, sess, "/act/answer", "id", strconv.FormatInt(releaseAsk, 10)), "go ahead"), sess, "dark"),
 		"/__shot/confirm-agents-light":  confirmPage(t, demo, "/settings/agents", url.Values{"role": {"task"}, "model": {"claude-opus-5-5"}, "effort": {Defaults["effort"]}}, sess, "light"),
 		"/__shot/confirm-agents-dark":   confirmPage(t, demo, "/settings/agents", url.Values{"role": {"task"}, "model": {"claude-opus-5-5"}, "effort": {Defaults["effort"]}}, sess, "dark"),
 		"/__shot/confirm-agents-phone":  confirmPage(t, demo, "/settings/agents", url.Values{"role": {"task"}, "model": {"claude-opus-5-5"}, "effort": {Defaults["effort"]}}, sess, "light"),
-		"/__shot/confirm-release-phone": confirmPage(t, demo, "/act/answer", url.Values{"id": {strconv.FormatInt(releaseAsk, 10)}, "answer": {"go ahead"}}, sess, "dark"),
+		"/__shot/confirm-release-phone": confirmPage(t, demo, "/act/answer", withAnswer(homeForm(t, demo, sess, "/act/answer", "id", strconv.FormatInt(releaseAsk, 10)), "go ahead"), sess, "dark"),
 	}
 	machines, ms := machinesV2Fixture(t)
 	mrig := &consoleRig{t: t, r: machines.r, sq: ms, h: machines}
@@ -190,4 +211,9 @@ func TestObsConsoleScreens(t *testing.T) {
 		snap(file, "in", "/__shot/"+name, "", size)
 	}
 	fmt.Println("obs screens written to", dir)
+}
+
+func withAnswer(f url.Values, answer string) url.Values {
+	f.Set("answer", answer)
+	return f
 }
