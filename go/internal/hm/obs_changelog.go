@@ -87,13 +87,13 @@ func (o *Obs) BuildChangelog(days int, project string, sel url.Values) *Changelo
 	if n, err := strconv.Atoi(sel.Get("limit")); err == nil && n > changelogPage {
 		p.Limit = min(n, 5000)
 	}
-	start := windowStart(o.Now, days)
+
 	perDay := map[string]int{}
 	goals := map[string]int{}
 	var all []ChangeEntry
 	for _, t := range o.Tasks {
 		at := mergedAt(t)
-		if t.Row.Eval || at.IsZero() || !at.After(start) || !projectMatches(project, t.Project) {
+		if t.Row.Eval || at.IsZero() || !o.inRange(at, days) || !projectMatches(project, t.Project) {
 			continue
 		}
 		goals[t.Goal]++
@@ -141,8 +141,8 @@ func (o *Obs) BuildChangelog(days int, project string, sel url.Values) *Changelo
 		all = all[:p.Limit]
 	}
 	p.entries, p.Shown = all, len(all)
-	list := dayList(o.Now, days)
-	p.Today = list[len(list)-1]
+	list := dayList(o.rangeDay(), days)
+	p.Today = o.Now.UTC().Format("2006-01-02")
 	vals := make([]float64, len(list))
 	for i, d := range list {
 		p.PerDay = append(p.PerDay, DayCount{d, perDay[d]})
@@ -152,7 +152,11 @@ func (o *Obs) BuildChangelog(days int, project string, sel url.Values) *Changelo
 		}
 	}
 	p.Trend = clTrend(vals)
-	p.Spark = clSpark(vals, fmt.Sprintf("Merged PRs per day, last %d days, %s", days, p.Trend))
+	label := fmt.Sprintf("Merged PRs per day, last %d days, %s", days, p.Trend)
+	if o.dateRange.Custom() {
+		label = fmt.Sprintf("Merged PRs per day, %s to %s UTC, %s", list[0], list[len(list)-1], p.Trend)
+	}
+	p.Spark = clSpark(vals, label)
 	return p
 }
 

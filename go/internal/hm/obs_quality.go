@@ -177,11 +177,11 @@ func qualityWeeks(days int) int { return min(52, max(12, (days+6)/7)) }
 // report (nil: none); me is this machine, whose task ids the report names.
 func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me string, sel url.Values) *QualityPage {
 	p := &QualityPage{Days: days, Project: project, Wider: widerRange(days), sel: sel, byTask: map[string][]WasteFinding{}}
-	start := windowStart(o.Now, days)
+	start := o.rangeStart(days)
 	prevStart := start.AddDate(0, 0, -days)
 	p.loadWaste(waste, o.Now)
 	weeks := qualityWeeks(days)
-	firstWeek := qlWeekOf(o.Now.UTC().AddDate(0, 0, -7*(weeks-1)))
+	firstWeek := qlWeekOf(o.rangeDay().UTC().AddDate(0, 0, -7*(weeks-1)))
 	perWeek := map[string]int{}
 	by := map[string]int{}
 	projects := map[string]*QualityProject{}
@@ -222,24 +222,24 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 			all[src]++
 			last = e.TS
 			at := evTime(e)
-			if w := qlWeekOf(at); w >= firstWeek {
+			if w := qlWeekOf(at); w >= firstWeek && o.beforeRangeEnd(at) {
 				perWeek[w]++
 			}
 			gj := src == "gate" || src == "judge"
 			switch {
-			case at.After(start):
+			case o.inRange(at, days):
 				by[src]++
 				if gj {
 					cur.gateJudge++
 					pr.Rejections++
 				}
-			case at.After(prevStart) && gj:
+			case at.After(prevStart) && !at.After(start) && gj:
 				prev.gateJudge++
 			}
 		}
 		if m := mergedAt(t); !m.IsZero() {
 			w := &prev
-			if m.After(start) {
+			if o.inRange(m, days) {
 				w = &cur
 				pr.Merged++
 				pr.ci += t.Row.CIRounds
@@ -250,7 +250,7 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 					pr.hours = append(pr.hours, *t.Row.HoursToMerge)
 				}
 			}
-			if m.After(prevStart) {
+			if m.After(prevStart) && o.beforeRangeEnd(m) {
 				w.merged++
 				w.ci += t.Row.CIRounds
 				if judged == 0 {
@@ -297,7 +297,7 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 	}
 	var bars []chartBar
 	for i := weeks - 1; i >= 0; i-- {
-		w := qlWeekOf(o.Now.UTC().AddDate(0, 0, -7*i))
+		w := qlWeekOf(o.rangeDay().UTC().AddDate(0, 0, -7*i))
 		p.Weeks = append(p.Weeks, DayCount{w, perWeek[w]})
 		p.WeekTotal += perWeek[w]
 		if perWeek[w] >= p.WeekPeak.N {
@@ -568,7 +568,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		p.Kind, p.Section, p.Title = "quality", "quality", "Quality"
 		p.QualityPg = o.BuildQuality(p.Days, p.PFilter, s.r.Env.LoadWaste(), s.r.Machine(), p.Sel)
 		if path != "/quality" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "quality": p.QualityPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "quality": p.QualityPg}
 		}
 	case "/changelog", "/api/obs/changelog":
 		p.Kind, p.Section, p.Title = "changelog", "changelog", "Changelog"
@@ -576,7 +576,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		s.changelogTitles(p.ChangesPg)
 		p.ChangesPg.group()
 		if path != "/changelog" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "changelog": p.ChangesPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "changelog": p.ChangesPg}
 		}
 	}
 	return nil

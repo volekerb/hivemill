@@ -1,5 +1,5 @@
 {{define "changelog"}}{{with .ChangesPg}}
-<div class="phead"><p>What shipped? Merged PRs of the last {{.Days}} days{{if $.PFilter}} in {{$.PFilter}}{{end}}, newest first.</p></div>
+<div class="phead"><p>What shipped? Merged PRs of {{$.RangePeriod}}{{if $.PFilter}} in {{$.PFilter}}{{end}}, newest first.</p></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged PRs</span><span class="v">{{.Total}}</span>{{.Spark}}<span class="sub">{{if .PeakDay.N}}{{.Trend}} over {{.Days}} days</span><span class="sub">{{if gt .PeakDay.N 1}}busiest day {{insDay .PeakDay.Day "2 Jan"}}, {{.PeakDay.N}}{{else}}at most 1 a day{{end}}{{else}}none in {{.Days}} days{{end}}</span></div>
 <div class="stat"><span class="k">Cost of this work</span><span class="v">{{usd .USD}}</span><span class="sub">{{if .Total}}{{usd (clPerPR .USD .Total)}} per merged PR{{else}}nothing merged{{end}}</span></div>
@@ -10,9 +10,9 @@
 {{if .Goals}}<span class="muted" id="cl-goal">Goal</span><a class="chip" aria-describedby="cl-goal" href="{{$.InsQ "/changelog" "group" (clGroupQ .By)}}"{{if not .Goal}} aria-current="true"{{end}}>All goals</a>{{range .Goals}}<a class="chip" aria-describedby="cl-goal" href="{{$.InsQ "/changelog" "goal" .ID "group" (clGroupQ $.ChangesPg.By)}}"{{if eq .ID $.ChangesPg.Goal}} aria-current="true"{{end}}>{{.ID}} <span class="n">{{.N}}</span></a>{{end}}{{end}}
 </div>
 {{if .BadGoal -}}
-<div class="empty-box"><b>No merged work for {{.BadGoal}}</b><span>No PR of goal {{.BadGoal}} merged in the last {{.Days}} days{{if $.PFilter}} in {{$.PFilter}}{{end}}.</span><a href="{{$.InsQ "/changelog" "group" (clGroupQ .By)}}">Show every goal</a></div>
+<div class="empty-box"><b>No merged work for {{.BadGoal}}</b><span>No PR of goal {{.BadGoal}} merged in {{$.RangePeriod}}{{if $.PFilter}} in {{$.PFilter}}{{end}}.</span><a href="{{$.InsQ "/changelog" "group" (clGroupQ .By)}}">Show every goal</a></div>
 {{- else if not .Groups -}}
-<div class="empty-box"><b>Nothing merged yet</b><span>No PR merged in the last {{.Days}} days{{if $.PFilter}} in {{$.PFilter}}{{end}}. A merged PR shows here with its task, goal and cost.</span>{{if .Wider}}<a href="{{$.InsQ "/changelog" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}</div>
+<div class="empty-box"><b>Nothing merged yet</b><span>No PR merged in {{$.RangePeriod}}{{if $.PFilter}} in {{$.PFilter}}{{end}}. A merged PR shows here with its task, goal and cost.</span>{{if .Wider}}<a href="{{$.InsQ "/changelog" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}</div>
 {{- else -}}
 <section class="panel" aria-labelledby="cl-shipped">
 <div class="ph"><h2 id="cl-shipped">Shipped {{if eq .By "goal"}}by goal{{else}}by day{{end}}</h2><span class="n">{{.Total}}{{if .Goal}} in {{.Goal}}{{end}}</span>{{if .Goal}}<a href="{{$.Q "/goal" "g" .Goal}}">Goal {{.Goal}}</a>{{end}}</div>

@@ -19,6 +19,7 @@
 <p class="muted">nothing is stuck: no running task has spent more than {{.StuckAfter}} in one stage. <a href="{{$.Q "/"}}">See what is running on Overview</a>.</p>
 {{- end}}
 <h2>Time per stage</h2>
+{{if $.Range.Custom}}<p class="muted">Tasks whose latest recorded activity falls in the selected dates. Durations cover each task’s full history; stuck and long-running tasks above show their live state.</p>{{end}}
 <p class="muted">dispatched: the agent builds. gate: it fixes what the gate blocked. ci: gate passed, the PR waits for or repairs CI. judge: the judge session runs. merge: judged MERGE, waiting for the merge. Times come from events.jsonl.</p>
 {{if .Tasks -}}
 <div class="scroll" tabindex="0" role="region" aria-label="time per stage"><table rules="groups">
@@ -34,7 +35,7 @@
 <p>{{range $class, $n := .GuardBlocks}}{{$class}}: {{$n}} {{else}}<span class="muted">no guard block in this range</span>{{end}}</p>
 <h2>Merged per day ({{.Merged}} in {{.Days}} days)</h2>
 {{if .Merged -}}
-<p>{{.Merged}} merged in the last {{.Days}} days; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
+<p>{{.Merged}} merged in {{$.RangePeriod}}; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
 {{.Chart}}
 {{if .ChartNote}}<p class="note">{{.ChartNote}}</p>
 {{end -}}

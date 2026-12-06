@@ -301,6 +301,7 @@ type ObsTask struct {
 
 // Obs is the whole model.
 type Obs struct {
+	dateRange obsDateRange           // report window; Now remains the live clock
 	Now       time.Time              `json:"now"`
 	Filter    ObsFilter              `json:"filter"`
 	Tasks     map[string]*ObsTask    `json:"-"`
