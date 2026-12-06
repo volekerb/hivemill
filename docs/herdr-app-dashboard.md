@@ -87,7 +87,7 @@ The dashboard rereads this file every minute. A file it cannot parse shows up as
 - `url`: where that factory's `hivemill obs` answers, as seen from `machine`, or from here when no machine is set.
 - `label`: the factory's name on this computer. Without it: the label of its `machine`, else "Factory N". No name is ever taken from a host name.
 - `machine`: an `hc machine ls` name. When set, the requests run there (`curl` on that machine).
-- `web_url`: the address the "Open" links and task links use. It defaults to `url` when no machine is set.
+- `web_url`: the address the page links use (the factory's page, Spend page, full trace page). It defaults to `url` when no machine is set. Without it a machine-only factory has no page links, and every button works inside the app instead.
 - `space`: the Herdr space of the factory's planner, `machine/space` for a space on an `hc` machine. The card's "Planner" button selects it.
 
 ### What the numbers mean
@@ -104,7 +104,22 @@ The dashboard rereads this file every minute. A file it cannot parse shows up as
 | merged per day | merged PRs per UTC day, 14 days |
 | spend, per merged PR, time to merge | the factory's totals over all its projects |
 
-A click on a task opens its session's terminal when one is open in the app, else its trace page in the browser. A held run opens its PR.
+### What each button does
+
+No button needs a browser address to act, and none does nothing without saying so.
+
+| Button | What it does |
+|---|---|
+| Overview, Board, Traces, Spend | Switch the tab. |
+| Refresh | Asks every factory again; the header reads "refreshing…" until the next answer. |
+| Show them | Opens the Traces tab on that factory's list (needs a look, or failed today). |
+| All N runs | Opens the Traces tab on the Running list. |
+| Spend by day and task | Opens the Spend tab. |
+| A run, a Spend row, Open trace | Focuses the task's terminal when one is open, else shows its trace in the tab. |
+| The factory's name | Opens its page in the browser when the factory has an address, else its Board. |
+| Open PR | Opens the pull request in the browser. The PR address is absolute, so a factory with only `machine` set works. If the browser does not start, a notice names the address. |
+| Open (a planner question) | Selects the planner space (`space`); else opens the page when `web_url` is set. With neither, the button is disabled and reads "Open: set space or web_url". |
+| Open the Spend page, All of today, Open the full page | Page links in the browser, shown only when the factory has a `web_url` (or no `machine`). |
 
 ### No stale numbers
 
