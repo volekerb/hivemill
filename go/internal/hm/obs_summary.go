@@ -80,10 +80,11 @@ type SummaryMerged struct {
 
 // SummarySpend is spend over all projects, at API prices.
 type SummarySpend struct {
-	TodayUSD    float64  `json:"today_usd"`
-	WeekUSD     float64  `json:"week_usd"`
-	PerMergedPR *float64 `json:"per_merged_pr_usd"`
-	CostPending int      `json:"cost_pending"`
+	UsageRead   ObsUsageRead `json:"usage_read"`
+	TodayUSD    float64      `json:"today_usd"`
+	WeekUSD     float64      `json:"week_usd"`
+	PerMergedPR *float64     `json:"per_merged_pr_usd"`
+	CostPending int          `json:"cost_pending"`
 }
 
 // SummaryBudget is each cap that is set (null: off) and the usage reading of this factory's account.
@@ -372,7 +373,7 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 	for _, l := range now.Portfolio {
 		switch {
 		case l.Project == "all":
-			out.Spend = SummarySpend{TodayUSD: l.USDToday, WeekUSD: l.USD7d, PerMergedPR: l.PerMergedPR, CostPending: l.CostPending}
+			out.Spend = SummarySpend{TodayUSD: l.USDToday, WeekUSD: l.USD7d, PerMergedPR: l.PerMergedPR, CostPending: l.CostPending, UsageRead: o.UsageRead}
 		case l.Project != NoProject:
 			out.Runner.Projects = append(out.Runner.Projects, l.Project)
 		}

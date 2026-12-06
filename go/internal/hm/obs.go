@@ -301,6 +301,7 @@ type ObsTask struct {
 
 // Obs is the whole model.
 type Obs struct {
+	UsageRead ObsUsageRead           `json:"usage_read"`
 	dateRange obsDateRange           // report window; Now remains the live clock
 	Now       time.Time              `json:"now"`
 	Filter    ObsFilter              `json:"filter"`

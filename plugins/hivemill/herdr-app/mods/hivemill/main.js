@@ -17,9 +17,11 @@ const MOD = "hivemill";
 const alpha = (c, a) => (typeof c === "string" && c.length === 7 ? c + a : c);
 const pct = (v) => (v == null ? "–" : `${Math.round(Number(v))}%`);
 
-function openUrl(url) {
-  if (url) exec(window()?.platform === "macos" ? "open" : "xdg-open", [url]);
-  else notify({ title: "Hivemill", body: "Set web_url on the factory in ~/.config/hivemill/dashboard.json to open its pages.", level: "info" });
+// A link to a page in the browser. Callers only offer it when there is an address; a failed open says so.
+async function openUrl(url) {
+  if (!url) return;
+  const r = await exec(window()?.platform === "macos" ? "open" : "xdg-open", [url]);
+  if (r?.code) notify({ title: "Hivemill", body: `The browser did not open ${url}${r.stderr ? `: ${String(r.stderr).trim().slice(0, 120)}` : ""}`, level: "warning" });
 }
 
 // The dashboard tab: show it, or make it in the shown space.
@@ -40,13 +42,6 @@ function showPlanner(v) {
   const sp = plannerSpace(v);
   if (sp) run("space.select", { id: sp.id });
   else openUrl(webUrl("/", v.factory));
-}
-
-// A task: its session's terminal when one is open here, else its trace page in the browser.
-function openTask(v, row) {
-  const term = workerTerminal(row.task);
-  if (term) return run("agent.focus", { terminal: term });
-  openUrl(taskUrl(v.factory, row.key));
 }
 
 // Where an alert goes: the agent, the page that shows it, or the dashboard.
@@ -83,6 +78,7 @@ export default class Dashboard extends View {
         }
       });
     cx.timer.every(15_000, (cx) => {
+      this.refreshing = false;
       tick(this.me, cx);
       if (this.mode === "bar") this.tell();
       else this.askBoard(cx);
@@ -200,9 +196,13 @@ export default class Dashboard extends View {
           out.push({
             id: `held-${v.key}-${n.key}`, title: demo() ? clean(n.title || "A held run") : n.title || n.task, why: clean(n.text),
             meta: [v.label, demo() ? null : n.task, pr && !demo() ? `PR ${pr}` : null].filter(Boolean).join(", "),
-            action: n.pr ? "Open PR" : "Open trace", go: () => openUrl(n.href), age: `held ${dur(n.age_s)}`, run: true,
+            action: n.pr ? "Open PR" : "Open trace", go: n.pr ? () => openUrl(n.pr) : (cx) => this.openTrace(cx, v, n.key), age: `held ${dur(n.age_s)}`, run: true,
           });
-        } else out.push({ id: `ask-${v.key}-${n.project}`, title: n.text, why: "The planner asked and waits for your answer.", meta: v.label, action: "Open", go: () => openUrl(n.href), age: "" });
+        } else {
+          const planner = Boolean(plannerSpace(v)), page = webUrl("/", v.factory);
+          out.push({ id: `ask-${v.key}-${n.project}`, title: n.text, why: "The planner asked and waits for your answer.", meta: v.label, action: "Open",
+            go: () => (planner ? showPlanner(v) : openUrl(page)), off: planner || page ? null : "Open: set space or web_url", age: "" });
+        }
       }
     for (const a of alerts(d).filter((x) => /^(wait|login):/.test(x.key)))
       out.push({ id: `al-${a.key}`, title: a.text, why: "", meta: "", action: "Show", go: () => follow(a), age: "" });
@@ -218,8 +218,10 @@ export default class Dashboard extends View {
           .when(Boolean(it.why), (el) => el.child(div().truncate().text_size(13).text_color(k.muted).child(it.why)))
           .when(Boolean(it.meta), (el) => el.child(div().truncate().text_size(12).text_color(k.dim).child(it.meta))))
         .child(v_flex().flex_none().items_end().gap(4)
-          .child(div().id(`${it.id}-go`).cursor_pointer().px(12).py(5).rounded(6).border(1).border_color(k.line).text_size(13).text_color(k.fg)
-            .hover((s) => s.border_color(k.accent).text_color(k.accent)).on_click(() => it.go()).child(it.action))
+          .child(div().id(`${it.id}-go`).when(!it.off, (el) => el.cursor_pointer()).px(12).py(5).rounded(6).border(1).border_color(k.line).text_size(13).text_color(k.fg)
+            .when(!it.off, (el) => el.hover((s) => s.border_color(k.accent).text_color(k.accent)).on_click((_e, cx) => it.go(cx)))
+            .when(Boolean(it.off), (el) => el.text_color(k.dim))
+            .child(it.off ?? it.action))
           .when(Boolean(it.age), (el) => el.child(div().text_size(12).text_color(k.dim).child(it.age)))));
     return list;
   }
@@ -254,7 +256,7 @@ export default class Dashboard extends View {
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(10).items_center()
             .child(div().id(`fac-${v.key}-name`).cursor_pointer().truncate().text_size(15).font_semibold().text_color(k.accent).hover((s) => s.text_color(k.fg))
-              .on_click(() => openUrl(webUrl("/", v.factory))).child(v.label))
+              .on_click((_e, cx) => (webUrl("/", v.factory) ? openUrl(webUrl("/", v.factory)) : this.goTo(cx, "board", v))).child(v.label))
             .when(Boolean(plannerSpace(v)), (el) => el.child(this.link(k, `fac-${v.key}-planner`, "planner tab", () => showPlanner(v)).text_size(12))))
           .child(div().truncate().text_size(12).text_color(live && (!p || p.on) ? k.dim : k.bad).child(sub)));
       if (v.loaded) {
@@ -277,19 +279,19 @@ export default class Dashboard extends View {
       const s = v.stuck[0];
       const stages = [...new Set(v.stuck.map((r) => STAGE[r.stage] ?? r.stage))];
       lines.push({ id: "stuck", strong: `${v.stuck.length} run${v.stuck.length === 1 ? " is" : "s are"} over ${stuckLimit(v.stuckAfter)} in one stage`,
-        rest: `, ${stages.length === 1 ? `all ${stages[0]}` : stages.join(", ")}. The oldest${demo() ? "" : ` is ${s.task}`} at ${dur(s.age_s)}.`, href: webUrl("/flow", v.factory) });
+        rest: `, ${stages.length === 1 ? `all ${stages[0]}` : stages.join(", ")}. The oldest${demo() ? "" : ` is ${s.task}`} at ${dur(s.age_s)}.`, list: "look" });
     }
     if (v.failed?.n) {
       const top = v.failed.groups.slice(0, 3).map((g) => `${g.n} ${clean(g.reason)}`).join(", ");
-      lines.push({ id: "failed", strong: `${v.failed.n} run${v.failed.n === 1 ? "" : "s"} failed today.`, rest: ` ${top}${v.failed.groups.length > 3 ? ", and others" : ""}.`, href: webUrl("/flow", v.factory) });
+      lines.push({ id: "failed", strong: `${v.failed.n} run${v.failed.n === 1 ? "" : "s"} failed today.`, rest: ` ${top}${v.failed.groups.length > 3 ? ", and others" : ""}.`, list: "failed" });
     }
-    for (const m of v.machines.filter((x) => x.down)) lines.push({ id: `m-${m.name}`, strong: `Machine ${m.label} is down.`, rest: "", href: webUrl("/machines", v.factory) });
+    for (const m of v.machines.filter((x) => x.down)) lines.push({ id: `m-${m.name}`, strong: `Machine ${m.label} is down.`, rest: " It is listed under Resources." });
     if (!lines.length) return null;
     return v_flex().child(this.heading(k, `Worth a look on ${v.label}`)).children(lines.map((l) =>
       h_flex().id(`look-${v.key}-${l.id}`).pb(6).gap(6).items_start().text_size(13)
         .child(div().flex_1().min_w(0).text_color(k.muted)
           .child(h_flex().flex_wrap().gap(0).child(div().font_semibold().text_color(k.fg).child(l.strong)).child(div().child(l.rest))))
-        .child(this.link(k, `look-${v.key}-${l.id}-go`, "Show them", () => openUrl(l.href)))));
+        .when(Boolean(l.list), (el) => el.child(this.link(k, `look-${v.key}-${l.id}-go`, "Show them", (cx) => this.goTo(cx, "traces", v, l.list))))));
   }
 
   runsSection(k, v) {
@@ -298,14 +300,14 @@ export default class Dashboard extends View {
     const rows = [...v.running].sort((a, b) => b.age_s - a.age_s);
     const sec = v_flex().child(this.heading(k, `Running on ${v.label}`, `${rows.length} run${rows.length === 1 ? "" : "s"}, longest in stage first`));
     rows.slice(0, 6).forEach((r, i) => {
-      const row = h_flex().id(`run-${v.key}-${r.key}`).py(7).gap(12).items_center().cursor_pointer().hover((s) => s.bg(k.hover)).on_click(() => openTask(v, r))
+      const row = h_flex().id(`run-${v.key}-${r.key}`).py(7).gap(12).items_center().cursor_pointer().hover((s) => s.bg(k.hover)).on_click((_e, cx) => this.openTask(cx, v, r))
         .child(div().flex_none().w(demo() ? 0 : 60).text_size(13).text_color(k.dim).child(demo() ? "" : r.task))
         .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(r.title ? k.fg : k.muted).child(r.title ? clean(r.title) : demo() ? "" : r.project ?? ""))
         .child(div().flex_none().w(96).text_size(13).text_color(k.muted).child(STAGE[r.stage] ?? r.stage ?? ""))
         .child(h_flex().flex_none().w(72).justify_end().child(div().text_size(13).text_color(over.has(r.key) ? k.bad : k.muted).child(dur(r.age_s))));
       sec.child(i < Math.min(rows.length, 6) - 1 ? row.border_b(1).border_color(k.line) : row);
     });
-    if (rows.length > 6) sec.child(h_flex().pt(8).text_size(13).child(this.link(k, `run-${v.key}-all`, `All ${rows.length} runs`, () => openUrl(webUrl("/", v.factory)))));
+    if (rows.length > 6) sec.child(h_flex().pt(8).text_size(13).child(this.link(k, `run-${v.key}-all`, `All ${rows.length} runs`, (cx) => this.goTo(cx, "traces", v, "running"))));
     return sec;
   }
 
@@ -369,7 +371,7 @@ export default class Dashboard extends View {
         if (v.spend.perPR != null) col.child(pair(`Per merged PR${lab}`, money(v.spend.perPR)));
         if (v.spend.hours != null) col.child(pair(`Time to merge${lab}`, dur(v.spend.hours * 3600)));
       }
-      col.child(h_flex().pt(4).text_size(13).child(this.link(k, "spend-open", "Spend by day and task", () => openUrl(webUrl("/spend", live[0].factory)))));
+      col.child(h_flex().pt(4).text_size(13).child(this.link(k, "spend-open", "Spend by day and task", (cx) => this.goTo(cx, "spend"))));
     }
 
     return col;
@@ -410,8 +412,8 @@ export default class Dashboard extends View {
     const tabs = [["overview", "Overview"], ["board", "Board"], ["traces", "Traces"], ["spend", "Spend"]];
     const header = h_flex().pb(14).gap(14).items_center().text_size(13)
       .child(div().font_semibold().text_color(k.fg).child("Hivemill"))
-      .child(div().flex_1().text_color(k.dim).child(`${views.length} factor${views.length === 1 ? "y" : "ies"}, ${fresh}`))
-      .child(this.link(k, "refresh", "Refresh", (cx) => tick(this.me, cx, true)));
+      .child(div().id("fresh").flex_1().text_color(k.dim).child(`${views.length} factor${views.length === 1 ? "y" : "ies"}, ${this.refreshing ? "refreshing…" : fresh}`))
+      .child(this.link(k, "refresh", "Refresh", (cx) => { this.refreshing = true; tick(this.me, cx, true); cx.notify(); }));
     const tabRow = h_flex().mb(26).gap(22).border_b(1).border_color(k.line).children(tabs.map(([id, label]) =>
       div().id(`tab-${id}`).cursor_pointer().pb(8).text_size(13)
         .when(this.tab === id, (el) => el.font_semibold().text_color(k.fg).border_b(2).border_color(k.accent))
@@ -479,6 +481,23 @@ export default class Dashboard extends View {
     if (!b) return this.empty(k, "Loading the board…");
     if (b.old) return this.empty(k, `${v.label} runs a build from before the board. Update the factory to see its tasks by column. Overview and Spend work as before.`);
     return div().py(18).text_size(13).text_color(k.bad).child(`The board did not load: ${demo() ? "not reachable" : b.error}`);
+  }
+
+  // A task: its session's terminal when one is open here, else its trace in this tab.
+  openTask(cx, v, row) {
+    const term = workerTerminal(row.task);
+    if (term) return run("agent.focus", { terminal: term });
+    this.openTrace(cx, v, row.key);
+  }
+
+  // Show a view of a factory in this tab: no browser, no web address needed.
+  goTo(cx, tab, v, list) {
+    this.tab = tab;
+    this.shown = {};
+    if (v) this.fac = v.key;
+    if (list) this.list = list;
+    this.askBoard(cx, true);
+    cx.notify();
   }
 
   openTrace(cx, v, key) {
@@ -656,9 +675,9 @@ export default class Dashboard extends View {
         .child(table(`role-${v.key}`, [["Role", 0], ["Of it, waiting", 110], ["Spent", 90]], s.roles.map((r) => ({ cells: [{ text: r.role }, { text: r.pollingPct != null ? `${Math.round(r.pollingPct)}%` : "–", color: r.pollingPct >= 30 ? k.bad : k.muted }, { text: money(r.usd) }] }))));
       if (s.top.length && !demo()) out.child(this.heading(k, `Most expensive tasks${lab}`, "last 7 days"))
         .child(table(`top-${v.key}`, [["Task", 0], ["Sessions", 90], ["Spent", 90]], s.top.map((x) => ({
-          go: () => openUrl(taskUrl(v.factory, x.key)),
+          go: (cx) => this.openTrace(cx, v, x.key),
           cells: [{ text: x.title ? `${x.title}` : x.task, color: k.fg }, { text: x.sessions != null ? String(x.sessions) : "–", color: k.muted }, { text: money(x.usd), color: x.usd > 10 ? k.bad : k.fg }] }))));
-      out.child(h_flex().pt(10).text_size(13).child(this.link(k, `sp-${v.key}`, `Open the Spend page${lab}`, () => openUrl(webUrl("/spend", v.factory)))));
+      if (webUrl("/spend", v.factory)) out.child(h_flex().pt(10).text_size(13).child(this.link(k, `sp-${v.key}`, `Open the Spend page${lab}`, () => openUrl(webUrl("/spend", v.factory)))));
     }
     return out;
   }
