@@ -1,8 +1,6 @@
 {
  "test_db_layout.py": 9.0,
  "test_envcheck.py": 0.0,
- "test_git_env_hermetic.py": 6.6,
- "test_git_hardening.py": 20.7,
  "test_guard_golden.py": 1.5,
  "test_guard_shim.py": 5.1,
  "test_guard_test_sandbox.py": 20.1,
@@ -10,7 +8,6 @@
  "test_harness_hygiene.py": 0.1,
  "test_harness_inproc.py": 2.3,
  "test_harness_template.py": 2.1,
- "test_hermetic_spawn.py": 0.6,
  "test_judge_refresh.py": 35.5,
  "test_live_home.py": 21.3,
  "test_no_duplicate_defs.py": 5.6,

@@ -558,3 +558,177 @@ test("a tab opens on the factory with the most open runs, not on an idle one", (
   assert.equal(D.busiest([idle, { key: "c", counts: idle.counts }]).key, "a");
   assert.equal(D.busiest([]), null);
 });
+
+// ---- the tab's buttons -----------------------------------------------------------------------------------------------
+// Each button is rendered through the stubs, found by its id, clicked, and its visible effect read back: the tab it shows,
+// the page it opens, the space it selects, or the reason written on the button. The factory here has only `machine` set,
+// so it has no web address of its own: the case where every button used to do nothing.
+const G = await import("./gpui-stub.mjs");
+const M = await import("../mods/hivemill/main.js");
+const MACHINE_ONLY = { factories: [{ url: BUSY, machine: "buildbox" }] };
+
+const serveMachineOnly = () => {
+  serveBusy();
+  for (const k of Object.keys(S.http)) if (k.startsWith("local ")) S.http[`buildbox ${k.slice(6)}`] = S.http[k];
+};
+
+// A tab on this factory, after its first poll. cx records what the buttons ask of the app.
+async function openTab(cfg = MACHINE_ONLY, props = {}) {
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  S.props = props;
+  S.spaces = fx("spaces.json");
+  S.agents = [];
+  S.machines = [{ name: "buildbox" }];
+  serveMachineOnly();
+  S.files[CFG_PATH] = JSON.stringify(cfg);
+  const pending = [];
+  const cx = { spawn: (fn) => pending.push(Promise.resolve().then(() => fn(cx))), notify() { cx.notes++; }, timer: { every() {} }, notes: 0 };
+  const dash = new M.default();
+  dash.init({}, cx);
+  while (pending.length) await pending.shift();
+  const settle = async () => { while (pending.length) await pending.shift(); };
+  const press = async (id) => {
+    const el = G.find(dash.render(), id);
+    assert.ok(el, `no button ${id}`);
+    assert.ok(el.click, `${id} does nothing when clicked`);
+    el.click({}, cx);
+    await settle();
+    await new Promise((r) => setImmediate(r));
+    await settle();
+  };
+  const shown = (id) => G.text(G.find(dash.render(), id));
+  return { dash, cx, press, shown, tree: () => dash.render() };
+}
+
+const FK = () => D.factoryViews(D.data())[0].key;
+const opened = () => S.execCalls.filter((c) => c.cmd === "xdg-open").map((c) => c.args[0]);
+
+test("button: Open PR opens the pull request in the browser, with no web_url set", async () => {
+  const t = await openTab();
+  const id = `held-${FK()}-box-a/T-0110-go`;
+  assert.equal(t.shown(id), "Open PR");
+  await t.press(id);
+  assert.deepEqual(opened(), ["https://example.com/acme/app/pull/17"]);
+});
+
+test("button: Open PR that cannot open says so in a notice naming the address", async () => {
+  const t = await openTab();
+  S.openCode = 1;
+  await t.press(`held-${FK()}-box-a/T-0110-go`);
+  assert.match(S.notices.at(-1).body, /did not open https:\/\/example\.com\/acme\/app\/pull\/17/);
+  assert.equal(S.notices.at(-1).level, "warning");
+});
+
+test("button: Open trace on a held run without a PR switches to the Traces tab and asks for that trace", async () => {
+  const t = await openTab();
+  assert.equal(t.shown(`held-${FK()}-box-a/T-0111-go`), "Open trace");
+  await t.press(`held-${FK()}-box-a/T-0111-go`);
+  assert.equal(t.dash.tab, "traces");
+  assert.deepEqual(opened(), []);
+  assert.ok(S.execCalls.some((c) => c.args?.at(-1)?.includes(`/api/obs/task?k=${encodeURIComponent("box-a/T-0111")}`)), "the trace was asked for");
+});
+
+test("button: Open on a question selects the planner space when the factory names one", async () => {
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", space: "buildbox/hivemill" }] });
+  const id = `ask-${FK()}-app-go`;
+  assert.equal(t.shown(id), "Open");
+  await t.press(id);
+  assert.deepEqual(S.runs.at(-1), { name: "space.select", args: { id: "hivemill" } });
+  assert.deepEqual(opened(), []);
+});
+
+test("button: Open on a question opens the web page when web_url is set and no space is named", async () => {
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
+  await t.press(`ask-${FK()}-app-go`);
+  assert.deepEqual(opened(), ["https://obs.example.test/"]);
+});
+
+test("button: Open on a question with no planner space and no web address is disabled and says why on the button", async () => {
+  const t = await openTab();
+  const id = `ask-${FK()}-app-go`;
+  assert.match(t.shown(id), /^Open: set space or web_url$/);
+  assert.equal(G.find(t.tree(), id).click, null, "a disabled button has no click handler");
+});
+
+test("button: Show them on stuck runs opens the Traces tab on this factory's needs-a-look list", async () => {
+  const t = await openTab();
+  await t.press(`look-${FK()}-stuck-go`);
+  assert.equal(t.dash.tab, "traces");
+  assert.equal(t.dash.list, "look");
+  assert.equal(t.dash.fac, FK());
+  assert.deepEqual(opened(), []);
+});
+
+test("button: Show them on failed runs opens the failed list; a down machine has no button, it is under Resources", async () => {
+  const t = await openTab();
+  await t.press(`look-${FK()}-failed-go`);
+  assert.deepEqual([t.dash.tab, t.dash.list], ["traces", "failed"]);
+  t.dash.tab = "overview";
+  assert.ok(G.find(t.tree(), `look-${FK()}-m-box-b`), "the down machine is still named");
+  assert.equal(G.find(t.tree(), `look-${FK()}-m-box-b-go`), null);
+  assert.deepEqual(opened(), []);
+});
+
+test("button: Refresh asks every factory again and shows 'refreshing' until the next answer", async () => {
+  const t = await openTab();
+  const before = S.execCalls.length;
+  assert.match(t.shown("fresh"), /updated/);
+  await t.press("refresh");
+  assert.match(t.shown("fresh"), /refreshing/);
+  assert.ok(S.execCalls.length > before, "it asked the factory again");
+  assert.ok(t.cx.notes > 0, "it asked for a redraw");
+});
+
+test("button: the Overview, Board, Traces and Spend tab buttons each switch the view", async () => {
+  const t = await openTab();
+  for (const [id, tab] of [["tab-board", "board"], ["tab-traces", "traces"], ["tab-spend", "spend"], ["tab-overview", "overview"]]) {
+    await t.press(id);
+    assert.equal(t.dash.tab, tab);
+  }
+  assert.deepEqual(opened(), []);
+});
+
+test("button: the factory name opens its Board in the tab when there is no web address", async () => {
+  const t = await openTab();
+  await t.press(`fac-${FK()}-name`);
+  assert.equal(t.dash.tab, "board");
+  assert.deepEqual(opened(), []);
+});
+
+test("button: the factory name opens its page in the browser when web_url is set", async () => {
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
+  await t.press(`fac-${FK()}-name`);
+  assert.deepEqual(opened(), ["https://obs.example.test/"]);
+});
+
+test("button: All runs shows the Running list, Spend by day and task shows the Spend tab, a run row shows its trace", async () => {
+  const t = await openTab();
+  await t.press(`run-${FK()}-all`);
+  assert.deepEqual([t.dash.tab, t.dash.list], ["traces", "running"]);
+  t.dash.tab = "overview";
+  await t.press("spend-open");
+  assert.equal(t.dash.tab, "spend");
+  t.dash.tab = "overview";
+  await t.press(`run-${FK()}-box-a/T-0106`);
+  assert.equal(t.dash.tab, "traces");
+  assert.deepEqual(opened(), []);
+});
+
+test("button: a Spend row shows that task's trace in the tab", async () => {
+  const t = await openTab();
+  t.dash.tab = "spend";
+  await t.press(`top-${FK()}-0`);
+  assert.equal(t.dash.tab, "traces");
+  assert.deepEqual(opened(), []);
+});
+
+test("button: with a web_url the page links open in the browser, and without one they are not offered", async () => {
+  const none = await openTab();
+  none.dash.tab = "spend";
+  assert.equal(G.find(none.tree(), `sp-${FK()}`), null);
+  stub.reset();
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
+  t.dash.tab = "spend";
+  await t.press(`sp-${FK()}`);
+  assert.deepEqual(opened(), ["https://obs.example.test/spend"]);
+});

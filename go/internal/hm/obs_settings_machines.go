@@ -119,7 +119,7 @@ func machineCapKeys(placement bool) []string {
 }
 
 var machineCapText = map[string][3]string{
-	"max_concurrent":       {"Sessions at one time", "Working and judging runs, over all machines together. There is no cap per machine yet.", ""},
+	"max_concurrent":       {"Sessions at one time", "Working and judging runs, over all machines together. There is no cap per machine yet. Only decreases here; raising it adds cost, so raise it in the boss chat.", ""},
 	"mem_floor_mb":         {"Memory floor, this machine", "No new run starts while this machine has less memory available.", "MB"},
 	"machine_mem_floor_mb": {"Memory floor, session machines", "A machine in the placement list needs this much memory available to take a new task session.", "MB"},
 }
@@ -136,7 +136,14 @@ func checkMachineCap(k, old, v string) error {
 	if err != nil || n <= 0 {
 		return fmt.Errorf("enter a whole number of MB above 0")
 	}
-	if o, err := strconv.Atoi(old); err == nil && floorUpOnly[k] && n < o {
+	if !floorUpOnly[k] {
+		return nil
+	}
+	o, err := strconv.Atoi(strings.TrimSpace(old))
+	if err != nil || o < 0 {
+		return fmt.Errorf("the current floor could not be verified; correct it in the boss chat")
+	}
+	if n < o {
 		return fmt.Errorf("a guardrail only tightens here: at least %d MB; lower it in the boss chat", o)
 	}
 	return nil

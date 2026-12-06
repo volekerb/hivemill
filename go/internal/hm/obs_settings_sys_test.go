@@ -82,10 +82,10 @@ func TestSettingsMachineCapAuditedAndValidated(t *testing.T) {
 		return v
 	}
 	// without a session, or from another origin, nothing changes
-	if w := c.post("/settings/machines", form("max_concurrent", "4"), ""); w.Code != http.StatusUnauthorized {
+	if w := c.post("/settings/machines", form("max_concurrent", "1"), ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("no session: %d, want 401", w.Code)
 	}
-	if w := c.do("POST", "/settings/machines", form("max_concurrent", "4"), sess, map[string]string{"Origin": "http://evil.example"}); w.Code != http.StatusForbidden {
+	if w := c.do("POST", "/settings/machines", form("max_concurrent", "1"), sess, map[string]string{"Origin": "http://evil.example"}); w.Code != http.StatusForbidden {
 		t.Errorf("cross-origin: %d, want 403", w.Code)
 	}
 	// a key outside the form is refused whole
@@ -114,16 +114,16 @@ func TestSettingsMachineCapAuditedAndValidated(t *testing.T) {
 		t.Fatalf("%d console.change events after refused forms, want 0", n)
 	}
 	// a good value: saved through SetCfg, audited, 303 with a flash
-	w = c.post("/settings/machines", form("max_concurrent", "4"), sess)
+	w = c.post("/settings/machines", form("max_concurrent", "1"), sess)
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/settings/machines?saved=1") {
 		t.Fatalf("save: %d %q", w.Code, w.Header().Get("Location"))
 	}
-	if got := c.sq.Cfg("max_concurrent"); got != "4" {
-		t.Errorf("max_concurrent %q, want 4", got)
+	if got := c.sq.Cfg("max_concurrent"); got != "1" {
+		t.Errorf("max_concurrent %q, want 1", got)
 	}
 	evs := consoleEvents(t, c.r)
 	if len(evs) != 1 || evs[0].Data["what"] != "max_concurrent" || evs[0].Data["old"] != Defaults["max_concurrent"] ||
-		evs[0].Data["new"] != "4" || evs[0].Data["by"] != consoleBy {
+		evs[0].Data["new"] != "1" || evs[0].Data["by"] != consoleBy {
 		t.Errorf("audit %+v", evs)
 	}
 	if body := c.do("GET", "/settings/machines?saved=1", nil, sess, nil).Body.String(); !strings.Contains(body, "Saved 1 change.") ||

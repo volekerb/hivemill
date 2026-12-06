@@ -24,7 +24,7 @@ func subagentOf(parts []string) (session string, workflow, ok bool) {
 // SessionCosts is the cost at API prices of each given session id, its subagent and Workflow agent transcripts
 // (see subagentOf) included. It reads only those files under root (~/.claude/projects).
 func SessionCosts(root string, sessions []string) map[string]Bucket {
-	out, _ := sessionCosts(context.Background(), root, sessions, false, false)
+	out, _ := sessionCosts(context.Background(), root, sessions, false, false, false)
 	return out
 }
 
@@ -34,10 +34,17 @@ func SessionCosts(root string, sessions []string) map[string]Bucket {
 // A valid empty transcript is zero usage. Callers must retain previous totals on
 // error. This is a local-file scan, not proof that remote usage has been synced.
 func SessionCostsComplete(ctx context.Context, root string, sessions []string) (map[string]Bucket, error) {
-	return sessionCosts(ctx, root, sessions, true, false)
+	return sessionCosts(ctx, root, sessions, true, false, true)
 }
 
-func sessionCosts(ctx context.Context, root string, sessions []string, strict, all bool) (map[string]Bucket, error) {
+// SessionCostsAvailable reads available transcripts with the same error checks
+// as SessionCostsComplete. Missing sessions are absent, not zero: observation
+// callers can keep their recorded costs or show them as pending.
+func SessionCostsAvailable(ctx context.Context, root string, sessions []string) (map[string]Bucket, error) {
+	return sessionCosts(ctx, root, sessions, true, false, false)
+}
+
+func sessionCosts(ctx context.Context, root string, sessions []string, strict, all, requireAll bool) (map[string]Bucket, error) {
 	want := map[string]bool{}
 	for _, s := range sessions {
 		want[s] = true
@@ -92,9 +99,11 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict, a
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, id := range sessions {
-			if _, ok := out[id]; !ok {
-				return nil, fmt.Errorf("session %q has no transcript", id)
+		if requireAll {
+			for _, id := range sessions {
+				if _, ok := out[id]; !ok {
+					return nil, fmt.Errorf("session %q has no transcript", id)
+				}
 			}
 		}
 	}
@@ -104,5 +113,5 @@ func sessionCosts(ctx context.Context, root string, sessions []string, strict, a
 // AllSessionCostsComplete scans all local transcripts, including sessions with no
 // factory ownership. It has the same failure semantics as SessionCostsComplete.
 func AllSessionCostsComplete(ctx context.Context, root string) (map[string]Bucket, error) {
-	return sessionCosts(ctx, root, nil, true, true)
+	return sessionCosts(ctx, root, nil, true, true, false)
 }
