@@ -1,6 +1,8 @@
 package risktier
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,7 +37,7 @@ func TestClassifierBoundaryContracts(t *testing.T) {
 			t.Errorf("%v/%d: %s %v, want %s", c.paths, c.lines, got, err, c.want)
 		}
 	}
-	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "scout/egress.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
+	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "scout/egress.py", "scout/nsbox.py", "scout/sandbox.py", "scout/workerbox.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
 		got, err := Tier(nil, []string{p}, 5, rules)
 		why, whyErr := Reasons(nil, []string{p}, 5, rules)
 		if got != "T3" || err != nil || whyErr != nil || !reflect.DeepEqual(why, []string{"sensitive path " + p}) {
@@ -109,6 +111,28 @@ func TestClassifierUnicodeAndRefContracts(t *testing.T) {
 	for _, refs := range [][2]string{{"--output=forbidden", head}, {base, "-x"}} {
 		if _, _, err := ClassifyRange(f.dir, refs[0], refs[1], rules); err == nil {
 			t.Fatal("option-like ref accepted", refs)
+		}
+	}
+}
+
+// The shipped rules keep their old-chain sensitive definitions until step 6 of
+// docs/old-chain-deletion-map.md deletes the files they protect: each entry
+// names a file that still exists and carries the full pattern list the
+// definition tests use.
+func TestShippedSensitiveDefsStayUntilRemoval(t *testing.T) {
+	rules, err := LoadRules(rulesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.SensitiveDefs) != 2 {
+		t.Fatalf("shipped sensitive_defs has %d entries, want 2 until step 6", len(rules.SensitiveDefs))
+	}
+	for path, pats := range rules.SensitiveDefs {
+		if !reflect.DeepEqual(pats, defPatterns) {
+			t.Errorf("%s patterns %v, want %v", path, pats, defPatterns)
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", "..", "..", path)); err != nil {
+			t.Errorf("%s: protected file missing (%v); remove its entry in the same change", path, err)
 		}
 	}
 }

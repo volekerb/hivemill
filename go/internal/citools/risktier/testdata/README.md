@@ -12,3 +12,10 @@ The fixture is a regression oracle, not the production rules. Intentional rule
 changes require reviewing changed expectations. Do not regenerate it from the
 implementation under test merely to make a failure pass. `tier_rules.json`
 remains synchronized with repository and embedded production rules by tests.
+
+T-2249 edited the fixture by hand, not from Python: old-CLI fixture paths
+became `lib/merge_policy.py` (tests set a fixture `sensitive_defs` entry for it),
+the "top-level statement in bin" scenario became "top-level statement in def
+file", and the pure case `scout/nsbox.py` became `go/internal/install/x.go`
+(a sensitive path, so the tier is unchanged; its reason string was not
+captured from Python).
