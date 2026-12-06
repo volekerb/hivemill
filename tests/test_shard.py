@@ -116,6 +116,8 @@ class PackTest(unittest.TestCase):
             return
         self.assertAlmostEqual(max(loads), biggest, msg="big module shares its shard: %s" % loads)
         rest = sorted(loads)[:-1]
+        if abs(max(rest) - sorted(w.values())[-2]) < 1e-9:
+            return  # the busiest other shard is the second-biggest module alone: it cannot be split further
         self.assertLessEqual(max(rest), (total_w - biggest) / 9 * 1.15, loads)
 
     def test_oversize_rule_goes_red_on_unbalanced_rest_or_shared_big_shard(self):
@@ -126,6 +128,10 @@ class PackTest(unittest.TestCase):
             self.assert_packed(w, [110.0] + [10.0] * 8 + [0.0])
         with self.assertRaises(AssertionError):  # rest unbalanced: 40 > 90/9*1.15 = 11.5
             self.assert_packed(w, [100.0, 40.0] + [5.0] * 8)
+        lone = dict(w, **{"test_s0.py": 13.0, "test_s1.py": 7.0})  # 13 > 90/9*1.15, but it is one module alone
+        self.assert_packed(lone, [100.0, 13.0, 7.0] + [10.0] * 7)
+        with self.assertRaises(AssertionError):  # 14 is two modules sharing, not the second-biggest alone
+            self.assert_packed(lone, [100.0, 14.0, 6.0] + [10.0] * 7)
         small = {"test_s%d.py" % i: 10.0 for i in range(10)}  # biggest <= limit: plain bound still applies
         self.assert_packed(small, [10.0] * 10)
         with self.assertRaises(AssertionError):

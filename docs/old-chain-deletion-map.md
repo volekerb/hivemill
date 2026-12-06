@@ -1728,9 +1728,10 @@ pending. This command adapter alone does not make native sessions honor legacy
 
 ### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
 
+None of these ran in CI after G-048 (main is Go only). Removing their timing
+entries left `test_judge_refresh.py` alone on a shard above the 15% bound, so
+`test_shard` now accepts a shard that holds only the second-biggest module.
 Removed five Python modules and their timing and scrub allowlist entries:
-
-None of these ran in CI after G-048 (main is Go only).
 
 - `test_research_flow.py` (7 methods): exact text in the old `factory msg` /
   `factory task reopen` research relay assets (lead `research-flow`, pm
