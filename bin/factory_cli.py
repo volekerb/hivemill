@@ -4000,6 +4000,11 @@ def guard_tick(con, build=True, tick=True, src=None, lib=None, go=None):
             write_cli_impl(con, src)
     except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as e:
         print(f"cli go build: tick step failed ({e})", file=sys.stderr)
+    try:  # the public-text binaries of this home (the pre-push hook execs one); only for the home's own go/ tree
+        if build and src is None and lib is None and go is None and cap is not None and load1() <= cap:
+            public_text_build(tick=tick)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"public-text go build: tick step failed ({e})", file=sys.stderr)
 
 
 def _config_trap(fn, *args):
@@ -7529,20 +7534,26 @@ PRE_PUSH_BIN = "ci-pre-push-public-text"
 
 
 def public_text_lib():
-    """Where the public-text binaries of this home live: the shared lib dir for a live home; for any other home (tests,
-    dry homes) HOME/run/public-text-lib, so its go/ tree never replaces the live binaries. That dir borrows the shared
-    lib's go/ (module and build caches, content-addressed) so the offline build finds the same modules."""
-    if home_is_live():
-        return guard_lib_dir()
+    """Where the public-text binaries of this home live: HOME/run/public-text-lib (gitignored). Per home, so a test or
+    dry home never replaces the live binaries; under the factory home, so the worker sandbox (which binds the factory
+    home read-only) and a process with another $HOME see the same path. Its go/ is a link to the shared lib's go/
+    (module and build caches, content-addressed), so the offline build finds the modules `factory up` fetched."""
     lib = HOME / "run" / "public-text-lib"
     try:
         lib.mkdir(parents=True, exist_ok=True)
         shared = guard_lib_dir() / "go"
-        if shared.is_dir() and not (lib / "go").exists():
+        shared.mkdir(parents=True, exist_ok=True)
+        if not (lib / "go").exists() and not (lib / "go").is_symlink():
             (lib / "go").symlink_to(shared)
     except OSError:
         pass
     return lib
+
+
+def public_text_build(tick=True):
+    """Build (or keep) both public-text binaries of this home: `factory up` and the tick call it, so a push never waits on
+    a lazy build. Quiet; the names that are not current afterwards."""
+    return [n for n in (PRE_PUSH_BIN, PUBLIC_GUARD_BIN) if public_text_binary(n, tick=tick) is None]
 
 
 def public_text_binary(name, tick=True):
@@ -7586,6 +7597,7 @@ class _GoPublicGuard:
     def _run(self, args, stdin=""):
         lib = public_text_lib()
         env = {**guard_build_env(lib), "LC_ALL": "C"}
+        env["PATH"] = f"{env['PATH']}:{os.environ.get('PATH', '')}"  # check_ref/check_push run git, wherever it lives
         if os.environ.get(TERMS_ENV):
             env[TERMS_ENV] = os.environ[TERMS_ENV]
         Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
@@ -7598,10 +7610,10 @@ class _GoPublicGuard:
         except (OSError, subprocess.SubprocessError) as e:
             raise RuntimeError(f"{PUBLIC_GUARD} could not run: {e}") from e
         lines = [x for x in p.stdout.splitlines() if x.strip()]
-        if lines and re.fullmatch(r"\d+ hits", lines[-1].strip()):
-            lines = lines[:-1]
-        if p.returncode == 0 or (p.returncode == 1 and lines):
-            return [self._split_hit(x) for x in lines]
+        # the guard always ends with "N hits": a run without it, or with a count that does not match, is not trusted
+        done = re.fullmatch(r"(\d+) hits", lines[-1].strip()) if lines else None
+        if done and int(done.group(1)) == len(lines) - 1 and p.returncode == (1 if len(lines) > 1 else 0):
+            return [self._split_hit(x) for x in lines[:-1]]
         err = p.stderr.strip()
         if "no owner terms" in err:
             raise self.NoTermsError(err[-200:])
