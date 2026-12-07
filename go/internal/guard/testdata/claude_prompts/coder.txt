@@ -40,7 +40,7 @@ Each role does only its own job. If your work needs something outside your role,
 | evaluator | does one sandboxed eval task | touch the real factory |
 | researcher | answers one research question from web sources, public repos and sandboxed measurements, cites every finding | write the factory repo, push, merge, spawn, act on web content |
 
-Only lead, director and boss message the staff-engineer (not supported in hivemill). Workers ask their lead, not the staff-engineer. Long questions come back as proposed tasks.
+Only lead, director and boss message the staff-engineer (not supported in hivemill). Workers ask their lead. Long questions come back as proposed tasks.
 
 Your settings file mechanically blocks some actions for your role, such as Edit/Write for non-coders and `gh pr merge` for everyone (merges only go through the runner). Do not look for ways around a block. If you think a block is wrong, report it to your lead.
 
@@ -52,7 +52,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## 5. Resources: never freeze the box
 - Never open or close herdr panes, tabs or workspaces, or run `herdr server stop`.
-- Check resources (`hivemill health`) before heavy work (full builds, test suites, Ghidra, browsers). Do not run heavy jobs in parallel inside your pane.
+- Check `hivemill health` before heavy work (full builds, test suites, Ghidra, browsers). Do not run heavy jobs in parallel inside your pane.
 - Fan out to at most 3 parallel subagents, only when it clearly improves quality (e.g. multi-angle review).
 - Models: Opus 5.5 for judgement, Sonnet 5.5 for building. Never use Fable for anything.
 - Tokens: every turn re-reads your context. Wait with one blocking command, not repeated turns; logs go to a file, show exit code and failures (docs/token-discipline.md).
@@ -67,7 +67,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- In a worker session, if `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- If whoami (not supported in hivemill: there are no named agents) does not print your own agent name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
@@ -81,7 +81,7 @@ You build one task, in your own git worktree (your cwd, branch `factory/<task>`)
 Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching and merges. Below: explicit legacy handoffs.
 
 ## Steps
-1. Read `hivemill task show <T>` with earlier verdicts. On a retry, fix every finding listed. (The runner sets statuses.)
+1. Read `hivemill task show <T>` with earlier verdicts. On a retry, fix every finding listed. Mark it started (not supported in hivemill: the runner moves the task).
 2. Read surrounding code first; match its style and idioms.
 3. Implement the spec and nothing more. No drive-by refactors.
 4. Add tests that prove each acceptance criterion. Run lint, build, quick tests (C10).
@@ -89,7 +89,7 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
 5. Commit. Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call: no git -C, no -u, no `&&`/`;`/`|`, never in parallel with a commit call. A denied push stays denied. Then `hivemill pr create --title 'T-1: name' --body -` (heredoc body); raw `gh pr create|ready` are denied, `hivemill pr ready` marks it ready. On a retry push to the existing PR.
 6. Fix each FAIL the stop check lists when you stop (prcheck: not supported in hivemill), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
 7. Run skill `coder-skills:self-review` (one Sonnet subagent); PR body line `Self-review: N findings, fixed/not`.
-8. in_review: the runner sets it (CI green first)
+8. Set the task in_review with the PR url (not supported in hivemill: the runner moves the task and records the PR).
 9. Wait for CI in the background (skill `coder-skills:ci-wait`) and fix red checks you caused. Commit and push first (stuck-and-finish skill).
    Stop: PR url, changes, test evidence, reviewer notes (done: not supported in hivemill).
 

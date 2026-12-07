@@ -13,8 +13,8 @@ import (
 // references remain preserved; validation instructions follow the native workflow.
 func TestRoleStandingRules(t *testing.T) {
 	rules := map[string][]string{
-		"_common.md":  {"Only the runner (`hivemill daemon`, `run T`) starts Claude", "owner exception", "M347", "is empty or not your name", "A denied command stays denied", "L-022", "L-024"},
-		"boss.md":     {"Only the boss creates goals", "Batch owner questions", "M833", "verbatim", "every automated writer", "restart the planner once idle with `hivemill planner stop`, then `planner start`", "owner-reserved", "2 daytime hours", "L-025"},
+		"_common.md":  {"Only the runner (`hivemill daemon`, `run T`) starts Claude", "owner exception", "M347", "does not print your own agent name", "A denied command stays denied", "L-022", "L-024"},
+		"boss.md":     {"Only the boss creates goals", "Batch owner questions", "M833", "verbatim", "every automated writer", "restart the planner once idle (`planner stop`, `planner start`; relaunch", "owner-reserved", "2 daytime hours", "L-025"},
 		"director.md": {"Never create goals", "verbatim", "Approve internal designs yourself", "restriction-check", "relaunch each affected boss/lead (relaunch: not supported in hivemill)", "mergeable", "M833", "2 daytime hours", "owner-decisions", "L-025"},
 		"lead.md":     {"factory stop", "spec-change", "worker-brief", "read-only `goal show <own goal>`", "merge origin/main", "mergeable", "pr-triage", "owner exception", "L-020", "L-025", "idle workers next to waiting PRs"},
 		"coder.md":    {"git merge origin/main", "native Go test counts", "replacement coverage", "M640"},

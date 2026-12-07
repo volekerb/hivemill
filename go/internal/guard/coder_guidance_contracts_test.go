@@ -10,7 +10,7 @@ import (
 
 func TestCoderGuidanceContracts(t *testing.T) {
 	text := roleAsset(t, "roles/coder.md")
-	requirePluginText(t, text, "Tests assert outcomes", "Tests are deterministic", "ships a test it must reject and one it must accept", "with the fix removed and see it fail", "Zero tests for changed behavior or an unexplained native test-count drop fails", "Tests never touch the live home", "A check that cannot decide fails or reports unknown", "`follow-ups:` lines", "dollar-paren sequence", "focused Go tests and format/vet/build; runner owns full gates", "pre-pr-check", "self-review", "(The runner sets statuses.)", "git push origin HEAD:factory/<task-id>", "gh pr create", "in_review: the runner sets it", "(done: not supported in hivemill)", "coder-skills:ci-wait", "docs/<feature>.md", "## Standing rules")
+	requirePluginText(t, text, "Tests assert outcomes", "Tests are deterministic", "ships a test it must reject and one it must accept", "with the fix removed and see it fail", "Zero tests for changed behavior or an unexplained native test-count drop fails", "Tests never touch the live home", "A check that cannot decide fails or reports unknown", "`follow-ups:` lines", "dollar-paren sequence", "focused Go tests and format/vet/build; runner owns full gates", "pre-pr-check", "self-review", "Mark it started (not supported in hivemill", "git push origin HEAD:factory/<task-id>", "gh pr create", "Set the task in_review with the PR url (not supported in hivemill", "(done: not supported in hivemill)", "coder-skills:ci-wait", "docs/<feature>.md", "## Standing rules")
 	requirePluginText(t, text, "Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call", "no git -C, no -u", "never in parallel with a commit call")
 	for _, rel := range []string{"coder.md", "qa.md"} {
 		requirePluginText(t, roleAsset(t, "roles/"+rel), "No machine-level changes", "unless the owner named both that repo and that action")
@@ -18,7 +18,7 @@ func TestCoderGuidanceContracts(t *testing.T) {
 	absentPluginText(t, roleAsset(t, "roles/_common.md"), "No machine-level changes", "unless the owner named both that repo and that action")
 	requirePluginText(t, roleAsset(t, "roles/qa.md"), "(Q1)", "(Q2)", "(Q3)", "(Q4)", "(Q5)", "## Gates")
 	previous := -1
-	for _, step := range []string{"## Steps", "pre-pr-check", "coder-skills:self-review", "in_review: the runner sets it"} {
+	for _, step := range []string{"## Steps", "pre-pr-check", "coder-skills:self-review", "Set the task in_review with the PR url (not supported in hivemill"} {
 		at := strings.Index(text, step)
 		if at < 0 || at <= previous {
 			t.Fatalf("missing or misordered %s", step)
