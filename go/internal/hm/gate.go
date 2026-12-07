@@ -929,6 +929,11 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	if rc, dirty, _ := r.at(run).git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
 		return false
 	}
+	// a PR that admits a required check was not run is held for the planner, never taken to the judge
+	if held := r.notRunWhy(run, pr, ""); held != "" {
+		r.gateHold(run, held)
+		return true
+	}
 	tier := run.Tier
 	if !run.cloned() || r.syncMirror(run, pr.HeadRefOid) == nil {
 		tier = or(r.tierOf(run.Project, run.coordWT(), run.Base, pr.HeadRefOid), tier)
@@ -1010,6 +1015,11 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	rec := r.Gate(run)
 	if rec.Undecided { // neither a pass nor an attempt: the idle watch brings the session back to stop again
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
+		return nil
+	}
+	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
+	// held for the planner with the admitted text, never judged, nudged again or failed (notrun.go).
+	if r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)) {
 		return nil
 	}
 	if len(rec.Problems) == 0 {
