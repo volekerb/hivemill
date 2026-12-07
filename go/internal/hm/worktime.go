@@ -46,16 +46,24 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		return false
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
-	// time-out. An unreadable PR state (a PR missing from this pass's poll, a gh error) holds the stop for prReadWait,
-	// so a PR merged by hand just before the deadline is still read; not longer, or a gh outage would keep the run going
-	// as T-2223 went on. A held run is not resumed nor messaged (true: the pass stops here); the next pass reads the PR
-	// again. Past prReadWait the run fails without the push, which needs a readable state.
+	// time-out. An unreadable PR state (a PR missing from this pass's poll, a gh error) holds the stop for prReadWait
+	// from the first pass that could not read it (a late pass too: a PR merged by hand while the runner was down is
+	// still read); not longer, or a gh outage would keep the run going as T-2223 went on. A held run is not resumed nor
+	// messaged (true: the pass stops here); the next pass reads the PR again. Past prReadWait the run fails without the
+	// push, which needs a readable state.
 	settled, known := r.prSettled(run, false)
+	if known {
+		r.prUnread.Delete(run.Task)
+	}
 	if settled {
 		return false
 	}
-	if !known && now.Before(deadline.Add(prReadWait)) {
-		return true
+	if !known {
+		first, _ := r.prUnread.LoadOrStore(run.Task, now)
+		if now.Before(first.(time.Time).Add(prReadWait)) {
+			return true
+		}
+		r.prUnread.Delete(run.Task)
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
 	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like

@@ -247,13 +247,18 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pushed with an unreadable PR: %v", *calls)
 	}
-	// an unreadable recorded PR holds the time-out for prReadWait past the deadline (a PR merged by hand just before it
-	// is read by the next pass), then the run fails as timed out all the same
+	// an unreadable recorded PR holds the time-out for prReadWait from the first pass that cannot read it, a late pass
+	// hours past the deadline too (a PR merged by hand while the runner was down is read by the next pass), then the
+	// run fails as timed out all the same
+	r.prUnread.Delete(run.Task)
 	_, _, deadline, _ := r.workDeadline(run)
-	if !r.workingExpired(run, deadline.Add(prReadWait-time.Minute)) || run.State != Working {
-		t.Fatalf("not held, or timed out, inside the PR read wait: %s", run.State)
+	late := deadline.Add(3 * time.Hour)
+	for _, at := range []time.Time{late, late.Add(prReadWait - time.Minute)} {
+		if !r.workingExpired(run, at) || run.State != Working {
+			t.Fatalf("not held, or timed out, inside the PR read wait: %s", run.State)
+		}
 	}
-	if !r.workingExpired(run, deadline.Add(prReadWait)) || run.State != Failed || len(*calls) == 0 ||
+	if !r.workingExpired(run, late.Add(prReadWait)) || run.State != Failed || len(*calls) == 0 ||
 		strings.HasPrefix((*calls)[0], "push") {
 		t.Fatalf("an unreadable PR past the read wait: %s %v", run.State, *calls)
 	}

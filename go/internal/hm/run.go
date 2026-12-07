@@ -73,6 +73,7 @@ type Runner struct {
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)
 	takenOver     atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon
 	loads         map[string]loadReading // CPU load per machine, see load.go
+	prUnread      sync.Map               // task -> when workingExpired first could not read its recorded PR (worktime.go)
 	poll          *prPoll                // the pass's one read of the open PRs; nil outside a pass
 	queueSlow     bool                   // a PR is queued for CI over its budget: no refresh
 	// DiskFree is (total, available) bytes of a path's filesystem; nil = statfs. Tests replace it.
