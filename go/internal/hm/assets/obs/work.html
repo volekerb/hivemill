@@ -68,7 +68,7 @@
 <td class="num">{{if .Failed}}<span class="bad">{{.Failed}}</span>{{else}}0{{end}}</td>
 <td>{{if .CritN}}{{if .Tagged}}{{.CritMet}} of {{.CritN}} met{{else}}{{.CritN}}, none tagged{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td>{{if .Needs}}<span class="chip you"><i class="dot"></i>Needs you {{.Needs}}</span>{{end}}</td>
-<td class="num">{{$.UsageRead.Cost .USD}}</td>
+<td class="num">{{.CostText}}</td>
 <td class="num">{{if .Last}}<span title="{{when .Last}}">{{ago .Last}} ago</span>{{end}}</td></tr>
 {{end}}</tbody></table></div>
 {{end}}
