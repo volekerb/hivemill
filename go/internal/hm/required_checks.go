@@ -2,6 +2,7 @@ package hm
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -103,12 +104,16 @@ func (r *Runner) requiredChecksAt(at place, run *Run) ([]string, string, error) 
 	if run.Worktree == "" || run.Base == "" {
 		return nil, "", nil
 	}
+	// ls-tree tells "no such file" (exit 0, no output) from a failed read without reading git's localized messages
+	rc, listed, errs := at.git(run.Worktree, "ls-tree", "--name-only", "origin/"+run.Base, "--", requiredChecksFile)
+	if rc != 0 {
+		return nil, "", fmt.Errorf("cannot list %s on origin/%s: %s", requiredChecksFile, run.Base, firstLine(errs))
+	}
+	if strings.TrimSpace(listed) == "" {
+		return nil, "", nil
+	}
 	rc, text, errs := at.git(run.Worktree, "show", "origin/"+run.Base+":"+requiredChecksFile)
 	if rc != 0 {
-		low := strings.ToLower(errs)
-		if strings.Contains(low, "does not exist") || strings.Contains(low, "exists on disk, but not in") {
-			return nil, "", nil
-		}
 		return nil, "", fmt.Errorf("cannot read %s on origin/%s: %s", requiredChecksFile, run.Base, firstLine(errs))
 	}
 	if checks = parseRequiredChecks(text); len(checks) > 0 {
@@ -122,33 +127,62 @@ var requiredMinRun = 30 * time.Second
 
 // runRequiredChecks runs every check with bash in the run's worktree at head (the environment without Claude or
 // GitHub tokens), each with the proof time limit cut to the deadline, and logs its output to required-N.log. A check
-// that no longer fits before the deadline is not run (OK nil), so the Stop hook still gets its block in time. When the
-// tree was clean before (restore), tracked files the checks rewrote (build output, codegen) are restored afterwards.
-func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, restore bool) []RequiredRun {
+// with a passing record on the same head in prior (the last gate's records) is not run again. A check that no longer
+// fits before the deadline is not run (OK nil), and one the deadline cut short is not finished (OK nil), so the Stop
+// hook still gets its block in time and the next stop runs it again. When the tree was clean before (restore), tracked
+// files the checks rewrote (build output, codegen) are reset to head afterwards.
+func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, restore bool, prior []RequiredRun) []RequiredRun {
 	var out []RequiredRun
+	ran := false
 	for i, cmd := range checks {
+		if x := requiredRecord(prior, cmd, head); x != nil && x.OK != nil && *x.OK {
+			out = append(out, *x)
+			continue
+		}
 		limit := min(proofTimeout, time.Until(deadline))
 		if limit < requiredMinRun {
 			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "not run: the gate's time in the Stop hook is used up"})
 			continue
 		}
+		ran = true
 		rc, text := at.sh(run.Worktree, limit, cleanEnv(), "bash", "-c", cmd)
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)
 		ok := rc == 0
-		if rc == 124 {
+		switch {
+		case rc == 124 && limit < proofTimeout:
+			x.Note = fmt.Sprintf("not finished: the gate's time in the Stop hook ran out after %ds", int(limit.Seconds()))
+			out = append(out, x)
+			continue
+		case rc == 124:
 			x.Note = timeoutNote(limit)
-		} else if !ok {
+		case !ok:
 			x.Note = fmt.Sprintf("exit %d (log %s):\n%s", rc, x.Log, lastLines(text, 8))
 		}
 		x.OK = &ok
 		out = append(out, x)
 	}
-	if restore {
+	if restore && ran {
 		if _, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
-			at.git(run.Worktree, "checkout", "-q", "--", ".")
+			at.git(run.Worktree, "reset", "-q", "--hard", "HEAD")
 		}
+	}
+	return out
+}
+
+// priorRequired is the factory's earlier runs of the required checks of run: the last gate.json it wrote (a blocked
+// gate's too) and the last passed gate. Only a pass on the same head is reused.
+func priorRequired(run *Run, logdir string) []RequiredRun {
+	var out []RequiredRun
+	if b, err := os.ReadFile(filepath.Join(logdir, "gate.json")); err == nil {
+		var g GateRecord
+		if json.Unmarshal(b, &g) == nil {
+			out = append(out, g.Required...)
+		}
+	}
+	if run.LastGate != nil {
+		out = append(out, run.LastGate.Required...)
 	}
 	return out
 }

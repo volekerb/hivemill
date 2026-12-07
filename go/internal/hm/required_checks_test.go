@@ -76,11 +76,12 @@ func TestRequiredChecksFromConfig(t *testing.T) {
 	}
 
 	// an agent without the owner's words cannot change them; the owner can clear them and the repo file applies
-	agent := *r
-	agent.Env.Actor = "claude-task-t-0001"
-	if err := agent.SetProjectChecks("www", nil); !errors.Is(err, ErrRefused) {
+	actor := r.Env.Actor
+	r.Env.Actor = "claude-task-t-0001"
+	if err := r.SetProjectChecks("www", nil); !errors.Is(err, ErrRefused) {
 		t.Errorf("an agent clears the required checks: %v", err)
 	}
+	r.Env.Actor = actor
 	if err := r.SetProjectChecks("nope", []string{"x"}); !errors.Is(err, ErrRefused) {
 		t.Errorf("an unknown project: %v", err)
 	}
@@ -188,16 +189,31 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 
 	// a check that no longer fits before the gate's deadline is not run and blocks; a check that rewrites a tracked file
 	// leaves the tree as it found it
-	runs := r.runRequiredChecks(r.at(run), run, []string{"echo changed > state", "true"}, head, t.TempDir(), time.Now().Add(time.Hour), true)
+	runs := r.runRequiredChecks(r.at(run), run, []string{"echo changed > state", "true"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
 	if !*runs[0].OK || runs[1].OK == nil {
 		t.Errorf("both run: %+v", runs)
 	}
 	if st := git("status", "--porcelain", "--untracked-files=no"); st != "" {
 		t.Errorf("the checks leave the tree changed: %q", st)
 	}
-	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), false)
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), false, nil)
 	if runs[0].OK != nil || !strings.Contains(strings.Join(requiredProblems([]string{"true"}, runs, head), ""), "not run: the gate's time") {
 		t.Errorf("a check past the deadline: %+v", runs)
+	}
+	// a pass on the same head is kept, not run again; a pass on another head is not
+	yes := true
+	prior := []RequiredRun{{Cmd: "false", Head: head, OK: &yes, Note: "exit 0"}, {Cmd: "exit 3", Head: "old", OK: &yes}}
+	runs = r.runRequiredChecks(r.at(run), run, []string{"false", "exit 3"}, head, t.TempDir(), time.Now().Add(time.Hour), false, prior)
+	if !*runs[0].OK || *runs[1].OK || runs[1].RC != 3 {
+		t.Errorf("reuse of a pass on the head only: %+v", runs)
+	}
+	// a check the gate's deadline cut short is not finished: no result, and the next stop runs it again
+	sh := r.Tools.Sh
+	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 124, "" }
+	runs = r.runRequiredChecks(r.at(run), run, []string{"sleep 9"}, head, t.TempDir(), time.Now().Add(time.Minute), false, nil)
+	r.Tools.Sh = sh
+	if runs[0].OK != nil || !strings.Contains(runs[0].Note, "not finished: the gate's time in the Stop hook ran out") {
+		t.Errorf("a check cut by the deadline: %+v", runs)
 	}
 
 	write("built", "")
@@ -278,6 +294,16 @@ func TestJudgeNeedsRequiredCheckRecord(t *testing.T) {
 	}
 	if p, _ := r.Packet(run); !strings.Contains(p, "`make bot-build`: PASS (exit 0 on head bbbbbbbbbbbb)") || strings.Contains(p, "UNPROVEN") {
 		t.Errorf("packet with both passing:\n%s", p)
+	}
+
+	// a list that cannot be read holds the run before the judge; the next pass tries again
+	if err := r.SetProjectChecks("www", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 128, "", "fatal: not a git repository" }
+	run.State, run.LastGate = Gated, nil
+	if err := r.StartJudge(run); err != nil || len(run.Judges) != 0 || run.State != Gated || !strings.HasPrefix(run.MergeHold, "the judge waits: cannot list") {
+		t.Errorf("an unreadable list: %v judges %v state %s hold %q", err, run.Judges, run.State, run.MergeHold)
 	}
 }
 

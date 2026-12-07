@@ -755,7 +755,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("required", false, err.Error())
 	} else if len(checks) > 0 {
 		deadline := started.Add(gateHookTimeout - baseRunBudget - 5*time.Minute)
-		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "")
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "", priorRequired(run, logdir))
 		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
 			add("required", false, strings.Join(probs, "; "))
 		} else {

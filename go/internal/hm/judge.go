@@ -251,10 +251,18 @@ func (r *Runner) StartJudge(run *Run) error {
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
 	// A head without a passing record of every required check never reaches the judge. When the head moved after the
-	// gate, or the list changed since, the session stops again so the gate runs them there; an unreadable list refuses.
-	// An eval run (never merged) still gets its judge, whose packet shows each check's result.
+	// gate, or the list changed since, the session stops again so the gate runs them there. While the list cannot be
+	// read the run waits and the next pass tries again (a clone-mode run through startJudge's counted retries, as its
+	// machine may be away). An eval run (never merged) still gets its judge, whose packet shows each check's result.
 	if err := r.judgeRequiredChecks(run); err != nil && !run.Eval {
-		if _, _, rerr := r.RequiredChecks(run); rerr != nil || run.Agent == "" {
+		if _, _, rerr := r.RequiredChecks(run); rerr != nil {
+			if run.cloned() {
+				return err
+			}
+			run.MergeHold = "the judge waits: " + firstLine(rerr.Error())
+			return nil
+		}
+		if run.Agent == "" {
 			return err
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: back to the session before the judge: %s", run.Round, truncate(err.Error(), 300)))
