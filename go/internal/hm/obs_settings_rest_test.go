@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ func consoleChangeEvents(t *testing.T, c *consoleRig) []map[string]any {
 
 // The keys the runner reads that no console page changes are listed read-only in Owner only, each with why. An
 // address or a host name shows only whether it is set, and every POST of one is refused.
+// The configured hub address is used only by the existing All factories navigation link.
 func TestConsoleOwnerOnlyRestKeys(t *testing.T) {
 	c := newConsoleRig(t)
 	sess := c.login()
@@ -51,10 +53,30 @@ func TestConsoleOwnerOnlyRestKeys(t *testing.T) {
 			t.Errorf("POST %s: %d, want 403", k, w.Code)
 		}
 	}
-	for _, v := range []string{"peer-a.example", "hub-a.example", "trace-a.example", "G-123"} {
+	for _, v := range []string{"peer-a.example", "trace-a.example", "G-123"} {
 		if strings.Contains(b, v) {
 			t.Errorf("the page shows the hidden value %s", v)
 		}
+	}
+	const hub = "http://hub-a.example:7461"
+	const hubLink = `<a href="` + hub + `/all">All factories</a>`
+	for _, page := range []string{b, html.UnescapeString(c.do("GET", "/settings/search?q=obs_hub_url", nil, sess, nil).Body.String())} {
+		if strings.Count(page, hubLink) != 1 || strings.Count(page, "hub-a.example") != 1 || strings.Contains(strings.Replace(page, hubLink, "", 1), "hub-a.example") {
+			t.Error("the hub address must appear exactly once, only in the All factories navigation link")
+		}
+	}
+	if strings.Contains(owner, "hub-a.example") {
+		t.Error("Owner only exposes the hub address")
+	}
+	api := c.do("GET", "/api/obs/v1/limits", nil, sess, nil)
+	if api.Code != http.StatusOK || strings.Contains(api.Body.String(), "hub-a.example") {
+		t.Error("limits JSON exposes the hub address or did not load")
+	}
+	// Search has no JSON endpoint; its actual result model contains keys,
+	// labels and descriptions, never setting values.
+	results, err := json.Marshal(searchSettings("obs_hub_url"))
+	if err != nil || strings.Contains(string(results), "hub-a.example") {
+		t.Error("settings search results expose the hub address")
 	}
 	for _, want := range []string{">pr</span>", ">behind_ok</span>", ">1</span>", ">1800</span>", ">7461</span>", ">box-a</span>"} {
 		if !strings.Contains(owner, want) {
