@@ -44,21 +44,21 @@ func TestNowTopSplitsWhatWaitsFromWhatIsWorthALook(t *testing.T) {
 	}
 }
 
-// Home keeps the Overview's lead sentence and its record tabs, below the inbox. The "Needs you" tab is gone: the
-// questions and held runs are Home's inbox now (obs_home.go), so the first tab is "Worth a look".
+// Home has one attention queue, then the record tabs before compact current work.
+// The first tab is Worth a look; historical shipping and detailed sessions live in their own tabs.
 func TestOverviewTabs(t *testing.T) {
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)
 	}
 	body := pageBody(t, r, "/?theme=dark&days=7")
-	lead, inbox, tabs := strings.Index(body, `<p class="lead homelead">`), strings.Index(body, `id="inbox"`), strings.Index(body, `<nav class="tabs"`)
-	if lead < 0 || inbox < lead || tabs < inbox || strings.Count(body, `aria-current="true"`) != 1 {
-		t.Fatalf("the lead, then the inbox, then the tabs, and one tab is current: lead %d, inbox %d, tabs %d", lead, inbox, tabs)
+	inbox, tabs, work := strings.Index(body, `id="inbox"`), strings.Index(body, `<nav class="tabs"`), strings.Index(body, `id="current-work-h"`)
+	if inbox < 0 || tabs < inbox || work < tabs || strings.Count(body, `aria-current="true"`) != 1 {
+		t.Fatalf("want inbox, tabs, compact work and one current tab: %d %d %d", inbox, tabs, work)
 	}
-	for _, want := range []string{`<dt>Working</dt>`, `<dt>In CI</dt>`, `<dt>Held</dt>`, `<dt>Needs you</dt>`, `<dt>Spent today</dt>`,
-		`<a href="/?days=7&amp;theme=dark" aria-current="true">Worth a look <span class="n`,
-		`<a href="/?days=7&amp;tab=activity&amp;theme=dark">Activity <span class="n" title="runs in progress">`, `<a href="/?days=7&amp;tab=results&amp;theme=dark">Results <span class="n" title="merged in the last 7 days">`} {
+	for _, want := range []string{`<dt>Working</dt>`, `<dt>In CI</dt>`, `<dt>To merge</dt>`, `<span class="k">Spent today</span>`,
+		`<a href="/?days=7&amp;theme=dark#home-sections" aria-current="true">Worth a look</a>`,
+		`<a href="/?days=7&amp;tab=activity&amp;theme=dark#home-sections">Activity</a>`, `<a href="/?days=7&amp;tab=results&amp;theme=dark#home-sections">Results</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("home lacks %q", want)
 		}
@@ -69,17 +69,17 @@ func TestOverviewTabs(t *testing.T) {
 		}
 	}
 	act := pageBody(t, r, "/?tab=activity&theme=dark")
-	for _, want := range []string{`tab=activity&amp;theme=dark" aria-current="true">Activity`, "<h2>Running</h2>", `<th>title</th>`, `id="machines"`,
+	for _, want := range []string{`tab=activity&amp;theme=dark#home-sections" aria-current="true">Activity`, "<h2>Running</h2>", `<th>title</th>`, `id="machines"`,
 		`href="/?tab=activity&amp;theme=light"`, `<input type="hidden" name="tab" value="activity">`} {
 		if !strings.Contains(act, want) {
 			t.Errorf("activity tab lacks %q", want)
 		}
 	}
-	if res := pageBody(t, r, "/?tab=results"); !strings.Contains(res, "<h2>Projects</h2>") || !strings.Contains(res, "merged today") || strings.Contains(res, "<h2>Running</h2>") {
+	if res := pageBody(t, r, "/?tab=results"); !strings.Contains(res, "<h2>Projects</h2>") || !strings.Contains(res, "Merged, last 7 days") || strings.Contains(res, "<h2>Running</h2>") {
 		t.Error("the results tab has the projects and today's merges only")
 	}
 	for _, odd := range []string{"/?tab=nope", "/?tab=needs"} {
-		if b := pageBody(t, r, odd); !strings.Contains(b, `<a href="/" aria-current="true">Worth a look`) {
+		if b := pageBody(t, r, odd); !strings.Contains(b, `<a href="/#home-sections" aria-current="true">Worth a look`) {
 			t.Errorf("%s is the first tab", odd)
 		}
 	}

@@ -58,9 +58,54 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
+		if approves(text) {
+			if why, err := r.ownerOnlyRefusal(id, r.OwnerWords); err != nil {
+				return err
+			} else if why != "" {
+				// recorded, it would never settle the hold, or settle it on words that did not approve it: refuse it
+				return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q %s: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that",
+					ErrRefused, id, r.OwnerWords, why, id, id)
+			}
+		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
 	return r.closeAsk(id, answered, text, by, via)
+}
+
+// ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
+// of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
+// ownerWordsApprove keeps its meaning: owner words it accepts settle the hold as before, and only words it refuses
+// (a lettered option such as "a") are refused here, since recorded they would never settle the hold.
+func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
+	s, err := r.sq()
+	if err != nil {
+		return "", err
+	}
+	a, err := s.Ask(id)
+	if err != nil {
+		return "", err
+	}
+	if a == nil || !strings.HasPrefix(a.Ref, "held:") {
+		return "", nil
+	}
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot tell whether question #%d is an owner-only hold: %v", ErrRefused, id, err)
+	}
+	owner := false
+	for i := range runs { // the held question that settles the hold, as approveHeld matches it
+		x := &runs[i]
+		if x.State == Held && ownerOnlyHold(x) && a.Ref == heldRef(x) {
+			owner = true
+		}
+	}
+	if !owner {
+		return "", nil
+	}
+	if !ownerWordsApprove(words) {
+		return "do not approve", nil
+	}
+	return "", nil
 }
 
 // AskAnswerConsole records an answer from the signed-in obs console (docs/adr/0010-obs-console-writes.md): the session

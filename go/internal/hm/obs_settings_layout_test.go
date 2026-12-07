@@ -8,6 +8,7 @@ import (
 )
 
 func TestSettingsContextKeepsAccountAndCategoriesCompact(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, tab := range (&consoleView{}).Tabs() {
@@ -38,6 +39,7 @@ func TestSettingsContextKeepsAccountAndCategoriesCompact(t *testing.T) {
 }
 
 func TestSettingsEntryOpensCanonicalEditor(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for _, path := range []string{"/", "/machines", "/limits", "/settings/limits", "/settings/agents", "/settings/search?q=stuck"} {
 		w := c.do(http.MethodGet, path, nil, "", nil)

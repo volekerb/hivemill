@@ -27,11 +27,12 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
-	LastGuardText                                             string `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
-	LastGuardBlock                                            string `json:",omitempty"` // identity of the last handled guard denial
-	GuardBlocks                                               int    `json:",omitempty"` // distinct denials, separate from judge rounds
-	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
-	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
+	LastGuardText                                             string        `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
+	LastGuardBlock                                            string        `json:",omitempty"` // identity of the last handled guard denial
+	GuardBlocks                                               int           `json:",omitempty"` // distinct denials, separate from judge rounds
+	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
+	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
+	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
@@ -56,6 +57,7 @@ type Run struct {
 	EvalMode, CINote string
 	SpecDefectHead   string `json:",omitempty"` // commit for the diagnostic, checked before classifying a later failure
 	SpecDefect       string `json:",omitempty"` // trusted classification from the latest decided gate, not proof output
+	FailKind         string `json:",omitempty"` // reason_kind of the last fail (spec_defect), set only by fail
 	LastBlock        string // the problems of the last gate block, to tell progress from a repeated block
 	BlockStops       int    // gate stops blocked in this round, progress or not (hard limit 3x gate_max_blocks)
 	WorkflowAgents   int    `json:",omitempty"` // agent cap of the workflow request in the first prompt; 0 = no request
@@ -109,6 +111,7 @@ type Store interface {
 	TaskByTitle(goal, title string) (string, error)
 	GoalOpenTasks(goal string) (int, string, error)
 	DoneTasks() (map[string]bool, error)
+	Goal(id string) (*Goal, error)
 	FactoryCfg(key string) string
 	FactoryCfgErr(key string) (string, error)
 	Cfg(key string) string
@@ -170,6 +173,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS planner_work_open ON planner_work(kind, ref) W
 CREATE TABLE IF NOT EXISTS hm_refile (task TEXT PRIMARY KEY, refile_of TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_release (task TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS hm_release_project (project TEXT PRIMARY KEY, cmd TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL, tasks TEXT NOT NULL,
+  owner_words TEXT NOT NULL, recorded_by TEXT NOT NULL, actor TEXT NOT NULL, recorded TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
@@ -922,6 +928,9 @@ func (s *SQLite) Projects() ([]Project, error) {
 	return out, rows.Err()
 }
 
+// IsGoalDep reports whether an entry of a depends list names a goal: it is met once the goal's status is done.
+func IsGoalDep(id string) bool { return strings.HasPrefix(id, "G-") }
+
 // Goal is a factory goal row.
 type Goal struct {
 	ID, Project, Title, Intent, Criteria, Status, Created, Updated string
@@ -1218,6 +1227,19 @@ func (s *SQLite) CloseAskAt(id int64, status, answer, by, seen string) error {
 			return err
 		}
 		return fmt.Errorf("%w: question #%d is not open", ErrRefused, id)
+	}
+	return nil
+}
+
+// CarryApproval moves an answered approval from the head it was given for to a head it carried over to (approveHeld: a
+// main merge only). It changes nothing when the answer's head is no longer from.
+func (s *SQLite) CarryApproval(id int64, from, to string) error {
+	res, err := s.db.Exec(`UPDATE hm_asks SET approved_head=? WHERE id=? AND status='answered' AND approved_head=?`, to, id, from)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("question #%d is no longer an approval of %.12s", id, from)
 	}
 	return nil
 }

@@ -109,6 +109,7 @@ func catalogFixture(t *testing.T) *consoleRig {
 }
 
 func TestSettingsSkillsSearchDescriptionAndReadOnlyRoute(t *testing.T) {
+	t.Parallel()
 	c := catalogFixture(t)
 	sess := c.login()
 	for _, session := range []string{"", sess} {
@@ -145,6 +146,7 @@ func TestSettingsSkillsSearchDescriptionAndReadOnlyRoute(t *testing.T) {
 }
 
 func TestSettingsSkillsNoMatchesAndEmptyRegistry(t *testing.T) {
+	t.Parallel()
 	c := catalogFixture(t)
 	q := `<img src=x onerror=alert(1)>`
 	body := c.do("GET", "/settings/skills?q="+url.QueryEscape(q), nil, "", nil).Body.String()
