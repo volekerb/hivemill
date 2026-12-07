@@ -100,7 +100,7 @@ func (c *carryFixture) superseded(t *testing.T, head string) {
 }
 
 // Criterion 1: a new head that only merged origin/main, with the same own diff, keeps the owner's approval.
-func TestApprovalCarriesOverMainMergeOnly(t *testing.T) {
+func TestApprovalCarriesOverMainMerge(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
 	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
@@ -229,7 +229,7 @@ func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
 }
 
 // Criterion 2: any own commit after the approved head supersedes it, also behind a later main merge.
-func TestApprovalSupersededByOwnCommit(t *testing.T) {
+func supersededByOwnCommit(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	c.write(t, "go/internal/shlex/zz.go", "package shlex\n\n// zz\n// more\n")
 	sh(t, c.run.Worktree, "commit", "-q", "-am", "own change")
@@ -239,14 +239,14 @@ func TestApprovalSupersededByOwnCommit(t *testing.T) {
 }
 
 // An own commit that leaves the diff as it was is still an own commit.
-func TestApprovalSupersededByEmptyOwnCommit(t *testing.T) {
+func supersededByEmptyOwnCommit(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "nothing")
 	c.superseded(t, c.rejudged(t))
 }
 
 // Criterion 2: a main merge whose conflict resolution changed the PR's own diff supersedes the approval.
-func TestApprovalSupersededByConflictResolution(t *testing.T) {
+func supersededByConflictResolution(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	c.mainCommit(t, "go/internal/shlex/zz.go", "package shlex\n\n// main\n")
 	wt := c.run.Worktree
@@ -261,7 +261,7 @@ func TestApprovalSupersededByConflictResolution(t *testing.T) {
 }
 
 // Criterion 2: a clean main merge that slips in a change of its own (an evil merge) supersedes the approval.
-func TestApprovalSupersededByChangedMerge(t *testing.T) {
+func supersededByChangedMerge(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
 	wt := c.run.Worktree
@@ -273,7 +273,7 @@ func TestApprovalSupersededByChangedMerge(t *testing.T) {
 }
 
 // A merge of a branch that is not on origin/main is not a main merge.
-func TestApprovalSupersededByOtherBranchMerge(t *testing.T) {
+func supersededByOtherBranchMerge(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	wt := c.run.Worktree
 	sh(t, wt, "checkout", "-q", "-b", "side", "main")
@@ -286,7 +286,7 @@ func TestApprovalSupersededByOtherBranchMerge(t *testing.T) {
 
 // Criterion 3: on a main-merge-only head the owner-only rules hold as before: a planner's or a boss's answer without
 // the owner's approving words neither merges nor carries over.
-func TestApprovalCarryKeepsOwnerOnlyRules(t *testing.T) {
+func TestApprovalOwnerOnlyRulesUnchanged(t *testing.T) {
 	for _, x := range []struct{ by, answer string }{
 		{PlannerName, "approved"},
 		{BossName, "approved, small and tested"},
@@ -309,6 +309,16 @@ func TestApprovalCarryKeepsOwnerOnlyRules(t *testing.T) {
 	if ReleaseAllowed([]Ask{{Status: "answered", AnsweredBy: "owner", Answer: OwnerViaBoss("ok", "release build 7")}}, "7") {
 		t.Fatal("a release was allowed without the owner's words")
 	}
+}
+
+// Criterion 2: any own change after the approved head (an own commit, or a merge that changed the own diff) supersedes
+// the approval and asks the owner again.
+func TestApprovalSupersededOnOwnChange(t *testing.T) {
+	t.Run("OwnCommit", supersededByOwnCommit)
+	t.Run("EmptyOwnCommit", supersededByEmptyOwnCommit)
+	t.Run("ConflictResolution", supersededByConflictResolution)
+	t.Run("ChangedMerge", supersededByChangedMerge)
+	t.Run("OtherBranchMerge", supersededByOtherBranchMerge)
 }
 
 // gitRC runs git and returns its exit code, for steps expected to fail.
