@@ -20,7 +20,7 @@
 {{template "spend-meter" .Week}}
 {{if .HasCap}}{{template "spend-meter" .Cap}}{{end}}
 </div>
-<p class="note">Usage halt: {{if .Halted}}<span class="chip bad">fired</span>{{else}}<span class="chip ok">not fired</span>{{end}} at {{.HaltPct}}% weekly usage{{if .Override}} (override){{end}}. Today: {{usd .TodayUSD}} {{if $.PFilter}}in {{$.PFilter}}{{else}}across all projects{{end}}, sessions started since local midnight.{{if .HasCap}} The daily cap is {{usd .CapUSD}} per project{{with .TopProject}}; the top project today is {{.}}{{end}}.{{else}} No daily cap per project is set (project_daily_budget_usd).{{end}}{{if .DayOn}} Daily usage cap: {{if .DayProblem}}<span class="warn">{{.DayProblem}}</span>{{else if .DayReady}}{{printf "%.1f" .DayPts}} of {{printf "%.1f" .DayLimit}} weekly-usage points used today{{else}}waiting for today's first reading{{end}}.{{end}} The full stop watches weekly usage only.</p>
+<p class="note">Usage halt: {{if .Halted}}<span class="chip bad">fired</span>{{else}}<span class="chip ok">not fired</span>{{end}} at {{.HaltPct}}% weekly usage{{if .Override}} (override){{end}}. Today: {{$.UsageRead.Cost .TodayUSD}} {{if $.PFilter}}in {{$.PFilter}}{{else}}across all projects{{end}}, sessions started since local midnight.{{if .HasCap}} The daily cap is {{usd .CapUSD}} per project{{with .TopProject}}; the top project today is {{.}}{{end}}.{{else}} No daily cap per project is set (project_daily_budget_usd).{{end}}{{if .DayOn}} Daily usage cap: {{if .DayProblem}}<span class="warn">{{.DayProblem}}</span>{{else if .DayReady}}{{printf "%.1f" .DayPts}} of {{printf "%.1f" .DayLimit}} weekly-usage points used today{{else}}waiting for today's first reading{{end}}.{{end}} The full stop watches weekly usage only.</p>
 </div>
 </section>{{end}}
 
@@ -47,6 +47,7 @@
 {{end}}</details>
 </section>{{end}}
 
+{{if $.UsageRead.Pending}}<h2>Costs and tokens</h2><p class="note">Cost and token totals are {{if $.UsageRead.Failed}}unavailable{{else}}still calculating{{end}}. Charts and group ordering are incomplete. Reload for the completed read.</p>{{else}}
 <div class="stats">
 <div class="stat"><span class="k">Cost in {{.Days}} days</span><span class="v spend-total">{{usd .Total}}</span><span class="sub">{{if .Pending}}<span class="warn">Sessions with no cost yet: {{.Pending}}.</span>{{else}}{{if $.Range.Custom}}Sessions starting in the selected dates{{else}}{{usd .TodayUSD}} today (UTC){{end}}{{end}}</span></div>
 <div class="stat"><span class="k">Tokens in {{.Days}} days</span><span class="v">{{tokens .Tokens.Tokens}}</span><span class="sub">{{.Sessions}} session{{if ne .Sessions 1}}s{{end}}</span></div>
@@ -113,4 +114,4 @@
 {{- else -}}
 <p class="empty">No sessions in this range{{if .Wider}}. <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
 {{- end}}
-{{end}}{{end}}
+{{end}}{{end}}{{end}}

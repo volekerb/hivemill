@@ -40,8 +40,11 @@ Every line has `ts`, `event`, `harness` and `machine`. Where they apply, it also
   - Hours are from dispatch to merge.
   - Eval runs are left out.
 - **Pending cost.** A session with no `session.ended` line and no transcript on this machine is shown as cost *pending*. An example is a run that is still active on another machine.
-- **Local sessions.** For sessions this machine ran, the page reads the transcripts and prices them. The first request fills the session-cost cache; later requests use its last completed read while a single background refresh runs, at most once a minute (or after ten seconds when a new session appears). Newly discovered sessions use recorded end-of-session costs or remain pending until their transcripts have been priced. When retention removes a known session, its previous cost is carried forward while remaining transcripts refresh. A failed transcript read keeps the last successful snapshot and its timestamp, with a visible failure note and a one-minute retry interval. Pages show the snapshot's age; the Home and Spend JSON responses and summary spend include it as `usage_read`. Costs are estimates from that completed read, not a live meter.
+- **Local sessions.** For sessions this machine ran, the page reads the transcripts and prices them. The server starts one background transcript read before serving visitors. The first request returns immediately with a calculating state; later requests use the last completed read while a single background refresh runs, at most once a minute (or after ten seconds when a new session appears). Until the first read finishes, cost and token totals, charts and cost ordering are explicitly incomplete; reload the page to see the completed read. Spend-cap meters have no reading during this period. Runtime budget enforcement uses separate accounting and is not changed by this display cache. Newly discovered sessions use recorded end-of-session costs or remain pending until their transcripts have been priced. When retention removes a known session, its previous cost is carried forward while remaining transcripts refresh. A failed transcript read keeps the last successful snapshot and its timestamp, with a visible failure note and a one-minute retry interval. Pages show the snapshot's age; the Home and Spend JSON responses and summary spend include it as `usage_read`. Costs are estimates from that completed read, not a live meter.
 - **Planner sessions** belong to no project. They are shown as `(no project)`.
+
+- **Task questions and lifecycle.** A task records cancellations, queued retries and merge approvals in its steps. A separate Questions & decisions section shows question IDs, status changes and times from that task’s originating factory. It does not copy question text or answers, create task rows, or change run accounting. Both task JSON APIs include these entries as `questions`.
+- **Tool calls.** Each task links to its sessions’ Conversation and Tool calls views. Tool disclosures show the recorded timestamp, result presence, explicit tool errors and elapsed time when both timestamps exist. Missing timestamps/results stay labelled as missing. Inputs, results and messages retain the existing secret and owner-term redaction and excerpt limits. Costs cover the whole session; individual calls are not priced separately.
 
 ## `hivemill obs`
 
@@ -193,7 +196,7 @@ Any OTLP/HTTP receiver works: an OpenTelemetry Collector (`otlphttp` receiver on
 | `obs_machine_labels` | empty | display names of machines, `name=Label,name2=Label 2`; task keys and links keep the names |
 | `obs_peers` | empty | other factories' obs URLs, comma-separated; turns on the All factories page at `/all` |
 | `obs_hub_url` | empty | the hub's URL, for the "All factories" link on a factory that is not the hub |
-| `obs_stuck_<stage>_min` | 120, 15, 45, 15, 120 | minutes a run may stay in `dispatched`, `gate`, `ci`, `judge`, `merge` before the summary lists it as stuck |
+| `obs_stuck_<stage>_min` | 120, 15, 45, 15, 120 | minutes a run may stay in `dispatched`, `gate`, `ci`, `judge`, `merge` before the summary, the Board and Flow's Stuck now list it as stuck |
 | `otel_endpoint` | empty | OTLP/HTTP base URL for the daemon tail; empty or `off` means no export |
 
 ## Limits

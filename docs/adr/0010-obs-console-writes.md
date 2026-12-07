@@ -198,3 +198,23 @@ Existing editors now only tighten where a raise adds cost or silences alerts:
 | idle_alert_min | 1–1440 min | decrease only; 0 (use the hours) compares as the hours and is set in the boss chat |
 
 frozen_repos, required_checks and public_text_repos stay read-only: opening them as add-only needs the owner's decision.
+
+### Amendment 2026-12-07: the remaining runner keys, and settings search
+
+Every config key the runner reads is now shown on a settings page. The keys below were not on any console page. Each now has a class. Each Owner only row also gets a line saying what the key does and why the page does not change it.
+
+| Setting | Class | UI range | Why |
+|---|---|---|---|
+| obs_stuck_dispatched_min, obs_stuck_gate_min, obs_stuck_ci_min, obs_stuck_judge_min, obs_stuck_merge_min | editable, either way | 1–10080 min | Display only: when the board and the lists call a stage stuck. No runner acts on them. |
+| obs_machine_labels | editable, either way | name=Label pairs, at most 64 and 2000 characters, or empty | Display names only. Each name must be a valid machine name and appear once. Each label gets the machine label's one-line, 40-character check. |
+| judge_ci_gate | owner only | | Merge gate: `none` merges without the PR checks. It is a factory-table flag with no `hivemill config` setter, so there is no CLI function for the console to reuse. |
+| red_main_freeze | owner only | | Merge gate. Turning it on would tighten, but it has no `hivemill config` setter. |
+| stale_policy | owner only | | Merge rule. `strict` tightens but restarts CI on each merge, which adds cost. It has no `hivemill config` setter. |
+| upstream_goal | owner only, value hidden | | Routes work into another factory. |
+| machine_name | owner only | | The machine's identity in events and machine matching. Renaming it re-keys the runner. |
+| boss_quote_ttl_s | owner only | | How long an owner quote stays valid for an owner-only approval. |
+| obs_port, obs_hub_url, obs_peers, otel_endpoint | owner only, addresses hidden | | Each holds a port, an address, a list of peers or an endpoint. obs_peers joins the secret-like keys by its exact name. |
+
+The three factory-table flags show their effective value: unset reads as `pr`, `0` and `behind_ok`. Opening their tightening direction (`pr`, `1`, `strict`) first needs a checked `hivemill config` setter, then the owner's decision.
+
+`GET /settings/search?q=` searches every settings page's key names, labels and descriptions. The form is a plain GET form in the settings header. The index is built from the definitions the pages render: the Limits groups, Owner only, the Agents, Review bot, Machines, Guardrails and Notifications rows, and each page's sections. Each result links to its page and anchor. Results never show a value, and the query is capped at 100 characters. The route is read-only: a POST to it, even signed in with the form token, is answered 405 and changes nothing. The Models tab, which holds no form, has no search form.

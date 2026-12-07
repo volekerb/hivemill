@@ -121,16 +121,8 @@ type QualityPage struct {
 
 // qualityWindow is the numbers of one range: the headline tiles are this range against the one before it.
 type qualityWindow struct {
-	merged, firstTry, gateJudge, ci int
-	hours                           []float64
-}
-
-func (w qualityWindow) firstPct() *float64 {
-	if w.merged == 0 {
-		return nil
-	}
-	v := 100 * float64(w.firstTry) / float64(w.merged)
-	return &v
+	merged, gateJudge, ci int
+	hours                 []float64
 }
 
 func (w qualityWindow) perMerged() *float64 { return qlRatio(w.gateJudge, w.merged) }
@@ -202,7 +194,7 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 			pr = &QualityProject{Project: pname}
 			projects[pname] = pr
 		}
-		judged, attempts := 0, 1
+		attempts := 1
 		var all map[string]int
 		var last string
 		for _, e := range t.Events {
@@ -212,9 +204,6 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 			src := rejectionOf(e)
 			if src == "" {
 				continue
-			}
-			if src == "judge" {
-				judged++
 			}
 			if all == nil {
 				all = map[string]int{}
@@ -243,7 +232,7 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 				w = &cur
 				pr.Merged++
 				pr.ci += t.Row.CIRounds
-				if judged == 0 {
+				if mergedFirstTry(t) {
 					pr.FirstTry++
 				}
 				if t.Row.HoursToMerge != nil {
@@ -253,9 +242,6 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 			if m.After(prevStart) && o.beforeRangeEnd(m) {
 				w.merged++
 				w.ci += t.Row.CIRounds
-				if judged == 0 {
-					w.firstTry++
-				}
 				if t.Row.HoursToMerge != nil {
 					w.hours = append(w.hours, *t.Row.HoursToMerge)
 				}
@@ -278,7 +264,9 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 		return p.Bouncing[i].Last > p.Bouncing[j].Last
 	})
 	p.Merged, p.NoPrev = cur.merged, prev.merged == 0
-	p.tiles(cur, prev)
+	// the first-try tile is the shared number (obs_firsttry.go), so Home and Quality agree
+	inPrev := func(m time.Time) bool { return m.After(prevStart) && o.beforeRangeEnd(m) && !o.inRange(m, days) }
+	p.tiles(cur, prev, o.FirstTryRate(days, project), o.firstTryWhere(project, inPrev))
 	for _, s := range qualitySources {
 		p.Rejections += by[s.Key]
 	}
@@ -315,8 +303,8 @@ func (o *Obs) BuildQuality(days int, project string, waste *WasteReport, me stri
 		if pr.Merged == 0 && pr.Rejections == 0 {
 			continue
 		}
-		w := qualityWindow{merged: pr.Merged, firstTry: pr.FirstTry, gateJudge: pr.Rejections, ci: pr.ci, hours: pr.hours}
-		pr.FirstPct, pr.PerMerged, pr.CIPer, pr.MedianSec = w.firstPct(), w.perMerged(), w.ciPer(), w.median()
+		w := qualityWindow{merged: pr.Merged, gateJudge: pr.Rejections, ci: pr.ci, hours: pr.hours}
+		pr.FirstPct, pr.PerMerged, pr.CIPer, pr.MedianSec = FirstTry{First: pr.FirstTry, Merged: pr.Merged}.Rate(), w.perMerged(), w.ciPer(), w.median()
 		p.Projects = append(p.Projects, *pr)
 	}
 	p.sortProjects(sel.Get("sort"), sel.Get("dir"))
@@ -353,7 +341,7 @@ func (p *QualityPage) loadWaste(rep *WasteReport, now time.Time) {
 }
 
 // tiles are the four headline numbers, each against the previous range of the same length.
-func (p *QualityPage) tiles(cur, prev qualityWindow) {
+func (p *QualityPage) tiles(cur, prev qualityWindow, ft, ftPrev FirstTry) {
 	vs := fmt.Sprintf("vs the previous %d days", p.Days)
 	// delta words the change of a number where lower (or higher) is better; nil on either side: no comparison.
 	delta := func(c, q *float64, lowerBetter bool, f func(float64) string) (string, string) {
@@ -383,11 +371,10 @@ func (p *QualityPage) tiles(cur, prev qualityWindow) {
 		f := float64(*s)
 		return &f
 	}
-	first := QualityTile{Label: "First-try merge rate", Value: "-", Sub: "no merged PR in this range"}
-	if v := cur.firstPct(); v != nil {
-		first.Value = fmt.Sprintf("%.0f%%", *v)
-		first.Sub = fmt.Sprintf("%d of %d merged PRs", cur.firstTry, cur.merged)
-		first.Gauge = qualityGauge(*v)
+	first := QualityTile{Label: "First-try merge rate", Value: ft.Text(), Sub: "no merged PR in this range"}
+	if v := ft.Rate(); v != nil {
+		first.Sub = fmt.Sprintf("%d of %d merged PRs", ft.First, ft.Merged)
+		first.Gauge = qualityGauge(float64(ft.Whole()))
 		switch { // the gauge's colour in a word
 		case *v < 50:
 			first.Sub += " · below 50%"
@@ -397,7 +384,8 @@ func (p *QualityPage) tiles(cur, prev qualityWindow) {
 			first.Sub += " · 75% or more"
 		}
 	}
-	first.Delta, first.Class = delta(cur.firstPct(), prev.firstPct(), false, pts)
+	first.Sub += " · " + FirstTryDefinition
+	first.Delta, first.Class = delta(ft.Rate(), ftPrev.Rate(), false, pts)
 	rej := QualityTile{Label: "Rejections per merged PR", Value: qlFp(cur.perMerged()), Sub: fmt.Sprintf("%d gate and judge, %d merged", cur.gateJudge, cur.merged)}
 	rej.Delta, rej.Class = delta(cur.perMerged(), prev.perMerged(), true, two)
 	med := QualityTile{Label: "Dispatch to merge, median", Value: "-", Sub: plural(len(cur.hours), "merged PR", "merged PRs")}
@@ -568,7 +556,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		p.Kind, p.Section, p.Title = "quality", "quality", "Quality"
 		p.QualityPg = o.BuildQuality(p.Days, p.PFilter, s.r.Env.LoadWaste(), s.r.Machine(), p.Sel)
 		if path != "/quality" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "quality": p.QualityPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "usage_read": o.UsageRead, "quality": p.QualityPg}
 		}
 	case "/changelog", "/api/obs/changelog":
 		p.Kind, p.Section, p.Title = "changelog", "changelog", "Changelog"
@@ -576,7 +564,7 @@ func (s *obsServer) insightsPage(p *obsPage, o *Obs, path string) any {
 		s.changelogTitles(p.ChangesPg)
 		p.ChangesPg.group()
 		if path != "/changelog" {
-			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "changelog": p.ChangesPg}
+			return map[string]any{"now": o.Now, "filter": p.F, "project": p.PFilter, "range": p.Range, "usage_read": o.UsageRead, "changelog": p.ChangesPg}
 		}
 	}
 	return nil

@@ -13,7 +13,7 @@
   <div><dt>In CI</dt><dd>{{.Counts.CI}}</dd></div>
   <div><dt>Held</dt><dd{{if .Counts.Held}} class="you"{{end}}>{{.Counts.Held}}</dd></div>
   <div><dt>Needs you</dt><dd{{if .Needs}} class="you"{{end}}>{{.Needs}}</dd></div>
-  <div><dt>Spent today</dt><dd>{{usd .Spent}}</dd></div>
+  <div><dt>Spent today</dt><dd>{{$.UsageRead.Cost .Spent}}</dd></div>
   <div class="txt"><dt>Planner</dt><dd{{if .PlannerBad}} class="bad"{{end}}>{{.Planner}}</dd></div>
 </dl>
 </section>
@@ -31,12 +31,12 @@
 <h2>Running</h2>
 {{if .Running}}<div class="scroll"><table>
 <tr><th>task</th><th>title</th><th>machine</th><th>project</th><th>stage</th><th class="num">in stage</th><th class="num">sessions</th><th class="num">$</th></tr>
-{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{.Title}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
+{{range .Running}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{.Title}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{.Stage}}</td><td class="num">{{dur .AgeSec}}</td><td class="num">{{.Sessions}}</td><td class="num">{{$.UsageRead.Cost .USD}}</td></tr>
 {{end}}</table></div>{{else}}<p class="empty">Nothing is running. A run shows here from its dispatch until it merges, fails or is held.</p>{{end}}
 <h2>Planner</h2>
 {{if .Planner}}<div class="scroll"><table>
 <tr><th>machine</th><th>newest event</th><th>at</th><th>session</th><th class="num">sessions ({{$.Days}}d)</th><th class="num">$</th></tr>
-{{range .Planner}}<tr><td>{{.Machine}}</td><td>{{.LastEvent}}</td><td>{{when .LastAt}}</td><td><a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a></td><td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}</td></tr>
+{{range .Planner}}<tr><td>{{.Machine}}</td><td>{{.LastEvent}}</td><td>{{when .LastAt}}</td><td><a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a></td><td class="num">{{.Sessions}}</td><td class="num">{{$.UsageRead.Cost .USD}}</td></tr>
 {{end}}</table></div>{{else}}<p class="empty">No planner session is in this view. The planner shows here after its first event.</p>{{end}}
 <h2 id="machines">Machines</h2>
 {{if .NoMachineEvents}}<p class="muted">No machine has an event in this view, so there is nothing to list. If a filter is set, clear it; a session machine appears after its first event, see <code>docs/machines.md</code>.</p>{{else}}<div class="scroll"><table>
@@ -52,7 +52,7 @@
   <td>{{if eq .Project "all"}}all projects{{else}}<a href="{{$.Q "/project" "p" .Project}}">{{.Project}}</a>{{end}}{{if .CostPending}} <span class="warn" title="sessions with no cost yet (remote, still running)">({{.CostPending}} pending)</span>{{end}}</td>
   <td class="num">{{.Merged}}</td><td class="num">{{if .PerMergedPR}}${{fp .PerMergedPR}}{{else}}-{{end}}</td><td class="num">{{fp .TwoPlusPct}}</td><td class="num">{{fp .MedianHours}}</td>
   <td class="num">{{.Tasks}}</td><td class="num">{{.Active}}</td>
-  <td class="num">{{usd .USDToday}}</td><td class="num">{{usd .USD7d}}</td><td class="num">{{usd .USD30d}}</td>
+  <td class="num">{{$.UsageRead.Cost .USDToday}}</td><td class="num">{{$.UsageRead.Cost .USD7d}}</td><td class="num">{{$.UsageRead.Cost .USD30d}}</td>
   <td class="num">{{.OpenAsks}}</td>
 </tr>{{end}}
 </table></div>

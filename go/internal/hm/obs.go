@@ -282,21 +282,22 @@ type ObsSession struct {
 // ObsTask is one task of one factory: its scoreboard row, sessions and events. Task ids are per factory DB, so the
 // key is origin/task, where Origin is the machine that wrote the log and Machine the one the run was placed on.
 type ObsTask struct {
-	Key      string   `json:"key"`
-	Task     string   `json:"task"`
-	Goal     string   `json:"goal,omitempty"`
-	Project  string   `json:"project,omitempty"`
-	Machine  string   `json:"machine"`
-	Origin   string   `json:"-"`
-	Harness  string   `json:"harness"`
-	Start    string   `json:"start"`
-	Last     string   `json:"last"`
-	Terminal string   `json:"terminal,omitempty"` // the ts of the last terminal event (merged, failed, cancelled, eval done)
-	PR       string   `json:"pr,omitempty"`
-	Rounds   int      `json:"rounds"` // judge verdicts + red CI rounds (the 2+ rounds rule of the report)
-	Row      Row      `json:"row"`
-	Sessions []string `json:"sessions"`
-	Events   []Event  `json:"-"`
+	Key       string   `json:"key"`
+	Task      string   `json:"task"`
+	Goal      string   `json:"goal,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Machine   string   `json:"machine"`
+	Origin    string   `json:"-"`
+	Harness   string   `json:"harness"`
+	Start     string   `json:"start"`
+	Last      string   `json:"last"`
+	Terminal  string   `json:"terminal,omitempty"` // the ts of the last terminal event (merged, failed, cancelled, eval done)
+	PR        string   `json:"pr,omitempty"`
+	Rounds    int      `json:"rounds"` // judge verdicts + red CI rounds (the 2+ rounds rule of the report)
+	Row       Row      `json:"row"`
+	Sessions  []string `json:"sessions"`
+	Events    []Event  `json:"-"`
+	AskEvents []Event  `json:"-"` // display-only questions; never folded into run accounting
 }
 
 // Obs is the whole model.
@@ -349,7 +350,7 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 	placed, run := placements(evs)
 	inFilter := map[string]bool{} // writer/task with a line on the filter's machine
 	for i, e := range evs {
-		if e.TaskID != "" && e.Event != upstreamFiledEvent && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
+		if e.TaskID != "" && e.Event != upstreamFiledEvent && !strings.HasPrefix(e.Event, "ask.") && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
 			inFilter[TaskKey(e.Machine, e.TaskID)] = true
 		}
 	}
@@ -377,6 +378,9 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 					delete(openAsk, k)
 				}
 			}
+		}
+		if strings.HasPrefix(e.Event, "ask.") {
+			continue // questions are attached separately after the real task rows exist
 		}
 		if !f.onMachine(e.Machine) && !inFilter[TaskKey(origin, e.TaskID)] {
 			continue
@@ -450,6 +454,18 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 			}
 			return parseTS(a.Start).Before(parseTS(b.Start))
 		})
+	}
+	for _, e := range evs {
+		if !strings.HasPrefix(e.Event, "ask.") {
+			continue
+		}
+		id, _ := e.Data["task"].(string)
+		if e.TaskID != "" {
+			id = e.TaskID
+		}
+		if t := o.Tasks[TaskKey(e.Machine, id)]; t != nil {
+			t.AskEvents = append(t.AskEvents, e)
+		}
 	}
 	o.EventAsks = map[string]map[string]int{}
 	for _, v := range openAsk {

@@ -123,6 +123,7 @@ var limitDefs = []struct {
 		{"waste_held_h", "Held run counts as waste after", "A run held longer than this is a held-waiting finding.", "h"},
 		{"waste_alert_usd", "Waste alert above", "One owner alert when waste in the window passes this many dollars (API prices) and nothing merged. Only decreases here.", "$"},
 		{"waste_alert_pct", "Waste alert above share", "Or when waste is more than this share of the window's spend. Only decreases here.", "%"},
+		{"obs_machine_labels", "Machine display names", "Names this page shows for machines, as name=Label pairs separated by commas: box-a=Studio,box-b=Build. Keys and links keep the machine names. Empty shows the names. Not the Herdr label of a machine, which is on Machines.", ""},
 		{"herdr_spaces", "Herdr app labels", "On: sessions start with the Herdr app's space labels. Off: without them. Enter on or off.", ""},
 	}},
 	{"workflow", "Workflow limits", []limitDef{
@@ -135,7 +136,7 @@ var limitDefs = []struct {
 
 // limitShowKey is limitShow, except that a text setting shows "not set" when empty, not "off".
 func limitShowKey(key, v, unit string) string {
-	if key == "obs_label" {
+	if key == "obs_label" || key == "obs_machine_labels" {
 		return or(strings.TrimSpace(v), "not set")
 	}
 	return limitShow(v, unit)
@@ -190,6 +191,9 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 			if d.key == "obs_label" {
 				l.Cmd = "hivemill config obs_label " + strconv.Quote(or(raw, "NAME"))
 			}
+			if d.key == "obs_machine_labels" {
+				l.Cmd = "hivemill config obs_machine_labels " + strconv.Quote(or(raw, "NAME=Label"))
+			}
 			if n, err := strconv.ParseFloat(raw, 64); err == nil && sum != nil {
 				l.Now, l.Pct = limitNow(d.key, n, sum)
 			} else if sum != nil {
@@ -207,6 +211,9 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 
 // limitNow is what a limit is measured against right now, from the summary.
 func limitNow(key string, limit float64, sum *Summary) (string, *int) {
+	if (key == "project_daily_budget_usd" || key == "weekly_budget_usd") && sum.Spend.UsageRead.Pending() {
+		return sum.Spend.UsageRead.Waiting() + "; spend reading incomplete", nil
+	}
 	switch key {
 	case "project_daily_budget_usd":
 		return fmt.Sprintf("$%.2f spent today, all projects", sum.Spend.TodayUSD), nil

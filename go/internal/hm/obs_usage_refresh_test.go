@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+func primeObsUsage(t *testing.T, s *obsServer, ids []string) map[string]SessUsage {
+	t.Helper()
+	s.usages(ids)
+	waitUsageRefresh(t, s)
+	usage, status := s.usages(ids)
+	if status.Failed || status.At == "" {
+		t.Fatalf("fixture pricing failed: %+v", status)
+	}
+	return usage
+}
+
 func waitUsageRefresh(t *testing.T, s *obsServer) {
 	t.Helper()
 	s.mu.Lock()
@@ -35,7 +46,7 @@ func TestObsUsageRefreshFailureRetainsCostsAndAge(t *testing.T) {
 	}
 	s := h.(*obsServer)
 	t.Cleanup(func() { waitUsageRefresh(t, s) })
-	before, _ := s.usages([]string{"s-one"})
+	before := primeObsUsage(t, s, []string{"s-one"})
 	oldAt := time.Now().Add(-2 * time.Minute)
 	s.priced, s.priceAttempt = oldAt, oldAt
 	p := filepath.Join(r.Env.UserHome, ".claude", "projects", "p", "s-one.jsonl")
@@ -95,7 +106,7 @@ func TestObsUsageRefreshKeepsPreviousRead(t *testing.T) {
 			s := &obsServer{r: r}
 			t.Cleanup(func() { waitUsageRefresh(t, s) })
 			ids := []string{"s-one"}
-			before, _ := s.usages(ids)
+			before := primeObsUsage(t, s, ids)
 			if before["s-one"].USD <= 0 {
 				t.Fatal("initial request did not populate session costs")
 			}
@@ -151,7 +162,7 @@ func TestObsUsageRefreshRetainsPrunedSession(t *testing.T) {
 	r := pollingToolFixture(t)
 	s := &obsServer{r: r}
 	t.Cleanup(func() { waitUsageRefresh(t, s) })
-	before, _ := s.usages([]string{"s-one"})
+	before := primeObsUsage(t, s, []string{"s-one"})
 	oldAt := time.Now().Add(-2 * time.Minute)
 	s.priced, s.priceAttempt = oldAt, oldAt
 	path := filepath.Join(r.Env.UserHome, ".claude", "projects", "p", "s-one")
