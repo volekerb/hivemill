@@ -15,8 +15,8 @@
 {{range .Roles}}{{$r := .}}<section aria-labelledby="agent-{{.ID}}">
 <h2 id="agent-{{.ID}}">{{.Name}}{{if .Session}} <span class="chip{{if .On}} ok{{end}}">{{if .On}}on{{else}}off{{end}}</span>{{end}}</h2>
 <p class="note">{{.Purpose}}</p>
-{{if and .Session $signed}}<form id="sess-{{.ID}}" method="post" action="/settings/agents/session"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="who" value="{{.ID}}"></form>{{end}}
-{{if .Edit}}<form method="post" action="/settings/agents" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="role" value="{{.ID}}">{{else}}<div class="rows">{{end}}
+{{if and .Session $signed}}<form id="sess-{{.ID}}" method="post" action="{{$.Navigation.Q "/settings/agents/session"}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="who" value="{{.ID}}"></form>{{end}}
+{{if .Edit}}<form method="post" action="{{$.Navigation.Q "/settings/agents"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="role" value="{{.ID}}">{{else}}<div class="rows">{{end}}
 {{if .Session}}<div class="frow">
 <div><span class="lbl">Session</span><span class="help">{{if .On}}On: {{if eq .ID "planner"}}the daemon keeps it alive.{{else}}it waits for you in its Herdr tab.{{end}}{{else}}Off: nothing starts it until you do.{{end}} Terminal: {{.Term}}.</span></div>
 <div class="ctl">{{if $signed}}{{if .On}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="stop">Stop the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{else}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="start">Start the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{end}}{{else}}<span class="val">{{if .On}}on{{else}}off{{end}}</span>{{end}}<span class="src set" title="Where this value comes from">state</span></div>
@@ -48,7 +48,7 @@
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span><a href="#rv-rounds">Rounds</a><a href="#rv-judge">Judge</a><a href="#rv-merge">Merging</a><a href="#rv-tiers">Who merges</a><a href="#rv-rules">Tier rules</a><a href="#rv-timing">CI and merge timing</a></nav>
 
 <section aria-labelledby="rv-rounds"><h2 id="rv-rounds">Rounds before a task fails</h2>
-{{if .RoundsEdit}}<form method="post" action="/settings/review" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="rounds">{{else}}<div class="rows">{{end}}
+{{if .RoundsEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="rounds">{{else}}<div class="rows">{{end}}
 {{range .Rounds}}{{template "setrow" .}}
 {{end}}{{if .RoundsEdit}}<div class="foot"><button type="submit" class="primary">Save rounds</button></div></form>{{else}}</div>{{end}}
 </section>
@@ -67,7 +67,7 @@
 </div></section>
 
 <section aria-labelledby="rv-merge"><h2 id="rv-merge">Merging</h2>
-{{if .MergeEdit}}<form method="post" action="/settings/review" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="merge">{{else}}<div class="rows">{{end}}
+{{if .MergeEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="merge">{{else}}<div class="rows">{{end}}
 {{range .Merge}}{{template "setrow" .}}
 {{end}}{{if .MergeEdit}}<div class="foot"><button type="submit" class="primary">Review merge change</button></div></form>{{else}}</div>{{end}}
 </section>
@@ -95,7 +95,7 @@
 
 <section aria-labelledby="rv-timing"><h2 id="rv-timing">CI and merge timing</h2>
 <p class="note">Set timing and limits for CI and merges. Gate limits only tighten here; changes take effect when the runner next reads the setting.</p>
-{{if .TimingEdit}}<form method="post" action="/settings/review" class="rows review-timing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="timing">{{else}}<div class="rows">{{end}}
+{{if .TimingEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows review-timing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="timing">{{else}}<div class="rows">{{end}}
 {{range .Timing}}{{template "setrow" .}}{{end}}
 {{if .TimingEdit}}<div class="foot"><button type="submit" class="primary">Save timing</button></div></form>{{else}}</div>{{end}}</section>
 {{end}}{{end}}
@@ -107,6 +107,6 @@
 <tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">After</th>{{if (index .Changes 0).Effect}}<th scope="col">Effect</th>{{end}}</tr>
 {{range .Changes}}<tr><th scope="row">{{.Name}} <code>{{.Key}}</code></th><td><code>{{.Old}}</code></td><td><code>{{.New}}</code></td>{{if .Effect}}<td class="wrap">{{.Effect}}</td>{{end}}</tr>
 {{end}}</table></div>
-<div class="pb"><form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
-<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+<div class="pb"><form method="post" action="{{$.Navigation.Q .Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
 </form></div></section>{{end}}{{end}}

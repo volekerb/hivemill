@@ -59,7 +59,7 @@ func TestConsoleOwnerOnlyRestKeys(t *testing.T) {
 		}
 	}
 	const hub = "http://hub-a.example:7461"
-	const hubLink = `<a href="` + hub + `/all">All factories</a>`
+	const hubLink = `<a href="` + hub + `/all?theme=auto">All factories</a>`
 	for _, page := range []string{b, html.UnescapeString(c.do("GET", "/settings/search?q=obs_hub_url", nil, sess, nil).Body.String())} {
 		if strings.Count(page, hubLink) != 1 || strings.Count(page, "hub-a.example") != 1 || strings.Contains(strings.Replace(page, hubLink, "", 1), "hub-a.example") {
 			t.Error("the hub address must appear exactly once, only in the All factories navigation link")

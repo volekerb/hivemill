@@ -120,7 +120,7 @@ html { scrollbar-color:var(--line) transparent; }
 .side .screens a { padding-left:34px; }
 .screens .ico { position:absolute; left:10px; top:8px; width:16px; height:16px; color:var(--text-2); pointer-events:none; }
 .screens a:hover + .ico { color:var(--text); }
-.screens a[aria-current="page"] + .ico { color:var(--text); }
+.screens a[aria-current] + .ico { color:var(--text); }
 .ico { fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .mach { margin-top:auto; padding-bottom:var(--sp3); border-top:1px solid var(--border); }
 .mc { padding:var(--sp1) var(--sp4) 6px; font-variant-numeric:tabular-nums; font-size:var(--t-s); }
@@ -899,4 +899,34 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
   .hub-need-context { flex-direction:row; flex-wrap:wrap; align-items:baseline; gap:var(--sp1) var(--sp2); }
   .hub-need-context span:last-child:not(:nth-child(2)) { flex-basis:100%; }
   .hub-need-actions { flex-direction:row; flex-wrap:wrap; align-items:center; }
+}
+
+/* Four primary destinations; factory/project scope stays before content at every size. */
+.scope-choice { margin:var(--sp2) var(--sp3) var(--sp3); }
+.scope-choice > summary { min-height:44px; display:flex; align-items:center; padding:var(--sp2); overflow-wrap:anywhere; font-size:var(--t-m); font-weight:500; }
+.scope-choice nav { padding-top:var(--sp2); }
+.scope-help { padding:0 var(--sp4); color:var(--text-2); font-size:var(--t-s); }
+.machine-status { margin-top:auto; padding:var(--sp3) 0; border-top:1px solid var(--border); }
+.machine-status > summary { margin:0 var(--sp4); min-height:36px; display:flex; align-items:center; font-size:var(--t-s); color:var(--text-2); }
+.machine-status .mach { margin:0; border:0; }
+.section-nav { display:flex; flex-wrap:wrap; gap:var(--sp2); padding:var(--sp2) var(--gut); border-bottom:1px solid var(--border); }
+.section-nav a { display:inline-flex; align-items:center; min-height:36px; padding:var(--sp1) var(--sp3); color:var(--text-2); border-radius:var(--r2); font-size:var(--t-m); }
+.section-nav a[aria-current] { color:var(--text); background:var(--selected); font-weight:500; }
+@media (max-width:900px) {
+  .scope-choice { order:1; margin:0 var(--gut); }
+  .screens { order:2; }
+  .side .screens > ul { display:flex; width:100%; justify-content:space-between; }
+  .side .screens a { min-height:44px; }
+  .side .screens .ico { top:14px; }
+  .scope-choice nav { max-height:60vh; overflow:auto; }
+  .scope-choice nav a { min-height:44px; }
+  .scope-help { order:2; margin:0 var(--gut) var(--sp2); padding:0; }
+  .machine-status { order:4; margin:var(--sp4) var(--gut); }
+  .section-nav { gap:var(--sp1); }
+  .section-nav a { min-height:44px; padding-inline:var(--sp2); }
+}
+
+.scope-choice > summary:hover, .machine-status > summary:hover, .section-nav a:hover { background:var(--selected); text-decoration:none; }
+@media (max-width:900px) {
+  .machine-status > summary { min-height:44px; }
 }

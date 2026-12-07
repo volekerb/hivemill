@@ -343,7 +343,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 	if p.Range.To != "" {
 		v.Set("to", p.Range.To)
 	}
-	if !p.Range.Custom() && (p.Days != 30 || p.path == "/tasks" && p.Sel.Get("days") != "") {
+	if !p.Range.Custom() && (p.Days != 30 || p.Sel.Get("days") != "") {
 		v.Set("days", strconv.Itoa(p.Days))
 	}
 	if p.PFilter != "" {
