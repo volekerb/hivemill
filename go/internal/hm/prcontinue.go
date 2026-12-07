@@ -522,8 +522,17 @@ func branchKey(repo, branch string) string { return "branch:" + repo + ":" + bra
 
 // heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records, or
 // one that closed within the grace.
+// The task's own keys count too: a holder that never recorded the PR url is keyed by the branch.
 func (w *prSweep) heldPR(task, url string) bool {
-	return w.status[task] != "cancelled" && (w.prAsk[url].id != 0 || time.Now().Before(w.prHeldTo[url]))
+	if w.status[task] == "cancelled" {
+		return false
+	}
+	for _, key := range append(w.prKeys(task), url) {
+		if w.prAsk[key].id != 0 || time.Now().Before(w.prHeldTo[key]) {
+			return true
+		}
+	}
+	return false
 }
 
 // prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.
@@ -568,6 +577,11 @@ func (w *prSweep) dropDue(task string) bool {
 	}
 	if closed := w.askClosedAt(task); closed.After(ended) {
 		ended = closed
+	}
+	for _, key := range w.prKeys(task) { // a task sharing the PR whose ask closed keeps it for that task's own grace
+		if time.Now().Before(w.prHeldTo[key]) {
+			return false
+		}
 	}
 	return time.Since(ended) >= w.dropGrace(run)
 }

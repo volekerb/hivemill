@@ -1306,3 +1306,28 @@ func TestSweepPRsMergedTaskAskHoldsNoBranchPR(t *testing.T) {
 		t.Fatalf("log %q", out.String())
 	}
 }
+
+// An origin that failed on a spec defect keeps the PR its re-file shares for its own grace after its ask closes, and
+// the sweep asks gh nothing about it.
+func TestSweepPRsSharedPRKeepsHolderGrace(t *testing.T) {
+	r, s := testRunner(t, "")
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	origin := endedRun("T-0001", Failed, pr.URL, 3*time.Hour)
+	origin.FailKind = reasonSpecDefect
+	putRuns(t, s, origin)
+	setStatus(t, s, "T-0001", "blocked")
+	refile := endedRun("T-0002", Failed, pr.URL, 3*time.Hour)
+	refile.Branch = "factory/t-0001"
+	addRefile(t, s, "T-0002", "T-0001")
+	putRuns(t, s, refile)
+	id := addTaskAsk(t, s, "T-0001")
+	at := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	if _, err := s.db.Exec(`UPDATE hm_asks SET status='answered', answer='ok', answered=? WHERE id=?`, at, id); err != nil {
+		t.Fatal(err)
+	}
+	r.sweepPRs()
+	if len(f.calls) != 0 {
+		t.Fatalf("acted on a PR its spec-defect origin still holds: %v", f.calls)
+	}
+}
