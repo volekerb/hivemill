@@ -354,7 +354,9 @@ type prSweep struct {
 	runs      map[string]*Run
 	status    map[string]string
 	refiledBy map[string][]string
-	specGrace time.Duration // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
+	specGrace time.Duration        // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
+	openAsk   map[string]int64     // task: its oldest open ask, which keeps the PR of its failed run open (a deliberate hold)
+	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
 }
 
 func (r *Runner) readSweep() (*prSweep, error) {
@@ -371,7 +373,10 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		return nil, err
 	}
 	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
-		specGrace: specDefectGrace(r.Store)}
+		specGrace: specDefectGrace(r.Store), openAsk: map[string]int64{}, askClosed: map[string]time.Time{}}
+	if err := s.sweepAsks(w); err != nil {
+		return nil, err
+	}
 	for i := range runs {
 		w.runs[runs[i].Task] = &runs[i]
 	}
@@ -409,17 +414,55 @@ func (w *prSweep) dropGrace(run *Run) time.Duration {
 	return prDropGrace
 }
 
-// gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace.
+// sweepAsks reads, in one query, each task's oldest open ask and when its last closed ask closed.
+func (s *SQLite) sweepAsks(w *prSweep) error {
+	rows, err := s.db.Query(`SELECT task, COALESCE(MIN(CASE WHEN status='open' THEN id END),0),
+		COALESCE(MAX(CASE WHEN status!='open' THEN answered END),'') FROM hm_asks WHERE task!='' GROUP BY task`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var task, closed string
+		var open int64
+		if err := rows.Scan(&task, &open, &closed); err != nil {
+			return err
+		}
+		if open != 0 {
+			w.openAsk[task] = open
+		}
+		if at, err := time.Parse(time.RFC3339, closed); err == nil {
+			w.askClosed[task] = at
+		}
+	}
+	return rows.Err()
+}
+
+// gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace and no open ask
+// on the task holds it.
 func (w *prSweep) gone(task string) bool {
 	run := w.runs[task]
 	if w.status[task] == "cancelled" {
 		return run == nil || !Active(run.State)
 	}
+	return w.dropDue(task) && w.openAsk[task] == 0
+}
+
+// dropDue: the task's failed run has waited out its grace, counted from when it ended or when the task's last ask
+// closed, whichever is later, so a long hold does not close the PR the moment its ask is answered.
+func (w *prSweep) dropDue(task string) bool {
+	run := w.runs[task]
 	if run == nil || run.State != Failed || heldForOwner(run) || w.status[task] != "blocked" {
 		return false
 	}
 	ended, err := time.Parse(time.RFC3339, run.Ended)
-	return err == nil && time.Since(ended) >= w.dropGrace(run)
+	if err != nil {
+		return false
+	}
+	if closed := w.askClosed[task]; closed.After(ended) {
+		ended = closed
+	}
+	return time.Since(ended) >= w.dropGrace(run)
 }
 
 // carried: a re-file of the task, or a re-file of that one, may still finish the work.
@@ -482,6 +525,9 @@ func (r *Runner) sweepPRs() {
 				}
 			}
 		} else {
+			if ask := w.openAsk[id]; ask != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+				r.printf("%s: kept its PR: open ask #%d on the task holds it from the failed-run sweep\n", id, ask)
+			}
 			continue
 		}
 		if called, _, _ := r.closePR(run, why, landedPR); called {

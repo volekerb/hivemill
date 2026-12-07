@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -989,5 +990,93 @@ func TestPRSweepSpecDefectKindFromFail(t *testing.T) {
 	r.sweepPRs()
 	if len(f.did("close")) != 0 {
 		t.Fatalf("closed a spec-defect PR within the grace: %v", f.calls)
+	}
+}
+
+// draftBlocked is a failed run whose merge was blocked by a draft PR (a deliberate release hold), ended ago, on a
+// blocked task: the sweep closes its PR after prDropGrace unless an ask on the task holds it.
+func draftBlocked(t *testing.T, ago time.Duration) (*Runner, *SQLite, *fakePRs, *bytes.Buffer) {
+	t.Helper()
+	r, s := testRunner(t, "")
+	out := &bytes.Buffer{}
+	r.Out = out
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	run := endedRun("T-0001", Failed, pr.URL, ago)
+	run.FailReason = "merge blocked: the PR is a draft"
+	if heldForOwner(run) {
+		t.Fatal("a draft block is held for the owner: the test reads nothing")
+	}
+	putRuns(t, s, run)
+	setStatus(t, s, "T-0001", "blocked")
+	return r, s, f, out
+}
+
+func addTaskAsk(t *testing.T, s *SQLite, task string) int64 {
+	t.Helper()
+	id, _, err := s.AddAsk(Ask{Task: task, Question: "hold the draft until the release?", AskedBy: "planner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// An open ask on the task keeps the PR of its failed run open, however long ago the run ended, and the sweep says so.
+func TestSweepPRsKeepsPRWithOpenAsk(t *testing.T) {
+	r, s, f, out := draftBlocked(t, 3*time.Hour)
+	id := addTaskAsk(t, s, "T-0001")
+	r.sweepPRs()
+	if len(f.did("close")) != 0 {
+		t.Fatalf("closed a PR its open ask holds: %v", f.calls)
+	}
+	want := fmt.Sprintf("T-0001: kept its PR: open ask #%d on the task holds it from the failed-run sweep\n", id)
+	if out.String() != want {
+		t.Fatalf("log %q, want %q", out.String(), want)
+	}
+	// an ask on another task holds nothing
+	r2, s2, f2, _ := draftBlocked(t, 3*time.Hour)
+	addTaskAsk(t, s2, "T-0002")
+	r2.sweepPRs()
+	if len(f2.did("close")) != 1 {
+		t.Fatalf("another task's ask kept the PR: %v", f2.calls)
+	}
+}
+
+// Once the ask is answered or withdrawn the drop grace applies again, counted from when it closed.
+func TestSweepPRsGraceAfterAskClosed(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status string
+		ago    time.Duration
+		closed bool
+	}{
+		{"answered 5 minutes ago", "answered", 5 * time.Minute, false},
+		{"withdrawn 5 minutes ago", "withdrawn", 5 * time.Minute, false},
+		{"answered over 30 minutes ago", "answered", prDropGrace + 5*time.Minute, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s, f, out := draftBlocked(t, 3*time.Hour)
+			id := addTaskAsk(t, s, "T-0001")
+			at := time.Now().Add(-c.ago).Format(time.RFC3339)
+			if _, err := s.db.Exec(`UPDATE hm_asks SET status=?, answer='ok', answered=? WHERE id=?`, c.status, at, id); err != nil {
+				t.Fatal(err)
+			}
+			r.sweepPRs()
+			if got := len(f.did("close")) == 1; got != c.closed {
+				t.Fatalf("closed %v, want %v: %v", got, c.closed, f.calls)
+			}
+			if strings.Contains(out.String(), "open ask") {
+				t.Fatalf("a closed ask logged as open: %q", out.String())
+			}
+		})
+	}
+}
+
+// Without an ask the failed draft-blocked run's PR closes after prDropGrace, as before.
+func TestSweepPRsClosesWithoutAsk(t *testing.T) {
+	r, _, f, _ := draftBlocked(t, 3*time.Hour)
+	r.sweepPRs()
+	if len(f.did("close")) != 1 {
+		t.Fatalf("did not close the failed run's PR: %v", f.calls)
 	}
 }
