@@ -7,7 +7,7 @@
   <td>{{if .Key}}<a href="{{peerHref .Base (taskHref .Key)}}">{{.Task}}</a>{{else if .Task}}{{.Task}}{{else}}-{{end}}</td>
   <td class="wrap">{{.Text}}{{if .Title}} <span class="muted">{{.Title}}</span>{{end}}</td>
   <td class="num">{{if .AgeSec}}{{dur .AgeSec}}{{else}}-{{end}}</td>
-  <td><a href="{{peerHref .Base .Href}}">{{if .PR}}PR{{else if eq .Kind "question"}}question{{else if .Key}}trace{{else}}factory{{end}}</a></td></tr>
+  <td><a href="{{peerHref .Base .Href}}">{{if and .PR (eq .Href .PR)}}PR{{else if eq .Kind "question"}}question{{else if .Key}}trace{{else}}factory{{end}}</a>{{if and .PR (ne .Href .PR)}}{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">PR</a>{{end}}{{end}}</td></tr>
 {{end}}</table></div>
 <p class="muted">Questions and held runs wait for you and are counted. Failed and stuck runs and system lines are listed for a look. A factory that does not answer lists nothing but that.</p>
 {{else}}<p class="muted">Nothing needs you.</p>{{end}}
