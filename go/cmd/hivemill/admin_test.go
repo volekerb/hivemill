@@ -525,6 +525,72 @@ func TestTaskDependsCycleThroughGoal(t *testing.T) {
 	}
 }
 
+func TestTaskDependsCycleThroughGoalOnTaskDep(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	for _, g := range []string{"a", "b", "c"} {
+		c.ok("goal", "new", "--project", "www", "--title", g)
+	}
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001")...)
+	c.ok(add("G-003", "--depends", "T-0001")...)
+	c.ok(add("G-002", "--depends", "G-003")...)
+	// T-0003 waits on G-003, whose open task T-0002 waits on T-0001: T-0001 may not wait on T-0003
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "T-0003"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update --depends T-0003: exit %d %q", code, errs)
+	}
+}
+
+func TestTaskDependsCancelledGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "c")
+	c.ok("goal", "status", "G-002", "cancelled")
+	acc := "1. a - cmd:true => exit 0"
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-002"); code != 3 ||
+		!strings.Contains(errs, "cancelled") {
+		t.Errorf("--depends a cancelled goal: exit %d %q", code, errs)
+	}
+}
+
+// A cancelled task inside a goal can be reopened, so a dep on that goal through it still counts as a cycle.
+func TestTaskDependsCycleThroughCancelledTaskInGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc, "--depends", "T-0001")
+	c.ok("task", "cancel", "T-0002")
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-002"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("--depends a goal whose cancelled task waits on this one: exit %d %q", code, errs)
+	}
+}
+
+// A re-file may wait on the goal that holds the cancelled task it replaces: the goal does not wait on it through a dep.
+func TestTaskRefileDependsOnGoalOfCancelled(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tc", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "cancel", "T-0001")
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0001", "--depends", "G-002")
+	// A failed task still holds its goal open, so a re-file of it may not wait on that goal.
+	c.ok("task", "update", "T-0002", "--status", "blocked")
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "td", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0002",
+		"--depends", "G-002"); code != 3 || !strings.Contains(errs, "files again") {
+		t.Errorf("re-file of a failed task waiting on its goal: exit %d %q", code, errs)
+	}
+}
+
 func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
 	var b strings.Builder
 	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
