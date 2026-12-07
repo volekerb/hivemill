@@ -226,7 +226,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
+	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Settings"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {

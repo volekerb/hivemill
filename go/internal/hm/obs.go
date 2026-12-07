@@ -1,8 +1,6 @@
 package hm
 
 import (
-	"bufio"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -97,13 +95,17 @@ func LoadObsEvents(srcs []ObsSource) ([]Event, error) {
 // loadObs is LoadObsEvents plus the machine each source is of: the one its stamped lines all name (counting lines
 // already read from another source, so a second copy of a log adds no machine), else its label. A pulled log whose
 // lines all name a machine, but not one and the same, has no line under its label: its source machine is "".
+//
+// The events are copies, but their Data maps (and CostUSD) are shared with every later read of the same log
+// (readObsLog): a caller must not modify them.
 func loadObs(srcs []ObsSource) ([]Event, []string, error) {
+	loadObsCalls.Add(1)
 	from := map[[32]byte]int{}
 	var out []Event
 	var machines []string
 	for i, s := range srcs {
 		machine := s.Label
-		f, err := os.Open(s.Path)
+		lines, err := readObsLog(s.Path)
 		if os.IsNotExist(err) {
 			machines = append(machines, machine)
 			continue
@@ -113,14 +115,8 @@ func loadObs(srcs []ObsSource) ([]Event, []string, error) {
 		}
 		var evs []Event
 		named, all := map[string]bool{}, map[string]bool{}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 16<<20)
-		for sc.Scan() {
-			h := sha256.Sum256(sc.Bytes())
-			var e Event
-			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Event == "" {
-				continue
-			}
+		for _, l := range lines {
+			h, e := l.h, l.e
 			all[e.Machine] = true
 			if j, ok := from[h]; ok && j != i {
 				continue
@@ -130,11 +126,6 @@ func loadObs(srcs []ObsSource) ([]Event, []string, error) {
 				named[e.Machine] = true
 			}
 			evs = append(evs, e)
-		}
-		err = sc.Err()
-		f.Close()
-		if err != nil {
-			return nil, nil, err
 		}
 		if ms := setKeys(all); !s.Own && len(ms) == 1 {
 			machine = ms[0]
