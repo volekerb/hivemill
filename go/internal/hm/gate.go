@@ -937,20 +937,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 		run.LastGate.TaskDigest = taskDigest(t)
 		if len(ran) > 0 && ran[0].Head == pr.HeadRefOid && ran[0].TaskDigest == run.LastGate.TaskDigest && ran[0].Reruns != nil {
 			run.LastGate.Reruns = ran[0].Reruns // the Stop hook has no time to run them twice
-		} else {
-			logdir := r.logDir(run)
-			_ = os.MkdirAll(logdir, 0o700)
-			at, lost := r.at(run), false
-			at.lost = &lost
-			dropBaseCheckout(at, run, time.Now().Add(30*time.Second))
-			x := r.rerunProofs(at, run, Criteria(t.Acceptance), logdir)
-			// The session may still be open: a result counts only if the tree is still clean at the head afterwards.
-			// A lost connection is no proof failure either: both leave the criteria unproven.
-			rc, head, _ := at.git(run.Worktree, "rev-parse", "HEAD")
-			rcd, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no")
-			if !lost && rc == 0 && head == pr.HeadRefOid && rcd == 0 && dirty == "" {
-				run.LastGate.Reruns = x
-			}
+
 		}
 	}
 	for _, x := range run.LastGate.Reruns {

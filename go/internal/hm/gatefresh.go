@@ -88,10 +88,10 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	return true
 }
 
-// regateMovedHead sends a gated run whose PR head the gate record does not cover back to its session before CI and the
+// regateMovedHead sends a gated run with missing proofs on its current head back to its session before CI and the
 // judge are spent on it: no verdict on that head could merge. It reports whether this step of the run is over.
 func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
-	if run.Eval || run.LastGate == nil || run.LastGate.Head == head {
+	if run.Eval {
 		return false
 	}
 	t, err := r.Store.Task(run.Task)
@@ -107,10 +107,14 @@ func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
 	case run.Machine != "" && machineDown(r.Tools, run.Machine):
 		run.MergeHold = "the PR head moved after the gate; waiting for machine " + run.Machine + " to resume the session"
 	default:
-		run.History = append(run.History, fmt.Sprintf("round %d: the PR head moved after the gate", run.Round))
-		r.resume(run, "The PR head moved after your gate pass. First run `git fetch origin && git merge --ff-only origin/"+run.Branch+
-			"`. If that fails, the branch was rewritten or has diverged: do not merge or push over it, say so in "+
-			".hivemill/blocked.md and stop. Else, "+unrerunWhy(ids)+", "+pushAndStop+".")
+		message := "The current head has no passing gate proof record. "
+		if run.LastGate != nil && run.LastGate.Head != head {
+			message = "The PR head moved after your gate pass. First run `git fetch origin && git merge --ff-only origin/" + run.Branch +
+				"`. If that fails, the branch was rewritten or has diverged: do not merge or push over it, say so in " +
+				".hivemill/blocked.md and stop. Else, "
+		}
+		run.History = append(run.History, fmt.Sprintf("round %d: missing gate proof on current head", run.Round))
+		r.resume(run, message+unrerunWhy(ids)+", "+pushAndStop+".")
 		return true
 	}
 	r.ciOverdue(run, now)

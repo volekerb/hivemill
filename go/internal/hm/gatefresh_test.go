@@ -188,17 +188,17 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 		t.Errorf("assessed %v", v.CriteriaAssessed)
 	}
 
-	// a rescued PR has its proofs re-run, so it can merge
+	// A rescued PR without proofs goes back through the gate before judging.
 	r, _, run := landRunner(t, "OPEN", landHead)
 	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
 		t.Fatal(err)
 	}
 	stall(r, run)
-	if run.State != Gated || run.LastGate == nil || len(run.LastGate.Reruns) != 2 || run.LastGate.TaskDigest == "" {
+	if run.State != Gated || run.LastGate == nil || len(run.LastGate.Reruns) != 0 || run.LastGate.TaskDigest == "" {
 		t.Errorf("rescued: state %s, gate %+v", run.State, run.LastGate)
 	}
 
-	// a tree that changed while the proofs ran proves nothing about the head
+	// A rescue without a matching gate record never invents proof results.
 	r, _, run = landRunner(t, "OPEN", landHead)
 	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
 		t.Fatal(err)
@@ -226,5 +226,30 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 	ran.TaskDigest, ran.Reruns[0].Note = taskDigest(stored), "from the gate"
 	if !r.rescueOpenPR(run, "zz", ran) || len(run.LastGate.Reruns) != 1 || run.LastGate.Reruns[0].Note != "from the gate" {
 		t.Errorf("reuse: state %s, gate %+v", run.State, run.LastGate)
+	}
+}
+
+func TestRescueDefersMissingProofsBeforeJudge(t *testing.T) {
+	r, _, run := landRunner(t, "OPEN", landHead)
+	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
+		t.Fatal(err)
+	}
+	sh := r.Tools.Sh
+	proofs := 0
+	r.Tools.Sh = func(dir string, limit time.Duration, env []string, args ...string) (int, string) {
+		if len(args) == 3 && args[0] == "bash" && args[1] == "-c" && args[2] == "true" {
+			proofs++
+		}
+		return sh(dir, limit, env, args...)
+	}
+	stall(r, run)
+	if proofs != 0 {
+		t.Fatalf("rescue ran %d acceptance proofs inside the runner pass", proofs)
+	}
+	if run.State != Gated || run.LastGate == nil {
+		t.Fatalf("rescue state %s", run.State)
+	}
+	if !r.regateMovedHead(run, run.Head, time.Now()) || run.State != Working {
+		t.Fatalf("missing proof reached judge path: %s", run.State)
 	}
 }
