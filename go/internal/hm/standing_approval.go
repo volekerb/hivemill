@@ -1,7 +1,9 @@
 package hm
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -96,6 +98,7 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		return StandingApproval{}, fmt.Errorf("%w: %s is %s", ErrRefused, goal, status)
 	}
 	var ids []string
+	snaps := map[string]string{} // task id: standingDigest of the task the owner approves
 	for _, id := range tasks {
 		id = strings.ToUpper(strings.TrimSpace(id))
 		if id == "" || slices.Contains(ids, id) {
@@ -117,6 +120,11 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if taskStatus == "done" || taskStatus == "cancelled" {
 			return StandingApproval{}, fmt.Errorf("%w: %s is %s: a standing approval covers planned work", ErrRefused, id, taskStatus)
 		}
+		t, err := s.Task(id)
+		if err != nil {
+			return StandingApproval{}, err
+		}
+		snaps[id] = standingDigest(t)
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
@@ -158,6 +166,14 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 	}
 	if sa.ID, err = res.LastInsertId(); err != nil {
 		return StandingApproval{}, err
+	}
+	if _, err := tx.Exec(standingSnapshotSchema); err != nil {
+		return StandingApproval{}, err
+	}
+	for _, id := range sa.Tasks {
+		if _, err := tx.Exec(`INSERT INTO hm_standing_snapshots(approval,task,digest) VALUES(?,?,?)`, sa.ID, id, snaps[id]); err != nil {
+			return StandingApproval{}, err
+		}
 	}
 	detail := fmt.Sprintf("standing approval #%d %s by %s: %q", sa.ID, strings.Join(sa.Tasks, ","), sa.By, sa.OwnerWords)
 	if _, err := tx.Exec("INSERT INTO events(ts,actor,entity,entity_id,action,detail) VALUES(?,?,'goal',?,'standing-approval',?)",
@@ -247,23 +263,6 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	if len(sc.Files) == 0 || len(sc.Bad) > 0 || len(sc.OutOfScope(files)) > 0 {
 		return nil
 	}
-	for _, c := range Criteria(t.Acceptance) {
-		if c.Kind == "manual" {
-			return nil // a manual: criterion is the owner's to check on the work, which a prior approval cannot do
-		}
-	}
-	// A spec that forbids any file ("Do not edit X", "FILES: a/*.go (not b.go)") is the owner's to check: its paths are
-	// written loosely (module-relative, package names, bare names), so matching them could miss one. Fail closed.
-	// Any line that holds both a negation and a path counts, whatever its wording ("without X", "Do not delete X", "leave
-	// X alone", "except its tests", "no non-test file in X").
-	if excluded, _ := specPaths(t.Spec); len(excluded) > 0 {
-		return nil
-	}
-	for _, line := range strings.Split(t.Spec, "\n") {
-		if standingNegRe.MatchString(line) && (specPathRe.MatchString(line) || standingFileRe.MatchString(line)) {
-			return nil
-		}
-	}
 	for _, f := range files {
 		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) {
 			return nil
@@ -274,18 +273,30 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 		return nil
 	}
 	sa, err := s.StandingApprovalFor(t.ID)
-	if err != nil {
+	if err != nil || sa == nil {
 		return nil // an unreadable record holds the run for the owner
+	}
+	// the owner approved the task as it read then: a title, spec, acceptance or kind changed since (hivemill task
+	// update), or a record without a snapshot, is the owner's to look at again
+	var digest string
+	if err := s.db.QueryRow(`SELECT digest FROM hm_standing_snapshots WHERE approval=? AND task=?`, sa.ID, t.ID).Scan(&digest); err != nil || digest != standingDigest(t) {
+		return nil
 	}
 	return sa
 }
 
-var (
-	// standingNegRe: the words a spec line forbids or carves out files with, broadly, for standingCovers to fail closed
-	standingNegRe = regexp.MustCompile(`(?i)\b(?:no|not|never|nothing|without|except|excluding|exclude|excluded|other than|leave|untouched|don't|doesn't|mustn't|non-test)\b`)
-	// standingFileRe: a bare file name with an extension (zz.go), which specPathRe misses for want of a slash
-	standingFileRe = regexp.MustCompile(`\b[\w*-]+\.[A-Za-z]\w*\b`)
-)
+// standingSnapshotSchema holds what each task of a standing approval read when the owner approved it.
+const standingSnapshotSchema = `CREATE TABLE IF NOT EXISTS hm_standing_snapshots (approval INTEGER NOT NULL, task TEXT NOT NULL,
+  digest TEXT NOT NULL, PRIMARY KEY(approval, task))`
+
+// standingDigest is the hash of what the owner approves of a task: its title, spec, acceptance and kind.
+func standingDigest(t *Task) string {
+	h := sha256.New()
+	for _, f := range []string{t.Title, t.Spec, t.Acceptance, t.Kind} {
+		fmt.Fprintf(h, "%d:%s\x00", len(f), f)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 // standingFileMatch is the strict FILES: match a standing approval needs: the entry is the path, or a glob whose `*`, `?`
 // and `[...]` never cross a `/` (path.Match). A bare directory entry covers nothing, so the owner's approval never

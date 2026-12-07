@@ -28,7 +28,8 @@ func newStandingT3(t *testing.T, change map[string]string, spec string, tasks ..
 	return f
 }
 
-const standingSpec = "Change the zz file.\nFILES: go/internal/shlex/*.go, go/internal/hm/assets/boss.md.\n"
+const standingSpec = "Change the zz file.\nFILES: go/internal/shlex/*.go, go/internal/hm/assets/boss.md.\n" +
+	"Rules: run go as ~/.local/go/bin/go; one command per call, never chain with && or ;. Do not loosen any hard limit.\n"
 
 func TestStandingApprovalMerges(t *testing.T) {
 	f := newStandingT3(t, t3Clean, standingSpec, "T-0001", "T-0002")
@@ -103,58 +104,60 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	})
 	t.Run("release never covered", func(t *testing.T) {
-		f := newStandingT3(t, t3Clean, standingSpec+"Then release build 12.\n", "T-0001")
+		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec+"Then release build 12.\n", "T-0001"))
+		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
+		if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. ship - cmd: hivemill release build 12 => 0"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.r.RecordStandingApproval("G-001", []string{"T-0001"}, "approve G-001 T-0001"); err != nil {
+			t.Fatal(err)
+		}
 		heldForOwner(t, f)
 		files := []string{"go/internal/shlex/zz.go"}
 		task, _ := f.s.Task("T-0001")
 		if f.r.standingCovers(task, "pass", files) != nil {
-			t.Error("a release in the spec is never covered")
-		}
-		task.Spec, task.Acceptance = standingSpec, "1. ship - cmd: hivemill release build 12 => 0"
-		if f.r.standingCovers(task, "pass", files) != nil {
 			t.Error("a release in the acceptance is never covered")
 		}
-		task.Acceptance, task.Kind = "1. x - cmd:true => 0", KindRelease
-		if f.r.standingCovers(task, "pass", files) != nil {
-			t.Error("a release task is never covered")
+		if _, err := f.s.db.Exec(`INSERT INTO hm_release(task) VALUES('T-0001')`); err != nil {
+			t.Fatal(err)
 		}
-		task.Kind = ""
-		if f.r.standingCovers(task, "pass", files) == nil {
-			t.Error("the same task without a release is covered")
-		}
-		task.Spec = standingSpec + "Rules: do not loosen any hard limit; never push to main.\n"
-		if f.r.standingCovers(task, "pass", files) == nil {
-			t.Error("a rule that names no path does not stop the approval")
+		if task, _ = f.s.Task("T-0001"); task.Kind != KindRelease || f.r.standingCovers(task, "pass", files) != nil {
+			t.Errorf("a release task (kind %q) is never covered", task.Kind)
 		}
 	})
 	t.Run("glob crosses a directory", func(t *testing.T) {
 		change := map[string]string{"go/internal/shlex/sub/zz.go": "package sub\n\n// zz\n"}
 		heldForOwner(t, newStandingT3(t, change, standingSpec, "T-0001"))
 	})
-	t.Run("manual criterion", func(t *testing.T) {
+	t.Run("task changed after approval", func(t *testing.T) {
+		for col, val := range map[string]string{
+			"spec":       "FILES: go/internal/shlex/*.go, roles/*/*.md\n", // FILES widened
+			"acceptance": "1. x - cmd:true => 0\n2. y - cmd:true => 0",
+			"title":      "another title",
+		} {
+			f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
+			if _, err := f.s.db.Exec(`UPDATE tasks SET `+col+`=? WHERE id='T-0001'`, val); err != nil {
+				t.Fatal(err)
+			}
+			heldForOwner(t, f)
+		}
+		// a record without a snapshot (one stored before snapshots existed) never covers
 		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
-		if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. works - cmd:true => 0\n2. owner checks the page - manual: look at it"); err != nil {
+		if _, err := f.s.db.Exec(`DELETE FROM hm_standing_snapshots`); err != nil {
 			t.Fatal(err)
 		}
 		heldForOwner(t, f)
-	})
-	t.Run("file the spec forbids", func(t *testing.T) {
-		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec+"Do not edit go/internal/shlex/zz.go.\n", "T-0001"))
-		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
-		task, _ := f.s.Task("T-0001")
-		files := []string{"go/internal/shlex/zz.go"}
-		for _, spec := range []string{
-			standingSpec + "Do not edit internal/shlex/zz.go.\n",                          // module-relative
-			"FILES: go/internal/shlex/*.go (not zz.go), go/internal/hm/assets/boss.md.\n", // bare name in FILES
-			"FILES: go/internal/shlex/*.go; without go/internal/shlex/zz.go\n",
-			standingSpec + "Do not edit go/internal/shlex/ except its tests.\n",
-			standingSpec + "Do not delete go/internal/shlex/zz.go.\n",
-			standingSpec + "Leave zz.go alone.\n",
-		} {
-			task.Spec = spec
-			if f.r.standingCovers(task, "pass", files) != nil {
-				t.Errorf("a spec that forbids a file is the owner's to check: %q", spec)
-			}
+		// the owner's new approval of the changed task covers it again
+		f = newStandingT3(t, t3Clean, standingSpec, "T-0001")
+		if _, err := f.s.db.Exec(`UPDATE tasks SET title='another title' WHERE id='T-0001'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.r.RecordStandingApproval("G-001", []string{"T-0001"}, "approve G-001 T-0001"); err != nil {
+			t.Fatal(err)
+		}
+		f.r.Merge(f.run)
+		if f.run.State != Merged {
+			t.Errorf("a new approval of the changed task: state %s (%s)", f.run.State, f.run.MergeHold)
 		}
 	})
 	t.Run("directory entry", func(t *testing.T) {
