@@ -103,7 +103,12 @@ func (a *Analyzer) agentTempHome(assigns []string) bool {
 // inside the worker's own scratchpad. Each comes from this command's assignments, else an earlier assignment/export in
 // the same command line, else the hook's environment.
 func (a *Analyzer) scratchHomes(assigns []string) bool {
-	if !a.loneCommand() {
+	return a.scratchHomesFor(assigns, a.loneCommand())
+}
+
+// scratchHomesFor is scratchHomes with the caller's own lone-command check.
+func (a *Analyzer) scratchHomesFor(assigns []string, lone bool) bool {
+	if !lone {
 		return false
 	}
 	for _, name := range []string{"HOME", "FACTORY_HOME"} {
@@ -197,6 +202,11 @@ func readHead(path string, n int64) ([]byte, error) {
 // or bash after only HOME= / FACTORY_HOME= prefixes. Nothing before it can edit what it runs or what the guard read.
 // Printable ASCII only (space and tab), so the ASCII-only RE2 classes and strings.Fields agree with Python.
 func (a *Analyzer) loneCommand() bool {
+	return a.loneCommandOf(func(w string) bool { return w == "factory" || w == "bash" })
+}
+
+// loneCommandOf is loneCommand with the first command word tested by first.
+func (a *Analyzer) loneCommandOf(first func(string) bool) bool {
 	for i := 0; i < len(a.text); i++ {
 		if c := a.text[i]; !(c >= ' ' && c < 0x7f || c == '\t') {
 			return false
@@ -215,7 +225,7 @@ func (a *Analyzer) loneCommand() bool {
 	for len(words) > 0 && reLoneHome.MatchString(words[0]) {
 		words = words[1:]
 	}
-	return len(words) > 0 && (words[0] == "factory" || words[0] == "bash")
+	return len(words) > 0 && first(words[0])
 }
 
 var (
