@@ -1185,21 +1185,26 @@ func positionalOnly(w string) bool {
 type wrapOptModel struct{ value, flag map[string]struct{} }
 
 var wrapOptModels = map[string]wrapOptModel{
-	"env":     {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
-	"exec":    {value: set("-a"), flag: set("-c", "-l")},
-	"nohup":   {value: set(), flag: set()},
-	"command": {value: set(), flag: set()},
-	"builtin": {value: set(), flag: set()},
+	"env":   {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
+	"exec":  {value: set("-a"), flag: set("-c", "-l")},
+	"nohup": {value: set(), flag: set()},
 	"timeout": {value: set("-s", "-k", "--signal", "--kill-after"),
 		flag: set("-v", "--foreground", "--preserve-status", "--verbose")},
 	"nice":   {value: set("-n", "--adjustment"), flag: set()},
 	"stdbuf": {value: set("-i", "-o", "-e", "--input", "--output", "--error"), flag: set()},
 }
 
-// wrapCmdRunners are command words that can run a later word as a command although they are not in Wrappers or
-// Shells. After a wrapper, the words that follow them keep the every-position check (T-2280).
-var wrapCmdRunners = set("sg", "newgrp", "chpst", "npx", "bunx", "pnpx", "pnpm", "npm", "yarn", "uv", "uvx", "pipx",
-	"poetry", "nix-shell", "direnv", "dotenv", "find", "make", "just", "time")
+// wrapCmdRunners are command words that can run a later word as a command or as code although they are not in
+// Wrappers or Shells. After a wrapper, the words that follow them keep the every-position check (T-2280).
+var wrapCmdRunners = set("sg", "newgrp", "chpst", "gosu", "su-exec", "npx", "bunx", "pnpx", "pnpm", "npm", "yarn",
+	"uv", "uvx", "pipx", "pipenv", "poetry", "conda", "mamba", "micromamba", "pixi", "bundle", "bundler", "rake",
+	"cargo", "go", "dotnet", "nix-shell", "nix", "direnv", "dotenv", "find", "make", "just", "time", "entr",
+	"ssh-agent", "dbus-launch", "xterm", "pwsh", "powershell", "osascript", "tclsh", "wish", "expect", "gawk",
+	"mapfile", "readarray", "let", "printf", "hash", "trap", "read", "test", "[", "[[")
+
+// rePrefixRunner matches command names whose family runs code given as an argument: versioned interpreters
+// (perl5.36, pypy3, ruby3.2, Rscript), awk and the editors.
+var rePrefixRunner = regexp.MustCompile(`^(?:perl|pypy|python|ruby|node|php|lua|julia|R|Rscript|jshell|groovy|scala|guile|racket|ocaml|erl|elixir|deno|bun)[0-9.\-]*$`)
 
 var reTimeoutDuration = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 
@@ -1253,9 +1258,12 @@ opts:
 	}
 	w := rest[i]
 	base := pyBasename(w)
-	if w == "" || IsDynamic(w, true) || strings.HasPrefix(w, "-") || IsAssign(w) || in(Wrappers, base) ||
-		in(Shells, base) || in(Reserved, base) || in(wrapCmdRunners, base) || interpreterFull(base) ||
-		base == "eval" || base == "source" || base == "." {
+	// a path (./inner.sh) behind a wrapper is not read (execPath runs only outside loose), so it fails closed
+	if w == "" || strings.ContainsAny(w, "/*?[") || IsDynamic(w, true) || strings.HasPrefix(w, "-") ||
+		IsAssign(w) || in(Wrappers, base) || in(Launchers, base) || in(Shells, base) || in(Reserved, base) ||
+		in(Declarers, base) || in(Awks, base) || in(Editors, base) || in(wrapCmdRunners, base) ||
+		interpreterFull(base) || rePrefixRunner.MatchString(base) || base == "eval" || base == "source" ||
+		base == "." || base == "builtin" {
 		return -1
 	}
 	return i + 1
