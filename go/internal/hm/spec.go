@@ -2,9 +2,17 @@ package hm
 
 import (
 	"fmt"
+	"go/scanner"
+	"go/token"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"factory/go/internal/shlex"
 )
 
 // Criterion is one acceptance criterion and the proof it names.
@@ -172,4 +180,365 @@ func ExpectOK(expect string, rc int, out string) (bool, string) {
 		short = short[:60]
 	}
 	return has, fmt.Sprintf("exit %d, output %s %q", rc, map[bool]string{true: "has", false: "lacks"}[has], short)
+}
+
+// PinnedTextProblems reports each path the spec forbids to edit whose _test.go files assert a string that a cmd:
+// criterion greps for: the task could then never pass its gate. repo is the project checkout ("" = no check).
+func PinnedTextProblems(spec, acceptance, repo string) []string {
+	if repo == "" {
+		return nil
+	}
+	excluded, allowed := specPaths(spec)
+	if len(excluded) == 0 {
+		return nil
+	}
+	var greps []grepProof
+	for _, c := range Criteria(acceptance) {
+		if c.Kind == "cmd" {
+			greps = append(greps, grepProofs(c.ID, c.Proof)...)
+		}
+	}
+	if len(greps) == 0 {
+		return nil
+	}
+	var probs []string
+	seen := map[string]bool{}
+	for _, name := range excluded {
+		dir := resolveSpecPath(repo, name)
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if p := pinnedProblem(repo, dir, greps, allowed); p != "" {
+			probs = append(probs, p)
+		}
+	}
+	return probs
+}
+
+var (
+	excludeRe = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
+	passiveRe = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
+	filesNoRe = regexp.MustCompile(`(?i)\b(?:not|never|excluding|exclude|except|no)\b`)
+	// after one of these words a clause names what may be edited
+	allowWordRe   = regexp.MustCompile(`(?i)\b(?:outside|except|other than|besides|beyond|but|only|unless|instead)\b`)
+	sentenceEndRe = regexp.MustCompile(`;|\.(?:\s|$)`)
+	specPathRe    = regexp.MustCompile(`[\w.*-]+(?:/[\w.*-]*)+`)
+	specPkgRe     = regexp.MustCompile(`\bpackage\s+(\w+)|\b(\w+)\s+package\b`)
+)
+
+// specPaths reads the paths a spec forbids to edit, and the paths its FILES lines list as editable.
+func specPaths(spec string) (excluded, allowed []string) {
+	add := func(clause string) {
+		// "no non-test file in X" leaves the tests of X editable
+		if strings.Contains(strings.ToLower(clause), "non-test") {
+			return
+		}
+		excluded = append(excluded, specPathRe.FindAllString(clause, -1)...)
+		for _, m := range specPkgRe.FindAllStringSubmatch(clause, -1) {
+			excluded = append(excluded, m[1]+m[2])
+		}
+	}
+	upTo := func(re *regexp.Regexp, s string) string {
+		if m := re.FindStringIndex(s); m != nil {
+			return s[:m[0]]
+		}
+		return s
+	}
+	for _, line := range strings.Split(spec, "\n") {
+		files, isFiles := strings.CutPrefix(strings.TrimSpace(line), "FILES:")
+		if isFiles {
+			listed := upTo(filesNoRe, upTo(excludeRe, files))
+			allowed = append(allowed, specPathRe.FindAllString(listed, -1)...)
+			if m := filesNoRe.FindStringIndex(files); m != nil {
+				add(upTo(sentenceEndRe, files[m[1]:]))
+			}
+		}
+		for _, s := range sentenceEndRe.Split(line, -1) {
+			for _, m := range excludeRe.FindAllStringIndex(s, -1) {
+				add(upTo(allowWordRe, s[m[1]:]))
+			}
+			if m := passiveRe.FindStringIndex(s); m != nil {
+				add(s[:m[0]])
+			}
+		}
+	}
+	return excluded, allowed
+}
+
+// resolveSpecPath finds the directory or test file a spec names, relative to repo ("" = none).
+func resolveSpecPath(repo, name string) string {
+	name = strings.TrimRight(name, ".")
+	if i := strings.Index(name, "*"); i >= 0 {
+		name = name[:strings.LastIndex(name[:i], "/")+1]
+	}
+	name = path.Clean(strings.TrimSuffix(name, "..."))
+	if name == "." || !filepath.IsLocal(name) {
+		return ""
+	}
+	tries := []string{name, "go/" + name}
+	if !strings.Contains(name, "/") {
+		tries = append(tries, "go/internal/"+name, "go/cmd/"+name)
+	}
+	for _, p := range tries {
+		if st, err := os.Stat(filepath.Join(repo, p)); err == nil && (st.IsDir() || strings.HasSuffix(p, "_test.go")) {
+			return p
+		}
+	}
+	return ""
+}
+
+// grepProof is one search of files that a cmd: proof makes.
+type grepProof struct {
+	id      int
+	pattern string
+	re      *regexp.Regexp
+	targets []string
+}
+
+// grepProofs finds the grep, git grep and rg calls of a command that search files. A grep that reads a pipe filters
+// another command's output, and -v names the lines to leave out: neither says which text the task changes.
+func grepProofs(id int, command string) []grepProof {
+	words, err := shlex.Script(command)
+	if err != nil {
+		return nil
+	}
+	var out []grepProof
+	var cmd []string
+	piped := false
+	for _, w := range append(words, ";") {
+		if w == "" || strings.Trim(w, "();<>|&") != "" {
+			cmd = append(cmd, w)
+			continue
+		}
+		out = append(out, parseGrep(id, cmd, piped)...)
+		cmd, piped = nil, w == "|" || w == "|&"
+	}
+	return out
+}
+
+func parseGrep(id int, cmd []string, piped bool) []grepProof {
+	for len(cmd) > 0 && (cmd[0] == "!" || cmd[0] == "{" || strings.Contains(cmd[0], "=")) {
+		cmd = cmd[1:]
+	}
+	if len(cmd) == 0 {
+		return nil
+	}
+	tool := path.Base(cmd[0])
+	args := cmd[1:]
+	gitGrep := false
+	if tool == "git" {
+		for len(args) > 1 && args[0] == "-C" {
+			args = args[2:]
+		}
+		if len(args) == 0 || args[0] != "grep" {
+			return nil
+		}
+		tool, args, gitGrep = "grep", args[1:], true
+	}
+	extended := tool == "egrep" || tool == "rg"
+	fixed := tool == "fgrep"
+	if !extended && !fixed && tool != "grep" {
+		return nil
+	}
+	var patterns, rest []string
+	var fold, word, whole bool
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			rest = append(rest, args[i+1:]...)
+			i = len(args)
+		case a == "--invert-match":
+			return nil
+		case a == "--fixed-strings":
+			fixed = true
+		case a == "--extended-regexp" || a == "--perl-regexp":
+			extended = true
+		case strings.HasPrefix(a, "--"):
+		case len(a) > 1 && a[0] == '-':
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'v':
+					return nil
+				case 'E', 'P':
+					extended = true
+				case 'F':
+					fixed = true
+				case 'i':
+					fold = true
+				case 'w':
+					word = true
+				case 'x':
+					whole = true
+				case 'e', 'f', 'm', 'A', 'B', 'C': // the rest of the word, or the next one, is its value
+					v := a[j+1:]
+					if v == "" && i+1 < len(args) {
+						i++
+						v = args[i]
+					}
+					if a[j] == 'e' {
+						patterns = append(patterns, v)
+					}
+					j = len(a)
+				}
+			}
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if len(patterns) == 0 && len(rest) > 0 {
+		patterns, rest = rest[:1], rest[1:]
+	}
+	if piped && !gitGrep && len(rest) == 0 {
+		return nil
+	}
+	var out []grepProof
+	for _, p := range patterns {
+		expr := p
+		switch {
+		case fixed:
+			expr = regexp.QuoteMeta(p)
+		case !extended:
+			expr = basicRegexp(p)
+		}
+		if word {
+			expr = `\b(?:` + expr + `)\b`
+		}
+		if whole {
+			expr = `^(?:` + expr + `)$`
+		}
+		if fold {
+			expr = `(?i)` + expr
+		}
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			re = regexp.MustCompile(regexp.QuoteMeta(p))
+		}
+		out = append(out, grepProof{id, p, re, rest})
+	}
+	return out
+}
+
+// basicRegexp rewrites a grep basic regular expression: there `|(){}+?` are text and their escaped forms operators.
+func basicRegexp(p string) string {
+	const swap = "|(){}+?"
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; {
+		case c == '\\' && i+1 < len(p):
+			i++
+			if !strings.ContainsRune(swap, rune(p[i])) {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(p[i])
+		case strings.IndexByte(swap, c) >= 0:
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// minPinned is the shortest match that counts: `0` or `.` would match nearly every string.
+const minPinned = 4
+
+type testString struct {
+	line int
+	text string
+}
+
+// goStrings reads the string literals of a Go file.
+func goStrings(file string) []testString {
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	fset := token.NewFileSet()
+	f := fset.AddFile(file, fset.Base(), len(src))
+	var s scanner.Scanner
+	s.Init(f, src, nil, 0)
+	var out []testString
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return out
+		}
+		if tok == token.STRING {
+			if v, err := strconv.Unquote(lit); err == nil {
+				out = append(out, testString{f.Line(pos), v})
+			}
+		}
+	}
+}
+
+// pinnedProblem searches the test files under dir for a grepped string. A file that also names a grepped file is
+// reported before one that only holds the same words.
+func pinnedProblem(repo, dir string, greps []grepProof, allowed []string) string {
+	var weak, strong string
+	_ = filepath.WalkDir(filepath.Join(repo, dir), func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(file, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(repo, file)
+		if err != nil || listedPath(allowed, filepath.ToSlash(rel)) {
+			return nil
+		}
+		lits := goStrings(file)
+		for _, g := range greps {
+			for _, l := range lits {
+				if len(g.re.FindString(l.text)) < minPinned {
+					continue
+				}
+				msg := fmt.Sprintf("criterion %d greps for %q, which %s:%d asserts, but the spec forbids editing %s: "+
+					"let the spec change that test, or change the criterion", g.id, truncate(g.pattern, 60), filepath.ToSlash(rel), l.line, dir)
+				if namesTarget(lits, g.targets) {
+					strong = msg
+					return fs.SkipAll
+				}
+				if weak == "" {
+					weak = msg
+				}
+				break
+			}
+		}
+		return nil
+	})
+	if strong != "" {
+		return strong
+	}
+	return weak
+}
+
+func namesTarget(lits []testString, targets []string) bool {
+	for _, t := range targets {
+		if !strings.Contains(t, "/") {
+			continue
+		}
+		for _, l := range lits {
+			if strings.Contains(l.text, t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listedPath reports a file that a FILES entry covers: itself, a glob of it, or a directory above it.
+func listedPath(allowed []string, file string) bool {
+	for _, a := range allowed {
+		a = strings.TrimRight(a, ".")
+		if dir, ok := strings.CutSuffix(a, "**"); ok && strings.HasPrefix(file, dir) {
+			return true
+		}
+		if strings.HasSuffix(a, "/") && strings.HasPrefix(file, a) {
+			return true
+		}
+		if ok, _ := path.Match(a, file); ok {
+			return true
+		}
+	}
+	return false
 }
