@@ -27,9 +27,10 @@ type Analyzer struct {
 	Role string
 	HQ   bool
 
-	gcwd string      // directory a git command would run in, moved by `cd` (git rule only)
-	gdyn bool        // true after a `cd` into a directory that is only known at run time
-	pt   *publicText // Analyzer.pt: the public-text rule that looks at git/gh writes (nil = off), see ptCommand
+	gcwd     string      // directory a git command would run in, moved by `cd` (git rule only)
+	dataWrap bool        // loose() is scanning the arguments of a data wrapper (cp, mv, ln, ...): T-2307 taskHivemill
+	gdyn     bool        // true after a `cd` into a directory that is only known at run time
+	pt       *publicText // Analyzer.pt: the public-text rule that looks at git/gh writes (nil = off), see ptCommand
 
 	vars      map[string]string // NAME=value assigned earlier in the command: lets the persist detector resolve $NAME
 	ccwd      string            // like gcwd, for the CFG_DIR write detector
