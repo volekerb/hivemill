@@ -8,7 +8,7 @@
   T1  tests only, or at most `small_lines` changed lines
   T2  everything else
 A tier only ever goes up (see TIERS / max_tier); the caller keeps max(old, new). The rules are read from the MAIN checkout
-(bin/factory loads this module and ci/tier_rules.json from HOME), so a PR cannot edit the rules that classify itself.
+(the caller loads this module and ci/tier_rules.json from the main checkout), so a PR cannot edit the rules that classify itself.
 Fails closed: a sensitive file that cannot be parsed is T3.
 """
 import fnmatch
