@@ -508,7 +508,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
 			} else if st, rc, err := r.ciJobState(j); err != nil {
-				r.noteCIJob(j, j.Reason, jobUnknown)
+				r.noteCIJob(j, j.Reason, jobDone) // its 124 is written: it ended, and the next look reads it
 			} else if st == jobDone {
 				ended(j, rc)
 			}
@@ -521,7 +521,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
 				} else if st, rc, err := r.ciJobState(j); err != nil {
-					r.noteCIJob(j, j.Reason, jobUnknown)
+					r.noteCIJob(j, j.Reason, jobDone)
 				} else if st == jobDone {
 					ended(j, rc)
 				}
@@ -614,7 +614,7 @@ func ciReason(s string) string { return strings.Join(strings.Fields(ScrubSecrets
 func machineName(machine string) string { return or(machine, "this machine") }
 
 // CIQueue is one line for each local CI job that is queued or running, as of the last scheduling look. It reads only the
-// records: it answers at once when a machine is down, and its probe of a job's lock cannot mislead the scheduler.
+// records, so it answers at once when a machine is down. It never probes a job's lock: that could mislead the scheduler.
 func (r *Runner) CIQueue(now time.Time) []string {
 	var out []string
 	for _, j := range r.ciJobs() {
