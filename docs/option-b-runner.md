@@ -205,7 +205,7 @@ Agents other than the director, the boss and the planner may only run `task lint
 
 ## Standalone install (no old factory CLI)
 
-The runner needs neither the Python `factory` CLI nor a repo checkout:
+The runner needs neither the Python `factory` CLI nor a repo checkout. Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
 
 ```
 hivemill init --home ~/hivemill [--noreply-email EMAIL] [--scrub-terms FILE] [--obs-listen ADDR] [--no-service]
