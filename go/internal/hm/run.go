@@ -282,6 +282,7 @@ func (r *Runner) Start(id string) error {
 	if old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
+	r.reapAttempt(old) // before the new attempt, whose rounds start at 1 again, starts anything
 	if err := r.recordDailyUsage(time.Now()); err != nil {
 		return fmt.Errorf("%w: %s", ErrRefused, err)
 	}
@@ -696,7 +697,9 @@ func (r *Runner) fail(run *Run, reason string) {
 	_ = r.Log.Emit("task.failed", run, Event{Data: data})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
-		r.reapRun(run, "failed")
+		if saved, err := r.Store.Run(run.Task); err == nil && saved != nil && !Active(saved.State) {
+			r.reapRun(run, "failed") // an unsaved fail leaves the run active for the next pass: its processes stay
+		}
 		return
 	}
 	err := r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass

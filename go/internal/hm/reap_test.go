@@ -396,6 +396,30 @@ func TestReapExactTaskRound(t *testing.T) {
 	}
 }
 
+// A new attempt starts its rounds at 1 again: before it starts anything, the old attempt's leftovers of every round
+// go, whatever round its record ended at; an active old run is left alone.
+func TestReapNewAttemptTakesEarlierRounds(t *testing.T) {
+	r, _ := reapRunner(t)
+	wt := t.TempDir()
+	grouped := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-24/3"))
+	stray := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-24/2"))
+	_ = os.MkdirAll(r.procDir(), 0o700)
+	if err := recordGroup(r.procFile("T-24"), grouped.cmd.Process.Pid, "T-24/3"); err != nil {
+		t.Fatal(err)
+	}
+	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Working})
+	if grouped.ended(300*time.Millisecond) || stray.ended(0) {
+		t.Fatal("the reap before a new attempt signalled an active run's processes")
+	}
+	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Failed})
+	if !grouped.ended(5*time.Second) || !stray.ended(5*time.Second) {
+		t.Fatal("the old attempt's round 2 or 3 processes still run")
+	}
+	if b, err := os.ReadFile(r.procFile("T-24")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		t.Fatalf("the old attempt's groups were put back: %q", b)
+	}
+}
+
 // Right before a signal the target's start time and marker are read again: a pid that names another process than the
 // one found (reused between scan and signal), or a process whose marker is not the run's, is skipped and named; a
 // recorded group whose leader has another start time is skipped by the reap and named in run.reaped.

@@ -257,6 +257,20 @@ func (r *Runner) reapRun(run *Run, why string) {
 	finish()
 }
 
+// reapAttempt reaps every round of the earlier attempt old before a new attempt of the task starts. The new attempt
+// starts at round 1 again in the same worktree, so once it runs, its markers and the old attempt's leftovers (a group
+// line or process of round 3, or of round 1) could no longer be told apart. A held or owner-blocked old run is over
+// too: the new attempt replaces it.
+func (r *Runner) reapAttempt(old *Run) {
+	if old == nil || old.Task == "" || Active(old.State) {
+		return
+	}
+	cp := *old
+	cp.State, cp.FailReason = Cancelled, ""
+	cp.Round = 1 << 30 // above every recorded round: none is put back, the worktree scan takes every round
+	r.reapRun(&cp, "new attempt")
+}
+
 // putBackGroup records a taken group again, as it was recorded.
 func putBackGroup(file string, pgid int, g groupRec) error {
 	start := g.start
