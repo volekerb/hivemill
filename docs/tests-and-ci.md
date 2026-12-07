@@ -30,7 +30,7 @@ The judge only treats a missing CI report as green until `required_checks` is se
 
 ### Repo hygiene (`ci-hygiene`)
 
-`go/cmd/ci-hygiene` (`go/internal/citools/hygiene`) runs in the "Repository safety scans" step over tracked files. It flags any line that starts with a seven-character conflict marker (`=======` is allowed: it is a markdown underline). It also checks that `roles/_common.md` plus any one `roles/<role>.md` stays within 11412 bytes. Raising that target is its own PR; prefer moving detail into a per-role skill under `roles/plugins/<role>/`. Secret patterns are covered by `ci-scrub-scan` below.
+`go/cmd/ci-hygiene` (`go/internal/citools/hygiene`) runs in the "Repository safety scans" step over tracked files. It flags any line that starts with a seven-character conflict marker (`=======` is allowed: it is a markdown underline). It also checks that `roles/_common.md` plus any one `roles/<role>.md` stays within 11412 bytes. Raising that target is its own PR; prefer moving detail into a per-role skill under `roles/plugins/<role>/`. Token-shaped secrets are scanned by `ci-scrub-scan` below, with its own rule set: it has no Slack-token rule, and its Anthropic-key pattern is narrower than the one the deleted Python hygiene test used.
 
 ### CI test-count gate
 
@@ -181,10 +181,8 @@ digests and per-test invocation counts reject missing or stale contracts. Neithe
 package skips when Python is absent.
 
 `TestGenericTreeRejectsNewHomePath` runs the clean-to-blocked Git-tree regression
-without Python or owner terms. The two legacy `test_scrub_clean.py` methods still
-serve the old test selector and harness-isolation checks, but now build and run
-the native scanner instead of `ci/scrub_scan.py`. Keep this compatibility module
-until those callers are retired. Workflow activation is separate from this
+without Python or owner terms. The legacy `test_scrub_clean.py` module went with
+the rest of `tests/` (T-2274). Workflow activation is separate from this
 migration; a disabled workflow is not evidence that the repository scan passed.
 
 The migration-only `ci/guard_port_check.py` and its embedded self-test are retired
