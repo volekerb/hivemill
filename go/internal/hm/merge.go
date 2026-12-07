@@ -519,7 +519,7 @@ var approvalRe = regexp.MustCompile(`(?i)^\s*(approved|merge it)\b`)
 // approveHeld turns the owner's approval of a hold into a MERGE verdict: the held question of this run and round was
 // answered by the owner with "approved..." or "merge it...", and the PR is still at the judged head. A newer head needs its own judge.
 // An approval of an earlier head carries over when the head since only merged origin/<base> in, with the same own diff
-// and a hold of the same kind (mainMergeOnly, sameHold); otherwise it is superseded and the owner is asked again. "Same own
+// and the same hold (mainMergeOnly, sameHold); otherwise it is superseded and the owner is asked again. "Same own
 // diff" is byte for byte, so a main change inside a file the PR touches asks the owner again. A tier hold's question
 // is bound to its head (heldRef) and never carries over.
 // Every other limit of the merge decision still applies.
@@ -562,7 +562,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		carried := ""
 		if a.ApprovedHead != head {
 			// the owner is not asked again when the head only merged origin/<base> in, the PR's own diff is the same and
-			// the hold is of the kind the owner saw (a judge's wording changes between rounds; the code it judged did not)
+			// the hold is the one the owner saw (new limits or new judge reasons ask again)
 			if a.ApprovedHead == "" || !sameHold(a, run.MergeHold) {
 				drifted = append(drifted, a)
 				continue
@@ -608,7 +608,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	wt, base := run.coordWT(), "origin/"+run.Base
 	g := r.Tools.Git
-	if wt == "" || approved == head {
+	if wt == "" || run.Base == "" || approved == head {
 		return false, nil
 	}
 	// --is-ancestor exits 1 for "no" and above 1 when git cannot answer
@@ -652,16 +652,23 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	if next != approved {
 		return false, nil
 	}
+	tmp, err := os.MkdirTemp("", "hm-carry-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(tmp)
+	// the diff goes to a file: the Git tool trims its output, and the compare is byte for byte
 	own := func(x string) (string, error) {
 		rc, mb, errs := g(wt, "merge-base", base, x)
 		if rc != 0 || mb == "" {
 			return "", fmt.Errorf("git merge-base: %s", firstLine(errs))
 		}
-		rc, d, errs := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", mb+".."+x)
-		if rc != 0 {
+		out := filepath.Join(tmp, x)
+		if rc, _, errs := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", "--output="+out, mb+".."+x); rc != 0 {
 			return "", fmt.Errorf("git diff: %s", firstLine(errs))
 		}
-		return d, nil
+		d, err := os.ReadFile(out)
+		return string(d), err
 	}
 	before, err := own(approved)
 	if err != nil {
@@ -674,15 +681,19 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	return before == after, nil
 }
 
-// sameHold: the question the owner answered names a hold of the run's current kind (the text before the first colon,
-// such as "judge HOLD" or "T3 hard limits"), as fileHeldAsk wrote it.
+// sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
+// same T3 limits, or the same judge reasons (a judge that words its HOLD otherwise is asked again; the planner may answer
+// a judge HOLD, so that does not reach the owner).
 func sameHold(a Ask, hold string) bool {
-	kind, _, _ := strings.Cut(hold, ":")
-	if kind = strings.TrimSpace(kind); kind == "" {
+	if hold == "" {
 		return false
 	}
-	at := " is held for you: " + kind
-	return strings.Contains(a.Question, at+":") || strings.Contains(a.Question, at+". ")
+	for _, n := range []int{len(hold), 1500, 300} { // the question holds the why whole or cut, see holdLimits and syncHeldAsks
+		if strings.Contains(a.Question, " is held for you: "+truncate(hold, n)+". PR ") {
+			return true
+		}
+	}
+	return false
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
@@ -755,7 +766,7 @@ func (r *Runner) refresh(run *Run) {
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
 	// An approval authorizes only its exact head here: TierApproved stays on the old head. (A held-question approval
-	// carries over only in approveHeld, to a head that only merged origin/<base> in and is held with a hold of the same kind.)
+	// carries over only in approveHeld, to a head that only merged origin/<base> in and is held for the same reason.)
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)

@@ -142,14 +142,46 @@ func TestApprovalSupersededByAnotherHold(t *testing.T) {
 	c.superseded(t, head)
 }
 
-// The judge words the same hold differently on the re-judge, and a long hold is cut in the question: it still carries.
-func TestApprovalCarriesOverRewordedJudgeHold(t *testing.T) {
-	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. "+strings.Repeat("more reasons ", 200))
+// A judge HOLD carries only word for word: a judge that words it otherwise asks again (the planner may answer it).
+func TestApprovalSupersededByRewordedJudgeHold(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "judge HOLD: no test covers x"
+	c.superseded(t, head)
+}
+
+// A main merge that brings a new T3 limit asks the owner again: the approval did not cover it.
+func TestApprovalSupersededByNewT3Limit(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	head := c.mainMerged(t)
+	c.run.MergeHold = "T3 hard limits: guard path; removes the required check name X"
+	c.superseded(t, head)
+}
+
+// A shorter hold that the approved question only starts with is another hold.
+func TestApprovalSupersededByPrefixHold(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. Also y conflicts")
+	head := c.mainMerged(t)
+	c.run.MergeHold = "judge HOLD: missing test for x"
+	c.superseded(t, head)
+}
+
+// A long hold the question shows cut (syncHeldAsks cuts it at 300) is still the same hold.
+func TestApprovalCarriesOverLongHold(t *testing.T) {
+	hold := "judge HOLD: missing test for x; " + strings.Repeat("more reasons ", 200)
+	c := newCarryHold(t, "owner", "approved", hold)
+	if _, err := c.s.db.Exec(`UPDATE hm_asks SET question=replace(question, ?, ?) WHERE id=?`, hold, truncate(hold, 300), c.ask); err != nil {
+		t.Fatal(err)
+	}
+	head := c.mainMerged(t)
 	c.r.approveHeld(c.run, head)
 	if c.run.State != Merging || len(c.events(t, "run.approved")) != 1 {
 		t.Fatalf("run %s", c.run.State)
+	}
+	// the task page shows the carried approval as the one the merge runs on
+	a, _ := c.s.Ask(c.ask)
+	if title, _ := taskDecisionOutcome(*a, c.run); title != "Accepted — merge in progress" {
+		t.Fatalf("task page: %q", title)
 	}
 }
 
