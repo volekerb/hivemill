@@ -205,7 +205,7 @@ Agents other than the director, the boss and the planner may only run `task lint
 
 ## Standalone install (no old factory CLI)
 
-The runner needs neither the Python `factory` CLI nor a repo checkout. Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
+The runner needs neither the Python `factory` CLI nor a repo checkout:
 
 ```
 hivemill init --home ~/hivemill [--noreply-email EMAIL] [--scrub-terms FILE] [--obs-listen ADDR] [--no-service]
@@ -215,6 +215,8 @@ hivemill goal new --project www --title '...' [--criteria-file F]
 hivemill task add --goal G-001 --title '...' --spec-file spec.md --acceptance-file acc.md [--draft]
 hivemill config projects www         # only now does a plain pass dispatch from it
 ```
+
+Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
 
 - `init` creates `db/factory.db` with the tables the runner reads and writes (`projects`, `goals`, `tasks`, `config`, `agents`, `verdicts`, `events`, `owner_alert_feed`, with the factory schema's columns) and the `hm_*` tables, plus `state/hivemill/*`, `worktrees` and `logs`. Every statement is `CREATE ... IF NOT EXISTS`: on a factory home it changes nothing, and it never sets `user_version`. Run it again at any time.
 - The role prompts, settings templates, the launchd plists and the obs unit are built into the binary (`go/internal/hm/assets`, a copy of `roles/hivemill/*`, `launchd/hivemill.*.plist.in` and `systemd/hivemill-obs.service`). A home that has its own `roles/hivemill/<file>` (a repo checkout) uses that file. After changing one of the repo files, run `cd go && go generate ./internal/hm`; `TestAssetsMatchTheRepo` fails until the copy matches.
