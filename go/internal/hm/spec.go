@@ -219,7 +219,10 @@ func PinnedTextProblems(spec, acceptance, repo string) []string {
 var (
 	excludeRe = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
 	passiveRe = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
-	filesNoRe = regexp.MustCompile(`(?i)\b(?:not|never|excluding|exclude|except|no)\b`)
+	filesNoRe = regexp.MustCompile(`(?i)(?:^|[\s(,])(?:not|never|excluding|exclude|except|no)\s`)
+	exceptRe  = regexp.MustCompile(`(?i)\b(?:except|other than|besides|unless)\b`)
+	// the list of paths and packages right before "must not be edited"
+	subjectRe = regexp.MustCompile(`(?:(?:[\w.*-]+(?:/[\w.*-]*)+|\w+\s+package)(?:\s*,\s*|\s+(?:and|or)\s+|\s+))+$`)
 	// after one of these words a clause names what may be edited
 	allowWordRe   = regexp.MustCompile(`(?i)\b(?:outside|except|other than|besides|beyond|but|only|unless|instead)\b`)
 	sentenceEndRe = regexp.MustCompile(`;|\.(?:\s|$)`)
@@ -245,25 +248,33 @@ func specPaths(spec string) (excluded, allowed []string) {
 		}
 		return s
 	}
+	var listed []string // the FILES lines without their negated parts
 	for _, line := range strings.Split(spec, "\n") {
-		files, isFiles := strings.CutPrefix(strings.TrimSpace(line), "FILES:")
-		if isFiles {
-			listed := upTo(filesNoRe, upTo(excludeRe, files))
-			allowed = append(allowed, specPathRe.FindAllString(listed, -1)...)
-			if m := filesNoRe.FindStringIndex(files); m != nil {
-				add(upTo(sentenceEndRe, files[m[1]:]))
+		if files, ok := strings.CutPrefix(strings.TrimSpace(line), "FILES:"); ok {
+			var keep []string
+			for _, clause := range sentenceEndRe.Split(files, -1) {
+				if m := filesNoRe.FindStringIndex(clause); m != nil {
+					add(clause[m[1]:])
+				}
+				keep = append(keep, upTo(excludeRe, upTo(filesNoRe, clause)))
 			}
+			listed = append(listed, "FILES: "+strings.Join(keep, "; "))
 		}
 		for _, s := range sentenceEndRe.Split(line, -1) {
 			for _, m := range excludeRe.FindAllStringIndex(s, -1) {
-				add(upTo(allowWordRe, s[m[1]:]))
+				rest := s[m[1]:]
+				// "except its tests" leaves the tests editable
+				if e := exceptRe.FindStringIndex(rest); e != nil && strings.Contains(strings.ToLower(rest[e[0]:]), "test") {
+					continue
+				}
+				add(upTo(allowWordRe, rest))
 			}
 			if m := passiveRe.FindStringIndex(s); m != nil {
-				add(s[:m[0]])
+				add(subjectRe.FindString(s[:m[0]]))
 			}
 		}
 	}
-	return excluded, allowed
+	return excluded, DeclaredScope(&Task{Spec: strings.Join(listed, "\n")}).Files
 }
 
 // resolveSpecPath finds the directory or test file a spec names, relative to repo ("" = none).
@@ -308,6 +319,9 @@ func grepProofs(id int, command string) []grepProof {
 	piped := false
 	for _, w := range append(words, ";") {
 		if w == "" || strings.Trim(w, "();<>|&") != "" {
+			if i, j := strings.Index(w, "$("), strings.LastIndex(w, ")"); i >= 0 && j > i { // "$(grep ...)"
+				out = append(out, grepProofs(id, w[i+2:j])...)
+			}
 			cmd = append(cmd, w)
 			continue
 		}
@@ -341,6 +355,11 @@ func parseGrep(id int, cmd []string, piped bool) []grepProof {
 	if !extended && !fixed && tool != "grep" {
 		return nil
 	}
+	// the short flags whose value is the rest of the word, or the next word
+	valued := "efmABC"
+	if tool == "rg" {
+		valued += "gtTrMjdE"
+	}
 	var patterns, rest []string
 	var fold, word, whole bool
 	for i := 0; i < len(args); i++ {
@@ -355,9 +374,27 @@ func parseGrep(id int, cmd []string, piped bool) []grepProof {
 			fixed = true
 		case a == "--extended-regexp" || a == "--perl-regexp":
 			extended = true
+		case a == "--regexp" && i+1 < len(args):
+			i++
+			patterns = append(patterns, args[i])
+		case strings.HasPrefix(a, "--regexp="):
+			patterns = append(patterns, strings.TrimPrefix(a, "--regexp="))
+		case a == "--glob" || a == "--type" || a == "--include" || a == "--exclude" || a == "--exclude-dir":
+			i++
 		case strings.HasPrefix(a, "--"):
 		case len(a) > 1 && a[0] == '-':
 			for j := 1; j < len(a); j++ {
+				if strings.IndexByte(valued, a[j]) >= 0 {
+					v := a[j+1:]
+					if v == "" && i+1 < len(args) {
+						i++
+						v = args[i]
+					}
+					if a[j] == 'e' {
+						patterns = append(patterns, v)
+					}
+					break
+				}
 				switch a[j] {
 				case 'v':
 					return nil
@@ -371,16 +408,6 @@ func parseGrep(id int, cmd []string, piped bool) []grepProof {
 					word = true
 				case 'x':
 					whole = true
-				case 'e', 'f', 'm', 'A', 'B', 'C': // the rest of the word, or the next one, is its value
-					v := a[j+1:]
-					if v == "" && i+1 < len(args) {
-						i++
-						v = args[i]
-					}
-					if a[j] == 'e' {
-						patterns = append(patterns, v)
-					}
-					j = len(a)
 				}
 			}
 		default:
@@ -402,6 +429,9 @@ func parseGrep(id int, cmd []string, piped bool) []grepProof {
 		case !extended:
 			expr = basicRegexp(p)
 		}
+		if !fixed {
+			expr = strings.NewReplacer(`\\`, `\\`, `\<`, `\b`, `\>`, `\b`).Replace(expr)
+		}
 		if word {
 			expr = `\b(?:` + expr + `)\b`
 		}
@@ -411,7 +441,7 @@ func parseGrep(id int, cmd []string, piped bool) []grepProof {
 		if fold {
 			expr = `(?i)` + expr
 		}
-		re, err := regexp.Compile(expr)
+		re, err := regexp.Compile(`(?m)` + expr) // grep matches line by line
 		if err != nil {
 			re = regexp.MustCompile(regexp.QuoteMeta(p))
 		}
@@ -432,6 +462,8 @@ func basicRegexp(p string) string {
 				b.WriteByte('\\')
 			}
 			b.WriteByte(p[i])
+		case c == '$' && i+1 < len(p) && p[i+1:] != `\)` && !strings.HasPrefix(p[i+1:], `\|`): // text unless it ends the expression
+			b.WriteString(`\$`)
 		case strings.IndexByte(swap, c) >= 0:
 			b.WriteByte('\\')
 			b.WriteByte(c)
@@ -479,11 +511,15 @@ func goStrings(file string) []testString {
 func pinnedProblem(repo, dir string, greps []grepProof, allowed []string) string {
 	var weak, strong string
 	_ = filepath.WalkDir(filepath.Join(repo, dir), func(file string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && file != filepath.Join(repo, dir) && (d.Name() == "testdata" || d.Name() == "vendor") {
+			return fs.SkipDir // never built, so it pins nothing
+		}
 		if err != nil || d.IsDir() || !strings.HasSuffix(file, "_test.go") {
 			return nil
 		}
 		rel, err := filepath.Rel(repo, file)
-		if err != nil || listedPath(allowed, filepath.ToSlash(rel)) {
+		slash := filepath.ToSlash(rel)
+		if err != nil || anyEntry(allowed, slash) || anyEntry(allowed, strings.TrimPrefix(slash, "go/")) {
 			return nil
 		}
 		lits := goStrings(file)
@@ -521,23 +557,6 @@ func namesTarget(lits []testString, targets []string) bool {
 			if strings.Contains(l.text, t) {
 				return true
 			}
-		}
-	}
-	return false
-}
-
-// listedPath reports a file that a FILES entry covers: itself, a glob of it, or a directory above it.
-func listedPath(allowed []string, file string) bool {
-	for _, a := range allowed {
-		a = strings.TrimRight(a, ".")
-		if dir, ok := strings.CutSuffix(a, "**"); ok && strings.HasPrefix(file, dir) {
-			return true
-		}
-		if strings.HasSuffix(a, "/") && strings.HasPrefix(file, a) {
-			return true
-		}
-		if ok, _ := path.Match(a, file); ok {
-			return true
 		}
 	}
 	return false

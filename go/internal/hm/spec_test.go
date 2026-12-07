@@ -146,6 +146,12 @@ func TestLintPinnedText(t *testing.T) {
 		{"only non-test files", "Do NOT edit any non-test file in go/internal/guard.", gone, ""},
 		{"outside", "Do not change anything outside go/internal/guard.", gone, ""},
 		{"test listed in FILES", "Do not edit go/internal/guard.\nFILES: roles/lead.md, go/internal/guard/*_test.go.", gone, ""},
+		{"FILES test listed after a negated clause", "Do not edit go/internal/guard.\nFILES: no docs; internal/guard.", gone, ""},
+		{"except its tests", "Do not edit go/internal/guard except its tests.", gone, ""},
+		{"passive names another subject", "Move text out of go/internal/guard and generated files must not be edited.", gone, ""},
+		{"quoted substitution", "Do not edit go/internal/guard.", `1. x - cmd:test "$(grep -c 'factory spawn coder' roles/lead.md)" = 0 => exit 0`, pin},
+		{"rg valued flag", "Do not edit go/internal/guard.", "1. x - cmd:rg -g '*.md' 'factory spawn' roles => exit 1", pin},
+		{"word anchors", "Do not edit go/internal/guard.", `1. x - cmd:grep -c '\<spawn\>' roles/lead.md => 0`, pin},
 	} {
 		p := PinnedTextProblems(c.spec, c.acceptance, repo)
 		switch {
