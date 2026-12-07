@@ -1,7 +1,10 @@
 package hm
 
 import (
+	"context"
 	"flag"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -10,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const readinessShotDir = "../../../docs/releases/img/v0.6.0"
@@ -75,7 +79,7 @@ func TestReadinessScreenshotsCoverEveryPage(t *testing.T) {
 //
 // -outputdir also writes the same shots in the dark theme to DIR, for review. Every name in them is made up.
 func TestReadinessShoot(t *testing.T) {
-	if f := flag.Lookup("test.run"); f == nil || f.Value.String() != "TestReadinessShoot" {
+	if f := flag.Lookup("test.run"); f == nil || strings.Trim(f.Value.String(), "^$") != "TestReadinessShoot" {
 		t.Skip("shoots only when -run names TestReadinessShoot")
 	}
 	// resolved before the fixtures, which may move HOME
@@ -89,7 +93,12 @@ func TestReadinessShoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	sets := map[string]string{"light": dir}
-	if f := flag.Lookup("test.outputdir"); f != nil && f.Value.String() != "" {
+	// with -coverprofile and the like, go test passes the package folder as outputdir itself: not a wish for shots there
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := flag.Lookup("test.outputdir"); f != nil && f.Value.String() != "" && f.Value.String() != wd {
 		sets["dark"] = f.Value.String()
 	}
 	for _, d := range sets {
@@ -160,10 +169,36 @@ func TestReadinessShoot(t *testing.T) {
 		}
 		for theme, d := range sets {
 			out := filepath.Join(d, file+".png")
-			cmd := exec.Command(chrome, "--headless", "--no-sandbox", "--hide-scrollbars",
-				"--window-size="+strconv.Itoa(width)+","+strconv.Itoa(height), "--screenshot="+out, base+path+sep+"theme="+theme)
-			if b, err := cmd.CombinedOutput(); err != nil {
+			target := base + path + sep + "theme=" + theme
+			// Chrome exits 0 on an error page too: ask first, so no run saves one
+			res, err := http.Get(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s: %d %v", path, res.StatusCode, err)
+			}
+			for _, mark := range obsErrorMarks {
+				if strings.Contains(string(body), mark) {
+					t.Fatalf("GET %s: error page (%s)", path, mark)
+				}
+			}
+			// an old picture must not stand in for one Chrome did not write
+			if err := os.Remove(out); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--hide-scrollbars",
+				"--window-size="+strconv.Itoa(width)+","+strconv.Itoa(height), "--screenshot="+out, target)
+			b, err := cmd.CombinedOutput()
+			cancel()
+			if err != nil {
 				t.Fatalf("%s: %v %s", out, err, b)
+			}
+			if st, err := os.Stat(out); err != nil || st.Size() == 0 {
+				t.Fatalf("%s: no screenshot written: %s", out, b)
 			}
 		}
 	}
