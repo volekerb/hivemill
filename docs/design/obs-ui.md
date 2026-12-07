@@ -299,20 +299,13 @@ Each page states its question, its route, its layout and the data it shows.
 
 Question: what needs me, and what are my agents doing?
 
-1. **Needs you** (a panel, first, always). The inbox of questions and held runs, oldest first. Each row has:
-   - The task id and title, the reason clamped to two lines, and the age in honey.
-   - The project and the full question behind a disclosure.
-   - The actions on the right: **Answer** (an inline `<details>` with a textarea and a primary "Send answer"), **Approve merge** for a held run (primary), Open PR (secondary) and Dismiss (quiet).
+1. **Needs you** is the first panel and the one attention queue. It owns the attention count. Each row keeps the task id/title, age, project, exact task evidence and available action together. Long ordinary questions show a bounded verbatim excerpt and the complete original text under **Full question**. Release, T3 and held-approval context stays fully visible; it is never summarized into a preview. Signed-in answer, approval and keep-holding forms preserve the existing CSRF, same-origin, head/round binding and confirmation rules. Signed-out pages remain read-only and explain sign-in.
+2. **Home sections** follows the queue, before any repeated status. Its URL-backed Worth a look, Activity and Results tabs link to the tab region, preserving scope and filters.
+3. **Worth a look** has a compact Current work summary: Working, In CI and To merge for the selected project, plus boss/planner state labelled as factory-wide when scoped. One Usage block shows the plan readings and scoped spend. It does not repeat the inbox's held/attention counts or shipping history.
+4. **Activity** retains the detailed agent sessions, running-task, planner and machine tables. **Results** retains scoped shipping figures and the project results table. Accounting definitions are unchanged; these views are reached from the same contextual tabs.
+5. Empty: "Nothing needs you. A question or a held run shows here." Missing summaries and readings retain their explicit unavailable states and recovery guidance.
 
-   Data: *summary* and *DB* (asks). Writes: *new*.
-2. **Agents by state**: three groups as panels, in this order:
-   - **Waiting on you**: agents blocked on the inbox above, with a count.
-   - **Working**: each agent as a row with its role chip (boss, planner, worker, judge), name, task, machine, time in state, cost so far, and a sparkline of its tokens over the session.
-   - **Idle**: agents with no work, folded behind "N idle".
-
-   A filter bar of role chips (All · Boss · Planner · Workers · Judges) sits on top. Data: *summary*, *events*, and the session's tokens (*new*: per-session token series).
-3. **Today**: six stat tiles: Working, In CI, Held, Needs you, Spent today with a 7-day sparkline, and Planner (on/off, or lost). Data: *summary*.
-4. Empty: "Nothing needs you. A question or a held run shows here." On a fresh install: "No agent has run yet. Start one with `hivemill run`" in an empty box.
+Data: *summary*, *events* and *DB*. No new telemetry or write capability is added. Acceptance: at desktop and 390px, the first ordinary question and its primary action are reachable before repeated metrics; each count has one primary display; complete question context stays one native disclosure away.
 
 #### Board, `/board`
 
