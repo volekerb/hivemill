@@ -3,9 +3,11 @@ package hm
 import (
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A gate result speaks for one task text and one head. This file says when it no longer does.
@@ -18,10 +20,19 @@ func taskDigest(t *Task) string {
 }
 
 // staleGate reports that the task text changed since the run's gate record. A record without a digest (written by an
-// older binary) cannot say; unrerun still covers its criteria. An eval run is never merged and keeps its record.
+// older binary) cannot say until adoptDigest; unrerun still covers its criteria. An eval run is never merged and keeps its record.
 func staleGate(run *Run, t *Task) bool {
 	g := run.LastGate
 	return !run.Eval && t != nil && g != nil && g.TaskDigest != "" && g.TaskDigest != taskDigest(t)
+}
+
+// adoptDigest gives a gate record of an older binary the task text of now, so a later change of it is seen.
+func (r *Runner) adoptDigest(run *Run) {
+	if g := run.LastGate; g != nil && g.TaskDigest == "" {
+		if t, err := r.Store.Task(run.Task); err == nil {
+			g.TaskDigest = taskDigest(t)
+		}
+	}
 }
 
 // invalidateStaleGate sends a gated, judging, judged or merging run back to its task session when the task text changed
@@ -38,13 +49,29 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	if err != nil || !staleGate(run, t) {
 		return false
 	}
+	// nothing acts on the old result while the PR cannot be read or the session cannot be told
+	wait := func(why string) bool {
+		run.MergeHold = why
+		if run.State == Gated {
+			now := time.Now()
+			r.ciPolled(run, now)
+			r.ciOverdue(run, now)
+		}
+		return true
+	}
 	pr, err := r.prView(run)
 	if err != nil {
-		run.MergeHold = err.Error() // nothing acts on the old result while the PR cannot be read
-		return true
+		return wait(err.Error())
 	}
 	if pr.State != "OPEN" {
 		return false
+	}
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		return wait(staleGateWhy + "; waiting for machine " + run.Machine + " to resume the session")
+	}
+	if run.HeldApproval != nil {
+		r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s: your approval no longer counts, %s; the run goes back to its "+
+			"session. PR %s", run.Task, staleGateWhy, run.PRURL))
 	}
 	for _, j := range run.Judges {
 		r.Close(j)
@@ -61,13 +88,45 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	return true
 }
 
-// unrerun lists the cmd: and test: criteria that have no passing gate rerun record for head.
-func (r *Runner) unrerun(run *Run, crit []Criterion, head string) []int {
+// regateMovedHead sends a gated run whose PR head the gate record does not cover back to its session before CI and the
+// judge are spent on it: no verdict on that head could merge. It reports whether this step of the run is over.
+func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
+	if run.Eval || run.LastGate == nil || run.LastGate.Head == head {
+		return false
+	}
+	t, err := r.Store.Task(run.Task)
+	if err != nil {
+		return false
+	}
+	ids, err := r.unrerun(run, Criteria(t.Acceptance), head)
+	switch {
+	case len(ids) == 0:
+		return false
+	case err != nil:
+		run.MergeHold = err.Error()
+	case run.Machine != "" && machineDown(r.Tools, run.Machine):
+		run.MergeHold = "the PR head moved after the gate; waiting for machine " + run.Machine + " to resume the session"
+	default:
+		run.History = append(run.History, fmt.Sprintf("round %d: the PR head moved after the gate", run.Round))
+		r.resume(run, "The PR head moved after your gate pass: "+unrerunWhy(ids)+", "+pushAndStop+".")
+		return true
+	}
+	r.ciOverdue(run, now)
+	return true
+}
+
+// unrerun lists the cmd: and test: criteria that have no passing gate rerun record for head. With an error git could
+// not say whether the record covers head: every one of them is listed, and a caller that can wait does.
+func (r *Runner) unrerun(run *Run, crit []Criterion, head string) ([]int, error) {
 	passed := map[int]string{}
-	if g := run.LastGate; g != nil && r.gateCovers(run, g.Head, head) {
-		for _, x := range g.Reruns {
-			if x.OK != nil && *x.OK {
-				passed[x.ID] = x.Kind
+	var err error
+	if g := run.LastGate; g != nil {
+		var covers bool
+		if covers, err = r.gateCovers(run, g.Head, head); covers {
+			for _, x := range g.Reruns {
+				if x.OK != nil && *x.OK {
+					passed[x.ID] = x.Kind
+				}
 			}
 		}
 	}
@@ -77,31 +136,50 @@ func (r *Runner) unrerun(run *Run, crit []Criterion, head string) []int {
 			out = append(out, c.ID)
 		}
 	}
-	return out
+	if len(out) == 0 {
+		err = nil
+	}
+	return out, err
 }
 
 // gateCovers reports whether a gate record of the head gated speaks for head: the same commit, or head only adds
 // git's own merges of the base branch to it (the runner's refresh), as the gate accepts for a review.
-func (r *Runner) gateCovers(run *Run, gated, head string) bool {
+func (r *Runner) gateCovers(run *Run, gated, head string) (bool, error) {
 	if gated == "" || head == "" {
-		return false
+		return false, nil
 	}
 	if gated == head {
-		return true
+		return true, nil
 	}
 	wt := run.coordWT()
 	if wt == "" {
-		return false
+		return false, nil
 	}
-	r.Tools.Git(wt, "fetch", "-q", "origin", run.Base, run.Branch)
-	return onlyBaseMerges(place{r: r}, wt, run.Base, gated, head)
+	rc, _, errs := r.Tools.Git(wt, "fetch", "-q", "origin", run.Base, run.Branch)
+	if onlyBaseMerges(place{r: r}, wt, run.Base, gated, head) {
+		return true, nil
+	}
+	if rc != 0 {
+		return false, fmt.Errorf("cannot fetch to compare %.9s with the gated head: %s", head, firstLine(errs))
+	}
+	return false, nil
 }
 
-// markUnproven overrides the judge on the criteria in ids: without a rerun record none of them is proven.
+var criterionNo = regexp.MustCompile(`\d+`)
+
+// markUnproven overrides the judge on the criteria in ids: without a rerun record none of them is proven, however the
+// judge wrote the id, and one it left out is listed.
 func markUnproven(v *Verdict, ids []int) {
+	const note = "no gate rerun record on the judged head"
+	seen := map[int]bool{}
 	for _, a := range v.CriteriaAssessed {
-		if n, err := strconv.Atoi(fmt.Sprint(a["id"])); err == nil && slices.Contains(ids, n) {
-			a["proven"], a["note"] = false, "no gate rerun record on the judged head"
+		if n, err := strconv.Atoi(criterionNo.FindString(fmt.Sprint(a["id"]))); err == nil && slices.Contains(ids, n) {
+			a["proven"], a["note"], seen[n] = false, note, true
+		}
+	}
+	for _, n := range ids {
+		if !seen[n] {
+			v.CriteriaAssessed = append(v.CriteriaAssessed, map[string]any{"id": n, "proven": false, "note": note})
 		}
 	}
 }

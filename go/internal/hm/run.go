@@ -956,6 +956,7 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	if r.poll != nil && (run.State == Gated || run.State == Merging) {
 		r.rerunPending(run)
 	}
+	r.adoptDigest(run)
 	if r.invalidateStaleGate(run) {
 		return run.State, nil
 	}
@@ -1017,6 +1018,9 @@ func (r *Runner) gated(run *Run) {
 	default:
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
+		if r.regateMovedHead(run, pr.HeadRefOid, now) {
+			return
+		}
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs

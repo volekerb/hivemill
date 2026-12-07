@@ -170,7 +170,10 @@ func (r *Runner) Packet(run *Run) (string, error) {
 	}
 	fmt.Fprintf(&b, "CI: %s. Gate: %s.\n\n## Spec\n%s\n\n## Criteria, proofs and the factory's re-run\n", ci, gate, strings.TrimSpace(t.Spec))
 	crit := Criteria(t.Acceptance)
-	unproven := r.unrerun(run, crit, run.Head)
+	unproven, err := r.unrerun(run, crit, run.Head)
+	if err != nil {
+		return "", err
+	}
 	for _, c := range crit {
 		x := reruns[c.ID]
 		res := "not re-run"
@@ -401,7 +404,8 @@ func (r *Runner) mergeChangeCheck(run *Run, v *Verdict) error {
 func (r *Runner) RecordVerdict(run *Run, v *Verdict, sid, author string) error {
 	v.Head, v.TS = run.JudgeHead, nowISO()
 	if t, err := r.Store.Task(run.Task); err == nil {
-		markUnproven(v, r.unrerun(run, Criteria(t.Acceptance), run.JudgeHead))
+		ids, _ := r.unrerun(run, Criteria(t.Acceptance), run.JudgeHead) // not comparable reads as unproven
+		markUnproven(v, ids)
 	}
 	dir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
 	_ = os.MkdirAll(dir, 0o700)

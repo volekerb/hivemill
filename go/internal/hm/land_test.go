@@ -179,7 +179,7 @@ func TestRescueOpenPRJudgePacket(t *testing.T) {
 	stall(r, run)
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
 	packet, err := r.Packet(run)
-	if err != nil || !strings.Contains(packet, "no proof, test or review was verified") || !strings.Contains(packet, "stalled:") {
+	if err != nil || !strings.Contains(packet, "no test count or review was verified") || !strings.Contains(packet, "stalled:") {
 		t.Errorf("%v\n%s", err, packet)
 	}
 }

@@ -168,7 +168,9 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
 		in.StaleGate = staleGate(run, t)
-		in.Unrerun = r.unrerun(run, Criteria(t.Acceptance), pr.HeadRefOid)
+		if in.Unrerun, err = r.unrerun(run, Criteria(t.Acceptance), pr.HeadRefOid); err != nil {
+			return in, nil, err
+		}
 		in.Tier = r.tierOf(t.Project, wt, base, pr.HeadRefOid)
 		auto, err := r.Store.CfgErr("t3_auto_merge")
 		in.T3Auto = err == nil && auto == "on" // an unreadable config holds the PR

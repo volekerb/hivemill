@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // gatePassed is the record of a gate that reran criterion 1 of the fixture task (cmd:) on head.
@@ -142,8 +143,52 @@ func TestJudgeBlocksUnrerunCriterion(t *testing.T) {
 		"not rerun":    {Head: f.run.Head, Reruns: []Rerun{{ID: 1, Kind: "cmd"}}},
 	} {
 		f.run.LastGate = g
-		if got := f.r.unrerun(f.run, crit, f.run.Head); !slices.Equal(got, []int{1, 2}) {
+		if got, _ := f.r.unrerun(f.run, crit, f.run.Head); !slices.Equal(got, []int{1, 2}) {
 			t.Errorf("%s: unrerun %v", name, got)
 		}
+	}
+}
+
+func TestUnprovenAroundTheGate(t *testing.T) {
+	// a head the gate record does not cover goes back to the session before the judge
+	f := gatedOn(t, Gated)
+	if !f.r.regateMovedHead(f.run, strings.Repeat("c", 40), time.Now()) || f.run.State != Working {
+		t.Errorf("moved head: state %s (%s)", f.run.State, f.run.MergeHold)
+	}
+	f = gatedOn(t, Gated)
+	if f.r.regateMovedHead(f.run, f.run.Head, time.Now()) || f.run.State != Gated {
+		t.Errorf("gated head: state %s", f.run.State)
+	}
+
+	// a record without a digest takes the task text of the first pass, so a later change is seen
+	f = newT3(t, t3Clean)
+	f.r.adoptDigest(f.run)
+	task, err := f.s.Task(f.run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staleGate(f.run, task) {
+		t.Error("stale at once")
+	}
+	task.Acceptance = twoCriteria
+	if !staleGate(f.run, task) {
+		t.Error("change after adoption not seen")
+	}
+
+	// the judge cannot slip a criterion past by the way it writes the id, or by leaving it out
+	v := &Verdict{CriteriaAssessed: []map[string]any{{"id": "AC2", "proven": true}}}
+	markUnproven(v, []int{2, 3})
+	if len(v.CriteriaAssessed) != 2 || v.CriteriaAssessed[0]["proven"] != false || v.CriteriaAssessed[1]["id"] != 3 {
+		t.Errorf("assessed %v", v.CriteriaAssessed)
+	}
+
+	// a rescued PR has its proofs re-run, so it can merge
+	r, _, run := landRunner(t, "OPEN", landHead)
+	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
+		t.Fatal(err)
+	}
+	stall(r, run)
+	if run.State != Gated || run.LastGate == nil || len(run.LastGate.Reruns) != 2 || run.LastGate.TaskDigest == "" {
+		t.Errorf("rescued: state %s, gate %+v", run.State, run.LastGate)
 	}
 }

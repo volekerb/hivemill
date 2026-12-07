@@ -918,14 +918,17 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.State, run.PRURL, run.Head, run.RescuedHead, run.Gated = Gated, url, pr.HeadRefOid, pr.HeadRefOid, nowISO()
 	// the judge packet prints Checks (cut at 200 characters), so it must say there that nothing was verified
 	checks := map[string]string{
-		"gate":     "FAIL no pass on this head: no proof, test or review was verified; judge the PR on its diff",
+		"gate":     "FAIL no pass on this head: only the proof re-runs below, no test count or review was verified; judge the PR on its diff",
 		"gate-why": "the runner took the open PR to evaluation instead of failing the run: " + why,
 	}
 	run.Tier, run.Proven, run.Manual = tier, 0, 0
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
 	if t, err := r.Store.Task(run.Task); err == nil {
-		run.LastGate.TaskDigest = taskDigest(t)
+		// the proofs run on this head (the clone is clean at it): without their records the PR could never merge
+		logdir := r.logDir(run)
+		_ = os.MkdirAll(logdir, 0o700)
+		run.LastGate.TaskDigest, run.LastGate.Reruns = taskDigest(t), r.RerunProofs(run, Criteria(t.Acceptance), logdir)
 	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
