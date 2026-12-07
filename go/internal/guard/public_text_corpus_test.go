@@ -26,7 +26,7 @@ func TestNativePublicTextCorpus(t *testing.T) {
 		"{GSEC}":     "api_" + "token=" + "A1b2C3d4E5F6g7H8i9J0k1",
 		"{TERM}":     term, "{TERM_UP}": strings.ToUpper(term), "{TERMHOST}": host,
 	}
-	data, err := os.ReadFile(filepath.Join(g2RepoRoot(t), "tests/fixtures/public_text_corpus.json"))
+	data, err := os.ReadFile(filepath.Join("testdata", "public_text_corpus.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

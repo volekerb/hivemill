@@ -9,16 +9,14 @@ import (
 	"testing"
 )
 
-// Keep remaining legacy-suite metadata readable until the last consumer is retired.
+// Keep legacy-suite metadata readable until the last consumer (ci/shard.py) is retired.
+// The Python tests/ tree is gone (T-2274), so the file is empty; any entry left must name a real module.
 // This also catches deleting the final timing entry without removing its comma.
 func TestLegacyShardTimingMetadata(t *testing.T) {
 	root := g2RepoRoot(t)
 	var timings map[string]float64
 	if err := json.Unmarshal([]byte(roleAsset(t, "ci/shard_timings.json")), &timings); err != nil {
 		t.Fatal(err)
-	}
-	if len(timings) == 0 {
-		t.Fatal("legacy suite still needs nonempty timing metadata")
 	}
 	for name, seconds := range timings {
 		if filepath.Base(name) != name || !strings.HasPrefix(name, "test_") || !strings.HasSuffix(name, ".py") {

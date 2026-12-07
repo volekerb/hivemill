@@ -63,7 +63,7 @@ func TestRetainedRoleGoldens(t *testing.T) {
 			continue
 		}
 		roles = append(roles, role)
-		golden := roleAsset(t, filepath.Join("tests", "testdata", "claude_prompts", role+".txt"))
+		golden := roleAsset(t, filepath.Join("go", "internal", "guard", "testdata", "claude_prompts", role+".txt"))
 		_, body, ok := strings.Cut(golden, "\n----- role prompt (run/<name>.prompt.md) -----\n")
 		if !ok {
 			t.Fatalf("golden %s lacks role delimiter", role)
@@ -81,7 +81,7 @@ func TestRetainedRoleGoldens(t *testing.T) {
 			t.Error("required role absent", role)
 		}
 	}
-	goldens, err := filepath.Glob(filepath.Join(root, "tests", "testdata", "claude_prompts", "*.txt"))
+	goldens, err := filepath.Glob(filepath.Join("testdata", "claude_prompts", "*.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

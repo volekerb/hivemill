@@ -10,19 +10,13 @@ Open an issue first for anything larger than a small fix, so the change is agree
 
 ## Dev setup
 
-The Python code uses the standard library only, so there are no packages to install. The Go code needs Go 1.27 ([docs/go-toolchain.md](docs/go-toolchain.md)). Run the whole Python suite from the repository root:
+The Go code needs Go 1.27 ([docs/go-toolchain.md](docs/go-toolchain.md)). The tests are Go and run from `go/`:
 
 ```
-python3 -m unittest discover -s tests
+cd go && go test ./...
 ```
 
-The runner is Go. Its tests run from `go/`:
-
-```
-cd go && go test ./internal/hm/
-```
-
-The Python suite is offline. It runs `bin/factory` against a throwaway `FACTORY_HOME` with `herdr` and `gh` stubbed (`tests/stubs/`) and never touches a real factory. A run that reports 0 tests is a failure. To run one file: `python3 -m unittest discover -s tests -p test_X.py`.
+The Python `tests/` tree was deleted (T-2274); no Python test runs.
 
 ## Rules
 

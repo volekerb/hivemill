@@ -24,29 +24,9 @@ These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` 
 still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
 `required_checks` now lists only existing aggregate checks. Changing that file does not itself change live GitHub protection.
 
-The Python suite is offline: it runs `bin/factory` as a subprocess against a throwaway `FACTORY_HOME` with `herdr` and `gh` stubbed (`tests/stubs/`), and never touches the live DB.
-
-```
-python3 -m py_compile bin/factory bin/factory_cli.py
-python3 -m unittest discover -s tests -v
-```
-
-#### Python shards (not run in CI since T-2255)
-
-Before T-2255 the workflow ran the suite as 10 parallel `unittest-shard (N)` jobs (30 min timeout each; see `.github/workflows/tests.yml`; the docs previously said 20 min). `ci/shard.py` packs the modules of `tests/test_*.py` onto the shards greedily, longest first onto the lightest shard (ties: lowest shard, then module name), using the per-module seconds in `ci/shard_timings.json`; a module missing from the file gets the median duration, so new test files need no edit to the timing file. **T-1168:** if one module’s timing alone exceeds the usual 15% bound used in `tests/test_shard.py` and is listed in `SPLIT_TEST_IDS_MODULES`, it is still named on every shard (so every job runs a slice), but the runner picks unittest **test ids** on that module only, round-robin on the sorted id list (same rule as guard-unittest T-1039). The report JSON carries `test_ids` for that module; `shard.py verify` checks the union and disjointness. Other modules stay whole (one `discover` per module per shard). Each shard uploads a JSON report (its modules and test count). The final job `unittest` (5 min timeout, `needs: unittest-shard`, `if: always()`) is the required check: it fails unless every shard succeeded, verifies with `python ci/shard.py verify` that every module is covered exactly as specified, puts the total test count in the job summary, and runs the test-count gate below. The shard checks are extra and not required. To change the shard count, edit both `SHARDS` and the matrix (a test checks they agree). The real-corpus test `CorpusSanityTests.test_real_corpus_against_origin_main_hook_is_clean` skips on a pull request whose diff touches no guard path (`GUARD_PATH_RE` in `tests/test_guard_diff.py`); pushes to main and guard-path PRs run it (G-050 R2). The single-job command for local runs stays `python3 -m unittest discover -s tests -v`; one shard locally: `python3 ci/shard.py run --shard 1 --total 10 --out /tmp/s1.json`.
-
-#### Shard timing file
-
-`ci/shard_timings.json` is `{module: seconds}`. `shard.py run` writes each module's seconds into its report (`seconds`), and the job summary shows the per-shard total. To regenerate after a big change, use only a clean, all-green run (every shard and `unittest` passed; a run with a failed shard has truncated or missing timings): open a PR run, download the `shard-*` artifacts into one directory (`gh run download <run-id> -p 'shard-*' -D d && mkdir d/all && cp d/shard-*/*.json d/all/`), then `python3 ci/shard.py timings --dir d/all` and commit the file. A test checks that the checked-in timings pack within 15% of total/10 for the modules that stay **whole** (greedy pack only). If one module alone exceeds that bound *and* it is in `SPLIT_TEST_IDS_MODULES` (T-1168), it is named on every shard but only a subset of its unittest ids runs per shard, so wall time can stay under the cap; if that list is empty, the old rule still applies: the oversize module must sit alone on a shard and the other nine must pack within 15% of their own mean. Locally, `python3 tests/timing_runner.py` lists the slowest individual tests, not modules.
+The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; `ci/shard.py` and `ci/affected.py` stay until their own tasks retire them. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
 
 The judge only treats a missing CI report as green until `required_checks` is set. After this workflow has merged, the director enables the gate with `factory config required_checks unittest`; from then on `factory judge --merge` refuses with "required check unittest missing" until that check is present and green.
-
-The repo hygiene tests (`tests/test_repo_hygiene.py`, no workflow change) run three offline checks over tracked files:
-- Conflict markers: no line starts with a seven-character conflict marker (`=======` is allowed, it is a markdown underline).
-- Secret patterns: GitHub, Anthropic, AWS, Slack tokens and PEM private-key headers are flagged by path:line and pattern name, never the value. A line with `secret-scan: allow` is exempt.
-- Role-prompt budget: `roles/_common.md` plus any one `roles/<role>.md` must stay within `ROLE_PROMPT_BUDGET_BYTES` (12000). Raising it is its own PR; prefer moving detail into a per-role skill under `roles/plugins/<role>/`.
-- Role-prompt target: the same pair should stay within `ROLE_PROMPT_TARGET_BYTES` (10800); `tests/test_repo_hygiene.py` enforces it.
-`exports/` and `state/` are skipped by the marker and secret scans.
 
 ### CI test-count gate
 
@@ -60,25 +40,9 @@ Source: Repo hygiene tests: idea from gAmUssA/coding-policy @7a25169 (declares M
 
 The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt` from `go/` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
 
-### Running tests on your-box (T-0284)
+### Running tests locally
 
-Run only the test modules your change touches, e.g. `python3 -m unittest discover -s tests -p test_gate.py`; CI runs no Python tests (T-2255). A local full run (more than 50 test modules in one process) takes one of `test_slots` (default 2) host-wide flock slots under `~/.cache/factory-test-slots/` (`tests/_slot.py`); with none free it prints `waiting for a test slot` every 30 s, and after 30 min it runs anyway with a warning. The affected-tests step of `factory prcheck` also takes a slot (T-0876): it prints `waiting for a test slot (N/M busy)` while all are busy, and after 15 min (`FACTORY_PRCHECK_SLOT_WAIT_S`) fails with `no test slot free: ... NOT a pass; CI will verify` without running. While load1 is at or above `gate_max_load_ratio` x CPUs (owner M16816) only one local suite runs box-wide: the prcheck affected step is then refused at once with `load1 X >= cap Y: one local suite box-wide (M16816); rely on PR CI` when another suite holds a slot, and that step passes if CI is green on the PR head (T-0873 rule), else fails until CI is. Other targeted runs and `CI=true` take no slot. `factory res` shows `test runs: <n> full suites running (slots <used>/<N>)`. The spawn gate also holds new spawns while load1 is above `gate_max_load_ratio` (default 1.25) x the CPU count; `factory res` shows it and a queued spawn names it as the reason. Persistent HQ relaunches (boss, director, leads) and judges are exempt from the load cap (judges still obey every other cap, including `max_live_judges`).
-
-### Tiered testing: ci/affected.py (T-0519)
-
-`python3 ci/affected.py --base origin/main [--head HEAD] [--list|--run]` selects the test modules a diff can affect (stdlib only; `--list` is the default, `--run` runs the selection with the shard.py loader and prints `affected: Ran N tests in M modules: OK`). Rules on `git diff --name-only --no-renames base...head`:
-
-1. `tests/test_X.py` selects X (a deleted module is not selected; a rename selects the new name). `tests/harness.py`, `tests/_slot.py` and `tests/stubs/**` mean `FULL`.
-2. `ci/X.py` selects modules that mention `ci/X` or `X.py`, plus `tests/test_X.py`.
-3. `bin/factory`: base and head are parsed with `ast` and the top-level units whose source changed are collected. `SCHEMA`, `DEFAULT_CONFIG`, `main`, `db`, a changed top-level statement, or any def with 15 or more call sites means `FULL`. Otherwise modules that mention a changed name as a whole word are selected (`cmd_judge` also selects modules that mention `judge`).
-4. `roles/**` selects modules that mention `roles/` or the role file name. `docs/**` and `*.md` add nothing beyond the smoke set.
-5. The smoke set is always added: config key `affected_smoke` (space-separated module names; default `test_db_layout.py test_inbox.py test_judge.py`). A selection above 40% of the modules means `FULL`.
-
-Any other changed path (web/, ci/*.json, ...) selects the modules that mention its path, its file name or its dotted module path; if none does, it means `FULL`. On `FULL` the output is `FULL (<triggering rule>)`; `--run` then runs every module. Coders, reviewers and QA run `--quick --run` (below) and quote its output instead of the full suite; the full suite runs only in the judge's local gate, which catches a missed dependency before merge (the cost is one rejection, not a broken main).
-
-#### Quick mode and the local-fast policy (T-0642)
-
-`--quick` (or `--budget SECONDS`, default 120) is the form the role files use: affected modules plus the smoke set, one process, time printed (`affected: elapsed N s of 120 s budget`). A selection that would be `FULL` prints `FULL needed: rely on CI` and runs nothing (exit 0). If the budget is spent before every module ran, the rest are listed on stderr and the exit code is 4. The whole policy (what runs locally, what CI runs, the guard, gate fast mode) is in `docs/testing.md`.
+Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). `ci/affected.py` selected Python test modules only; with `tests/` gone it selects nothing.
 
 ### CI tiers: native Go classifier
 
@@ -132,25 +96,6 @@ precedence over a stale task status. Ready work or an active goal needing planni
 still makes starvation observable. Specific CI, held-question, and queue-blocker
 alerts remain responsible for why waiting work has not progressed; their timing
 and delivery are unchanged. No roles, settings, skills, or resource caps change.
-
-## Remaining legacy test slots
-
-While the Python harness still has callers, its complete runs must continue to
-hold a host-wide slot. The former fixed threshold of 50 factory-test modules
-outlived the shrinking suite. `tests/_slot.py` now derives a conservative threshold
-from remaining top-level `FactoryTestCase` modules, capped at 50 and below the
-remaining count. It inspects syntax without importing tests. An unreadable or
-invalid inventory takes a slot from the first module. Existing CI and parent-held
-slot exemptions, load checks, wait behavior, and flock ownership are unchanged.
-
-Fifteen tests of retired `factory res`, spawn/relaunch load gates, the old prcheck
-loop, and deleted `ci/guard_diff.py` were removed from the mixed slot/load modules.
-The 24 remaining tests cover the still-used helper, affected-selection caller,
-and shrinking-suite safeguard. This is temporary protection, not a new Python
-runtime dependency: `tests/harness.py`, `ci/affected.py`,
-and the legacy CLI still call the helper. Remove it only with those consumers.
-Native runner controls remain independent: `local_ci_jobs` bounds jobs per machine;
-placement and proof fallback use native load readings and have their own Go tests.
 
 ## Native config coverage
 
