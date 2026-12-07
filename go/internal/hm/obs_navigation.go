@@ -140,7 +140,7 @@ func (p *obsPage) scopeView() []string {
 		keys = []string{"sort", "dir"}
 	case "/changelog":
 		keys = []string{"group"}
-	case "/settings/search":
+	case "/settings/search", "/settings/skills":
 		keys = []string{"q"}
 	}
 	var args []string
@@ -212,6 +212,9 @@ func (p *obsPage) FactoryQ(peer railPeer) template.URL {
 func (p *obsPage) LocalFactoryQ() string {
 	q := *p
 	q.PFilter = ""
+	if p.FleetScope() && p.Rail != nil && slices.Contains(p.Rail.KnownProjects, p.PFilter) {
+		q.PFilter = p.PFilter
+	}
 	return q.Q(p.scopePath(), p.scopeView()...)
 }
 

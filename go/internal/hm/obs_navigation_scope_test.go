@@ -4,6 +4,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -101,11 +102,14 @@ func TestFactoryScopeKeepsTransferableContext(t *testing.T) {
 
 func TestSettingsNavigationRetainsReadingContext(t *testing.T) {
 	c := newConsoleRig(t)
+	spendWrite(t, filepath.Join(c.r.Env.Home, "kit", "skills.json"), map[string]any{"schemaVersion": 1, "skills": []map[string]string{{"name": "demo", "repo": "https://example.com/demo", "commit": strings.Repeat("a", 40), "path": "skills/demo", "license": "MIT"}}})
 	for _, query := range []string{"project=www&days=30&theme=dark", "project=www&from=2026-11-01&to=2026-11-07&theme=light"} {
-		for _, tab := range []string{"limits", "agents", "models", "search"} {
+		for _, tab := range []string{"limits", "agents", "models", "search", "skills"} {
 			path := "/settings/" + tab + "?" + query
 			if tab == "search" {
 				path += "&q=machine"
+			} else if tab == "skills" {
+				path += "&q=no-matching-skill"
 			}
 			w := c.do(http.MethodGet, path, nil, "", nil)
 			body := html.UnescapeString(w.Body.String())
@@ -123,6 +127,22 @@ func TestSettingsNavigationRetainsReadingContext(t *testing.T) {
 				if !strings.Contains(search, `name="`+key+`" value="`+values[0]+`"`) {
 					t.Errorf("%s search lost %s", path, key)
 				}
+			}
+			if tab == "skills" {
+				skillSearch := shellSection(t, body, `<form class="fbar skill-search"`, "</form>")
+				for key, values := range context {
+					if !strings.Contains(skillSearch, `name="`+key+`" value="`+values[0]+`"`) {
+						t.Errorf("registered skills search lost %s", key)
+					}
+				}
+				for _, label := range []string{"Clear search", "Show all skills"} {
+					if !strings.Contains(body, `href="/settings/skills?`+context.Encode()+`">`+label+`</a>`) {
+						t.Errorf("%s lost skills context", label)
+					}
+				}
+			}
+			if tab == "models" && !strings.Contains(body, `href="/settings/agents?`+context.Encode()+`#agent-`) {
+				t.Error("model role editor lost reading context")
 			}
 			if !strings.Contains(body, "Settings apply to this factory.") {
 				t.Error("project context must not imply project-scoped settings")
@@ -165,5 +185,32 @@ func TestFleetScopeIsAnOverviewWithContextualFactoryLinks(t *testing.T) {
 	p.HubURL = "https://hub.example/all"
 	if got := p.AllFactoriesQ(); got != "https://hub.example/all?days=7&project=www&theme=dark" {
 		t.Errorf("external fleet link: %s", got)
+	}
+}
+
+func TestFleetReturnToLocalFactoryRetainsOnlyKnownProject(t *testing.T) {
+	r, _ := summaryRunner(t)
+	h, err := r.ObsHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.(*obsServer).hub = NewHub(nil)
+	_, tasks := obsGet(t, h, "/tasks?project=www&days=30&theme=dark")
+	if !strings.Contains(tasks, `href="/all?days=30&amp;project=www&amp;theme=dark"`) {
+		t.Fatal("Tasks must retain reading context into fleet")
+	}
+	for _, project := range []string{"www", "foreign-project"} {
+		_, fleet := obsGet(t, h, "/all?project="+project+"&days=30&theme=dark")
+		want := "/?days=30&amp;theme=dark"
+		if project == "www" {
+			want = "/?days=30&amp;project=www&amp;theme=dark"
+		}
+		if !strings.Contains(fleet, `<a class="fac" href="`+want+`">`) {
+			t.Errorf("fleet to local factory lost or invented project %q", project)
+		}
+	}
+	// On an ordinary factory page the factory root still means all projects.
+	if !strings.Contains(tasks, `<a class="fac" href="/tasks?days=30&amp;theme=dark">`) {
+		t.Fatal("local factory root must clear project on a scoped factory page")
 	}
 }

@@ -30,14 +30,15 @@ type railPeer struct {
 }
 
 type obsRail struct {
-	Open     int // this factory's open runs
-	Needs    int // what waits for the owner (a hub with no factory: over all factories)
-	Waits    bool
-	Projects []railProject
-	Peers    []railPeer
-	Machines []SummaryMachine
-	Cap      int // max_concurrent: one limit for all machines together
-	Running  int // the sessions that count against it, over all machines
+	Open          int // this factory's open runs
+	Needs         int // what waits for the owner (a hub with no factory: over all factories)
+	Waits         bool
+	Projects      []railProject
+	KnownProjects []string // summary-reported projects; request values never prove membership
+	Peers         []railPeer
+	Machines      []SummaryMachine
+	Cap           int // max_concurrent: one limit for all machines together
+	Running       int // the sessions that count against it, over all machines
 	// With a hub, the rail's numbers are this factory's while the hub's are over every factory: the shell says which is
 	// which, so "3 machines" here and "6" on All factories do not read as a contradiction.
 	Hub         bool
@@ -115,6 +116,7 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 	}
 	waits := map[string]bool{}
 	if sum != nil {
+		rl.KnownProjects = sum.Runner.Projects
 		c := sum.Counts
 		rl.Open, rl.Needs, rl.Machines, rl.Cap = c.Working+c.CI+c.Merge+c.Held, sum.NeedsCount, sum.Machines, sum.Cap
 		for _, n := range sum.NeedsYou {

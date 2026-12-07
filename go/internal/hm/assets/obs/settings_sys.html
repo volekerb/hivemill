@@ -69,14 +69,14 @@
 </section>
 {{end}}{{end}}
 
-{{define "set-skills"}}{{with .Skills}}
+{{define "set-skills"}}{{with .Console.Skills}}
 <p class="note">Registered third-party skills on this machine. Descriptions come from installed <code>SKILL.md</code> files. Installing runs the author's code, so commands stay in the terminal. Add a skill through a reviewed change to <code>kit/skills.json</code>.</p>
 <section aria-labelledby="sk-h">
 <h2 id="sk-h">Third-party skills {{template "set-src" .Src}}</h2>
 <form class="fbar skill-search" method="get" action="/settings/skills" role="search" aria-label="Search registered skills">
-<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="/settings/skills">Clear search</a>{{end}}
+{{range $.SettingsContext}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="{{$.Q "/settings/skills"}}">Clear search</a>{{end}}
 </form><p id="skill-search-help" class="note">Search names and descriptions. {{len .Skills}} of {{.Total}} skills match.</p>
-{{if not .Total}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else if not .Skills}}<div class="empty-box"><h3>No skills match “{{.Query}}”</h3><p>Try a shorter name or a word from a description, or clear the search to see all registered skills.</p><a class="btn" href="/settings/skills">Show all skills</a></div>{{else}}
+{{if not .Total}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else if not .Skills}}<div class="empty-box"><h3>No skills match “{{.Query}}”</h3><p>Try a shorter name or a word from a description, or clear the search to see all registered skills.</p><a class="btn" href="{{$.Q "/settings/skills"}}">Show all skills</a></div>{{else}}
 {{if .Missing}}<p class="note">{{if eq .Missing 1}}1 skill is{{else}}{{.Missing}} skills are{{end}} not installed at the pin on this machine. Run its command below in a terminal here.</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Third-party skills"><table class="sskills">
 <tr><th scope="col">Skill and description</th><th scope="col">Author</th><th scope="col">Pinned commit</th><th scope="col">Licence</th><th scope="col">Role access</th><th scope="col">Use when</th><th scope="col">On this machine</th></tr>
