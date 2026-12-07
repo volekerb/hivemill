@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -80,8 +81,10 @@ func TestGoLookupRealFiles(t *testing.T) {
 	}
 	env := map[string]string{"PATH": filepath.Dir(notExec) + ":" + filepath.Dir(exec)}
 	got, err := (&OSHost{HomeDir: home, Env: env}).LookGo()
-	if err != nil || len(got) != 1 || got[0] != exec {
-		t.Fatalf("LookGo = %q, %v; want [%q] (a non-executable go is skipped)", got, err, exec)
+	// Real fallback installations may follow the PATH fixture. Assert selection
+	// order and executable filtering without depending on the host having none.
+	if err != nil || len(got) == 0 || got[0] != exec || slices.Contains(got, notExec) {
+		t.Fatalf("LookGo = %q, %v; want %q first and non-executable %q absent", got, err, exec, notExec)
 	}
 }
 
