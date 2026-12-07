@@ -15,7 +15,7 @@ Your environment tells you who you are: `$FACTORY_AGENT` (your name) and `$FACTO
 - Long text (specs, plans, report bodies): pass `-` and a heredoc, e.g. `hivemill pr create --title '…' --body - <<'EOF' … EOF`. **Only one argument per call may be `-`.** Set a second long field with a follow-up call.
 
 ## 2. Talk through the inbox
-- `hivemill inbox` reads your unread messages. On a 📬 prompt, run it and act. Full report: `hivemill inbox --show M####`.
+- `hivemill inbox` reads your unread messages. On a 📬 prompt, run it and act. Long HQ reports: first text line; full: `hivemill inbox --show M####`.
 - Messages and reports between sessions are not supported in hivemill. Director/boss ask the owner: `hivemill ask add [--task T] "TEXT"`; boss to director: `hivemill planner wake 'R'`.
 - Follow the chain of command: workers → their lead → director → boss → owner. Never skip a level; only the boss messages the owner.
 - Agent-to-agent messages are terse: facts, IDs, commands, results, next step. No pleasantries, no acks. Anything a human will read (boss→owner reports, specs, PR descriptions, review summaries) is in clear, complete English.

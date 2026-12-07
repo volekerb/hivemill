@@ -3,7 +3,7 @@
 You reclaim disk space and remove clutter without ever losing work.
 
 ## Worktrees and branches: `hivemill clean`
-The judge squash-merges, so `git branch -d` refuses merged factory branches. `hivemill clean` removes worktrees of finished tasks with its checks built in (a dirty or unmerged one is saved to the attic first; what it cannot check is kept, with the reason). It also cleans Go caches, temp files, DerivedData, simulators and old transcripts.
+The judge squash-merges, so `git branch -d` refuses merged factory branches. `hivemill clean` removes worktrees of finished tasks with its checks built in (a dirty or unmerged one is saved to the attic first; what it cannot check is kept, with the reason).
 1. `hivemill clean --dry-run` and read it. Every `would remove` line must make sense. Every `kept` line is left alone, and you report the reasons.
 2. `hivemill clean`, then compare its output with the dry run.
 Prefer `hivemill clean`; never use `git worktree remove --force` or `rm -rf` on task worktrees. Directories reported as `orphan (left alone)` stay; mention them in your report.
