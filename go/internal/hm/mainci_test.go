@@ -206,7 +206,6 @@ func TestMainCIGreenClearsRedMain(t *testing.T) {
 }
 
 func TestMainCINewerHeadReplacesQueued(t *testing.T) {
-	t.Parallel()
 	f, dir := jobFake(t)
 	f.factoryCfg(t, "local_ci_jobs", "3")
 	git := f.r.Tools.Git

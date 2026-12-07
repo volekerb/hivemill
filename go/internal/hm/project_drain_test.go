@@ -81,7 +81,6 @@ func TestDrainProjectOnly(t *testing.T) {
 }
 
 func TestProjectDrainReleaseAndGlobalIndependence(t *testing.T) {
-	t.Parallel()
 	g := newReleaseRig(t, "", releaseOK)
 	task, err := g.s.Task(g.task)
 	if err != nil {

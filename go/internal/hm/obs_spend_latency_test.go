@@ -30,7 +30,6 @@ func waitPollingReads(t *testing.T, s *obsServer) {
 }
 
 func TestObsSpendDoesNotWaitForPolling(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		rep  *PollingReport

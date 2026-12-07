@@ -6,7 +6,6 @@ import (
 )
 
 func TestRefreshBudgetHoldsBeforeAnotherPush(t *testing.T) {
-	t.Parallel()
 	for _, value := range []string{"", "1", "0", "-1", "invalid"} {
 		t.Run("limit="+value, func(t *testing.T) {
 			f := newT3(t, t3Clean)
@@ -37,7 +36,6 @@ func TestRefreshBudgetHoldsBeforeAnotherPush(t *testing.T) {
 }
 
 func TestRefreshBudgetDoesNotBlockReadyMerge(t *testing.T) {
-	t.Parallel()
 	f := newT3(t, t3Clean)
 	f.run.Refreshes = 4
 	f.r.Merge(f.run)

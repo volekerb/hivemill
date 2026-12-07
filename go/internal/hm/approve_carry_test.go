@@ -228,7 +228,6 @@ func TestApprovalOfTierHoldDoesNotCarry(t *testing.T) {
 
 // A planner approval of a judge HOLD (not owner-only) carries over like the owner's: who may approve is unchanged.
 func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
-	t.Parallel()
 	c := newCarryHold(t, PlannerName, "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
 	c.r.checkHeld(c.run) // reopenOwnerOnly leaves a judge HOLD alone
@@ -297,7 +296,6 @@ func supersededByOtherBranchMerge(t *testing.T) {
 // Criterion 3: on a main-merge-only head the owner-only rules hold as before: a planner's or a boss's answer without
 // the owner's approving words neither merges nor carries over.
 func TestApprovalOwnerOnlyRulesUnchanged(t *testing.T) {
-	t.Parallel()
 	for _, x := range []struct{ by, answer string }{
 		{PlannerName, "approved"},
 		{BossName, "approved, small and tested"},

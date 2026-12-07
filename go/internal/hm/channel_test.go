@@ -156,7 +156,6 @@ func TestStableChannelUsesStableBinary(t *testing.T) {
 }
 
 func TestPromoteNeeds24hClean(t *testing.T) {
-	t.Parallel()
 	r, s := testRunner(t, "")
 	edge := filepath.Join(t.TempDir(), "hivemill")
 	build := func(content string) string {

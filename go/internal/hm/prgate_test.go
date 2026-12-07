@@ -74,7 +74,6 @@ func TestMainCIIgnoresPRGateCmd(t *testing.T) {
 
 // A queued or finished PR job counts only for the command it ran: changing pr_gate_cmd drops it.
 func TestPRGateCmdChangeDropsJob(t *testing.T) {
-	t.Parallel()
 	f, dir := jobFake(t)
 	var script string
 	if err := f.s.db.QueryRow(`SELECT gate_cmd FROM projects WHERE id='www'`).Scan(&script); err != nil {

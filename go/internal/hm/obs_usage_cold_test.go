@@ -36,7 +36,6 @@ func rawColdGet(t *testing.T, h http.Handler, path string) string {
 }
 
 func TestObsUsageColdPagesDoNotWait(t *testing.T) {
-	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			r := pollingToolFixture(t)

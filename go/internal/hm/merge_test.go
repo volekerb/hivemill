@@ -100,7 +100,6 @@ func TestNoreplyBeforeAndAfterMerge(t *testing.T) {
 
 // gh can exit non-zero after the merge went through (on the branch delete): GitHub's state decides.
 func TestMergeNowConfirmsMerged(t *testing.T) {
-	t.Parallel()
 	f := newT3(t, t3Clean)
 	gh := f.r.Tools.GH
 	f.r.Tools.GH = func(dir string, args ...string) (int, string, string) {

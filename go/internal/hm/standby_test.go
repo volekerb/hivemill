@@ -11,7 +11,6 @@ import (
 )
 
 func TestStandbyCheckRestoresToTemp(t *testing.T) {
-	t.Parallel()
 	primary, _ := testRunner(t, "")
 	taken := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	if _, err := primary.Backup(taken.Add(-time.Hour)); err != nil {

@@ -230,7 +230,6 @@ func peerServer(t *testing.T, label string, hits *int32, mod func(*Summary)) *ht
 }
 
 func TestHubKeepsTheLastGoodAnswerAndMarksEachPeer(t *testing.T) {
-	t.Parallel()
 	var hits int32
 	ok := peerServer(t, "Pilot", &hits, nil)
 	old := httptest.NewServer(http.NotFoundHandler())

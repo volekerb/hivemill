@@ -209,7 +209,6 @@ func TestHomeAnswerIsTheOwnersViaConsoleAndAudited(t *testing.T) {
 }
 
 func TestHomeApproveHeldRunMergesOnTheNextPass(t *testing.T) {
-	t.Parallel()
 	c, run := heldRig(t, "judge HOLD")
 	ask := openAsk(t, c.sq)
 	sess, form := homeSignIn(c)

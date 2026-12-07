@@ -52,7 +52,6 @@ func TestHeldAnswerResumesOnceAndKeepsPR(t *testing.T) {
 }
 
 func TestHeldAnswerDefersWithoutConsuming(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"drain", "capacity", "usage", "task budget", "gate infrastructure", "unknown terminals", "missing PR", "cancelled", "approval", "older round"} {
 		t.Run(kind, func(t *testing.T) {
 			answer := "change the title"
@@ -152,7 +151,6 @@ func TestHeldAnswerInterruptedClaimDoesNotReplay(t *testing.T) {
 }
 
 func TestHeldAnswerReopensClosedSession(t *testing.T) {
-	t.Parallel()
 	r, s, run, sent, _ := answerFixture(t, "fix the acceptance proof")
 	dir := filepath.Join(r.Env.Home, "roles", "hivemill")
 	if err := os.MkdirAll(dir, 0700); err != nil {
