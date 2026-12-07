@@ -26,9 +26,10 @@ import (
 // exists, a decision that needs these values fails closed (exit 2) when the file is missing, unreadable, unparsable,
 // of an unknown version, or older than GuardExportMaxAge.
 
-// GuardExportMaxAge is how old generated_at may be. The daemon writes the file about once a minute; fifteen minutes
-// tolerates a slow or restarting daemon and still fails closed when the daemon is dead (a coder cannot push, a worker
-// cannot read its goal, until the daemon or `hivemill guard export` writes it again).
+// GuardExportMaxAge is how old generated_at may be. The runner daemon (`hivemill daemon`) rewrites the file every
+// minute; fifteen minutes tolerates a slow or restarting daemon and still fails closed when the daemon is dead (a coder
+// cannot push, a worker cannot read its goal, until the daemon rewrites it or the runner operator runs
+// `hivemill guard export` to write it now; a worker asks its planner or owner).
 const GuardExportMaxAge = 15 * time.Minute
 
 // guardExportVersion is the only layout this reader understands.
@@ -116,7 +117,7 @@ func readExport(path string) (*guardExport, error) {
 	return e, nil
 }
 
-const exportFix = "run `hivemill guard export` (or ask your lead) to regenerate it"
+const exportFix = "the runner daemon (`hivemill daemon`) rewrites it every minute; the runner operator can run `hivemill guard export` to write it now (a worker asks its planner or owner)"
 
 // readExportBytes reads the export file; a missing or unreadable file is the fail-closed error.
 func readExportBytes(path string) ([]byte, error) {
