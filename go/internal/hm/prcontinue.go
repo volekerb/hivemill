@@ -497,6 +497,11 @@ func (w *prSweep) hold(task string) askHold {
 	return askHold{}
 }
 
+// heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records.
+func (w *prSweep) heldPR(task, url string) bool {
+	return w.status[task] != "cancelled" && w.prAsk[url].id != 0
+}
+
 // prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.
 func (w *prSweep) prOf(task string) string {
 	if run := w.runs[task]; run != nil && run.PRURL != "" {
@@ -605,7 +610,7 @@ func (r *Runner) sweepPRs() {
 				}
 			}
 		} else {
-			if h := w.hold(id); h.id != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+			if h := w.hold(id); h.id != 0 && w.prOf(id) != "" && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
 				r.printf("%s: kept its PR: open ask #%d on %s holds it from the failed-run sweep\n", id, h.id, h.task)
 			}
 			continue
@@ -744,7 +749,7 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		if readErr != nil {
 			return called, "", readErr
 		}
-		if !fresh.gone(run.Task) || fresh.carried(run.Task) {
+		if !fresh.gone(run.Task) || fresh.carried(run.Task) || fresh.heldPR(run.Task, url) {
 			return called, "", nil
 		}
 	}

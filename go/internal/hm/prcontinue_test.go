@@ -1203,3 +1203,24 @@ func TestSweepPRsBranchShareAndCancelledAsk(t *testing.T) {
 		t.Fatalf("logged a hold by a cancelled task's ask: %q", out2.String())
 	}
 }
+
+// closePR, finding the task's recorded PR stale, closes the branch's open PR instead only when no open ask holds that
+// one: a re-file whose ask holds the branch's PR keeps it from its origin's sweep too.
+func TestSweepPRsHoldsBranchPRFoundForStaleURL(t *testing.T) {
+	r, s := testRunner(t, "")
+	stale := openPRof(1, "factory/elsewhere")
+	live := openPRof(2, "factory/t-0001")
+	f := newFakePRs(r, stale, live)
+	origin := endedRun("T-0001", Failed, stale.URL, 3*time.Hour)
+	putRuns(t, s, origin)
+	setStatus(t, s, "T-0001", "blocked")
+	refile := endedRun("T-0002", Failed, live.URL, 3*time.Hour)
+	refile.Branch = "factory/t-0001"
+	addRefile(t, s, "T-0002", "T-0001")
+	putRuns(t, s, refile)
+	addTaskAsk(t, s, "T-0002")
+	r.sweepPRs()
+	if len(f.did("close")) != 0 {
+		t.Fatalf("closed the branch's PR its re-file's open ask holds: %v", f.calls)
+	}
+}
