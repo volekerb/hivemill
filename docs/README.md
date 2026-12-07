@@ -28,6 +28,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
 - [releases/v0.6.0-readiness.md](releases/v0.6.0-readiness.md): v0.6.0 readiness checks, with the fresh-install test and the same steps by hand.
+- [releases/v0.6.0-canary.md](releases/v0.6.0-canary.md): the canary change for the v0.6.0 readiness flow, with the installed runner commit.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 
 ### Legacy pipeline (paused)
