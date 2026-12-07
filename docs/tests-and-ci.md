@@ -135,8 +135,8 @@ Python comparison across remaining repository sources. These contracts retain
 exact unit spans/text and bare-call counts while old source trees disappear.
 They do not require Python or silently skip without it; lexer-error and fuzz
 checks remain. This is representative syntax coverage, not exhaustive grammar
-validation. The still-used legacy `ci/affected.py` and its Python tests are not
-removed by this test migration.
+validation. The legacy `ci/affected.py` stays until its own task, but its Python
+tests went with the rest of `tests/` (T-2274).
 
 Archive guard replays no longer depend on `python3` being on PATH: member listing
 is native Go. The obsolete replay skip and its per-case flag are removed. Clean
