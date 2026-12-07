@@ -934,7 +934,8 @@ var (
 )
 
 // ParseDepends reads a --depends value: comma-separated task ids and ids of existing goals, upper-cased, blanks
-// dropped. An unknown goal is refused, like an id that names neither a task nor a goal.
+// dropped. An unknown goal is refused, like an id that names neither a task nor a goal, and so is a project's recurring
+// "Releases" goal, which is never done.
 func ParseDepends(s Store, v string) ([]string, error) {
 	deps := []string{}
 	for _, d := range strings.Split(v, ",") {
@@ -943,8 +944,14 @@ func ParseDepends(s Store, v string) ([]string, error) {
 		}
 		switch {
 		case goalDepRe.MatchString(d):
-			if _, err := s.Goal(d); err != nil {
+			g, err := s.Goal(d)
+			if err != nil && strings.HasPrefix(err.Error(), "no goal ") {
 				return nil, fmt.Errorf("%w: --depends: %v", ErrRefused, err)
+			} else if err != nil {
+				return nil, err
+			}
+			if g.Title == "Releases" && g.Intent == "release builds" {
+				return nil, fmt.Errorf("%w: --depends: %s is the recurring release goal of %s, which is never done", ErrRefused, d, g.Project)
 			}
 		case !taskDepRe.MatchString(d):
 			return nil, fmt.Errorf("--depends: %q is not a task or goal id", d)

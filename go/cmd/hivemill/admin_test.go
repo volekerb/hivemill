@@ -524,3 +524,34 @@ func TestTaskDependsCycleThroughGoal(t *testing.T) {
 		t.Errorf("update: exit %d %q", code, errs)
 	}
 }
+
+func TestTaskDependsCycleThroughGoalOnTaskDep(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	for _, g := range []string{"a", "b", "c"} {
+		c.ok("goal", "new", "--project", "www", "--title", g)
+	}
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001")...)
+	c.ok(add("G-003", "--depends", "T-0001")...)
+	c.ok(add("G-002", "--depends", "G-003")...)
+	// T-0003 waits on G-003, whose open task T-0002 waits on T-0001: T-0001 may not wait on T-0003
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "T-0003"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update --depends T-0003: exit %d %q", code, errs)
+	}
+}
+
+func TestTaskDependsDoneTaskHoldsNothing(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-002", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-001")
+	c.ok("task", "update", "T-0001", "--status", "done")
+	// T-0001 is done, so its old wait on G-001 no longer holds a task of G-001
+	c.ok("task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "T-0001")
+}

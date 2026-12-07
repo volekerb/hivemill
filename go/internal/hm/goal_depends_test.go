@@ -92,4 +92,11 @@ func TestGoalDependsUnknown(t *testing.T) {
 	if ts, err := s.Tasks("", ""); err != nil || len(ts) != 1 || ts[0].ID != "T-0001" {
 		t.Errorf("a refused task was stored: %v %v", ts, err)
 	}
+	_, bucket, err := s.AddReleaseBucketTask("www", "zz-test release", "", "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseDepends(s, bucket); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "never done") {
+		t.Errorf("parse of the recurring release goal %s: %v", bucket, err)
+	}
 }

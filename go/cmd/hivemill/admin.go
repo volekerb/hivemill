@@ -575,7 +575,7 @@ func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
 		if own != "" && waitsOn(s, string(one), own) {
 			return "", fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
 		}
-		if task != "" && hm.IsGoalDep(d) && waitsOn(s, string(one), task) {
+		if task != "" && waitsOn(s, string(one), task) {
 			return "", fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
 		}
 	}
@@ -1051,8 +1051,8 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
-// goal that is not done waits on its open tasks.
+// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other open tasks and
+// goals. A goal that is not done waits on its open tasks; a done or cancelled task waits on nothing.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1076,7 +1076,7 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 					queue = append(queue, t.ID)
 				}
 			}
-		} else if t, err := s.Task(id); err == nil {
+		} else if t, err := s.Task(id); err == nil && t.Status != "done" && t.Status != "cancelled" { // its deps no longer hold anything
 			var next []string
 			_ = json.Unmarshal([]byte(t.DependsOn), &next)
 			queue = append(queue, next...)
