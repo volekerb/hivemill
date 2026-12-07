@@ -359,9 +359,8 @@ func (r *Runner) Merge(run *Run) {
 		}
 		r.fail(run, "merge blocked: "+d.Why)
 	case "rejudge":
-		if ha := run.HeldApproval; ha != nil { // the head moved past the approval: the owner decides again, no new judge or session
-			r.reholdApproved(run, in.Head, ha, "the PR head moved to "+in.Head)
-			return
+		if ha := run.HeldApproval; ha != nil { // the head moved past the approval: it is judged anew and never carried over
+			r.retireApproval(run, in.Head, ha)
 		}
 		run.Head, run.State = in.Head, Gated
 	case "resume":
@@ -401,7 +400,10 @@ func (r *Runner) Merge(run *Run) {
 		if run.HeldApproval == nil {
 			return
 		}
-		if ha := run.HeldApproval; run.Head == old { // a conflict or a failed push: the owner decides again, no coding session
+		if strings.HasPrefix(run.MergeHold, "refresh push failed") {
+			return // the approval stays: the next pass tries the refresh again
+		}
+		if ha := run.HeldApproval; run.Head == old { // a conflict: the owner decides again, no coding session
 			r.reholdApproved(run, old, ha, "it did not refresh onto "+run.Base+": "+run.MergeHold)
 			return
 		}
@@ -410,7 +412,7 @@ func (r *Runner) Merge(run *Run) {
 	case "merge":
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
-		r.mergeNow(run, in.Head, guarded && !approved && run.HeldApproval == nil) // an approved hold is merged with the owner
+		r.mergeNow(run, in.Head, guarded && !approved) // an approved hold is merged with the owner
 		if run.State == Merged {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
 		}
@@ -576,6 +578,22 @@ func (r *Runner) reholdApproved(run *Run, head string, ha *HeldApproval, why str
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-reasked", "held again after the owner's approval: "+why)
 	r.reaskApproval(run, head, ha)
 	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you again after your approval: %s. PR %s", run.Task, truncate(why, 500), run.PRURL))
+}
+
+// retireApproval drops the approval of a run whose head moved by another hand: the answer keeps its text, author and
+// time, but its ref no longer names the hold, so it cannot approve or carry over to the new head.
+func (r *Runner) retireApproval(run *Run, head string, ha *HeldApproval) {
+	run.HeldApproval = nil
+	s, err := r.sq()
+	if err != nil {
+		return
+	}
+	if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, ha.Ask, heldRef(run)); err != nil {
+		r.printf("%s: cannot retire question #%d: %v\n", run.Task, ha.Ask, err)
+		return
+	}
+	r.printf("%s: the PR head moved to %.12s after the owner's approval at %.12s: judged again, the approval is retired\n", run.Task, head, ha.Head)
+	_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": ha.Ask, "approved_head": ha.Head, "head": head, "why": "the PR head moved after the approval"}})
 }
 
 // MergeTask is `hivemill merge T`: one merge step under the task lock, so no pass or stop works on the run meanwhile.

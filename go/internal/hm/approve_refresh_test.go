@@ -198,3 +198,21 @@ func TestApprovedHeldRunRefreshLimitAsksAgain(t *testing.T) {
 		t.Fatalf("fresh question %+v for hold %q", fresh, c.run.MergeHold)
 	}
 }
+
+func TestApprovedHeldRunHeadMovedIsJudgedAgain(t *testing.T) {
+	c := newLimitHold(t)
+	c.answer(t, "owner", "approved, merge")
+	c.r.checkHeld(c.run)
+	if c.run.State != Merging {
+		t.Fatalf("state %s: approval not accepted", c.run.State)
+	}
+	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "a push by another hand")
+	sh(t, c.run.Worktree, "push", "-q", "origin", "HEAD:"+c.run.Branch)
+	c.r.Merge(c.run)
+	if c.run.State != Gated || c.run.HeldApproval != nil || c.run.Head != c.originHead(t) || len(c.merges) != 0 || c.run.Agent != "" {
+		t.Fatalf("state %s, approval %+v, head %s, merges %d, agent %q", c.run.State, c.run.HeldApproval, c.run.Head, len(c.merges), c.run.Agent)
+	}
+	if a, _ := c.s.Ask(c.ask); !strings.HasPrefix(a.Ref, "superseded:") {
+		t.Fatalf("the approval of the old head still stands: %+v", a)
+	}
+}
