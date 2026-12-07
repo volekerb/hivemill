@@ -228,7 +228,8 @@ var tailGuard = (*Runner).guardText
 
 // publicTail is the part of the gate log tail that may go on the PR. A tail the guard passes goes as it is. A tail it
 // refuses is checked line by line (it is at most localCITailLines lines), each refused line is replaced by withheldLine,
-// and the result goes only if the guard passes it as a whole. A Private tail or a guard that cannot run gives nothing.
+// and the result goes only if the guard passes it as a whole. A Private tail, a guard that cannot run, or a private-key
+// hit gives nothing: the guard flags only a key's BEGIN line, so withholding that line would post the key body.
 func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if c.Private {
 		return "", false
@@ -237,8 +238,12 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if why != "" {
 		return "", false
 	}
-	if rc, _ := tailGuard(r, args, c.Tail); rc == 0 {
+	rc, out := tailGuard(r, args, c.Tail)
+	if rc == 0 {
 		return c.Tail, true
+	}
+	if blockHit(out) {
+		return "", false
 	}
 	lines := strings.Split(c.Tail, "\n")
 	if len(lines) > localCITailLines {
@@ -249,12 +254,15 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
-		if rc, _ := tailGuard(r, args, l); rc != 0 {
+		if rc, out := tailGuard(r, args, l); rc != 0 {
+			if blockHit(out) {
+				return "", false
+			}
 			lines[i] = withheldLine
 			withheld++
 		}
 	}
-	if withheld == 0 { // no single line is refused: the guard refuses only the lines together
+	if withheld == 0 { // the guard refused the tail without a hit on any one line (a guard error): keep it all out
 		return "", false
 	}
 	tail := strings.Join(lines, "\n")
@@ -262,6 +270,17 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 		return "", false
 	}
 	return tail, true
+}
+
+// blockHit reports whether the guard output names a hit that starts a multi-line block (a private key), whose other
+// lines the guard does not flag on their own.
+func blockHit(out string) bool {
+	for _, ln := range strings.Split(out, "\n") {
+		if id, _, _ := strings.Cut(ln, " "); id == "private-key" {
+			return true
+		}
+	}
+	return false
 }
 
 // pushAndStop is how a task session ends a round: it never waits for the checks. A literal, so that no resume text can

@@ -96,7 +96,18 @@ func TestPostLocalCIRedactBounded(t *testing.T) {
 	}
 	f.run.LocalCI = &LocalCI{Head: headA, RC: 1, Tail: strings.Join(lines, "\n")}
 	f.r.postLocalCI(f.run)
-	if calls != 1 || !strings.Contains(f.comments[0], leftOut) {
+	if calls != 1 || len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) {
 		t.Errorf("a tail past %d lines is not checked line by line: %d calls, %q", localCITailLines, calls, f.comments)
+	}
+}
+
+func TestPostLocalCIRedactPrivateKeyLeftOut(t *testing.T) {
+	f := redactFake(t)
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 1, Tail: "zz-before-line\n-----BEGIN EC PRIVATE " + "KEY-----\n" +
+		"zzKeyBodyLineOne\nzzKeyBodyLineTwo\n-----END EC PRIVATE " + "KEY-----"}
+	f.r.postLocalCI(f.run)
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) || strings.Contains(f.comments[0], "zzKeyBody") ||
+		strings.Contains(f.comments[0], "zz-before-line") {
+		t.Fatalf("a private key leaves the whole tail out: %q", f.comments)
 	}
 }
