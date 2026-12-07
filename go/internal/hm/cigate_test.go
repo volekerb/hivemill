@@ -104,7 +104,6 @@ func (f *localCIFake) factoryCfg(t *testing.T, key, value string) {
 }
 
 func TestCIGateNoneSkipsChecks(t *testing.T) {
-	t.Parallel()
 	f := newLocalCIFake(t, "none", "make test")
 	f.factoryCfg(t, "required_checks", "build")
 	// a PR check that failed is not read

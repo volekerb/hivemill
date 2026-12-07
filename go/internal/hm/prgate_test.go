@@ -27,7 +27,6 @@ func setPRGateCmd(t *testing.T, f *localCIFake, cmd string) {
 
 // A PR head runs pr_gate_cmd; the job record keeps the command it ran.
 func TestPRGateCmdRunsOnPRHead(t *testing.T) {
-	t.Parallel()
 	f := newLocalCIFake(t, "none", "make test")
 	setPRGateCmd(t, f, "make pr")
 	ran := recordGateCmds(f)
@@ -48,7 +47,6 @@ func TestPRGateCmdRunsOnPRHead(t *testing.T) {
 
 // Without pr_gate_cmd (empty or blank) a PR head runs gate_cmd, as before.
 func TestPRGateCmdEmptyKeepsGateCmd(t *testing.T) {
-	t.Parallel()
 	for _, v := range []string{"", "  "} {
 		f := newLocalCIFake(t, "none", "make test")
 		setPRGateCmd(t, f, v)
@@ -95,7 +93,6 @@ func TestPRGateCmdChangeDropsJob(t *testing.T) {
 }
 
 func TestPRGateCachedResultRequiresCurrentCommand(t *testing.T) {
-	t.Parallel()
 	for _, change := range []string{"set", "edit", "clear", "timeout", "legacy"} {
 		t.Run(change, func(t *testing.T) {
 			f := newLocalCIFake(t, "none", "make test")

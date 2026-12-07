@@ -87,7 +87,6 @@ const (
 )
 
 func TestCIWaitGreenToJudge(t *testing.T) {
-	t.Parallel()
 	f := ciRunner(t)
 	if _, err := f.s.db.Exec(`CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
 		t.Fatal(err)
@@ -193,7 +192,6 @@ func TestCIWaitTimeoutAlerts(t *testing.T) {
 }
 
 func TestCIWaitRedResumes(t *testing.T) {
-	t.Parallel()
 	var log strings.Builder
 	for i := 1; i <= 100; i++ {
 		fmt.Fprintf(&log, "unit\tTest\t\x1b[31mlog line %03d\x1b[0m\n", i)

@@ -239,7 +239,6 @@ func TestCloneMachineGateReadsRemote(t *testing.T) {
 }
 
 func TestMachineAddRefusesWithoutGuard(t *testing.T) {
-	t.Parallel()
 	const guardOK = `case "$*" in guard*) grep -q 'push --force' && exit 2; exit 0;; esac; exit 0`
 	r, s := testRunner(t, "owner")
 	m := newFakeRemote(t, r)

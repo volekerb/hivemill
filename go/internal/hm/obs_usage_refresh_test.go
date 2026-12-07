@@ -35,7 +35,6 @@ func waitUsageRefresh(t *testing.T, s *obsServer) {
 }
 
 func TestObsUsageRefreshFailureRetainsCostsAndAge(t *testing.T) {
-	t.Parallel()
 	r := pollingToolFixture(t)
 	r.Log.Machine = "box-a"
 	e := ev(time.Now().UTC().Format(time.RFC3339), "session.started", "T-0001", "", "p1", "s-one", "task", nil)
