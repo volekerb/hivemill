@@ -8,7 +8,8 @@
 {{end}}</table></div>
 <p class="muted">At the limit the run is resumed once; 30 minutes later it fails as timed out.</p>
 {{end -}}
-<h2>Stuck now (a stage for more than {{.StuckAfter}})</h2>
+<h2>Stuck now (past its stage's limit)</h2>
+<p class="muted">Stage limits: {{.StuckAfter}}. They are the obs_stuck_&lt;stage&gt;_min settings, the same ones the Board uses.</p>
 {{if .Stuck -}}
 <div class="scroll" tabindex="0" role="region" aria-label="stuck tasks"><table>
 <tr><th scope="col">task</th><th scope="col" class="num">in stage</th><th scope="col">stage</th><th scope="col">machine</th><th scope="col">project</th><th scope="col">since</th></tr>
@@ -16,7 +17,7 @@
 {{end -}}
 </table></div>
 {{- else -}}
-<p class="muted">nothing is stuck: no running task has spent more than {{.StuckAfter}} in one stage. <a href="{{$.Q "/"}}">See what is running on Overview</a>.</p>
+<p class="muted">nothing is stuck: no running task is past its stage's limit ({{.StuckAfter}}). <a href="{{$.Q "/"}}">See what is running on Overview</a>.</p>
 {{- end}}
 <h2>Time per stage</h2>
 {{if $.Range.Custom}}<p class="muted">Tasks whose latest recorded activity falls in the selected dates. Durations cover each task’s full history; stuck and long-running tasks above show their live state.</p>{{end}}

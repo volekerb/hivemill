@@ -140,6 +140,7 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 		}
 	}
 	tr := &TraceV1{API: ObsAPI, Key: t.Key, PR: pn.PR, Outcome: t.Row.Outcome, Trace: buildTrace(t), Prompts: map[int]*TracePrompt{}}
+	tr.UsageRead = o.UsageRead
 	pn.Run = runViewLimits(rd.trace(tr), o.Now, StuckLimits(s.r.Store))
 	pn.Run.Facts = taskFacts(t, pn.Run, o.TaskSessions(t))
 	for i := range pn.Run.Phases {

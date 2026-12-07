@@ -4,7 +4,7 @@
   "tests_globs": ["tests/test_*.py", "tests/fixtures/**"],
   "sensitive_paths": [
     ".github/**",
-    "go/cmd/ci-public-text-guard/**", "go/cmd/ci-pre-push-public-text/**", "go/cmd/ci-scrub-scan/**", "ci/publish_repo.py", "ci/scrub_*", "ci/guard_*", "ci/test_count_gate.py",
+    "ci/public_text_guard.py", "ci/publish_repo.py", "ci/scrub_*", "ci/guard_*", "ci/test_count_gate.py",
     "ci/affected.py", "ci/risk_tier.py", "ci/tier_rules.json",
     "roles/settings/**", "roles/hooks/**", "roles/*.md",
     "scout/nsbox.py", "scout/sandbox.py", "scout/workerbox.py", "scout/egress.py",
@@ -33,7 +33,6 @@
     "bin/factory_cli.py": [
       "cmd_judge", "cmd_verdict", "judge_*", "_judge_*", "train_*", "record_merged", "verify_merged_externally", "merge_freeze_refusal", "task_merge_lock", "ci_verdict", "clean_verdict", "mech_*", "cmd_mech_merge", "tick_mech_merge", "red_main_*", "_red_main_*", "verdict_carries", "head_has_main", "verified_main", "refresh_branch", "gate*",
       "git_config_guard", "noreply_email", "_push_policy", "require_role", "OWNER_CAP_KEYS", "DEFAULT_CONFIG", "SCHEMA",
-      "_GoPublicGuard", "_public_guard", "public_text_lib", "public_text_build", "_public_text_one", "public_text_binary", "refresh_legacy_pre_push_hooks", "pre_push_hook_body", "legacy_pre_push_hook_body", "install_pre_push_hook", "git_hooks_refusal",
       "<stmt>"
     ]
   },

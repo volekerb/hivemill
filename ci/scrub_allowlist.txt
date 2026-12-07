@@ -17,8 +17,6 @@ tests/test_worker_escapes.py:home-path:^WORKER_SETTINGS = "/hom[e]/x/factory/  #
 tests/test_lessons.py:home-path:"--settings", "/hom[e]/x/factory/roles/settings/coder\.json"  # synthetic argv path for fake claude process
 tests/test_worker_gate.py:home-path:"--settings", "/hom[e]/x/factory/roles/settings/coder\.json"  # synthetic argv path for fake claude process
 tests/test_live_home.py:home-path:/hom[e]/u/\.config/factory/live_home  # command text the guard must refuse; the path shape is the test
-tests/test_project_remote.py:email:git@github\.com  # scp/ssh remote URL shapes the remote parser must accept or refuse
-tests/test_project_remote.py:email:user:pw@github\.com  # URL with credentials the remote parser must refuse
 tests/test_fresh_export.py:email:TOKEN123@github\.com  # synthetic userinfo origin URL the export guard must parse and never echo
 tests/test_fresh_export.py:email:SECRET123@github\.com  # synthetic userinfo origin URL the export guard must parse and never echo
 tests/test_fresh_export.py:email:SECRET123@gitlab\.com  # synthetic non-GitHub userinfo URL the export guard must refuse without echoing

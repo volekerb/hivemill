@@ -2,11 +2,8 @@
 pre-merge public text check (guard loaded from the main checkout), frozen repo refusals for every bin/factory push and
 merge. Temp FACTORY_HOME, temp bare origins whose path ends acme/pub (public), acme/old (frozen), acme/priv (neither),
 the tests/stubs gh, a temp terms file holding `zebracorp`."""
-import atexit
 import json
-import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,11 +14,6 @@ PUB_URL = "https://github.com/acme/pub/pull/1"
 OLD_URL = "https://github.com/acme/old/pull/1"
 NOREPLY = "1+volekerb@users.noreply.github.com"
 MERGE_SHA = "a" * 40
-REAL_HOME = Path.home()
-HAVE_GO = (REAL_HOME / ".local" / "go" / "bin" / "go").is_file()
-# one Go build cache for every fake home of this module: each test's lib dir would otherwise rebuild the guard
-GO_CACHE = Path(tempfile.mkdtemp(prefix="public-guard-gocache-"))
-atexit.register(shutil.rmtree, GO_CACHE, True)
 CLEAN = {"GIT_AUTHOR_NAME": "volekerb", "GIT_AUTHOR_EMAIL": "volekerb@users.noreply.github.com",
          "GIT_COMMITTER_NAME": "volekerb", "GIT_COMMITTER_EMAIL": "volekerb@users.noreply.github.com"}
 
@@ -34,16 +26,7 @@ class Base(FactoryTestCase):
     def setUp(self):
         super().setUp()
         e = self.env
-        (e.home_dir / "ci").symlink_to(REPO / "ci")
-        (e.home_dir / "go").symlink_to(REPO / "go")  # the Go guard runs from the main checkout (HOME/go)
-        # the CLI runs `~/.local/go/bin/go run` under the fake user home: lend it the real toolchain and caches
-        if HAVE_GO and not (e.user_home / ".local" / "go").exists():
-            (e.user_home / ".local").mkdir(parents=True, exist_ok=True)
-            (e.user_home / ".local" / "go").symlink_to(REAL_HOME / ".local" / "go")
-        lib_go = e.user_home / ".local" / "lib" / "factory" / "go"
-        if not (lib_go / "cache").exists():
-            lib_go.mkdir(parents=True, exist_ok=True)
-            (lib_go / "cache").symlink_to(GO_CACHE)
+        (e.home_dir / "ci").symlink_to(REPO / "ci")  # the guard is loaded from the main checkout (HOME/ci)
         self.terms = e.home / "terms.txt"
         self.terms.write_text("zebracorp\n")
         self.terms_env = {"SCRUB_TERMS_FILE": str(self.terms)}
@@ -140,7 +123,6 @@ class StateBranchTests(Base):
         self.assertIn("state push disabled (state_push=0)", self.ok("export").stdout)
 
 
-@unittest.skipUnless(HAVE_GO, "needs the Go toolchain at ~/.local/go/bin/go")
 class JudgeTextTests(Base):
     def setUp(self):
         super().setUp()
@@ -361,16 +343,22 @@ class JudgeTextTests(Base):
 
     def test_guard_comes_from_main_checkout_not_pr_tree(self):
         wt = self.env.home / "pr-wt"  # the PR's own checkout, a git repo carrying a guard that never finds anything
+        (wt / "ci").mkdir()
+        (wt / "ci" / "public_text_guard.py").write_text(
+            "class UsageError(Exception): pass\nclass NoTermsError(UsageError): pass\n"
+            "def load_terms_or_fail(*a, **k): return ['x']\ndef check_text(*a): return []\n"
+            "def check_ref(*a): return []\ndef check_push(*a, **k): return []\n")
+        self.env.sql("UPDATE tasks SET worktree=? WHERE id='T-0001'", (str(wt),))
         self.pr(self.terms_env, comments=["zebracorp"])
-        fake = wt / "go" / "cmd" / "ci-public-text-guard"
-        fake.mkdir(parents=True)
-        (wt / "go" / "go.mod").write_text("module fake\n\ngo 1.21\n")
-        (fake / "main.go").write_text('package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("0 hits") }\n')
+        (wt / "ci").mkdir(exist_ok=True)
+        (wt / "ci" / "public_text_guard.py").write_text(
+            "def load_terms_or_fail(*a, **k): return ['x']\ndef check_text(*a): return []\n"
+            "def check_ref(*a): return []\ndef check_push(*a, **k): return []\n")
         self.env.sql("UPDATE tasks SET worktree=? WHERE id='T-0001'", (str(wt),))
         self.assert_text_refused(self.judge(), "owner-term")
         src = (REPO / "bin" / "factory_cli.py").read_text()
-        self.assertIn('cwd=HOME / "go"', src)
-        self.assertNotIn("cwd=git_repo", src)
+        self.assertIn("HOME / PUBLIC_GUARD", src)
+        self.assertNotIn("git_repo / PUBLIC_GUARD", src)
 
 
 class FrozenTests(Base):
@@ -497,91 +485,6 @@ class ConfigKeyTests(Base):
             for u, want in (("https://github.com/Acme/Pub.git", "acme/pub"), ("git@github.com:acme/pub.git", "acme/pub"),
                             ("acme/pub", "acme/pub"), ("/tmp/x/acme/pub.git", "acme/pub"), ("pub", None), ("", None), ("https://github.com/acme/pub.GIT?x#y", "acme/pub")):
                 self.assertEqual(f._repo_slug(u), want, u)
-
-
-class GoGuardGlueTests(Base):
-    def test_pre_push_hook_runs_the_lib_binary(self):
-        with self.env.load_factory() as f:
-            body = f.pre_push_hook_body()
-            self.assertIn(str(f.public_text_lib() / f.PRE_PUSH_BIN), body)
-            self.assertNotEqual(f.public_text_lib(), f.guard_lib_dir())  # a test home never writes the shared lib
-            # the standalone binary takes --home first (not the hivemill `check public-text` form): run the hook
-            # against a stand-in that records its argv
-            lib = f.public_text_lib()
-            lib.mkdir(parents=True, exist_ok=True)
-            out = self.env.user_home / "argv.txt"
-            stub = lib / f.PRE_PUSH_BIN
-            stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {out}\n")
-            stub.chmod(0o755)
-            hook = self.env.user_home / "pre-push"
-            hook.write_text(body)
-            hook.chmod(0o755)
-            p = subprocess.run([str(hook), "origin", "https://example.invalid/r.git"], capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual(out.read_text().splitlines(),
-                             ["--home", str(f.HOME), "origin", "https://example.invalid/r.git"])
-
-    def test_legacy_pre_push_hook_is_rewritten_without_a_respawn(self):
-        import sqlite3
-        with self.env.load_factory() as f:
-            repos = []
-            for n in ("legacy", "other"):
-                r = self.env.user_home / n
-                subprocess.run(["git", "init", "-q", str(r)], check=True)
-                repos.append(r)
-            (repos[0] / ".git" / "hooks").mkdir(exist_ok=True)
-            (repos[1] / ".git" / "hooks").mkdir(exist_ok=True)
-            (repos[0] / ".git" / "hooks" / "pre-push").write_text(f.legacy_pre_push_hook_body())
-            (repos[1] / ".git" / "hooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-            con = sqlite3.connect(":memory:")
-            con.execute("CREATE TABLE tasks (worktree TEXT)")
-            con.executemany("INSERT INTO tasks VALUES (?)", [(str(r),) for r in repos] + [(None,), ("/nonexistent",)])
-            f.refresh_legacy_pre_push_hooks(con)
-            self.assertEqual((repos[0] / ".git" / "hooks" / "pre-push").read_text(), f.pre_push_hook_body())
-            self.assertEqual((repos[1] / ".git" / "hooks" / "pre-push").read_text(), "#!/bin/sh\nexit 0\n")
-
-    def test_tick_runs_one_public_text_build(self):
-        with self.env.load_factory() as f:
-            calls = []
-
-            def one(name, tick):
-                calls.append(name)
-                return "failed", None, "boom"
-            f._public_text_one = one
-            self.assertEqual(f.public_text_build(tick=True), {f.PRE_PUSH_BIN: "boom"})
-            self.assertEqual(calls, [f.PRE_PUSH_BIN])
-            calls.clear()
-            self.assertEqual(f.public_text_build(tick=False), {f.PRE_PUSH_BIN: "boom", f.PUBLIC_GUARD_BIN: "boom"})
-            self.assertEqual(calls, [f.PRE_PUSH_BIN, f.PUBLIC_GUARD_BIN])
-
-    def test_split_hit_parses_location_forms(self):
-        with self.env.load_factory() as f:
-            g = f._GoPublicGuard
-            for line, want in (("email line 3 ab***", ("email", "line 3", "ab***")),
-                               ("owner commit:abc123:author owner-term#1", ("owner", "commit:abc123:author", "owner-term#1")),
-                               ("host my dir/a b.txt:12 x***", ("host", "my dir/a b.txt:12", "x***")),
-                               ("ip ref:refs/heads/x ***", ("ip", "ref:refs/heads/x", "***")),
-                               ("owner img.png:exif owner-term#2", ("owner", "img.png:exif", "owner-term#2")),
-                               ("email a.jpg:segment e1 ab c***", ("email", "a.jpg:segment e1", "ab c***"))):
-                self.assertEqual(g._split_hit(line), want, line)
-
-    def test_terms_env_wins_over_configured_file(self):
-        with self.env.load_factory() as f:
-            g = f._GoPublicGuard
-            self.assertEqual(g.load_terms_or_fail({f.TERMS_ENV: "/x"}, "/cfg"), [])
-            self.assertEqual(g.load_terms_or_fail({}, "/cfg"), ["--terms-file", "/cfg"])
-
-    def test_hook_refusal_accepts_current_and_legacy_pre_push(self):
-        with self.env.load_factory() as f:
-            self.assertNotIn("which", f.pre_push_hook_body())
-            clone = self.env.home / "clone"
-            hooks = clone / ".git" / "hooks"
-            hooks.mkdir(parents=True)
-            for body in (f.pre_push_hook_body(), f.legacy_pre_push_hook_body()):
-                (hooks / "pre-push").write_text(body)
-                self.assertEqual(f.git_hooks_refusal(clone), [])
-            (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-            self.assertEqual(f.git_hooks_refusal(clone), ["pre-push"])
 
 
 if __name__ == "__main__":

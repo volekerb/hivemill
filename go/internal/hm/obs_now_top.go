@@ -186,7 +186,11 @@ func nowTop(sum *Summary, project string) *NowTop {
 	}
 	t.Results = fmt.Sprintf("%d merged today, %d waiting to merge.", sum.Merged.Today, c.Merge)
 	if cap := sum.Budget.WeeklyCapUSD; cap != nil && *cap > 0 {
-		t.Results += fmt.Sprintf(" $%.0f of $%.0f spent this week.", sum.Spend.WeekUSD, *cap)
+		if sum.Spend.UsageRead.Pending() {
+			t.Results += " Weekly spend is incomplete: " + sum.Spend.UsageRead.Waiting() + "."
+		} else {
+			t.Results += fmt.Sprintf(" $%.0f of $%.0f spent this week.", sum.Spend.WeekUSD, *cap)
+		}
 	}
 	return t
 }

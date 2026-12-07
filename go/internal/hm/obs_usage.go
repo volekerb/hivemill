@@ -12,6 +12,7 @@ import (
 // ObsUsageRead describes the local transcript-cost snapshot used by a response.
 // A failed refresh never advances At or overwrites the last successful values.
 type ObsUsageRead struct {
+	Incomplete bool   `json:"incomplete"`
 	At         string `json:"at,omitempty"`
 	AgeSec     int64  `json:"age_sec"`
 	Refreshing bool   `json:"refreshing"`
@@ -23,6 +24,9 @@ func (u ObsUsageRead) Note() string {
 		if u.Failed {
 			return "Local transcript costs unavailable. Recorded costs are kept; other costs stay pending. Reload in a minute to retry."
 		}
+		if u.Refreshing {
+			return "Calculating local transcript costs in the background. Cost and token totals, charts and cost ordering are incomplete. Reload for updated costs."
+		}
 		return ""
 	}
 	note := "Local transcript costs read " + dur(u.AgeSec) + " ago."
@@ -33,6 +37,57 @@ func (u ObsUsageRead) Note() string {
 		return note + " Refreshing in the background; reload for updated costs."
 	}
 	return note
+}
+
+// Pending distinguishes an unfinished first read from a completed zero-cost read.
+func (u ObsUsageRead) Pending() bool { return u.At == "" && (u.Refreshing || u.Failed) }
+
+func (u ObsUsageRead) Waiting() string {
+	if u.Failed {
+		return "Unavailable"
+	}
+	return "Calculating…"
+}
+
+func (u ObsUsageRead) Cost(v float64) string {
+	if u.Pending() {
+		return u.Waiting()
+	}
+	return usd(v)
+}
+
+func (u ObsUsageRead) Tokens(v int64) string {
+	if u.Pending() {
+		return u.Waiting()
+	}
+	return obsFuncs["tokens"].(func(int64) string)(v)
+}
+
+func obsUsageIDs(evs []Event, me string) []string {
+	ids := []string{}
+	for _, e := range evs {
+		if e.Session != "" && e.Machine == me {
+			ids = append(ids, e.Session)
+		}
+	}
+	return uniq(ids)
+}
+
+// ReloadQ keeps the current view, including its grouping, search and sort.
+func (p *obsPage) ReloadQ() string {
+	if q := p.Sel.Encode(); q != "" {
+		return p.Path() + "?" + q
+	}
+	return p.Path()
+}
+
+// warmUsages starts pricing before the first visitor. Reading the small event
+// index does not wait for transcript pricing; requests share the same flight.
+func (s *obsServer) warmUsages() {
+	evs, _, err := loadObs(s.r.ObsSources(true))
+	if err == nil {
+		s.usages(obsUsageIDs(evs, s.r.Machine()))
+	}
 }
 
 func readObsUsages(userHome string, ids []string) (map[string]SessUsage, error) {
@@ -50,8 +105,8 @@ func readObsUsages(userHome string, ids []string) (map[string]SessUsage, error) 
 	return out, nil
 }
 
-// usages fills the initial cache synchronously, then keeps its immutable maps
-// available during a single background refresh. Missing transcripts stay absent.
+// usages always returns immediately, including the first read. Missing
+// transcripts stay absent; completed immutable snapshots replace the old map.
 func (s *obsServer) usages(ids []string) (map[string]SessUsage, ObsUsageRead) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,34 +132,35 @@ func (s *obsServer) usages(ids []string) (map[string]SessUsage, ObsUsageRead) {
 			}
 		}
 	}
-	if s.usage == nil {
-		publish(readObsUsages(s.r.Env.UserHome, ids))
-	} else {
-		missing := false
-		for _, id := range ids {
-			if _, ok := s.usage[id]; !ok {
-				missing = true
-				break
-			}
+	missing := false
+	for _, id := range ids {
+		if _, ok := s.usage[id]; !ok {
+			missing = true
+			break
 		}
-		age := time.Since(s.priceAttempt)
-		if s.pricing == nil && (age > time.Minute || (!s.priceFailed && missing && age > 10*time.Second)) {
-			s.pricing = make(chan struct{})
-			ids = append([]string(nil), ids...)
-			go func() {
-				usage, err := readObsUsages(s.r.Env.UserHome, ids)
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				publish(usage, err)
-				close(s.pricing)
-				s.pricing = nil
-			}()
+	}
+	age := time.Since(s.priceAttempt)
+	if s.pricing == nil && (s.priceAttempt.IsZero() || age > time.Minute || (!s.priceFailed && missing && age > 10*time.Second)) {
+		s.pricing = make(chan struct{})
+		ids = append([]string(nil), ids...)
+		read := s.readUsage
+		if read == nil {
+			read = func(ids []string) (map[string]SessUsage, error) { return readObsUsages(s.r.Env.UserHome, ids) }
 		}
+		go func() {
+			usage, err := read(ids)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			publish(usage, err)
+			close(s.pricing)
+			s.pricing = nil
+		}()
 	}
 	status := ObsUsageRead{Refreshing: s.pricing != nil, Failed: s.priceFailed}
 	if !s.priced.IsZero() {
 		status.At = s.priced.UTC().Format(time.RFC3339)
 		status.AgeSec = max(0, int64(time.Since(s.priced).Seconds()))
 	}
+	status.Incomplete = status.Pending()
 	return s.usage, status
 }

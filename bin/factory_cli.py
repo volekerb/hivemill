@@ -4000,18 +4000,6 @@ def guard_tick(con, build=True, tick=True, src=None, lib=None, go=None):
             write_cli_impl(con, src)
     except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as e:
         print(f"cli go build: tick step failed ({e})", file=sys.stderr)
-    try:  # the public-text binaries of this home (the pre-push hook execs one); only for the home's own go/ tree
-        if build and src is None and lib is None and go is None and cap is not None and load1() <= cap:
-            for name, why in public_text_build(tick=tick).items():
-                print(f"public-text go build: {name} not current ({why}); pushes from task clones are refused "
-                      "until it is", file=sys.stderr)
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
-        print(f"public-text go build: tick step failed ({e})", file=sys.stderr)
-    if src is None and lib is None and go is None:
-        try:
-            refresh_legacy_pre_push_hooks(con)
-        except (OSError, sqlite3.Error) as e:
-            print(f"pre-push hook refresh: tick step failed ({e})", file=sys.stderr)
 
 
 def _config_trap(fn, *args):
@@ -7535,154 +7523,16 @@ def judge_train_run(con, plan, proj):
     sys.exit(0 if merged == n else 4)
 
 
-PUBLIC_GUARD = "go/cmd/ci-public-text-guard"
-PUBLIC_GUARD_BIN = "ci-public-text-guard"
-PRE_PUSH_BIN = "ci-pre-push-public-text"
-
-
-def public_text_lib():
-    """Where the public-text binaries of this home live: HOME/run/public-text-lib (gitignored). Per home, so a test or
-    dry home never replaces the live binaries; under the factory home, so the worker sandbox (which binds the factory
-    home read-only) and a process with another $HOME see the same path. Its go/ is a link to the shared lib's go/
-    (module and build caches, content-addressed), so the offline build finds the modules `factory up` fetched."""
-    lib = HOME / "run" / "public-text-lib"
-    try:
-        lib.mkdir(parents=True, exist_ok=True)
-        shared = guard_lib_dir() / "go"
-        shared.mkdir(parents=True, exist_ok=True)
-        if not (lib / "go").exists() and not (lib / "go").is_symlink():
-            (lib / "go").symlink_to(shared)
-    except OSError:
-        pass
-    return lib
-
-
-def public_text_build(tick=True):
-    """Build (or keep) both public-text binaries of this home: `factory up` and the tick call it, so a push never waits on
-    a lazy build. In the tick at most one build runs (each has its own 120 s budget and the tick also builds worker-guard
-    and factory-go); the next tick builds the other. {name: why} for the names that are not current, reported only
-    when a build ran and failed or outside the tick (a backed-off failure stays quiet)."""
-    out = {}
-    for name in (PRE_PUSH_BIN, PUBLIC_GUARD_BIN):
-        result, path, err = _public_text_one(name, tick)
-        if path is None and (result == "failed" or not tick):
-            out[name] = err or result
-        if tick and result in ("built", "failed"):
-            break
-    return out
-
-
-def _public_text_one(name, tick):
-    """(build_guard_go result, binary path when current else None, first stderr line of the build)."""
-    lib = public_text_lib()
-    buf = io.StringIO()
-    with contextlib.redirect_stderr(buf):
-        result = build_guard_go(HOME, lib, tick=tick, name=name, pkg=f"./cmd/{name}")
-        srchash = guard_srchash(HOME)
-    binary = lib / name
-    first = buf.getvalue().strip().splitlines()[:1]
-    current = srchash and _read_line(lib / f"{name}.stamp") == srchash and os.access(binary, os.X_OK)
-    return result, (binary if current else None), (first[0] if first else "")
-
-
-def public_text_binary(name, tick=True):
-    """<lib>/<name> (public_text_lib) built from go/cmd/<name> of the main checkout (HOME), never of a PR tree,
-    stamped with HEAD:go of HOME (build_guard_go: rebuilt only when go/ changes). Quiet. The path when it is current,
-    else None."""
-    return _public_text_one(name, tick)[1]
-
-
-TERMS_ENV = "SCRUB_TERMS_FILE"
-
-
-class _GoPublicGuard:
-    """The Go public-text guard (ci-public-text-guard) of the MAIN checkout (HOME), never of the PR tree: a PR must not
-    be able to switch it off. Each check runs the binary built once into the lib dir (public_text_binary), or `go run`
-    of HOME/go when no current build exists; hits are (pattern id, location, masked) tuples, already
-    masked by the guard. "terms" is the extra argument list that names the owner terms file (the env var still wins).
-    The go run gets a fixed environment (guard_build_env): caller GOFLAGS, GOENV, GOROOT, GOWORK or a GOCACHE cannot
-    change what is built and GOPROXY stays off: ci-public-text-guard needs the standard library only, while
-    ci-pre-push-public-text (the hook) also needs the sqlite module that `factory up` fetches into the lib module cache.
-    The binary is looked up once per instance, so a judge pass with many checks builds or stats it once."""
-
-    _binary = None
-
-    class NoTermsError(Exception):
-        pass
-
-    @staticmethod
-    def load_terms_or_fail(env, path):
-        if (env or {}).get(TERMS_ENV):  # the env var wins over the configured file, as before
-            return []
-        return ["--terms-file", path] if path else []
-
-    def _run(self, args, stdin=""):
-        lib = public_text_lib()
-        env = {**guard_build_env(lib), "LC_ALL": "C"}
-        env["PATH"] = f"{env['PATH']}:{os.environ.get('PATH', '')}"  # check_ref/check_push run git, wherever it lives
-        if os.environ.get(TERMS_ENV):
-            env[TERMS_ENV] = os.environ[TERMS_ENV]
-        if self._binary is None:
-            self._binary = public_text_binary(PUBLIC_GUARD_BIN) or ""
-        binary = self._binary
-        cmd = [str(binary), *args] if binary else [str(guard_go_path()), "run", "./cmd/ci-public-text-guard", *args]
-        try:
-            if not binary:  # only go run needs GOTMPDIR (go refuses a missing one); a read-only home still runs the binary
-                Path(env["GOTMPDIR"]).mkdir(parents=True, exist_ok=True)
-            p = subprocess.run(cmd, cwd=HOME / "go", input=stdin, capture_output=True, text=True, timeout=600, env=env)
-        except (OSError, subprocess.SubprocessError) as e:
-            raise RuntimeError(f"{PUBLIC_GUARD} could not run: {e}") from e
-        lines = [x for x in p.stdout.splitlines() if x.strip()]
-        # the guard always ends with "N hits": a run without it, or with a count that does not match, is not trusted
-        done = re.fullmatch(r"(\d+) hits", lines[-1].strip()) if lines else None
-        if done and int(done.group(1)) == len(lines) - 1 and p.returncode == (1 if len(lines) > 1 else 0):
-            return [self._split_hit(x) for x in lines[:-1]]
-        err = p.stderr.strip()
-        if "no owner terms" in err:
-            raise self.NoTermsError(err[-200:])
-        raise RuntimeError(f"{PUBLIC_GUARD} exit {p.returncode}: {err[-200:]}")
-
-    def check_text(self, text, terms):
-        return self._run(["text", *terms, "-"], text)
-
-    def check_ref(self, name, terms):
-        return self._run(["ref", *terms, name])
-
-    def check_push(self, repo, base, head, terms):
-        # `go run` builds into a temp dir, so the guard cannot find ci/scrub_allowlist.txt next to itself: name the
-        # main checkout's copy (never the PR tree's)
-        return self._run(["push", *terms, "--repo", str(Path(repo).resolve()), "--allowlist", str(HOME / "ci" / "scrub_allowlist.txt"),
-                          base, head])
-
-    _HIT_RE = re.compile(r"(\S+) (line \d+|commit:[0-9a-f]+:(?:author|committer|message|path)|ref:\S*"
-                         r"|.+?:(?:\d+|segment [0-9a-f]+|[^\s:]+)) (owner-term#\d+|.{0,4}\*\*\*)")
-
-    @classmethod
-    def _split_hit(cls, line):
-        """(id, location, masked) from a guard output line "<id> <location> <masked>", parsed by the guard's location
-        forms (line N, commit:SHA:part, ref:NAME, path:N, path:<image part>) and mask forms (owner-term#N, at most 4
-        characters then ***), so the masked text never leaks into the location."""
-        m = cls._HIT_RE.fullmatch(line)
-        if m:
-            return m.group(1), m.group(2), m.group(3)
-        pid, _, rest = line.partition(" ")
-        loc, _, masked = rest.rpartition(" ")
-        return pid, loc or "?", masked
-
-    def locate_text(self, text, terms, label):
-        """[(pattern id, 'label:line N')] for every hit in text: where it is, never the matched text."""
-        return [(h[0], f"{label}:{h[1]}") for h in self.check_text(text, terms)]
-
-    @staticmethod
-    def format_locations(hits, terms, limit=10):
-        """'category@source' list for a refusal message, from (id, location) pairs; never includes matched text."""
-        seen = list(dict.fromkeys(f"{h[0]}@{h[1]}" for h in hits))
-        more = f" (+{len(seen) - limit} more)" if len(seen) > limit else ""
-        return "; ".join(seen[:limit]) + more
+PUBLIC_GUARD = "ci/public_text_guard.py"
 
 
 def _public_guard():
-    return _GoPublicGuard()
+    """ci/public_text_guard.py of the MAIN checkout (HOME), never of the PR tree: a PR must not be able to switch it off."""
+    path = HOME / PUBLIC_GUARD
+    spec = importlib.util.spec_from_file_location("public_text_guard_main", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _judge_slugs(con, t, owner_repo):
@@ -7693,7 +7543,7 @@ def _judge_slugs(con, t, owner_repo):
 
 def judge_public_text_refusal(con, t, owner_repo, git_repo, base, head):
     """G-021 pre-merge text check. Only for a PR whose repo (PR url or project gh_repo) is in public_text_repos: title,
-    body, branch, comments, reviews, commit messages, identities, paths and added lines must pass the Go ci-public-text-guard.
+    body, branch, comments, reviews, commit messages, identities, paths and added lines must pass ci/public_text_guard.py.
     Returns the refusal message (masked, ids only) or None. Any failure to check refuses (fail closed)."""
     public = _cfg_slugs(con, "public_text_repos")
     if not public:
@@ -7702,7 +7552,10 @@ def judge_public_text_refusal(con, t, owner_repo, git_repo, base, head):
     if slugs and not set(slugs) & public:  # no slug at all while the list is set: treated as public (fail closed)
         return None
     why = lambda m: f"judge: refused (public text: {m})"
-    guard = _public_guard()  # constructing it runs nothing; a guard that cannot run fails in the checks below
+    try:
+        guard = _public_guard()
+    except (OSError, ImportError, SyntaxError, AttributeError) as e:
+        return why(f"cannot load {PUBLIC_GUARD} from {HOME}: {e}")
     try:
         terms = guard.load_terms_or_fail(os.environ, cfg(con, "scrub_terms_file") or None)
         p = subprocess.run(["gh", "pr", "view", t["pr_url"], "--json", "title,body,headRefName,comments,reviews,commits"],
@@ -12038,59 +11891,18 @@ def make_task_clone(con, repo, wt, branch, base):
 PRE_PUSH_MARK = "# factory pre-push public-text guard (G-021 T-0696)"
 
 
-def pre_push_hook_body():
-    """The pre-push hook text: `<lib>/ci-pre-push-public-text --home <factory home>`, the Go pre-push public-text check
-    that install_pre_push_hook builds from the main checkout (public_text_binary): a fixed path, never a PATH lookup.
-    git treats any non-zero exit, a missing binary included, as a refused push."""
-    bin_ = shlex.quote(str(public_text_lib() / PRE_PUSH_BIN))
-    return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-            f"[ -x {bin_} ] || {{ echo 'pre-push: refused (public-text guard not built; run factory up)' >&2; exit 1; }}\n"
-            f"exec {bin_} --home {shlex.quote(str(HOME))} \"$@\"\n")
-
-
-def legacy_pre_push_hook_body():
-    """The pre-push hook earlier releases wrote (python3 running the retired Python pre-push script): git_hooks_refusal
-    still accepts it, so install_pre_push_hook can replace it in an existing clone."""
-    script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text" ".py"
-    return (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
-            f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
-
-
-def refresh_legacy_pre_push_hooks(con):
-    """Rewrite every pre-push hook that still holds legacy_pre_push_hook_body (it runs a script that no longer exists, so
-    every push of that clone fails) in the main checkout and in the task worktrees, without waiting for a respawn.
-    Any other hook text is left alone. Never dies."""
-    legacy, body = legacy_pre_push_hook_body(), pre_push_hook_body()
-    repos = [HOME, *(Path(r[0]) for r in con.execute("SELECT DISTINCT worktree FROM tasks WHERE worktree IS NOT NULL"))]
-    for repo in repos:
-        if not repo.is_dir():
-            continue
-        p = git_run(repo, "rev-parse", "--git-common-dir", env={**os.environ, "LC_ALL": "C"})
-        if p.returncode != 0 or not p.stdout.strip():
-            continue
-        dst = Path(repo, p.stdout.strip()).resolve() / "hooks" / "pre-push"
-        try:
-            if dst.is_file() and not dst.is_symlink() and dst.read_text() == legacy:
-                dst.unlink()
-                dst.write_text(body)
-                dst.chmod(0o755)
-        except OSError as e:
-            print(f"pre-push hook refresh: {dst}: {e.strerror}", file=sys.stderr)
-
-
 def install_pre_push_hook(repo):
-    """<git-common-dir>/hooks/pre-push runs the lib-built ci-pre-push-public-text of the factory home, so every worktree of `repo`
+    """<git-common-dir>/hooks/pre-push runs ci/pre_push_public_text.py of the factory home, so every worktree of `repo`
     (and a task clone's own repo) refuses a push to a public_text_repos remote that carries private text. A hook file,
     not core.hooksPath: git_config_refusal allows no such key. Dies (spawn refused) when it cannot be written."""
     p = git_run(repo, "rev-parse", "--git-common-dir", env={**os.environ, "LC_ALL": "C"})
     if p.returncode != 0 or not p.stdout.strip():
         die(f"spawn refused: cannot find the git dir of {repo} to install the pre-push guard: {p.stderr.strip()}", 4)
     hooks = Path(repo, p.stdout.strip()).resolve() / "hooks"
-    body = pre_push_hook_body()
+    script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text.py"
+    body = (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
+            f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
     dst = hooks / "pre-push"
-    if public_text_binary(PRE_PUSH_BIN) is None:  # the hook still goes in: a push then fails closed
-        print(f"pre-push guard: {public_text_lib() / PRE_PUSH_BIN} is not built from {HOME}/go (run factory up); "
-              "pushes from this clone are refused until it is", file=sys.stderr)
     try:
         hooks.mkdir(parents=True, exist_ok=True)
         if not dst.is_file() or dst.is_symlink() or dst.read_text() != body:
@@ -12152,14 +11964,16 @@ def git_hooks_refusal(clone):
     if not hooks.exists():
         return []
     try:
-        body = pre_push_hook_body()
+        script = Path(__file__).resolve().parent.parent / "ci" / "pre_push_public_text.py"
+        body = (f"#!/bin/sh\n{PRE_PUSH_MARK}\n"
+                f"exec python3 {shlex.quote(str(script))} --home {shlex.quote(str(HOME))} \"$@\"\n")
         bad = []
         for f in sorted(hooks.iterdir()):
             if f.is_symlink() or not f.is_file():
                 bad.append(f.name)
             elif f.name.endswith(".sample"):
                 continue
-            elif f.name == "pre-push" and f.read_text() in (body, legacy_pre_push_hook_body()):
+            elif f.name == "pre-push" and f.read_text() == body:
                 continue
             elif f.name == "commit-msg" and f.read_text() == commit_msg_hook_body():  # T-1624
                 continue
@@ -13061,7 +12875,7 @@ def sandbox_prepare(con, role, name, cwd):
     return agent_dir
 
 
-SCRUB_TERMS_ROLES = ("coder", "reviewer", "qa", "judge")  # roles that run owner-term scans (ci-public-text-guard)
+SCRUB_TERMS_ROLES = ("coder", "reviewer", "qa", "judge")  # roles that run owner-term scans (ci/public_text_guard.py)
 
 GH_CRED_ROLES = ("coder", "qa", "reviewer", "judge", "cleaner", "pm")
 # credential sources that git or gh consult from the env; a worker with the worker token must not fall back to them
@@ -20378,8 +20192,8 @@ def cmd_up(a):
     con = db()
     require_role(con, "boss")
     render_all_settings()  # every role's rendered settings are rewritten before anything is (re)started
-    if home_is_live() or cfg(con, "cli_impl") != "python":  # the live home always: the pre-push binary needs sqlite
-        fetch_cli_go_deps()  # the one network step of the Go CLI and the public-text binaries; the builds are offline
+    if cfg(con, "cli_impl") != "python":
+        fetch_cli_go_deps()  # the one network step of the Go CLI; the build below is offline
     guard_tick(con, tick=False)
     agents = herdr_agents()
     if agents is None:  # let systemd show the failure instead of queueing everything against a dead server

@@ -2,7 +2,7 @@
 <div class="phead"><p>What shipped? Merged PRs of {{$.RangePeriod}}{{if $.PFilter}} in {{$.PFilter}}{{end}}, newest first.</p></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged PRs</span><span class="v">{{.Total}}</span>{{.Spark}}<span class="sub">{{if .PeakDay.N}}{{.Trend}} over {{.Days}} days</span><span class="sub">{{if gt .PeakDay.N 1}}busiest day {{insDay .PeakDay.Day "2 Jan"}}, {{.PeakDay.N}}{{else}}at most 1 a day{{end}}{{else}}none in {{.Days}} days{{end}}</span></div>
-<div class="stat"><span class="k">Cost of this work</span><span class="v">{{usd .USD}}</span><span class="sub">{{if .Total}}{{usd (clPerPR .USD .Total)}} per merged PR{{else}}nothing merged{{end}}</span></div>
+<div class="stat"><span class="k">Cost of this work</span><span class="v">{{$.UsageRead.Cost .USD}}</span><span class="sub">{{if .Total}}{{$.UsageRead.Cost (clPerPR .USD .Total)}} per merged PR{{else}}nothing merged{{end}}</span></div>
 <div class="stat"><span class="k">Goals with merged work</span><span class="v">{{len .Goals}}</span><span class="sub">in {{.Days}} days</span></div>
 </div>
 <div class="fbar">
@@ -19,8 +19,8 @@
 <div class="scroll" tabindex="0" role="region" aria-label="Merged PRs"><table class="log">
 <thead><tr><th scope="col">merged (UTC)</th><th scope="col">task</th><th scope="col">title</th>{{if eq .By "date"}}<th scope="col">goal</th>{{end}}<th scope="col">project</th><th scope="col">PR</th><th scope="col" class="num">cost</th></tr></thead>
 {{range $i, $g := .Groups}}<tbody>
-<tr><th scope="rowgroup" colspan="{{if eq $.ChangesPg.By "date"}}7{{else}}6{{end}}" id="cl-{{$i}}">{{$g.Head}}{{if $g.Sub}}: {{$g.Sub}}{{end}} <span class="n">· {{len $g.Entries}} merged, {{usd $g.USD}}</span></th></tr>
-{{range $g.Entries}}<tr><td>{{if eq $.ChangesPg.By "date"}}{{.Clock}}{{else}}{{.When}}{{end}}</td><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{if .Title}}{{.Title}}{{else if .Foreign}}<span class="muted">title on {{.Machine}}</span>{{else}}<span class="muted">no title recorded</span>{{end}}</td>{{if eq $.ChangesPg.By "date"}}<td>{{if .Goal}}<a href="{{$.InsQ "/changelog" "goal" .Goal}}">{{.Goal}}</a>{{else}}<span class="muted">none</span>{{end}}</td>{{end}}<td>{{.Project}}</td><td>{{if safeURL .PR}}<a href="{{safeURL .PR}}">#{{prNum .PR}}</a>{{else}}<span class="muted">none</span>{{end}}</td><td class="num">{{usd .USD}}</td></tr>
+<tr><th scope="rowgroup" colspan="{{if eq $.ChangesPg.By "date"}}7{{else}}6{{end}}" id="cl-{{$i}}">{{$g.Head}}{{if $g.Sub}}: {{$g.Sub}}{{end}} <span class="n">· {{len $g.Entries}} merged, {{$.UsageRead.Cost $g.USD}}</span></th></tr>
+{{range $g.Entries}}<tr><td>{{if eq $.ChangesPg.By "date"}}{{.Clock}}{{else}}{{.When}}{{end}}</td><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="title">{{if .Title}}{{.Title}}{{else if .Foreign}}<span class="muted">title on {{.Machine}}</span>{{else}}<span class="muted">no title recorded</span>{{end}}</td>{{if eq $.ChangesPg.By "date"}}<td>{{if .Goal}}<a href="{{$.InsQ "/changelog" "goal" .Goal}}">{{.Goal}}</a>{{else}}<span class="muted">none</span>{{end}}</td>{{end}}<td>{{.Project}}</td><td>{{if safeURL .PR}}<a href="{{safeURL .PR}}">#{{prNum .PR}}</a>{{else}}<span class="muted">none</span>{{end}}</td><td class="num">{{$.UsageRead.Cost .USD}}</td></tr>
 {{end -}}
 </tbody>
 {{end -}}

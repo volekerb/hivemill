@@ -43,7 +43,7 @@ SPLIT_TEST_IDS_MODULES = frozenset({"test_guard_diff.py"})
 DEEP_ONLY_MODULES = frozenset({"test_guard_diff.py"})
 GUARD_MODULE_RE = re.compile(r"^test_(worker_guard|priv_guard|guard_)")
 GUARD_PATH_RE = re.compile(
-    r"^(roles/hooks/|roles/settings/|ci/guard_|ci/shard\.py$|\.github/workflows/|"
+    r"^(roles/hooks/|roles/settings/|ci/guard_|ci/(public_text_guard|scrub_scan|shard)\.py$|\.github/workflows/|"
     r"go/internal/guard/|go/cmd/worker-guard/|go/internal/shlex/|"
     r"tests/(test_(worker_guard|priv_guard|guard_)|guard_impl\.py$|harness\.py$|_slot\.py$|stubs/))")
 

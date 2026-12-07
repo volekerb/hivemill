@@ -263,6 +263,7 @@ details.confirm[open] > div p { margin:0 0 var(--sp2); color:var(--text); }
 .frow .help { display:block; margin-top:2px; color:var(--text-2); font-size:var(--t-s); font-weight:400; }
 .frow .ctl { display:flex; align-items:center; justify-content:flex-end; gap:var(--sp2); }
 .frow .err { grid-column:1 / -1; margin:0; color:var(--bad); font-size:var(--t-s); }
+.frow .why { grid-column:1 / -1; margin:0; }
 .rows .foot { display:flex; justify-content:flex-end; gap:var(--sp2); padding:var(--sp3) var(--sp4); border-top:1px solid var(--divider); background:var(--surface-2); border-radius:0 0 var(--r3) var(--r3); }
 /* Empty state: what is empty, why, and the next step as a link or a button. */
 .empty { margin:var(--sp4) 0 0; color:var(--text-2); }
@@ -427,7 +428,8 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 .tx .say { white-space:pre-wrap; overflow-wrap:anywhere; max-width:90ch; font-size:var(--t-m); }
 .tx .turn p { grid-column:2; margin:0; }
 .tx details.tool { margin-left:84px; border:1px solid var(--divider); border-radius:var(--r2); background:var(--surface); padding:0 var(--sp3); }
-.tx details.tool summary { max-width:100%; min-height:32px; overflow:hidden; }
+.tx details.tool summary { max-width:100%; min-height:32px; overflow:hidden; flex-wrap:wrap; }
+.tx details.tool .tool-meta { flex-basis:100%; font-size:var(--t-xs); padding-bottom:var(--sp1); }
 .tx details.tool summary b { flex:none; color:var(--text); font-weight:600; }
 .tx details.tool summary code { color:var(--text-2); font-size:var(--mono-s); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .tx details.tool h3 { margin:var(--sp2) 0 var(--sp1); color:var(--text-2); font-size:var(--t-xs); font-weight:600; }
@@ -768,6 +770,16 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
 .skill-more p { white-space:normal; max-width:48ch; }
 @media (max-width:900px) {
   .skill-search input, .skill-search button.primary, .skill-author, .skill-more > summary { min-height:var(--row); }
+}
+
+/* Settings search: the GET form under the settings sub-nav and its result list. */
+.phead .set-search { flex-basis:100%; margin:0; }
+.set-search input { width:32ch; max-width:100%; min-width:0; }
+ol.set-hits { list-style:none; margin:var(--sp3) 0 0; padding:0; }
+ol.set-hits .src { white-space:normal; text-align:right; }
+@media (max-width:640px) {
+  .set-search input, .set-search button { min-height:var(--row); flex:1 1 auto; }
+  ol.set-hits .src { text-align:left; }
 }
 
 /* Run history links in Tasks, Goals, Home and the task session list. */

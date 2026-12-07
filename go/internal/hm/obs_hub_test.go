@@ -22,6 +22,7 @@ func summaryRunner(t *testing.T) (*Runner, *SQLite) {
 func summaryRunnerAt(t *testing.T, now time.Time) (*Runner, *SQLite) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	at := func(minAgo int) string { return now.Add(-time.Duration(minAgo) * time.Minute).Format(time.RFC3339) }
 	pr := "https://github.com/zz-test/www/pull/7"
@@ -139,6 +140,8 @@ func TestSummaryLeavesOutARefiledFailureAndFlagsThePlanner(t *testing.T) {
 func TestSummaryIsCachedBetweenClients(t *testing.T) {
 	r, s := summaryRunner(t)
 	h, _ := r.ObsHandler()
+	h.(*obsServer).warmUsages()
+	waitUsageRefresh(t, h.(*obsServer))
 	get := func() string {
 		req := httptest.NewRequest("GET", "/api/obs/v1/summary", nil)
 		req.Host = "localhost:7461"

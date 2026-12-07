@@ -59,6 +59,8 @@ type RunFact struct{ Label, Text string }
 
 // RunView is a task's run for the page.
 type RunView struct {
+	UsageRead  ObsUsageRead
+	Questions  []TraceStep
 	State      string // the state in one sentence
 	StateClass string // ok, warn, bad or ""
 	More       string // what explains the state: the reason, the limit, the attempt before
@@ -80,7 +82,7 @@ var stageKey = map[string]string{"build": "dispatched", "gate": "gate", "ci": "c
 func phaseOf(st TraceStep) string {
 	k := st.Kind
 	switch {
-	case k == "task.failed" || k == "task.cancelled":
+	case k == "task.failed" || k == "task.cancelled" || k == "task.retried":
 		return "end"
 	case st.Role == "judge" || strings.HasPrefix(k, "judge."):
 		return "judge"
@@ -88,7 +90,7 @@ func phaseOf(st TraceStep) string {
 		return "gate"
 	case strings.HasPrefix(k, "ci."):
 		return "ci"
-	case strings.HasPrefix(k, "pr.") || strings.HasPrefix(k, "merge.") || k == "run.held":
+	case strings.HasPrefix(k, "pr.") || strings.HasPrefix(k, "merge.") || k == "run.held" || k == "run.approved":
 		return "merge"
 	}
 	return "build"
@@ -116,6 +118,8 @@ func stageAfter(st TraceStep, cur string) string {
 		return "merge"
 	case k == "run.held":
 		return "held"
+	case k == "run.approved":
+		return "merge"
 	case k == "pr.merged", k == "task.failed", k == "task.cancelled":
 		return ""
 	}
@@ -259,6 +263,9 @@ func runView(tr *TraceV1, now time.Time) *RunView { return runViewLimits(tr, now
 // runViewLimits is runView with the stage limits (obs_stuck_<stage>_min) the state sentence measures against.
 func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) *RunView {
 	v := &RunView{}
+	if tr != nil {
+		v.UsageRead, v.Questions = tr.UsageRead, tr.Questions
+	}
 	if tr == nil || len(tr.Steps) == 0 {
 		v.State = "No step is recorded yet."
 		v.More = "Steps appear here once the task is dispatched."
@@ -607,7 +614,9 @@ func taskFacts(t *ObsTask, v *RunView, sessions []*ObsSession) []RunFact {
 		v.Phases[i].USD = usd[v.Phases[i].Name]
 	}
 	cost := fmt.Sprintf("$%.2f in total: task $%.2f, judge $%.2f.", row.USD, row.USDTask, row.USDJudge)
-	if pending > 0 {
+	if v.UsageRead.Pending() {
+		cost = v.UsageRead.Cost(row.USD) + "; cost totals are incomplete."
+	} else if pending > 0 {
 		cost += " " + plural(pending, "session is", "sessions are") + " not priced yet."
 	}
 	out = append(out, RunFact{"Cost", cost})

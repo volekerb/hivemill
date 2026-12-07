@@ -21,6 +21,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
 - [mac-mini-deploy.md](mac-mini-deploy.md): runbook to deploy `hivemill` on the mac mini (darwin/arm64) and add the iOS app project (T-2054).
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
+- [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 

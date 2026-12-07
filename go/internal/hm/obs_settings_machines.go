@@ -162,6 +162,44 @@ func checkMachineLabel(v string) error {
 	return nil
 }
 
+// obsMachineLabelsMax bounds obs_machine_labels: the number of name=Label pairs and the whole value's length.
+const obsMachineLabelsMax, obsMachineLabelsLen = 64, 2000
+
+// checkObsMachineLabels refuses an obs_machine_labels value that MachineLabels would read differently from what was
+// typed: an entry without =, an empty or invalid machine name, an empty or multi-line label, or a name given twice.
+// Empty is valid: the pages show the machine names.
+func checkObsMachineLabels(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(v) > obsMachineLabelsLen {
+		return fmt.Errorf("use at most %d characters", obsMachineLabelsLen)
+	}
+	entries := strings.Split(v, ",")
+	if len(entries) > obsMachineLabelsMax {
+		return fmt.Errorf("use at most %d machines", obsMachineLabelsMax)
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		name, label, ok := strings.Cut(e, "=")
+		name, label = strings.TrimSpace(name), strings.TrimSpace(label)
+		if !ok || name == "" || label == "" {
+			return fmt.Errorf("write each machine as name=Label, separated by commas")
+		}
+		if !validMachine(name) {
+			return fmt.Errorf("%q is not a machine name: letters, digits, dots, dashes and underscores", name)
+		}
+		if seen[name] {
+			return fmt.Errorf("%s is named twice", name)
+		}
+		seen[name] = true
+		if err := checkMachineLabel(label); err != nil {
+			return fmt.Errorf("label of %s: %v", name, err)
+		}
+	}
+	return nil
+}
+
 // machineNames are the registered machines: this one (the coordinator), the session_machines entries, then the
 // machines `machine add` set up that are not listed. "local" and the core's own name are this machine.
 func (s *obsServer) machineNames() (me string, listed []string, setUp map[string]bool, order []string) {

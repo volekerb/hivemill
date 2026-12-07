@@ -81,7 +81,8 @@ type HomeShipped struct {
 	Spark       string // polyline points in a 160x24 box
 	SparkLabel  string
 	Days        int
-	FirstTry    string // "83%", or "-"
+	FirstTry    string // "83%", or "-": FirstTryRate, the same number as Quality's gauge
+	FirstDef    string // what FirstTry counts, shown under it
 	Median      string // "4.2 h", or "-"
 	HasMerges   bool
 }
@@ -399,8 +400,8 @@ func homeSpark(vals []int) string {
 	return strings.Join(pts, " ")
 }
 
-func homeShipped(sum *Summary, now *NowPage, days int) HomeShipped {
-	sh := HomeShipped{Days: days, FirstTry: "-", Median: "-"}
+func homeShipped(sum *Summary, now *NowPage, days int, ft FirstTry) HomeShipped {
+	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, Median: "-", HasMerges: ft.Merged > 0}
 	if sum != nil {
 		sh.Today = sum.Merged.Today
 		var vals []int
@@ -432,10 +433,6 @@ func homeShipped(sum *Summary, now *NowPage, days int) HomeShipped {
 	if now != nil {
 		for _, l := range now.Portfolio {
 			if l.Project == "all" && l.Merged > 0 {
-				sh.HasMerges = true
-				if l.TwoPlusPct != nil {
-					sh.FirstTry = strconv.Itoa(int(100-*l.TwoPlusPct+0.5)) + "%"
-				}
 				if l.MedianHours != nil {
 					sh.Median = strconv.FormatFloat(*l.MedianHours, 'f', 1, 64) + " h"
 				}
@@ -473,7 +470,7 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 			hp.WeekCap = *c
 		}
 	}
-	hp.Shipped = homeShipped(sum, p.NowPg, p.Days)
+	hp.Shipped = homeShipped(sum, p.NowPg, p.Days, o.FirstTryRate(p.Days, p.PFilter))
 	p.HomePg = hp
 }
 

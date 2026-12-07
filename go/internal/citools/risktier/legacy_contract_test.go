@@ -35,7 +35,7 @@ func TestClassifierBoundaryContracts(t *testing.T) {
 			t.Errorf("%v/%d: %s %v, want %s", c.paths, c.lines, got, err, c.want)
 		}
 	}
-	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "go/cmd/ci-public-text-guard/main.go", "go/cmd/ci-scrub-scan/main.go", "go/cmd/ci-pre-push-public-text/main.go", "ci/scrub_allowlist.txt", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "scout/nsbox.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
+	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "scout/nsbox.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
 		got, err := Tier(nil, []string{p}, 5, rules)
 		why, whyErr := Reasons(nil, []string{p}, 5, rules)
 		if got != "T3" || err != nil || whyErr != nil || !reflect.DeepEqual(why, []string{"sensitive path " + p}) {

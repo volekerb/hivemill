@@ -24,6 +24,8 @@ func pageBodyAt(t *testing.T, r *Runner, target string, now time.Time) string {
 	if !now.IsZero() {
 		h.(*obsServer).now = func() time.Time { return now }
 	}
+	h.(*obsServer).warmUsages()
+	waitUsageRefresh(t, h.(*obsServer))
 	req := httptest.NewRequest("GET", target, nil)
 	req.Host = "127.0.0.1:7461"
 	w := httptest.NewRecorder()

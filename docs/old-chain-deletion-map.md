@@ -1726,25 +1726,42 @@ Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
 
-## Retired Python public-text and scrub tools
+### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
 
-T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py`,
-`ci/scrub_scan.py`, `tests/test_scrub_scan.py` and `tests/test_scrub_clean.py`.
-The Go commands `ci-public-text-guard`, `ci-pre-push-public-text` (and
-`hivemill check public-text`) and `ci-scrub-scan` are now the only tools. Their
-native tests and `go/internal/guard` cover the behavior the Python tests
-checked; `tests/fixtures/public_text_corpus.json` stays because the Go corpus
-test reads it.
+None of these ran in CI after G-048 (main is Go only). Removing their timing
+entries, and those of T-2268, left the biggest modules alone on shards above the
+15% bound, so `test_shard` now peels off, biggest first, each module over the
+bound of the shards left, requires it alone, and bounds the shards left.
+Removed five Python modules and their timing and scrub allowlist entries:
 
-Kept callers moved to Go. The legacy `bin/factory` judge and `pr create` text
-checks run `ci-public-text-guard` built once from the main checkout's `go/`
-into the lib dir (`go run` of that `go/` when no current build exists), never
-the PR tree, and pass the main checkout's `ci/scrub_allowlist.txt` to push
-checks. Its pre-push hook execs the lib-built `ci-pre-push-public-text
---home <factory home>` and refuses the push when that binary is missing. The three
-`tier_rules.json` copies list the three Go command directories as T3 in place of
-the Python guard. The history allowlist keeps its entries for the deleted test
-file, because history scans still read those old blobs.
+- `test_research_flow.py` (7 methods): exact text in the old `factory msg` /
+  `factory task reopen` research relay assets (lead `research-flow`, pm
+  `research-plan`, director `delivery` skills, `roles/boss.md`,
+  `roles/_common.md`). Old roles runtime; no Go port. `guard/research_skills_test.go`
+  covers only `roles/plugins/researcher`, not these relay assets.
+  Follow-up: port the relay text checks if those assets move to the native runtime.
+- `test_cursor_lead_goals.py` (16 methods): the lead/coder `factory goal show`
+  scope through the guard hook. Mostly covered by `guard/lead_goals_test.go`
+  (shell wrappers, local scripts, fail-closed membership).
+  Follow-up: add a non-HQ lead `trap 'factory goal show G-001' EXIT` case, and
+  assert `broad factory reads` on the coder sibling-goal denial there.
+- `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
+  `install/herdrapp_shipped_test.go`, which also runs the mod's node suite
+  (`plugins/hivemill/herdr-app/tests`) when node 22 or newer is on PATH and skips otherwise.
+- `test_load_gate.py` (11 methods): the Python test-slot load gate
+  (`tests/_slot.py` `load_state`/`acquire`/`local_run_gate`, `ci/affected.py --run`).
+  Python CI tooling that the Go gate does not use; no Go port. The code stays
+  until those Python tools are retired.
+- `test_project_remote.py` (22 methods): the per-project remote rule in
+  `git_config_refusal`, used by `cmd_refresh`, `prepare_worktree` and the merge
+  paths in `bin/factory`. Old chain; no Go port.
+  Follow-up: if the native refresh/spawn path gains a per-project remote check,
+  port the registered-clone, worktree, qa-clone, symlink, NUL byte, dot
+  component, trailing newline, relative path, duplicate row and factory-row cases with it.
+  Follow-up: its two `email` lines in `ci/scrub_history_allowlist.txt` were removed
+  as the task asked, but the published history still holds those lines. If the
+  fresh_export history scan flags them, re-add the two hashes (the scan prints
+  them with `--show-line-hash`).
 
 ### Hermetic git and git hardening tests (T-2268)
 
@@ -1809,3 +1826,17 @@ not run, so its tests retire too.
 `ci/shard_timings.json` and `ci/scrub_allowlist.txt` lose their entries for these files. The
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
+
+## Retired Python public-text and scrub tools (T-2266)
+
+T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py` and
+`ci/scrub_scan.py`. The Go commands `ci-public-text-guard`,
+`ci-pre-push-public-text` (and `hivemill check public-text`) and `ci-scrub-scan`
+are now the only tools; their native tests and `go/internal/guard` cover the
+behavior. Docs, allowlist comments and Go help text now name the Go commands.
+
+Left to other tasks: the Python tests under `tests/` (T-2274 deletes `tests/`),
+the old `bin/` chain, which still names the Python tools, and the
+`tier_rules.json` copies, `ci/affected.py` and `ci/shard.py` (T-2249). The
+history allowlist keeps its entries for `tests/test_scrub_scan.py`, because
+history scans still read those old blobs.

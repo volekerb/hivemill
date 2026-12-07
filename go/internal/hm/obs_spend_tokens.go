@@ -196,6 +196,9 @@ func (r *Runner) spendLimits(o *Obs, project string) *SpendLimits {
 		l.Cap.Low, l.Cap.High = 0.8*l.CapUSD, l.CapUSD
 		l.Cap.Text = usd(l.TopUSD) + " of " + usd(l.CapUSD)
 		switch {
+		case o.UsageRead.Pending():
+			l.Cap.Has, l.Cap.Value, l.Cap.Text = false, 0, ""
+			l.Cap.Word, l.Cap.State = o.UsageRead.Waiting(), "warn"
 		case l.TopUSD >= l.CapUSD:
 			l.Cap.Word, l.Cap.State = "cap reached", "bad"
 		case l.TopUSD >= l.Cap.Low:
