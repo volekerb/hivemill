@@ -98,11 +98,11 @@ func lifetimeFixture(t *testing.T, sleep bool) (*fixture, string) {
 		pause = "sleep 120"
 	}
 	f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
-case "$*" in *gate-supervisor*) GOCACHE=%q exec %q "$@" ;; esac
+case "$*" in *gate-supervisor*) %sexec %q "$@" ;; esac
 printf 'started\n' > %q
 %s
 exit 7
-`, goBuildCache(t), filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
+`, supervisorCache(), filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
 	return f, mark
 }
 func TestTransportCancellationCleansRun(t *testing.T) {
