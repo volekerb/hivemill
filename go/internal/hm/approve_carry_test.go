@@ -101,6 +101,7 @@ func (c *carryFixture) superseded(t *testing.T, head string) {
 
 // Criterion 1: a new head that only merged origin/main, with the same own diff, keeps the owner's approval.
 func TestApprovalCarriesOverMainMerge(t *testing.T) {
+	t.Parallel()
 	c := newCarry(t, "owner", "approved")
 	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
 	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
@@ -141,6 +142,7 @@ func (c *carryFixture) mainMerged(t *testing.T) string {
 
 // A new head held for another kind of hold than the one the owner approved asks again.
 func TestApprovalSupersededByAnotherHold(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "T3 hard limits: guard path"
@@ -149,6 +151,7 @@ func TestApprovalSupersededByAnotherHold(t *testing.T) {
 
 // A judge HOLD carries only word for word: a judge that words it otherwise asks again (the planner may answer it).
 func TestApprovalSupersededByRewordedJudgeHold(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "judge HOLD: no test covers x"
@@ -157,6 +160,7 @@ func TestApprovalSupersededByRewordedJudgeHold(t *testing.T) {
 
 // A main merge that brings a new T3 limit asks the owner again: the approval did not cover it.
 func TestApprovalSupersededByNewT3Limit(t *testing.T) {
+	t.Parallel()
 	c := newCarry(t, "owner", "approved")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "T3 hard limits: guard path; removes the required check name X"
@@ -165,6 +169,7 @@ func TestApprovalSupersededByNewT3Limit(t *testing.T) {
 
 // A shorter hold that the approved question only starts with is another hold.
 func TestApprovalSupersededByPrefixHold(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. Also y conflicts")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "judge HOLD: missing test for x"
@@ -173,6 +178,7 @@ func TestApprovalSupersededByPrefixHold(t *testing.T) {
 
 // A hold that went on with ". PR ..." is not the shorter hold that remains of it.
 func TestApprovalSupersededByPrefixHoldBeforePR(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. PR description claims y is covered")
 	head := c.mainMerged(t)
 	c.run.MergeHold = "judge HOLD: missing test for x"
@@ -181,6 +187,7 @@ func TestApprovalSupersededByPrefixHoldBeforePR(t *testing.T) {
 
 // A long hold the question shows cut (syncHeldAsks cuts it at 300) is asked again: the owner did not see all of it.
 func TestApprovalSupersededByCutHold(t *testing.T) {
+	t.Parallel()
 	hold := "judge HOLD: missing test for x; " + strings.Repeat("more reasons ", 200)
 	c := newCarryHold(t, "owner", "approved", hold)
 	if _, err := c.s.db.Exec(`UPDATE hm_asks SET question=replace(question, ?, ?) WHERE id=?`, hold, truncate(hold, 300), c.ask); err != nil {
@@ -192,6 +199,7 @@ func TestApprovalSupersededByCutHold(t *testing.T) {
 
 // A git failure while comparing the heads does not carry the approval: the owner is asked again.
 func TestApprovalCarryAsksAgainOnGitFailure(t *testing.T) {
+	t.Parallel()
 	c := newCarry(t, "owner", "approved")
 	head := c.mainMerged(t)
 	git := c.r.Tools.Git
@@ -206,6 +214,7 @@ func TestApprovalCarryAsksAgainOnGitFailure(t *testing.T) {
 
 // A tier hold's question is bound to its judged head: its approval never carries over to a main merge.
 func TestApprovalOfTierHoldDoesNotCarry(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, "owner", "approved", "tier T3 is above "+MaxMechTier+"; the owner merges")
 	head := c.mainMerged(t)
 	c.r.approveHeld(c.run, head)
@@ -219,6 +228,7 @@ func TestApprovalOfTierHoldDoesNotCarry(t *testing.T) {
 
 // A planner approval of a judge HOLD (not owner-only) carries over like the owner's: who may approve is unchanged.
 func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
+	t.Parallel()
 	c := newCarryHold(t, PlannerName, "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
 	c.r.checkHeld(c.run) // reopenOwnerOnly leaves a judge HOLD alone
@@ -287,6 +297,7 @@ func supersededByOtherBranchMerge(t *testing.T) {
 // Criterion 3: on a main-merge-only head the owner-only rules hold as before: a planner's or a boss's answer without
 // the owner's approving words neither merges nor carries over.
 func TestApprovalOwnerOnlyRulesUnchanged(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct{ by, answer string }{
 		{PlannerName, "approved"},
 		{BossName, "approved, small and tested"},
@@ -314,6 +325,7 @@ func TestApprovalOwnerOnlyRulesUnchanged(t *testing.T) {
 // Criterion 2: any own change after the approved head (an own commit, or a merge that changed the own diff) supersedes
 // the approval and asks the owner again.
 func TestApprovalSupersededOnOwnChange(t *testing.T) {
+	t.Parallel()
 	t.Run("OwnCommit", supersededByOwnCommit)
 	t.Run("EmptyOwnCommit", supersededByEmptyOwnCommit)
 	t.Run("ConflictResolution", supersededByConflictResolution)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestCleanRemovesOnlyDeletedCloneTrust(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"removed", "dry-run", "kept", "no-entry"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newCleanFix(t)

@@ -12,6 +12,7 @@ import (
 // The bundled fonts: every font-face of app.css names a file this server answers as woff2, with the content security
 // policy that lets a page load it, a year-long cache and, in its address, the start of the file's own hash.
 func TestObsFontsServed(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	_, css := obsGet(t, h, "/assets/obs/app.css")
 	faces := regexp.MustCompile(`@font-face \{ font-family:"(Inter|JetBrains Mono)"; [^}]*font-display:swap; src:url\("(fonts/([a-z0-9-]+\.woff2)\?v=([0-9a-f]{8}))"\) format\("woff2"\); \}`).FindAllStringSubmatch(css, -1)
@@ -76,6 +77,7 @@ func TestObsFontsServed(t *testing.T) {
 // Nothing is loaded from another origin: the stylesheet's only url() are the bundled fonts, and what a page loads
 // (stylesheet, image, icon) is a path on this server or inline data. Links a reader may follow are not loads.
 func TestObsNoExternalRequests(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	_, css := obsGet(t, h, "/assets/obs/app.css")
 	for _, u := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {

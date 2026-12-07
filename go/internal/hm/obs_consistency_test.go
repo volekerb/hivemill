@@ -142,6 +142,7 @@ func TestObsFlowStuckUsesStageLimits(t *testing.T) {
 // On a factory that also serves All factories, the shell's counts are this factory's and the hub's are over every
 // factory. The shell labels both scopes, so the two numbers do not read as a contradiction.
 func TestObsAllFactoriesLabelsScope(t *testing.T) {
+	t.Parallel()
 	r, s := summaryRunner(t)
 	peer := peerServer(t, "Pilot", nil, func(sum *Summary) {
 		sum.Machines = append(sum.Machines, SummaryMachine{Name: "n", Label: "Bench 2"}, SummaryMachine{Name: "o", Label: "Bench 3"})
@@ -241,6 +242,7 @@ func TestSettingsKeysSayNothingReadsStoredSecrets(t *testing.T) {
 // The page's "nothing reads it" is true only while no runtime code calls SecretGet. A feature that starts reading a
 // stored secret must name itself in secretReaders, and this test then wants that list non-empty.
 func TestSecretReadersMatchesSecretGetCallers(t *testing.T) {
+	t.Parallel()
 	var callers []string
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")

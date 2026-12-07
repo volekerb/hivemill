@@ -53,6 +53,7 @@ func TestReleaseOutputBoundsAndRejectsLongLine(t *testing.T) {
 }
 
 func TestReleaseOutputVisibleBeforeCommandEnds(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pgid := filepath.Join(dir, "pgid")
 	seen := make(chan string, 10)

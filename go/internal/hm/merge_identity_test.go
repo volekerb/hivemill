@@ -6,6 +6,7 @@ import (
 )
 
 func TestMergeIdentityReadFailsClosed(t *testing.T) {
+	t.Parallel()
 	const address = "1+t@users.noreply.github.com"
 	const valid = address + "\t" + address
 	for _, tc := range []struct {

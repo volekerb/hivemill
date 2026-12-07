@@ -287,6 +287,7 @@ func TestRunViewGroupsStepsIntoPhasesAndFoldsRepeats(t *testing.T) {
 }
 
 func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
+	t.Parallel()
 	r, _ := summaryRunner(t)
 	dir := filepath.Join(r.Env.StateDir(), "prompts", "T-4")
 	_ = os.MkdirAll(dir, 0o700)
@@ -344,6 +345,7 @@ func TestLimitsListSettingsWithDefaultsReadingsAndCommands(t *testing.T) {
 
 // The fixture's failure is one hour old; "today" is a UTC calendar day.
 func TestBoardDoneTodayAcrossUTCMidnight(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ hour, minute, want int }{
 		{0, 0, 0}, {0, 30, 0}, {1, 0, 1}, {12, 0, 1}, {23, 59, 1},
 	} {

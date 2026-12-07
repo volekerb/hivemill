@@ -11,6 +11,7 @@ import (
 )
 
 func TestObsCustomRangeValidation(t *testing.T) {
+	t.Parallel()
 	_, _, h := insightHandler(t)
 	for _, path := range []string{"/spend", "/flow", "/quality", "/changelog", "/tasks", "/api/obs/spend", "/api/obs/flow", "/api/obs/quality", "/api/obs/changelog"} {
 		for _, q := range []string{"from=2026-02-01", "to=2026-02-01", "from=wrong&to=2026-02-01", "from=2026-02-30&to=2026-03-01", "from=2026-03-02&to=2026-03-01", "from=2024-01-01&to=2025-01-01", "from=2026-01-01&from=2026-02-01&to=2026-03-01"} {
@@ -31,6 +32,7 @@ func TestObsCustomRangeValidation(t *testing.T) {
 }
 
 func TestObsCustomRangeCountsAndBoundaries(t *testing.T) {
+	t.Parallel()
 	var evs []Event
 	for _, x := range []struct{ id, at string }{{"before", "2026-01-31T23:59:59.999999999Z"}, {"start", "2026-02-01T00:00:00Z"}, {"end", "2026-02-02T00:59:59.999999999+01:00"}, {"after", "2026-02-02T00:00:00Z"}} {
 		evs = append(evs, ev(x.at, "task.dispatched", x.id, "G-1", "demo-app", "", "", nil), ev(x.at, "gate.blocked", x.id, "G-1", "demo-app", "", "", nil), ev(x.at, "pr.merged", x.id, "G-1", "demo-app", "", "", map[string]any{"pr": "https://github.com/example/demo-app/pull/1"}))
@@ -90,6 +92,7 @@ func TestObsCustomRangeCountsAndBoundaries(t *testing.T) {
 }
 
 func TestObsCustomRangeLinksAndControls(t *testing.T) {
+	t.Parallel()
 	_, _, h := insightHandler(t, qualityTask("2026-01-02", "T-101", "demo-app", true)...)
 	for _, path := range []string{"/spend", "/flow", "/quality", "/changelog", "/tasks"} {
 		_, b := obsGet(t, h, path+"?from=2026-01-01&to=2026-01-31&theme=light&project=demo-app")

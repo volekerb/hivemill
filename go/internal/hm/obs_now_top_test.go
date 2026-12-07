@@ -47,6 +47,7 @@ func TestNowTopSplitsWhatWaitsFromWhatIsWorthALook(t *testing.T) {
 // Home has one attention queue, then the record tabs before compact current work.
 // The first tab is Worth a look; historical shipping and detailed sessions live in their own tabs.
 func TestOverviewTabs(t *testing.T) {
+	t.Parallel()
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestOverviewTabs(t *testing.T) {
 }
 
 func TestOverviewEmptyTabsSayWhatIsEmpty(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	for tab, want := range map[string]string{"": "aria-current=\"true\">Worth a look", "activity": "Nothing is running.", "results": "<h2>Projects</h2>"} {
 		if body := pageBody(t, r, "/?tab="+tab); !strings.Contains(body, want) || !strings.Contains(body, "Nothing needs you. A question or a held run shows here.") {

@@ -423,6 +423,7 @@ func TestGateHookGuardBlockRepeatedObservation(t *testing.T) {
 }
 
 func TestGateHookGuardBlockThenWorkDefers(t *testing.T) {
+	t.Parallel()
 	for name, last := range map[string]string{
 		"later success":  toolResult("ok", false),
 		"later failure":  toolResult("Exit code 1", true),

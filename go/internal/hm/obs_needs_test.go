@@ -90,6 +90,7 @@ func TestNeedListGroupsFoldsAndCaps(t *testing.T) {
 // The rows moved from the Overview's "Needs you" tab to Home's inbox: the whole question is in the open now (the
 // task asks for the full text visible), so the "Full question" disclosure and the CLI hint are gone.
 func TestNeedsTabRows(t *testing.T) {
+	t.Parallel()
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-4','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)

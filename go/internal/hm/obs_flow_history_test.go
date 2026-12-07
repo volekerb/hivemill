@@ -45,6 +45,7 @@ func timingRows(body string) []string {
 }
 
 func TestObsFlowCompactOverview(t *testing.T) {
+	t.Parallel()
 	h := flowHistoryHandler(t)
 	code, body := obsGet(t, h, "/flow")
 	if code != 200 {
@@ -73,6 +74,7 @@ func TestObsFlowCompactOverview(t *testing.T) {
 }
 
 func TestObsFlowTimingPagesAndSort(t *testing.T) {
+	t.Parallel()
 	h := flowHistoryHandler(t)
 	for _, tc := range []struct {
 		query       string
@@ -100,6 +102,7 @@ func TestObsFlowTimingPagesAndSort(t *testing.T) {
 }
 
 func TestObsBoardFoldsEmptyStages(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
@@ -126,6 +129,7 @@ func TestObsBoardFoldsEmptyStages(t *testing.T) {
 }
 
 func TestObsFlowTimingBoundsFiltersAndLinks(t *testing.T) {
+	t.Parallel()
 	h := flowHistoryHandler(t)
 	for _, page := range []string{"-1", "0", "invalid", "999999999999999999999999"} {
 		_, body := obsGet(t, h, "/flow?view=timing&sort=task&dir=asc&p="+page)

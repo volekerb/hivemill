@@ -84,6 +84,7 @@ func wantBusy(t *testing.T, name string, run *Run) {
 }
 
 func TestStallSkipsRunningBackgroundTask(t *testing.T) {
+	t.Parallel()
 	at := time.Now().Add(-20 * time.Minute)
 	for name, lines := range map[string][]string{
 		"shell":                {bgLaunch("b1", at)},
@@ -135,6 +136,7 @@ func TestStallSkipsRunningBackgroundTask(t *testing.T) {
 }
 
 func TestStallFailsAfterBackgroundTaskCompleted(t *testing.T) {
+	t.Parallel()
 	at := time.Now().Add(-20 * time.Minute)
 	for name, lines := range map[string][]string{
 		"task output": {bgLaunch("b1", at), `{"type":"user","toolUseResult":{"retrieval_status":"success","task":{"task_id":"b1","status":"completed"}}}`},

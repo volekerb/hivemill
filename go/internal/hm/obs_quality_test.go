@@ -179,6 +179,7 @@ func TestObsQualityLinksTheWasteChurn(t *testing.T) {
 }
 
 func TestObsChangelogFixture(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	body := insightPage(t, h, "/changelog", "Changelog")
 	for _, want := range []string{
@@ -225,6 +226,7 @@ func TestObsChangelogFixture(t *testing.T) {
 }
 
 func TestObsChangelogTitlesEmptyAndPaging(t *testing.T) {
+	t.Parallel()
 	_, _, h := insightHandler(t)
 	body := insightPage(t, h, "/changelog", "Changelog")
 	if !strings.Contains(body, `<b>Nothing merged yet</b>`) || !strings.Contains(body, `<a href="/changelog?days=90">Show the last 90 days</a>`) {
@@ -263,6 +265,7 @@ func TestObsChangelogTitlesEmptyAndPaging(t *testing.T) {
 }
 
 func TestObsQualityDeltasAgainstThePreviousRange(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	var evs []Event
 	evs = append(evs, qualityTask(now.AddDate(0, 0, -40).Format("2006-01-02"), "T-1", "alpha", true, "judge.verdict")...)

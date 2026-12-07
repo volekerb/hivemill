@@ -111,6 +111,7 @@ func TestOriginEvidenceForeignSessionNeverReadsLocalCollision(t *testing.T) {
 }
 
 func TestOriginEvidenceUnknownStaleConflictingAndAliases(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unknown", "stale", "failed", "missing-id", "worker-only", "conflicting", "alias", "identity-conflict", "multiple-coordinators"} {
 		t.Run(state, func(t *testing.T) {
 			_, _, s := originEvidenceRig(t)
@@ -157,6 +158,7 @@ func TestOriginEvidenceUnknownStaleConflictingAndAliases(t *testing.T) {
 }
 
 func TestOriginEvidenceVettedReturnToCopiedTask(t *testing.T) {
+	t.Parallel()
 	_, _, source := originEvidenceRig(t)
 	_, body := obsGet(t, source, "/task?k=box-b%2FT-7&project=api&theme=dark")
 	u := originLink(t, body)
@@ -231,6 +233,7 @@ func (f originNoFetch) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestOriginEvidenceWithoutMutualHubDoesNotInventReturn(t *testing.T) {
+	t.Parallel()
 	_, _, s := originEvidenceRig(t)
 	s.hub.state[originPeer].sum.Runner.Hub = "http://192.0.2.88:7461"
 	_, body := obsGet(t, s, "/task?k=box-b%2FT-7")
@@ -240,6 +243,7 @@ func TestOriginEvidenceWithoutMutualHubDoesNotInventReturn(t *testing.T) {
 }
 
 func TestOriginEvidenceAmbiguousSessionRefusesLocalTranscript(t *testing.T) {
+	t.Parallel()
 	for _, localFirst := range []bool{true, false} {
 		name := "foreign-first"
 		if localFirst {

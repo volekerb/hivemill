@@ -363,6 +363,7 @@ func TestOtelTailExportsFinishedTasksOnce(t *testing.T) {
 }
 
 func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
+	t.Parallel()
 	r, day := obsRunner(t)
 	var raw strings.Builder
 	for _, e := range boxB(day) {
@@ -460,6 +461,7 @@ func TestObsListenDefaultLoopback(t *testing.T) {
 }
 
 func TestObsListenFlag(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{{"0.0.0.0", ""}, {"", "0.0.0.0"}, {"0.0.0.0", "127.0.0.1"}} {
 		var warn strings.Builder
 		h, err := ObsListen(c[0], c[1], &warn)
@@ -670,6 +672,7 @@ func withinPct(a, b, pct float64) bool {
 }
 
 func TestObsSpendMatchesReport(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	r.Log.Machine = "box-a"
 	day := time.Now().UTC().Format("2006-01-02")
@@ -741,6 +744,7 @@ func TestObsSpendMatchesReport(t *testing.T) {
 }
 
 func TestObsSpendUnattributed(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
@@ -826,6 +830,7 @@ func TestObsFlowStages(t *testing.T) {
 }
 
 func TestObsPagesRender(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	r.Log.Machine = "box-a"
 	day := time.Now().UTC().Format("2006-01-02")
@@ -915,6 +920,7 @@ func spendBanners(t *testing.T, h http.Handler) (SpendPage, []string) {
 }
 
 func TestObsBannerPolling(t *testing.T) {
+	t.Parallel()
 	t.Run("below", func(t *testing.T) {
 		_, h := pollingFixture(t, 8, 1.6, 2, 0.4) // exactly 20% everywhere: not above
 		p, html := spendBanners(t, h)
@@ -949,6 +955,7 @@ func TestObsBannerPollingRole(t *testing.T) {
 }
 
 func TestObsBannerPollingJustAbove(t *testing.T) {
+	t.Parallel()
 	_, h := pollingFixture(t, 8, 1.62, 2, 0.4) // 20.2%
 	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Session-start estimate: $2.02 (20.2% of spend).") {
 		t.Fatalf("the printed share reads above the threshold: %q", p.Banners)
@@ -1045,6 +1052,7 @@ func TestObsBannerRoundsConfig(t *testing.T) {
 }
 
 func TestObsFlowBannerHTML(t *testing.T) {
+	t.Parallel()
 	t.Run("shown", func(t *testing.T) {
 		_, h := roundsFixture(t, 2) // 50%
 		html := flowBannerHTML(t, h)
@@ -1090,6 +1098,7 @@ func stageFixture(t *testing.T, hours [4]int) (*Runner, http.Handler) {
 }
 
 func TestObsBannerStage(t *testing.T) {
+	t.Parallel()
 	t.Run("below", func(t *testing.T) {
 		_, h := stageFixture(t, [4]int{3, 3, 2, 2}) // the largest share is exactly 30%
 		if p := flowBanners(t, h); len(p.Tasks) != 1 || p.Tasks[0].Total != 10*3600 || len(p.Banners) != 0 {

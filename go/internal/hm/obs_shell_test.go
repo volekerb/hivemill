@@ -65,6 +65,7 @@ func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
 }
 
 func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
+	t.Parallel()
 	r, _ := summaryRunner(t)
 	h, err := r.ObsHandler()
 	if err != nil {
@@ -107,6 +108,7 @@ func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
 }
 
 func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
+	t.Parallel()
 	r, s := summaryRunner(t)
 	peer := peerServer(t, "Pilot", nil, nil)
 	_ = s.SetCfg("obs_peers", peer.URL)
@@ -142,6 +144,7 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 
 // The theme a reader picks is kept in a cookie, so it holds on the next visit without ?theme=; auto clears it.
 func TestObsShellThemeCookie(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	get := func(path string, cookie *http.Cookie) (*httptest.ResponseRecorder, string) {
 		req := httptest.NewRequest("GET", path, nil)

@@ -161,6 +161,7 @@ func TestSummaryIsCachedBetweenClients(t *testing.T) {
 }
 
 func TestWideServerNamesNoPathOrPullSource(t *testing.T) {
+	t.Parallel()
 	r, day := obsRunner(t)
 	var raw strings.Builder
 	for _, e := range boxB(day) {
@@ -229,6 +230,7 @@ func peerServer(t *testing.T, label string, hits *int32, mod func(*Summary)) *ht
 }
 
 func TestHubKeepsTheLastGoodAnswerAndMarksEachPeer(t *testing.T) {
+	t.Parallel()
 	var hits int32
 	ok := peerServer(t, "Pilot", &hits, nil)
 	old := httptest.NewServer(http.NotFoundHandler())
@@ -283,6 +285,7 @@ func TestHubKeepsTheLastGoodAnswerAndMarksEachPeer(t *testing.T) {
 }
 
 func TestHubPageOnAFactoryAndAlone(t *testing.T) {
+	t.Parallel()
 	peer := peerServer(t, "Pilot", nil, nil)
 	r, s := summaryRunner(t)
 	h0, _ := r.ObsHandler()

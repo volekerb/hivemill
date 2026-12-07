@@ -107,6 +107,7 @@ func prContractRunner(t *testing.T) (*Runner, *SQLite, *string, *int) {
 	return r, s, &branch, &calls
 }
 func TestPRWrapperRecordedBranchAndRoleBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, branch, recorded, role string
 		allow                        bool
@@ -228,6 +229,7 @@ func TestPRWrapperConfigurationBoundaries(t *testing.T) {
 }
 
 func TestPRWrapperDeadlineFailsBlockingSetup(t *testing.T) {
+	t.Parallel()
 	const name = "TestPRWrapper/blocking"
 	t.Run("context-aware setup fails at the deadline", func(t *testing.T) {
 		deadline, stuck := make(chan string, 1), make(chan string, 1)

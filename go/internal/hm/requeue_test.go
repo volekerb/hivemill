@@ -77,6 +77,7 @@ func TestRequeuePreservesHistoryPRAndLimit(t *testing.T) {
 }
 
 func TestRequeueCancellationRequiresOwner(t *testing.T) {
+	t.Parallel()
 	for _, actor := range []string{"", "owner", "planner", "director"} {
 		for _, session := range []bool{false, true} {
 			r, s, run := requeueFixture(t)
@@ -94,6 +95,7 @@ func TestRequeueCancellationRequiresOwner(t *testing.T) {
 }
 
 func TestRequeueRefusalsAndRollback(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"owner hold", "owner closed", "closed PR", "merged PR", "unread PR", "active", "eval", "audit failure"} {
 		t.Run(kind, func(t *testing.T) {
 			r, s, run := requeueFixture(t)

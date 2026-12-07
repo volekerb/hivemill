@@ -64,6 +64,7 @@ func TestStatusReusesGatePRRead(t *testing.T) {
 }
 
 func TestStatusAtomicReplacementDoesNotFollowFinalLinks(t *testing.T) {
+	t.Parallel()
 	for _, remote := range []bool{false, true} {
 		for _, kind := range []string{"file", "directory", "hardlink"} {
 			t.Run(fmt.Sprintf("remote=%v/%s", remote, kind), func(t *testing.T) {

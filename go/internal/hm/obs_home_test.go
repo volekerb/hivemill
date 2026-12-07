@@ -78,6 +78,7 @@ func openAsk(t *testing.T, s *SQLite) Ask {
 }
 
 func TestHomeSignedOutIsReadOnlyWithTheWholeText(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	long := "Which region should the www deploy use? " + strings.Repeat("The latency numbers differ by market. ", 14) + "Options: (a) eu-west (b) us-east. THE-END-OF-THE-QUESTION"
 	id, _, err := c.sq.AddAsk(Ask{Project: "www", Question: long, AskedBy: "planner"})
@@ -125,6 +126,7 @@ func TestHomeSignedOutIsReadOnlyWithTheWholeText(t *testing.T) {
 }
 
 func TestHomeActNeedsSessionTokenAndOrigin(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	id, _, _ := c.sq.AddAsk(Ask{Project: "www", Question: "Ship it?", AskedBy: "planner"})
 	sess, _ := homeSignIn(c)
@@ -207,6 +209,7 @@ func TestHomeAnswerIsTheOwnersViaConsoleAndAudited(t *testing.T) {
 }
 
 func TestHomeApproveHeldRunMergesOnTheNextPass(t *testing.T) {
+	t.Parallel()
 	c, run := heldRig(t, "judge HOLD")
 	ask := openAsk(t, c.sq)
 	sess, form := homeSignIn(c)

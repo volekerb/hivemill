@@ -108,6 +108,7 @@ func TestObsModelsUsesCalendarWeekAndSpendAccounting(t *testing.T) {
 }
 
 func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, theme := range []string{"light", "dark"} {
@@ -161,6 +162,7 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 }
 
 func TestObsModelsEscapesConfiguredNamesAndReportsLoadErrors(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	name := `claude-<script>alert(1)</script>`
 	if err := c.sq.SetCfg("planner_model", name); err != nil {

@@ -30,6 +30,7 @@ func (m *fakeRemote) got(name string) string {
 }
 
 func TestUpstreamAddLintsAndFiles(t *testing.T) {
+	t.Parallel()
 	r, m := upstreamRunner(t, `echo "T-0042: spec gate PASS (1 criteria)"; echo "T-0042 todo in G-007"`)
 	task := UpstreamTask{Title: "zz it's $(touch pwned)", Spec: "line one\nline two\n", Acceptance: "1. works - cmd:true => exit 0", Priority: -1}
 
@@ -112,6 +113,7 @@ func TestUpstreamAddLintsAndFiles(t *testing.T) {
 }
 
 func TestUpstreamAddRefusesWithoutConfig(t *testing.T) {
+	t.Parallel()
 	task := UpstreamTask{Title: "zz", Spec: "spec", Acceptance: "1. works - cmd:true => exit 0", Priority: -1}
 	for _, c := range []struct{ upstream, goal, want string }{
 		{"", "G-007", "upstream is not set"},
@@ -181,6 +183,7 @@ func TestUpstreamReplyMatchesRequestedGoal(t *testing.T) {
 }
 
 func TestUpstreamStatusRejectsInvalidIDBeforeSSH(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"", "--help", "T-1\nT-2", "T-1;echo bad"} {
 		r, m := upstreamRunner(t, "exit 0")
 		_, err := r.UpstreamStatus(id)

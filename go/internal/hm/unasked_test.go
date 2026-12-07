@@ -127,6 +127,7 @@ func TestJudgeUnaskedWithoutFlagRejects(t *testing.T) {
 }
 
 func TestJudgeUnaskedRiskPathHolds(t *testing.T) {
+	t.Parallel()
 	change := func(file string) string {
 		return `{"change": "wider env stripping", "criterion": null, "unasked_ok": true, "why": "safer", "file": "` + file + `"}`
 	}

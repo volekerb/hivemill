@@ -126,6 +126,7 @@ const timedTranscriptFixture = `{"type":"user","timestamp":"2026-12-07T10:00:00Z
 `
 
 func TestObsTranscriptRecordedTimeAndResults(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := filepath.Join(home, ".claude", "projects", "p")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

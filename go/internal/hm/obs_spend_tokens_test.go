@@ -41,6 +41,7 @@ func spendPart(t *testing.T, page, from, to string) string {
 }
 
 func TestObsSpendTokensOrderAndShell(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	code, page := obsGet(t, h, "/spend")
 	if code != 200 {
@@ -68,6 +69,7 @@ func TestObsSpendTokensOrderAndShell(t *testing.T) {
 }
 
 func TestObsSpendTokensMetersAndHalt(t *testing.T) {
+	t.Parallel()
 	h, r := obsFixture(t)
 	for k, v := range map[string]string{"max_five_hour_pct": "92", "max_seven_day_pct": "90", "project_daily_budget_usd": "20"} {
 		if err := r.Store.SetCfg(k, v); err != nil {
@@ -133,6 +135,7 @@ func TestObsSpendTokensMetersAndHalt(t *testing.T) {
 }
 
 func TestObsSpendTokensWaste(t *testing.T) {
+	t.Parallel()
 	h, r := obsFixture(t)
 	_, page := obsGet(t, h, "/spend")
 	waste := spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
@@ -173,6 +176,7 @@ func TestObsSpendTokensWaste(t *testing.T) {
 }
 
 func TestObsSpendTokensPerDay(t *testing.T) {
+	t.Parallel()
 	page, api := spendDesignPage(t, obsFixtureHandler(t), "")
 	if api.Tokens.Tokens() == 0 {
 		t.Fatal("the fixture has no tokens")
@@ -206,6 +210,7 @@ func TestObsSpendTokensPerDay(t *testing.T) {
 }
 
 func TestObsSpendTokensBreakdown(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	for _, by := range SpendGroups {
 		page, api := spendDesignPage(t, h, "?by="+by)

@@ -229,6 +229,7 @@ func setupRoles(t *testing.T, r *Runner) {
 }
 
 func TestPlacedSessionEventsAndStatus(t *testing.T) {
+	t.Parallel()
 	r, s, calls := placementRunner(t, map[string]fakeWorker{"w1": {memMB: 9000, shared: true, coord: "c"}})
 	setupRoles(t, r)
 	run := &Run{Task: "T-0001", Goal: "G-001", Agent: "claude-coder-t-0001-a7", State: Working, Round: 1, Worktree: t.TempDir(),

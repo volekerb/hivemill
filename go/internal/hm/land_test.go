@@ -455,6 +455,7 @@ func TestApproveTierHoldQuestionIsHeadBound(t *testing.T) {
 }
 
 func TestApproveTierHoldKeepsMergeAccounting(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	if err := f.s.SetCfg("t3_auto_merge", "0"); err != nil {
 		t.Fatal(err)
@@ -467,6 +468,7 @@ func TestApproveTierHoldKeepsMergeAccounting(t *testing.T) {
 }
 
 func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"roles/settings/zz.json.in": `{"permissions":{"allow":["Read"],"deny":[]}}`})
 	if err := f.s.SetCfg("t3_auto_merge", "0"); err != nil {
 		t.Fatal(err)
@@ -479,6 +481,7 @@ func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
 }
 
 func TestApproveTierHoldRefreshDoesNotTransferApproval(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	// newT3 clones only a bare repository created inside t.TempDir.
 	wantRemote := filepath.Join(filepath.Dir(f.run.Worktree), "origin.git")

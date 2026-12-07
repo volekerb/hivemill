@@ -104,6 +104,7 @@ func (f *localCIFake) factoryCfg(t *testing.T, key, value string) {
 }
 
 func TestCIGateNoneSkipsChecks(t *testing.T) {
+	t.Parallel()
 	f := newLocalCIFake(t, "none", "make test")
 	f.factoryCfg(t, "required_checks", "build")
 	// a PR check that failed is not read
@@ -132,6 +133,7 @@ func TestCIGateNoneSkipsChecks(t *testing.T) {
 }
 
 func TestCIGateNoneRerunsOnNewHead(t *testing.T) {
+	t.Parallel()
 	f := newLocalCIFake(t, "none", "make test")
 	f.run.LocalCI = &LocalCI{Head: headA}
 	// before the judge: the PR head moved after the gate ran

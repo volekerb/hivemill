@@ -46,6 +46,7 @@ func obsTranscriptServer(t *testing.T, fixture string, gz bool) func(string) (in
 }
 
 func TestObsTranscript(t *testing.T) {
+	t.Parallel()
 	for _, gz := range []bool{false, true} {
 		get := obsTranscriptServer(t, transcriptFixture, gz)
 		code, body := get("/session?s=s-task-1")

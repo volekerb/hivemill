@@ -82,6 +82,7 @@ func TestDaemonWaitsForStablePassOnShutdown(t *testing.T) {
 }
 
 func TestProjectPassDoesNotReleaseAnotherProject(t *testing.T) {
+	t.Parallel()
 	g := newReleaseRig(t, "", releaseOK)
 	if _, err := g.s.db.Exec(`INSERT INTO projects(id,name,repo_path,gh_repo) VALUES('app','app','/nonexistent','zz-test/app')`); err != nil {
 		t.Fatal(err)

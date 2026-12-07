@@ -69,6 +69,7 @@ func smokeHome(t *testing.T) *consoleRig {
 }
 
 func TestObsEveryRouteServes(t *testing.T) {
+	t.Parallel()
 	c := smokeHome(t)
 	sess := c.login()
 	srv := httptest.NewServer(c.h)
@@ -223,6 +224,7 @@ var obsPrefixes = map[string]bool{"/api/": true, "/act/": true, "/settings/": tr
 // path, or a comparison with it) is in obsRoutes, every listed route but the fonts is matched somewhere, and no handler
 // tests a new prefix of the path.
 func TestObsRouteListComplete(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("obs*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -136,6 +136,7 @@ func TestPollingAttributionByTool(t *testing.T) {
 }
 
 func TestSpendPollingJSON(t *testing.T) {
+	t.Parallel()
 	r := pollingToolFixture(t)
 	rep, err := r.SpendPolling(time.Now().Add(-time.Hour), "", 10)
 	if err != nil {

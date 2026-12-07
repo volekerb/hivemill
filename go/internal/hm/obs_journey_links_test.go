@@ -11,6 +11,7 @@ import (
 )
 
 func TestObsJourneyQuestionLinksReachTheExactInboxRow(t *testing.T) {
+	t.Parallel()
 	r, store := summaryRunner(t)
 	if _, _, err := store.AddAsk(Ask{Project: "www", Task: "T-4", Question: heldAskText("T-4", "tier T3 is above T2", testPR), AskedBy: "runner"}); err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 }
 
 func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	if err := c.sq.SetCfg("obs_hub_url", " http://192.0.2.9:7461/ "); err != nil {
 		t.Fatal(err)
@@ -109,6 +111,7 @@ func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
 }
 
 func TestObsJourneyHubReturnRejectsNonWebSchemes(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for _, value := range []string{"javascript:alert(1)", "data:text/html,hidden", "//hub-a.example"} {
 		if err := c.sq.SetCfg("obs_hub_url", value); err != nil {

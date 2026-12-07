@@ -40,6 +40,7 @@ func TestSpecDefectFailureDoesNotTrustOutputPrefix(t *testing.T) {
 }
 
 func TestCommandTimeoutStopsDescendantPipes(t *testing.T) {
+	t.Parallel()
 	began := time.Now()
 	rc, _, _ := run(200*time.Millisecond, t.TempDir(), "", nil, "bash", "-c", "sleep 30 & wait")
 	if rc != 124 {

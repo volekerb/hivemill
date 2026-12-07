@@ -14,6 +14,7 @@ import (
 
 // A large unstarted queue must not push recent failed and merged runs off page one.
 func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	sq, err := r.sq()
 	if err != nil {
@@ -45,6 +46,7 @@ func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
 
 // Clear links on the work pages lead to the same redacted prompts and tool calls.
 func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
+	t.Parallel()
 	sq, get := redactFixture(t, func(dir string) string {
 		p := filepath.Join(dir, "terms.txt")
 		if err := os.WriteFile(p, []byte("Acme Corp\n"), 0600); err != nil {

@@ -34,6 +34,7 @@ func TestLocalCIExportsRecordedTimeout(t *testing.T) {
 }
 
 func TestRemoteGatesExportRecordedTimeout(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	m := newFakeRemote(t, r)
 	m.env = []string{"GATE_TIMEOUT_S=1"}
