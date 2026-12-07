@@ -3,7 +3,6 @@ package guard
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -73,14 +72,20 @@ func isHivemillName(name string) bool {
 	return name != "[" && name != "[[" && strings.ContainsAny(name, "*?[") && fnmatchCase("hivemill", name)
 }
 
-// reSubcommandWord is a word that may be a hivemill subcommand: lower-case letters and dashes.
-var reSubcommandWord = regexp.MustCompile(`^[a-z][a-z-]*$`)
+// hivemillCommands are the top-level subcommands of go/cmd/hivemill/main.go. Inside a wrapper's arguments a
+// hivemill word is judged only when one of them (or a flag) follows it: `grep -rn hivemill docs` is a search.
+var hivemillCommands = set("affected", "ask", "backup", "boss", "brief", "check", "clean", "config", "console",
+	"daemon", "digest", "drain", "eval", "gate", "goal", "guard", "health", "herdr", "inbox", "init", "judge",
+	"launchd", "lesson", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs", "redmain",
+	"release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task", "upstream", "waste")
 
 // taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. The forms are admitted only
 // for the literal command word `hivemill` (the installed binary on PATH): a path-named build (`./bin/hivemill`)
 // carries its own, possibly edited, actor gate. inLoose: the word was found while scanning a wrapper's arguments
-// (loose), where it may be an argument (`go test ./cmd/hivemill`, `grep -rn hivemill .`): it is judged when a flag
-// or a subcommand word follows it, or, for a bare `hivemill`, when nothing does (`xargs hivemill`). A lone command
+// (loose), where it may be an argument (`go test ./cmd/hivemill`, `grep -rn hivemill docs`): it is judged only
+// when a flag or a hivemill command follows it. A subcommand the wrapper fills in (`xargs hivemill`,
+// `parallel hivemill ::: drain`) is left to the binary's actor gate, the boundary for mutations, as are builds run
+// under another name or by `go run`. A lone command
 // run with HOME and FACTORY_HOME in the scratchpad and no coordinator configured (scratchHomes, as for
 // `factory init`) tests a build and is not refused.
 func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoose bool) error {
@@ -90,15 +95,14 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 	if inLoose && a.dataWrap { // `cp hivemill dist`: a file argument, never run
 		return nil
 	}
-	if inLoose && (len(rest) == 0 && strings.Contains(word, "/") ||
-		len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && rest[0] != "{}" && !reSubcommandWord.MatchString(rest[0])) {
+	if inLoose && (len(rest) == 0 || !strings.HasPrefix(rest[0], "-") && !in(hivemillCommands, rest[0])) {
 		return nil
 	}
 	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) &&
 		a.noCoordinator(assigns) {
 		return nil
 	}
-	return blockf(word + " " + strings.Join(rest, " ") + ": a hivemill session may run only `hivemill pr create`, " +
+	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, " +
 		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show " +
 		"and goal tokens (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
 		"test a hivemill change with go test; ask your lead for anything else")

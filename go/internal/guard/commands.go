@@ -962,7 +962,11 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if name == "find" {
 		for j, x := range rest {
 			if in(FindExec, x) {
-				if err := a.loose(rest[j+1:], depth, nil, nil, -1); err != nil {
+				prev := a.dataWrap
+				a.dataWrap = false
+				err := a.loose(rest[j+1:], depth, nil, nil, -1)
+				a.dataWrap = prev
+				if err != nil {
 					return err
 				}
 			}
@@ -978,7 +982,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 			argsFrom = wrapperArgsFrom(name, rest)
 		}
 		prev := a.dataWrap
-		a.dataWrap = in(WrapData, name)
+		a.dataWrap = w == name && in(WrapData, name) // a path-named ./cp may be any program
 		defer func() { a.dataWrap = prev }()
 		return a.loose(rest, depth, assigns, stdin, argsFrom)
 	}

@@ -195516,184 +195516,6 @@
 "extract_subs_raw": {
 "subs": []
 },
-"input": "echo goal close G-1 | xargs hivemill",
-"mask_quotes_pre": "echo goal close G-1 | xargs hivemill",
-"mask_quotes_raw": "echo goal close G-1 | xargs hivemill",
-"preprocess": {
-"bodies": [],
-"extras": [],
-"text": "echo goal close G-1 | xargs hivemill"
-},
-"preprocess_fold": {
-"bodies": [],
-"extras": [],
-"text": "echo goal close G-1 | xargs hivemill"
-},
-"segments_pre": [
-[
-0,
-20,
-[
-"echo",
-"goal",
-"close",
-"G-1"
-]
-],
-[
-21,
-36,
-[
-"xargs",
-"hivemill"
-]
-]
-],
-"segments_raw": [
-[
-0,
-20,
-[
-"echo",
-"goal",
-"close",
-"G-1"
-]
-],
-[
-21,
-36,
-[
-"xargs",
-"hivemill"
-]
-]
-],
-"src": "corpus"
-},
-{
-"extract_subs_pre": {
-"subs": []
-},
-"extract_subs_raw": {
-"subs": []
-},
-"input": "xargs hivemill < f",
-"mask_quotes_pre": "xargs hivemill < f",
-"mask_quotes_raw": "xargs hivemill < f",
-"preprocess": {
-"bodies": [],
-"extras": [],
-"text": "xargs hivemill < f"
-},
-"preprocess_fold": {
-"bodies": [],
-"extras": [],
-"text": "xargs hivemill < f"
-},
-"segments_pre": [
-[
-0,
-18,
-[
-"xargs",
-"hivemill",
-"<",
-"f"
-]
-]
-],
-"segments_raw": [
-[
-0,
-18,
-[
-"xargs",
-"hivemill",
-"<",
-"f"
-]
-]
-],
-"src": "corpus"
-},
-{
-"extract_subs_pre": {
-"subs": []
-},
-"extract_subs_raw": {
-"subs": []
-},
-"input": "find . -name drain -exec hivemill {} ;",
-"mask_quotes_pre": "find . -name drain -exec hivemill {} ;",
-"mask_quotes_raw": "find . -name drain -exec hivemill {} ;",
-"preprocess": {
-"bodies": [],
-"extras": [],
-"text": "find . -name drain -exec hivemill {} ;"
-},
-"preprocess_fold": {
-"bodies": [],
-"extras": [],
-"text": "find . -name drain -exec hivemill {} ;"
-},
-"segments_pre": [
-[
-0,
-34,
-[
-"find",
-".",
-"-name",
-"drain",
-"-exec",
-"hivemill"
-]
-],
-[
-36,
-37,
-[]
-],
-[
-38,
-38,
-[]
-]
-],
-"segments_raw": [
-[
-0,
-34,
-[
-"find",
-".",
-"-name",
-"drain",
-"-exec",
-"hivemill"
-]
-],
-[
-36,
-37,
-[]
-],
-[
-38,
-38,
-[]
-]
-],
-"src": "corpus"
-},
-{
-"extract_subs_pre": {
-"subs": []
-},
-"extract_subs_raw": {
-"subs": []
-},
 "input": "timeout 5 hivemill --owner-words x goal close G-1",
 "mask_quotes_pre": "timeout 5 hivemill --owner-words x goal close G-1",
 "mask_quotes_raw": "timeout 5 hivemill --owner-words x goal close G-1",
@@ -196392,6 +196214,252 @@
 ]
 ],
 "src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 60 grep -rn hivemill docs",
+"mask_quotes_pre": "timeout 60 grep -rn hivemill docs",
+"mask_quotes_raw": "timeout 60 grep -rn hivemill docs",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 60 grep -rn hivemill docs"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 60 grep -rn hivemill docs"
+},
+"segments_pre": [
+[
+0,
+33,
+[
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"docs"
+]
+]
+],
+"segments_raw": [
+[
+0,
+33,
+[
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"docs"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "git ls-files | xargs grep -l hivemill",
+"mask_quotes_pre": "git ls-files | xargs grep -l hivemill",
+"mask_quotes_raw": "git ls-files | xargs grep -l hivemill",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "git ls-files | xargs grep -l hivemill"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "git ls-files | xargs grep -l hivemill"
+},
+"segments_pre": [
+[
+0,
+13,
+[
+"git",
+"ls-files"
+]
+],
+[
+14,
+37,
+[
+"xargs",
+"grep",
+"-l",
+"hivemill"
+]
+]
+],
+"segments_raw": [
+[
+0,
+13,
+[
+"git",
+"ls-files"
+]
+],
+[
+14,
+37,
+[
+"xargs",
+"grep",
+"-l",
+"hivemill"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "find . -name '*.go' -exec grep -l hivemill {} ;",
+"mask_quotes_pre": "find . -name 'QQQQ' -exec grep -l hivemill {} ;",
+"mask_quotes_raw": "find . -name 'QQQQ' -exec grep -l hivemill {} ;",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "find . -name '*.go' -exec grep -l hivemill {} ;"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "find . -name '*.go' -exec grep -l hivemill {} ;"
+},
+"segments_pre": [
+[
+0,
+43,
+[
+"find",
+".",
+"-name",
+"'QQQQ'",
+"-exec",
+"grep",
+"-l",
+"hivemill"
+]
+],
+[
+45,
+46,
+[]
+],
+[
+47,
+47,
+[]
+]
+],
+"segments_raw": [
+[
+0,
+43,
+[
+"find",
+".",
+"-name",
+"'QQQQ'",
+"-exec",
+"grep",
+"-l",
+"hivemill"
+]
+],
+[
+45,
+46,
+[]
+],
+[
+47,
+47,
+[]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "find . -exec cp hivemill dist ;",
+"mask_quotes_pre": "find . -exec cp hivemill dist ;",
+"mask_quotes_raw": "find . -exec cp hivemill dist ;",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "find . -exec cp hivemill dist ;"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "find . -exec cp hivemill dist ;"
+},
+"segments_pre": [
+[
+0,
+30,
+[
+"find",
+".",
+"-exec",
+"cp",
+"hivemill",
+"dist"
+]
+],
+[
+31,
+31,
+[]
+]
+],
+"segments_raw": [
+[
+0,
+30,
+[
+"find",
+".",
+"-exec",
+"cp",
+"hivemill",
+"dist"
+]
+],
+[
+31,
+31,
+[]
+]
+],
+"src": "corpus"
 }
 ],
 "constants": {
@@ -197024,7 +197092,7 @@
 ]
 }
 },
-"corpus_commands": 3664,
+"corpus_commands": 3665,
 "edge_inputs": 97,
 "python": "3.13"
 }
