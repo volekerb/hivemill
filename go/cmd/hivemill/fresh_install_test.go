@@ -37,6 +37,14 @@ func TestFreshInstallReadiness(t *testing.T) {
 	home, repo := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// run from a git hook or `rebase -x`, these would point the temp repo's git calls at the real one
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
+		t.Setenv(k, "") // restores the value after the test
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("GIT_ALLOW_PROTOCOL", "none") // git reaches no remote either
 	t.Setenv("FACTORY_HOME", home)
 	t.Setenv("FACTORY_AGENT", "")
