@@ -68,6 +68,44 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 	return cmd, time.Duration(secs) * time.Second, nil
 }
 
+// SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with
+// the old and new value. The gate is a merge key: an agent needs the owner's words. An empty gate is refused, so a
+// ci_gate none project never loses its only CI. prGate reports that PR heads run pr_gate_cmd instead of the new value.
+func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
+	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return false, fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return false, fmt.Errorf("%w: empty gate: a project's gate is replaced, never removed", ErrRefused)
+	}
+	s, err := r.sq()
+	if err != nil {
+		return false, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var old string
+	if err := tx.QueryRow(`SELECT gate_cmd FROM projects WHERE id=?`, project).Scan(&old); errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("%w: no project %s (`hivemill project add`)", ErrRefused, project)
+	} else if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE projects SET gate_cmd=? WHERE id=?`, cmd, project); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if err := r.Log.Emit("project.gate_changed", nil, Event{Project: project, Data: map[string]any{"old": old, "new": cmd}}); err != nil {
+		return false, fmt.Errorf("the gate of %s changed, but its event was not written: %w", project, err)
+	}
+	pr, _, err := r.readPRGate(project)
+	return err == nil && pr != cmd, nil
+}
+
 // runProjectGate runs the gate command with bash in the clone (the environment without Claude or GitHub tokens) and
 // passes on exit 0. The output goes to gate-cmd.log in the round's log dir.
 func (r *Runner) runProjectGate(wt, cmd string, limit time.Duration, logdir string) (bool, string) {

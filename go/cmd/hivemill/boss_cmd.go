@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, a project's gate command and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -102,6 +102,10 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 			if t, err := r.Store.Task(strings.ToUpper(args[2])); err == nil && t != nil && t.Status == "cancelled" {
 				return "requeue of the cancelled task " + strings.ToUpper(args[2])
 			}
+		}
+	case "project":
+		if len(args) > 2 && args[1] == "gate" {
+			return "project gate " + args[2]
 		}
 	case "config":
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
@@ -127,6 +131,9 @@ func ownerWordsFit(args []string, words string) string {
 		ok = strings.Contains(strings.ToLower(words), "release")
 	case "task":
 		ok = requeueWordsRe.MatchString(words)
+	case "project":
+		low := strings.ToLower(words)
+		ok = len(args) >= 3 && strings.Contains(low, "gate") && strings.Contains(low, strings.ToLower(args[2]))
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
@@ -134,7 +141,7 @@ func ownerWordsFit(args []string, words string) string {
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs

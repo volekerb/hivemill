@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- `hivemill project gate ID --gate CMD...` replaces the gate command of an existing project and logs `project.gate_changed` with the old and new value. It is owner-reserved (a boss needs `--owner-words`) and cannot remove a gate.
 - `task add|update --depends` takes goal ids (`G-NNN`) beside task ids: the task is not startable until that goal is done; an unknown goal id is refused. `task show`, `task lint` and `task list --blocked` show the goal, and a cancelled goal counts as a dead dependency.
 - obs: the Overview's "Needs you" rows are told apart at a glance: held runs first, then questions, oldest first; each row leads with its task id and title, gives the reason in two lines, offers the PR as a button and the whole question behind a disclosure; a held run and its own question share a row; rows past the first eight sit behind "N more"; a line above gives the command that answers (`hivemill ask answer N`). The summary's question rows gain `ask` (the question's number), and `key`, `title` and `pr` where the text or the task gives them.
 
