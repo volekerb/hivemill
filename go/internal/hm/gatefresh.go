@@ -60,6 +60,18 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
 		return wait(staleGateWhy + "; waiting for machine " + run.Machine + " to resume the session")
 	}
+	// Keep the audit history, but supersede every verdict this gate could have
+	// authorized. A fresh gate on an unchanged commit still needs a new judge.
+	seen := map[string]bool{}
+	for _, head := range []string{run.LastGate.Head, run.JudgeHead, pr.HeadRefOid} {
+		if head == "" || seen[head] {
+			continue
+		}
+		seen[head] = true
+		if err := r.Store.Verdict(run.Task, run.PRURL, head, "stale", staleGateWhy, "runner"); err != nil {
+			return wait("cannot invalidate the previous judge verdict: " + err.Error())
+		}
+	}
 	if run.HeldApproval != nil || run.TierApproved != "" {
 		r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s: your approval no longer counts, %s; the run goes back to its "+
 			"session. PR %s", run.Task, staleGateWhy, run.PRURL))

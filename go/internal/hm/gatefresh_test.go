@@ -296,3 +296,20 @@ func TestLegacyGateInvalidatesEveryEvaluatedState(t *testing.T) {
 		})
 	}
 }
+
+func TestGateInvalidationRevokesStoredVerdict(t *testing.T) {
+	f := gatedOn(t, Merging)
+	if err := f.s.UpdateTask(f.run.Task, map[string]any{"spec": "changed task contract"}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.r.invalidateStaleGate(f.run) {
+		t.Fatal("gate was not invalidated")
+	}
+	verdict, _, err := f.s.LaneVerdict(f.run.Task, f.run.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict == "pass" {
+		t.Fatal("old same-head judge approval survived gate invalidation")
+	}
+}
