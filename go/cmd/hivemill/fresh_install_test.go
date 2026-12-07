@@ -64,7 +64,7 @@ func TestFreshInstallReadiness(t *testing.T) {
 	c.ok("config", "obs_port", strconv.Itoa(port))
 
 	rc, out, errs := c.run("", "health")
-	if rc != 0 && rc != 1 || errs != "" {
+	if rc != 1 || errs != "" { // no daemon pass yet: exit 0 here would mean the dead-man check is broken
 		t.Fatalf("health: exit %d: %s%s", rc, out, errs)
 	}
 lines:
@@ -99,6 +99,7 @@ lines:
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer r.Store.Close()
 	h, err := r.ObsHandler()
 	if err != nil {
 		t.Fatal(err)
