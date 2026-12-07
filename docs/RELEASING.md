@@ -153,4 +153,4 @@ The other release-side scripts have Go ports; the Python scripts stay until stag
 - Export a ref as one commit and scan it: from `go/`, `go run ./cmd/ci-fresh-export --repo .. --out DIR --author "Name <email>"`.
 - Load a `state/` directory into a temp DB: from `go/`, `FACTORY_HOME=<tmp> go run ./cmd/ci-state-load <absolute state-dir>`.
 
-The Go tools that scan (`ci-changelog`, `ci-publish-repo`, `ci-fresh-export`) use the Go scrub scanner (`ci-scrub-scan`); the Python scanner and public-text guard are retired (T-2266). `ci-release-check` still runs `bin/factory` and `ci/demo_seed.py` of the checked-out tree. Run them from a factory checkout, or pass `--ci-dir` (`--root` for `ci-changelog`).
+The Go tools that scan (`ci-changelog`, `ci-publish-repo`, `ci-fresh-export`) use the Go scrub scanner (`ci-scrub-scan`); the Python scanner and public-text guard are retired (T-2266). `ci-release-check` builds `hivemill` and smoke-tests `hivemill init --no-service` and `hivemill obs` on an isolated home. Run them from a factory checkout, or pass `--ci-dir` (`--root` for `ci-changelog`).
