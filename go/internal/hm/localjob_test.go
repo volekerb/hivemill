@@ -244,6 +244,105 @@ func testLocalCIJobCap(t *testing.T, auto bool) {
 	}
 }
 
+// queueRun puts a second run beside the fake's own and asks for its job.
+func queueRun(t *testing.T, f *localCIFake, task string) {
+	t.Helper()
+	run := *f.run
+	run.Task, run.State = task, Gated
+	if err := f.s.PutRun(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(&run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatalf("%s: %v", task, err)
+	}
+}
+
+func TestQueuedCIJobReasonSlotsFull(t *testing.T) {
+	f, _ := jobFake(t)
+	if err := f.s.SetCfg("local_ci_jobs", "2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{"T-0001", "T-0002", "T-0003"} {
+		queueRun(t, f, task)
+	}
+	want := "slots full on this machine: 2/2 running (T-0001, T-0002)"
+	if j := theJob(t, f.r, "T-0003"); !j.Started.IsZero() || j.Reason != want {
+		t.Fatalf("started %v, reason %q, want %q", j.Started, j.Reason, want)
+	}
+	lines := f.r.CIQueue(time.Now())
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "local CI: T-0001 on this machine running ") ||
+		!strings.HasPrefix(lines[2], "local CI: T-0003 on this machine queued ") || !strings.HasSuffix(lines[2], ": "+want) {
+		t.Errorf("lines %q", lines)
+	}
+}
+
+func TestQueuedCIJobReasonMachineDown(t *testing.T) {
+	r, _ := testRunner(t, "")
+	m := newFakeRemote(t, r)
+	repo := filepath.Join(m.home, "clone")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "init", "-q")
+	mustGit(t, repo, "commit", "-q", "--allow-empty", "-m", "zz")
+	head := mustGit(t, repo, "rev-parse", "HEAD")
+	run := &Run{Task: "T-0001", State: Gated, Round: 1, Machine: "w1", Mirror: t.TempDir(), RemoteHome: m.home, Worktree: repo}
+	request := func(run *Run) error {
+		_, err := r.requestCIJob(run, head, "sleep 60", time.Minute, r.logDir(run), false)
+		return err
+	}
+	up := r.SSH
+	down := func(string, string, time.Duration, string) (int, string, string) { return sshFailed, "", "no route" }
+	t.Cleanup(func() {
+		r.SSH = up
+		for _, j := range r.ciJobs() {
+			r.dropCIJob(j)
+		}
+	})
+	r.SSH = down
+	if err := request(run); !errors.Is(err, errLocalCIMachine) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, r, "T-0001"); !strings.HasPrefix(j.Reason, "machine down: ") || !strings.Contains(j.Reason, "no route") {
+		t.Fatalf("reason %q", j.Reason)
+	}
+
+	// a running job that cannot be read holds its slot and is named as unknown
+	r.SSH = up
+	if err := request(run); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	second := *run
+	second.Task = "T-0002"
+	r.SSH = down
+	if err := request(&second); !errors.Is(err, errLocalCIMachine) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, r, "T-0002"); !strings.HasPrefix(j.Reason, "machine down: ") {
+		t.Fatalf("reason %q", j.Reason)
+	}
+	lines := strings.Join(r.CIQueue(time.Now()), "\n")
+	if !strings.Contains(lines, "T-0001 on w1 unknown (counted as running) ") || !strings.Contains(lines, "T-0002 on w1 queued ") {
+		t.Errorf("lines %q", lines)
+	}
+}
+
+func TestQueuedCIJobReasonClearedOnStart(t *testing.T) {
+	f, dir := jobFake(t)
+	queueRun(t, f, "T-0001")
+	queueRun(t, f, "T-0002")
+	if j := theJob(t, f.r, "T-0002"); j.Reason != "slots full on this machine: 1/1 running (T-0001)" {
+		t.Fatalf("reason %q", j.Reason)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	if j := theJob(t, f.r, "T-0002"); j.Started.IsZero() || j.Reason != "" {
+		t.Fatalf("started %v, reason %q", j.Started, j.Reason)
+	}
+}
+
 func TestLocalCIResultAdoptedOnStart(t *testing.T) {
 	f, dir := jobFake(t)
 	f.r.gated(f.run)

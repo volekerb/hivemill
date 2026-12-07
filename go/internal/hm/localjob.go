@@ -57,6 +57,11 @@ type ciJob struct {
 	StartLost bool `json:",omitempty"`
 	// Main: the project whose main head this job tests (mainci.go); it has no run
 	Main string `json:",omitempty"`
+	// Reason: why the last scheduling look did not start this queued job; empty once it starts
+	Reason string `json:",omitempty"`
+	// Seen: what the last scheduling look found of a started job: "" (running), jobDone or jobUnknown. health reads it
+	// instead of asking the job's machine.
+	Seen string `json:",omitempty"`
 }
 
 const (
@@ -65,6 +70,8 @@ const (
 	jobDone    = "done"
 	jobGone    = "gone"
 	jobFailed  = "failed"
+	// jobUnknown: the job's state could not be read, so it holds its slot
+	jobUnknown = "unknown (counted as running)"
 )
 
 // ciWrapper runs gate_cmd ($1) and then puts its exit code in $2. The lock on fd 3 is the wrapper's alone: gate_cmd and
@@ -238,7 +245,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 	_ = os.Remove(result)
 	_ = os.Remove(filepath.Join(j.Dir, "pid"))
 	// recorded as started before the launch: a daemon that dies in between must not start a second copy beside it
-	j.Started, j.PID, j.StartLost = time.Now(), 0, false
+	j.Started, j.PID, j.StartLost, j.Reason, j.Seen = time.Now(), 0, false, "", ""
 	if err := r.saveCIJob(j); err != nil {
 		return fail("%v", err)
 	}
@@ -432,13 +439,21 @@ func (r *Runner) scrubJobLog(j *ciJob) {
 // unreachable is not asked again in this look. The caller holds the lock.
 func (r *Runner) scheduleCIJobs() map[string]error {
 	errs := map[string]error{}
-	running := map[string]int{}
+	running := map[string][]string{} // machine -> the tasks that hold its slots
 	down := map[string]error{}
 	var queued []*ciJob
 	mainBusy := map[string]bool{} // at most one main job per project runs
-	unknown := func(j *ciJob, err error) {
-		running[j.Machine]++ // unknown counts as running
+	holds := func(j *ciJob, seen string) {
+		name := j.Task
+		if seen == jobUnknown {
+			name += " " + jobUnknown
+		}
+		running[j.Machine] = append(running[j.Machine], name)
 		mainBusy[j.Main] = true
+		r.noteCIJob(j, j.Reason, seen)
+	}
+	unknown := func(j *ciJob, err error) {
+		holds(j, jobUnknown) // unknown counts as running
 		errs[j.key()] = err
 		if j.Machine != "" {
 			down[j.Machine] = err
@@ -466,14 +481,15 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		switch st {
 		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
-			if r.requeueTimedOut(j, rc) && j.Started.IsZero() {
+			if !r.requeueTimedOut(j, rc) {
+				r.noteCIJob(j, j.Reason, jobDone)
+			} else if j.Started.IsZero() {
 				queued = append(queued, j)
 			}
 		case jobRunning:
 			limit := time.Duration(j.LimitS) * time.Second
 			if time.Since(j.Started) < limit {
-				running[j.Machine]++
-				mainBusy[j.Main] = true
+				holds(j, "")
 				continue
 			}
 			// Persist the timeout before killing: a lost reply must not reset its retry budget.
@@ -528,10 +544,17 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	for _, j := range queued {
 		if err := down[j.Machine]; err != nil {
 			errs[j.key()] = err
+			r.noteCIJob(j, "machine down: "+err.Error(), "")
 			continue
 		}
 		limit := r.localCIJobs(j.Machine)
-		if running[j.Machine] >= limit || (j.Main != "" && mainBusy[j.Main]) {
+		if n := len(running[j.Machine]); n >= limit {
+			r.noteCIJob(j, fmt.Sprintf("slots full on %s: %d/%d running (%s)", machineName(j.Machine), n, limit,
+				strings.Join(running[j.Machine], ", ")), "")
+			continue
+		}
+		if j.Main != "" && mainBusy[j.Main] {
+			r.noteCIJob(j, "main job busy for "+j.Main, "")
 			continue
 		}
 		if err := r.startCIJob(j); err != nil {
@@ -539,8 +562,10 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			errs[j.key()] = err
 			if errors.Is(err, errLocalCIMachine) {
 				down[j.Machine], j.StartLost = err, true
+				j.Reason = ciReason("machine down: " + err.Error())
 			} else {
 				j.Failed, j.StartFailed = err.Error(), true
+				j.Reason = ciReason("start failed: " + err.Error())
 				r.scrubJobLog(j)
 			}
 			_ = r.saveCIJob(j)
@@ -551,12 +576,61 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			errs[j.key()] = err
 			continue
 		}
-		if st, _, err := r.ciJobState(j); err != nil || st == jobRunning {
-			running[j.Machine]++
-			mainBusy[j.Main] = true
+		if st, _, err := r.ciJobState(j); err != nil {
+			holds(j, jobUnknown)
+		} else if st == jobRunning {
+			holds(j, "")
 		}
 	}
 	return errs
+}
+
+// noteCIJob keeps what a scheduling look found on the job's record, writing only a change. It is only shown, so a
+// failed write changes nothing else.
+func (r *Runner) noteCIJob(j *ciJob, reason, seen string) {
+	reason = ciReason(reason)
+	if j.Reason == reason && j.Seen == seen {
+		return
+	}
+	j.Reason, j.Seen = reason, seen
+	if err := r.saveCIJob(j); err != nil {
+		r.printf("%s: %v\n", j.Task, err)
+	}
+}
+
+func ciReason(s string) string { return strings.Join(strings.Fields(ScrubSecrets(s)), " ") }
+
+func machineName(machine string) string { return or(machine, "this machine") }
+
+// CIQueue is one line for each local CI job that is queued or running, as of the last scheduling look. It asks no other
+// machine, so it answers at once when one is down.
+func (r *Runner) CIQueue(now time.Time) []string {
+	var out []string
+	for _, j := range r.ciJobs() {
+		state, since, reason := jobRunning, j.Started, ""
+		switch {
+		case j.Failed != "" && !j.StartFailed:
+			continue
+		case j.Dropped:
+			state = jobUnknown
+			if since.IsZero() {
+				since = j.Queued
+			}
+		case j.StartFailed || j.Started.IsZero():
+			state, since, reason = jobQueued, j.Queued, ": "+or(j.Reason, "not looked at yet")
+		case j.Seen == jobUnknown:
+			state = jobUnknown
+		case j.Seen == jobDone:
+			continue
+		case j.Machine == "": // this machine's files are cheap to read, and newer than the last look
+			if st, _, err := r.ciJobState(j); err != nil || st != jobRunning {
+				continue
+			}
+		}
+		out = append(out, fmt.Sprintf("local CI: %s on %s %s %s%s", j.Task, machineName(j.Machine), state,
+			now.Sub(since).Round(time.Second), reason))
+	}
+	return out
 }
 
 // localCIFallbackJobs is the slot count of a machine that auto could not read.

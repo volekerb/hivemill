@@ -390,6 +390,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "health":
 		ok, age := r.Health(time.Now())
 		fmt.Fprintf(stdout, "last good pass %s ago; drain %v\n", age.Round(time.Second), r.Draining())
+		for _, l := range r.CIQueue(time.Now()) {
+			fmt.Fprintln(stdout, l)
+		}
 		if b := r.BossHealth(); b != "" {
 			fmt.Fprintln(stdout, b)
 		}
