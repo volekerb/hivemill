@@ -18,7 +18,7 @@ var (
 	// "skipped", which also describe behaviour ("the hook does not run twice", "checks are skipped for docs"), so their
 	// prefix is checked (notRunDescribeRe).
 	notRunRe = regexp.MustCompile(`(?i)\b(?:(not\s+(?:been\s+)?(?:run|executed))|(?:was|were)n['’]?t\s+(?:been\s+)?(?:run|executed)|` +
-		`(?:has|have)(?:\s*n['’]?t|\s+not|\s+never)\s+been\s+(?:run|executed)|failed\s+to\s+(?:run|execute)|` +
+		`(?:has|have)(?:\s*n['’]?t|\s+not|\s+never)\s+(?:been\s+)?(?:run|executed)|failed\s+to\s+(?:run|execute)|` +
 		`never\s+(?:been\s+)?(?:run|executed)|could\s*n(?:o|['’])?t\s+(?:be\s+)?(?:run|executed?)|` +
 		`can(?:\s*no|['’])t\s+(?:be\s+)?(?:run|executed?)|unable\s+to\s+(?:be\s+)?(?:run|executed?)|` +
 		`did\s*n(?:o|['’])t\s+(?:run|execute)|(?:was|were)(?:\s*n['’]?t|\s+not)\s+able\s+to\s+(?:run|execute)|(skipped)|` +
@@ -30,19 +30,26 @@ var (
 		`(?:do|does|need|to|get|gets)\s+)$`)
 	// fixedRe in the clause tells of a not-run that is over ("criterion 3 previously failed to run", "skipped before, now
 	// runs").
-	fixedRe = regexp.MustCompile(`(?i)\b(?:previously|earlier|initially|formerly|originally|at\s+first)\b|` +
-		`\bnow\s+(?:runs?|pass(?:es)?|passed)\b`)
+	// The time word comes before the phrase, "now runs" after it. bugRe before the phrase tells of the bug a PR fixes
+	// ("fixes a bug where required checks were skipped", "before this change, ... was never executed").
+	fixedRe = regexp.MustCompile(`(?i)\b(?:previously|earlier|initially|formerly|originally|at\s+first)\b`)
+	nowRe   = regexp.MustCompile(`(?i)\bnow\s+(?:runs?|pass(?:es)?|passed)\b`)
+	bugRe   = regexp.MustCompile(`(?i)\bbug\s+where\b|\bfix(?:es|ed)?\s+(?:a|the)\s+\w+\s+where\b|\bbefore\s+this\s+(?:change|fix|pr)\b|\bused\s+to\b`)
 	// manualRe names a manual: criterion without its number ("the manual criterion was not run").
 	manualRe = regexp.MustCompile(`(?i)\bmanual:?\s+(?:acceptance\s+)?criteri`)
 	// subCountRe is a count of skipped subtests ("12 passed, 1 skipped", "skipped 2 subtests"): with a pass in the
 	// same clause it reports a test run, not a check left out.
-	subCountRe      = regexp.MustCompile(`(?i)\b\d+\s+(?:` + countWords + `\s+)?(?:were\s+)?$`)
+	subCountRe = regexp.MustCompile(`(?i)(?:\b\d+\s+` + countWords + `\s+(?:were\s+)?|\bpass(?:ed|es)?\s*[,;/]\s*\d+\s+)$`)
+	// otherCritRe names a criterion: a pass after a skip shows that criterion passing, not the skipped one.
+	otherCritRe = regexp.MustCompile(`(?i)\bcriteri(?:on|a)\s*#?\d`)
+	// zeroRe ends a prefix that makes a pass word count nothing ("0 passed").
+	zeroRe          = regexp.MustCompile(`(?i)\b0\s+(?:` + countWords + `\s+)?$`)
 	subCountAfterRe = regexp.MustCompile(`(?i)^\s*\d+\s+` + countWords + `\b`)
 	// pendingRe follows a phrase that is still to be done ("criterion 3 not run yet"): mid-work, not an admission.
 	pendingRe = regexp.MustCompile(`(?i)^\s*yet\b`)
 	// reportedRe in the clause before the phrase makes it reported speech ("admits a check was not run"); condRe opens a
 	// conditional clause ("if go is missing, ..."; "when a check was not run, the gate holds").
-	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether|reported|reports?)\b`)
+	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether|reported)\b`)
 	condRe     = regexp.MustCompile(`(?i)^\s*(?:if|when|unless|once)\b`)
 	// skipCountRe ends a prefix that makes "skipped" a count or a denial ("0 skipped", "312 tests, 0 skipped", "nothing
 	// skipped", "nothing was skipped"). Only a zero counts: "criterion 3 skipped", "criteria 2, 3 skipped", "proof 3
@@ -50,7 +57,8 @@ var (
 	// A clause that opens with the denial denies whatever it names ("No required checks were skipped", "None of the
 	// criteria were skipped").
 	skipCountRe = regexp.MustCompile(`(?i)(?:\b(?:no|none|nothing|zero)\s+(?:` + countWords + `\s+)?|(?:^|[,(:;/|-]\s*)0\s+(?:` +
-		countWords + `\s+)?|\b0\s+` + countWords + `\s+|^\s*(?:no|none|nothing)\b[^,;]*\s)(?:(?:was|were|got|been)\s+)?$`)
+		countWords + `\s+)?|\b0\s+` + countWords + `\s+|^\s*(?:(?:no|none)\s+(?:of\s+the\s+)?(?:(?:required|acceptance)\s+)?(?:criteri\w*|checks?|tests?|proofs?)\b|` +
+		`nothing\s+(?:in|from|of)\b)[^,;]*\s)(?:(?:was|were|got|been)\s+)?$`)
 	// skipCountAfterRe follows "skipped" with its count ("skipped: 0", "skipped=0", "skipped 0", "skipped: none").
 	skipCountAfterRe = regexp.MustCompile(`(?i)^\s*(?:[:=]\s*(?:0|none|nothing)|0)\b`)
 	// notRunReasonRe follows the phrase with why it was so: a past event ("is skipped: guard refusal", "is not run: go is
@@ -139,7 +147,7 @@ func admitsNotRun(prose string, inDetails bool) bool {
 		}
 		switch {
 		case reportedRe.MatchString(before), condRe.MatchString(before), pendingRe.MatchString(prose[m[1]:]),
-			fixedRe.MatchString(prose):
+			fixedRe.MatchString(prose[:m[0]]), nowRe.MatchString(prose[m[1]:]), bugRe.MatchString(prose[:m[0]]):
 			continue
 		// "does not run", "are skipped for docs", ...; but "is skipped: guard refusal" gives why, so it happened
 		case (m[2] >= 0 || m[4] >= 0) && !notRunReasonRe.MatchString(prose[m[1]:]) && notRunDescribeRe.MatchString(before):
@@ -148,10 +156,11 @@ func admitsNotRun(prose string, inDetails bool) bool {
 			continue
 		case m[4] >= 0 && negatedRe.MatchString(before): // "criterion 3 was not skipped"
 			continue
-		case m[4] >= 0 && (subCountRe.MatchString(before) || subCountAfterRe.MatchString(prose[m[1]:])) &&
+		case m[4] >= 0 && (subCountRe.MatchString(prose[:m[0]]) || subCountAfterRe.MatchString(prose[m[1]:])) &&
 			passes(expectRe.ReplaceAllString(prose, " ")):
 			continue // "criterion 3: 12 passed, 1 skipped"
-		case m[4] >= 0 && inDetails && passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
+		case m[4] >= 0 && inDetails && !otherCritRe.MatchString(prose[m[1]:]) &&
+			passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
 			continue // passing evidence after the skip: "3. cmd: ... => 0: skipped the cache warm-up, passed"
 		}
 		return true
@@ -162,7 +171,7 @@ func admitsNotRun(prose string, inDetails bool) bool {
 // passes: the clause shows a pass that is not negated ("could not pass" is no pass).
 func passes(prose string) bool {
 	for _, m := range passRe.FindAllStringIndex(prose, -1) {
-		if !negatedRe.MatchString(prose[:m[0]]) {
+		if !negatedRe.MatchString(prose[:m[0]]) && !zeroRe.MatchString(prose[:m[0]]) {
 			return true
 		}
 	}
@@ -173,6 +182,11 @@ func passes(prose string) bool {
 // orig the clause as written; walk is the number of the acceptance-walk line, which names the line's first clause and
 // any clause that names a check. A manual: criterion is left to the reviewer: saying it was not run is no admission.
 func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, orig string) string {
+	if walk != "" && first && inDetails { // the walk line's own criterion, before any other it names
+		if c := criterionCheck(crit, walk); c != "" {
+			return c
+		}
+	}
 	var named []string // the first subject that is not a numbered criterion
 	for _, m := range notRunSubjectRe.FindAllStringSubmatch(prose, -1) {
 		switch {
@@ -190,11 +204,6 @@ func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, 
 	}
 	// the acceptance walk sits in <details>; a numbered list elsewhere names a criterion only next to its cmd:/test:
 	if walk != "" && named != nil && (inDetails || strings.HasSuffix(named[0], ":")) {
-		if c := criterionCheck(crit, walk); c != "" {
-			return c
-		}
-	}
-	if walk != "" && first && inDetails {
 		if c := criterionCheck(crit, walk); c != "" {
 			return c
 		}
