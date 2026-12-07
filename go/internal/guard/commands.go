@@ -817,6 +817,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if err := a.factoryUnit(name, rest, assigns); err != nil {
 		return err
 	}
+	if err := a.taskHivemill(name, rest); err != nil {
+		return err
+	}
 	if a.Role == researcherRole && !a.HQ {
 		if err := a.researcherCmd(name, rest); err != nil {
 			return err
