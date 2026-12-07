@@ -120,7 +120,7 @@ html { scrollbar-color:var(--line) transparent; }
 .side .screens a { padding-left:34px; }
 .screens .ico { position:absolute; left:10px; top:8px; width:16px; height:16px; color:var(--text-2); pointer-events:none; }
 .screens a:hover + .ico { color:var(--text); }
-.screens a[aria-current="page"] + .ico { color:var(--text); }
+.screens a[aria-current] + .ico { color:var(--text); }
 .ico { fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .mach { margin-top:auto; padding-bottom:var(--sp3); border-top:1px solid var(--border); }
 .mc { padding:var(--sp1) var(--sp4) 6px; font-variant-numeric:tabular-nums; font-size:var(--t-s); }
@@ -701,10 +701,9 @@ svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .errsum a { display:inline-flex; align-items:center; min-height:24px; color:var(--bad); text-decoration:underline; }
 form.inline { display:inline; margin:0; }
 
-/* Home (obs_home.go): the needs-you inbox with its answers in place, the agents strip, usage meters with their stop
-   as a drawn tick, and what shipped. The whole question stays visible; an action is a POST form (signed in only). */
-.homelead { margin:var(--sp5) 0 0; }
-.inbox, .hagents, .hgrid, .ov { margin-top:var(--sp4); }
+/* Home (obs_home.go): one attention queue, compact current work and usage. Long ordinary questions disclose
+   their complete text; approval context stays visible. Agent detail and shipping history live in their tabs. */
+.inbox, .hagents, .home-work { margin-top:var(--sp4); }
 .inbox .signin { margin:0; padding:var(--sp3) var(--sp4); border-bottom:1px solid var(--divider); color:var(--text-2); font-size:var(--t-s); max-width:none; }
 .inbox > .empty, .hagents > .empty { margin:0; padding:var(--sp3) var(--sp4); }
 .ibx { list-style:none; margin:0; padding:0; }
@@ -716,19 +715,29 @@ form.inline { display:inline; margin:0; }
 .ibx .age { color:var(--accent-text); font-weight:600; }
 .ibx .why { margin:0; color:var(--warn); font-weight:500; }
 .qtext { margin:0; max-width:72ch; white-space:pre-wrap; overflow-wrap:anywhere; }
+.ibx .qpreview { white-space:normal; }
+.ibx .question-context { margin:0; }
+.ibx .question-context > .qtext { margin-top:var(--sp2); }
 .iact { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2); }
 .iact .whynot { color:var(--text-2); font-size:var(--t-s); }
 details.answer { flex-basis:100%; }
 details.answer form { display:grid; gap:var(--sp2); max-width:72ch; margin-top:var(--sp2); }
 details.answer label { font-weight:500; }
 details.answer button { justify-self:start; }
-.hagents .roles { display:flex; flex-wrap:wrap; gap:var(--sp2) var(--sp5); margin:0; }
-.hagents .roles div { display:flex; align-items:center; gap:var(--sp2); }
-.hagents .roles dt { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
-.hagents .roles dd { margin:0; }
+.hagents .roles, .home-work .roles { display:flex; flex-wrap:wrap; gap:var(--sp2) var(--sp5); margin:0; }
+.hagents .roles div, .home-work .roles div { display:flex; align-items:center; gap:var(--sp2); }
+.hagents .roles dt, .home-work .roles dt { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
+.hagents .roles dd, .home-work .roles dd { margin:0; }
 .hagents .scroll { border-top:1px solid var(--divider); }
 .hagents td.wrap { min-width:220px; color:var(--text-2); font-size:var(--t-s); }
-.hgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:var(--sp4); align-items:start; }
+.home-work .shh { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp3); }
+.home-work h2 { margin:0; }
+.home-work .shh a { margin-left:auto; font-size:var(--t-s); }
+.home-work .work-counts { display:flex; flex-wrap:wrap; gap:var(--sp3) var(--sp5); margin:var(--sp3) 0; }
+.home-work .work-counts div { display:flex; gap:var(--sp2); align-items:baseline; }
+.home-work .work-counts dt { color:var(--text-2); }
+.home-work .work-counts dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.home-work .note { margin:var(--sp2) 0 0; }
 .hmeters { display:grid; gap:var(--sp3); }
 .hmeters .meter .k { color:var(--text-2); font-size:var(--t-s); font-weight:500; }
 .hmeters .meter .val { font-size:var(--t-s); text-align:right; }
@@ -751,7 +760,7 @@ svg.tick line { stroke:var(--text); stroke-width:2; vector-effect:non-scaling-st
 .hconfirm .frow { padding:var(--sp3) 0; }
 .hconfirm .acts { display:flex; gap:var(--sp2); margin:var(--sp2) 0 0; }
 @media (max-width:900px) {
-  .iact .btn, .iact button, details.answer > summary { min-height:36px; }
+  .iact .btn, .iact button, details.answer > summary, .ibx .question-context > summary { min-height:36px; }
   .hmeters .meter { grid-template-columns:minmax(0,1fr) max-content; }
   .hmeters .meter .mbar, .hmeters .meter .nobar { grid-column:1 / -1; grid-row:2; }
   .hmeters .meter .sub { grid-column:1 / -1; text-align:left; }
@@ -890,4 +899,34 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
   .hub-need-context { flex-direction:row; flex-wrap:wrap; align-items:baseline; gap:var(--sp1) var(--sp2); }
   .hub-need-context span:last-child:not(:nth-child(2)) { flex-basis:100%; }
   .hub-need-actions { flex-direction:row; flex-wrap:wrap; align-items:center; }
+}
+
+/* Four primary destinations; factory/project scope stays before content at every size. */
+.scope-choice { margin:var(--sp2) var(--sp3) var(--sp3); }
+.scope-choice > summary { min-height:44px; display:flex; align-items:center; padding:var(--sp2); overflow-wrap:anywhere; font-size:var(--t-m); font-weight:500; }
+.scope-choice nav { padding-top:var(--sp2); }
+.scope-help { padding:0 var(--sp4); color:var(--text-2); font-size:var(--t-s); }
+.machine-status { margin-top:auto; padding:var(--sp3) 0; border-top:1px solid var(--border); }
+.machine-status > summary { margin:0 var(--sp4); min-height:36px; display:flex; align-items:center; font-size:var(--t-s); color:var(--text-2); }
+.machine-status .mach { margin:0; border:0; }
+.section-nav { display:flex; flex-wrap:wrap; gap:var(--sp2); padding:var(--sp2) var(--gut); border-bottom:1px solid var(--border); }
+.section-nav a { display:inline-flex; align-items:center; min-height:36px; padding:var(--sp1) var(--sp3); color:var(--text-2); border-radius:var(--r2); font-size:var(--t-m); }
+.section-nav a[aria-current] { color:var(--text); background:var(--selected); font-weight:500; }
+@media (max-width:900px) {
+  .scope-choice { order:1; margin:0 var(--gut); }
+  .screens { order:2; }
+  .side .screens > ul { display:flex; width:100%; justify-content:space-between; }
+  .side .screens a { min-height:44px; }
+  .side .screens .ico { top:14px; }
+  .scope-choice nav { max-height:60vh; overflow:auto; }
+  .scope-choice nav a { min-height:44px; }
+  .scope-help { order:2; margin:0 var(--gut) var(--sp2); padding:0; }
+  .machine-status { order:4; margin:var(--sp4) var(--gut); }
+  .section-nav { gap:var(--sp1); }
+  .section-nav a { min-height:44px; padding-inline:var(--sp2); }
+}
+
+.scope-choice > summary:hover, .machine-status > summary:hover, .section-nav a:hover { background:var(--selected); text-decoration:none; }
+@media (max-width:900px) {
+  .machine-status > summary { min-height:44px; }
 }

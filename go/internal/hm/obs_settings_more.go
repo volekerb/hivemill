@@ -13,15 +13,16 @@ import (
 
 // settingsExt is the part of a /settings page these three pages add to consoleView.
 type settingsExt struct {
-	Signed   bool
-	CSRF     string
-	Flash    string
-	FlashBad bool
-	Err      string // a form error shown at the top (the field's error shows under the field too)
-	Confirm  *settingsConfirm
-	Guard    *guardPage
-	Keys     *keysPage
-	Notify   *notifyPage
+	Navigation settingsNavigation // shared with the enclosing console view
+	Signed     bool
+	CSRF       string
+	Flash      string
+	FlashBad   bool
+	Err        string // a form error shown at the top (the field's error shows under the field too)
+	Confirm    *settingsConfirm
+	Guard      *guardPage
+	Keys       *keysPage
+	Notify     *notifyPage
 }
 
 // settingsConfirm restates a change before it is made: what it is, old and new, and its effect.
@@ -45,7 +46,7 @@ func settingsDone(w http.ResponseWriter, req *http.Request, page, flash string) 
 		http.SetCookie(w, &http.Cookie{Name: settingsFlashCookie, Value: flash, Path: "/settings", MaxAge: 300, HttpOnly: true,
 			SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
 	}
-	http.Redirect(w, req, page, http.StatusSeeOther)
+	settingsRedirect(w, req, page)
 }
 
 // takeMoreFlash reads and clears the flash cookie, as its sentence.
