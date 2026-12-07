@@ -98,7 +98,8 @@ func absPath(p string) string {
 	return p
 }
 
-var goVersionRe = regexp.MustCompile(`\bgo1\.(\d+)`)
+// goVersionRe reads the version from the `go version` line only, not from a warning go printed before it.
+var goVersionRe = regexp.MustCompile(`(?m)^go version (?:devel )?go1\.(\d+)`)
 
 // checkGoVersion returns one fix line when `go version` output names a go older than goMinMinor. A version it
 // cannot read (a devel build) passes.

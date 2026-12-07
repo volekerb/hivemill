@@ -400,16 +400,18 @@ func checkPrereqs(c *Ctx) error {
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if cands, err := c.host.LookGo(); err != nil {
-		missing = append(missing, "go")
-		hints = append(hints, err.Error())
-	} else if goBin, _, err := pickGo(cands, func(argv []string) (int, string) {
-		return c.read(argv, 60*time.Second)
-	}); err != nil {
-		missing = append(missing, "go")
-		hints = append(hints, err.Error())
-	} else {
-		c.goBin = goBin
+	if c.goBin == "" { // an earlier call already found and checked go: do not probe every go again
+		if cands, err := c.host.LookGo(); err != nil {
+			missing = append(missing, "go")
+			hints = append(hints, err.Error())
+		} else if goBin, _, err := pickGo(cands, func(argv []string) (int, string) {
+			return c.read(argv, 60*time.Second)
+		}); err != nil {
+			missing = append(missing, "go")
+			hints = append(hints, err.Error())
+		} else {
+			c.goBin = goBin
+		}
 	}
 	if len(missing) > 0 {
 		return stopf(3, "missing: %s. Run this yourself, then re-run the installer:\n  %s", strings.Join(missing, ", "), strings.Join(hints, "\n  "))
