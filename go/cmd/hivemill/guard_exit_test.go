@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"factory/go/internal/guard"
 )
 
 // guardRun runs `hivemill guard args...` through Main with stdin and returns the exit code and all output.
@@ -18,6 +20,7 @@ func guardExitEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("FACTORY_ROLE", "") // never the evaluator home check
 	t.Setenv("HIVEMILL_COORDINATOR", "off")
+	t.Cleanup(func() { guard.SetLiveHome("") }) // runGuard sets the guard's live home to this temp dir
 	return t.TempDir()
 }
 
@@ -51,8 +54,10 @@ func TestGuardBlockedExitByHand(t *testing.T) {
 		{"", []string{"--home", home, "--role", "coder", "sudo", "id"}},
 		{"", []string{"--home", home, "--role", "coder", "--", "sudo id"}},
 		{"sudo id\n", []string{"--home", home, "--role", "coder"}},
-		{"", nil},
-		{blockedBash, []string{"--role", "coder"}},
+		{"sudo id\n", []string{"--home", home, "--hq"}},
+		{`"sudo id"`, []string{"--home", home, "--role", "coder"}},
+		{"", nil}, // no --home: the usage error blocks
+		{blockedBash, []string{"--role", "coder"}}, // no --home: the usage error blocks
 	} {
 		if code, _, errs := guardRun(t, c.stdin, c.args...); code == 0 || !strings.Contains(errs, "block") {
 			t.Errorf("%q %v: exit %d, stderr %q; want non-zero and a block", c.stdin, c.args, code, errs)
@@ -71,12 +76,17 @@ func TestGuardBlockedExitCursorAnswer(t *testing.T) {
 		}
 		args := []string{"--home", home, "--cursor-adapter", "--role", "coder", "--event", event}
 		code, out, errs := guardRun(t, payload, args...)
-		if code != 2 || !strings.HasPrefix(out, `{"permission": "deny", "agent_message": "worker-guard: blocked`) ||
-			!strings.Contains(out+errs, "blocked") {
+		if code != 2 || !strings.HasPrefix(out, `{"permission": "deny"`) || !strings.Contains(out+errs, "blocked") {
 			t.Errorf("%s deny: exit %d, stdout %q, stderr %q; want 2 and the deny answer", event, code, out, errs)
 		}
 	}
-	code, out, errs := guardRun(t, `{"command":"echo ok","cwd":"/tmp"}`,
+	// --cursor-adapter after --role: it was read as Claude hook mode, and the Cursor payload was allowed with exit 0.
+	code, out, errs := guardRun(t, `{"command":"sudo id","cwd":"/tmp"}`,
+		"--home", home, "--role", "coder", "--cursor-adapter", "--event", "beforeShellExecution")
+	if code != 2 || !strings.HasPrefix(out, `{"permission": "deny"`) || !strings.Contains(out+errs, "blocked") {
+		t.Errorf("late --cursor-adapter deny: exit %d, stdout %q, stderr %q; want 2 and the deny answer", code, out, errs)
+	}
+	code, out, errs = guardRun(t, `{"command":"echo ok","cwd":"/tmp"}`,
 		"--home", home, "--cursor-adapter", "--role", "coder", "--event", "beforeShellExecution")
 	if code != 0 || strings.TrimSpace(out) != `{"permission": "allow"}` {
 		t.Errorf("allow: exit %d, stdout %q, stderr %q; want 0 and the allow answer", code, out, errs)
@@ -85,11 +95,35 @@ func TestGuardBlockedExitCursorAnswer(t *testing.T) {
 
 func TestGuardBlockedExitCursorDenyParse(t *testing.T) {
 	for in, want := range map[string]bool{
-		`{"permission": "deny", "agent_message": "x"}` + "\n": true,
-		`{"permission": "allow"}` + "\n":                      false,
-		"":                                                    false,
-		"usage: x\n":                                          false,
-		`{"hookSpecificOutput": {}}`:                          false,
+		`{"permission": "deny", "agent_message": "x"}` + "\n":            true,
+		`{"permission": "deny", "agent_message": "x"}` + "\nmore text\n": true,
+		`{"permission": "allow"}` + "\n":                                 false,
+		"":                                                               false,
+		"usage: x\n":                                                     false,
+		`{"hookSpecificOutput": {}}`:                                     false,
+	} {
+		if got := cursorDeny([]byte(in)); got != want {
+			t.Errorf("cursorDeny(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestGuardBlockedExitModeFirst(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"--role", "coder", "--cursor-adapter", "--event", "x"}, []string{"--cursor-adapter", "--role", "coder", "--event", "x"}},
+		{[]string{"--cursor-adapter", "--role", "coder"}, []string{"--cursor-adapter", "--role", "coder"}},
+		{[]string{"--hq", "--boss-inbox"}, []string{"--boss-inbox", "--hq"}},
+		{[]string{"--role", "coder"}, []string{"--role", "coder"}},
+	} {
+		if got := guardModeFirst(append([]string(nil), c.in...)); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("guardModeFirst(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestGuardBlockedExitCursorDenyParseCase(t *testing.T) {
+	for in, want := range map[string]bool{
+		`{"Permission": "deny"}`: false, // not the adapter's answer
 	} {
 		if got := cursorDeny([]byte(in)); got != want {
 			t.Errorf("cursorDeny(%q) = %v, want %v", in, got, want)

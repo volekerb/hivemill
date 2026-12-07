@@ -45,12 +45,24 @@ func cmdGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return code
 }
 
-// cursorDeny is true for a Cursor adapter answer that denies the call.
+// cursorDeny is true for a Cursor adapter answer that denies the call: its first line starts with the deny answer
+// (the prefix roles/hooks/cursor-guard-adapter matches too), whatever follows it.
 func cursorDeny(out []byte) bool {
-	var answer struct {
-		Permission string `json:"permission"`
+	first, _, _ := bytes.Cut(bytes.TrimLeft(out, " \t\r\n"), []byte("\n"))
+	return bytes.HasPrefix(first, []byte(`{"permission": "deny"`))
+}
+
+// guardModeFirst moves the mode flags --cursor-adapter and --boss-inbox to the front of the guard arguments: HookMain
+// reads them only right after --py-hook PATH, and a mode flag further on silently fell back to Claude hook mode, where
+// a Cursor payload without tool_name was allowed with exit 0 (T-2332).
+func guardModeFirst(rest []string) []string {
+	for i, a := range rest {
+		if i > 0 && (a == "--cursor-adapter" || a == "--boss-inbox") {
+			out := append([]string{a}, rest[:i]...)
+			return append(out, rest[i+1:]...)
+		}
 	}
-	return json.Unmarshal(bytes.TrimSpace(out), &answer) == nil && answer.Permission == "deny"
+	return rest
 }
 
 // runGuard is the guard run of cmdGuard, its output written to stdout as it is.
@@ -73,7 +85,7 @@ func runGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 		return 2
 	}
 	if releaseRefused(home, raw) {
-		fmt.Fprintln(stderr, "hivemill guard: App Store release refused: the owner has not answered release build N for this build")
+		fmt.Fprintln(stderr, "hivemill guard: blocked: App Store release refused: the owner has not answered release build N for this build")
 		return 2
 	}
 	stdin = bytes.NewReader(raw)
@@ -86,7 +98,7 @@ func runGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 	// The repo layout under the home: the checkout the hook belongs to is the home (its ci/scrub_allowlist.txt for a
 	// push check). The shell shim is only a checkout marker; HookMain never executes it.
 	py := filepath.Join(home, "roles", "hooks", "worker-guard")
-	return guard.HookMain(append([]string{"--py-hook", py}, rest...), stdin, stdout, stderr)
+	return guard.HookMain(append([]string{"--py-hook", py}, guardModeFirst(rest)...), stdin, stdout, stderr)
 }
 
 // releaseRefused is true for a Bash call that submits or releases to the App Store while the home's DB holds no owner
