@@ -706,12 +706,10 @@ func stepClone(c *Ctx) (string, error) {
 
 func stepLink(c *Ctx) (string, error) {
 	installSkills(c)
-	if c.goBin == "" { // prereqs normally found it already
-		goBin, err := c.host.LookGo()
-		if err != nil {
+	if c.goBin == "" { // prereqs normally found and checked it already
+		if err := checkPrereqs(c); err != nil {
 			return "", err
 		}
-		c.goBin = goBin
 	}
 	for _, name := range builtBinaries { // both build before either is linked
 		argv := goCmd(c.goBin, "build", "-o", filepath.Join(c.fh, "bin", name), "./cmd/"+name)
