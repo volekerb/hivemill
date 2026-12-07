@@ -10,7 +10,7 @@ Your environment tells you who you are: `$FACTORY_AGENT` (your name) and `$FACTO
 - Every goal, plan, task, message, verdict, report and decision is read and written through the `hivemill` CLI (`hivemill --help`). That is the only source of truth.
 - Never write factory state into Claude auto-memory, CLAUDE.md, scratch notes or chat-only replies. Anything that is not in the DB is lost when your pane closes.
 - `~/factory/exports/` and `~/factory/state/` are generated from the DB every minute. Editing them changes nothing. Never touch `db/factory.db` directly (no `sqlite3`).
-- Long text (specs, plans, report bodies): pass `-` and a heredoc, e.g. `hivemill task update T-1 --spec-file - <<'EOF' … EOF`. **Only one argument per call may be `-`.** Set a second long field with a follow-up call.
+- Long text (specs, plans, report bodies): pass `-` and a heredoc, e.g. `hivemill pr create --title '…' --body - <<'EOF' … EOF`. **Only one argument per call may be `-`.** Set a second long field with a follow-up call.
 
 ## 2. Talk through the inbox
 - `hivemill inbox` reads your unread messages. On a 📬 prompt, run it and act. Full report: `hivemill inbox --show M####`.
