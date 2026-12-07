@@ -250,7 +250,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	// an unreadable recorded PR holds the time-out for prReadWait from the first pass that cannot read it, a late pass
 	// hours past the deadline too (a PR merged by hand while the runner was down is read by the next pass), then the
 	// run fails as timed out all the same
-	r.prUnread.Delete(run.Task)
+	run.LongPRUnread = ""
 	_, _, deadline, _ := r.workDeadline(run)
 	late := deadline.Add(3 * time.Hour)
 	for _, at := range []time.Time{late, late.Add(prReadWait - time.Minute)} {

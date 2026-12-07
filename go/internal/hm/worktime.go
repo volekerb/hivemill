@@ -53,17 +53,20 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	// push, which needs a readable state.
 	settled, known := r.prSettled(run, false)
 	if known {
-		r.prUnread.Delete(run.Task)
+		run.LongPRUnread = ""
 	}
 	if settled {
 		return false
 	}
 	if !known {
-		first, _ := r.prUnread.LoadOrStore(run.Task, now)
-		if now.Before(first.(time.Time).Add(prReadWait)) {
+		first, err := time.Parse(time.RFC3339, run.LongPRUnread)
+		if err != nil {
+			first, run.LongPRUnread = now, now.Format(time.RFC3339)
+		}
+		if now.Before(first.Add(prReadWait)) {
+			r.printf("%s: time-out held: the state of %s cannot be read\n", run.Task, run.PRURL)
 			return true
 		}
-		r.prUnread.Delete(run.Task)
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
 	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like
