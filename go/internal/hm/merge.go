@@ -289,6 +289,7 @@ func (r *Runner) Merge(run *Run) {
 		r.fail(run, "eval run reached the merge step: refused, eval runs are never merged")
 		return
 	}
+	prev := run.MergeHold // the last pass's hold: a failure that repeats is not passing
 	in, pr, err := r.gatherMerge(run)
 	if err != nil {
 		run.MergeHold = err.Error()
@@ -343,14 +344,19 @@ func (r *Runner) Merge(run *Run) {
 			if d.Action == "merge" {
 				approved, why, retry = r.limitsApproved(run, in.Head, limits)
 			}
-			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it again
-				run.MergeHold = "hold: cannot check the owner's approval yet: " + retry.Error()
-				return
+			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
+				const wait = "hold: cannot check the owner's approval yet: "
+				if !strings.HasPrefix(prev, wait) {
+					run.MergeHold = wait + retry.Error()
+					return
+				}
+				why = "the approval could not be checked on two passes in a row: " + retry.Error()
 			}
 			if !approved {
 				ha := run.HeldApproval
 				r.holdLimits(run, limits) // alerts the owner
-				r.afterApproval(run, in.Head, ha, why, false)
+				// a new approval of this head merges it when only the approval stood in the way
+				r.afterApproval(run, in.Head, ha, why, false, d.Action == "merge")
 				return
 			}
 		}
@@ -363,19 +369,22 @@ func (r *Runner) Merge(run *Run) {
 		if OwnerMerges(d.Why) {
 			ha := run.HeldApproval
 			r.hold(run, d.Why)
-			r.afterApproval(run, in.Head, ha, d.Why, true)
+			r.afterApproval(run, in.Head, ha, d.Why, true, false)
 			return
 		}
 		r.fail(run, "merge blocked: "+d.Why)
 	case "rejudge":
 		// a head another hand pushed is judged anew and the approval is never carried over to it; the runner's own refresh
-		// head (run.Head) that lost its carried verdict keeps the approval, which a merge carries over as usual
+		// head (run.Head, or one whose push reported a failure but landed: only a main merge of the approved head) that
+		// lost its carried verdict keeps the approval, which a merge carries over as usual
 		if ha := run.HeldApproval; ha != nil && in.Head != run.Head {
-			r.retireApproval(run, in.Head, ha)
+			if ok, err := r.mainMergeOnly(run, ha.Head, in.Head); err != nil || !ok {
+				r.retireApproval(run, in.Head, ha)
+			}
 		}
 		run.Head, run.State = in.Head, Gated
 	case "resume":
-		if ha := run.HeldApproval; ha != nil { // an approved held run never gets a coding session: the owner decides again
+		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
 		}
@@ -394,7 +403,7 @@ func (r *Runner) Merge(run *Run) {
 		if run.Refreshes >= limit {
 			ha := run.HeldApproval
 			r.hold(run, fmt.Sprintf("refresh limit reached (%d successful refreshes); the owner merges", run.Refreshes))
-			r.afterApproval(run, in.Head, ha, "main moved past the refresh limit", true)
+			r.afterApproval(run, in.Head, ha, "main moved past the refresh limit", true, false)
 			return
 		}
 		// before the slot: a run that cannot refresh must not take it
@@ -411,10 +420,14 @@ func (r *Runner) Merge(run *Run) {
 		if run.HeldApproval == nil {
 			return
 		}
-		if strings.HasPrefix(run.MergeHold, "refresh push failed") {
-			return // the approval stays: the next pass tries the refresh again
-		}
-		if ha := run.HeldApproval; run.Head == old { // a conflict: the owner decides again, no coding session
+		if ha := run.HeldApproval; run.Head == old {
+			// a failed push, or a failed merge that is no conflict, keeps the approval for one more try; a conflict, or the
+			// same failure on the next pass, holds the run again for the owner, with no coding session
+			label, _, _ := strings.Cut(run.MergeHold, ":")
+			passing := strings.HasPrefix(run.MergeHold, "refresh push failed") || !r.refreshConflicts(run)
+			if passing && !strings.HasPrefix(prev, label+":") {
+				return
+			}
 			r.reholdApproved(run, old, ha, "it did not refresh onto "+run.Base+": "+run.MergeHold)
 			return
 		}
@@ -556,8 +569,12 @@ func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) (ok bool,
 	if err != nil && !strings.HasPrefix(err.Error(), "no question") {
 		return false, "", err
 	}
-	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) || a.ApprovedHead != ha.Head || !sameHold(*a, ha.Hold, run.PRURL) {
+	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) || (a.ApprovedHead != ha.Head && a.ApprovedHead != head) || !sameHold(*a, ha.Hold, run.PRURL) {
 		return false, fmt.Sprintf("the approval (question #%d) no longer stands as given", ha.Ask), nil
+	}
+	if a.ApprovedHead == head { // carried over on a pass whose run record was not saved
+		ha.Head = head
+		return true, "", nil
 	}
 	if ok, err = r.mainMergeOnly(run, ha.Head, head); err != nil {
 		return false, "", err
@@ -594,12 +611,17 @@ func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
 
 // noteReask adds to the fresh question of a run held again after the owner's approval what held it, so the owner sees
 // that the question is not the one they answered and that approving again may not help until that is fixed.
-func (r *Runner) noteReask(run *Run, why string) {
+func (r *Runner) noteReask(run *Run, why string, approvable bool) {
 	s, err := r.sq()
 	if err != nil {
 		return
 	}
-	note := " Held again after your approval: " + truncate(why, 500) + ". Approving again does not merge it until that is fixed: answer with what to change, or merge or close it by hand."
+	note := " Held again after your approval: " + truncate(why, 500) + "."
+	if approvable {
+		note += " Review the current head: approving it again merges it."
+	} else {
+		note += " Approving again does not merge it until that is fixed: answer with what to change, or merge or close it by hand."
+	}
 	if _, err := s.db.Exec(`UPDATE hm_asks SET question=question || ? WHERE ref=? AND status='open'`, note, heldRef(run)); err != nil {
 		r.printf("%s: cannot add the reason to the question: %v\n", run.Task, err)
 	}
@@ -609,19 +631,20 @@ func (r *Runner) noteReask(run *Run, why string) {
 // tells the owner why in the log, the task events and the alert: the fresh question reads as the one they answered.
 func (r *Runner) reholdApproved(run *Run, head string, ha *HeldApproval, why string) {
 	r.hold(run, ha.Hold)
-	r.afterApproval(run, head, ha, why, true)
+	r.afterApproval(run, head, ha, why, true, false)
 }
 
 // afterApproval tells the owner that a run they approved (ha; nil = none) is held again and why: the log, the task
-// events, the fresh question and, unless the hold alerted already, the owner alert.
-func (r *Runner) afterApproval(run *Run, head string, ha *HeldApproval, why string, alert bool) {
+// events, the fresh question and, unless the hold alerted already, the owner alert. approvable says that a new approval
+// of the current head would merge it.
+func (r *Runner) afterApproval(run *Run, head string, ha *HeldApproval, why string, alert, approvable bool) {
 	if ha == nil {
 		return
 	}
 	r.printf("%s: the approved held run is held again (%s), asking again\n", run.Task, why)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-reasked", "held again after the owner's approval: "+why)
 	if r.reaskApproval(run, head, ha) {
-		r.noteReask(run, why)
+		r.noteReask(run, why, approvable)
 	}
 	if alert {
 		r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you again after your approval: %s. PR %s", run.Task, truncate(why, 500), run.PRURL))
@@ -941,6 +964,12 @@ func (r *Runner) checkHeld(run *Run) {
 	case "OPEN":
 		r.approveHeld(run, pr.HeadRefOid)
 	}
+}
+
+// refreshConflicts reports whether origin/<base> conflicts with the branch in the run's clone.
+func (r *Runner) refreshConflicts(run *Run) bool {
+	rc, _, _ := r.Tools.Git(run.coordWT(), "merge-tree", "--write-tree", "HEAD", "origin/"+run.Base)
+	return rc == 1
 }
 
 // refresh merges origin/<base> into the branch (a merge commit, never a force-push), pushes it and carries the judge's

@@ -2,6 +2,7 @@ package hm
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -214,5 +215,30 @@ func TestApprovedHeldRunHeadMovedIsJudgedAgain(t *testing.T) {
 	}
 	if a, _ := c.s.Ask(c.ask); !strings.HasPrefix(a.Ref, "superseded:") {
 		t.Fatalf("the approval of the old head still stands: %+v", a)
+	}
+}
+
+func TestApprovedHeldRunRefreshFailureRetriesOnce(t *testing.T) {
+	c := newLimitHold(t)
+	c.answer(t, "owner", "approved, merge")
+	c.mainCommit(t, "zz-main.md", "main moved\n")
+	c.r.checkHeld(c.run)
+	lock := sh(t, c.run.coordWT(), "rev-parse", "--git-path", "index.lock") // a lock left by a dead git
+	if !filepath.IsAbs(lock) {
+		lock = filepath.Join(c.run.coordWT(), lock)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.r.Merge(c.run) // a failed merge that is no conflict: the approval stays for one more try
+	if c.run.State != Merging || c.run.HeldApproval == nil || !strings.HasPrefix(c.run.MergeHold, "refresh failed") {
+		t.Fatalf("state %s, hold %q, approval %+v", c.run.State, c.run.MergeHold, c.run.HeldApproval)
+	}
+	c.r.Merge(c.run) // the same failure again: the owner decides
+	if c.run.State != Held || c.run.HeldApproval != nil || c.originHead(t) != c.approved {
+		t.Fatalf("state %s, hold %q, approval %+v", c.run.State, c.run.MergeHold, c.run.HeldApproval)
+	}
+	if fresh := openAsk(t, c.s); !strings.Contains(fresh.Question, "Approving again does not merge it") {
+		t.Fatalf("fresh question %+v", fresh)
 	}
 }
