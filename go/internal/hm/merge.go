@@ -563,7 +563,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		if a.ApprovedHead != head {
 			// the owner is not asked again when the head only merged origin/<base> in, the PR's own diff is the same and
 			// the hold is the one the owner saw (new limits or new judge reasons ask again)
-			if a.ApprovedHead == "" || !sameHold(a, run.MergeHold) {
+			if a.ApprovedHead == "" || !sameHold(a, run.MergeHold, run.PRURL) {
 				drifted = append(drifted, a)
 				continue
 			}
@@ -684,12 +684,12 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 // sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
 // same T3 limits, or the same judge reasons (a judge that words its HOLD otherwise is asked again; the planner may answer
 // a judge HOLD, so that does not reach the owner). A hold the question shows cut asks again.
-func sameHold(a Ask, hold string) bool {
+func sameHold(a Ask, hold, prURL string) bool {
 	if hold == "" {
 		return false
 	}
 	// only a question that shows the hold whole: a cut one (holdLimits, syncHeldAsks) hides what changed past the cut
-	return strings.Contains(a.Question, " is held for you: "+hold+". PR ")
+	return strings.HasPrefix(a.Question, a.Task+" is held for you: "+hold+". PR "+or(prURL, "-")+". Merge it by hand")
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold

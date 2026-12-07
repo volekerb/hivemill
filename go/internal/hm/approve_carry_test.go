@@ -171,6 +171,14 @@ func TestApprovalSupersededByPrefixHold(t *testing.T) {
 	c.superseded(t, head)
 }
 
+// A hold that went on with ". PR ..." is not the shorter hold that remains of it.
+func TestApprovalSupersededByPrefixHoldBeforePR(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. PR description claims y is covered")
+	head := c.mainMerged(t)
+	c.run.MergeHold = "judge HOLD: missing test for x"
+	c.superseded(t, head)
+}
+
 // A long hold the question shows cut (syncHeldAsks cuts it at 300) is asked again: the owner did not see all of it.
 func TestApprovalSupersededByCutHold(t *testing.T) {
 	hold := "judge HOLD: missing test for x; " + strings.Repeat("more reasons ", 200)
