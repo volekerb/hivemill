@@ -3,8 +3,8 @@
 # Links hivemill.service and the digest and health services and timers from this checkout into
 # $XDG_CONFIG_HOME/systemd/user and enables hivemill.service, hivemill-digest.timer and
 # hivemill-health.timer for the next boot. It never starts or restarts a unit, and never uses --now.
-# It also removes the .wants links and unit links of the retired factory-* and herdr-server units (T-2250) when they still
-# point into this checkout, whose unit files are gone.
+# It stops any retired factory-* or herdr-server unit (T-2250) that is still running, and removes their .wants links and
+# unit links when they still point into this checkout (also through another spelling of its path), whose unit files are gone.
 set -euo pipefail
 
 dry=0
@@ -86,7 +86,10 @@ for u in "${units[@]}"; do
 done
 
 for u in "${retired[@]}"; do
-  if [[ -L "$dest/$u" && "$(readlink "$dest/$u")" == "$src/$u" ]]; then
+  if systemctl --user is-active --quiet "$u" 2>/dev/null; then  # a loaded unit keeps running after its file is gone
+    run systemctl --user stop "$u"
+  fi
+  if [[ -L "$dest/$u" && ( "$(readlink "$dest/$u")" == "$src/$u" || "$(readlink -f "$dest/$u")" == "$(readlink -f "$src")/$u" ) ]]; then
     for w in "$dest"/*.wants/"$u"; do  # disable by hand: systemctl cannot disable a unit whose file is gone
       if [[ -L "$w" ]]; then run rm -f "$w"; fi
     done
