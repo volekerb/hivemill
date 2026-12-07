@@ -1,4 +1,4 @@
-// Command ci-public-text-guard is the Go port of ci/public_text_guard.py; the logic lives in factory/go/internal/guard.
+// Command ci-public-text-guard is the public-text guard (it replaced the retired Python guard); the logic lives in factory/go/internal/guard.
 package main
 
 import (
