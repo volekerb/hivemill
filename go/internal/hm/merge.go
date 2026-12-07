@@ -555,11 +555,19 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		if a.Ref != heldRef(run) || !(a.AnsweredBy == "owner" || (actsForOwner(a.AnsweredBy) && !ownerOnly)) || !approves(a.Answer) || (ownerOnly && viaBossUnapproved(a)) || err != nil || askedErr != nil || asked.Before(since) || at.Before(asked) {
 			continue
 		}
+		carried := ""
 		if a.ApprovedHead != head {
-			drifted = append(drifted, a)
-			continue
+			// the owner is not asked again when the head only merged origin/<base> in and the PR's own diff is the same
+			if a.ApprovedHead == "" || !r.mainMergeOnly(run, a.ApprovedHead, head) {
+				drifted = append(drifted, a)
+				continue
+			}
+			carried = a.ApprovedHead
 		}
 		why := fmt.Sprintf("the hold was approved (question #%d, by %s)", a.ID, a.AnsweredBy)
+		if carried != "" {
+			why += fmt.Sprintf(" at %.12s, carried over: main merge only", carried)
+		}
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, "pass", why, a.AnsweredBy); err != nil {
 			r.printf("%s: %v\n", run.Task, err)
 			return
@@ -570,10 +578,61 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
 		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", why)
-		_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "ask": a.ID}})
+		data := map[string]any{"head": head, "pr": run.PRURL, "ask": a.ID}
+		if carried != "" {
+			data["approved_head"], data["why"] = carried, "carried over: main merge only"
+		}
+		_ = r.Log.Emit("run.approved", run, Event{Data: data})
 		return
 	}
 	r.reaskDrifted(s, run, head, drifted)
+}
+
+// mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
+// the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
+// PR's own diff against its merge base is byte-identical at both heads. Any doubt answers false (the owner is asked).
+func (r *Runner) mainMergeOnly(run *Run, approved, head string) bool {
+	wt, base := run.coordWT(), "origin/"+run.Base
+	g := r.Tools.Git
+	if wt == "" || approved == head {
+		return false
+	}
+	if rc, _, _ := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 {
+		return false
+	}
+	if rc, _, _ := g(wt, "merge-base", "--is-ancestor", approved, head); rc != 0 {
+		return false
+	}
+	rc, out, _ := g(wt, "rev-list", "--first-parent", "--parents", approved+".."+head)
+	lines := strings.Split(out, "\n")
+	if rc != 0 || out == "" {
+		return false
+	}
+	next := head
+	for _, l := range lines {
+		f := strings.Fields(l)
+		if len(f) != 3 || f[0] != next { // a commit with one parent is the PR's own; an octopus is not a plain merge
+			return false
+		}
+		if rc, _, _ := g(wt, "merge-base", "--is-ancestor", f[2], base); rc != 0 {
+			return false
+		}
+		next = f[1]
+	}
+	if next != approved {
+		return false
+	}
+	own := func(x string) (string, bool) {
+		rc, mb, _ := g(wt, "merge-base", base, x)
+		if rc != 0 || mb == "" {
+			return "", false
+		}
+		rc, d, _ := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", mb+".."+x)
+		return d, rc == 0
+	}
+	before, ok1 := own(approved)
+	after, ok2 := own(head)
+	return ok1 && ok2 && before == after
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
@@ -645,7 +704,7 @@ func (r *Runner) refresh(run *Run) {
 	}
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
-	// An approval authorizes only its exact head, not a clean merge of a newer base.
+	// TierApproved names its exact head; an owner's held-question approval may carry over (approveHeld, mainMergeOnly).
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)

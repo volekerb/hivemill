@@ -1,0 +1,221 @@
+package hm
+
+import (
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// carryFixture is a T3 run held on a hard limit on real git, its owner question answered at the judged head.
+type carryFixture struct {
+	*t3Fixture
+	approved string
+	ask      int64
+}
+
+func newCarry(t *testing.T, by, answer string) *carryFixture {
+	t.Helper()
+	f := newT3(t, t3Clean)
+	run := f.run
+	run.State, run.JudgeHead, run.MergeHold = Held, run.Head, "T3 hard limits: guard path"
+	run.Dispatched = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	putRuns(t, f.s, run)
+	if err := f.s.Verdict(run.Task, run.PRURL, run.Head, "fail", "HOLD", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.fileHeldAsk(f.s, run, run.MergeHold)
+	a := openAsk(t, f.s)
+	f.r.Env.Actor = "" // the owner answers
+	if err := f.r.AskClose(a.ID, true, answer); err != nil {
+		t.Fatal(err)
+	}
+	if by != "owner" {
+		if _, err := f.s.db.Exec(`UPDATE hm_asks SET answered_by=? WHERE id=?`, by, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := f.s.Ask(a.ID); got.ApprovedHead != run.Head {
+		t.Fatalf("approval recorded at %q, want %q", got.ApprovedHead, run.Head)
+	}
+	return &carryFixture{t3Fixture: f, approved: run.Head, ask: a.ID}
+}
+
+func (c *carryFixture) write(t *testing.T, p, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(c.run.Worktree, p), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mainCommit lands a commit on origin/main and returns to the task branch.
+func (c *carryFixture) mainCommit(t *testing.T, p, content string) {
+	t.Helper()
+	wt := c.run.Worktree
+	sh(t, wt, "checkout", "-q", "main")
+	sh(t, wt, "pull", "-q", "--ff-only", "origin", "main")
+	c.write(t, p, content)
+	sh(t, wt, "add", "-A")
+	sh(t, wt, "commit", "-q", "-m", "main moves")
+	sh(t, wt, "push", "-q", "origin", "main")
+	sh(t, wt, "checkout", "-q", c.run.Branch)
+	sh(t, wt, "fetch", "-q", "origin")
+}
+
+// rejudged pushes the branch and records its new head as judged (the judge held it again), as the runner would.
+func (c *carryFixture) rejudged(t *testing.T) string {
+	t.Helper()
+	sh(t, c.run.Worktree, "push", "-q", "origin", "HEAD:"+c.run.Branch)
+	head := sh(t, c.run.Worktree, "rev-parse", "HEAD")
+	c.run.Head, c.run.JudgeHead = head, head
+	putRuns(t, c.s, c.run)
+	if err := c.s.Verdict(c.run.Task, c.run.PRURL, head, "fail", "HOLD", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
+func (c *carryFixture) superseded(t *testing.T, head string) {
+	t.Helper()
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Held {
+		t.Fatalf("the approval at %.12s merged %.12s: %s", c.approved, head, c.run.State)
+	}
+	if old, _ := c.s.Ask(c.ask); !strings.HasPrefix(old.Ref, "superseded:") {
+		t.Fatalf("the approval was not superseded: %+v", old)
+	}
+	if fresh := openAsk(t, c.s); fresh.Ref != heldRef(c.run) {
+		t.Fatalf("no new question: %+v", fresh)
+	}
+	if len(c.events(t, "ask.superseded")) != 1 || len(c.events(t, "run.approved")) != 0 {
+		t.Fatal("events: want one ask.superseded and no run.approved")
+	}
+}
+
+// Criterion 1: a new head that only merged origin/main, with the same own diff, keeps the owner's approval.
+func TestApprovalCarriesOverMainMergeOnly(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
+	c.mainCommit(t, "roles/settings/zz.json.in", `{"permissions":{"allow":["Read","Grep"],"deny":["Bash(rm:*)","Bash(sudo:*)"]}}`)
+	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main") // two main merges in a row
+	head := c.rejudged(t)
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Merging || c.run.MergeHold != "" {
+		t.Fatalf("run %s %q", c.run.State, c.run.MergeHold)
+	}
+	if open, _ := c.s.Asks("open"); len(open) != 0 {
+		t.Fatalf("the owner was asked again: %+v", open)
+	}
+	ev := c.events(t, "run.approved")
+	if len(ev) != 1 || ev[0].Data["head"] != head || ev[0].Data["approved_head"] != c.approved || ev[0].Data["why"] != "carried over: main merge only" {
+		t.Fatalf("run.approved %+v", ev)
+	}
+	if v, _, err := c.s.LaneVerdict(c.run.Task, head); err != nil || v != "pass" {
+		t.Fatalf("verdict at the new head %q %v", v, err)
+	}
+	if len(c.events(t, "ask.superseded")) != 0 {
+		t.Fatal("superseded as well")
+	}
+}
+
+// Criterion 2: any own commit after the approved head supersedes it, also behind a later main merge.
+func TestApprovalSupersededByOwnCommit(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	c.write(t, "go/internal/shlex/zz.go", "package shlex\n\n// zz\n// more\n")
+	sh(t, c.run.Worktree, "commit", "-q", "-am", "own change")
+	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
+	c.superseded(t, c.rejudged(t))
+}
+
+// An own commit that leaves the diff as it was is still an own commit.
+func TestApprovalSupersededByEmptyOwnCommit(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "nothing")
+	c.superseded(t, c.rejudged(t))
+}
+
+// Criterion 2: a main merge whose conflict resolution changed the PR's own diff supersedes the approval.
+func TestApprovalSupersededByConflictResolution(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	c.mainCommit(t, "go/internal/shlex/zz.go", "package shlex\n\n// main\n")
+	wt := c.run.Worktree
+	c2 := gitRC(t, wt, "merge", "-q", "--no-edit", "origin/main")
+	if c2 == 0 {
+		t.Fatal("the merge was expected to conflict")
+	}
+	c.write(t, "go/internal/shlex/zz.go", "package shlex\n\n// zz\n// main\n")
+	sh(t, wt, "add", "-A")
+	sh(t, wt, "commit", "-q", "--no-edit")
+	c.superseded(t, c.rejudged(t))
+}
+
+// Criterion 2: a clean main merge that slips in a change of its own (an evil merge) supersedes the approval.
+func TestApprovalSupersededByChangedMerge(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+	wt := c.run.Worktree
+	sh(t, wt, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+	c.write(t, "go/internal/guard/zz.go", "package guard\n\n// slipped in\n")
+	sh(t, wt, "add", "-A")
+	sh(t, wt, "commit", "-q", "--no-edit")
+	c.superseded(t, c.rejudged(t))
+}
+
+// A merge of a branch that is not on origin/main is not a main merge.
+func TestApprovalSupersededByOtherBranchMerge(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	wt := c.run.Worktree
+	sh(t, wt, "checkout", "-q", "-b", "side", "main")
+	c.write(t, "go/internal/guard/zz_guard.go", "package guard\n\n// side\n")
+	sh(t, wt, "commit", "-q", "-am", "side")
+	sh(t, wt, "checkout", "-q", c.run.Branch)
+	sh(t, wt, "merge", "-q", "--no-edit", "side")
+	c.superseded(t, c.rejudged(t))
+}
+
+// Criterion 3: on a main-merge-only head the owner-only rules hold as before: a planner's or a boss's answer without
+// the owner's approving words neither merges nor carries over.
+func TestApprovalCarryKeepsOwnerOnlyRules(t *testing.T) {
+	for _, x := range []struct{ by, answer string }{
+		{PlannerName, "approved"},
+		{BossName, "approved, small and tested"},
+		{"owner", OwnerViaBoss("not yet", "approved, the owner said so")},
+	} {
+		c := newCarry(t, x.by, x.answer)
+		c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+		sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
+		head := c.rejudged(t)
+		c.r.checkHeld(c.run) // the pass: reopens what is owner-only, then looks at approvals
+		c.r.approveHeld(c.run, head)
+		if c.run.State != Held || len(c.events(t, "run.approved")) != 0 {
+			t.Fatalf("%s %q: run %s", x.by, x.answer, c.run.State)
+		}
+		if a, _ := c.s.Ask(c.ask); a.Status != "open" {
+			t.Fatalf("%s %q: the answer was not put back for the owner: %+v", x.by, x.answer, a)
+		}
+	}
+	// a release still needs "release build N" in the owner's own words
+	if ReleaseAllowed([]Ask{{Status: "answered", AnsweredBy: "owner", Answer: OwnerViaBoss("ok", "release build 7")}}, "7") {
+		t.Fatal("a release was allowed without the owner's words")
+	}
+}
+
+// gitRC runs git and returns its exit code, for steps expected to fail.
+func gitRC(t *testing.T, dir string, args ...string) int {
+	t.Helper()
+	c := osexec.Command("git", args...)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=1+t@users.noreply.github.com", "GIT_COMMITTER_NAME=t",
+		"GIT_COMMITTER_EMAIL=1+t@users.noreply.github.com", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if err := c.Run(); err != nil {
+		if x, ok := err.(*osexec.ExitError); ok {
+			return x.ExitCode()
+		}
+		t.Fatal(err)
+	}
+	return 0
+}
