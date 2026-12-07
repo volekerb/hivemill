@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// rolesCommandTree is every hivemill command and its subcommands; nil means the command takes none.
+var rolesCommandTree = map[string][]string{
+	"affected": nil, "backup": nil, "brief": nil, "clean": nil, "config": nil, "console": nil, "daemon": nil,
+	"digest": nil, "drain": nil, "eval": nil, "health": nil, "inbox": nil, "init": nil, "merge": nil,
+	"release-run": nil, "report": nil, "restore": nil, "resume": nil, "waste": nil, "worker-credential": nil,
+	"ask":      {"add", "list", "answer", "withdraw"},
+	"boss":     {"start", "stop", "status", "guard", "hook"},
+	"check":    {"public-text"},
+	"gate":     {"hook", "retry", "exec"},
+	"goal":     {"new", "list", "show", "tokens", "edit", "close", "status"},
+	"guard":    {"export"},
+	"herdr":    {"names"},
+	"judge":    {"hook", "packet"},
+	"launchd":  {"daemon", "digest", "health", "obs"},
+	"lesson":   {"list", "show", "add", "edit", "verify", "reopen", "link", "apply"},
+	"machine":  {"add"},
+	"obs":      {"pull", "sources"},
+	"otel":     {"export"},
+	"planner":  {"start", "stop", "status", "wake", "done", "hook"},
+	"pr":       {"create", "ready"},
+	"project":  {"add", "list", "profile"},
+	"proofs":   {"touched"},
+	"redmain":  {"fix"},
+	"release":  {"promote"},
+	"run":      {"status", "stop", "repair", "hook-session"},
+	"spend":    {"polling"},
+	"standby":  {"check"},
+	"task":     {"lint", "add", "list", "show", "update", "cancel", "retry", "requeue"},
+	"upstream": {"add", "status"},
+}
+
+// rolesHidden is what hivemill dispatches but leaves out of its usage text.
+var rolesHidden = []string{
+	"console", "release-run", "worker-credential", "boss guard", "boss hook", "gate exec", "planner hook",
+	"project profile", "run hook-session", "task retry", "task requeue",
+}
+
+// rolesProse is English that reads like a command.
+var rolesProse = []string{"three hivemill tasks as plain text"}
+
+// A word, or alternatives written a|b|c.
+var rolesMention = regexp.MustCompile(`\bhivemill ([a-z][a-z|-]*)(?: +([a-z][a-z|-]*))?`)
+
+func unknownHivemillCommands(text string) (unknown []string, mentions int) {
+	for _, p := range rolesProse {
+		text = strings.ReplaceAll(text, p, "")
+	}
+	for _, m := range rolesMention.FindAllStringSubmatch(text, -1) {
+		mentions++
+		for _, cmd := range strings.Split(strings.Trim(m[1], "|"), "|") {
+			subs, ok := rolesCommandTree[cmd]
+			if !ok {
+				unknown = append(unknown, "hivemill "+cmd)
+				continue
+			}
+			if subs == nil || m[2] == "" {
+				continue
+			}
+			for _, sub := range strings.Split(strings.Trim(m[2], "|"), "|") {
+				if !slices.Contains(subs, sub) {
+					unknown = append(unknown, "hivemill "+cmd+" "+sub)
+				}
+			}
+		}
+	}
+	return unknown, mentions
+}
+
+func TestRolesNameOnlyExistingHivemillCommands(t *testing.T) {
+	// The tree above must agree with the usage text of the binary built from this source.
+	var out, errs bytes.Buffer
+	if code := Main([]string{"--help"}, strings.NewReader(""), &out, &errs); code != 0 {
+		t.Fatalf("--help exited %d: %s", code, errs.String())
+	}
+	usage := map[string]string{}
+	for _, part := range strings.Split(strings.TrimPrefix(strings.TrimSpace(out.String()), "usage: hivemill "), " | ") {
+		cmd, rest, _ := strings.Cut(part, " ")
+		if cmd == "--version" {
+			continue
+		}
+		usage[cmd] += " " + rest
+		if _, ok := rolesCommandTree[cmd]; !ok {
+			t.Errorf("usage names %q, which rolesCommandTree lacks", cmd)
+		}
+	}
+	for cmd, subs := range rolesCommandTree {
+		rest, listed := usage[cmd]
+		if !listed && !slices.Contains(rolesHidden, cmd) {
+			t.Errorf("rolesCommandTree has %q, which usage does not name", cmd)
+		}
+		for _, sub := range subs {
+			word := regexp.MustCompile(`(^|[ |\[])` + regexp.QuoteMeta(sub) + `($|[ |\]])`)
+			if !slices.Contains(rolesHidden, cmd+" "+sub) && !word.MatchString(rest) {
+				t.Errorf("rolesCommandTree has %q, which usage does not name", cmd+" "+sub)
+			}
+		}
+	}
+
+	// The scan must reject what hivemill does not have.
+	if bad, _ := unknownHivemillCommands("`hivemill nope`, hivemill task nope, hivemill ask add|nope"); len(bad) != 3 {
+		t.Fatalf("scan missed unknown commands: %q", bad)
+	}
+
+	total := 0
+	err := filepath.WalkDir(filepath.Join("..", "..", "..", "roles"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		bad, n := unknownHivemillCommands(string(data))
+		total += n
+		for _, b := range bad {
+			t.Errorf("%s names %q, which hivemill does not have", path, b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total == 0 {
+		t.Fatal("found no hivemill command under roles/")
+	}
+}
