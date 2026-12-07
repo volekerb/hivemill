@@ -30,6 +30,18 @@ func twoProjects(t *testing.T) (*Runner, http.Handler) {
 		ev(at(9), "task.dispatched", "T-8", "G-2", "docs", "", "", nil),
 		ev(at(1), "pr.merged", "T-8", "G-2", "docs", "", "", nil),
 	)
+	// Distinct recorded costs today and earlier in the rolling week prove both scoped amounts.
+	for _, x := range []struct {
+		project, session string
+		minutes          int
+		usd              float64
+	}{
+		{"www", "www-today", 2, 2.5}, {"www", "www-week", 1440, 5},
+		{"docs", "docs-today", 2, 11}, {"docs", "docs-week", 1440, 17},
+	} {
+		writeEvents(t, r.Log.Path, ev(at(x.minutes+1), "session.started", "", "", x.project, x.session, "task", nil),
+			cost(ev(at(x.minutes), "session.ended", "", "", x.project, x.session, "task", nil), x.usd, 100, 20))
+	}
 	_ = s.SetCfg("weekly_budget_usd", "500")
 	h, err := r.ObsHandler()
 	if err != nil {
@@ -77,6 +89,15 @@ func TestHomeProjectFilterShowsTheProjectsOwnFiguresOrSaysAllProjects(t *testing
 		_, results := obsGet(t, h, "/?tab=results&project="+name)
 		if got := shippedWeek(t, results); got != tc.shipped {
 			t.Errorf("%q shipped in Results: %s, want %s", name, got, tc.shipped)
+		}
+	}
+	for _, tc := range []struct{ body, amount string }{
+		{all, `<b>$13.50</b> <span class="muted">$35.50 this week`},
+		{www, `<b>$2.50</b> <span class="muted">$7.50 this week · all projects: $35.50 of $500.00 this week`},
+		{docs, `<b>$11.00</b> <span class="muted">$28.00 this week · all projects: $35.50 of $500.00 this week`},
+	} {
+		if !strings.Contains(tc.body, tc.amount) {
+			t.Errorf("project cost scope lacks %q", tc.amount)
 		}
 	}
 	if !strings.Contains(docs, `<h2 id="current-work-h">Current work in docs</h2>`) {
@@ -289,13 +310,13 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 	h.(*obsServer).now = func() time.Time { return at }
 	hhmmss := asLocal(at).Format("15:04:05")
 	for path, reload := range map[string]string{
-		"/?project=www&tab=activity": "/?project=www&amp;tab=activity",
-		"/tasks":                     "/tasks",
-		"/spend?days=7&by=task":      "/spend?by=task&amp;days=7",
-		"/settings/projects":         "/settings/projects",
+		"/?project=www&tab=activity": "/?project=www&amp;refresh=1&amp;tab=activity",
+		"/tasks":                     "/tasks?refresh=1",
+		"/spend?days=7&by=task":      "/spend?by=task&amp;days=7&amp;refresh=1",
+		"/settings/projects":         "/settings/projects?refresh=1",
 	} {
 		code, body := obsGet(t, h, path)
-		want := `<p class="asof">As of ` + hhmmss + ` (local) · <a href="` + reload + `">Reload to update</a></p>`
+		want := `<p class="asof"><span>As of ` + hhmmss + ` (local)</span><span class="reload-group"><a class="btn" href="` + reload + `">Reload to update</a><span>at most every 2s</span></span></p>`
 		if code != 200 || strings.Count(body, `<p class="asof">`) != 1 || !strings.Contains(body, want) {
 			t.Errorf("%s (%d): want once %s", path, code, want)
 		}
@@ -307,7 +328,7 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local) · <a href="/all">Reload to update</a>`) {
+	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local)</span><span class="reload-group"><a class="btn" href="/all?refresh=1">Reload to update</a>`) {
 		t.Error("the hub page says when its answers were read")
 	}
 }
