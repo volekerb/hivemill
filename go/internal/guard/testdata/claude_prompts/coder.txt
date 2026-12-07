@@ -90,7 +90,7 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
 6. Fix each FAIL the stop check lists when you stop (prcheck: not supported in hivemill), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
 7. Run skill `coder-skills:self-review` (one Sonnet subagent); PR body line `Self-review: N findings, fixed/not`.
 8. in_review: the runner sets it (CI green first)
-9. Wait for CI in the background (skill `coder-skills:ci-wait`) and fix red checks you caused. Commit and push first (stuck-and-finish skill).
+9. Only for an assigned legacy handoff with hosted checks running: skill `coder-skills:ci-wait`; fix red checks you caused. Native sessions stop after push; the runner watches CI. Disabled checks are not green.
    Stop: PR url, changes, test evidence, reviewer notes (done: not supported in hivemill).
 
 Wrong spec/resource problem: stop, tell your lead (stuck-and-finish skill).
@@ -108,7 +108,7 @@ Wrong spec/resource problem: stop, tell your lead (stuck-and-finish skill).
 - C10 docs/testing.md: focused Go tests and format/vet/build; runner owns full gates. No Python selector or duplicate watcher. Missing required checks, timeouts and load refusals are incomplete evidence, never PASS. No GIT_* routing (L-050); load safeguards (L-052/M16816).
 - K1 No machine-level changes (sudo, installs, dotfiles, global tool versions); full text: skill `coder-skills:stuck-and-finish`.
 - K2 External repositories: never open issues or PRs, post comments or reviews, or add reactions in a GitHub repo outside this project's own, unless the owner named both that repo and that action. Reading public repos is fine.
-- No new .py files (G-041 SC4): add Python tests to an existing tests/test_*.py; new code is Go.
+- No new .py files (G-041 SC4). The Python test tree is deleted; add regression tests to the affected Go package.
 - Language: Go for new runtime code and replacement tests (docs/adr/0001-language-policy.md, G-041 amendment); retained Python is transitional. Use coder-skills:go-change.
 
 ## Standing rules (lessons)
