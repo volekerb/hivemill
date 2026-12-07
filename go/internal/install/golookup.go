@@ -98,19 +98,31 @@ func absPath(p string) string {
 	return p
 }
 
-// goVersionRe reads the version from the `go version` line only, not from a warning go printed before it.
-var goVersionRe = regexp.MustCompile(`(?m)^go version (?:devel )?go1\.(\d+)`)
+// goVersionRe reads the `go version` line only, not a warning go printed before it: a devel build, or go1.N with
+// an optional rc or beta suffix.
+var goVersionRe = regexp.MustCompile(`(?m)^go version (?:devel\b|go1\.(\d+)((?:rc|beta)\d+)?\b).*$`)
 
-// checkGoVersion returns one fix line when `go version` output names a go older than goMinMinor. A version it
-// cannot read (a devel build) passes.
+// goVersionLine is the `go version` line of out, or out trimmed when there is none.
+func goVersionLine(out string) string {
+	if m := goVersionRe.FindString(out); m != "" {
+		return strings.TrimSpace(m)
+	}
+	return strings.TrimSpace(out)
+}
+
+// checkGoVersion returns one fix line when `go version` output is not a go version, or names a go older than
+// go1.goMinMinor (an rc or beta of that minor is older too). A devel build passes.
 func checkGoVersion(goBin, out string) error {
 	m := goVersionRe.FindStringSubmatch(out)
 	if m == nil {
+		return stepf("%s version printed no go version (%s); point HIVEMILL_GO=/path/to/go at a real go", goBin, lastLine(out))
+	}
+	if m[1] == "" { // devel
 		return nil
 	}
-	if minor, err := strconv.Atoi(m[1]); err == nil && minor < goMinMinor {
-		return stepf("%s is go1.%d, older than go1.%d: install Go 1.%d or newer (brew upgrade go) or set HIVEMILL_GO=/path/to/go",
-			goBin, minor, goMinMinor, goMinMinor)
+	if minor, err := strconv.Atoi(m[1]); err == nil && (minor < goMinMinor || minor == goMinMinor && m[2] != "") {
+		return stepf("%s is go1.%d%s, older than go1.%d: install Go 1.%d or newer (brew upgrade go) or set HIVEMILL_GO=/path/to/go",
+			goBin, minor, m[2], goMinMinor, goMinMinor)
 	}
 	return nil
 }

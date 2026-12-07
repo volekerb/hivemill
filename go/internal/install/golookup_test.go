@@ -110,6 +110,9 @@ func TestGoLookupVersionCheck(t *testing.T) {
 		"go version devel +abc linux/amd64":  true,
 		"go version go1.26.4 darwin/arm64\n": false,
 		"go version go1.9 linux/amd64\n":     false,
+		"go version go1.27rc1 linux/amd64\n": false,
+		"go version go1.270 linux/amd64\n":   true,
+		"some shim 1.0\n":                    false,
 		"warning: GOPATH set to GOROOT (/usr/local/go1.19) has no effect\ngo version go1.27.3 linux/amd64\n": true,
 	} {
 		err := checkGoVersion("/opt/homebrew/bin/go", out)

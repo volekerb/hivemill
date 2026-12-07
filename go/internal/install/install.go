@@ -293,7 +293,7 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	}); err != nil {
 		add("missing", "go", err.Error())
 	} else {
-		add("ok", "go", pyStrip(out)+" ("+goBin+")")
+		add("ok", "go", goVersionLine(out)+" ("+goBin+")")
 	}
 	return items, gib, haveMem
 }
