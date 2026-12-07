@@ -986,7 +986,7 @@ func TestInstallSymlinks(t *testing.T) {
 		fh, bin := filepath.Join(f.HomeDir, "factory"), filepath.Join(f.HomeDir, ".local", "bin")
 		for _, name := range []string{"hivemill", "worker-guard"} {
 			for _, want := range []string{
-				"    $ go build -o " + filepath.Join(fh, "bin", name) + " ./cmd/" + name + "\n",
+				"    $ /usr/bin/env -u GOROOT GOTOOLCHAIN=local GOWORK=off go build -o " + filepath.Join(fh, "bin", name) + " ./cmd/" + name + "\n",
 				"    $ ln -s " + filepath.Join(fh, "bin", name) + " " + filepath.Join(bin, name) + "\n",
 			} {
 				if !strings.Contains(out, want) {
@@ -1010,14 +1010,14 @@ func TestInstallGoRequired(t *testing.T) {
 	f.login(t)
 	delete(f.tools, "go")
 	rc, out, _ := runMain(t, f, "--yes", "--no-systemd", "--repo-url", testRepo)
-	if rc != 3 || !strings.Contains(out, "missing: go.") || !strings.Contains(out, "https://go.dev/dl") {
+	if rc != 3 || !strings.Contains(out, "missing: go.") || !strings.Contains(out, "\n  "+goNotFound+"\n") {
 		t.Fatalf("rc=%d\n%s", rc, out)
 	}
 	if len(f.muts) != 0 {
 		t.Fatalf("something ran without go: %v", f.muts)
 	}
 	rc, out, _ = runMain(t, f, "--check")
-	if rc != 3 || !strings.Contains(out, "missing go not found; install Go from https://go.dev/dl\n") {
+	if rc != 3 || !strings.Contains(out, "missing go "+goNotFound+"\n") {
 		t.Fatalf("--check rc=%d\n%s", rc, out)
 	}
 }

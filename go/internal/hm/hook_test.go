@@ -79,6 +79,7 @@ func TestGateHookBlocksThenFailsAtTheCap(t *testing.T) {
 	r, s := testRunner(t, "claude-task-t-0001")
 	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: t.TempDir(),
 		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Working, Round: 1}
+	_ = s.SetCfg("gate_hold_blocks", "99") // this test pins the fail-at-cap path
 	if err := s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +317,7 @@ func TestGateBlockWithProgressIsNotCounted(t *testing.T) {
 		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Working, Round: 1}
 	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
 	_ = os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "findings.json"), []byte(`{"findings": []}`), 0o600)
+	_ = s.SetCfg("gate_hold_blocks", "99") // this test pins the fail-at-cap path
 	_ = s.PutRun(run)
 	stop := func() {
 		var out bytes.Buffer
@@ -423,6 +425,7 @@ func TestGateHookGuardBlockRepeatedObservation(t *testing.T) {
 }
 
 func TestGateHookGuardBlockThenWorkDefers(t *testing.T) {
+	t.Parallel()
 	for name, last := range map[string]string{
 		"later success":  toolResult("ok", false),
 		"later failure":  toolResult("Exit code 1", true),

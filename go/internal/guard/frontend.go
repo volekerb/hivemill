@@ -39,7 +39,8 @@ var (
 		"nsenter", "chroot", "flock", "watch", "script", "unbuffer", "ssh", "tmux", "screen", "parallel", "at",
 		"systemd-run", "strace", "ltrace", "gdb", "valgrind", "perf", "fakeroot", "bwrap", "firejail",
 		"xvfb-run", "dbus-run-session", "cgexec", "proot", "expect", "alias", "ln", "cp", "mv", "install",
-		"rsync", "nc", "ncat", "netcat", "socat")
+		"rsync", "nc", "ncat", "netcat", "socat",
+		"heavy") // T-2328: the build-slot wrapper on the worker PATH; it runs "$@"
 	Reserved = set("if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time", "!", "{", "}",
 		"coproc", "function")
 	SystemctlVerbs = set("enable", "start", "stop", "restart", "reload", "daemon-reload", "daemon-reexec", "disable",
@@ -52,7 +53,7 @@ var (
 	SystemctlNoUnit = set("daemon-reload", "daemon-reexec")
 	Copiers         = set("cat", "dd", "cp", "install", "rsync", "tee", "ln", "mv", "base64", "xxd", "head", "tail")
 	DataCmds        = set("git", "gh", "grep", "rg", "cat", "less", "echo", "printf", "factory")
-	Launchers       = set("env", "sudo", "nohup", "timeout", "command", "exec", "nice", "ionice", "setsid", "stdbuf", "xargs")
+	Launchers       = set("env", "sudo", "nohup", "timeout", "command", "exec", "nice", "ionice", "setsid", "stdbuf", "xargs", "heavy")
 	FindExec        = set("-exec", "-execdir", "-ok", "-okdir")
 	Awks            = set("awk", "gawk", "mawk", "nawk", "busybox-awk")
 	Editors         = set("vim", "vi", "nvim", "view", "ex", "emacs", "nano", "ed", "less", "more", "man")
@@ -96,6 +97,7 @@ var (
 	// WrapValueOpts is worker-guard.py:WRAP_VALUE_OPTS: wrapper -> options that take a value as a separate word.
 	WrapValueOpts = map[string]map[string]struct{}{
 		"env": set("-u", "-C", "--unset", "--chdir"), "exec": set("-a"), "nohup": set(), "command": set(), "builtin": set(),
+		"heavy":  set(),
 		"setsid": set(), "timeout": set("-s", "-k", "--signal", "--kill-after"), "nice": set("-n", "--adjustment"),
 		"ionice": set("-c", "-n", "-p", "-P", "-u", "--class", "--classdata"), "stdbuf": set("-i", "-o", "-e"),
 		"xargs": set("-I", "-J", "-n", "-P", "-d", "-L", "-s", "-E", "-a", "-R", "-S", "--max-args", "--max-procs",

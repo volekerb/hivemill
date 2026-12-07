@@ -81,6 +81,17 @@ func TestBossOwnerWordsBoundToCommand(t *testing.T) {
 		{[]string{"task", "requeue", "T-0001"}, "requeue T-0001", true},
 		{[]string{"config", "max_seven_day_pct", "90"}, "please resume the factory", false},
 		{[]string{"config", "max_seven_day_pct", "90"}, "set the weekly cap to 90", true},
+		{[]string{"project", "gate", "app"}, "investigate why the app is slow", false},
+		{[]string{"project", "gate", "app"}, "the gate makes me happy", false},
+		{[]string{"project", "gate", "app"}, "change the gate of app-web", false},
+		{[]string{"project", "gate", "app"}, "Change the gate of app.", true},
+		{[]string{"project", "gate", "app"}, "change the gate of app.web", false},
+		{[]string{"project", "gate", "app"}, "change the gate of web.app", false},
+		{[]string{"project", "gate", "app"}, "change the gate of app. Thanks", true},
+		{[]string{"project", "gate", "app.web"}, "change the gate of app.web", true},
+		{[]string{"project", "gate", "gate-svc"}, "how is gate-svc doing?", false},
+		{[]string{"project", "gate", "gate-svc"}, "Look at gate-svc. gate-svc keeps failing", false},
+		{[]string{"project", "gate", "gate-svc"}, "change the gate of gate-svc", true},
 	} {
 		if got := ownerWordsFit(c.args, c.words) == ""; got != c.ok {
 			t.Errorf("%v %q: fit %v, want %v", c.args, c.words, got, c.ok)

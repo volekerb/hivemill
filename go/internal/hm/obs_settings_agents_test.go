@@ -33,6 +33,7 @@ func flashOf(w *http.Response) *http.Cookie {
 }
 
 func TestSettingsAgentsReviewSignedOutReadOnly(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for path, nav := range map[string]string{
 		"/settings/agents": `<a href="/settings/agents" aria-current="true">Agents</a>`,
@@ -156,6 +157,7 @@ func TestSettingsAgentModelNeedsConfirm(t *testing.T) {
 }
 
 func TestSettingsAgentFableAndReservedRefused(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, k := range []string{"model", "risk_model", "planner_model", "boss_model"} {
@@ -225,6 +227,7 @@ func TestSettingsAgentSessionNeedsSessionAndToken(t *testing.T) {
 }
 
 func TestSettingsReviewTightenOnly(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	tok := csrfToken(sess)

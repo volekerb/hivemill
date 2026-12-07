@@ -12,16 +12,17 @@ import (
 
 // SpendWaste is the last `hivemill waste` report, as the page shows it.
 type SpendWaste struct {
-	Found    bool           `json:"found"`
-	Age      string         `json:"age,omitempty"`
-	Old      bool           `json:"old"`    // written more than a day ago
-	Hours    string         `json:"window"` // "24 h"
-	WasteUSD float64        `json:"waste_usd"`
-	SpendUSD float64        `json:"spend_usd"`
-	WastePct float64        `json:"waste_pct"`
-	Outcomes int            `json:"outcomes"`
-	Findings []WasteFinding `json:"findings"` // waste first, most $ first; then the context findings
-	Context  int            `json:"context"`  // soft findings: not counted in the waste $
+	WindowEnd string         `json:"-"` // validated report end, independent of the page range
+	Found     bool           `json:"found"`
+	Age       string         `json:"age,omitempty"`
+	Old       bool           `json:"old"`    // written more than a day ago
+	Hours     string         `json:"window"` // "24 h"
+	WasteUSD  float64        `json:"waste_usd"`
+	SpendUSD  float64        `json:"spend_usd"`
+	WastePct  float64        `json:"waste_pct"`
+	Outcomes  int            `json:"outcomes"`
+	Findings  []WasteFinding `json:"findings"` // waste first, most $ first; then the context findings
+	Context   int            `json:"context"`  // soft findings: not counted in the waste $
 }
 
 // spendWaste reads waste.json. A missing or unreadable file is "not found", never an empty report.
@@ -36,6 +37,7 @@ func (r *Runner) spendWaste(now time.Time) *SpendWaste {
 		w.Hours = strconv.FormatFloat(d.Hours(), 'f', -1, 64) + " h"
 	}
 	if at, err := time.Parse(time.RFC3339, rep.At); err == nil {
+		w.WindowEnd = at.UTC().Format(time.RFC3339)
 		w.Age = dur(int64(math.Max(0, now.Sub(at).Seconds())))
 		w.Old = now.Sub(at) > 24*time.Hour
 	}

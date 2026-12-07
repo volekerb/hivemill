@@ -1,36 +1,22 @@
 package guard
 
 import (
-	"encoding/json"
-	"math"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// Keep remaining legacy-suite metadata readable until the last consumer is retired.
-// This also catches deleting the final timing entry without removing its comma.
+// The legacy shard metadata had no consumer left once the Python tests/ tree and ci/shard.py were retired (T-2274),
+// so the file is deleted: it must not come back, since any entry would name a deleted module.
 func TestLegacyShardTimingMetadata(t *testing.T) {
 	root := g2RepoRoot(t)
-	var timings map[string]float64
-	if err := json.Unmarshal([]byte(roleAsset(t, "ci/shard_timings.json")), &timings); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(root, "ci/tier_rules.json")); err != nil {
+		t.Fatalf("repo root %s looks wrong: %v", root, err)
 	}
-	if len(timings) == 0 {
-		t.Fatal("legacy suite still needs nonempty timing metadata")
-	}
-	for name, seconds := range timings {
-		if filepath.Base(name) != name || !strings.HasPrefix(name, "test_") || !strings.HasSuffix(name, ".py") {
-			t.Errorf("invalid module name %q", name)
-			continue
-		}
-		st, err := os.Stat(filepath.Join(root, "tests", name))
-		if err != nil || !st.Mode().IsRegular() {
-			t.Errorf("stale timing entry %s: %v", name, err)
-		}
-		if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-			t.Errorf("invalid duration for %s: %v", name, seconds)
-		}
+	_, err := os.Lstat(filepath.Join(root, "ci/shard_timings.json"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ci/shard_timings.json must not exist now that tests/ is deleted, stat err: %v", err)
 	}
 }

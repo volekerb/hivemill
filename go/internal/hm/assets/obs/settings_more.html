@@ -7,8 +7,8 @@
 <p class="what">{{.What}}</p>
 {{if .Old}}<p class="k">Now</p><p class="qtext"><code>{{.Old}}</code></p>{{end}}
 <p class="k">{{if .Old}}After{{else}}The rule{{end}}</p><p class="qtext"><code>{{.New}}</code></p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
-<p class="acts"><button type="submit" class="{{if .Danger}}btn danger{{else}}primary{{end}}">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+<form method="post" action="{{$.Navigation.Q .Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="{{if .Danger}}btn danger{{else}}primary{{end}}">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
 </form></div></section>
 {{else}}{{if .Guard}}{{template "set-guard" .}}{{end}}{{if .Keys}}{{template "set-keys" .}}{{end}}{{if .Notify}}{{template "set-notify" .}}{{end}}{{end}}
 {{end}}{{end}}
@@ -31,7 +31,7 @@
 <section aria-labelledby="g-add">
 <h2 id="g-add">Add a deny rule</h2>
 {{with .OverlayErr}}<p class="flash bad" role="alert"><i class="dot"></i>{{.}}</p>{{end}}
-{{if $signed}}<form method="post" action="/settings/guardrails" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="deny">
+{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/guardrails"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="deny">
 <div class="frow"><div><label for="f-rule">Deny rule</label><span class="help" id="h-rule">A tool, or a tool and a pattern: <code>Bash(curl:*)</code>, <code>Edit(/@FACTORY_LIVE_HOME@/ci/**)</code>, <code>WebFetch</code>. It applies to every role's next session, on every machine.</span></div>
 <div class="ctl"><input id="f-rule" class="wide" name="rule" value="{{.Entered}}" autocomplete="off" spellcheck="false" maxlength="450"{{if .RuleErr}} aria-invalid="true" aria-describedby="e-rule h-rule"{{else}} aria-describedby="h-rule"{{end}}><span class="src">overlay</span></div>
 {{with .RuleErr}}<p class="err" id="e-rule">{{.}}</p>{{end}}</div>
@@ -89,7 +89,7 @@
 <div class="rows">
 <div class="frow"><div><span class="lbl">Full stop (usage halt)</span><span class="help">Weekly plan usage at or over this stops the whole factory.</span></div><div class="ctl"><span class="val">{{.HaltPct}}%</span><span class="src locked">fixed</span></div></div>
 {{range .Stops}}{{$k := .Key}}<div class="frow"><div>{{if and $signed .Lower .Unit}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div>
-<div class="ctl">{{if and $signed .Lower}}<form method="post" action="/settings/guardrails" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="lower"><input type="hidden" name="key" value="{{.Key}}">{{if .Unit}}<input id="f-{{.Key}}" name="value" value="{{or .Entered .Input}}"{{if not .Input}} placeholder="off"{{end}} inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}><span class="unit">{{.Unit}}</span>{{else}}<span class="val">{{.Value}}</span><input type="hidden" name="value" value="on">{{end}} <button type="submit" class="btn">{{.Btn}}</button></form>{{else}}<span class="val">{{.Value}}{{if and (ne .Value "off") .Unit}}{{if eq .Unit "s"}} s{{else}}%{{end}}{{end}}</span>{{end}}
+<div class="ctl">{{if and $signed .Lower}}<form method="post" action="{{$.Navigation.Q "/settings/guardrails"}}" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="lower"><input type="hidden" name="key" value="{{.Key}}">{{if .Unit}}<input id="f-{{.Key}}" name="value" value="{{or .Entered .Input}}"{{if not .Input}} placeholder="off"{{end}} inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{end}}><span class="unit">{{.Unit}}</span>{{else}}<span class="val">{{.Value}}</span><input type="hidden" name="value" value="on">{{end}} <button type="submit" class="btn">{{.Btn}}</button></form>{{else}}<span class="val">{{.Value}}{{if and (ne .Value "off") .Unit}}{{if eq .Unit "s"}} s{{else}}%{{end}}{{end}}</span>{{end}}
 <span class="src{{if eq .Source "config"}} set{{end}}">{{.Source}}</span>{{if not .Lower}}<span class="src locked">owner</span>{{end}}</div>
 {{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>
 {{end}}</div>
@@ -125,11 +125,11 @@
 {{if .Stored}}<div class="scroll" tabindex="0" role="region" aria-label="Secrets set from this page"><table class="fit">
 <tr><th scope="col">Name</th><th scope="col">Read by</th><th scope="col">State</th><th scope="col">Source</th><th scope="col">Changed</th><th scope="col"><span class="vh">Delete</span></th></tr>
 {{range .Stored}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{.Use}}</td><td>{{if .Set}}<span class="chip ok">set</span>{{else}}<span class="chip warn">missing</span>{{end}}</td><td><span class="src">{{.Source}}</span></td><td>{{or .Changed "unknown"}}</td>
-<td><form method="post" action="/settings/keys" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="btn danger" aria-label="Delete {{.Name}}">Delete</button></form></td></tr>
+<td><form method="post" action="{{$.Navigation.Q "/settings/keys"}}" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="btn danger" aria-label="Delete {{.Name}}">Delete</button></form></td></tr>
 {{end -}}
 </table></div>{{else}}<p class="empty">No secret is set from this page yet. Add one below.</p>{{end}}
 <h3 id="k-add">Add or replace a secret</h3>
-<form method="post" action="/settings/keys" class="rows" autocomplete="off" aria-labelledby="k-add"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="set">
+<form method="post" action="{{$.Navigation.Q "/settings/keys"}}" class="rows" autocomplete="off" aria-labelledby="k-add"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="set">
 <div class="frow"><div><label for="f-sname">Name</label><span class="help" id="h-sname">Letters, digits, dots, dashes and underscores, up to 64. An existing name is replaced.</span></div>
 <div class="ctl"><input id="f-sname" name="name" value="{{.Name}}" autocomplete="off" spellcheck="false" maxlength="64"{{if .NameErr}} aria-invalid="true" aria-describedby="e-sname h-sname"{{else}} aria-describedby="h-sname"{{end}}></div>
 {{with .NameErr}}<p class="err" id="e-sname">{{.}}</p>{{end}}</div>
@@ -163,7 +163,7 @@
 
 <section aria-labelledby="n-int">
 <h2 id="n-int">How often</h2>
-{{if $signed}}<form method="post" action="/settings/notifications" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}">{{else}}<div class="rows">{{end}}
+{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/notifications"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}">{{else}}<div class="rows">{{end}}
 {{range .Rows}}{{$k := .Key}}<div class="frow"><div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}} <code>{{.Key}}</code></span></div>
 <div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{else}}<span class="val">{{.Value}}</span>{{end}}<span class="unit">{{.Unit}}</span><span class="src{{if eq .Source "config"}} set{{end}}">{{.Source}}</span></div>
 {{with .Err}}<p class="err" id="e-{{$k}}">{{.}}</p>{{end}}</div>

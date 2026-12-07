@@ -34,41 +34,22 @@
 <div class="app">
 <aside class="side">
   <div class="brand"><svg class="logo" aria-hidden="true" focusable="false"><use href="#i-logo"/></svg>hivemill{{if .Label}} <span class="label">{{.Label}}</span>{{end}}</div>
-  <nav class="screens" aria-label="Screens">
-    {{if not .HubOnly}}<p class="grp">Work</p>
-    <ul>
-    <li><a href="{{.Q "/"}}"{{if .Current "now"}} class="on" aria-current="page"{{end}}>Home</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-home"/></svg></li>
-    <li><a href="{{.Q "/board"}}"{{if .Current "board"}} class="on" aria-current="page"{{end}}>Board</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-board"/></svg></li>
-    <li><a href="{{.Q "/tasks"}}"{{if .Current "tasks"}} class="on" aria-current="page"{{end}}>Tasks</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tasks"/></svg></li>
-    <li><a href="{{.Q "/goals"}}"{{if .Current "goals"}} class="on" aria-current="page"{{end}}>Goals</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-goals"/></svg></li>
-    </ul>
-    <p class="grp">Insights</p>
-    <ul>
-    <li><a href="{{.Q "/spend"}}"{{if .Current "spend"}} class="on" aria-current="page"{{end}}>Spend &amp; tokens</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-spend"/></svg></li>
-    <li><a href="{{.Q "/flow"}}"{{if .Current "flow"}} class="on" aria-current="page"{{end}}>Flow</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-flow"/></svg></li>
-    <li><a href="{{.Q "/quality"}}"{{if .Current "quality"}} class="on" aria-current="page"{{end}}>Quality</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-quality"/></svg></li>
-    <li><a href="{{.Q "/changelog"}}"{{if .Current "changelog"}} class="on" aria-current="page"{{end}}>Changelog</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-changelog"/></svg></li>
-    </ul>
-    {{end}}<p class="grp">System</p>
-    <ul>
-    {{if not .HubOnly}}<li><a href="{{.Q "/machines"}}"{{if .Current "machines"}} class="on" aria-current="page"{{end}}>Machines</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-machines"/></svg></li>
-    {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
-    {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
-    {{end}}</ul>
-    {{if not .HubOnly}}<ul class="settings-entry">
-    <li><a href="/settings/limits"{{if or (.Current "limits") (.Current "settings")}} class="on" aria-current="page"{{end}}>Settings</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
-    </ul>{{end}}
-  </nav>
+  <details class="scope-choice"><summary>{{.ScopeLabel}}</summary>
   {{with .Rail}}{{if or (not $.HubOnly) .Peers}}<nav aria-label="Factories and projects">
-    <p class="grp">Factories and projects</p>
+    {{if or $.HasHub $.HubURL $.HubOnly}}<ul><li><a href="{{$.AllFactoriesQ}}"{{if $.FleetScope}} aria-current="true"{{end}}>All factories</a></li></ul>{{end}}
     <ul>
-    {{if not $.HubOnly}}<li><a class="fac" href="{{$.ProjectQ ""}}">{{if .Needs}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{or $.Label "This factory"}}<span class="n">{{.Open}} open</span></a></li>
+    {{if not $.HubOnly}}<li><a class="fac" href="{{$.LocalFactoryQ}}">{{if .Needs}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{or $.Label "This factory"}}<span class="n">{{.Open}} open</span></a></li>
     {{range .Projects}}<li><a class="prj" href="{{$.ProjectQ .Name}}"{{if and $.Scoped (eq .Name $.PFilter)}} aria-current="true"{{end}}>{{if .Waits}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{.Name}}<span class="n">{{.Open}}</span></a></li>
-    {{end}}{{end}}{{range .Peers}}<li><a class="fac" href="{{.Href}}">{{if .Waits}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{.Label}}<span class="n">{{if .Known}}{{.Open}} open{{else}}no answer{{end}}</span></a><span class="pa{{with .Tone}} {{.}}{{end}}">{{.Age}}</span></li>
+    {{end}}{{end}}{{range .Peers}}<li><a class="fac" href="{{$.FactoryQ .}}">{{if .Waits}}<i class="dot"></i><span class="vh">Waits for you: </span>{{else}}<i class="nodot"></i>{{end}}{{.Label}}<span class="n">{{if .Known}}{{.Open}} open{{else}}no answer{{end}}</span></a><span class="pa{{with .Tone}} {{.}}{{end}}">{{.Age}}</span></li>
     {{end}}</ul>
     {{if .Waits}}<p class="legend"><i class="dot"></i>something waits for you</p>{{end}}
   </nav>{{end}}{{end}}
-  {{with .Rail}}{{if .Machines}}<section class="mach" aria-labelledby="rail-machines">
+  </details>
+  <nav class="screens" aria-label="Primary"><ul>
+{{range .PrimaryNav}}<li><a href="{{.Href}}"{{if .Current}} class="on" aria-current="{{.Current}}"{{end}}>{{.Label}}</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-{{.Icon}}"/></svg></li>
+{{end}}</ul></nav>
+  {{if .FleetScope}}<p class="scope-help">Choose a factory for Work, Insights and Settings.</p>{{end}}
+  {{with .Rail}}{{if .Machines}}<details class="machine-status"><summary>Machine status</summary><section class="mach" aria-labelledby="rail-machines">
     <p class="grp" id="rail-machines">Machines<span class="n">{{.Running}}{{if .Cap}} of {{.Cap}} session{{if ne .Cap 1}}s{{end}}{{else}} running{{end}}</span></p>
     {{if .Cap}}<progress max="{{.Cap}}" value="{{.Running}}" aria-label="Sessions running on all machines"></progress>{{end}}
     {{range .Machines}}<div class="mc">
@@ -81,7 +62,7 @@
         {{end}}{{if .Load1}}<div{{if .LoadHigh}} class="warn"{{end}}><dt>load{{if .LoadHigh}} high{{end}}</dt><dd>{{.LoadText}}</dd></div>
         {{end}}</dl>{{end}}
     </div>
-    {{end}}{{if and .Hub (not $.HubOnly)}}<p class="legend">{{.MachinesScope}}</p>{{end}}</section>{{end}}{{end}}
+    {{end}}{{if and .Hub (not $.HubOnly)}}<p class="legend">{{.MachinesScope}}</p>{{end}}</section></details>{{end}}{{end}}
 </aside>
 <main id="main" tabindex="-1">
 <header class="top">
@@ -89,8 +70,8 @@
     {{if not .HubOnly}}<nav aria-label="Breadcrumb"><a href="{{.Home}}">{{or .Label "This factory"}}</a><span class="sl">/</span>{{if .Scoped}}{{if .PFilter}}<span>{{.PFilter}}</span>{{else}}<span class="muted">all projects</span>{{end}}<span class="sl">/</span>{{end}}{{range $i, $c := .Crumbs}}{{if and $i $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a><span class="sl">/</span>{{end}}{{end}}</nav>{{end}}
     <h1>{{or .Title "Not found"}}</h1>
   </div>
-  {{with .Rail}}{{if and $.HubOnly .Left}}<span class="muted">{{.Left}}</span>{{end}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}{{if and $.Scoped $.PFilter}} in all projects{{end}}</a>{{end}}{{if and .Hub (not $.HubOnly) (or .Needs .AllNeeds)}} <span class="muted">{{.NeedsScope}}</span>{{end}}{{end}}
-  <span class="rendered">rendered {{.Now}}</span>
+  {{if not (or (eq .Kind "now") .FleetScope)}}{{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}{{if and $.Scoped $.PFilter}} in all projects{{end}}</a>{{end}}{{end}}
+  {{end}}
   {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (and (eq .Kind "tasks") .TasksPg.Any) (eq .Kind "goals") .HubOnly)}}<details class="filters"{{if .RangeErr}} open{{end}}><summary>Filters <span class="n{{if or .F.Machine .F.Harness .RangeOn}} on{{end}}">{{if .DateFilters}}{{.RangeText}}{{else}}{{.Days}} days{{end}}{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">
     {{if .PFilter}}<input type="hidden" name="project" value="{{.PFilter}}">{{end}}
@@ -107,14 +88,15 @@
     <label for="f-machine">Machine</label><select id="f-machine" name="machine"><option value="">All machines</option>{{range .Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
     <label for="f-harness">Harness</label><select id="f-harness" name="harness"><option value="">All harnesses</option>{{range .Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
     <p class="act">{{if or .F.Machine .F.Harness .RangeOn}}<a href="{{.ResetQ}}">Reset</a>{{end}}<button type="submit" class="primary">Apply</button></p>
-    <p class="hint">The project is picked in the left rail.</p>
+    <p class="hint">Choose a project in the scope menu above navigation.</p>
   </form></details>
   {{end}}<span class="theme" role="group" aria-label="Theme: {{or .Theme "auto"}}" data-current="{{or .Theme "auto"}}"><a href="{{.ThemeQ "auto"}}">auto</a><a href="{{.ThemeQ "light"}}">light</a><a href="{{.ThemeQ "dark"}}">dark</a></span>
 </header>
+{{with .SectionNav}}<nav class="section-nav" aria-label="{{$.NavGroup}}">{{range .}}<a href="{{.Href}}"{{if .Current}} class="on" aria-current="{{.Current}}"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
 <div class="view">
-<p class="asof">As of {{.AsOfText}} (local) · <a href="{{.ReloadQ}}">Reload to update</a></p>
-{{with .UsageRead.Note}}<p class="note{{if $.UsageRead.Failed}} warn{{end}}">{{.}}{{if $.UsageRead.Pending}} <a href="{{$.ReloadQ}}">Reload</a>{{end}}</p>{{end}}
-{{if and .DateFilters (not .RangeErr)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
+<p class="asof"><span>As of {{.AsOfText}} (local)</span><span class="reload-group"><a class="btn" href="{{.ReloadQ}}">Reload to update</a><span>at most every 2s</span></span></p>
+{{with .UsageRead.Note}}<p class="note{{if $.UsageRead.Failed}} warn{{end}}">{{.}}{{if $.UsageRead.Pending}} <a class="btn" href="{{$.ReloadQ}}">Reload</a>{{end}}</p>{{end}}
+{{if and .DateFilters (not .RangeErr) (or (ne .Kind "tasks") (not .TasksPg) .TasksPg.Any .TasksPg.Filtered)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
 {{if .RangeErr}}<p class="bad" role="alert">No results loaded. {{.RangeErr}} Correct the dates in Filters or choose a preset.</p>{{end}}
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p>{{end}}
 {{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p></section>{{end}}

@@ -193,7 +193,8 @@ func testLocalCIJobCap(t *testing.T, auto bool) {
 			t.Fatal(err)
 		}
 	}
-	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	base := time.Now().Add(-10 * time.Minute) // recent: no job here has aged
+	at := func(n int) string { return base.Add(time.Duration(n) * time.Minute).Format(time.RFC3339) }
 	add := func(task, state, gated, judged string) *Run {
 		run := *f.run
 		run.Task, run.State, run.Gated = task, state, gated
@@ -794,7 +795,8 @@ func TestLocalCIJobDefaultLimit(t *testing.T) {
 func ciQueueSecond(t *testing.T, third, dep string) string {
 	t.Helper()
 	f, dir := jobFake(t)
-	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	base := time.Now().Add(-10 * time.Minute) // recent: no job here has aged
+	at := func(n int) string { return base.Add(time.Duration(n) * time.Minute).Format(time.RFC3339) }
 	add := func(task, state, gated string) *Run {
 		run := *f.run
 		run.Task, run.State, run.Gated = task, state, gated
@@ -887,6 +889,73 @@ func TestCIQueueRankAndStableTies(t *testing.T) {
 		if queued[i] != want {
 			t.Fatalf("position %d: %s, want %s", i, queued[i].Task, want.Task)
 		}
+	}
+}
+
+// ciDependents makes n todo tasks depend on a task.
+func ciDependents(t *testing.T, f *localCIFake, task string, n int) {
+	t.Helper()
+	for i := range n {
+		if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES(?,'G-001','dependency','todo',?)`,
+			fmt.Sprintf("%s-dep%d", task, i), fmt.Sprintf(`["%s"]`, task)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func ciSortedTasks(f *localCIFake, queued ...*ciJob) string {
+	f.r.sortQueuedCIJobs(queued)
+	var ids []string
+	for _, j := range queued {
+		ids = append(ids, j.Task)
+	}
+	return strings.Join(ids, " ")
+}
+
+func TestLocalCIOrderAgedJobGoesFirst(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	queued := []*ciJob{}
+	for n := 1; n <= 6; n++ {
+		task := fmt.Sprintf("T-010%d", n)
+		ciDependents(t, f, task, n)
+		queued = append(queued, &ciJob{Task: task, Rank: 0, Order: now.Add(-time.Duration(n) * time.Minute)})
+	}
+	queued = append(queued,
+		&ciJob{Task: "T-0200", Rank: 1, Order: now.Add(-25 * time.Minute)},
+		&ciJob{Task: "main", Main: "factory", Rank: 1, Order: now.Add(-30 * time.Minute)})
+	want := "main T-0200 T-0106 T-0105 T-0104 T-0103 T-0102 T-0101"
+	if got := ciSortedTasks(f, queued...); got != want {
+		t.Fatalf("order %s, want %s", got, want)
+	}
+}
+
+func TestLocalCIOrderYoungJobsUnchanged(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	ciDependents(t, f, "T-0101", 1)
+	ciDependents(t, f, "T-0102", 3)
+	got := ciSortedTasks(f,
+		&ciJob{Task: "T-0100", Rank: 1, Order: now.Add(-19 * time.Minute)},
+		&ciJob{Task: "T-0101", Rank: 1, Order: now.Add(-10 * time.Minute)},
+		&ciJob{Task: "T-0102", Rank: 1, Order: now.Add(-time.Minute)},
+		&ciJob{Task: "T-0103", Rank: 0, Order: now})
+	if want := "T-0103 T-0102 T-0101 T-0100"; got != want {
+		t.Fatalf("order %s, want %s", got, want)
+	}
+}
+
+func TestLocalCIOrderMergingBeforeAged(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	if err := f.s.PutRun(&Run{Task: "T-0101", State: Merging}); err != nil {
+		t.Fatal(err)
+	}
+	got := ciSortedTasks(f,
+		&ciJob{Task: "T-0100", Rank: 1, Order: now.Add(-time.Hour)},
+		&ciJob{Task: "T-0101", Rank: 0, Order: now})
+	if want := "T-0101 T-0100"; got != want {
+		t.Fatalf("order %s, want %s", got, want)
 	}
 }
 
@@ -1002,5 +1071,24 @@ func TestLocalCIResourceProbeLocal(t *testing.T) {
 	cpus, kib, err := readMachineSize(f.r, "")
 	if err != nil || cpus < 1 || kib < 0 {
 		t.Fatalf("resource probe: cpus=%d KiB=%d err=%v", cpus, kib, err)
+	}
+}
+
+func TestJobEnvDropsFactoryAndGuardVars(t *testing.T) {
+	t.Setenv("FACTORY_PUSH_TASK", "T-1")
+	t.Setenv("FACTORY_AGENT", "a")
+	t.Setenv("WORKER_GUARD_X", "x")
+	t.Setenv("UNRELATED_VAR", "kept")
+	got := map[string]bool{}
+	for _, kv := range jobEnv() {
+		got[kv] = true
+	}
+	for _, kv := range []string{"FACTORY_PUSH_TASK=T-1", "FACTORY_AGENT=a", "WORKER_GUARD_X=x"} {
+		if got[kv] {
+			t.Errorf("jobEnv kept %s", kv)
+		}
+	}
+	if !got["UNRELATED_VAR=kept"] {
+		t.Error("jobEnv dropped UNRELATED_VAR")
 	}
 }

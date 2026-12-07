@@ -415,10 +415,16 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/obs/v1/factories":
 		writeFactories(w, s.hub.Factories(req.Context(), nil), s.hub.now())
 	case "/", "/all":
-		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: req.URL.Query(),
+		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: obsReadingQuery(req),
 			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now(), HubPg: BuildHubPage(s.hub.Current(nil))}
+		for _, row := range p.HubPg.Rows {
+			if row.Summary != nil {
+				p.includeRead(row.Summary.Now, parseTS(row.Summary.Spend.UsageRead.At))
+			}
+		}
 		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0, Left: p.HubPg.LeftOut()}
 		p.Theme = pageTheme(w, req)
+		p.setNavigationContext(req.URL.Query())
 		renderObs(w, req, s.tmpl, p, http.StatusOK)
 	default:
 		p := &obsPage{Kind: "missing", HubOnly: true, HasHub: true, Days: 30, path: req.URL.Path, Sel: url.Values{}, NotFound: "no page " + req.URL.Path,

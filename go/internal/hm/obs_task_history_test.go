@@ -14,6 +14,7 @@ import (
 
 // A large unstarted queue must not push recent failed and merged runs off page one.
 func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	sq, err := r.sq()
 	if err != nil {
@@ -92,7 +93,7 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 	srv, _ := staleAgentsFixture(t)
 	writeEvents(t, srv.r.Log.Path, ev(time.Now().UTC().Format(time.RFC3339), "session.started", "T-0002", "G-001", "www", "sid-judge", "judge", nil))
-	working := machinesGet(t, srv, "/")
+	working := machinesGet(t, srv, "/?tab=activity")
 	for _, id := range []string{"T-0001", "T-0002"} {
 		if !strings.Contains(working, `href="/task?k=box-a%2F`+id+`#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("live %s lacks history link", id)
@@ -105,7 +106,7 @@ func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 			t.Errorf("question/held %s lacks history link", id)
 		}
 	}
-	if strings.Contains(home, `<form method="post"`) {
+	if strings.Contains(home, `<form method="post"`) || strings.Contains(working, `<form method="post"`) {
 		t.Error("read-only history links must not add write access")
 	}
 }

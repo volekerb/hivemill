@@ -20,7 +20,7 @@ var rolesCommandTree = map[string][]string{
 	"boss":     {"start", "stop", "status", "guard", "hook"},
 	"check":    {"public-text"},
 	"gate":     {"hook", "retry", "exec"},
-	"goal":     {"new", "list", "show", "tokens", "edit", "close", "status"},
+	"goal":     {"new", "list", "show", "tokens", "edit", "close", "status", "approve"},
 	"guard":    {"export"},
 	"herdr":    {"names"},
 	"judge":    {"hook", "packet"},
@@ -32,7 +32,7 @@ var rolesCommandTree = map[string][]string{
 	"otel":     {"export"},
 	"planner":  {"start", "stop", "status", "wake", "done", "hook"},
 	"pr":       {"create", "ready"},
-	"project":  {"add", "list", "profile"},
+	"project":  {"add", "gate", "list", "profile"},
 	"proofs":   {"touched"},
 	"redmain":  {"fix"},
 	"release":  {"promote"},
@@ -40,7 +40,7 @@ var rolesCommandTree = map[string][]string{
 	"spend":    {"polling"},
 	"standby":  {"check"},
 	"task":     {"lint", "add", "list", "show", "update", "cancel", "retry", "requeue"},
-	"upstream": {"add", "status"},
+	"upstream": {"add", "status", "serve"},
 }
 
 // rolesHidden is what hivemill dispatches but leaves out of its usage text.

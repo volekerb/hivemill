@@ -458,3 +458,109 @@ func TestReleaseManualClosureRecordsTerminalEvent(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskDependsOnGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "release")
+	c.ok("goal", "new", "--project", "www", "--title", "follow-on")
+	c.ok("config", "projects", "www")
+	acc := "1. a - cmd:true => exit 0"
+	add := []string{"task", "add", "--goal", "G-002", "--title", "after", "--spec", "s", "--acceptance", acc, "--depends"}
+
+	for dep, want := range map[string]string{"G-999": "no goal G-999", "G-002": "own goal"} {
+		if code, _, errs := c.run("", append(add, dep)...); code != 3 || !strings.Contains(errs, want) {
+			t.Errorf("add --depends %s: exit %d %q, want 3 with %q", dep, code, errs, want)
+		}
+	}
+	c.ok(append(add, "g-001")...)
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-999"); code != 3 || !strings.Contains(errs, "no goal G-999") {
+		t.Errorf("update --depends G-999: exit %d %q", code, errs)
+	}
+
+	if out := c.ok("task", "list", "--startable"); out != "" {
+		t.Errorf("startable while the goal is active: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 (active)\n" {
+		t.Errorf("blocked: %q", out)
+	}
+	for _, cmd := range []string{"show", "lint"} {
+		if out := c.ok("task", cmd, "T-0001"); !strings.Contains(out, "depends on goal G-001 (active): release\n") {
+			t.Errorf("task %s: %q", cmd, out)
+		}
+	}
+
+	c.ok("goal", "status", "G-001", "done")
+	if out := c.ok("task", "list", "--startable"); out != "T-0001 G-002 after\n" {
+		t.Errorf("startable once the goal is done: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "" {
+		t.Errorf("blocked once the goal is done: %q", out)
+	}
+
+	c.ok("goal", "status", "G-001", "cancelled")
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 cancelled\n" {
+		t.Errorf("blocked by a cancelled goal: %q", out)
+	}
+}
+
+func TestTaskDependsCycleThroughGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001", "--depends", "G-002")...)
+	for _, dep := range []string{"G-001", "T-0001"} {
+		if code, _, errs := c.run("", add("G-002", "--depends", dep)...); code != 3 || !strings.Contains(errs, "could never start") {
+			t.Errorf("add --depends %s: exit %d %q", dep, code, errs)
+		}
+	}
+	c.ok(add("G-002")...)
+	if code, _, errs := c.run("", "task", "update", "T-0002", "--depends", "G-001"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update: exit %d %q", code, errs)
+	}
+}
+
+func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
+	var b strings.Builder
+	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
+	if len(probs) != 1 || !strings.Contains(b.String(), "spec gate FAIL") ||
+		!strings.Contains(probs[0], "-run 'TestHeavyWrapperAllowsBuilds$'") {
+		t.Fatalf("%v\n%s", probs, b.String())
+	}
+}
+
+func TestUnrunnableProofAtTaskFilingBoundaries(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	bad := "1. works - test:TestProof"
+	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
+	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, "set -o pipefail") {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	if out := c.ok("task", "list"); out != "" {
+		t.Fatalf("refused task persisted: %s", out)
+	}
+	c.ok(append(add, "--draft")...)
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code == 0 || !strings.Contains(out, "Go test name") {
+		t.Fatalf("lint: %d %s", code, out)
+	}
+	if code, out, _ := c.run("", "task", "lint", "--all"); code == 0 || !strings.Contains(out, "T-0001 draft: criterion 1") {
+		t.Fatalf("lint all: %d %s", code, out)
+	}
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--status", "todo"); code != 3 {
+		t.Fatalf("promotion accepted: %d", code)
+	}
+	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", "1. works - test:pnpm test")
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 {
+		t.Fatalf("invalid update accepted: %d", code)
+	}
+	if out := c.ok("task", "show", "T-0001"); !strings.Contains(out, "test:pnpm test") {
+		t.Fatalf("failed update changed criteria: %s", out)
+	}
+}

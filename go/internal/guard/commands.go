@@ -817,6 +817,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if err := a.factoryUnit(name, rest, assigns); err != nil {
 		return err
 	}
+	if err := a.taskHivemill(w, name, rest, assigns, inLoose); err != nil {
+		return err
+	}
 	if a.Role == researcherRole && !a.HQ {
 		if err := a.researcherCmd(name, rest); err != nil {
 			return err
@@ -959,7 +962,11 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if name == "find" {
 		for j, x := range rest {
 			if in(FindExec, x) {
-				if err := a.loose(rest[j+1:], depth, nil, nil); err != nil {
+				prev := a.dataWrap
+				a.dataWrap = false
+				err := a.loose(rest[j+1:], depth, nil, nil, -1)
+				a.dataWrap = prev
+				if err != nil {
 					return err
 				}
 			}
@@ -970,7 +977,14 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 				return err
 			}
 		}
-		return a.loose(rest, depth, assigns, stdin)
+		argsFrom := -1
+		if w == name { // a wrapper called by path (./nohup) may be any program: no option model applies
+			argsFrom = wrapperArgsFrom(name, rest)
+		}
+		prev := a.dataWrap
+		a.dataWrap = w == name && in(WrapData, name) // a path-named ./cp may be any program
+		defer func() { a.dataWrap = prev }()
+		return a.loose(rest, depth, assigns, stdin, argsFrom)
 	}
 	return nil
 }
@@ -1118,7 +1132,12 @@ func (a *Analyzer) claudeLaunchers(name string, rest []string) error {
 }
 
 // loose is a port of Analyzer.loose.
-func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *stdinChannel) error {
+//
+// argsFrom (T-2280) is the index of the first word that is an argument of the command the wrapper runs, -1 when that
+// command is not known (wrapperArgsFrom). From there on, a word built only from script positionals ($1, "$1", ${1})
+// is not checked as a possible command word, as after a command named directly; its re-parse as an assignment value
+// or a whole command line still runs, and every other word is checked as before.
+func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *stdinChannel, argsFrom int) error {
 	for k := range rest {
 		whole := true
 		if IsAssign(rest[k]) {
@@ -1143,6 +1162,9 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				return err
 			}
 		}
+		if argsFrom >= 0 && k >= argsFrom && positionalOnly(rest[k]) {
+			continue
+		}
 		env := append([]string(nil), envAssigns...)
 		for _, x := range rest[:k] {
 			if strings.HasPrefix(x, "FACTORY_HOME=") {
@@ -1154,6 +1176,130 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 		}
 	}
 	return nil
+}
+
+// rePositionalRef is one script positional reference: $1 or ${1}.
+var rePositionalRef = regexp.MustCompile(`\$(?:[1-9]|\{[1-9][0-9]*\})`)
+
+// positionalOnly reports whether every expansion in w is a script positional ($1, ${1}, "$1" once unquoted), as in
+// a file name like "$1" or "$1.log" (T-2280). A word with any other expansion, a default (${1:-x}) or a backtick is
+// not.
+func positionalOnly(w string) bool {
+	if !rePositionalRef.MatchString(w) {
+		return false
+	}
+	rem := rePositionalRef.ReplaceAllString(w, "")
+	// a separator, redirect or blank in the word ("$1;claude") makes it a possible command line, not a file name
+	return !strings.ContainsAny(rem, "$`;&|<>(){} \t\n\\")
+}
+
+// wrapOptModel is the full option model wrapperArgsFrom reads a wrapper with (T-2280): the options that take a value
+// as the next word (a short one also attached, -sKILL; a long one also as --opt=value) and the options that take
+// none. Any other option, including an abbreviated long option or a cluster of short options, makes the command
+// unknown, so the every-position check stays.
+type wrapOptModel struct{ value, flag map[string]struct{} }
+
+var wrapOptModels = map[string]wrapOptModel{
+	"env":   {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
+	"exec":  {value: set("-a"), flag: set("-c", "-l")},
+	"nohup": {value: set(), flag: set()},
+	"heavy": {value: set(), flag: set()},
+	"timeout": {value: set("-s", "-k", "--signal", "--kill-after"),
+		flag: set("-v", "--foreground", "--preserve-status", "--verbose")},
+	"nice":   {value: set("-n", "--adjustment"), flag: set()},
+	"stdbuf": {value: set("-i", "-o", "-e", "--input", "--output", "--error"), flag: set()},
+}
+
+// wrapCmdRunners are command words that can run a later word as a command or as code although they are not in
+// Wrappers or Shells. After a wrapper, the words that follow them keep the every-position check (T-2280).
+var wrapCmdRunners = set("sg", "newgrp", "chpst", "gosu", "su-exec", "npx", "bunx", "pnpx", "pnpm", "npm", "yarn",
+	"uv", "uvx", "pipx", "pipenv", "poetry", "conda", "mamba", "micromamba", "pixi", "bundle", "bundler", "rake",
+	"cargo", "go", "dotnet", "nix-shell", "nix", "direnv", "dotenv", "find", "make", "just", "time", "entr",
+	"ssh-agent", "dbus-launch", "xterm", "pwsh", "powershell", "osascript", "tclsh", "wish", "expect", "gawk",
+	"mapfile", "readarray", "let", "printf", "hash", "trap", "read", "test", "[", "[[", "hyperfine", "watchexec",
+	"cross-env", "env-cmd", "mise", "asdf", "pyenv", "rbenv", "nodenv", "goenv", "jenv", "kubectl", "docker",
+	"podman", "nerdctl", "flatpak", "flatpak-spawn", "run0", "prlimit", "systemd-run", "setpriv", "unshare",
+	"nsenter", "chroot", "firejail", "bwrap", "taskset", "ionice", "chrt", "numactl", "script", "parallel", "watch",
+	"strace", "ltrace", "gdb", "valgrind", "perf", "flock", "sem", "tmux", "screen", "su", "doas", "pkexec",
+	"runuser", "setsid", "busybox", "toybox", "faketime", "proxychains", "proxychains4", "torsocks", "xvfb-run",
+	"dbus-run-session", "systemd-inhibit", "ccache", "distcc", "eatmydata", "unbuffer", "rlwrap", "retry", "sed",
+	"java", "javaw", "kotlin", "kotlinc", "ts-node", "tsx", "swift", "dart", "R", "Rscript", "jq", "yq", "m4")
+
+// rePrefixRunner matches command names whose family runs code given as an argument: any name ending in sh (mksh,
+// ksh93, yash, tclsh8.6) and the interpreters with any suffix (perl5.36, pypy3, luajit, ruby3.2, nodejs).
+var rePrefixRunner = regexp.MustCompile(`^(?:[A-Za-z0-9_.+\-]*sh[0-9.\-]*|(?:perl|pypy|python|ruby|jruby|node|php|lua|julia|jshell|groovy|scala|guile|racket|ocaml|erl|elixir|deno|bun|wish|java|kotlin|ts-node|tsx|expect|tcl)[A-Za-z0-9.\-_]*)$`)
+
+// subRunWords after the command word hand a later word to a nested command or code runner (mise exec --,
+// kubectl exec p --, pipenv run, x -c, x -e), so the positional skip does not apply (T-2280).
+var subRunWords = set("--", "exec", "run", "-c", "-e", "--exec", "-x", "--command", "--eval", "-lc", "-ic", "x",
+	"shell", "do", "spawn", "start", "launch", "call", "invoke", "eval", "--run", "-exec", "-execdir", "-ok")
+
+var reTimeoutDuration = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
+
+// wrapperArgsFrom (T-2280) is the index in rest of the first argument of the command that the wrapper name runs, or
+// -1 when it is not known. Only the wrappers in wrapOptModels are read, and an option outside the model fails closed
+// (-1). The command word must be a plain literal name: not dynamic, an option, an assignment, a wrapper, a shell,
+// an interpreter, eval, source, a reserved word or one of wrapCmdRunners.
+func wrapperArgsFrom(name string, rest []string) int {
+	m, ok := wrapOptModels[name]
+	if !ok {
+		return -1
+	}
+	i := 0
+opts:
+	for i < len(rest) {
+		x := rest[i]
+		switch {
+		case x == "--":
+			i++
+			break opts
+		case name == "env" && IsAssign(x):
+			i++
+		case !strings.HasPrefix(x, "-") || x == "-":
+			break opts
+		case in(m.value, x):
+			i += 2
+		case in(m.flag, x):
+			i++
+		case strings.HasPrefix(x, "--"):
+			k := strings.IndexByte(x, '=')
+			if k < 0 || !in(m.value, x[:k]) {
+				return -1
+			}
+			i++
+		case len(x) > 2 && in(m.value, x[:2]): // -sKILL, -n10, -oL
+			i++
+		case name == "nice" && allDigits(x[1:]): // nice -10
+			i++
+		default:
+			return -1
+		}
+	}
+	if name == "timeout" {
+		if i >= len(rest) || !reTimeoutDuration.MatchString(rest[i]) {
+			return -1
+		}
+		i++
+	}
+	if i >= len(rest) {
+		return -1
+	}
+	w := rest[i]
+	base := pyBasename(w)
+	// a path (./inner.sh) behind a wrapper is not read (execPath runs only outside loose), so it fails closed
+	if w == "" || strings.ContainsAny(w, "/*?[") || IsDynamic(w, true) || strings.HasPrefix(w, "-") ||
+		IsAssign(w) || in(Wrappers, base) || in(Launchers, base) || in(Shells, base) || in(Reserved, base) ||
+		in(Declarers, base) || in(Awks, base) || in(Editors, base) || in(wrapCmdRunners, base) ||
+		interpreterFull(base) || rePrefixRunner.MatchString(base) || base == "eval" || base == "source" ||
+		base == "." || base == "builtin" {
+		return -1
+	}
+	for _, x := range rest[i+1:] {
+		if in(subRunWords, x) {
+			return -1
+		}
+	}
+	return i + 1
 }
 
 // xargs is a port of Analyzer.xargs.

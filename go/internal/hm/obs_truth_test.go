@@ -30,6 +30,18 @@ func twoProjects(t *testing.T) (*Runner, http.Handler) {
 		ev(at(9), "task.dispatched", "T-8", "G-2", "docs", "", "", nil),
 		ev(at(1), "pr.merged", "T-8", "G-2", "docs", "", "", nil),
 	)
+	// Distinct recorded costs today and earlier in the rolling week prove both scoped amounts.
+	for _, x := range []struct {
+		project, session string
+		minutes          int
+		usd              float64
+	}{
+		{"www", "www-today", 2, 2.5}, {"www", "www-week", 1440, 5},
+		{"docs", "docs-today", 2, 11}, {"docs", "docs-week", 1440, 17},
+	} {
+		writeEvents(t, r.Log.Path, ev(at(x.minutes+1), "session.started", "", "", x.project, x.session, "task", nil),
+			cost(ev(at(x.minutes), "session.ended", "", "", x.project, x.session, "task", nil), x.usd, 100, 20))
+	}
 	_ = s.SetCfg("weekly_budget_usd", "500")
 	h, err := r.ObsHandler()
 	if err != nil {
@@ -62,58 +74,48 @@ func TestHomeProjectFilterShowsTheProjectsOwnFiguresOrSaysAllProjects(t *testing
 	_, www := obsGet(t, h, "/?project=www")
 	_, docs := obsGet(t, h, "/?project=docs")
 
-	// unfiltered: the factory's figures, worded as before
-	if !strings.Contains(all, "2 things wait for you, and 4 runs are in progress.") {
-		t.Errorf("all projects lead:\n%s", shellSection(t, all, `<p class="lead homelead">`, "</p>"))
+	// Compact status remains scoped; the held count belongs to the attention queue.
+	for name, tc := range map[string]struct{ body, counts, shipped string }{
+		"":     {all, "2,1,1", "1/1"},
+		"www":  {www, "1,1,1", "0/0"},
+		"docs": {docs, "1,0,0", "1/1"},
+	} {
+		if got := []string{homeNum(t, tc.body, "Working"), homeNum(t, tc.body, "In CI"), homeNum(t, tc.body, "To merge")}; strings.Join(got, ",") != tc.counts {
+			t.Errorf("%q compact status: %v, want %s", name, got, tc.counts)
+		}
+		if strings.Contains(tc.body, `id="shipped-h"`) || strings.Contains(tc.body, `<dt>Needs you</dt>`) || strings.Contains(tc.body, `<dt>Held</dt>`) {
+			t.Errorf("%q duplicates attention or history on the default view", name)
+		}
+		_, results := obsGet(t, h, "/?tab=results&project="+name)
+		if got := shippedWeek(t, results); got != tc.shipped {
+			t.Errorf("%q shipped in Results: %s, want %s", name, got, tc.shipped)
+		}
 	}
-	if got := []string{homeNum(t, all, "Working"), homeNum(t, all, "In CI"), homeNum(t, all, "Held")}; strings.Join(got, ",") != "2,1,1" {
-		t.Errorf("all projects counts: %v", got)
+	for _, tc := range []struct{ body, amount string }{
+		{all, `<b>$13.50</b> <span class="muted">$35.50 this week`},
+		{www, `<b>$2.50</b> <span class="muted">$7.50 this week · all projects: $35.50 of $500.00 this week`},
+		{docs, `<b>$11.00</b> <span class="muted">$28.00 this week · all projects: $35.50 of $500.00 this week`},
+	} {
+		if !strings.Contains(tc.body, tc.amount) {
+			t.Errorf("project cost scope lacks %q", tc.amount)
+		}
 	}
-	if shippedWeek(t, all) != "1/1" || !strings.Contains(all, "<dt>Planner</dt>") || strings.Contains(all, "all projects:") {
-		t.Errorf("unfiltered Home is unchanged: shipped %s", shippedWeek(t, all))
-	}
-
-	// www: its own counts, no merges; the question waits in www
-	if !strings.Contains(www, "In www: 2 things wait for you, and 3 runs are in progress.") {
-		t.Errorf("www lead:\n%s", shellSection(t, www, `<p class="lead homelead">`, "</p>"))
-	}
-	if got := []string{homeNum(t, www, "Working"), homeNum(t, www, "In CI"), homeNum(t, www, "Held")}; strings.Join(got, ",") != "1,1,1" {
-		t.Errorf("www counts: %v", got)
-	}
-	if shippedWeek(t, www) != "0/0" {
-		t.Errorf("www shipped: %s", shippedWeek(t, www))
-	}
-
-	// docs: one working run, one merge today, nothing waits
-	if !strings.Contains(docs, "In docs: nothing waits for you, and 1 run is in progress.") {
-		t.Errorf("docs lead:\n%s", shellSection(t, docs, `<p class="lead homelead">`, "</p>"))
-	}
-	if got := []string{homeNum(t, docs, "Working"), homeNum(t, docs, "In CI"), homeNum(t, docs, "Held"), homeNum(t, docs, "Needs you")}; strings.Join(got, ",") != "1,0,0,0" {
-		t.Errorf("docs counts: %v", got)
-	}
-	if shippedWeek(t, docs) != "1/1" {
-		t.Errorf("docs shipped: %s", shippedWeek(t, docs))
-	}
-	if !strings.Contains(docs, `<h2 id="shipped-h">Shipped in docs</h2>`) || !strings.Contains(docs, `working or judging in docs</span>`) {
-		t.Error("docs: the shipped and agents panels name the project")
+	if !strings.Contains(docs, `<h2 id="current-work-h">Current work in docs</h2>`) {
+		t.Error("the compact work summary must name its project scope")
 	}
 	_, res := obsGet(t, h, "/?project=docs&tab=results")
-	if !strings.Contains(res, "In docs: 1 merged today, 0 waiting to merge. All projects: $0 of $500 spent this week.") {
-		t.Errorf("docs results line:\n%s", shellSection(t, res, `<p class="summary">`, "</p>"))
-	}
-	if !regexp.MustCompile(`Results <span class="n" title="merged in the last 30 days">1</span>`).MatchString(res) {
-		t.Error("the Results tab counts the project's merges, not the missing all-projects line")
+	if !strings.Contains(res, `<h2 id="shipped-h">Shipped in docs</h2>`) || !strings.Contains(res, `<h2>Projects</h2>`) {
+		t.Error("Results retains the selected project's shipping history and project table")
 	}
 
 	// what stays factory-wide says so, on either project
 	for name, body := range map[string]string{"www": www, "docs": docs} {
 		for _, want := range []string{
-			"<dt>Planner, all projects</dt>",
+			"<dt>Planner</dt>",
 			`<span class="n">plan usage: all projects</span>`,
 			`<span class="k">Spent today in ` + name + `</span>`,
 			"· all projects: ",
 			"The boss and the planner serve all projects.",
-			`things wait for you in all projects</a>`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: missing %q", name, want)
@@ -286,12 +288,12 @@ func TestSpendPollingIsAnEstimateNotWaste(t *testing.T) {
 	if p.PollingUSD != 3.6 || p.PollingPct != 36 {
 		t.Fatalf("the numbers do not change: %+v", p)
 	}
-	if len(html) != 1 || !strings.Contains(html[0], "Estimated polling is 36% of spend ($3.60). "+PollingHow) {
-		t.Fatalf("the banner names an estimate and says how it is made: %q", html)
+	if len(html) != 1 || !strings.Contains(html[0], "Session-start estimate: $3.60 (36% of spend).") {
+		t.Fatalf("the banner names the cohort estimate: %q", html)
 	}
 	_, body := obsGet(t, h, "/spend")
-	if !strings.Contains(body, "Polling is an estimate, not measured waste, and is not counted in the waste total. "+PollingHow) {
-		t.Error("the Waste panel says polling is an estimate outside the waste total")
+	if !strings.Contains(body, "These model-priced estimates do not establish wasted work or actual billing. "+PollingHow) {
+		t.Error("the separate section explains the heuristic and avoids claiming waste")
 	}
 	if regexp.MustCompile(`>Polling is \d`).MatchString(body) || strings.Contains(PollingHow, "'") {
 		t.Error("no line states the polling share as a measured fact")
@@ -308,13 +310,13 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 	h.(*obsServer).now = func() time.Time { return at }
 	hhmmss := asLocal(at).Format("15:04:05")
 	for path, reload := range map[string]string{
-		"/?project=www&tab=activity": "/?project=www&amp;tab=activity",
-		"/tasks":                     "/tasks",
-		"/spend?days=7&by=task":      "/spend?by=task&amp;days=7",
-		"/settings/projects":         "/settings/projects",
+		"/?project=www&tab=activity": "/?project=www&amp;refresh=1&amp;tab=activity",
+		"/tasks":                     "/tasks?refresh=1",
+		"/spend?days=7&by=task":      "/spend?by=task&amp;days=7&amp;refresh=1",
+		"/settings/projects":         "/settings/projects?refresh=1",
 	} {
 		code, body := obsGet(t, h, path)
-		want := `<p class="asof">As of ` + hhmmss + ` (local) · <a href="` + reload + `">Reload to update</a></p>`
+		want := `<p class="asof"><span>As of ` + hhmmss + ` (local)</span><span class="reload-group"><a class="btn" href="` + reload + `">Reload to update</a><span>at most every 2s</span></span></p>`
 		if code != 200 || strings.Count(body, `<p class="asof">`) != 1 || !strings.Contains(body, want) {
 			t.Errorf("%s (%d): want once %s", path, code, want)
 		}
@@ -326,7 +328,7 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local) · <a href="/all">Reload to update</a>`) {
+	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local)</span><span class="reload-group"><a class="btn" href="/all?refresh=1">Reload to update</a>`) {
 		t.Error("the hub page says when its answers were read")
 	}
 }
