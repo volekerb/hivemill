@@ -252,10 +252,18 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 			return nil // a manual: criterion is the owner's to check on the work, which a prior approval cannot do
 		}
 	}
-	excluded, _ := specPaths(t.Spec) // "Do not edit X", "FILES: a.go, not b.go": a forbidden file is never covered
+	// A spec that forbids any file ("Do not edit X", "FILES: a/*.go (not b.go)") is the owner's to check: its paths are
+	// written loosely (module-relative, package names, bare names), so matching them could miss one. Fail closed.
+	if excluded, _ := specPaths(t.Spec); len(excluded) > 0 {
+		return nil
+	}
+	for _, m := range filesLineRe.FindAllStringSubmatch(t.Spec, -1) {
+		if filesNoRe.MatchString(m[1]) {
+			return nil
+		}
+	}
 	for _, f := range files {
-		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) ||
-			slices.ContainsFunc(excluded, func(e string) bool { return fileEntryMatch(f, e) }) {
+		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) {
 			return nil
 		}
 	}

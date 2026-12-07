@@ -136,6 +136,18 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 	})
 	t.Run("file the spec forbids", func(t *testing.T) {
 		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec+"Do not edit go/internal/shlex/zz.go.\n", "T-0001"))
+		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
+		task, _ := f.s.Task("T-0001")
+		files := []string{"go/internal/shlex/zz.go"}
+		for _, spec := range []string{
+			standingSpec + "Do not edit internal/shlex/zz.go.\n",                          // module-relative
+			"FILES: go/internal/shlex/*.go (not zz.go), go/internal/hm/assets/boss.md.\n", // bare name in FILES
+		} {
+			task.Spec = spec
+			if f.r.standingCovers(task, "pass", files) != nil {
+				t.Errorf("a spec that forbids a file is the owner's to check: %q", spec)
+			}
+		}
 	})
 	t.Run("directory entry", func(t *testing.T) {
 		heldForOwner(t, newStandingT3(t, t3Clean, "FILES: go/internal/shlex/\n", "T-0001"))
