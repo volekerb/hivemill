@@ -1171,9 +1171,7 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 		// The CLI's recurring release bucket is not a request for coding work or
 		// a goal to close after every upload. Mixed or explicitly named goals retain
 		// normal planning semantics.
-		releaseBucket := g.Title == "Releases" && g.Intent == "release builds" &&
-			!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
-		if releaseBucket {
+		if isReleaseBucket(g, ts) {
 			if g.Project != "" && !dispatched[g.Project] {
 				out = append(out, "not_dispatched:"+g.Project)
 			}
@@ -1358,4 +1356,10 @@ func (r *Runner) PlannerStatus(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// isReleaseBucket reports whether g is the CLI's recurring release bucket: a "Releases" goal holding only release tasks.
+func isReleaseBucket(g Goal, ts []Task) bool {
+	return g.Title == "Releases" && g.Intent == "release builds" &&
+		!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
 }
