@@ -266,7 +266,7 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 			if x.Kind == BlockedRun || !projectMatches(project, x.Task.Project) {
 				continue
 			}
-			cause := "Waiting for another task"
+			cause := "Waiting for a dependency"
 			if x.Kind == BlockedLint {
 				cause = "Spec does not pass the lint"
 			}

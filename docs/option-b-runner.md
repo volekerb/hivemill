@@ -81,6 +81,7 @@ None of these guards changes a config key.
 | `task_workflow_agents` | `6` | the agent limit the request names. It is an instruction to the session; the enforced limit is `task_budget_usd` |
 | `task_goal` | `1` | `1`: the first prompt of a claude-code task session starts with `/goal` and a condition built from the acceptance criteria, so the session keeps working until an evaluator judges them met. A `manual:` criterion noted in `evidence.json`, a written `.hivemill/blocked.md` or a reported impossible spec also ends it. A prompt over the 4,000 characters `/goal` accepts goes to `.hivemill/kickoff.md` in the clone and the prompt points to it. `0`: no prefix. Eval review-only and judge sessions never get it. Gate and judge rounds are unchanged |
 | `task_goal_turns` | `60` | the turn limit the goal condition names |
+| `gate_hold_blocks` | 2 | repeated Stop-gate blocks in a round before holding for corrective input; 0 or a value at least `gate_max_blocks` disables the early hold; eval and spec-defect runs keep the failure cap |
 | `gate_max_blocks` | `3` | gate blocks per round before FAIL |
 | `gate_wait_s` | `900` | unused by the current Go runner; retained so existing configs still parse |
 | `judge_rounds_max` | `2` | judge REJECT rounds before FAIL |
@@ -263,7 +264,7 @@ A task of kind `release` has no coding session: the runner itself cuts the build
 
 ```
 hivemill project profile ID --release-cmd '~/path/to/release.sh'
-hivemill task add --kind release --project ID     # [--goal G] [--title T] [--priority N] [--depends T-1] [--draft]
+hivemill task add --kind release --project ID     # [--goal G] [--title T] [--priority N] [--depends T-1,G-002] [--draft]
 ```
 
 - **Where it runs.** A pass (or `hivemill run T-1234`) starts a detached job: `git fetch origin`, a fresh detached worktree of `origin/<base>` at `<home>/worktrees/release-<task>` (removed afterwards), then `release_cmd` with `--dry-run`, then without it, 2 h each. It runs without a shell (`~/` and variables are expanded, no operators). One release per project at a time. It takes no session slot, and the run caps and usage floors do not hold it; drain mode does.
