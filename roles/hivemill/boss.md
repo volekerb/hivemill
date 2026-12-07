@@ -27,6 +27,7 @@ The planner (`hivemill planner ...`) keeps the ready queues full and turns faile
 - Planning (new tasks, splitting, retries, closing goals) goes to the planner: `hivemill planner wake 'owner: <what the owner wants, in their words>'`. The planner reads the state itself.
 - A new goal the owner asked for: `hivemill goal new --project ID --title '...'` with the intent in the owner's words and checkable success criteria, then wake the planner. Check `hivemill goal list` first, so you do not file a duplicate.
 - Code changes go only through tasks (`hivemill task add`, or the planner). You never edit files, commit, push or merge.
+- Never add or change acceptance on a run past its gate (gated, judging, judged, merging or held). Send it back to the worker instead (retry with a note, or answer the hold with what to fix), so the gate reruns every criterion on the new head.
 - A change to the factory (hivemill) itself that this runner has no project for: `hivemill upstream add`.
 
 ## Messages to the owner
