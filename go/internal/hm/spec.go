@@ -188,8 +188,9 @@ func TestProofProblem(proof string, pyTests bool) string {
 // goTestNameRe is a bare Go test name (Test, then no lower-case letter), optionally with a /subtest.
 var goTestNameRe = regexp.MustCompile(`^Test[A-Z0-9_]\w*(?:/[\w/-]+)?$`)
 
-// proseWordRe is a plain word of a sentence, with the punctuation that may follow it.
-var proseWordRe = regexp.MustCompile(`^[A-Za-z']+[,.;:]?$`)
+// proseWordRe is a plain word of a sentence (an apostrophe only inside it, as in don't), with the punctuation that
+// may follow it.
+var proseWordRe = regexp.MustCompile(`^[A-Za-z]+(?:'[A-Za-z]+)*[,.;:]?$`)
 
 // testProofProblem is TestProofProblem with pyTests -1 when the tests/ dir is unknown.
 func testProofProblem(proof string, pyTests int) string {
@@ -223,7 +224,7 @@ func testProofProblem(proof string, pyTests int) string {
 		check.Env = append(os.Environ(), "LC_ALL=C") // the parenthesis wording reads bash's English message
 		if out, err := check.CombinedOutput(); err != nil {
 			what := "is a shell syntax error"
-			if strings.Contains(string(out), "`('") || strings.Contains(string(out), "`)'") {
+			if strings.Contains(string(out), "unexpected token `('") || strings.Contains(string(out), "unexpected token `)'") {
 				what = "has parenthesised text, a shell syntax error"
 			}
 			return fmt.Sprintf("test:%s %s when the gate runs it as bash -c (%s): %s",
