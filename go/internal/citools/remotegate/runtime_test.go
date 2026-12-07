@@ -43,27 +43,42 @@ func runtimeFixture(t *testing.T) *fixture {
 	return f
 }
 
-// supervisorCache returns a shell assignment that points the supervisor build at
-// the caller's Go build cache, or "" when that cache is unusable. The driver
-// builds the supervisor with HOME set to the fixture's empty home; without a
-// shared cache every run compiles it and its standard library dependencies cold
-// at -p 2, which under a loaded gate outlasts the fixture's command timeout.
-var supervisorCache = sync.OnceValue(func() string {
+// supervisorCacheOnce finds the caller's Go build cache for the supervisor
+// build. The driver builds the supervisor with HOME set to the fixture's empty
+// home; without a shared cache every run compiles it and its standard library
+// dependencies cold at -p 2, which under a loaded gate outlasts the fixture's
+// command timeout. Only that trusted build shares the cache: the probed project
+// steps still see the driver's isolated environment.
+var supervisorCacheOnce = sync.OnceValues(func() (string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin/go"), "env", "GOCACHE").Output()
 	cache := strings.TrimSpace(string(out))
 	if err != nil || !filepath.IsAbs(cache) {
-		return "" // GOCACHE=off or no cache: build cold, as before
+		return "", fmt.Sprintf("go env GOCACHE = %q (%v)", cache, err)
+	}
+	if err := os.MkdirAll(cache, 0777); err != nil {
+		return "", err.Error()
 	}
 	probe, err := os.CreateTemp(cache, "remotegate-probe-")
 	if err != nil {
-		return "" // read-only or foreign cache
+		return "", err.Error()
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return "GOCACHE='" + strings.ReplaceAll(cache, "'", `'\''`) + "' "
+	return "GOCACHE='" + strings.ReplaceAll(cache, "'", `'\''`) + "' ", ""
 })
+
+// supervisorCache returns a shell assignment for the stub's supervisor build,
+// or "" (a cold build, as before) when the caller's cache is unusable.
+func supervisorCache(t *testing.T) string {
+	t.Helper()
+	assign, reason := supervisorCacheOnce()
+	if reason != "" {
+		t.Logf("supervisor build without the shared Go cache: %s", reason)
+	}
+	return assign
+}
 
 // Run the actual trusted driver and supervisor. Only SSH and the proposed
 // project's Go commands are stand-ins; the supervisor uses the real toolchain.
@@ -84,7 +99,7 @@ stat -c 'MODE %%a %%n' "$HOME/.." "$TMPDIR"
 find "$HOME/../head" -mindepth 1 -maxdepth 1 -printf 'SHIPPED %%f\n'
 printf 'DRIVER_PROBE_END\n'
 exit 7
-`, supervisorCache(), filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
+`, supervisorCache(t), filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
 			for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "FACTORY_AGENT"} {
 				f.vars[key] = "driver-secret-fixture"
 			}

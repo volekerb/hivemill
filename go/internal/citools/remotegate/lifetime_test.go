@@ -102,7 +102,7 @@ case "$*" in *gate-supervisor*) %sexec %q "$@" ;; esac
 printf 'started\n' > %q
 %s
 exit 7
-`, supervisorCache(), filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
+`, supervisorCache(t), filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
 	return f, mark
 }
 func TestTransportCancellationCleansRun(t *testing.T) {
