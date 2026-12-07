@@ -253,7 +253,7 @@ func TestCredentialRecoveryPreservesRunLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old.Round, old.JudgeRounds, old.CIRounds = 4, 2, 3
+	old.Round, old.JudgeRounds, old.CIRounds, old.Resumes = 4, 2, 3, 1
 	old.GateBlocks, old.GateBlocksTotal, old.BlockStops = 2, 7, 5
 	old.GuardBlocks, old.JudgeBlocks, old.Refreshes, old.RerunFailures = 2, 1, 3, 2
 	if err := s.PutRun(old); err != nil {
@@ -269,7 +269,7 @@ func TestCredentialRecoveryPreservesRunLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Round != 4 || got.JudgeRounds != 2 || got.CIRounds != 3 || got.GateBlocks != 2 || got.GateBlocksTotal != 7 || got.BlockStops != 5 || got.GuardBlocks != 2 || got.JudgeBlocks != 1 || got.Refreshes != 3 || got.RerunFailures != 2 {
-		t.Fatalf("recovery reset run limits: round=%d judge=%d ci=%d gate=%d total=%d stops=%d guard=%d judgeblocks=%d refreshes=%d reruns=%d", got.Round, got.JudgeRounds, got.CIRounds, got.GateBlocks, got.GateBlocksTotal, got.BlockStops, got.GuardBlocks, got.JudgeBlocks, got.Refreshes, got.RerunFailures)
+	if got.Resumes != 1 || got.Round != 4 || got.JudgeRounds != 2 || got.CIRounds != 3 || got.GateBlocks != 2 || got.GateBlocksTotal != 7 || got.BlockStops != 5 || got.GuardBlocks != 2 || got.JudgeBlocks != 1 || got.Refreshes != 3 || got.RerunFailures != 2 {
+		t.Fatalf("recovery reset run limits: resumes=%d round=%d judge=%d ci=%d gate=%d total=%d stops=%d guard=%d judgeblocks=%d refreshes=%d reruns=%d", got.Resumes, got.Round, got.JudgeRounds, got.CIRounds, got.GateBlocks, got.GateBlocksTotal, got.BlockStops, got.GuardBlocks, got.JudgeBlocks, got.Refreshes, got.RerunFailures)
 	}
 }
