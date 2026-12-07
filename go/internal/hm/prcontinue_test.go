@@ -1072,6 +1072,27 @@ func TestSweepPRsGraceAfterAskClosed(t *testing.T) {
 	}
 }
 
+// The last ask to close is the latest instant, whatever offset its time was written in: text order would pick the
+// older close here and drop the PR early.
+func TestSweepPRsGraceAfterAskClosedComparesInstants(t *testing.T) {
+	r, s, f, _ := draftBlocked(t, 3*time.Hour)
+	older := time.Now().Add(-time.Hour).In(time.FixedZone("", -7*3600)).Format(time.RFC3339)
+	newer := time.Now().Add(-5 * time.Minute).In(time.FixedZone("", -8*3600)).Format(time.RFC3339)
+	if older <= newer {
+		t.Fatalf("setup: %s does not sort after %s", older, newer)
+	}
+	for _, at := range []string{older, newer} {
+		id := addTaskAsk(t, s, "T-0001")
+		if _, err := s.db.Exec(`UPDATE hm_asks SET status='answered', answer='ok', answered=? WHERE id=?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.sweepPRs()
+	if len(f.calls) != 0 {
+		t.Fatalf("closed inside the grace of the latest ask close: %v", f.calls)
+	}
+}
+
 // Without an ask the failed draft-blocked run's PR closes after prDropGrace, as before.
 func TestSweepPRsClosesWithoutAsk(t *testing.T) {
 	r, _, f, _ := draftBlocked(t, 3*time.Hour)

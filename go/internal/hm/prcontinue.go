@@ -414,24 +414,25 @@ func (w *prSweep) dropGrace(run *Run) time.Duration {
 	return prDropGrace
 }
 
-// sweepAsks reads, in one query, each task's oldest open ask and when its last closed ask closed.
+// sweepAsks reads, in one query, each task's oldest open ask and when its last closed ask closed. The close times
+// carry the local offset of when they were written, so they are compared as instants, not as text.
 func (s *SQLite) sweepAsks(w *prSweep) error {
-	rows, err := s.db.Query(`SELECT task, COALESCE(MIN(CASE WHEN status='open' THEN id END),0),
-		COALESCE(MAX(CASE WHEN status!='open' THEN answered END),'') FROM hm_asks WHERE task!='' GROUP BY task`)
+	rows, err := s.db.Query(`SELECT task, id, status, answered FROM hm_asks WHERE task!='' AND (status='open' OR answered!='')`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var task, closed string
-		var open int64
-		if err := rows.Scan(&task, &open, &closed); err != nil {
+		var task, status, closed string
+		var id int64
+		if err := rows.Scan(&task, &id, &status, &closed); err != nil {
 			return err
 		}
-		if open != 0 {
-			w.openAsk[task] = open
-		}
-		if at, err := time.Parse(time.RFC3339, closed); err == nil {
+		if status == "open" {
+			if old := w.openAsk[task]; old == 0 || id < old {
+				w.openAsk[task] = id
+			}
+		} else if at, err := time.Parse(time.RFC3339, closed); err == nil && at.After(w.askClosed[task]) {
 			w.askClosed[task] = at
 		}
 	}
@@ -519,6 +520,10 @@ func (r *Runner) sweepPRs() {
 			} else {
 				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes.\n\nReason: %s", id,
 					int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosed[id].After(ended) {
+					why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes of its last ask closing.\n\nReason: %s",
+						id, int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+				}
 				if g := w.dropGrace(run); g != prDropGrace {
 					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours.\n\nReason: %s",
 						id, int(g.Hours()), truncate(firstLine(run.FailReason), 300))
