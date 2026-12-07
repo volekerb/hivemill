@@ -50,7 +50,7 @@ func TestObsSettingsReviewShowsJudgeLessons(t *testing.T) {
 	if strings.Index(body, "<code>L-102</code>") > strings.Index(body, "<code>L-101</code>") {
 		t.Errorf("%s does not list the verified lesson first", lessonsPage)
 	}
-	for _, bad := range []string{"L-001","L-002", "Keep failures visible", "Read before retry"} {
+	for _, bad := range []string{"L-001", "L-002", "Keep failures visible", "Read before retry"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("%s shows another role's lesson: %q", lessonsPage, bad)
 		}
