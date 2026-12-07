@@ -60,6 +60,14 @@ func (r *Runner) RepointRefiles() error {
 	if err != nil {
 		return err
 	}
+	goals, err := s.Goals("done")
+	if err != nil {
+		return err
+	}
+	doneGoals := map[string]bool{}
+	for _, g := range goals {
+		doneGoals[g.ID] = true
+	}
 	failed := map[string]bool{}
 	for _, x := range runs {
 		// a run held for the owner may still merge
@@ -74,6 +82,11 @@ func (r *Runner) RepointRefiles() error {
 			deps[t.id] = list
 		}
 	}
+	for _, t := range tasks { // a goal dependency waits on the goal's open tasks
+		if t.status != "done" && t.status != "cancelled" {
+			deps[t.goal] = append(deps[t.goal], t.id)
+		}
+	}
 	origin, refiles := refileOrigins(tasks), map[string][]string{}
 	for _, t := range tasks {
 		if of := origin[t.id]; of != "" {
@@ -85,6 +98,9 @@ func (r *Runner) RepointRefiles() error {
 		seen := map[string]bool{}
 		for queue := []string{from}; len(queue) > 0; queue = queue[1:] {
 			for _, d := range deps[queue[0]] {
+				if doneGoals[d] {
+					continue // a completed goal is satisfied, not a dependency edge
+				}
 				if d == on {
 					return true
 				}
@@ -123,7 +139,7 @@ func (r *Runner) RepointRefiles() error {
 			for o := d; dead[d] && o != ""; o = origin[o] {
 				if to := successor(o); to != "" && taskNum(to) > taskNum(d) {
 					// never make a cycle: a re-file that waits on this task stays unused
-					if to != t.id && !needs(to, t.id) {
+					if to != t.id && !needs(to, t.id) && !needs(to, t.goal) {
 						moved = append(moved, [2]string{d, to})
 						d = to
 					}

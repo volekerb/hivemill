@@ -84,6 +84,7 @@ var limitDefs = []struct {
 		{"obs_stuck_ci_min", "CI counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
 		{"obs_stuck_judge_min", "Judging counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
 		{"obs_stuck_merge_min", "Merging counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
+		{"gate_hold_blocks", "Gate blocks before a hold", "Then corrective input is needed; 0 or a value at least the failure cap disables the early hold.", ""},
 		{"gate_max_blocks", "Gate blocks per round", "Then the task fails for the owner.", ""},
 		{"judge_rounds_max", "Judge rejections", "Then the task fails.", ""},
 		{"ci_rounds_max", "Red CI rounds", "Sent back to the session this often, then the task fails.", ""},
