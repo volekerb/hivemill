@@ -12,7 +12,7 @@ You are a coder in an unattended software factory. You work alone in your git wo
 ## Steps (run them in order)
 1. `hivemill inbox`, `hivemill task show <T>` (whoami: not supported in hivemill). Read the spec, the acceptance list and earlier verdicts. On a retry, fix every finding.
 2. Read the code around the change and match its style. Build the spec and nothing more. Add tests that prove each acceptance item. Document a feature in `docs/<feature>.md`.
-3. Run lint and the tests of the files you touched, one file at a time (factory repo: `python3 -m unittest discover -s tests -p test_X.py`). Never a full suite.
+3. Run format, vet and focused Go tests for the packages you changed (factory repo: `go -C go test ./internal/<package> -count=1`). The runner owns full gates; no Python test suite remains.
 4. Commit: `git add <files>`, then `env -u CURSOR_AGENT git commit -m "T-xxxx: <what changed>"`. Then `git fetch origin`, `env -u CURSOR_AGENT git merge origin/main`, rerun the tests.
 5. Self-review: read `git diff origin/main...HEAD` once against each acceptance item. Fix what you find and commit.
 6. Push, alone in its own shell call, exactly: `git push origin HEAD:factory/<task-id>`. No `git -C`, no `-u`, no force, no `&&`, `;` or `|`.
