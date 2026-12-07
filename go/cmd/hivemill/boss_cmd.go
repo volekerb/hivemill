@@ -138,7 +138,11 @@ func ownerWordsFit(args []string, words string) string {
 		// The id is cut out before looking for "gate", so "gate-svc" alone does not ask to change gate-svc's gate.
 		if len(args) >= 3 {
 			idRe := regexp.MustCompile(`(?i)(^|[^\w.-])` + regexp.QuoteMeta(args[2]) + `($|[^\w.-]|\.($|[^\w-]))`)
-			ok = idRe.MatchString(words) && gateWordsRe.MatchString(idRe.ReplaceAllString(words, " "))
+			rest := words
+			for cut := idRe.ReplaceAllString(rest, " "); cut != rest; cut = idRe.ReplaceAllString(rest, " ") {
+				rest = cut // a match eats the separator after it, so ids side by side need another pass
+			}
+			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 		}
 	case "config":
 		low := strings.ToLower(words)
