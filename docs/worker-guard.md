@@ -1,6 +1,6 @@
 # Worker guard
 
-A `PreToolUse` hook on the Bash tool. Prefix-matched deny rules such as `Bash(sudo:*)` are defeated by an env prefix (`HOME=x sudo id`), so the guard parses the command instead. It is written in Go (`go/cmd/worker-guard`, rules in `go/internal/guard`); how it is built and wired: [worker-guard-go.md](worker-guard-go.md).
+A `PreToolUse` hook on the Bash tool and on the file tools (`Read`, `Grep`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`). Prefix-matched deny rules such as `Bash(sudo:*)` are defeated by an env prefix (`HOME=x sudo id`), so the guard parses the command instead. It is written in Go (`go/cmd/worker-guard`, rules in `go/internal/guard`); how it is built and wired: [worker-guard-go.md](worker-guard-go.md).
 
 The hivemill session settings (`roles/hivemill/*.json.in`) call it as `sh <home>/roles/hooks/worker-guard --role coder` for task sessions and `--role reviewer` for the judge. It reads the tool-call JSON on stdin and exits 2 with a reason on stderr to block. An unreadable command, bad JSON or an internal error blocks.
 

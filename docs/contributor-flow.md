@@ -8,7 +8,7 @@ Fork, branch, open a normal pull request against `main` ([CONTRIBUTING.md](../CO
 
 ## 1. Read before anything runs
 
-A local gate ([local-gate.md](local-gate.md)) executes PR code on the maintainers' machine, so nothing from a fork may reach it before a maintainer has read the diff. The runner has no step for external PRs: do not point a task at one before that read.
+A local gate ([local-gate.md](local-gate.md)) executes PR code on the maintainers' machine, so nothing from a fork may reach it before a maintainer has read the diff. The runner has no step for external PRs: do not point a task at one before that read. A new head resets the read: read it again before anything runs it.
 
 ## 2. Fork safety
 

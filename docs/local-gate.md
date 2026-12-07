@@ -55,7 +55,7 @@ gate and CI watching to the runner. See [tests-and-ci.md](tests-and-ci.md).
   `test -race` / build, guard-build (`cmd/worker-guard` alone, `GOPROXY=off`) and docs-check (`ci-tier docs-check`, built
   from the base tree), repository hygiene and the generic scrub scan. It is stronger than CI:
   no tier (everything runs every time) and always `-race`.
-  Not covered: ci-tier (nothing to classify) and the test-count gate (the runner does it with `--count`).
+  Not covered: ci-tier (nothing to classify) and the test-count gate (`--count` only prints the count; the runner does not compare it).
   `--plan` prints the steps.
 - **What is shipped**: the tracked files of the gate tree (`git ls-files -z | tar --null --no-recursion -T -`; not
   `git archive`, which obeys the PR's own `.gitattributes`: `export-ignore` could hide a test module from the gate and

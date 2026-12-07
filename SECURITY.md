@@ -23,7 +23,7 @@ Who it is protected from: agents that make mistakes or are steered by text they 
 
 - **Deny-lists** per role in the session settings (`roles/hivemill/*.json.in`). They are prefix-matched.
 - **Worker guard**, a `PreToolUse` hook on every Bash call of a task session and of the judge ([docs/worker-guard.md](docs/worker-guard.md)).
-- **Session callers are limited.** An agent session may run only a few read and report commands of `hivemill`; a task session may also open and update its own PR. This rests on the session environment, so a session that hides its identity defeats it.
+- **Session callers are limited.** Task and judge sessions may run only a few read and report commands of `hivemill`; a task session may also open and update its own PR. The director, boss and planner sessions may do more ([docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-planner.md](docs/hivemill-planner.md)). This rests on the session environment, so a session that hides its identity defeats it.
 - **Merge gate.** A Stop hook re-runs the task's proofs, a separate read-only judge reads the PR, and the merger merges exactly the judged head (`--match-head-commit`, never `--admin` or `--auto`). Changes over the hard limits wait for the owner. Branch protection on GitHub is yours to set.
 - **Public-text guard** for public repositories ([docs/public-text-guard.md](docs/public-text-guard.md)).
 

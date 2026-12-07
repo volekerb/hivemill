@@ -17,7 +17,6 @@ Under `none` the project's `gate_cmd` is the CI:
 - Foreground and background project gates receive `GATE_TIMEOUT_S` from their recorded runner timeout, including on clone machines. A caller's inherited value cannot override that limit. This exports the contract to gate commands; it does not itself implement remote-driver lock takeover.
 - Merge needs `gate_cmd` green on the current head, the judge's MERGE, a mergeable PR and the other checks as under `pr` (identity, public text, tier, frozen repos, red main). The wait on main's own push run stays: it is not a PR check. A repo with no `tests.yml` workflow is not held by it. Never `--admin`.
 - The runner still refreshes a BEHIND branch, then runs `gate_cmd` on the new head.
-- `judge_review_gate=green` does not force `pr` here: that mode merged without a review, and the runner always needs the judge's MERGE.
 
 ### Local gate recovery
 
@@ -70,7 +69,7 @@ For `ci_gate none` projects with a nonempty `gate_cmd`, the native runner queues
 
 A successful result clears only this project's recorded failure, and only when its tested head includes the failing commit. Projects sharing a repository must each recover before its local-main freeze clears. An unrelated monitor's failure remains intact. A nonzero result records the head and alerts the owner with PRs merged since the last green head. Timeouts use the same persistent single-retry budget as other local jobs; lost jobs also have a bounded restart. A failed job start alerts without claiming a test failure.
 
-`red_main_freeze=1` enables the merge hold. Use `hivemill redmain fix OWNER/NAME T-id` to designate the fix task; all other merge checks still apply. The command fixes nothing by itself: it names the one task allowed through, keeps the failure record, and records the choice with an audit event. It is for the owner (outside an agent session), the boss or the director, and refuses unknown or completed tasks, tasks of another repository, and missing or malformed records. These failure records are not auto-reverted. Disabling a project's gate does not clear an existing failure: restore the gate and merge a designated fix to verify recovery. This gate runs on the coordinator's project clone.
+`red_main_freeze=1` enables the merge hold; `hivemill config` has no setter for it (nor for `judge_ci_gate`), so the owner writes the `config` table of the factory DB: `INSERT OR REPLACE INTO config(key,value) VALUES('red_main_freeze','1')`. Use `hivemill redmain fix OWNER/NAME T-id` to designate the fix task; all other merge checks still apply. The command fixes nothing by itself: it names the one task allowed through, keeps the failure record, and records the choice with an audit event. It is for the owner (outside an agent session), the boss or the director, and refuses unknown or completed tasks, tasks of another repository, and missing or malformed records. These failure records are not auto-reverted. Disabling a project's gate does not clear an existing failure: restore the gate and merge a designated fix to verify recovery. This gate runs on the coordinator's project clone.
 
 ## Separate PR gate: `pr_gate_cmd`
 

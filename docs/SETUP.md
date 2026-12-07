@@ -64,6 +64,8 @@ The project options (`--project-id` and related), `--max-agents` and `--no-scout
 
 Exit codes: 0 done, 1 a step failed or was refused, 2 usage, 3 you have to do something (the command is printed), 4 already installed. The last line is `RESULT PASS url=... version=...` or `RESULT FAIL step=...`.
 
+To upgrade an existing install, do not rerun the installer (it exits 4): follow [Drain and upgrade](option-b-runner.md#drain-and-upgrade).
+
 ## Services
 
 On Linux the installer copies `hivemill.service`, `hivemill-obs.service` and the digest and health timers into `${XDG_CONFIG_HOME:-~/.config}/systemd/user`, then enables and starts them. On macOS it installs launchd agents. For an existing checkout, `systemd/install.sh [--dry-run]` links the runner, digest and health units and enables them for the next boot without starting anything. Day-to-day operation: [option-b-runner.md](option-b-runner.md#running-unattended).
