@@ -1834,8 +1834,8 @@ The risk-tier and release-check tests under `go/internal/citools` use neutral
 fixture paths; the classifier's definition matching is tested with a fixture
 rules file. `ci/affected.py` drops its old-CLI rule (rule 3), and the three
 `tier_rules.json` copies drop the old-CLI `sensitive_defs` entries, so the
-shipped `sensitive_defs` is empty and a change to the old CLI is tiered by
-size until `bin/` is deleted. The `scout/` sandbox paths stay in
+shipped `sensitive_defs` is empty; `sensitive_paths` gains `bin/**`, so any
+change under `bin/` stays T3 until `bin/` is deleted. The `scout/` sandbox paths stay in
 `sensitive_paths` while those files ship and go with `scout/`. The web-only CI
 tools (`ci/screenshots.py` and the like) were already gone, and T-2274
 deleted `tests/`. The guard corpus, guard tests and the role

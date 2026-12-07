@@ -14,6 +14,6 @@ implementation under test merely to make a failure pass. `tier_rules.json`
 remains synchronized with repository and embedded production rules by tests.
 
 T-2249 edited the fixture by hand, not from Python: old-CLI fixture paths
-became `lib/merge_policy.py` (tests set a fixture `sensitive_defs` entry for it)
-and the "top-level statement in bin" scenario became "top-level statement in def
+became `lib/merge_policy.py` (tests set a fixture `sensitive_defs` entry for it),
+`web/app.py` and `web/blob.bin` became `src/app.py` and `src/blob.bin`, and the "top-level statement in bin" scenario became "top-level statement in def
 file". Tiers are unchanged; the reason strings changed only in the path.

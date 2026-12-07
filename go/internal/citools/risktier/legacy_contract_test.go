@@ -35,7 +35,7 @@ func TestClassifierBoundaryContracts(t *testing.T) {
 			t.Errorf("%v/%d: %s %v, want %s", c.paths, c.lines, got, err, c.want)
 		}
 	}
-	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "scout/egress.py", "scout/nsbox.py", "scout/sandbox.py", "scout/workerbox.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
+	for _, p := range []string{".github/pull_request_template.md", ".github/workflows/tests.yml", "ci/public_text_guard.py", "ci/scrub_scan.py", "ci/guard_diff.py", "ci/test_count_gate.py", "roles/settings/coder.json.in", "roles/hooks/worker-guard.py", "go/internal/install/x.go", "bin/run", "bin/sub/x.py", "scout/egress.py", "scout/nsbox.py", "scout/sandbox.py", "scout/workerbox.py", "ci/tier_rules.json", "roles/researcher.md", "roles/qa.md", "go/internal/guard/x.go", "go/internal/guard/sub/y_test.go", "go/cmd/worker-guard/main.go", "go/internal/shlex/x.go", "ci/guard_x/y.py", "ci/scrub_x/y.py", "ci/guard_x.py"} {
 		got, err := Tier(nil, []string{p}, 5, rules)
 		why, whyErr := Reasons(nil, []string{p}, 5, rules)
 		if got != "T3" || err != nil || whyErr != nil || !reflect.DeepEqual(why, []string{"sensitive path " + p}) {
@@ -114,8 +114,9 @@ func TestClassifierUnicodeAndRefContracts(t *testing.T) {
 }
 
 // The shipped rules name no sensitive definitions: the old chain's entries left
-// with step 2 of docs/old-chain-deletion-map.md (that chain is paused; the
-// runner's judge, merge and gate code is T3 through sensitive_paths). Definition matching stays
+// with step 2 of docs/old-chain-deletion-map.md. The Go runner's judge, merge
+// and gate files and every path under bin/ are T3 through sensitive_paths
+// until bin/ is deleted. Definition matching stays
 // tested through the fixture entry (defRules); with the shipped rules a changed
 // definition in a source file is classified by size alone.
 func TestShippedSensitiveDefsEmpty(t *testing.T) {
