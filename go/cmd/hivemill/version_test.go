@@ -87,7 +87,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	env := cleanVersionEnv()
 	bin := filepath.Join(t.TempDir(), "hivemill")
 	build := exec.Command(goBin, "build", "-o", bin, ".")
-	build.Env = append(env, "GOTOOLCHAIN=local")
+	build.Env = append(slices.Clone(env), "GOTOOLCHAIN=local")
 	if out, err := build.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "requires go >=") {
 			t.Skipf("go tool %s is too old for this module:\n%s", goBin, out)
@@ -99,7 +99,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 		// VCS stamping; the binary must then say "(git unknown)".
 		t.Logf("go build cannot stamp VCS here, checking the (git unknown) path only:\n%s", out)
 		build = exec.Command(goBin, "build", "-buildvcs=false", "-o", bin, ".")
-		build.Env = append(env, "GOTOOLCHAIN=local")
+		build.Env = append(slices.Clone(env), "GOTOOLCHAIN=local")
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("go build -buildvcs=false: %v\n%s", err, out)
 		}
