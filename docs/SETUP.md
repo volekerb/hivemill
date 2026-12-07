@@ -104,13 +104,14 @@ On Linux the installer copies `hivemill.service`, `hivemill-obs.service` and the
 
 ```
 export FACTORY_HOME=~/factory   # the installer's home; after a source build, use the home you initialized
+hivemill init --home "$FACTORY_HOME" --no-service   # creates the database; the installer does this only with --port
 hivemill project add www --repo OWNER/NAME --path ~/src/www --gate 'make test'
 hivemill goal new --project www --title '...'
 hivemill config projects www
 hivemill planner start
 ```
 
-The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)), and the daemon runs them. The installer starts the daemon. After a source build, run `hivemill daemon` in a terminal of your own with the same `FACTORY_HOME`; after `systemd/install.sh`, start it with `systemctl --user start hivemill.service`. To file a task by hand, see [Standalone install](option-b-runner.md#standalone-install), which also covers `hivemill init` for a home without a repository checkout.
+The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)), and the daemon runs them. On an installer home, restart the daemon after `init` (Linux: `systemctl --user restart hivemill.service`). After a source build, run `hivemill daemon` in a terminal of your own with the same `FACTORY_HOME`; after `systemd/install.sh`, start it with `systemctl --user start hivemill.service`. To file a task by hand, see [Standalone install](option-b-runner.md#standalone-install), which also covers `hivemill init` for a home without a repository checkout.
 
 ## Test a fresh install
 
