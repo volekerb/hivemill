@@ -198,6 +198,24 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 		t.Errorf("rescued: state %s, gate %+v", run.State, run.LastGate)
 	}
 
+	// a tree that changed while the proofs ran proves nothing about the head
+	r, _, run = landRunner(t, "OPEN", landHead)
+	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
+		t.Fatal(err)
+	}
+	git, looks := r.Tools.Git, 0
+	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "status" {
+			if looks++; looks > 1 {
+				return 0, " M index.html", ""
+			}
+		}
+		return git(repo, args...)
+	}
+	if stall(r, run); run.State != Gated || run.LastGate == nil || run.LastGate.Reruns != nil || run.Proven != 0 {
+		t.Errorf("edited during proofs: state %s, gate %+v", run.State, run.LastGate)
+	}
+
 	// the gate that just ran hands its re-runs to the rescue: they are not run twice
 	r, _, run = landRunner(t, "OPEN", landHead)
 	stored, err := r.Store.Task(run.Task)

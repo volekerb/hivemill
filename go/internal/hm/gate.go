@@ -935,8 +935,13 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 			at, lost := r.at(run), false
 			at.lost = &lost
 			dropBaseCheckout(at, run, time.Now().Add(30*time.Second))
-			if x := r.rerunProofs(at, run, Criteria(t.Acceptance), logdir); !lost {
-				run.LastGate.Reruns = x // a lost connection is no proof failure: they stay unproven
+			x := r.rerunProofs(at, run, Criteria(t.Acceptance), logdir)
+			// The session may still be open: a result counts only if the tree is still clean at the head afterwards.
+			// A lost connection is no proof failure either: both leave the criteria unproven.
+			rc, head, _ := at.git(run.Worktree, "rev-parse", "HEAD")
+			rcd, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no")
+			if !lost && rc == 0 && head == pr.HeadRefOid && rcd == 0 && dirty == "" {
+				run.LastGate.Reruns = x
 			}
 		}
 	}
