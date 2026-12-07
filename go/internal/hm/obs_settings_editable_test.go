@@ -26,6 +26,7 @@ func consoleChangeKeys(t *testing.T, c *consoleRig) []string {
 
 // The usage-hold keys on Guardrails only tighten, each through the confirm step.
 func TestSettingsGuardrailsUsageTightenOnly(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	csrf := csrfToken(sess)
@@ -100,6 +101,7 @@ func TestSettingsGuardrailsUsageTightenOnly(t *testing.T) {
 
 // Notification intervals: at most a day, and only shorter than they are.
 func TestSettingsNotificationsOnlyShorten(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	csrf := csrfToken(sess)
@@ -143,6 +145,7 @@ func TestConsoleCapacityOnlyDecreases(t *testing.T) {
 
 // The Display and reports group: a name, banner thresholds, the waste report and the Herdr labels.
 func TestConsoleReportsGroup(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	b := c.do("GET", "/settings/limits", nil, sess, nil).Body.String()
@@ -190,6 +193,7 @@ func TestConsoleReportsGroup(t *testing.T) {
 // loosens and is refused, on Limits and on Machines. run_max_working_min 0/off means no limit, so any limit tightens.
 // A current value that does not parse refuses every change.
 func TestConsoleZeroIsTightestForDecreaseOnly(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"max_concurrent", "max_waiting", "retry_max", "resume_max", "judge_rounds_max", "ci_rounds_max", "gate_max_blocks"} {
 		c := newConsoleRig(t)
 		sess := c.login()
