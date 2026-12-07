@@ -201,7 +201,7 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 		t.Errorf("the checks leave the tree changed: %q", st)
 	}
 	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), true, nil)
-	if runs[0].OK != nil || !strings.Contains(strings.Join(requiredProblems([]string{"true"}, runs, head), ""), "not run: the gate's time") {
+	if runs[0].OK != nil || !strings.Contains(strings.Join(requiredProblems([]string{"true"}, runs, head), ""), "waits for the next stop: the gate's time") {
 		t.Errorf("a check past the deadline: %+v", runs)
 	}
 	// a pass on the same head is kept, not run again; a pass on another head is not
@@ -216,7 +216,7 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 	requiredMinRun = 0
 	runs = r.runRequiredChecks(r.at(run), run, []string{"exit 124", "sleep 9"}, head, t.TempDir(), time.Now().Add(1500*time.Millisecond), true, nil)
 	requiredMinRun = minRun
-	if runs[1].OK != nil || !strings.Contains(runs[1].Note, "not finished: the gate's time in the Stop hook ran out") {
+	if runs[1].OK != nil || !strings.Contains(runs[1].Note, "cut short, runs again at the next stop: the gate's time in the Stop hook ran out") {
 		t.Errorf("a check cut by the deadline: %+v", runs)
 	}
 	// a check that exits 124 itself, well before the limit, failed
@@ -225,7 +225,7 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 	}
 	// a tree with uncommitted changes is not the head: nothing runs on it, and no pass is kept for the head
 	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(time.Hour), false, nil)
-	if runs[0].OK != nil || runs[0].Note != "not run: the tree has uncommitted changes" {
+	if runs[0].OK != nil || runs[0].Note != "waits for the next stop: the tree has uncommitted changes" {
 		t.Errorf("a dirty tree: %+v", runs)
 	}
 
@@ -300,6 +300,14 @@ func TestJudgeNeedsRequiredCheckRecord(t *testing.T) {
 	if last := run.History[len(run.History)-1]; !strings.Contains(last, "back to the session before the judge") {
 		t.Errorf("history: %q", last)
 	}
+
+	// a rejudged head with no session to send it back to is held for a decision: never judged, never failed
+	agent := run.Agent
+	run.Agent, run.State = "", Gated
+	if err := r.StartJudge(run); err != nil || len(run.Judges) != 0 || run.State != Held {
+		t.Errorf("a head without the records and no session: %v judges %v state %s", err, run.Judges, run.State)
+	}
+	run.Agent, run.State = agent, Gated
 
 	run.LastGate = &GateRecord{Required: []RequiredRun{pass("make build", head), pass("make bot-build", head)}}
 	if err := r.judgeRequiredChecks(run); err != nil {

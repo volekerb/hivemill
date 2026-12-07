@@ -139,8 +139,8 @@ var requiredMinRun = 30 * time.Second
 // with a passing record on the same head in prior (the last gate's records) is not run again. A check that no longer
 // fits before the deadline is not run (OK nil), and one the deadline cut short is not finished (OK nil), so the Stop
 // hook still gets its block in time and the next stop runs it again. A tree with uncommitted tracked changes is not
-// the head, so nothing is run on it (clean false). Tracked files a check rewrote (build output, codegen) are reset to
-// head after it, before the next check runs.
+// the head, so nothing is run on it (clean false). Tracked files are reset to head before and after each check, so
+// none runs on what the project gate or an earlier check wrote.
 func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, clean bool, prior []RequiredRun) []RequiredRun {
 	var out []RequiredRun
 	for i, cmd := range checks {
@@ -149,14 +149,15 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 			continue
 		}
 		if !clean {
-			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "not run: the tree has uncommitted changes"})
+			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "waits for the next stop: the tree has uncommitted changes"})
 			continue
 		}
 		limit := min(proofTimeout, time.Until(deadline))
 		if limit < requiredMinRun {
-			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "not run: the gate's time in the Stop hook is used up"})
+			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "waits for the next stop: the gate's time in the Stop hook is used up"})
 			continue
 		}
+		resetTracked(at, run.Worktree) // the project gate or an earlier check may have rewritten tracked files
 		began := time.Now()
 		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
 		rc, text := at.sh(run.Worktree, limit+time.Minute, cleanEnv(), "bash", "-c", requiredSh, "required", secs, cmd)
@@ -167,13 +168,10 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		// timeout(1) exits 124, or 137 when it had to kill a check that ignored TERM; either only counts as a cut
 		// when the limit was reached
 		cut := (rc == 124 || rc == 137) && time.Since(began) >= limit-time.Second
-		// tracked files the check rewrote (build output, codegen) go back to head before the next check
-		if _, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
-			at.git(run.Worktree, "reset", "-q", "--hard", "HEAD")
-		}
+		resetTracked(at, run.Worktree)
 		switch {
 		case cut && limit < proofTimeout:
-			x.Note = fmt.Sprintf("not finished: the gate's time in the Stop hook ran out after %ds", int(limit.Seconds()))
+			x.Note = fmt.Sprintf("cut short, runs again at the next stop: the gate's time in the Stop hook ran out after %ds", int(limit.Seconds()))
 			out = append(out, x)
 			continue
 		case cut:
@@ -185,6 +183,14 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		out = append(out, x)
 	}
 	return out
+}
+
+// resetTracked puts tracked files a command rewrote (build output, codegen) back to head, so each required check runs
+// on the head and leaves it as it found it.
+func resetTracked(at place, wt string) {
+	if _, dirty, _ := at.git(wt, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
+		at.git(wt, "reset", "-q", "--hard", "HEAD")
+	}
 }
 
 // priorRequired is the factory's earlier runs of the required checks of run: the last gate.json it wrote (a blocked
@@ -226,7 +232,7 @@ func requiredProblems(checks []string, runs []RequiredRun, head string) []string
 		x := requiredRecord(runs, cmd, head)
 		switch {
 		case x == nil:
-			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (missing: the factory did not run it there)", cmd, head))
+			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (missing: the factory has no run of it there)", cmd, head))
 		case x.OK == nil:
 			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (%s)", cmd, head, x.Note))
 		case !*x.OK:

@@ -122,6 +122,8 @@ var (
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 	// the required checks are only changed on words that ask for a change, not a complaint about them
 	checksVerbsRe = regexp.MustCompile(`(?i)\b(set|change|clear|remove|drop|add|update|replace)\b`)
+	// a negation asks for no change ("don't remove the required checks of app")
+	negationRe = regexp.MustCompile(`(?i)\b(don['’]?t|do\s+not|never|not|no)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -147,7 +149,7 @@ func ownerWordsFit(args []string, words string) string {
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 			if args[1] == "checks" {
-				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && checksVerbsRe.MatchString(rest)
+				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && checksVerbsRe.MatchString(rest) && !negationRe.MatchString(rest)
 			}
 		}
 	case "config":

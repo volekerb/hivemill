@@ -271,8 +271,13 @@ func (r *Runner) StartJudge(run *Run) error {
 			run.MergeHold = "the judge waits: " + firstLine(strings.TrimPrefix(err.Error(), errRequiredChecks.Error()+": "+errRequiredRead.Error()+": "))
 			return nil
 		}
-		if run.Agent == "" {
-			return err
+		// a head the session never stopped on (a refresh or a push by someone else, rejudged) with no session to send it
+		// back to, or an approved held run, which gets no coding session here, is held for a decision: never judged
+		if run.Agent == "" || run.HeldApproval != nil {
+			if run.State != Held {
+				r.gateHold(run, "the judge did not start: "+firstLine(err.Error()))
+			}
+			return nil
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: back to the session before the judge: %s", run.Round, truncate(err.Error(), 300)))
 		r.resume(run, fmt.Sprintf("The factory has no passing run of every required check on head %.12s, so the judge did not start: %s. "+
