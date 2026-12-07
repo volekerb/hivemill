@@ -54,7 +54,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	via, spend := "", false
+	via, spend := "", ""
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -67,20 +67,37 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
-		// an approval spends the owner's latest message, shared with `hivemill merge`: one "approved" approves one PR.
-		// An older message is not spent here: merge never takes one.
-		if id := r.latestOwnerSaidID(); approves(text) && strings.HasSuffix(id, " "+r.OwnerWordsSHA) {
-			if id == r.Store.Meta(ownerMergeUsed) {
+		// approving a held run spends the quoted message, shared with `hivemill merge`: one "approved" approves one PR
+		if q, ok := r.openHeldAsk(id); ok && approves(text) {
+			one := r.lock("owner-merge", false)
+			if one == nil {
+				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
+			}
+			defer one.Close()
+			spend = r.ownerSaidID(r.OwnerWordsSHA)
+			if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q) {
 				return fmt.Errorf("%w: that owner message already approved a merge; the owner must say it again", ErrRefused)
 			}
-			spend = true
 		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
-	if err := r.closeAsk(id, answered, text, by, via); err != nil || !spend {
+	if err := r.closeAsk(id, answered, text, by, via); err != nil {
 		return err
 	}
-	return r.useOwnerMessage()
+	return r.useOwnerMessage(spend)
+}
+
+// openHeldAsk is the open question id when it asks about a held run.
+func (r *Runner) openHeldAsk(id int64) (Ask, bool) {
+	if s, err := r.sq(); err == nil {
+		asks, _ := s.Asks("open")
+		for _, a := range asks {
+			if int64(a.ID) == id && strings.HasPrefix(a.Ref, "held:") {
+				return a, true
+			}
+		}
+	}
+	return Ask{}, false
 }
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question

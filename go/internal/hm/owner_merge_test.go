@@ -157,6 +157,19 @@ func TestBossMerge(t *testing.T) {
 		_, err := bossMerge(c)
 		refused(t, c, err, "newer than the owner's message")
 	})
+	t.Run("an earlier question does not date a later hold", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(time.Minute))
+		c.run.HeldAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339) // held again; the round's question is old
+		if err := c.s.PutRun(c.run); err != nil {
+			t.Fatal(err)
+		}
+		_, err := bossMerge(c)
+		refused(t, c, err, "newer than the owner's message")
+	})
 	t.Run("a hold not asked about yet takes a new message", func(t *testing.T) {
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
@@ -176,10 +189,11 @@ func TestBossMerge(t *testing.T) {
 		}
 		now := time.Now()
 		c.r.recordOwnerSaid("sid-1", "approved, merge it", now)
-		if err := c.r.useOwnerMessage(); err != nil {
+		if err := c.r.useOwnerMessage(c.r.ownerSaidID("")); err != nil {
 			t.Fatal(err)
 		}
-		id, err := c.r.AskAdd(Ask{Question: "another one?"})
+		c.r.recordOwnerSaid("sid-1", "thanks", now) // a spent message stays spent after the owner types again
+		id, _, err := c.s.AddAsk(Ask{Ref: "held:T-9:1", Task: "T-9", Question: "T-9 is held for you"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,6 +203,17 @@ func TestBossMerge(t *testing.T) {
 		}
 		if err := c.r.AskClose(id, true, "approved"); !errors.Is(err, ErrRefused) {
 			t.Fatalf("a spent message approved again: %v", err)
+		}
+	})
+	t.Run("a message naming two questions answers each", func(t *testing.T) {
+		q := Ask{ID: 13, Task: "T-9"}
+		for text, want := range map[string]bool{
+			"approve 12 and 13": true, "approve T-8 and T-9": true,
+			"approve 13": false, "merge T-9": false, "approve 11 and 12": false, "merge it": false,
+		} {
+			if got := namesSeveral(text, q); got != want {
+				t.Errorf("namesSeveral(%q) = %v", text, got)
+			}
 		}
 	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
