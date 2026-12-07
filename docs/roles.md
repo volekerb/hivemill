@@ -9,7 +9,7 @@ How to read it:
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `inbox`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it.
+- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `inbox`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name. Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs`.
 - `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
@@ -50,7 +50,7 @@ How to read it:
 | `factory task add --goal G --team X --role R --title TEXT --spec - [--after T,T] [--follow-up-of T]` | `hivemill task add --goal G --title TEXT (--spec TEXT \| --spec-file FILE) (--acceptance TEXT \| --acceptance-file FILE) [--priority N] [--depends T,T] [--refile-of T] [--draft]` (no `--team`, `--role` or `--follow-up-of`; `--after` is `--depends`; spec and acceptance are required unless `--draft`) |
 | `factory task update T --spec -`, `--acceptance -` | `hivemill task update T --spec-file FILE`, `--acceptance-file FILE` (`-` reads stdin) |
 | `factory task update T --status in_progress`, `--status in_review --pr URL` | not supported in hivemill: there is no `--pr`; the runner moves the task and records the PR, so role files do not set these states (the CLI accepts the status from a non-planner, outside the runner's flow) |
-| `factory task update T --status done [--note TEXT]` | `hivemill task update T --status done` (no `--note`; refused for a planner session) |
+| `factory task update T --status done [--note TEXT]` | `hivemill task update T --status done` (no `--note`; refused for a planner session, and while the task has an active run: `hivemill run stop T` first) |
 | `factory task update T --status done --merged-externally --reason TEXT` | not supported in hivemill: these flags do not exist, and nothing checks a hand merge on request |
 | `factory task update T --judge-hold-clear` | not supported in hivemill: there is no judge hold flag to clear |
 | `factory task note T TEXT` | not supported in hivemill: tasks have no free-text notes (`task retry T --note TEXT` only briefs the next session) |
@@ -61,7 +61,7 @@ How to read it:
 
 | Old call | hivemill |
 |---|---|
-| `factory spawn coder --task T [--prompt -]` | no spawn call: the runner (`hivemill daemon`) starts every todo task; `hivemill run T` starts one by hand, and `hivemill task retry T [--note TEXT]` restarts a failed or stopped one with a note |
+| `factory spawn coder --task T [--prompt -]` | no spawn call: the runner (`hivemill daemon`) starts todo tasks as dependencies, drain and run limits allow (`task list --blocked` says why not; a task stopped by `run stop` waits for `task retry`); `hivemill run T` starts one by hand, and `hivemill task retry T [--note TEXT]` restarts a failed or stopped one with a note |
 | `factory spawn director` | `hivemill planner start` (the planner takes the director's place) |
 | `factory spawn pm\|qa\|reviewer\|judge\|researcher\|cleaner ...` | not supported in hivemill: these roles are not spawned (the task session reviews itself, the runner starts the judge, `hivemill clean` cleans) |
 | `factory stop <agent> --reason TEXT` | `hivemill run stop T` (names the task, not the agent; no `--reason`) |
@@ -75,7 +75,7 @@ How to read it:
 | `factory scorecard` | not supported in hivemill: there is no per-team table (`hivemill report` shows cost per merged task) |
 | `factory agents` | not supported in hivemill: there is no agent list (`hivemill run status [T]` shows runs) |
 | `factory res` | not supported in hivemill: there is no resource or spawn gate report (`hivemill health` is the nearest) |
-| `factory up --no-boss` | not supported in hivemill: there is no rebuild command; the daemon runs as a service (`hivemill launchd daemon`) |
+| `factory up --no-boss` | not supported in hivemill: there is no rebuild command; the daemon runs as a service (`hivemill launchd daemon` only prints the macOS service file and starts nothing) |
 
 ### Review, merge and repository work
 
@@ -94,6 +94,7 @@ How to read it:
 | `factory clean`, `factory clean --dry-run` | `hivemill clean [--dry-run]` |
 | `factory clean --remote-branch factory/<x>` | not supported in hivemill: `clean` has no remote branch flag |
 | `python3 bin/factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
+| `python3 bin/factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
 
 ### Projects, settings and background jobs
 
