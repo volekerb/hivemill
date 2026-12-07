@@ -316,6 +316,7 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		`cmd: cd go && go test ./internal/hm/ -run ^TestX$ -count=1 -v => exit 0`,
 		`cmd: cd go && go test ./internal/hm/ -run=TestX\$ -count=1 -v => exit 0`,
 		`test:go test ./internal/hm/ -run 'TestX$' -count=1`,
+		`cmd: echo "$(cd go && go test ./internal/hm/ -run '^TestX$')" => ok`,
 	} {
 		p := LiteralDollarProblems("1. a - cmd:true => exit 0\n2. b - " + proof)
 		if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 2: ") || !strings.Contains(p[0], form) ||
@@ -325,12 +326,15 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 	}
 	// A go test whose -run pattern is no plain name gets the form with Name to fill in; a proof that runs no go test
 	// gets the grep -F hint, not a Go form.
-	if p := LiteralDollarProblems(`1. a - cmd: go test ./x/ -run 'Test(A|B)$' => exit 0`); len(p) != 1 ||
-		!strings.Contains(p[0], "-run Name -count=1") {
-		t.Errorf("regex -run: %v", p)
+	for _, proof := range []string{`cmd: go test ./x/ -run 'Test(A|B)$' => exit 0`, `cmd: go test ./x/ -run '^TestA$|^TestB$' => exit 0`,
+		`cmd: go test ./x/ -run= -run "^TestA$|^TestB$" => exit 0`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], "-run Name -count=1") {
+			t.Errorf("regex -run %s: %v", proof, p)
+		}
 	}
 	// go flags before test and a pipe right after the pattern still name the test.
-	for _, proof := range []string{`cmd: go -C go test ./x/ -run '^TestX$' => exit 0`, `cmd: go test ./x/ -run '^TestX$'|grep ok => ok`} {
+	for _, proof := range []string{`cmd: go -C go test ./x/ -run '^TestX$' => exit 0`, `cmd: go test ./x/ -run '^TestX$'|grep ok => ok`,
+		`cmd: (cd go && go test ./x/ -run '^TestX$') => exit 0`} {
 		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], form) {
 			t.Errorf("%s: %v", proof, p)
 		}
@@ -348,6 +352,7 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		`cmd: test "$(git rev-parse HEAD)" = "${REF:-x}" => exit 0`,
 		`cmd: echo $((1+1)) $1 $@ => 2`,
 		`cmd: kill -0 $$ => exit 0`,
+		`cmd: echo "$(printf "it's")" "$HOME" "$( (cd /; pwd) )" "$((1+2))" '(' => it`,
 		`cmd: echo "$$" "$?" $[1+1] => 2`,
 		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,
 		`test:tests.test_x.T.test_dollar`,

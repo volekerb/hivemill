@@ -286,7 +286,9 @@ func LiteralDollarProblems(acceptance string) []string {
 // literalDollar returns the word of command that holds the first literal dollar sign ("" = none).
 func literalDollar(command string) string {
 	const none, single, double = 0, 1, 2
-	state := none
+	type level struct{ state, parens int }
+	var outer []level // the levels around each $( ... ), whose inside has its own quotes
+	state, parens := none, 0
 	at := -1
 	for i := 0; i < len(command) && at < 0; i++ {
 		c := command[i]
@@ -310,6 +312,17 @@ func literalDollar(command string) string {
 			state = single
 		case state == none && c == '"':
 			state = double
+		case c == '$' && next == '(':
+			outer = append(outer, level{state, parens})
+			state, parens = none, 0
+			i++
+		case state == none && c == '(':
+			parens++
+		case state == none && c == ')' && parens > 0:
+			parens--
+		case state == none && c == ')' && len(outer) > 0:
+			state, parens = outer[len(outer)-1].state, outer[len(outer)-1].parens
+			outer = outer[:len(outer)-1]
 		case c == '$' && !expansionStart(next):
 			at = i
 		case c == '$' && strings.IndexByte("$@*#?!-", next) >= 0:
@@ -341,7 +354,7 @@ func dollarRunName(command string) string {
 	if !goTestRe.MatchString(command) {
 		return ""
 	}
-	f := strings.Fields(strings.NewReplacer("|", " ", ";", " ", "&", " ").Replace(command))
+	f := strings.Fields(command)
 	run := false
 	for i, w := range f {
 		pat := ""
@@ -354,7 +367,12 @@ func dollarRunName(command string) string {
 			continue
 		}
 		run = true
-		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(strings.Trim(pat, `'"`), "^"), "$"), `\`)
+		if q := pat[:min(1, len(pat))]; q == "'" || q == `"` {
+			pat = strings.SplitN(pat[1:], q, 2)[0] // the quoted pattern, without what follows its closing quote
+		} else if j := strings.IndexAny(pat, "|;&)"); j >= 0 {
+			pat = pat[:j]
+		}
+		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(pat, "^"), "$"), `\`)
 		if goTestNameRe.MatchString(name) {
 			return name
 		}

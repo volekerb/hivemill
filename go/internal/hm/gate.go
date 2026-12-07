@@ -396,12 +396,12 @@ var bashErrorLineRe = regexp.MustCompile(`^(?:\S*/)?bash: -c: `)
 // proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 from bash's own syntax error
 // (all of the output is bash -c's message, in any language, or the proof does not parse). Its output is an error
 // message that may still hold the expected text (bash quotes the line it cannot parse), so only an explicit
-// `=> exit N` expectation may accept it.
+// `=> exit 126` or `=> exit 127` expectation may accept the first two; nothing accepts the syntax error.
 func proofDidNotRun(expect, proof string, rc int, text string) bool {
-	if exitRe.MatchString(strings.TrimSpace(expect)) {
-		return false
+	if rc == 2 && (onlyBashErrors(text) || !bashParses(proof)) {
+		return true // even for `=> exit 2`: bash's parse error is no exit code of the command the proof names
 	}
-	return rc == 126 || rc == 127 || rc == 2 && (onlyBashErrors(text) || !bashParses(proof))
+	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
 }
 
 // onlyBashErrors reports output whose every line is bash -c's message about its command string.

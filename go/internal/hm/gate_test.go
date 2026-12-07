@@ -369,6 +369,13 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 	if !proofDidNotRun("TestX", `go test ./x/ -run '^TestX$' -count=1`, 2, mangled) {
 		t.Error("a localized syntax error of a mangled proof passed")
 	}
+	// An exit 2 expectation does not accept bash's own parse error; exit 127 may be what the author means.
+	if !proofDidNotRun("exit 2", `hivemill task lint (x)`, 2, "") || !proofDidNotRun("exit 2", "ok", 2, mangled) {
+		t.Error("a syntax error passed an exit 2 expectation")
+	}
+	if proofDidNotRun("exit 2", `hivemill task lint x`, 2, "usage: hivemill") || proofDidNotRun("exit 127", "zz", 127, "") {
+		t.Error("an explicit exit expectation of a proof that ran was refused")
+	}
 	if proofDidNotRun("TestX", `grep -r TestX . ; exit 2`, 2, "TestX") {
 		t.Error("a proof that ran and exited 2 counted as not run")
 	}
