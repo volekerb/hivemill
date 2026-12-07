@@ -26,6 +26,7 @@ var rolesCommandTree = map[string][]string{
 	"judge":    {"hook", "packet"},
 	"launchd":  {"daemon", "digest", "health", "obs"},
 	"lesson":   {"list", "show", "add", "edit", "verify", "reopen", "link", "apply"},
+	"local":    {"coordinator", "trust", "clean"},
 	"machine":  {"add"},
 	"obs":      {"pull", "sources"},
 	"otel":     {"export"},
@@ -44,7 +45,7 @@ var rolesCommandTree = map[string][]string{
 
 // rolesHidden is what hivemill dispatches but leaves out of its usage text.
 var rolesHidden = []string{
-	"console", "release-run", "worker-credential", "boss guard", "boss hook", "gate exec", "planner hook",
+	"console", "release-run", "worker-credential", "local", "local coordinator", "local trust", "local clean", "boss guard", "boss hook", "gate exec", "planner hook",
 	"project profile", "run hook-session", "task retry", "task requeue",
 }
 
@@ -86,14 +87,22 @@ func TestRolesNameOnlyExistingHivemillCommands(t *testing.T) {
 		t.Fatalf("--help exited %d: %s", code, errs.String())
 	}
 	usage := map[string]string{}
+	subWord := regexp.MustCompile(`^[a-z][a-z-]*$`)
 	for _, part := range strings.Split(strings.TrimPrefix(strings.TrimSpace(out.String()), "usage: hivemill "), " | ") {
 		cmd, rest, _ := strings.Cut(part, " ")
 		if cmd == "--version" {
 			continue
 		}
 		usage[cmd] += " " + rest
-		if _, ok := rolesCommandTree[cmd]; !ok {
+		subs, ok := rolesCommandTree[cmd]
+		if !ok {
 			t.Errorf("usage names %q, which rolesCommandTree lacks", cmd)
+		}
+		first, _, _ := strings.Cut(strings.TrimPrefix(rest, "["), " ")
+		for _, sub := range strings.Split(first, "|") {
+			if subs != nil && subWord.MatchString(sub) && !slices.Contains(subs, sub) {
+				t.Errorf("usage names %q, which rolesCommandTree lacks", cmd+" "+sub)
+			}
 		}
 	}
 	for cmd, subs := range rolesCommandTree {

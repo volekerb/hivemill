@@ -9,8 +9,8 @@ How to read it:
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health` and `inbox`. A planner session may run `goal`, `task`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `config`, `drain` and `planner done|wake`.
-- `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist.
+- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `inbox`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it.
+- `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
 
@@ -19,8 +19,9 @@ How to read it:
 | `factory --help`, `factory <cmd> --help` | `hivemill --help` (one usage text for all commands) |
 | `factory whoami` | not supported in hivemill: there are no named agents; the runner starts each session for one task or role |
 | `factory inbox`, `inbox --show M####` | `hivemill inbox [--all] [--peek] [--full] [--show M123] [--limit N]` |
-| `factory msg owner ...`, a question for the owner (`--kind request\|escalation`) | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT`, `ask withdraw N [WHY]` |
-| `factory msg <agent\|role\|lead:team\|staff-engineer> ...` (any `--kind`) | not supported in hivemill: sessions do not message each other |
+| `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT`, `ask withdraw N [WHY]` |
+| `factory msg boss ... --kind report [--goal G]` | not supported in hivemill: reports are not sent; the owner reads `hivemill digest` and `hivemill goal show G`. A report that needs a decision is a `hivemill ask add` |
+| `factory msg <agent\|role\|lead:team\|staff-engineer> ...` (other than the two rows above) | not supported in hivemill: sessions do not message each other |
 | `factory report "<headline>" - --goal G` | not supported in hivemill: there are no status messages (`hivemill report` is the cost report, a different thing) |
 | `factory done "<summary>"` | not supported in hivemill: a task session pushes, opens its PR and stops; a blocked one writes `.hivemill/blocked.md` |
 | `factory digest` | `hivemill digest [--date YYYY-MM-DD] [--json] [--send]` |
@@ -46,9 +47,9 @@ How to read it:
 | `factory task show T [--full]` | `hivemill task show T` (no `--full`) |
 | `factory task list` | `hivemill task list [--goal G] [--status S]`, or `task list --startable`, `task list --blocked` |
 | `factory task ready [--goal G]` | `hivemill task list --startable` (all goals; it takes no `--goal`) |
-| `factory task add --goal G --team X --role R --title TEXT --spec - [--after T,T] [--follow-up-of T]` | `hivemill task add --goal G --title TEXT (--spec TEXT \| --spec-file FILE) (--acceptance TEXT \| --acceptance-file FILE) [--priority N] [--depends T,T] [--refile-of T] [--draft]` (no `--team`, `--role` or `--follow-up-of`; `--after` is `--depends`; acceptance is required at once) |
+| `factory task add --goal G --team X --role R --title TEXT --spec - [--after T,T] [--follow-up-of T]` | `hivemill task add --goal G --title TEXT (--spec TEXT \| --spec-file FILE) (--acceptance TEXT \| --acceptance-file FILE) [--priority N] [--depends T,T] [--refile-of T] [--draft]` (no `--team`, `--role` or `--follow-up-of`; `--after` is `--depends`; spec and acceptance are required unless `--draft`) |
 | `factory task update T --spec -`, `--acceptance -` | `hivemill task update T --spec-file FILE`, `--acceptance-file FILE` (`-` reads stdin) |
-| `factory task update T --status in_progress`, `--status in_review --pr URL` | not supported in hivemill: the runner moves the task and records the PR |
+| `factory task update T --status in_progress`, `--status in_review --pr URL` | not supported in hivemill: there is no `--pr`; the runner moves the task and records the PR, so role files do not set these states (the CLI accepts the status from a non-planner, outside the runner's flow) |
 | `factory task update T --status done [--note TEXT]` | `hivemill task update T --status done` (no `--note`; refused for a planner session) |
 | `factory task update T --status done --merged-externally --reason TEXT` | not supported in hivemill: these flags do not exist, and nothing checks a hand merge on request |
 | `factory task update T --judge-hold-clear` | not supported in hivemill: there is no judge hold flag to clear |
@@ -100,7 +101,7 @@ How to read it:
 |---|---|
 | `factory project add` | `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME]` (`--repo` is now the GitHub name and `--path` the folder) |
 | `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | not supported in hivemill: there is no `project update` (`project profile` sets only sensitive paths, tier rules and the release command) |
-| `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` |
+| `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` (limited for a planner session, see above) |
 | `factory config` with `max_live_agents`, `max_live_leads`, `reserved_worker_slots`, `lead_parking`, `nudge_cooldown_s`, `director_cycle_s`, `blocked_alert_s`, `hq_unblock_s`, `stop_timeout_s`, `judge_ci_wait_s`, `judge_max_refreshes`, `dispatch_max_per_tick`, `dispatch_max_team_workers`, `test_slots`, `gate_max_parallel`, `scout_triage_per_run`, `scout_max_minutes`, `recycle_context_tokens` | not supported in hivemill: these are not hivemill settings (the nearest are `max_concurrent`, `merge_refresh_max`, `ci_timeout_s` and `local_ci_jobs`) |
 | `factory scout fetch\|pending\|triage` | not supported in hivemill: there is no skill scout |
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
