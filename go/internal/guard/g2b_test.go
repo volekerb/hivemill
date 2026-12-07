@@ -1141,7 +1141,7 @@ func TestG2UvWrapperCoderDataWordsMatchBareCommand(t *testing.T) {
 func TestG2UvWrapperCoderRealFileArgumentsAllowed(t *testing.T) {
 	c := g2bNewUvCoder(t)
 	root := g2RepoRoot(t)
-	script := filepath.Join(t.TempDir(), "affected.py")
+	script := filepath.Join(g2RealTemp(t), "affected.py")
 	if err := os.WriteFile(script, []byte("print('ok')\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
