@@ -1100,7 +1100,10 @@ func (r *Runner) gateHold(run *Run, why string) {
 	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)
 	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
-	_ = r.Store.PutRun(run) // first: a runner pass withdraws a held question whose run it does not see held
+	if err := r.Store.PutRun(run); err != nil { // never close the session before its held state is durable
+		r.printf("%s: cannot save the gate hold: %v\n", run.Task, err)
+		return
+	}
 	if s, err := r.sq(); err == nil {
 		r.gateHeldAsk(s, run, why)
 	}
