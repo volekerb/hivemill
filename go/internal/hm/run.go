@@ -68,7 +68,6 @@ type Runner struct {
 	passSkipped   bool                   // the last pass did not run: another one held the lock
 	outMu         sync.Mutex             // guards Out
 	stableRunning sync.Map               // projects whose stable pass runs
-	carryFails    sync.Map               // ask id -> *atomic.Int32: failed compares of an approved head, see approveHeld
 	stableWG      sync.WaitGroup         // the stable passes
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)

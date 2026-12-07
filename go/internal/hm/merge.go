@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"factory/go/internal/citools/risktier"
@@ -515,9 +514,6 @@ func heldForOwner(x *Run) bool {
 	return x.State == Held || (x.State == Failed && strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))
 }
 
-// carryTries: passes a failing compare of an approved head with a new one waits before the owner is asked again.
-const carryTries = 3
-
 var approvalRe = regexp.MustCompile(`(?i)^\s*(approved|merge it)\b`)
 
 // approveHeld turns the owner's approval of a hold into a MERGE verdict: the held question of this run and round was
@@ -572,16 +568,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 				continue
 			}
 			ok, err := r.mainMergeOnly(run, a.ApprovedHead, head)
-			if err != nil {
-				// a passing git failure is decided on the next pass; one that keeps failing asks the owner again
-				n, _ := r.carryFails.LoadOrStore(a.ID, new(atomic.Int32))
-				if c := n.(*atomic.Int32).Add(1); c < carryTries {
-					r.printf("%s: cannot compare head %.12s with the approved %.12s, deciding on the next pass: %v\n", run.Task, head, a.ApprovedHead, err)
-					return
-				}
-				r.printf("%s: cannot compare head %.12s with the approved %.12s after %d tries, asking again: %v\n", run.Task, head, a.ApprovedHead, carryTries, err)
+			if err != nil { // a compare that fails asks the owner again: a carry needs proof, and a re-ask is safe
+				r.printf("%s: cannot compare head %.12s with the approved %.12s, asking again: %v\n", run.Task, head, a.ApprovedHead, err)
 			}
-			r.carryFails.Delete(a.ID)
 			if !ok {
 				drifted = append(drifted, a)
 				continue
@@ -614,8 +603,8 @@ func (r *Runner) approveHeld(run *Run, head string) {
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
 // the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
-// PR's own diff against its merge base is byte-identical at both heads. A git failure is an error: the caller neither
-// carries nor supersedes the approval, and the next pass decides again.
+// PR's own diff against its merge base is byte-identical at both heads. A git failure is an error, which the caller logs;
+// it does not carry the approval but asks the owner again.
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	wt, base := run.coordWT(), "origin/"+run.Base
 	g := r.Tools.Git
@@ -766,7 +755,7 @@ func (r *Runner) refresh(run *Run) {
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
 	// An approval authorizes only its exact head here: TierApproved stays on the old head. (A held-question approval
-	// carries over only in approveHeld, to a head the judge held again for the same reason.)
+	// carries over only in approveHeld, to a head that only merged origin/<base> in and is held with a hold of the same kind.)
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)

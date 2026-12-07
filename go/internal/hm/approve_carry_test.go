@@ -153,8 +153,8 @@ func TestApprovalCarriesOverRewordedJudgeHold(t *testing.T) {
 	}
 }
 
-// A git failure that keeps happening does not leave the approval waiting for good: the owner is asked again.
-func TestApprovalCarryAsksAgainAfterRepeatedGitFailures(t *testing.T) {
+// A git failure while comparing the heads does not carry the approval: the owner is asked again.
+func TestApprovalCarryAsksAgainOnGitFailure(t *testing.T) {
 	c := newCarry(t, "owner", "approved")
 	head := c.mainMerged(t)
 	git := c.r.Tools.Git
@@ -164,13 +164,20 @@ func TestApprovalCarryAsksAgainAfterRepeatedGitFailures(t *testing.T) {
 		}
 		return git(repo, args...)
 	}
-	for i := 1; i < carryTries; i++ {
-		c.r.approveHeld(c.run, head)
-		if open, _ := c.s.Asks("open"); len(open) != 0 || c.run.State != Held {
-			t.Fatalf("pass %d: asked again or merged: %s %+v", i, c.run.State, open)
-		}
-	}
 	c.superseded(t, head)
+}
+
+// A tier hold's question is bound to its judged head: its approval never carries over to a main merge.
+func TestApprovalOfTierHoldDoesNotCarry(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "tier T3 is above "+MaxMechTier+"; the owner merges")
+	head := c.mainMerged(t)
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Held || len(c.events(t, "run.approved")) != 0 {
+		t.Fatalf("a tier approval carried over: run %s", c.run.State)
+	}
+	if a, _ := c.s.Ask(c.ask); a.Ref == heldRef(c.run) {
+		t.Fatalf("the tier question is not bound to its head: %s", a.Ref)
+	}
 }
 
 // A planner approval of a judge HOLD (not owner-only) carries over like the owner's: who may approve is unchanged.
@@ -181,31 +188,6 @@ func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
 	c.r.approveHeld(c.run, head)
 	if c.run.State != Merging || len(c.events(t, "run.approved")) != 1 {
 		t.Fatalf("run %s", c.run.State)
-	}
-}
-
-// A git failure while comparing the heads neither carries nor supersedes the approval: the next pass decides.
-func TestApprovalCarryUndecidedOnGitFailure(t *testing.T) {
-	c := newCarry(t, "owner", "approved")
-	head := c.mainMerged(t)
-	git := c.r.Tools.Git
-	c.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
-		if args[0] == "fetch" {
-			return 128, "", "fatal: unable to access"
-		}
-		return git(repo, args...)
-	}
-	c.r.approveHeld(c.run, head)
-	if a, _ := c.s.Ask(c.ask); c.run.State != Held || strings.HasPrefix(a.Ref, "superseded:") || a.Status != "answered" {
-		t.Fatalf("run %s ask %+v", c.run.State, a)
-	}
-	if open, _ := c.s.Asks("open"); len(open) != 0 || len(c.events(t, "ask.superseded")) != 0 {
-		t.Fatalf("asked again on a git failure: %+v", open)
-	}
-	c.r.Tools.Git = git
-	c.r.approveHeld(c.run, head)
-	if c.run.State != Merging {
-		t.Fatalf("next pass: run %s", c.run.State)
 	}
 }
 
