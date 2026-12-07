@@ -227,7 +227,6 @@ func TestDeadDependencyIsLastInAWake(t *testing.T) {
 }
 
 func TestRunMaxWorkingShowsInFlow(t *testing.T) {
-	t.Parallel()
 	r, _ := testRunner(t, "")
 	now := time.Now().UTC()
 	at := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339) }

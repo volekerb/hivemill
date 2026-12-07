@@ -35,7 +35,6 @@ func shortOutputServer(t *testing.T) (*Runner, *obsServer, string) {
 }
 
 func TestSpendShortOutputEstimatesHaveDistinctCohorts(t *testing.T) {
-	t.Parallel()
 	_, s, path := shortOutputServer(t)
 	_, body := obsGet(t, s, path)
 	for _, want := range []string{`<h2 id="sp-estimates">Short-output requests</h2>`, "Session-start estimate:", "Short output can be useful", "Inspect ended-run sessions by tool", "Ended-run estimate:", "run ended in", "sessions started in", "local transcripts only", "project p1", "(UTC)"} {
@@ -70,7 +69,6 @@ func TestSpendShortOutputEstimatesHaveDistinctCohorts(t *testing.T) {
 }
 
 func TestSpendSessionInspectionUsesKnownLocalEvidence(t *testing.T) {
-	t.Parallel()
 	r, s, path := shortOutputServer(t)
 	_, body := obsGet(t, s, path)
 	matches := regexp.MustCompile(`<a href="([^"]+)"[^>]*>Inspect <code>s-one</code></a>`).FindStringSubmatch(body)
@@ -113,7 +111,6 @@ func TestSpendSessionInspectionUsesKnownLocalEvidence(t *testing.T) {
 }
 
 func TestSpendRecordedReportKeepsItsOwnWindowAndScope(t *testing.T) {
-	t.Parallel()
 	r, s, path := shortOutputServer(t)
 	rep := WasteReport{At: "2026-02-02T03:04:05Z", Window: "2h", WasteUSD: 1.25, SpendUSD: 8, Findings: []WasteFinding{{Kind: WasteCIChurn, Subject: "T-0001", USD: 1.25, Hint: "Inspect the repeated failure."}}}
 	data, _ := json.Marshal(rep)

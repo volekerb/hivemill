@@ -40,7 +40,6 @@ func redactFixture(t *testing.T, termsFile func(dir string) string) (*SQLite, fu
 }
 
 func TestObsRedactOwnerTerms(t *testing.T) {
-	t.Parallel()
 	var file string
 	_, get := redactFixture(t, func(dir string) string {
 		file = filepath.Join(dir, "terms.txt")
@@ -73,7 +72,6 @@ func TestObsRedactOwnerTerms(t *testing.T) {
 }
 
 func TestObsRedactUnreadableWithholds(t *testing.T) {
-	t.Parallel()
 	_, get := redactFixture(t, func(dir string) string { return filepath.Join(dir, "missing.txt") })
 	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4", "/session?s=s-task-1", "/session?s=s-task-1&view=tools"} {
 		body := get(target)
@@ -87,7 +85,6 @@ func TestObsRedactUnreadableWithholds(t *testing.T) {
 }
 
 func TestObsRedactNoTermsFileSaysSo(t *testing.T) {
-	t.Parallel()
 	_, get := redactFixture(t, func(string) string { return "" })
 	for _, target := range []string{"/task?k=box-a%2FT-4", "/session?s=s-task-1", "/session?s=s-task-1&view=tools"} {
 		body := get(target)
@@ -101,7 +98,6 @@ func TestObsRedactNoTermsFileSaysSo(t *testing.T) {
 }
 
 func TestObsRedactTitleAndSpacing(t *testing.T) {
-	t.Parallel()
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-4','G-001','Portal for Acme   Corp','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)

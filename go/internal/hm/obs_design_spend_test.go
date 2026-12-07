@@ -31,7 +31,6 @@ func spendDesignPage(t *testing.T, h http.Handler, query string) (string, SpendP
 }
 
 func TestObsSpendDesignTotalAboveChart(t *testing.T) {
-	t.Parallel()
 	// The report's rule for the fixture: every session ends once, and its session.ended line carries its cost.
 	var report float64
 	for _, name := range []string{"events.jsonl", filepath.Join("box-b", "events.jsonl")} {
@@ -70,7 +69,6 @@ func TestObsSpendDesignTotalAboveChart(t *testing.T) {
 }
 
 func TestObsSpendDesignChartAccessible(t *testing.T) {
-	t.Parallel()
 	page, api := spendDesignPage(t, obsFixtureHandler(t), "")
 	svg := regexp.MustCompile(`(?s)<svg [^>]*role="img" aria-label="USD per day">.*?</svg>`).FindString(page)
 	if svg == "" {
@@ -126,7 +124,6 @@ func TestObsSpendDesignChartAccessible(t *testing.T) {
 }
 
 func TestObsSpendDesignGroupByActive(t *testing.T) {
-	t.Parallel()
 	h := obsFixtureHandler(t)
 	link := regexp.MustCompile(`<a href="/spend\?[^"]*\bby=([a-z]+)[^"]*"( aria-current="true")?>`)
 	for _, by := range SpendGroups {
@@ -150,7 +147,6 @@ func TestObsSpendDesignGroupByActive(t *testing.T) {
 }
 
 func TestObsSpendDesignRowsSetApart(t *testing.T) {
-	t.Parallel()
 	h := obsFixtureHandler(t)
 	for _, by := range SpendGroups {
 		page, api := spendDesignPage(t, h, "?by="+by)

@@ -69,7 +69,6 @@ func shippedWeek(t *testing.T, body string) string {
 }
 
 func TestHomeProjectFilterShowsTheProjectsOwnFiguresOrSaysAllProjects(t *testing.T) {
-	t.Parallel()
 	_, h := twoProjects(t)
 	_, all := obsGet(t, h, "/")
 	_, www := obsGet(t, h, "/?project=www")
@@ -141,7 +140,6 @@ func peerSum(label string, machines, needs int, at time.Time) *Summary {
 }
 
 func TestHubPeersShowTheirAgeAndStaleOrFailedNumbersAreNotSummed(t *testing.T) {
-	t.Parallel()
 	r, s := summaryRunner(t)
 	fresh, stale, failed := "http://192.0.2.10:7461", "http://192.0.2.11:7461", "http://192.0.2.12:7461"
 	_ = s.SetCfg("obs_peers", fresh+","+stale+","+failed)

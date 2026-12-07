@@ -142,7 +142,6 @@ func TestObsFlowStuckUsesStageLimits(t *testing.T) {
 // On a factory that also serves All factories, the shell's counts are this factory's and the hub's are over every
 // factory. The shell labels both scopes, so the two numbers do not read as a contradiction.
 func TestObsAllFactoriesLabelsScope(t *testing.T) {
-	t.Parallel()
 	r, s := summaryRunner(t)
 	peer := peerServer(t, "Pilot", nil, func(sum *Summary) {
 		sum.Machines = append(sum.Machines, SummaryMachine{Name: "n", Label: "Bench 2"}, SummaryMachine{Name: "o", Label: "Bench 3"})

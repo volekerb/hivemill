@@ -104,7 +104,6 @@ func TestTaskPageFoldsALongRunAndClampsLongSteps(t *testing.T) {
 }
 
 func TestTaskPageLayout(t *testing.T) {
-	t.Parallel()
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-5','G-001','Queue drains in order','spec','failed','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)
@@ -160,7 +159,6 @@ func TestTaskPageLayout(t *testing.T) {
 }
 
 func TestTaskPageOfAnotherMachinesTask(t *testing.T) {
-	t.Parallel()
 	r, _ := summaryRunner(t)
 	at := time.Now().UTC().Add(-30 * time.Minute).Format(time.RFC3339)
 	var evs []Event

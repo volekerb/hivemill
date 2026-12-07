@@ -108,7 +108,6 @@ func TestObsChartTakeawayHoverAndTrim(t *testing.T) {
 }
 
 func TestObsSpendGoalAndTaskTitles(t *testing.T) {
-	t.Parallel()
 	r, s := testRunner(t, "") // its DB has goal G-001 "zz-test goal" with task T-0001 "zz-test task"
 	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"

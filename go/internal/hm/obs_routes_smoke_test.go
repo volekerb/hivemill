@@ -69,7 +69,6 @@ func smokeHome(t *testing.T) *consoleRig {
 }
 
 func TestObsEveryRouteServes(t *testing.T) {
-	t.Parallel()
 	c := smokeHome(t)
 	sess := c.login()
 	srv := httptest.NewServer(c.h)

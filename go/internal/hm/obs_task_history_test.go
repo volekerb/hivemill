@@ -46,7 +46,6 @@ func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
 
 // Clear links on the work pages lead to the same redacted prompts and tool calls.
 func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
-	t.Parallel()
 	sq, get := redactFixture(t, func(dir string) string {
 		p := filepath.Join(dir, "terms.txt")
 		if err := os.WriteFile(p, []byte("Acme Corp\n"), 0600); err != nil {

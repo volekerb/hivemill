@@ -10,7 +10,6 @@ import (
 // in one muted line and draw no table. The v2 Machines page keeps its spawn-gate table, which reads the config and the
 // DB rather than events; what it must not draw is an agents table with no agent in it.
 func TestObsEmptyMachinesAndTimeline(t *testing.T) {
-	t.Parallel()
 	r, _ := testRunner(t, "")
 	now := pageBody(t, r, "/?tab=activity")
 	sec := now[strings.Index(now, `id="machines"`):]

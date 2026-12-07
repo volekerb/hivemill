@@ -7,7 +7,6 @@ import (
 )
 
 func TestObsLimitsPageListsEveryGroupReadOnly(t *testing.T) {
-	t.Parallel()
 	h := obsFixtureHandler(t)
 	code, body := obsGet(t, h, "/limits")
 	if code != 200 {

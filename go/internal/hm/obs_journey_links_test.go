@@ -11,7 +11,6 @@ import (
 )
 
 func TestObsJourneyQuestionLinksReachTheExactInboxRow(t *testing.T) {
-	t.Parallel()
 	r, store := summaryRunner(t)
 	if _, _, err := store.AddAsk(Ask{Project: "www", Task: "T-4", Question: heldAskText("T-4", "tier T3 is above T2", testPR), AskedBy: "runner"}); err != nil {
 		t.Fatal(err)

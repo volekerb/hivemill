@@ -65,7 +65,6 @@ func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
 }
 
 func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
-	t.Parallel()
 	r, _ := summaryRunner(t)
 	h, err := r.ObsHandler()
 	if err != nil {
@@ -108,7 +107,6 @@ func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
 }
 
 func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
-	t.Parallel()
 	r, s := summaryRunner(t)
 	peer := peerServer(t, "Pilot", nil, nil)
 	_ = s.SetCfg("obs_peers", peer.URL)

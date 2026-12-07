@@ -291,7 +291,6 @@ func TestConsoleSecretNeverRendered(t *testing.T) {
 }
 
 func TestConsoleGetPagesWithoutLogin(t *testing.T) {
-	t.Parallel()
 	h := obsFixtureHandler(t)
 	for _, path := range append(obsShellPages, "/settings/limits", "/settings/projects", "/settings/audit") {
 		code, body := obsGet(t, h, path)

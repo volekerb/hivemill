@@ -39,7 +39,6 @@ func TestNavigationGroupsAndScopeBeforeContent(t *testing.T) {
 }
 
 func TestHomeAttentionHasOnePrimaryDisplay(t *testing.T) {
-	t.Parallel()
 	r, _ := summaryRunner(t)
 	h, err := r.ObsHandler()
 	if err != nil {

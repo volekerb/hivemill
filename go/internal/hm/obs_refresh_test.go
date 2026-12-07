@@ -317,7 +317,6 @@ func TestObsBoardReloadBurstStartsAtBuildPublication(t *testing.T) {
 }
 
 func TestObsFleetSnapshotIncludesDisplayedCostRead(t *testing.T) {
-	t.Parallel()
 	at := time.Now().UTC().Truncate(time.Second)
 	costAt := at.Add(-5 * time.Minute)
 	const peer = "http://192.0.2.10:7461"

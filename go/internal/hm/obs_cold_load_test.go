@@ -141,7 +141,6 @@ func TestObsHomeLoadsOnce(t *testing.T) {
 
 // A summary built from Home's own load is the one summary() builds.
 func TestObsSummaryFromPageMatches(t *testing.T) {
-	t.Parallel()
 	r, _ := obsRunner(t)
 	for _, wide := range []bool{false, true} {
 		h, err := r.obsHandler(wide)
@@ -379,7 +378,6 @@ func TestLoadObsConcurrentAppends(t *testing.T) {
 
 // Pages only read the shared events: after every page, wide and not, a read still equals a full one.
 func TestObsPagesDoNotModifyCachedEvents(t *testing.T) {
-	t.Parallel()
 	r, _ := obsRunner(t)
 	srcs := r.ObsSources(true)
 	sameAsFullLoad(t, srcs, "before")

@@ -46,7 +46,6 @@ func TestObsFlowDesignSectionOrder(t *testing.T) {
 }
 
 func TestObsFlowDesignStuckLeadsWithTask(t *testing.T) {
-	t.Parallel()
 	h, _ := obsFlowPage(t)
 	// Every run of the fixture has ended or is held, so two runs are left open here for three and five hours.
 	ago := func(hours int) string {

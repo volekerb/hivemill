@@ -222,7 +222,6 @@ func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
 }
 
 func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
-	t.Parallel()
 	h := obsFixtureHandler(t)
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
 	freshness := regexp.MustCompile(`As of \d\d:\d\d:\d\d \(local\)`)

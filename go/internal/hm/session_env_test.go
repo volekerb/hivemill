@@ -33,7 +33,6 @@ func TestSessionEnvNotUnderTmp(t *testing.T) {
 }
 
 func TestSessionEnvPlacedAndLocal(t *testing.T) {
-	t.Parallel()
 	for _, machine := range []string{"w1", ""} {
 		r, _, _ := placementRunner(t, map[string]fakeWorker{"w1": {memMB: 9000, shared: true, coord: "c"}})
 		setupRoles(t, r)
