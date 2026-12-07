@@ -273,7 +273,7 @@ func LiteralDollarProblems(acceptance string) []string {
 		if word == "" {
 			continue
 		}
-		fix := "match fixed text with grep -F, or write the check with no literal dollar sign"
+		fix := "match fixed text with grep -F, or move the dollar sign into a script file the proof runs"
 		if name := dollarRunName(c.Proof); name != "" {
 			fix = "anchor with grep -F instead: use " + GoTestCmdForm(name)
 		}
@@ -312,6 +312,10 @@ func literalDollar(command string) string {
 			state = single
 		case state == none && c == '"':
 			state = double
+		case state == none && c == '#' && (i == 0 || strings.IndexByte(" \t;&|(", command[i-1]) >= 0):
+			for i < len(command) && command[i] != '\n' { // a comment: its text is no command
+				i++
+			}
 		case c == '$' && next == '(':
 			outer = append(outer, level{state, parens})
 			state, parens = none, 0
@@ -355,7 +359,7 @@ func dollarRunName(command string) string {
 		return ""
 	}
 	f := strings.Fields(command)
-	run := false
+	run, found := false, ""
 	for i, w := range f {
 		pat := ""
 		switch {
@@ -373,12 +377,16 @@ func dollarRunName(command string) string {
 			pat = pat[:j]
 		}
 		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(pat, "^"), "$"), `\`)
-		if goTestNameRe.MatchString(name) {
-			return name
+		if !goTestNameRe.MatchString(name) || found != "" && found != name {
+			return "Name" // a pattern or several tests: the author picks what to name
 		}
+		found = name
 	}
-	if !run {
+	switch {
+	case !run:
 		return ""
+	case found != "":
+		return found
 	}
 	return "Name"
 }

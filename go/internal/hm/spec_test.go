@@ -327,7 +327,8 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 	// A go test whose -run pattern is no plain name gets the form with Name to fill in; a proof that runs no go test
 	// gets the grep -F hint, not a Go form.
 	for _, proof := range []string{`cmd: go test ./x/ -run 'Test(A|B)$' => exit 0`, `cmd: go test ./x/ -run '^TestA$|^TestB$' => exit 0`,
-		`cmd: go test ./x/ -run= -run "^TestA$|^TestB$" => exit 0`} {
+		`cmd: go test ./x/ -run= -run "^TestA$|^TestB$" => exit 0`,
+		`cmd: go test ./x -run '^TestA$' && go test ./y -run '^TestB$' => exit 0`} {
 		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], "-run Name -count=1") {
 			t.Errorf("regex -run %s: %v", proof, p)
 		}
@@ -352,6 +353,7 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		`cmd: test "$(git rev-parse HEAD)" = "${REF:-x}" => exit 0`,
 		`cmd: echo $((1+1)) $1 $@ => 2`,
 		`cmd: kill -0 $$ => exit 0`,
+		`cmd: test -d "$HOME" # don't touch $HOME => exit 0`,
 		`cmd: echo "$(printf "it's")" "$HOME" "$( (cd /; pwd) )" "$((1+2))" '(' => it`,
 		`cmd: echo "$$" "$?" $[1+1] => 2`,
 		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,

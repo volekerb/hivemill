@@ -376,8 +376,8 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
 			if ok && proofDidNotRun(c.Expect, c.Proof, rc, text) {
-				ok, x.Note = false, fmt.Sprintf("exit %d: the proof did not run (a command not found or not executable, "+
-					"or a shell syntax error), so its output proves nothing", rc)
+				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
+					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
 			}
 		}
 		if rc == 124 {
