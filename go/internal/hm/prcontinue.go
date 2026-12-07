@@ -359,6 +359,7 @@ type prSweep struct {
 	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
 	prAsk     map[string]askHold   // PR url or branch: the open ask of a task with that PR; a re-file shares its origin's PR
 	prClosed  map[string]time.Time // PR url or branch: when the last ask of a task with that PR closed
+	prHeldTo  map[string]time.Time // PR url or branch: when the grace after that close ends, in its task's own grace
 	taskPR    map[string]string    // task: its recorded PR url, for a run that has none (as closePR finds it)
 }
 
@@ -383,7 +384,7 @@ func (r *Runner) readSweep() (*prSweep, error) {
 	}
 	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
 		specGrace: specDefectGrace(r.Store), openAsk: map[string]int64{}, askClosed: map[string]time.Time{},
-		prAsk: map[string]askHold{}, prClosed: map[string]time.Time{}, taskPR: map[string]string{}}
+		prAsk: map[string]askHold{}, prClosed: map[string]time.Time{}, prHeldTo: map[string]time.Time{}, taskPR: map[string]string{}}
 	if err := s.sweepAsks(w); err != nil {
 		return nil, err
 	}
@@ -398,7 +399,8 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		}
 	}
 	for task := range w.runs {
-		if w.status[task] == "cancelled" { // a cancelled task's PR closes anyway: its ask holds no PR
+		// a cancelled task's PR closes anyway, and a merged or reverted one's work is done: their asks hold no PR
+		if run := w.runs[task]; w.status[task] == "cancelled" || run.State == Merged || run.State == Reverted {
 			continue
 		}
 		for _, key := range w.prKeys(task) {
@@ -409,6 +411,9 @@ func (r *Runner) readSweep() (*prSweep, error) {
 			}
 			if at := w.askClosed[task]; at.After(w.prClosed[key]) {
 				w.prClosed[key] = at
+			}
+			if to := w.askClosed[task].Add(w.dropGrace(w.runs[task])); to.After(w.prHeldTo[key]) {
+				w.prHeldTo[key] = to
 			}
 		}
 	}
@@ -518,7 +523,7 @@ func branchKey(repo, branch string) string { return "branch:" + repo + ":" + bra
 // heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records, or
 // one that closed within the grace.
 func (w *prSweep) heldPR(task, url string) bool {
-	return w.status[task] != "cancelled" && (w.prAsk[url].id != 0 || time.Since(w.prClosed[url]) < prDropGrace)
+	return w.status[task] != "cancelled" && (w.prAsk[url].id != 0 || time.Now().Before(w.prHeldTo[url]))
 }
 
 // prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.

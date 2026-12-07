@@ -1250,10 +1250,12 @@ func TestSweepPRsBranchPRFoundKeepsAskGrace(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		ago    time.Duration
+		spec   bool
 		closed bool
 	}{
-		{"answered a minute ago", time.Minute, false},
-		{"answered over 30 minutes ago", prDropGrace + 5*time.Minute, true},
+		{"answered a minute ago", time.Minute, false, false},
+		{"answered over 30 minutes ago", prDropGrace + 5*time.Minute, false, true},
+		{"spec defect answered an hour ago", time.Hour, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r, s := testRunner(t, "")
@@ -1265,6 +1267,9 @@ func TestSweepPRsBranchPRFoundKeepsAskGrace(t *testing.T) {
 			setStatus(t, s, "T-0001", "blocked")
 			owner := endedRun("T-0003", Failed, live.URL, 3*time.Hour)
 			owner.Branch = "factory/t-0003"
+			if c.spec {
+				owner.FailKind = reasonSpecDefect
+			}
 			putRuns(t, s, owner)
 			setStatus(t, s, "T-0003", "blocked")
 			id := addTaskAsk(t, s, "T-0003")
@@ -1283,5 +1288,21 @@ func TestSweepPRsBranchPRFoundKeepsAskGrace(t *testing.T) {
 				t.Fatalf("closed %s %v, want %v: %v", live.URL, closedLive, c.closed, f.calls)
 			}
 		})
+	}
+}
+
+// An open ask on a merged task that once used the branch holds no PR: its work is done.
+func TestSweepPRsMergedTaskAskHoldsNoBranchPR(t *testing.T) {
+	r, s, f, out := draftBlocked(t, 3*time.Hour)
+	done := endedRun("T-0005", Merged, "", 3*time.Hour)
+	done.Branch = "factory/t-0001"
+	putRuns(t, s, done)
+	addTaskAsk(t, s, "T-0005")
+	r.sweepPRs()
+	if len(f.did("close")) != 1 {
+		t.Fatalf("a merged task's ask held the branch's PR: %v", f.calls)
+	}
+	if strings.Contains(out.String(), "kept its PR") {
+		t.Fatalf("log %q", out.String())
 	}
 }
