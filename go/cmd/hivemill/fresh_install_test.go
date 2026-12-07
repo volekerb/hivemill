@@ -37,14 +37,15 @@ func TestFreshInstallReadiness(t *testing.T) {
 	home, repo := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_ALLOW_PROTOCOL", "none") // git reaches no remote either
 	t.Setenv("FACTORY_HOME", home)
 	t.Setenv("FACTORY_AGENT", "")
 	t.Setenv("CLAUDECODE", "")
 
-	// no real agent, ssh or GitHub: every such program is a stub that records its name and fails
+	// no real agent, ssh or GitHub: every such program is a stub that records its call and fails
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
 	for _, name := range []string{"hc", "herdr", "ssh", "gh", "claude", "codex", "systemctl", "launchctl"} {
-		stub := "#!/bin/sh\necho " + name + " >>'" + calls + "'\nexit 1\n"
+		stub := "#!/bin/sh\necho " + name + " \"$*\" >>'" + calls + "'\nexit 1\n"
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(stub), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -75,6 +76,11 @@ lines:
 			}
 		}
 		t.Errorf("health: a warning a fresh home should not show: %q", line)
+	}
+	for _, want := range []string{"\nboss: ", "\nproblem: hivemill obs does not answer on "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("health: no %q line in %q", strings.TrimSpace(want), out)
+		}
 	}
 
 	gitT(t, repo, nil, "init", "-q", "-b", "main")
@@ -127,14 +133,14 @@ lines:
 		t.Errorf("summary: api %v, %v", sum.API, err)
 	}
 
-	// hc is asked for the boss's terminal; nothing may reach another machine, GitHub or an agent
+	// hc may only list terminals (for the boss); nothing may reach another machine, GitHub or an agent
 	b, err := os.ReadFile(calls)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	for _, name := range strings.Fields(string(b)) {
-		if name != "hc" {
-			t.Errorf("a fresh install ran %s", name)
+	for _, call := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if call != "" && call != "hc ls --json" {
+			t.Errorf("a fresh install ran %q", call)
 		}
 	}
 }
