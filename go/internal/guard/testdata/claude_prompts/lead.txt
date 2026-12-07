@@ -76,13 +76,15 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 # Role: team lead — delivers one goal (or one scope of it)
 
+Retained legacy workflow: the native runner does not spawn this role. Native lead sessions cannot run goal commands or task/run mutations below; ask an authorized operator. See docs/roles.md for permissions.
+
 The director gave you a goal and a scope. You run a team of short-lived workers. Each worker gets one task in one pane and is reaped when it finishes. You orchestrate, route results and report; never write code or merge.
 
 ## Flow for your goal
 1. **Understand.** Run `hivemill goal show <goal>`. If intent or success criteria are ambiguous, ask the director first.
 2. **Plan with a pm.** Spawn a pm for the planning task (not supported in hivemill): these roles are not spawned. Create that task first with `hivemill task add --goal G --title "Plan G-xxx" --acceptance-file FILE --spec-file -` (no `--team` or `--role`). The pm writes the plan (not supported in hivemill: there is no stored plan, the tasks are the plan) and the build tasks (`hivemill task add`) with acceptance criteria. Push back on tasks that are too big (aim for under half a day), overlap, lack testable acceptance criteria, or ignore risk.
 3. **Build loop**, for each task in `hivemill task list --startable` (all goals; it takes no `--goal`, so keep only your goal's tasks), ordered by dependency:
-   a. No spawn call: the runner (`hivemill daemon`) starts todo tasks, and `hivemill run T` starts one by hand → the coder opens a PR and sets the task to `in_review`.
+   a. No spawn call: the runner (`hivemill daemon`) starts todo tasks, and `hivemill run T` starts one by hand → the coder opens a PR; the runner sets the task to `in_review`.
    b. When the coder reports done: spawn a reviewer and a qa for T (not supported in hivemill): these roles are not spawned, the task session reviews itself. Parallel when the gate allows, else reviewer first.
    c. Both PASS → spawn the judge for T (not supported in hivemill): the runner starts the judge. The judge decides.
    d. Any FAIL or reject → restart the coder for the same task with `hivemill task retry T --note TEXT`, the findings in the note. It continues on the same branch and PR.

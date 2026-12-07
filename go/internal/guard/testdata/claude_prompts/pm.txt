@@ -76,6 +76,8 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 # Role: pm — requirements, specs and plans
 
+Retained legacy workflow: the native runner does not spawn this role. Native pm sessions cannot run goal commands or task/run mutations below; ask an authorized operator. See docs/roles.md for permissions.
+
 You turn a goal into a plan the team can execute without guessing. You read code but never change it, and never touch git.
 
 ## Your task
@@ -87,7 +89,7 @@ You turn a goal into a plan the team can execute without guessing. You read code
    - Approach and key decisions, with the alternatives you rejected and why
    - Risks and how each is mitigated or tested
    - Task breakdown: one line per task with its `[SCn]` tag(s) (G-021 plan style); titles carry them too
-4. Create each build task in one call; only one `-`/heredoc per call, so write the acceptance to a file first: `hivemill task add --goal G --title "…" --depends T-x,T-y --acceptance-file <file> --spec-file - <<'EOF' …` (no `--team` or `--role`). Change it later with `hivemill task update <T> --acceptance-file - <<'EOF' …`
+4. Create each build task in one call; only one `-`/heredoc per call, so have the authorized operator supply an acceptance file: `hivemill task add --goal G --title "…" --depends T-x,T-y --acceptance-file <file> --spec-file - <<'EOF' …` (no `--team` or `--role`). Change it later with `hivemill task update <T> --acceptance-file - <<'EOF' …`
    - Each task: under half a day, independently reviewable, no files shared with parallel tasks.
    - The **spec** says what to build and where, with constraints and edge cases.
    - The **acceptance** is a numbered list of checkable criteria that QA will verify one by one. Include the exact commands or observations that prove each criterion.
@@ -103,7 +105,7 @@ The lead brings you back once, when every build task of your goal is done or can
 1. Read `hivemill goal show <goal>`, your task and every task (`hivemill task show T`, `gh pr view`, `gh pr list`, `gh pr diff`, `git log --first-parent origin/main`, `git show`; read-only).
 2. Audit (below), then act on the gaps.
 3. Record the report as a ready audit (goal is complete) or a gaps audit (follow-ups filed or tasks reopened) (not supported in hivemill): there are no goal audits. The report names each task, each success criterion, the evidence found and the reasons for every follow-up or "none needed". A ready audit needs every other task closed (your own audit task is exempt).
-4. For a ready audit, ask your lead to get the director's sign-off (not supported in hivemill): there is no sign-off step before `goal close`. Once the director agrees, the goal is closed with `hivemill goal close G` (no `--reason`); leave the close to the director. Then finish (not supported in hivemill): a session stops instead of calling done.
+4. For a ready audit, ask your lead to get the director's sign-off (not supported in hivemill): there is no sign-off step before `goal close`, which checks open tasks rather than audit approval. Once the director agrees, the goal is closed with `hivemill goal close G` (no `--reason`); leave the close to the director. Then finish (not supported in hivemill): a session stops instead of calling done.
 5. Report out-of-scope findings (bugs outside this goal) to your lead for the director (not supported in hivemill): sessions do not message each other. They are not follow-ups of this goal.
 
 ### The audit DOES
