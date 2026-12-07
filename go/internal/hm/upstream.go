@@ -115,13 +115,14 @@ func (r *Runner) UpstreamAdd(t UpstreamTask) (string, error) {
 		return "", fmt.Errorf("%w: a task needs a one-line title and a spec", ErrRefused)
 	}
 	// `upstream serve` rebuilds the command from its text, so a byte that is not UTF-8 would not survive
-	if !utf8.ValidString(title) || !utf8.ValidString(t.Acceptance) {
-		return "", fmt.Errorf("%w: the title and the criteria must be UTF-8", ErrRefused)
+	from := MachineName(r.Store.Cfg("machine_name"))
+	if !utf8.ValidString(title) || !utf8.ValidString(t.Acceptance) || !utf8.ValidString(from) {
+		return "", fmt.Errorf("%w: the title, the criteria and the machine name must be UTF-8", ErrRefused)
 	}
 	if probs := FilingProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: the criteria fail the spec gate:\n  - %s", ErrRefused, strings.Join(probs, "\n  - "))
 	}
-	args := upstreamAddArgs(goal, title, t.Acceptance, MachineName(r.Store.Cfg("machine_name")), t.Priority)
+	args := upstreamAddArgs(goal, title, t.Acceptance, from, t.Priority)
 	out, err := r.upstreamRun(target, home, t.Spec, args...)
 	m := upstreamFiledRe.FindAllStringSubmatch(out, -1)
 	if len(m) == 0 {

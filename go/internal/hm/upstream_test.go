@@ -45,6 +45,16 @@ func TestUpstreamAddLintsAndFiles(t *testing.T) {
 		t.Fatalf("a title that is not UTF-8: err %v, ssh calls %d", err, len(m.log))
 	}
 
+	if err := r.Store.SetCfg("machine_name", "zz-\xe9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.UpstreamAdd(task); !errors.Is(err, ErrRefused) || len(m.log) != 0 {
+		t.Fatalf("a machine name that is not UTF-8: err %v, ssh calls %d", err, len(m.log))
+	}
+	if err := r.Store.SetCfg("machine_name", "zz-box"); err != nil {
+		t.Fatal(err)
+	}
+
 	id, err := r.UpstreamAdd(task)
 	if err != nil || id != "T-0042" {
 		t.Fatalf("id %q, err %v", id, err)
