@@ -24,7 +24,7 @@ These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` 
 still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
 `required_checks` now lists only existing aggregate checks. Changing that file does not itself change live GitHub protection.
 
-The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; `ci/shard.py` and `ci/affected.py` stay until their own tasks retire them; they no longer work without `tests/`. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
+The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; The Python sharder was deleted in T-2269. `ci/affected.py` remains only while guard tests reference it; it cannot run without `tests/`. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
 
 The judge only treats a missing CI report as green until `required_checks` is set. After this workflow has merged, the director enables the gate with `factory config required_checks unittest`; from then on `factory judge --merge` refuses with "required check unittest missing" until that check is present and green.
 
@@ -44,7 +44,7 @@ The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tre
 
 ### Running tests locally
 
-Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). `ci/affected.py` and `ci/shard.py` select and run Python test modules only; with `tests/` gone they fail (missing `tests/`), and they stay only until their own retirement tasks.
+Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). The Python sharder is retired (T-2269). The remaining `ci/affected.py` selects Python test modules only and fails with `tests/` gone; do not use it as a native Go gate.
 
 ### CI tiers: native Go classifier
 
