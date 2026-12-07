@@ -41,7 +41,7 @@ func FactoryKeyNames() []string {
 	return out
 }
 
-// CheckFactoryKey refuses a value bin/factory would refuse, and a terms file that cannot be read.
+// CheckFactoryKey refuses a value the old factory CLI refused, and a terms file that cannot be read.
 func CheckFactoryKey(key, value string) error {
 	v := strings.TrimSpace(value)
 	switch key {
@@ -86,7 +86,7 @@ func CheckFactoryKey(key, value string) error {
 
 // repoEntry is the slug of one entry of a repo list. A list split on anything but commas would match no repo, and so
 // check nothing: an entry is one only when its slug is a plain OWNER/NAME and nothing CIRepoSlug drops could hide another
-// repo (bin/factory's forms: OWNER/NAME, a URL, an scp form, host/OWNER/NAME, an absolute path).
+// repo (the old factory CLI's forms: OWNER/NAME, a URL, an scp form, host/OWNER/NAME, an absolute path).
 func repoEntry(x string) (string, bool) {
 	s, ok := guard.CIRepoSlug(x)
 	t := strings.TrimSpace(x)

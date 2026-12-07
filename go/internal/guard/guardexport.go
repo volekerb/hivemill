@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The guard export (T-0767): bin/factory writes one plain JSON file every tick with the guard-relevant rows of the
+// The guard export (T-0767): the factory writes one plain JSON file every tick with the guard-relevant rows of the
 // factory DB, so the binary decides own_goal, git_push_pin, test_sandbox, public_text_repos / frozen_repos,
 // scrub_terms_file and factory_remote_url (T-1200) itself; the Python hook is never run. Go opens no sqlite (stdlib only).
 //
