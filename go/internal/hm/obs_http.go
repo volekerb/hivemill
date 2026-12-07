@@ -923,7 +923,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if x.OriginConflict {
 			p.Title = "Session " + x.ID
 			p.Session = nil
-			p.NotFound, code = "This session ID exists on two factories; open it from its own factory.", http.StatusConflict
+			p.NotFound, code = "This session ID exists on two factories; open it from its own factory", http.StatusConflict
 			break
 		}
 		p.Title, p.Events = "Session "+x.ID, x.Events

@@ -300,7 +300,7 @@ func TestOriginEvidenceAmbiguousSessionRefusesLocalTranscript(t *testing.T) {
 			}
 			for _, path := range paths {
 				code, body := obsGet(t, s, path)
-				if code != http.StatusConflict || strings.Contains(body, sentinel) || !strings.Contains(body, "This session ID exists on two factories; open it from its own factory.") {
+				if code != http.StatusConflict || strings.Contains(body, sentinel) || !strings.Contains(body, "This session ID exists on two factories; open it from its own factory.") || strings.Contains(body, "own factory..") {
 					t.Fatalf("ambiguous session must fail closed, got status %d, transcript exposed %t", code, strings.Contains(body, sentinel))
 				}
 			}

@@ -145,6 +145,6 @@
 
 {{define "originevidence"}}{{with .OriginView}}
 {{if .BackHref}}<p class="summary"><a href="{{.BackHref}}" rel="noreferrer">{{.BackLabel}}</a></p>{{else}}
-{{if .Href}}<p class="summary"><a class="btn primary" href="{{.Href}}" rel="noreferrer">Open on origin factory</a> <span>{{.Factory}}</span></p>{{end}}
+{{if .Href}}<p class="summary origin-actions"><a class="btn primary" href="{{.Href}}" rel="noreferrer">Open on origin factory</a><span>{{.Factory}}</span></p>{{end}}
 <p class="summary muted">{{.Note}}{{if and (not .Href) $.HasHub}} <a href="{{$.Q "/all"}}">Check All factories</a>.{{end}}</p>
 {{end}}{{end}}{{end}}
