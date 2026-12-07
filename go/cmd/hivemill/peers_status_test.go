@@ -28,7 +28,7 @@ func peersHome(t *testing.T, peers ...string) cli {
 
 // summaryPeer answers the summary and counts every request that is not that GET.
 func summaryPeer(t *testing.T, other *atomic.Int32) string {
-	sum := hm.Summary{API: hm.ObsAPI, Runner: hm.RunnerInfo{Label: "Workshop"}, Cap: 3, Counts: hm.SummaryCounts{Working: 1, Held: 1},
+	sum := hm.Summary{API: hm.ObsAPI, Runner: hm.RunnerInfo{ID: "r-workshop", Label: "Workshop"}, Cap: 3, Counts: hm.SummaryCounts{Working: 1, Held: 1},
 		Planner:   hm.SummaryPlanner{On: true, Pending: "debounce: queue_low"},
 		NeedKinds: map[string]int{"question": 1, "held": 1, "failed": 3, "system": 1},
 		NeedsYou: []hm.Need{
