@@ -243,7 +243,7 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if rc == 0 {
 		return c.Tail, true
 	}
-	if blockHit(out) || keyMarker(c.Tail) {
+	if rc != 1 || blockHit(out) || keyMarker(c.Tail) { // rc 1 is hits; any other code is a guard error
 		return "", false
 	}
 	lines := strings.Split(c.Tail, "\n")
@@ -256,14 +256,14 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 			continue
 		}
 		if rc, out := tailGuard(r, args, l); rc != 0 {
-			if blockHit(out) {
+			if rc != 1 || blockHit(out) {
 				return "", false
 			}
 			lines[i] = withheldLine
 			withheld++
 		}
 	}
-	if withheld == 0 { // the guard refused the tail without a hit on any one line (a guard error): keep it all out
+	if withheld == 0 { // the guard refused the tail but no one line: keep it all out
 		return "", false
 	}
 	tail := strings.Join(lines, "\n")

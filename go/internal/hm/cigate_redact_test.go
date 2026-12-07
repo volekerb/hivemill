@@ -121,3 +121,24 @@ func TestPostLocalCIRedactKeyEndLeftOut(t *testing.T) {
 		t.Fatalf("a key's END line leaves the whole tail out: %q", f.comments)
 	}
 }
+
+func TestPostLocalCIRedactGuardErrorLeftOut(t *testing.T) {
+	f := redactFake(t)
+	old := tailGuard
+	t.Cleanup(func() { tailGuard = old })
+	// the whole tail has hits, then the guard fails to run on a line: no line is posted
+	tailGuard = func(_ *Runner, _ []string, text string) (int, string) {
+		if strings.Contains(text, "\n") {
+			return 1, "1 hits\n"
+		}
+		if strings.Contains(text, "zz-error") {
+			return 2, ""
+		}
+		return 0, "0 hits\n"
+	}
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 1, Tail: "zz-ok-line\nzz-error-line"}
+	f.r.postLocalCI(f.run)
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) || strings.Contains(f.comments[0], "zz-ok-line") {
+		t.Fatalf("a guard error leaves the whole tail out: %q", f.comments)
+	}
+}
