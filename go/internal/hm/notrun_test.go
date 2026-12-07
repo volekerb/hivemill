@@ -73,7 +73,8 @@ func TestGateFailsNotRunAdmission(t *testing.T) {
 }
 
 func TestGateNotRunNoFalsePositive(t *testing.T) {
-	crit := []Criterion{{ID: 1, Kind: "test", Proof: "TestGateFailsNotRunAdmission"}}
+	crit := []Criterion{{ID: 1, Kind: "test", Proof: "TestGateFailsNotRunAdmission"},
+		{ID: 8, Kind: "manual", Proof: "owner opens the console"}}
 	clean := []string{
 		// passing evidence inside <details> that mentions "run" or "skipped"
 		"<details>\n1. cmd: `go test -run 'TestX' ./...` => exit 0: ran it, exit 0\n2. test: TestY re-run on the merged head: PASS (nothing skipped)\n" +
@@ -86,6 +87,10 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"Criterion 2 checks that the hook does not run twice.",
 		"The gate fails a PR that admits a required check was not run.",
 		"<details>\n4. test: TestZ => 0: PASS; 0 tests skipped\n</details>",
+		"Go test: 10 passed, skipped: 0",
+		// a fenced block quotes code, and a manual: criterion is the reviewer's
+		"```\n// a criterion that was not run holds the run\n```",
+		"8. manual: owner opens the console => not run here, reviewer checks",
 		"",
 	}
 	for _, text := range clean {
@@ -104,6 +109,14 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"<details>\n6. cmd: `make e2e` => 0: not run; criterion 1 passed\n":         "criterion 6",
 		"The acceptance test wasn't run: guard refusal":                             "acceptance test",
 		"Criterion 7 was never executed.":                                           "criterion 7",
+		"<details>\n3. Not run: guard refused the command":                          "criterion 3",
+		"3. Skipped (guard refusal)":                                                "criterion 3",
+		"When the guard refused, criterion 3 could not be run.":                     "criterion 3",
+		"Criteria 2 and 3 skipped: no network":                                      "criterion 2",
+		"Proof 3 skipped: guard refused":                                            "proof",
+		"Criterion 3 couldn’t run: go missing":                                      "criterion 3",
+		"Criterion 3 can not be run here":                                           "criterion 3",
+		"<details>\n3. cmd: `make e2e` => 0: skipped, it could not pass the guard":  "criterion 3",
 	}
 	for text, want := range admits {
 		if c, _ := notRunAdmission(crit, text); c != want {
