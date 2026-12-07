@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -872,5 +873,121 @@ func TestContinuedPRTitleRespectsPublicTextGuard(t *testing.T) {
 	}
 	if got, err := s.Run(id); err != nil || got != nil {
 		t.Fatalf("started after text refusal: %+v %v", got, err)
+	}
+}
+
+// A run that failed on a spec defect keeps its PR for spec_defect_grace, so the planner can repair the proof and retry the
+// task in place; other failures still close after prDropGrace, and grace 0 restores that for spec defects too.
+func TestPRSweepSpecDefectGrace(t *testing.T) {
+	const defect = "gate blocked 3 times; spec defect: criterion 2 exited 2 on head and base"
+	for _, c := range []struct {
+		name, reason, grace string
+		ago                 time.Duration
+		closed              bool
+	}{
+		{"spec defect within the grace", defect, "", time.Hour, false},
+		{"spec defect past the grace", defect, "", 73 * time.Hour, true},
+		{"spec defect, grace 0", defect, "0", time.Hour, true},
+		{"spec defect, grace off", defect, "off", time.Hour, true},
+		{"spec defect, short grace", defect, "2", 3 * time.Hour, true},
+		{"budget", "budget: $5.20 spent", "", time.Hour, true},
+		{"judge", "judge REJECT 2 rounds", "", time.Hour, true},
+		{"budget inside the drop grace", "budget: $5.20 spent", "", 10 * time.Minute, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s := testRunner(t, "")
+			if c.grace != "" {
+				if err := s.SetCfg("spec_defect_grace", c.grace); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pr := openPRof(1, "factory/t-0001")
+			f := newFakePRs(r, pr)
+			run := endedRun("T-0001", Failed, pr.URL, c.ago)
+			run.FailReason = c.reason
+			if strings.Contains(c.reason, specDefect) {
+				run.SpecDefect, run.FailKind = "spec defect: criterion 2: exit 2", reasonSpecDefect
+			}
+			putRuns(t, s, run)
+			setStatus(t, s, "T-0001", "blocked")
+			r.sweepPRs()
+			if got := len(f.did("close")) == 1; got != c.closed {
+				t.Fatalf("closed %v, want %v: %v", got, c.closed, f.calls)
+			}
+		})
+	}
+}
+
+// A retried spec-defect task is not failed any more: its PR stays open however long ago the old run ended.
+func TestPRSweepSpecDefectRetriedStaysOpen(t *testing.T) {
+	r, s := testRunner(t, "")
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	run := endedRun("T-0001", Failed, pr.URL, 100*time.Hour)
+	run.FailReason = "gate blocked 3 times; spec defect: criterion 1 exited 127"
+	run.SpecDefect, run.FailKind = "spec defect: criterion 1: exit 127", reasonSpecDefect
+	putRuns(t, s, run)
+	setStatus(t, s, "T-0001", "todo")
+	r.sweepPRs()
+	if len(f.calls) != 0 {
+		t.Fatalf("closed a retried task's PR: %v", f.calls)
+	}
+}
+
+// The planner wake names the tasks whose failure is a spec defect.
+func TestPlannerWakeNamesSpecDefect(t *testing.T) {
+	r, s := testRunner(t, "")
+	bad := endedRun("T-0001", Failed, "", time.Hour)
+	bad.FailReason = "gate blocked 3 times; spec defect: criterion 2 exited 2"
+	bad.SpecDefect, bad.FailKind = "spec defect: criterion 2: exit 2", reasonSpecDefect
+	forged := endedRun("T-0003", Failed, "", time.Hour) // the words and a stale classification, saved before the kind existed
+	forged.FailReason = "gate blocked 3 times: spec defect: printed by the proof"
+	forged.SpecDefect = "spec defect: criterion 1: exit 2"
+	putRuns(t, s, bad, endedRun("T-0002", Failed, "", time.Hour), forged)
+	got := r.specDefectRefs([]PlannerWork{{Kind: "task.failed", Ref: "T-0001"}, {Kind: "task.failed", Ref: "T-0002"},
+		{Kind: "task.failed", Ref: "T-0003"},
+		{Kind: "run.held", Ref: "T-0001"}, {Kind: "task.failed", Ref: "T-0001"}})
+	if !slices.Equal(got, []string{"T-0001"}) {
+		t.Fatalf("spec defect refs %v", got)
+	}
+}
+
+// A spec defect the gate saw on an older head is not the failure's kind: fail clears it, so the sweep and the planner
+// wake do not treat the run as a spec defect even when its gate-blocked reason quotes the words.
+func TestPRSweepSpecDefectStaleHeadIsNotKept(t *testing.T) {
+	r, s := testRunner(t, "")
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, strings.Repeat("b", 40), "" }
+	run := &Run{Task: "T-0001", Worktree: t.TempDir(), SpecDefect: "spec defect: criterion 2: exit 2",
+		SpecDefectHead: strings.Repeat("a", 40)}
+	r.fail(run, "gate blocked 3 times in round 1: spec defect: criterion 2: exit 2")
+	if specDefectFail(run) {
+		t.Fatalf("stale classification kept: %+v", run)
+	}
+	if got, _ := s.Run("T-0001"); got == nil || got.SpecDefect != "" {
+		t.Fatalf("saved run %+v", got)
+	}
+}
+
+// fail records the spec-defect kind when the classification holds on the current head, and the sweep keeps that PR.
+func TestPRSweepSpecDefectKindFromFail(t *testing.T) {
+	r, s := testRunner(t, "")
+	head := strings.Repeat("a", 40)
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, head, "" }
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	run := endedRun("T-0001", Working, pr.URL, 0)
+	run.Worktree, run.SpecDefect, run.SpecDefectHead = t.TempDir(), "spec defect: criterion 2: exit 2", head
+	putRuns(t, s, run)
+	setStatus(t, s, "T-0001", "in_progress")
+	r.fail(run, "gate blocked 3 times in round 1: spec defect: criterion 2: exit 2")
+	if !specDefectFail(run) {
+		t.Fatalf("kind not recorded: %+v", run)
+	}
+	saved, _ := s.Run("T-0001")
+	saved.Ended = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	putRuns(t, s, saved)
+	r.sweepPRs()
+	if len(f.did("close")) != 0 {
+		t.Fatalf("closed a spec-defect PR within the grace: %v", f.calls)
 	}
 }

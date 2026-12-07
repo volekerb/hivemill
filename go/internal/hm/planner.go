@@ -485,6 +485,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if items != "" {
 		msg += " items=" + items
 	}
+	if ids := r.specDefectRefs(batch); len(ids) > 0 {
+		msg += " spec_defect=" + strings.Join(ids, ",") // the reason kind: repair the proof and retry in place
+	}
 	if err := r.Prompt(PlannerName, msg); err != nil {
 		_ = r.Store.SetMeta("planner_pending", "send failed: "+firstLine(err.Error()))
 		return false
@@ -513,6 +516,20 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
+func (r *Runner) specDefectRefs(batch []PlannerWork) []string {
+	var out []string
+	for _, w := range batch {
+		if w.Kind != "task.failed" || slices.Contains(out, w.Ref) {
+			continue
+		}
+		if run, err := r.Store.Run(w.Ref); err == nil && specDefectFail(run) {
+			out = append(out, w.Ref)
+		}
+	}
+	return out
 }
 
 // plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
@@ -1258,6 +1275,12 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		return
 	}
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, or a later head that only merged origin/%s in with the same own diff and the same hold (not after a tier hold), unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), or(x.Base, "main"))
+	if ownerOnlyHold(x) {
+		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
+		// options, which the boss would record as owner words that cannot settle the hold. It keeps the opening
+		// sameHold matches, so an approval still carries over a main merge.
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or settle it here: only you can settle a T3 hard limit. To approve the judged head as it is, tell the boss \"approve %s\" (answering here yourself, start with \"approved\"); to send it back, \"hold %s <what to fix>\". An approval also covers a later head that only merged origin/%s in with the same own diff and the same hold.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot, or(x.Base, "main"))
+	}
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
 		if len(tail) > 1500 {
@@ -1271,9 +1294,17 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 			x.Task, why, pr, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
+		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed
+			if _, err := s.db.Exec(`UPDATE hm_asks SET question=REPLACE(question, ?, ?) WHERE id=?`, heldAskSlot, strconv.FormatInt(id, 10), id); err != nil {
+				r.printf("held question #%d keeps its number placeholder: %v\n", id, err)
+			}
+		}
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}
 }
+
+// heldAskSlot stands for a held question's own number in its text until AddAsk gives it one.
+const heldAskSlot = "<question number>"
 
 // PlannerStatus prints the planner's state.
 func (r *Runner) PlannerStatus(now time.Time) error {
