@@ -189,9 +189,13 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 
 	// a check that no longer fits before the gate's deadline is not run and blocks; a check that rewrites a tracked file
 	// leaves the tree as it found it
-	runs := r.runRequiredChecks(r.at(run), run, []string{"echo changed > state", "true"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
-	if !*runs[0].OK || runs[1].OK == nil {
-		t.Errorf("both run: %+v", runs)
+	runs := r.runRequiredChecks(r.at(run), run, []string{"echo changed > state", "grep -q head state", "exit 255"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
+	if !*runs[0].OK || runs[1].OK == nil || !*runs[1].OK {
+		t.Errorf("the next check runs on the head, not on what the last one wrote: %+v", runs)
+	}
+	// a check's own exit 255 is never taken for a lost ssh connection
+	if runs[2].OK == nil || *runs[2].OK || runs[2].RC != 254 {
+		t.Errorf("a check's own exit 255: %+v", runs[2])
 	}
 	if st := git("status", "--porcelain", "--untracked-files=no"); st != "" {
 		t.Errorf("the checks leave the tree changed: %q", st)

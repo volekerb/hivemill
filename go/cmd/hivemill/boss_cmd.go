@@ -121,7 +121,7 @@ var (
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 	// the required checks are only changed on words that ask for a change, not a complaint about them
-	checksVerbsRe = regexp.MustCompile(`(?i)\b(set|change|clear|remove|drop|add|update|replace|use|make)\b`)
+	checksVerbsRe = regexp.MustCompile(`(?i)\b(set|change|clear|remove|drop|add|update|replace)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
