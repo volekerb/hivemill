@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // CGO-free driver, the same one the rest of go/ uses
@@ -26,11 +27,12 @@ type Task struct {
 
 // Run is the runner's record of one task. It is stored as JSON in hm_runs so new fields need no migration.
 type Run struct {
-	LastGuardText                                             string `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
-	LastGuardBlock                                            string `json:",omitempty"` // identity of the last handled guard denial
-	GuardBlocks                                               int    `json:",omitempty"` // distinct denials, separate from judge rounds
-	TierApproved                                              string `json:",omitempty"` // head whose tier hold the owner approved
-	HeldAnswer                                                int64  `json:",omitempty"` // last durably claimed corrective answer
+	LastGuardText                                             string        `json:",omitempty"` // normalized denial hash for fallback-to-transcript reconciliation
+	LastGuardBlock                                            string        `json:",omitempty"` // identity of the last handled guard denial
+	GuardBlocks                                               int           `json:",omitempty"` // distinct denials, separate from judge rounds
+	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
+	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
+	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
@@ -143,6 +145,11 @@ type Store interface {
 type SQLite struct {
 	db  *sql.DB
 	Now func() time.Time
+
+	refileMu  sync.Mutex // refiled's last answer (obs_summary.go)
+	refileSet map[string]bool
+	refileFP  [4]int64
+	refileAt  time.Time
 }
 
 const schema = `
@@ -597,7 +604,29 @@ func (s *SQLite) PutRun(r *Run) error {
 }
 
 func (s *SQLite) Runs() ([]Run, error) {
-	rows, err := s.db.Query(`SELECT task,data FROM hm_runs ORDER BY task`)
+	return s.queryRuns(`SELECT task,data FROM hm_runs ORDER BY task`)
+}
+
+// OpenRuns is Runs without the finished ones: every run that is Active or heldForOwner (a held run, and a failed one
+// whose merge waits for the owner), in task order. Only those rows' JSON is decoded; the state column is the one PutRun
+// writes with the record.
+func (s *SQLite) OpenRuns() ([]Run, error) {
+	runs, err := s.queryRuns(`SELECT task,data FROM hm_runs WHERE state IN ('` + Working + `','` + Gated + `','` + Judging + `','` + Judged +
+		`','` + Merging + `','` + Held + `') OR (state='` + Failed + `' AND json_extract(data,'$.FailReason') LIKE 'merge blocked: %') ORDER BY task`)
+	if err != nil {
+		return nil, err
+	}
+	out := runs[:0]
+	for _, x := range runs {
+		if Active(x.State) || heldForOwner(&x) {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+func (s *SQLite) queryRuns(query string) ([]Run, error) {
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -1191,6 +1220,19 @@ func (s *SQLite) CloseAskAt(id int64, status, answer, by, seen string) error {
 			return err
 		}
 		return fmt.Errorf("%w: question #%d is not open", ErrRefused, id)
+	}
+	return nil
+}
+
+// CarryApproval moves an answered approval from the head it was given for to a head it carried over to (approveHeld: a
+// main merge only). It changes nothing when the answer's head is no longer from.
+func (s *SQLite) CarryApproval(id int64, from, to string) error {
+	res, err := s.db.Exec(`UPDATE hm_asks SET approved_head=? WHERE id=? AND status='answered' AND approved_head=?`, to, id, from)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("question #%d is no longer an approval of %.12s", id, from)
 	}
 	return nil
 }

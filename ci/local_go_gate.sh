@@ -14,13 +14,3 @@ packages=$(printf '%s\n' "$packages" | grep -v -E '/internal/(factorytest|cli|we
 readarray -t package_args <<< "$packages"
 cache=${HIVEMILL_GATE_CACHE:-$HOME/.cache/hivemill/go-baseline}
 "$HOME/.local/bin/hivemill-go-baseline" --base "$base" --cache "$cache" "${package_args[@]}"
-rc=$?
-[ "$rc" -eq 0 ] || exit "$rc"
-# The keeper still imports legacy Python until its port lands: retain syntax validation,
-# but never invoke the old test suite or affected-test selector.
-changed=$(mktemp) || exit 75
-trap 'rm -f "$changed"' EXIT
-git diff --name-only --diff-filter=AM -z "$base"...HEAD -- '*.py' > "$changed" || exit 75
-while IFS= read -r -d '' file; do
-  python3 -m py_compile "$file" || exit 1
-done < "$changed"

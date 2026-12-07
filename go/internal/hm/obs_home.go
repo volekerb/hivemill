@@ -28,9 +28,11 @@ type HomePage struct {
 	InboxUnset string // why the inbox could not be listed
 	Agents     HomeAgents
 	Usage      []HomeMeter
-	SpentToday float64
+	SpentToday float64 // the project's under a filter, else the factory's
 	SpentWeek  float64
-	WeekCap    float64
+	WeekCap    float64 // the factory's weekly cap: it is over all projects
+	AllWeek    float64 // the factory's spend this week, set under a project filter to show beside the cap
+	Project    string  // the project filter ("" = all): what Home narrows to, and what stays factory-wide says so
 	Shipped    HomeShipped
 	Confirm    *HomeConfirm // the second step of an action that cannot be undone
 }
@@ -40,6 +42,7 @@ type InboxRow struct {
 	NeedRow
 	Anchor    string
 	Text      string     // the question's whole text from the factory DB, or the summary's
+	Preview   string     // a verbatim excerpt for long ordinary questions; empty keeps material approval context visible
 	Open      bool       // the question is open in this factory's DB, so it can be answered here
 	Options   []InboxOpt // one-click answers the question lists
 	Held      bool       // a held run of this factory
@@ -61,8 +64,9 @@ type InboxOpt struct{ Label, Answer string }
 type HomeAgents struct {
 	Boss, BossTone       string
 	Planner, PlannerTone string
-	Rows                 []AgentRow // live working and judging sessions
+	Rows                 []AgentRow // live working and judging sessions (the project's under a filter)
 	Unread               string
+	Project              string // the project filter; the boss and the planner serve all projects
 }
 
 // HomeMeter is one usage meter with its stop drawn as a tick.
@@ -81,9 +85,10 @@ type HomeShipped struct {
 	Spark       string // polyline points in a 160x24 box
 	SparkLabel  string
 	Days        int
-	FirstTry    string // "83%", or "-": FirstTryRate, the same number as Quality's gauge
-	FirstDef    string // what FirstTry counts, shown under it
-	Median      string // "4.2 h", or "-"
+	FirstTry    string   // "83%", or "-": FirstTryRate, the same number as Quality's gauge
+	FirstDef    string   // what FirstTry counts, shown under it
+	FirstCohort FirstTry // shared numerator and denominator, not a second calculation
+	Median      string   // "4.2 h", or "-"
 	HasMerges   bool
 }
 
@@ -276,10 +281,28 @@ func (s *obsServer) inbox(p *obsPage, top *NowTop) []InboxRow {
 				row.Options = askOptions(row.Text)
 			}
 			row.Release = releaseOf(row.Text)
+			if !heldText && row.Release == "" && !row.T3 {
+				row.Preview = homeQuestionPreview(row.Text)
+			}
 			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// homeQuestionPreview is an exact prefix, never a generated summary or consequence.
+// Approval and release questions do not call it: their material context stays visible.
+func homeQuestionPreview(question string) string {
+	const previewRunes = 180
+	runes := []rune(strings.TrimSpace(question))
+	if len(runes) <= previewRunes {
+		return ""
+	}
+	preview := string(runes[:previewRunes])
+	if last := strings.LastIndex(preview, " "); last > len(preview)/2 {
+		preview = preview[:last]
+	}
+	return strings.TrimSpace(preview) + "…"
 }
 
 // homeAgents is the strip: the boss and the planner, then the live working and judging sessions.
@@ -288,6 +311,15 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 	labels := MachineLabels(s.r.Store.Cfg("obs_machine_labels"))
 	av := s.agentsView(o, p, nil, SpawnGate{Open: true}, labels, p.Me, s.now())
 	ha.Unread = av.Unread
+	ha.Project = p.PFilter
+	// a session row names its task; under a project filter it shows only when the task is that project's
+	inProject := func(r AgentRow) bool {
+		if p.PFilter == "" {
+			return true
+		}
+		t := o.Tasks[TaskKey(p.Me, r.Name)]
+		return t != nil && projectMatches(p.PFilter, t.Project)
+	}
 	bossLive, plannerLive := false, false
 	for _, r := range av.Rows {
 		if r.State != "Live" {
@@ -299,11 +331,11 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 		case "planner":
 			plannerLive = true
 		case "task": // as the rail counts: a gated run is in CI, a judged or merging one in Merge
-			if r.runState == Working {
+			if r.runState == Working && inProject(r) {
 				ha.Rows = append(ha.Rows, r)
 			}
 		case "judge":
-			if r.runState == Judging {
+			if r.runState == Judging && inProject(r) {
 				ha.Rows = append(ha.Rows, r)
 			}
 		}
@@ -400,12 +432,14 @@ func homeSpark(vals []int) string {
 	return strings.Join(pts, " ")
 }
 
-func homeShipped(sum *Summary, now *NowPage, days int, ft FirstTry) HomeShipped {
-	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, Median: "-", HasMerges: ft.Merged > 0}
-	if sum != nil {
-		sh.Today = sum.Merged.Today
+// homeShipped is merged work for the page's project ("" = all): merged is that scope's merges per day, now the page's
+// projects table, whose own line (the project's under a filter) gives the median.
+func homeShipped(merged *SummaryMerged, now *NowPage, project string, days int, ft FirstTry) HomeShipped {
+	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, FirstCohort: ft, Median: "-", HasMerges: ft.Merged > 0}
+	if merged != nil {
+		sh.Today = merged.Today
 		var vals []int
-		for _, d := range sum.Merged.PerDay {
+		for _, d := range merged.PerDay {
 			sh.Week += d.N
 			vals = append(vals, d.N)
 		}
@@ -430,14 +464,8 @@ func homeShipped(sum *Summary, now *NowPage, days int, ft FirstTry) HomeShipped 
 		}
 		sh.SparkLabel = fmt.Sprintf("Merged per day, last %d days, %s", len(vals), trend)
 	}
-	if now != nil {
-		for _, l := range now.Portfolio {
-			if l.Project == "all" && l.Merged > 0 {
-				if l.MedianHours != nil {
-					sh.Median = strconv.FormatFloat(*l.MedianHours, 'f', 1, 64) + " h"
-				}
-			}
-		}
+	if l := portfolioLine(now, project); l != nil && l.Merged > 0 && l.MedianHours != nil {
+		sh.Median = strconv.FormatFloat(*l.MedianHours, 'f', 1, 64) + " h"
 	}
 	return sh
 }
@@ -452,7 +480,7 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 		hp.Flash, hp.FlashBad = flashText(c.Value)
 		http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
 	}
-	sum, err := s.summary()
+	sum, err := s.pageSummary(p)
 	if err != nil {
 		hp.InboxUnset = "The list did not load: " + err.Error() + ". Reload to retry."
 		sum = nil
@@ -464,13 +492,21 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 	hp.Inbox = s.inbox(p, top)
 	hp.Agents = s.homeAgents(o, p, sum)
 	hp.Usage = homeMeters(sum)
+	hp.Project = p.PFilter
+	var merged *SummaryMerged
 	if sum != nil {
-		hp.SpentToday, hp.SpentWeek = sum.Spend.TodayUSD, sum.Spend.WeekUSD
+		p.UsageRead = sum.Spend.UsageRead
+		p.includeRead(sum.Now, parseTS(sum.Spend.UsageRead.At))
+		hp.SpentToday, hp.SpentWeek, merged = sum.Spend.TodayUSD, sum.Spend.WeekUSD, &sum.Merged
+		if p.PFilter != "" { // the project's own spend and merges; the cap stays the factory's, beside its spend
+			sc := sum.scope(p.PFilter)
+			hp.SpentToday, hp.SpentWeek, hp.AllWeek, merged = sc.TodayUSD, sc.WeekUSD, sum.Spend.WeekUSD, &sc.Merged
+		}
 		if c := sum.Budget.WeeklyCapUSD; c != nil {
 			hp.WeekCap = *c
 		}
 	}
-	hp.Shipped = homeShipped(sum, p.NowPg, p.Days, o.FirstTryRate(p.Days, p.PFilter))
+	hp.Shipped = homeShipped(merged, p.NowPg, p.PFilter, p.Days, o.FirstTryRate(p.Days, p.PFilter))
 	p.HomePg = hp
 }
 
@@ -514,12 +550,7 @@ func (s *obsServer) actDone(w http.ResponseWriter, req *http.Request, flash stri
 	s.sumMu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Value: flash, Path: "/", MaxAge: 300, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
-	back := safeBack(req.PostForm.Get("back"))
-	if back == "/" || strings.HasPrefix(back, "/?") || strings.HasPrefix(back, "/now") {
-		http.Redirect(w, req, back, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, req, "/", http.StatusSeeOther)
+	http.Redirect(w, req, s.actionBack(req), http.StatusSeeOther)
 }
 
 // act answers POST /act/answer, /act/approve and /act/hold. The console has checked the origin, the session and the
@@ -705,6 +736,7 @@ func (s *obsServer) confirmCode(w http.ResponseWriter, req *http.Request, c *Hom
 	}
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	p.Rail = s.rail(p)
-	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: safeBack(req.PostForm.Get("back")), Confirm: c}
+	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: s.actionBack(req), Confirm: c}
+	s.taskConfirmContext(p, req, c)
 	renderObs(w, req, s.tmpl, p, code)
 }

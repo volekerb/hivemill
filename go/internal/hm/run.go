@@ -1091,7 +1091,9 @@ func (r *Runner) judged(run *Run) {
 	}
 	if v.Verdict == VerdictHold {
 		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, truncate(strings.Join(v.Reasons, "; "), 300)))
+		ha := run.HeldApproval
 		r.hold(run, "judge HOLD: "+truncate(strings.Join(v.Reasons, "; "), 500))
+		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
 	run.JudgeRounds++
