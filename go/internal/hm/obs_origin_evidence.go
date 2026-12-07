@@ -46,9 +46,7 @@ func (s *obsServer) originEvidence(req *http.Request, p *obsPage) {
 	if p.Task.Project != "" {
 		q.Set("project", p.Task.Project)
 	}
-	if p.Theme != "" {
-		q.Set("theme", p.Theme)
-	}
+	q.Set("theme", or(p.Theme, "auto"))
 	fragment := "steps"
 	if p.Session != nil {
 		fragment = "sessions"
@@ -73,9 +71,7 @@ func (s *obsServer) originEvidence(req *http.Request, p *obsPage) {
 		if p.Task.Project != "" {
 			retQ.Set("project", p.Task.Project)
 		}
-		if p.Theme != "" {
-			retQ.Set("theme", p.Theme)
-		}
+		retQ.Set("theme", or(p.Theme, "auto"))
 		q.Set("origin_return", here+retPath+"?"+retQ.Encode()+"#"+retFragment)
 	}
 	v.Href = evidenceOrigin(peer.URL) + "/task?" + q.Encode() + "#" + fragment
@@ -111,6 +107,9 @@ func resolveEvidenceOrigin(peers []HubPeer, origin, selfID string) (*HubPeer, st
 		if count != 1 || coordinator == "" {
 			if claims {
 				uncertain = true
+			}
+			if id != "" && count > 1 {
+				conflicts[id] = true
 			}
 			continue
 		}

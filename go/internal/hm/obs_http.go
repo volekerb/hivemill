@@ -71,18 +71,19 @@ func CheckLoopback(addr string) error {
 }
 
 type obsServer struct {
-	r            *Runner
-	tmpl         *template.Template
-	mu           sync.Mutex
-	priced       time.Time
-	usage        map[string]SessUsage
-	pricing      chan struct{}                                // the one background read, including cold startup
-	readUsage    func([]string) (map[string]SessUsage, error) // nil uses local transcripts
-	priceAttempt time.Time                                    // last attempt, including failures, for retry backoff
-	priceFailed  bool
-	usageGen     uint64 // bumped by every published scan, success or failure; a summary built before it is stale
-	now          func() time.Time
-	wide         bool // bound beyond loopback: an IP literal Host is answered too
+	r              *Runner
+	tmpl           *template.Template
+	mu             sync.Mutex
+	priced         time.Time
+	usage          map[string]SessUsage
+	pricing        chan struct{}                                // the one background read, including cold startup
+	readUsage      func([]string) (map[string]SessUsage, error) // nil uses local transcripts
+	readTranscript func(string, string) *Transcript             // nil uses SessionTranscript
+	priceAttempt   time.Time                                    // last attempt, including failures, for retry backoff
+	priceFailed    bool
+	usageGen       uint64 // bumped by every published scan, success or failure; a summary built before it is stale
+	now            func() time.Time
+	wide           bool // bound beyond loopback: an IP literal Host is answered too
 
 	coreMu sync.Mutex
 	coreAt time.Time // when hc was last asked
@@ -919,6 +920,12 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			break
 		}
 		x := p.Session
+		if x.OriginConflict {
+			p.Title = "Session " + x.ID
+			p.Session = nil
+			p.NotFound, code = "This session ID exists on two factories; open it from its own factory.", http.StatusConflict
+			break
+		}
 		p.Title, p.Events = "Session "+x.ID, x.Events
 		rd := s.redactor()
 		p.TermsNote = rd.notice()
@@ -926,7 +933,11 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if p.Foreign {
 			p.Transcript = &Transcript{Missing: foreignTranscriptNote}
 		} else {
-			p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
+			read := s.readTranscript
+			if read == nil {
+				read = SessionTranscript
+			}
+			p.Transcript = rd.transcript(read(s.r.Env.UserHome, x.ID))
 		}
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t

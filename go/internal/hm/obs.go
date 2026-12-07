@@ -254,20 +254,21 @@ func (f ObsFilter) onMachine(m string) bool { return f.Machine == "" || m == f.M
 
 // ObsSession is one agent session: its role, model, harness, machine, time span, $ and tokens.
 type ObsSession struct {
-	ID        string    `json:"id"`
-	TaskKey   string    `json:"task_key,omitempty"`
-	Project   string    `json:"project,omitempty"`
-	Role      string    `json:"role"`
-	Model     string    `json:"model,omitempty"`
-	Effort    string    `json:"effort,omitempty"`
-	Harness   string    `json:"harness"`
-	Machine   string    `json:"machine"` // where it ran: its task's placement, else Origin
-	Origin    string    `json:"-"`       // the machine whose log it is in
-	Start     string    `json:"start"`
-	End       string    `json:"end,omitempty"` // the last session.ended line
-	Usage     SessUsage `json:"usage"`
-	CostKnown bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
-	Events    []Event   `json:"-"`
+	ID             string    `json:"id"`
+	TaskKey        string    `json:"task_key,omitempty"`
+	Project        string    `json:"project,omitempty"`
+	Role           string    `json:"role"`
+	Model          string    `json:"model,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"` // where it ran: its task's placement, else Origin
+	Origin         string    `json:"-"`       // the machine whose log it is in
+	OriginConflict bool      `json:"-"`       // more than one factory log uses this session ID
+	Start          string    `json:"start"`
+	End            string    `json:"end,omitempty"` // the last session.ended line
+	Usage          SessUsage `json:"usage"`
+	CostKnown      bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
+	Events         []Event   `json:"-"`
 }
 
 // ObsTask is one task of one factory: its scoreboard row, sessions and events. Task ids are per factory DB, so the
@@ -407,6 +408,7 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 				Start: e.TS}
 			o.Sessions[e.Session] = s
 		}
+		s.OriginConflict = s.OriginConflict || s.Origin != origin
 		s.Events = append(s.Events, e)
 		s.Role, s.Model, s.Effort = or(s.Role, e.Role), or(e.Model, s.Model), or(e.Effort, s.Effort)
 		if t != nil {

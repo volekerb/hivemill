@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -71,10 +72,21 @@ func TestOriginEvidenceKnownFactoryPreservesTaskContext(t *testing.T) {
 	if strings.Contains(body, `action="/act/`) {
 		t.Fatal("origin link grants local write controls")
 	}
+	for _, theme := range []string{"light", "auto"} {
+		_, themed := obsGet(t, s, "/task?k=box-b%2FT-7&theme="+theme)
+		if got := originLink(t, themed).Query().Get("theme"); got != theme {
+			t.Errorf("theme %s became %s on origin", theme, got)
+		}
+	}
+
 }
 
 func TestOriginEvidenceForeignSessionNeverReadsLocalCollision(t *testing.T) {
 	r, _, s := originEvidenceRig(t)
+	s.readTranscript = func(string, string) *Transcript {
+		t.Error("foreign session invoked local transcript reader")
+		return &Transcript{}
+	}
 	dir := filepath.Join(r.Env.UserHome, ".claude", "projects", "collision")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -99,7 +111,7 @@ func TestOriginEvidenceForeignSessionNeverReadsLocalCollision(t *testing.T) {
 }
 
 func TestOriginEvidenceUnknownStaleConflictingAndAliases(t *testing.T) {
-	for _, state := range []string{"unknown", "stale", "failed", "missing-id", "worker-only", "conflicting", "alias", "identity-conflict"} {
+	for _, state := range []string{"unknown", "stale", "failed", "missing-id", "worker-only", "conflicting", "alias", "identity-conflict", "multiple-coordinators"} {
 		t.Run(state, func(t *testing.T) {
 			_, _, s := originEvidenceRig(t)
 			st := s.hub.state[originPeer]
@@ -114,7 +126,7 @@ func TestOriginEvidenceUnknownStaleConflictingAndAliases(t *testing.T) {
 				st.sum.Runner.ID = ""
 			case "worker-only":
 				st.sum.Machines = []SummaryMachine{{Name: "elsewhere", Coordinator: true}, {Name: "box-b"}}
-			case "conflicting", "alias", "identity-conflict":
+			case "conflicting", "alias", "identity-conflict", "multiple-coordinators":
 				other := "http://192.0.2.11:7461"
 				s.hub.Peers = append(s.hub.Peers, other)
 				id, coord := "r-other", "box-b"
@@ -125,6 +137,9 @@ func TestOriginEvidenceUnknownStaleConflictingAndAliases(t *testing.T) {
 					coord = "another-origin"
 				}
 				s.hub.state[other] = &hubPeerState{sum: originEvidenceSummary(id, coord), okAt: s.now(), triedAt: s.now()}
+				if state == "multiple-coordinators" {
+					s.hub.state[other].sum.Machines = []SummaryMachine{{Name: "elsewhere-a", Coordinator: true}, {Name: "elsewhere-b", Coordinator: true}}
+				}
 			}
 			code, body := obsGet(t, s, "/task?k=box-b%2FT-7")
 			if code != 200 {
@@ -221,5 +236,111 @@ func TestOriginEvidenceWithoutMutualHubDoesNotInventReturn(t *testing.T) {
 	_, body := obsGet(t, s, "/task?k=box-b%2FT-7")
 	if u := originLink(t, body); u.Query().Get("origin_return") != "" {
 		t.Fatal("unconfigured hub return was invented")
+	}
+}
+
+func TestOriginEvidenceAmbiguousSessionRefusesLocalTranscript(t *testing.T) {
+	for _, localFirst := range []bool{true, false} {
+		name := "foreign-first"
+		if localFirst {
+			name = "local-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			r, _, s := originEvidenceRig(t)
+			s.readTranscript = func(string, string) *Transcript {
+				t.Error("ambiguous session invoked local transcript reader")
+				return &Transcript{}
+			}
+			localAt := time.Now().UTC().Add(-2 * time.Minute)
+			if !localFirst {
+				localAt = time.Now().UTC()
+			}
+			writeEvents(t, r.Log.Path, ev(localAt.Format(time.RFC3339), "session.started", "T-8", "G-9", "api", "foreign-session", "task", nil))
+			dir := filepath.Join(r.Env.UserHome, ".claude", "projects", "collision")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			const sentinel = "LOCAL-TRANSCRIPT-MUST-NOT-BE-READ-FOR-AMBIGUOUS-SESSION"
+			if err := os.WriteFile(filepath.Join(dir, "foreign-session.jsonl"), []byte(`{"type":"user","message":{"content":"`+sentinel+`"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{"/session?s=foreign-session", "/session?s=foreign-session&view=tools"}
+			_, taskBody := obsGet(t, s, "/task?k=box-b%2FT-7")
+			linked := false
+			for _, m := range regexp.MustCompile(`href="([^"]+)"`).FindAllStringSubmatch(taskBody, -1) {
+				link, err := url.Parse(html.UnescapeString(m[1]))
+				if err == nil && link.Path == "/session" && link.Query().Get("s") == "foreign-session" {
+					paths = append(paths, link.RequestURI())
+					linked = true
+					break
+				}
+			}
+			if !linked {
+				t.Fatal("copied task session link missing")
+			}
+			_, apiBody := obsGet(t, s, "/api/obs/task?k=box-b%2FT-7")
+			var trace Trace
+			if err := json.Unmarshal([]byte(apiBody), &trace); err != nil {
+				t.Fatal(err)
+			}
+			linked = false
+			for _, step := range trace.Steps {
+				if step.Links.Session != "" {
+					paths = append(paths, step.Links.Session)
+					linked = true
+				}
+			}
+			if !linked {
+				t.Fatal("task JSON session link missing")
+			}
+			for _, path := range paths {
+				code, body := obsGet(t, s, path)
+				if code != http.StatusConflict || strings.Contains(body, sentinel) || !strings.Contains(body, "This session ID exists on two factories; open it from its own factory.") {
+					t.Fatalf("ambiguous session must fail closed, got status %d, transcript exposed %t", code, strings.Contains(body, sentinel))
+				}
+			}
+		})
+	}
+}
+
+func TestOriginEvidenceProvenanceDoesNotChangeAccounting(t *testing.T) {
+	for _, localFirst := range []bool{true, false} {
+		local := []Event{ev("", "task.dispatched", "T-1", "G-1", "api", "", "", map[string]any{"machine": "worker-a"}), cost(ev("", "session.ended", "T-1", "G-1", "api", "shared", "task", nil), 2, 11, 12)}
+		remote := []Event{ev("", "task.dispatched", "T-7", "G-1", "api", "", "", map[string]any{"machine": "worker-c"}), cost(ev("", "session.ended", "T-7", "G-1", "api", "shared", "task", nil), 3, 21, 22)}
+		for i := range local {
+			local[i].Machine = "box-a"
+			remote[i].Machine = "box-b"
+		}
+		events := append(append([]Event{}, local...), remote...)
+		firstMachine, wantUSD, wantInput := "worker-a", 5.0, int64(50)
+		if !localFirst {
+			events = append(append([]Event{}, remote...), local...)
+			firstMachine, wantUSD, wantInput = "worker-c", 2.0, 11
+		}
+		now := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
+		for i := range events {
+			events[i].TS = now.Add(time.Duration(i) * time.Second).Format(time.RFC3339)
+		}
+		o := BuildObs(events, ObsFilter{}, "box-a", map[string]SessUsage{"shared": {USD: 5, Input: 50, Output: 60}}, now)
+		x := o.Sessions["shared"]
+		if len(o.Tasks) != 2 || len(o.Sessions) != 1 || x.Machine != firstMachine || x.Usage.USD != wantUSD || x.Usage.Input != wantInput {
+			t.Fatalf("local-first=%t accounting/placement changed: %+v", localFirst, x)
+		}
+		for key, machine := range map[string]string{"box-a/T-1": "worker-a", "box-b/T-7": "worker-c"} {
+			task := o.Tasks[key]
+			if task.Machine != machine || len(task.Sessions) != 1 || task.Row.USD != wantUSD {
+				t.Fatalf("local-first=%t task accounting/placement changed: %+v", localFirst, task)
+			}
+		}
+		if !x.OriginConflict {
+			t.Fatal("mixed writer provenance was lost")
+		}
+		data, err := json.Marshal(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "OriginConflict") || strings.Contains(string(data), "origin_conflict") {
+			t.Fatal("internal provenance leaked into public session JSON")
+		}
 	}
 }

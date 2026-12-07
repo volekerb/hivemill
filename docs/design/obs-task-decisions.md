@@ -56,6 +56,10 @@ origin task page checks which evidence remains. Local foreign-session links say
 **View session events**; the session page does not search local transcript files,
 even if a file happens to share that session ID.
 
+If the same session ID appears in logs from multiple factories, the session view
+reports the ambiguity and refuses to open a transcript. It does not choose an
+owner from event order. This provenance flag does not change session accounting.
+
 A return link is included only when the destination's cached summary names this
 server as its hub. The destination independently validates the link against its
 configured `obs_hub_url`, the same task key or a session belonging to that task,
