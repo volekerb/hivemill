@@ -925,7 +925,7 @@ func TestObsBannerPolling(t *testing.T) {
 	t.Run("above", func(t *testing.T) {
 		_, h := pollingFixture(t, 8, 3, 2, 0.6) // 36%
 		p, html := spendBanners(t, h)
-		want := "Estimated polling is 36% of spend ($3.60). " + PollingHow + " Action: replace wait turns with one blocking command."
+		want := "Session-start estimate: $3.60 (36% of spend)."
 		if len(p.Banners) != 1 || p.Banners[0] != want || len(html) != 1 || !strings.Contains(html[0], want) {
 			t.Fatalf("one banner: %q %q", p.Banners, html)
 		}
@@ -938,7 +938,7 @@ func TestObsBannerPolling(t *testing.T) {
 func TestObsBannerPollingRole(t *testing.T) {
 	_, h := pollingFixture(t, 9, 0.9, 1, 0.5) // factory 14%, judge 50%
 	p, html := spendBanners(t, h)
-	want := "Estimated polling is 50% of judge spend ($0.50). " + PollingHow + " Action: replace wait turns with one blocking command."
+	want := "Session-start estimate: $0.50 (50% of judge spend)."
 	if len(p.Banners) != 1 || p.Banners[0] != want || len(html) != 1 {
 		t.Fatalf("the role banner: %q %q", p.Banners, html)
 	}
@@ -950,11 +950,11 @@ func TestObsBannerPollingRole(t *testing.T) {
 
 func TestObsBannerPollingJustAbove(t *testing.T) {
 	_, h := pollingFixture(t, 8, 1.62, 2, 0.4) // 20.2%
-	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Estimated polling is 20.2% of spend") {
+	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Session-start estimate: $2.02 (20.2% of spend).") {
 		t.Fatalf("the printed share reads above the threshold: %q", p.Banners)
 	}
 	_, h = pollingFixture(t, 160, 33, 40, 8) // 20.5% rounds up, never to the even 20
-	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Estimated polling is 21% of spend") {
+	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Session-start estimate: $41.00 (21% of spend).") {
 		t.Fatalf("20.5%%: %q", p.Banners)
 	}
 }

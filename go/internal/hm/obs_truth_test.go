@@ -267,12 +267,12 @@ func TestSpendPollingIsAnEstimateNotWaste(t *testing.T) {
 	if p.PollingUSD != 3.6 || p.PollingPct != 36 {
 		t.Fatalf("the numbers do not change: %+v", p)
 	}
-	if len(html) != 1 || !strings.Contains(html[0], "Estimated polling is 36% of spend ($3.60). "+PollingHow) {
-		t.Fatalf("the banner names an estimate and says how it is made: %q", html)
+	if len(html) != 1 || !strings.Contains(html[0], "Session-start estimate: $3.60 (36% of spend).") {
+		t.Fatalf("the banner names the cohort estimate: %q", html)
 	}
 	_, body := obsGet(t, h, "/spend")
-	if !strings.Contains(body, "Polling is an estimate, not measured waste, and is not counted in the waste total. "+PollingHow) {
-		t.Error("the Waste panel says polling is an estimate outside the waste total")
+	if !strings.Contains(body, "These model-priced estimates do not establish wasted work or actual billing. "+PollingHow) {
+		t.Error("the separate section explains the heuristic and avoids claiming waste")
 	}
 	if regexp.MustCompile(`>Polling is \d`).MatchString(body) || strings.Contains(PollingHow, "'") {
 		t.Error("no line states the polling share as a measured fact")
