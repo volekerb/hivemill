@@ -247,6 +247,17 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pushed with an unreadable PR: %v", *calls)
 	}
+	// an unreadable recorded PR holds the time-out for prReadWait past the deadline (a PR merged by hand just before it
+	// is read by the next pass), then the run fails as timed out all the same
+	_, _, deadline, _ := r.workDeadline(run)
+	if r.workingExpired(run, deadline.Add(prReadWait-time.Minute)) || run.State != Working {
+		t.Fatalf("timed out inside the PR read wait: %s", run.State)
+	}
+	if !r.workingExpired(run, deadline.Add(prReadWait)) || run.State != Failed || len(*calls) == 0 ||
+		strings.HasPrefix((*calls)[0], "push") {
+		t.Fatalf("an unreadable PR past the read wait: %s %v", run.State, *calls)
+	}
+	run.State, run.FailReason, *calls = Working, "", nil
 	ghErr, prState = false, "OPEN"
 	if !r.workingExpired(run, now) || run.State != Failed || len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "push") {
 		t.Fatalf("an open PR's run past its deadline: %s %v", run.State, *calls)
@@ -256,7 +267,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	// deleted branch is not pushed back; nor is the branch pushed when gh cannot list its PRs
 	run.PRURL, run.State, run.FailReason = "", Working, ""
 	*calls = nil
-	listRC, listOut := 0, "MERGED"
+	listRC, listOut := 0, "MERGED "+strings.Repeat("a", 40)
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
 		if len(args) > 1 && args[0] == "pr" && args[1] == "list" {
 			return listRC, listOut, ""
@@ -321,14 +332,51 @@ func TestStopPushRunsPublicTextGuard(t *testing.T) {
 	}
 }
 
-// A first-round PR merged by hand, with commits on top of it, is still read as settled; an open one is not.
+// The branch's own PRs decide the push of a run with no recorded PR: an open one is not settled, a merged or closed one
+// at the clone's head is. An older settled PR counts only when the branch is gone from origin and the head continues
+// it (merged by hand, branch deleted, more commits); a branch still on origin is a retry in place. A fork's PR of the
+// same branch name is filtered out by the query.
 func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 	r, _ := testRunner(t, "")
-	run := &Run{Task: "T-0001", Repo: "acme/app", Branch: "factory/t-0001"}
-	for out, want := range map[string]bool{"MERGED": true, "CLOSED": true, "CLOSED,OPEN": false, "": false, "MERGED,CLOSED": true} {
-		r.Tools.GH = func(string, ...string) (int, string, string) { return 0, out + "\n", "" }
-		if settled, known := r.prSettled(run, true); settled != want || !known {
-			t.Errorf("%q: settled %v known %v", out, settled, known)
+	run := &Run{Task: "T-0001", Repo: "acme/app", Branch: "factory/t-0001", Worktree: t.TempDir()}
+	head, old := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	lsRemote, ancestor := 2, 0
+	var query string
+	r.Tools.Git = func(_ string, args ...string) (int, string, string) {
+		switch args[0] {
+		case "rev-parse":
+			return 0, head + "\n", ""
+		case "ls-remote":
+			return lsRemote, "", ""
+		case "merge-base":
+			return ancestor, "", ""
 		}
+		return 1, "", "no"
+	}
+	for _, c := range []struct {
+		out            string
+		ls, anc        int
+		settled, known bool
+	}{
+		{"MERGED " + head, 0, 0, true, true},
+		{"CLOSED " + head, 0, 0, true, true},
+		{"CLOSED " + old + "\nOPEN " + head, 2, 0, false, true},
+		{"", 2, 0, false, true},
+		{"MERGED " + old, 2, 0, true, true},  // branch deleted, head continues the merged PR
+		{"MERGED " + old, 2, 1, false, true}, // branch deleted, an unrelated head
+		{"CLOSED " + old, 0, 0, false, true}, // branch on origin: a retry in place
+		{"CLOSED " + old, 128, 0, false, false},
+	} {
+		lsRemote, ancestor = c.ls, c.anc
+		r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+			query = strings.Join(args, " ")
+			return 0, c.out + "\n", ""
+		}
+		if settled, known := r.prSettled(run, true); settled != c.settled || known != c.known {
+			t.Errorf("%q ls-remote %d ancestor %d: settled %v known %v", c.out, c.ls, c.anc, settled, known)
+		}
+	}
+	if !strings.Contains(query, "isCrossRepository|not") {
+		t.Errorf("the lookup keeps fork PRs: %s", query)
 	}
 }

@@ -9,8 +9,11 @@ import (
 
 // A run is bounded in wall time too: a session that waits forever costs almost nothing, so no budget ever stops it.
 
-// workGrace is the time between the one resume at run_max_working_min and the failure.
+// workGrace is the time between run_max_working_min (the one resume) and the deadline, counted from the round start.
 const workGrace = 30 * time.Minute
+
+// prReadWait is how long past the deadline an unreadable state of the run's recorded PR holds the time-out.
+const prReadWait = 10 * time.Minute
 
 // workDeadline is when a run in working fails as timed out: the round start plus run_max_working_min plus workGrace,
 // or workGrace after the end of the last worker outage past the limit (a disconnected worker's outage does not count).
@@ -43,9 +46,10 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		return false
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
-	// time-out. An unreadable PR state does not hold the stop (a long gh outage would keep the run going, as T-2223 went
-	// on); only the push waits for a readable state.
-	if settled, _ := r.prSettled(run, false); settled {
+	// time-out. An unreadable PR state (a PR missing from this pass's poll, a gh error) holds the stop for prReadWait,
+	// so a PR merged by hand just before the deadline is still read; not longer, or a gh outage would keep the run going
+	// as T-2223 went on. The push waits for a readable state.
+	if settled, known := r.prSettled(run, false); settled || (!known && now.Before(deadline.Add(prReadWait))) {
 		return false
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
@@ -110,9 +114,12 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 }
 
 // prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
-// recorded PR is read as reconcile reads it. Without one, lookup reads every PR of the branch (a first-round PR merged
-// by hand before the runner recorded it, perhaps with commits on top of it): settled when none is open and one is
-// merged or closed. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a recorded one.
+// recorded PR is read as reconcile reads it. Without one, lookup reads the branch's own PRs (a fork's PR of the same
+// branch name does not count): one open is not settled; one merged or closed at the clone's head is settled, and so is
+// one whose head the clone's head continues while the branch is gone from origin (a PR merged by hand with the branch
+// deleted, then more commits). An old PR of a branch that is still on origin, at another head, does not count: a retry
+// in place continues the branch. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a
+// recorded one.
 func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 	if run.PRURL != "" {
 		pr, err := r.prView(run)
@@ -124,16 +131,45 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 	if !lookup {
 		return false, true
 	}
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json", "state",
-		"-q", `[.[].state] | join(",")`)
+	g := r.at(run).git
+	rc, head, _ := g(run.Worktree, "rev-parse", "HEAD")
 	if rc != 0 {
 		return false, false
 	}
-	states := "," + strings.TrimSpace(out) + ","
-	if strings.Contains(states, ",OPEN,") {
-		return false, true
+	head = strings.TrimSpace(head)
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
+		"state,headRefOid,isCrossRepository", "-q", `.[] | select(.isCrossRepository|not) | "\(.state) \(.headRefOid)"`)
+	if rc != 0 {
+		return false, false
 	}
-	return strings.Contains(states, ",MERGED,") || strings.Contains(states, ",CLOSED,"), true
+	var older []string // heads of settled PRs other than the clone's head
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		state, oid, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch {
+		case state == "OPEN":
+			return false, true
+		case (state == "MERGED" || state == "CLOSED") && oid == head:
+			settled = true
+		case state == "MERGED" || state == "CLOSED":
+			older = append(older, oid)
+		}
+	}
+	if settled || len(older) == 0 {
+		return settled, true
+	}
+	switch rc, _, _ := g(run.Worktree, "ls-remote", "--exit-code", "origin", "refs/heads/"+run.Branch); rc {
+	case 0:
+		return false, true // the branch is on origin: pushing to it brings nothing back
+	case 2:
+	default:
+		return false, false
+	}
+	for _, oid := range older {
+		if rc, _, _ := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc == 0 {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // stopPushCheck runs the public-text guard over the commits a stop would push: the runner's git runs with hooks off,
