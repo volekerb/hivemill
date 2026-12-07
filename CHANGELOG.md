@@ -10,6 +10,7 @@ v0.1.0 summarises the changes merged during private development.
 ## [Unreleased]
 
 - The spec gate (`task add`, `task lint`, `task update`) refuses a spec whose `FILES:` line names a markdown file under `docs/` without `docs/README.md`: the documentation index test needs a link for every doc, so such a task could never pass (T-2354).
+- `hivemill project gate ID --gate CMD...` replaces the gate command of an existing project and logs `project.gate_changed` with the old and new value. It is owner-reserved (a boss needs `--owner-words`) and cannot remove a gate.
 - `hivemill --version` names the build revision of the executable that runs, from its build info as `go version -m` shows it, never a checkout HEAD (T-2350). On a worker it no longer forwards to the coordinator, which printed the coordinator's revision and hid a stale install. A build without a revision prints `(git unknown)`, for example `hivemill dev (git unknown)`.
 - ci: the Python risk tier module, test sharder and shlex golden generator under `ci/` are deleted (T-2269); `ci-risk-tier` classifies tiers and `go/internal/shlex/testdata/golden.json` stays as the checked-in record. In the paused `bin/factory`, `factory task tier --classify`, the mechanical merger's tier and the fix carry-over now fail closed; a manual `factory task tier T up TX` still works. `ci/affected.py` and `ci/shard_timings.json` stay while the guard tests read them.
 
