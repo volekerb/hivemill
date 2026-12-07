@@ -135,8 +135,11 @@ func ownerWordsFit(args []string, words string) string {
 	case "project":
 		// whole words: "investigate" asks for no gate, "app" is not in "happy", and since ids may hold '.', "app" is
 		// not in "app.web" (a sentence's closing period still ends the id)
-		ok = len(args) >= 3 && gateWordsRe.MatchString(words) &&
-			regexp.MustCompile(`(?i)(^|[^\w.-])`+regexp.QuoteMeta(args[2])+`($|[^\w.-]|\.($|[^\w-]))`).MatchString(words)
+		// The id is cut out before looking for "gate", so "gate-svc" alone does not ask to change gate-svc's gate.
+		if len(args) >= 3 {
+			idRe := regexp.MustCompile(`(?i)(^|[^\w.-])` + regexp.QuoteMeta(args[2]) + `($|[^\w.-]|\.($|[^\w-]))`)
+			ok = idRe.MatchString(words) && gateWordsRe.MatchString(idRe.ReplaceAllString(words, " "))
+		}
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
