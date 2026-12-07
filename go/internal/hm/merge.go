@@ -74,12 +74,12 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"rejudge", fmt.Sprintf("no judge MERGE on head %.8s (the head moved after the verdict)", in.Head)}
 	case in.StaleGate:
 		return MergeDecision{"resume", staleGateWhy}
-	case len(in.Unrerun) > 0:
-		return MergeDecision{"resume", unrerunWhy(in.Unrerun)}
 	case in.Mergeable == "CONFLICTING" || (in.Behind && !in.MergeClean):
 		return MergeDecision{"resume", "the branch conflicts with the base branch"}
 	case in.CI == "red":
 		return MergeDecision{"resume", ciRed}
+	case len(in.Unrerun) > 0:
+		return MergeDecision{"resume", unrerunWhy(in.Unrerun)}
 	case in.CI != "green":
 		// before a refresh: a refresh restarts CI and cancels the run in flight, so a PR behind a fast-moving main never
 		// finished CI (2026-11-26). Refresh once the current head is green, then CI runs once on the combined tree.
@@ -493,6 +493,10 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 			}
 		}
 		return len(limits) > 0, limits, ""
+	}
+	// only the session can produce a missing rerun: an owner's approval cannot, so asking for one would loop
+	if len(in.Unrerun) > 0 && d == (MergeDecision{"resume", unrerunWhy(in.Unrerun)}) {
+		return false, nil, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
 	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {

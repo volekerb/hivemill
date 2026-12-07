@@ -108,8 +108,9 @@ func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
 		run.MergeHold = "the PR head moved after the gate; waiting for machine " + run.Machine + " to resume the session"
 	default:
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR head moved after the gate", run.Round))
-		r.resume(run, "The PR head moved after your gate pass. First run `git fetch origin && git merge origin/"+run.Branch+
-			"`: someone else may have pushed to it; never force-push. Then, "+unrerunWhy(ids)+", "+pushAndStop+".")
+		r.resume(run, "The PR head moved after your gate pass. First run `git fetch origin && git merge --ff-only origin/"+run.Branch+
+			"`. If that fails, the branch was rewritten or has diverged: do not merge or push over it, say so in "+
+			".hivemill/blocked.md and stop. Else, "+unrerunWhy(ids)+", "+pushAndStop+".")
 		return true
 	}
 	r.ciOverdue(run, now)

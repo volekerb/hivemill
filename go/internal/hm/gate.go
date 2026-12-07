@@ -940,6 +940,14 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 			}
 		}
 	}
+	for _, x := range run.LastGate.Reruns {
+		if x.OK != nil && *x.OK {
+			run.Proven++
+		}
+		if x.Kind == "manual" {
+			run.Manual++
+		}
+	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
