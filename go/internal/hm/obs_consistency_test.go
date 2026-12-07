@@ -57,7 +57,7 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 		t.Errorf("Quality gauge does not show 88%%:\n%s", quality)
 	}
 	_, home := obsGet(t, h, "/?tab=results")
-	if !strings.Contains(home, `<span class="k">First-try merges</span><span class="v">88%</span>`) {
+	if !strings.Contains(home, `<span class="k">Merged without judge rejection</span><span class="v">88%</span>`) {
 		t.Errorf("Home does not show the shared 88%%:\n%s", home)
 	}
 	// both pages state the one definition in plain text

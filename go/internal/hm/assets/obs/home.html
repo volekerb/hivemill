@@ -60,7 +60,7 @@
 <div class="shh"><h2 id="shipped-h">Shipped{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.Q "/changelog"}}">Changelog</a></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged, last 7 days</span><span class="v">{{.Shipped.Week}}</span><span class="sub">{{.Shipped.Today}} today</span>{{with .Shipped.Spark}}<svg class="spark" viewBox="0 0 160 24" preserveAspectRatio="none" role="img" aria-label="{{$.HomePg.Shipped.SparkLabel}}"><polyline points="{{.}}" vector-effect="non-scaling-stroke"/></svg>{{end}}</div>
-<div class="stat"><span class="k">First-try merges</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
+<div class="stat"><span class="k">Merged without judge rejection</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
 <div class="stat"><span class="k">Median time to merge</span><span class="v">{{.Shipped.Median}}</span><span class="sub">dispatch to merge, {{.Shipped.Days}} days</span></div>
 </div></section>{{end}}{{end}}
 
