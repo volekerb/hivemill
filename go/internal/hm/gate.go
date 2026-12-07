@@ -1044,7 +1044,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if r.gateCapped(run, rec.Problems, limit) {
+	if r.gateCapped(run, rec.Problems, rec.PRURL, limit) {
 		return nil
 	}
 	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
@@ -1055,14 +1055,14 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
 // An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
 // gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
-func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+func (r *Runner) gateCapped(run *Run, problems []string, prURL string, limit int) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		hold := cfgInt(r.Store, "gate_hold_blocks")
 		if hold <= 0 || hold >= limit || run.GateBlocks < hold || run.Eval || run.SpecDefect != "" {
 			return false
 		}
-		end = r.gateHold
+		end = func(run *Run, why string) { r.gateHold(run, why, prURL) }
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
 	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
@@ -1072,27 +1072,42 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 }
 
 // gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
-// so the held state is saved before the session is closed.
-func (r *Runner) gateHold(run *Run, why string) {
-	if run.PRURL == "" { // checkHeld follows the PR
-		run.PRURL = r.openPR(run)
-		if t, err := r.Store.Task(run.Task); run.PRURL == "" && err == nil && t != nil {
-			run.PRURL = t.PRURL
-		}
+// so the held state is saved before the sessions are ended and closed. prURL is the open PR the gate just checked.
+func (r *Runner) gateHold(run *Run, why, prURL string) {
+	if run.PRURL == "" { // checkHeld follows the PR; a stored PR of an earlier attempt may be closed, so only an open one
+		run.PRURL = or(prURL, r.openPR(run))
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
 	run.JudgeHead = ""
-	agent := run.Agent
-	run.Agent = "" // hold closes no session here
+	agent, judges := run.Agent, run.Judges
+	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)
-	run.Agent, run.HookStarted = agent, ""
+	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
 	_ = r.Store.PutRun(run)
 	if s, err := r.sq(); err == nil {
-		r.fileHeldAsk(s, run, why)
+		r.gateHeldAsk(s, run, why)
 	}
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	r.endSessions(run)
 	r.closeSessions(run)
+}
+
+// gateHeldAsk files the boss question of a gate hold. No head passed the gate, so there is nothing to approve: the
+// question asks for a merge or close by hand, or for what to change.
+func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
+	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
+		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
+		return
+	}
+	pr := "PR " + x.PRURL + ". Merge it by hand, close it, or answer with what to change"
+	if x.PRURL == "" {
+		pr = "It has no open PR. Answer with what to change"
+	}
+	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
+	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
+		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
+	}
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.
