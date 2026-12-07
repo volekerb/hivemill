@@ -28,8 +28,16 @@ var (
 	// admission. "had to be skipped" is past: "to" takes no "be".
 	notRunDescribeRe = regexp.MustCompile(`(?i)\b(?:(?:will|would|should|must|may|might|shall|can|could|is|are)\s+(?:be(?:ing)?\s+)?|` +
 		`(?:do|does|need|to|get|gets)\s+)$`)
-	// fixedRe in the clause tells of a not-run that is over ("criterion 3 previously failed to run, now passes").
-	fixedRe = regexp.MustCompile(`(?i)\b(?:previously|earlier|initially|formerly)\b`)
+	// fixedRe in the clause tells of a not-run that is over ("criterion 3 previously failed to run", "skipped before, now
+	// runs").
+	fixedRe = regexp.MustCompile(`(?i)\b(?:previously|earlier|initially|formerly|originally|at\s+first)\b|` +
+		`\bnow\s+(?:runs?|pass(?:es)?|passed)\b`)
+	// manualRe names a manual: criterion without its number ("the manual criterion was not run").
+	manualRe = regexp.MustCompile(`(?i)\bmanual:?\s+(?:acceptance\s+)?criteri`)
+	// subCountRe is a count of skipped subtests ("12 passed, 1 skipped", "skipped 2 subtests"): with a pass in the
+	// same clause it reports a test run, not a check left out.
+	subCountRe      = regexp.MustCompile(`(?i)\b\d+\s+(?:` + countWords + `\s+)?(?:were\s+)?$`)
+	subCountAfterRe = regexp.MustCompile(`(?i)^\s*\d+\s+` + countWords + `\b`)
 	// pendingRe follows a phrase that is still to be done ("criterion 3 not run yet"): mid-work, not an admission.
 	pendingRe = regexp.MustCompile(`(?i)^\s*yet\b`)
 	// reportedRe in the clause before the phrase makes it reported speech ("admits a check was not run"); condRe opens a
@@ -39,8 +47,10 @@ var (
 	// skipCountRe ends a prefix that makes "skipped" a count or a denial ("0 skipped", "312 tests, 0 skipped", "nothing
 	// skipped", "nothing was skipped"). Only a zero counts: "criterion 3 skipped", "criteria 2, 3 skipped", "proof 3
 	// skipped" and "2 tests skipped" name what was skipped.
-	skipCountRe = regexp.MustCompile(`(?i)(?:\b(?:no|none|nothing|zero)\s+(?:` + countWords + `\s+)?|(?:^|[,(:;/|]\s*)0\s+(?:` +
-		countWords + `\s+)?|\b0\s+` + countWords + `\s+)(?:(?:was|were|got|been)\s+)?$`)
+	// A clause that opens with the denial denies whatever it names ("No required checks were skipped", "None of the
+	// criteria were skipped").
+	skipCountRe = regexp.MustCompile(`(?i)(?:\b(?:no|none|nothing|zero)\s+(?:` + countWords + `\s+)?|(?:^|[,(:;/|-]\s*)0\s+(?:` +
+		countWords + `\s+)?|\b0\s+` + countWords + `\s+|^\s*(?:no|none|nothing)\b[^,;]*\s)(?:(?:was|were|got|been)\s+)?$`)
 	// skipCountAfterRe follows "skipped" with its count ("skipped: 0", "skipped=0", "skipped 0", "skipped: none").
 	skipCountAfterRe = regexp.MustCompile(`(?i)^\s*(?:[:=]\s*(?:0|none|nothing)|0)\b`)
 	// notRunReasonRe follows the phrase with why it was so: a past event ("is skipped: guard refusal", "is not run: go is
@@ -79,7 +89,8 @@ func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
 			if fence != "" {
 				continue
 			}
-			low := strings.ToLower(line)
+			// a tag in backticks ("the `<details>` block") opens nothing
+			low := strings.ToLower(codeSpanRe.ReplaceAllString(line, "x"))
 			opens, closes := strings.Count(low, "<details"), strings.Count(low, "</details>")
 			inDetails := depth > 0 || opens > 0
 			depth = max(depth+opens-closes, 0)
@@ -135,6 +146,11 @@ func admitsNotRun(prose string, inDetails bool) bool {
 			continue
 		case m[4] >= 0 && (skipCountRe.MatchString(before) || skipCountAfterRe.MatchString(prose[m[1]:])):
 			continue
+		case m[4] >= 0 && negatedRe.MatchString(before): // "criterion 3 was not skipped"
+			continue
+		case m[4] >= 0 && (subCountRe.MatchString(before) || subCountAfterRe.MatchString(prose[m[1]:])) &&
+			passes(expectRe.ReplaceAllString(prose, " ")):
+			continue // "criterion 3: 12 passed, 1 skipped"
 		case m[4] >= 0 && inDetails && passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
 			continue // passing evidence after the skip: "3. cmd: ... => 0: skipped the cache warm-up, passed"
 		}
@@ -161,7 +177,7 @@ func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, 
 	for _, m := range notRunSubjectRe.FindAllStringSubmatch(prose, -1) {
 		switch {
 		case m[1] == "":
-			if named == nil {
+			if named == nil && !(manualRe.MatchString(prose) && strings.Contains(strings.ToLower(m[0]), "criteri")) {
 				named = m
 			}
 		default:
