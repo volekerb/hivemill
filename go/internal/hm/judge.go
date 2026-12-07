@@ -255,11 +255,11 @@ func (r *Runner) StartJudge(run *Run) error {
 	// read the run waits and the next pass tries again (a clone-mode run through startJudge's counted retries, as its
 	// machine may be away). An eval run (never merged) still gets its judge, whose packet shows each check's result.
 	if err := r.judgeRequiredChecks(run); err != nil && !run.Eval {
-		if _, _, rerr := r.RequiredChecks(run); rerr != nil {
+		if errors.Is(err, errRequiredRead) {
 			if run.cloned() {
 				return err
 			}
-			run.MergeHold = "the judge waits: " + firstLine(rerr.Error())
+			run.MergeHold = "the judge waits: " + firstLine(strings.TrimPrefix(err.Error(), errRequiredChecks.Error()+": "+errRequiredRead.Error()+": "))
 			return nil
 		}
 		if run.Agent == "" {

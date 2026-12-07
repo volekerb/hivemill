@@ -196,24 +196,33 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 	if st := git("status", "--porcelain", "--untracked-files=no"); st != "" {
 		t.Errorf("the checks leave the tree changed: %q", st)
 	}
-	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), false, nil)
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), true, nil)
 	if runs[0].OK != nil || !strings.Contains(strings.Join(requiredProblems([]string{"true"}, runs, head), ""), "not run: the gate's time") {
 		t.Errorf("a check past the deadline: %+v", runs)
 	}
 	// a pass on the same head is kept, not run again; a pass on another head is not
 	yes := true
 	prior := []RequiredRun{{Cmd: "false", Head: head, OK: &yes, Note: "exit 0"}, {Cmd: "exit 3", Head: "old", OK: &yes}}
-	runs = r.runRequiredChecks(r.at(run), run, []string{"false", "exit 3"}, head, t.TempDir(), time.Now().Add(time.Hour), false, prior)
+	runs = r.runRequiredChecks(r.at(run), run, []string{"false", "exit 3"}, head, t.TempDir(), time.Now().Add(time.Hour), true, prior)
 	if !*runs[0].OK || *runs[1].OK || runs[1].RC != 3 {
 		t.Errorf("reuse of a pass on the head only: %+v", runs)
 	}
 	// a check the gate's deadline cut short is not finished: no result, and the next stop runs it again
-	sh := r.Tools.Sh
-	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 124, "" }
-	runs = r.runRequiredChecks(r.at(run), run, []string{"sleep 9"}, head, t.TempDir(), time.Now().Add(time.Minute), false, nil)
-	r.Tools.Sh = sh
-	if runs[0].OK != nil || !strings.Contains(runs[0].Note, "not finished: the gate's time in the Stop hook ran out") {
+	minRun := requiredMinRun
+	requiredMinRun = 0
+	runs = r.runRequiredChecks(r.at(run), run, []string{"exit 124", "sleep 9"}, head, t.TempDir(), time.Now().Add(1500*time.Millisecond), true, nil)
+	requiredMinRun = minRun
+	if runs[1].OK != nil || !strings.Contains(runs[1].Note, "not finished: the gate's time in the Stop hook ran out") {
 		t.Errorf("a check cut by the deadline: %+v", runs)
+	}
+	// a check that exits 124 itself, well before the limit, failed
+	if runs[0].OK == nil || *runs[0].OK || runs[0].RC != 124 {
+		t.Errorf("a check's own exit 124: %+v", runs)
+	}
+	// a tree with uncommitted changes is not the head: nothing runs on it, and no pass is kept for the head
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(time.Hour), false, nil)
+	if runs[0].OK != nil || runs[0].Note != "not run: the tree has uncommitted changes" {
+		t.Errorf("a dirty tree: %+v", runs)
 	}
 
 	write("built", "")

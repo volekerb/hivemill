@@ -33,8 +33,16 @@ type RequiredRun struct {
 	Log  string `json:"log,omitempty"`
 }
 
-// errRequiredChecks starts the refusal of a judge whose head lacks a passing required-check record.
-var errRequiredChecks = errors.New("required checks")
+// errRequiredChecks starts the refusal of a judge whose head lacks a passing required-check record; errRequiredRead
+// when the list itself could not be read.
+var (
+	errRequiredChecks = errors.New("required checks")
+	errRequiredRead   = errors.New("required checks unreadable")
+)
+
+// requiredSh runs a check under timeout(1) where it exists, so a check cut at its limit ends on a clone-mode worker
+// too, not only its ssh client.
+const requiredSh = `if command -v timeout >/dev/null 2>&1; then exec timeout -k 10 "$1" bash -c "$2"; fi; exec bash -c "$2"`
 
 // parseRequiredChecks reads one command per line; blank lines and lines starting with # are skipped.
 func parseRequiredChecks(text string) []string {
@@ -129,14 +137,19 @@ var requiredMinRun = 30 * time.Second
 // GitHub tokens), each with the proof time limit cut to the deadline, and logs its output to required-N.log. A check
 // with a passing record on the same head in prior (the last gate's records) is not run again. A check that no longer
 // fits before the deadline is not run (OK nil), and one the deadline cut short is not finished (OK nil), so the Stop
-// hook still gets its block in time and the next stop runs it again. When the tree was clean before (restore), tracked
-// files the checks rewrote (build output, codegen) are reset to head afterwards.
-func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, restore bool, prior []RequiredRun) []RequiredRun {
+// hook still gets its block in time and the next stop runs it again. A tree with uncommitted tracked changes is not
+// the head, so nothing is run on it (clean false). Tracked files the checks rewrote (build output, codegen) are reset
+// to head afterwards.
+func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, clean bool, prior []RequiredRun) []RequiredRun {
 	var out []RequiredRun
 	ran := false
 	for i, cmd := range checks {
 		if x := requiredRecord(prior, cmd, head); x != nil && x.OK != nil && *x.OK {
 			out = append(out, *x)
+			continue
+		}
+		if !clean {
+			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "not run: the tree has uncommitted changes"})
 			continue
 		}
 		limit := min(proofTimeout, time.Until(deadline))
@@ -145,13 +158,15 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 			continue
 		}
 		ran = true
-		rc, text := at.sh(run.Worktree, limit, cleanEnv(), "bash", "-c", cmd)
+		began := time.Now()
+		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
+		rc, text := at.sh(run.Worktree, limit+time.Minute, cleanEnv(), "bash", "-c", requiredSh, "required", secs, cmd)
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)
 		ok := rc == 0
 		switch {
-		case rc == 124 && limit < proofTimeout:
+		case rc == 124 && limit < proofTimeout && time.Since(began) >= limit-time.Second:
 			x.Note = fmt.Sprintf("not finished: the gate's time in the Stop hook ran out after %ds", int(limit.Seconds()))
 			out = append(out, x)
 			continue
@@ -163,7 +178,7 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		x.OK = &ok
 		out = append(out, x)
 	}
-	if restore && ran {
+	if ran {
 		if _, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
 			at.git(run.Worktree, "reset", "-q", "--hard", "HEAD")
 		}
@@ -225,7 +240,7 @@ func requiredProblems(checks []string, runs []RequiredRun, head string) []string
 func (r *Runner) judgeRequiredChecks(run *Run) error {
 	checks, _, err := r.RequiredChecks(run)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errRequiredChecks, err)
+		return fmt.Errorf("%w: %w: %v", errRequiredChecks, errRequiredRead, err)
 	}
 	var runs []RequiredRun
 	if run.LastGate != nil {

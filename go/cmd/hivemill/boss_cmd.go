@@ -120,6 +120,8 @@ var (
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
+	// the required checks are only changed on words that ask for a change, not a complaint about them
+	checksVerbsRe = regexp.MustCompile(`(?i)\b(set|change|clear|remove|drop|add|update|replace|use|make)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -143,11 +145,10 @@ func ownerWordsFit(args []string, words string) string {
 			for cut := idRe.ReplaceAllString(rest, " "); cut != rest; cut = idRe.ReplaceAllString(rest, " ") {
 				rest = cut // a match eats the separator after it, so ids side by side need another pass
 			}
-			wordsRe := gateWordsRe
+			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 			if args[1] == "checks" {
-				wordsRe = checksWordsRe
+				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && checksVerbsRe.MatchString(rest)
 			}
-			ok = idRe.MatchString(words) && wordsRe.MatchString(rest)
 		}
 	case "config":
 		low := strings.ToLower(words)
