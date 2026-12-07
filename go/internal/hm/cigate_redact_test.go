@@ -111,3 +111,13 @@ func TestPostLocalCIRedactPrivateKeyLeftOut(t *testing.T) {
 		t.Fatalf("a private key leaves the whole tail out: %q", f.comments)
 	}
 }
+
+func TestPostLocalCIRedactKeyEndLeftOut(t *testing.T) {
+	f := redactFake(t)
+	// the BEGIN line is above the tail: only the END marker and a short key line are in it
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 1, Tail: "zz-flagged-term\nzzShortKeyTail==\n-----END RSA PRIVATE " + "KEY-----"}
+	f.r.postLocalCI(f.run)
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) || strings.Contains(f.comments[0], "zzShortKeyTail") {
+		t.Fatalf("a key's END line leaves the whole tail out: %q", f.comments)
+	}
+}

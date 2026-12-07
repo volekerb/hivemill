@@ -243,7 +243,7 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if rc == 0 {
 		return c.Tail, true
 	}
-	if blockHit(out) {
+	if blockHit(out) || keyMarker(c.Tail) {
 		return "", false
 	}
 	lines := strings.Split(c.Tail, "\n")
@@ -282,6 +282,13 @@ func blockHit(out string) bool {
 		}
 	}
 	return false
+}
+
+// keyMarker reports whether the text holds a private-key block marker, such as the END line of a key whose BEGIN line
+// is above the tail: the guard flags neither that line nor a short key line, so the tail is not posted redacted.
+func keyMarker(text string) bool {
+	u := strings.ToUpper(text)
+	return strings.Contains(u, "PRIVATE KEY-----") || strings.Contains(u, "PRIVATE KEY BLOCK")
 }
 
 // pushAndStop is how a task session ends a round: it never waits for the checks. A literal, so that no resume text can
