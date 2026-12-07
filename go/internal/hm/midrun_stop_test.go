@@ -40,7 +40,7 @@ func liveList(agent string) []Terminal {
 }
 
 // A run whose task spend across attempts passes task_budget_usd mid-run: branch pushed, session stopped, run FAIL budget.
-func TestTaskBudgetStopsRunMidRun(t *testing.T) {
+func TestMidRunBudgetStop(t *testing.T) {
 	r, s, run := spentBeforeRetry(t) // an earlier attempt's session already cost more than $1
 	before := SessionCosts(r.Env.UserHome, []string{"previous"})["previous"]
 	// the cap sits above the earlier attempt's spend: this attempt starts under it
@@ -83,7 +83,7 @@ func TestTaskBudgetStopsRunMidRun(t *testing.T) {
 // session, then sent the limit message and waited a new grace, so the run failed at 814 minutes instead of at the limit
 // plus the grace. Now the deadline is fixed: the run fails at the limit plus the grace, branch pushed first, and a run
 // found past it is failed without being resumed.
-func TestRunMaxWorkingT2223(t *testing.T) {
+func TestWorkingLimitT2223(t *testing.T) {
 	r, s := testRunner(t, "") // the default limit: 120 minutes
 	now := time.Now()
 	limit := 120*time.Minute + workGrace
