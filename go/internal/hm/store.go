@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -926,6 +927,49 @@ func (s *SQLite) Projects() ([]Project, error) {
 // IsGoalDep reports whether an entry of a depends list names a goal: it is met once the goal's status is done.
 func IsGoalDep(id string) bool { return strings.HasPrefix(id, "G-") }
 
+var (
+	taskDepRe = regexp.MustCompile(`^T-\d+$`)
+	goalDepRe = regexp.MustCompile(`^G-\d+$`)
+)
+
+// ParseDepends reads a --depends value: comma-separated task ids and ids of existing goals, upper-cased, blanks
+// dropped. An unknown goal is refused, like an id that names neither a task nor a goal.
+func ParseDepends(s Store, v string) ([]string, error) {
+	deps := []string{}
+	for _, d := range strings.Split(v, ",") {
+		if d = strings.ToUpper(strings.TrimSpace(d)); d == "" {
+			continue
+		}
+		switch {
+		case goalDepRe.MatchString(d):
+			if _, err := s.Goal(d); err != nil {
+				return nil, fmt.Errorf("%w: --depends: %v", ErrRefused, err)
+			}
+		case !taskDepRe.MatchString(d):
+			return nil, fmt.Errorf("--depends: %q is not a task or goal id", d)
+		}
+		deps = append(deps, d)
+	}
+	return deps, nil
+}
+
+// GoalDepLines are the lines `task show` and `task lint` print for the goals in a depends list, with each goal's status.
+func GoalDepLines(s Store, depends string) []string {
+	var deps, out []string
+	_ = json.Unmarshal([]byte(depends), &deps)
+	for _, d := range deps {
+		if !IsGoalDep(d) {
+			continue
+		}
+		if g, err := s.Goal(d); err != nil {
+			out = append(out, fmt.Sprintf("depends on goal %s (missing)", d))
+		} else {
+			out = append(out, fmt.Sprintf("depends on goal %s (%s): %s", d, g.Status, g.Title))
+		}
+	}
+	return out
+}
+
 // Goal is a factory goal row.
 type Goal struct {
 	ID, Project, Title, Intent, Criteria, Status, Created, Updated string
@@ -1048,6 +1092,19 @@ func (s *SQLite) addTaskTx(tx *sql.Tx, goal, title, spec, acceptance, status, de
 	}
 	if dependsOn == "" {
 		dependsOn = "[]"
+	}
+	var deps []string
+	_ = json.Unmarshal([]byte(dependsOn), &deps)
+	for _, d := range deps {
+		if !IsGoalDep(d) {
+			continue
+		}
+		if err := tx.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, d).Scan(&n); err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return "", fmt.Errorf("%w: --depends: no goal %s", ErrRefused, d)
+		}
 	}
 	var max sql.NullInt64
 	if err := tx.QueryRow(`SELECT MAX(CAST(substr(id, 3) AS INTEGER)) FROM tasks WHERE id LIKE 'T-%'`).Scan(&max); err != nil {

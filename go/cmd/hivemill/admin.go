@@ -566,45 +566,27 @@ func goalRepo(s *hm.SQLite, goal string) string {
 // depsJSON is the stored form of --depends: task ids and ids of existing goals. own is the goal of the task itself and
 // task its id ("" = not yet known). A dependency that waits on either through a goal is refused.
 func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
-	deps := []string{}
-	for _, d := range strings.Split(v, ",") {
-		if d = strings.ToUpper(strings.TrimSpace(d)); d == "" {
-			continue
-		}
-		switch {
-		case goalRe.MatchString(d):
-			if _, err := s.Goal(d); err != nil {
-				return "", fmt.Errorf("%w: --depends: %v", hm.ErrRefused, err)
-			}
-		case !taskRe.MatchString(d):
-			return "", fmt.Errorf("--depends: %q is not a task or goal id", d)
-		}
+	deps, err := hm.ParseDepends(s, v)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range deps {
 		one, _ := json.Marshal([]string{d})
 		if own != "" && waitsOn(s, string(one), own) {
 			return "", fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
 		}
-		if task != "" && goalRe.MatchString(d) && waitsOn(s, string(one), task) {
+		if task != "" && hm.IsGoalDep(d) && waitsOn(s, string(one), task) {
 			return "", fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
 		}
-		deps = append(deps, d)
 	}
 	b, _ := json.Marshal(deps)
 	return string(b), nil
 }
 
 // printGoalDeps prints one line per goal in a depends list, with the goal's status.
-func printGoalDeps(w io.Writer, s *hm.SQLite, depends string) {
-	var deps []string
-	_ = json.Unmarshal([]byte(depends), &deps)
-	for _, d := range deps {
-		if !hm.IsGoalDep(d) {
-			continue
-		}
-		if g, err := s.Goal(d); err != nil {
-			fmt.Fprintf(w, "depends on goal %s (missing)\n", d)
-		} else {
-			fmt.Fprintf(w, "depends on goal %s (%s): %s\n", d, g.Status, g.Title)
-		}
+func printGoalDeps(w io.Writer, s hm.Store, depends string) {
+	for _, l := range hm.GoalDepLines(s, depends) {
+		fmt.Fprintln(w, l)
 	}
 }
 
