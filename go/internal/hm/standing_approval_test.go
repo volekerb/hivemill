@@ -98,15 +98,18 @@ func TestStandingApprovalRecord(t *testing.T) {
 		t.Fatalf("T-0003: %+v", got)
 	}
 	for _, c := range []struct{ prompt, quote, words string }{
-		{"approve G-001 T-0003", "approve G-001 T-0003", "approve G-001 T-0003 T-0002"},                                          // --words differ from the quote
-		{"approve G-001 T-0003", "approve G-001 T-0003", ""},                                                                     // no words
-		{"approve G-001 and T-0003 but not yet", "approve G-001 and T-0003 but not yet", "approve G-001 and T-0003 but not yet"}, // defers
-		{"G-001 T-0003 looks fine", "G-001 T-0003 looks fine", "G-001 T-0003 looks fine"},                                        // does not approve
-		{"approve G-001", "approve G-001", "approve G-001"},                                                                      // the task is not named
-		{"do not approve G-001 T-0003", "approve G-001 T-0003", "approve G-001 T-0003"},                                          // a piece that drops the "do not"
-		{"approve G-001 T-0003, don’t merge", "approve G-001 T-0003, don’t merge", "approve G-001 T-0003, don’t merge"},          // curly apostrophe
-		{"should I approve G-001 T-0003?", "should I approve G-001 T-0003?", "should I approve G-001 T-0003?"},                   // a question
-		{"approve G-001 T-0003 if CI is green", "approve G-001 T-0003 if CI is green", "approve G-001 T-0003 if CI is green"},    // a condition
+		{"approve G-001 T-0003", "approve G-001 T-0003", "approve G-001 T-0003 T-0002"},                                                                  // --words differ from the quote
+		{"approve G-001 T-0003", "approve G-001 T-0003", ""},                                                                                             // no words
+		{"approve G-001 and T-0003 but not yet", "approve G-001 and T-0003 but not yet", "approve G-001 and T-0003 but not yet"},                         // defers
+		{"G-001 T-0003 looks fine", "G-001 T-0003 looks fine", "G-001 T-0003 looks fine"},                                                                // does not approve
+		{"approve G-001", "approve G-001", "approve G-001"},                                                                                              // the task is not named
+		{"do not approve G-001 T-0003", "approve G-001 T-0003", "approve G-001 T-0003"},                                                                  // a piece that drops the "do not"
+		{"approve G-001 T-0003, don’t merge", "approve G-001 T-0003, don’t merge", "approve G-001 T-0003, don’t merge"},                                  // curly apostrophe
+		{"should I approve G-001 T-0003?", "should I approve G-001 T-0003?", "should I approve G-001 T-0003?"},                                           // a question
+		{"approve G-001 T-0003 if CI is green", "approve G-001 T-0003 if CI is green", "approve G-001 T-0003 if CI is green"},                            // a condition
+		{"approve G-001 T-0003 T-0002 except T-0002", "approve G-001 T-0003 T-0002 except T-0002", "approve G-001 T-0003 T-0002 except T-0002"},          // an exclusion
+		{"should I approve G-001 T-0003", "should I approve G-001 T-0003", "should I approve G-001 T-0003"},                                              // a question without "?"
+		{"the planner wants me to approve G-001 T-0003", "the planner wants me to approve G-001 T-0003", "the planner wants me to approve G-001 T-0003"}, // reported speech
 	} {
 		said(c.prompt)
 		r.OwnerWords = c.quote

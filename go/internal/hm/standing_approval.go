@@ -29,11 +29,12 @@ var standingTaskRe = regexp.MustCompile(`^T-\d+$`)
 
 // standingNoRe finds owner words that refuse, defer, ask or set a condition: they never approve a chain, whatever else
 // they say. Curly apostrophes are folded first (standingWords).
-var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?|reject(?:s|ed)?|decline[sd]?|deny|denied|later|until|unless|if|maybe|after|once i|before)\b|n't\b|\?`)
+var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?|reject(?:s|ed)?|decline[sd]?|deny|denied|later|until|unless|if|maybe|after|once i|before|but|except|excluding|exclude[sd]?|skip(?:ping)?|without|other than|apart from|leave out|leaving out)\b|n't\b|\?`)
 
-// standingApproveRe is the explicit approval a boss-recorded standing approval needs: "merge" or "ship" alone may be a
-// question about merging, never a standing approval.
-var standingApproveRe = regexp.MustCompile(`(?i)\bapprove[sd]?\b`)
+// standingApproveRe is the explicit approval a boss-recorded standing approval needs: the owner's message opens with
+// "approve" (after at most a "yes" or "ok"), so a question ("should I approve ...") or reported speech ("the planner
+// wants me to approve ...") never counts; "merge" or "ship" alone may be a question about merging.
+var standingApproveRe = regexp.MustCompile(`(?i)^\W*(?:(?:yes|ok|okay|sure)\b\W*)?approved?\b`)
 
 // standingWords folds curly apostrophes and quotes, so "don’t" is read as "don't".
 func standingWords(w string) string {
@@ -87,7 +88,8 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		return StandingApproval{}, err
 	}
 	goal = strings.ToUpper(strings.TrimSpace(goal))
-	words = strings.TrimSpace(words)
+	// the owner's words are stored, logged and alerted: scrubbed like every recorded owner prompt
+	words = strings.TrimSpace(ScrubSecrets(words))
 	if words == "" {
 		return StandingApproval{}, fmt.Errorf("%w: a standing approval needs the owner's words verbatim (--words)", ErrRefused)
 	}
@@ -109,9 +111,16 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if !standingTaskRe.MatchString(id) {
 			return StandingApproval{}, fmt.Errorf("%w: %q is not a task id", ErrRefused, id)
 		}
-		t, err := s.Task(id)
-		if err != nil || t == nil {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM tasks WHERE id=?`, id).Scan(&n); err != nil {
+			return StandingApproval{}, err
+		}
+		if n == 0 {
 			return StandingApproval{}, fmt.Errorf("%w: no task %s", ErrRefused, id)
+		}
+		t, err := s.Task(id)
+		if err != nil {
+			return StandingApproval{}, err
 		}
 		if !strings.EqualFold(t.Goal, goal) {
 			return StandingApproval{}, fmt.Errorf("%w: %s is a task of %s, not %s", ErrRefused, id, t.Goal, goal)
@@ -126,7 +135,7 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 	}
 	if by != "owner" {
 		// the boss never adds what the owner did not say: the quote approves, names the goal and every task
-		if normWords(words) != normWords(r.OwnerWords) {
+		if normWords(words) != normWords(ScrubSecrets(r.OwnerWords)) {
 			return StandingApproval{}, fmt.Errorf("%w: --words must be the owner's quoted words (--owner-words)", ErrRefused)
 		}
 		// the whole of the owner's latest prompt, never a piece that leaves a "do not" behind or one the owner has
