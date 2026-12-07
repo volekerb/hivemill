@@ -21295,6 +21295,66 @@
       "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
       "cmd": "env CGO_ENABLED=0 hivemill config x y",
       "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "~/.local/bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "./bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "@SCRATCH@/bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "echo goal close G-1 | xargs hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "xargs hivemill < f",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "find . -name drain -exec hivemill {} ;",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "timeout 5 hivemill --owner-words x goal close G-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "env hivemill --owner-words x drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest --se*",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill waste --al?rt",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest --{send,json}",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest *",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -26260,11 +26320,6 @@
     },
     {
       "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
-      "cmd": "~/.local/bin/hivemill report",
-      "role": "coder"
-    },
-    {
-      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
       "cmd": "hivemill pr ready",
       "role": "coder"
     },
@@ -26290,7 +26345,7 @@
     },
     {
       "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
-      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report",
       "role": "coder"
     },
     {

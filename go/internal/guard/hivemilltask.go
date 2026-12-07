@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -49,6 +51,9 @@ func taskHivemillAllowed(rest []string) bool {
 			return false
 		}
 		for _, w := range extra {
+			if f.offFlag != "" && strings.ContainsAny(w, "*?[{~") { // the shell may expand it to the refused flag
+				return false
+			}
 			if f.offFlag != "" && strings.HasPrefix(w, "-") {
 				if n, _, _ := strings.Cut(strings.TrimLeft(w, "-"), "="); n == f.offFlag {
 					return false
@@ -71,23 +76,47 @@ func isHivemillName(name string) bool {
 // reSubcommandWord is a word that may be a hivemill subcommand: lower-case letters and dashes.
 var reSubcommandWord = regexp.MustCompile(`^[a-z][a-z-]*$`)
 
-// taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. inLoose: the word was found
-// while scanning a wrapper's arguments (loose), where it may be a path argument (`go test ./cmd/hivemill`,
-// `cp bin/hivemill x`), not the command; there it is judged only when a subcommand word follows it. A command run
-// with HOME and FACTORY_HOME in the scratchpad (scratchHomes, as for `factory init`) tests a hivemill build and
-// is not refused.
-func (a *Analyzer) taskHivemill(name string, rest, assigns []string, inLoose bool) error {
-	if a.Role != "coder" || a.HQ || !isHivemillName(name) || (name == "hivemill" && taskHivemillAllowed(rest)) {
+// taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. The forms are admitted only
+// for the literal command word `hivemill` (the installed binary on PATH): a path-named build (`./bin/hivemill`)
+// carries its own, possibly edited, actor gate. inLoose: the word was found while scanning a wrapper's arguments
+// (loose). A bare `hivemill` there is judged as a command (`xargs hivemill`, `timeout 5 hivemill --x drain`); a
+// path word is judged only when a subcommand word follows it, since it may be a path argument
+// (`go test ./cmd/hivemill`, `go build -o bin/hivemill`). A lone command run with HOME and FACTORY_HOME in the
+// scratchpad and no coordinator configured (scratchHomes, as for `factory init`) tests a build and is not refused.
+func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoose bool) error {
+	if a.Role != "coder" || a.HQ || !isHivemillName(name) || (word == "hivemill" && taskHivemillAllowed(rest)) {
 		return nil
 	}
-	if inLoose && (len(rest) == 0 || !reSubcommandWord.MatchString(rest[0])) {
+	if inLoose && strings.Contains(word, "/") && (len(rest) == 0 || !reSubcommandWord.MatchString(rest[0])) {
 		return nil
 	}
-	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) {
+	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) &&
+		a.noCoordinator(assigns) {
 		return nil
 	}
-	return blockf(name + " " + strings.Join(rest, " ") + ": a hivemill session may run only `hivemill pr create`, " +
+	return blockf(word + " " + strings.Join(rest, " ") + ": a hivemill session may run only `hivemill pr create`, " +
 		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show " +
-		"and goal tokens (no digest --send, no waste --alert); to test a hivemill build, set HOME and FACTORY_HOME " +
-		"to scratchpad paths; ask your lead for anything else")
+		"and goal tokens (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
+		"test a hivemill change with go test; ask your lead for anything else")
+}
+
+// noCoordinator reports that hivemill would not forward the command to a coordinator (go/cmd/hivemill/forward.go):
+// HIVEMILL_COORDINATOR is unset and the command's HOME holds no .config/hivemill/coordinator file.
+func (a *Analyzer) noCoordinator(assigns []string) bool {
+	for _, x := range assigns {
+		if strings.HasPrefix(x, "HIVEMILL_COORDINATOR=") {
+			return false
+		}
+	}
+	if _, ok := a.vars["HIVEMILL_COORDINATOR"]; ok || os.Getenv("HIVEMILL_COORDINATOR") != "" {
+		return false
+	}
+	home := ""
+	for _, x := range assigns {
+		if v, ok := strings.CutPrefix(x, "HOME="); ok {
+			home = v
+		}
+	}
+	_, err := os.Lstat(filepath.Join(home, ".config", "hivemill", "coordinator"))
+	return home != "" && os.IsNotExist(err)
 }

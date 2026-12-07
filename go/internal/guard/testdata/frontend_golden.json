@@ -195386,62 +195386,6 @@
 "extract_subs_raw": {
 "subs": []
 },
-"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
-"mask_quotes_pre": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
-"mask_quotes_raw": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
-"preprocess": {
-"bodies": [],
-"extras": [],
-"text": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b"
-},
-"preprocess_fold": {
-"bodies": [],
-"extras": [],
-"text": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b"
-},
-"segments_pre": [
-[
-0,
-95,
-[
-"HOME=@SCRATCH@/h",
-"FACTORY_HOME=@SCRATCH@/f",
-"@SCRATCH@/bin/hivemill",
-"goal",
-"new",
-"--project",
-"a",
-"--title",
-"b"
-]
-]
-],
-"segments_raw": [
-[
-0,
-95,
-[
-"HOME=@SCRATCH@/h",
-"FACTORY_HOME=@SCRATCH@/f",
-"@SCRATCH@/bin/hivemill",
-"goal",
-"new",
-"--project",
-"a",
-"--title",
-"b"
-]
-]
-],
-"src": "corpus"
-},
-{
-"extract_subs_pre": {
-"subs": []
-},
-"extract_subs_raw": {
-"subs": []
-},
 "input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
 "mask_quotes_pre": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
 "mask_quotes_raw": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
@@ -195476,6 +195420,616 @@
 "FACTORY_HOME=@SCRATCH@/f",
 "hivemill",
 "drain"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "./bin/hivemill report",
+"mask_quotes_pre": "./bin/hivemill report",
+"mask_quotes_raw": "./bin/hivemill report",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "./bin/hivemill report"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "./bin/hivemill report"
+},
+"segments_pre": [
+[
+0,
+21,
+[
+"./bin/hivemill",
+"report"
+]
+]
+],
+"segments_raw": [
+[
+0,
+21,
+[
+"./bin/hivemill",
+"report"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "@SCRATCH@/bin/hivemill report",
+"mask_quotes_pre": "@SCRATCH@/bin/hivemill report",
+"mask_quotes_raw": "@SCRATCH@/bin/hivemill report",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "@SCRATCH@/bin/hivemill report"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "@SCRATCH@/bin/hivemill report"
+},
+"segments_pre": [
+[
+0,
+29,
+[
+"@SCRATCH@/bin/hivemill",
+"report"
+]
+]
+],
+"segments_raw": [
+[
+0,
+29,
+[
+"@SCRATCH@/bin/hivemill",
+"report"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "echo goal close G-1 | xargs hivemill",
+"mask_quotes_pre": "echo goal close G-1 | xargs hivemill",
+"mask_quotes_raw": "echo goal close G-1 | xargs hivemill",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "echo goal close G-1 | xargs hivemill"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "echo goal close G-1 | xargs hivemill"
+},
+"segments_pre": [
+[
+0,
+20,
+[
+"echo",
+"goal",
+"close",
+"G-1"
+]
+],
+[
+21,
+36,
+[
+"xargs",
+"hivemill"
+]
+]
+],
+"segments_raw": [
+[
+0,
+20,
+[
+"echo",
+"goal",
+"close",
+"G-1"
+]
+],
+[
+21,
+36,
+[
+"xargs",
+"hivemill"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "xargs hivemill < f",
+"mask_quotes_pre": "xargs hivemill < f",
+"mask_quotes_raw": "xargs hivemill < f",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "xargs hivemill < f"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "xargs hivemill < f"
+},
+"segments_pre": [
+[
+0,
+18,
+[
+"xargs",
+"hivemill",
+"<",
+"f"
+]
+]
+],
+"segments_raw": [
+[
+0,
+18,
+[
+"xargs",
+"hivemill",
+"<",
+"f"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "find . -name drain -exec hivemill {} ;",
+"mask_quotes_pre": "find . -name drain -exec hivemill {} ;",
+"mask_quotes_raw": "find . -name drain -exec hivemill {} ;",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "find . -name drain -exec hivemill {} ;"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "find . -name drain -exec hivemill {} ;"
+},
+"segments_pre": [
+[
+0,
+34,
+[
+"find",
+".",
+"-name",
+"drain",
+"-exec",
+"hivemill"
+]
+],
+[
+36,
+37,
+[]
+],
+[
+38,
+38,
+[]
+]
+],
+"segments_raw": [
+[
+0,
+34,
+[
+"find",
+".",
+"-name",
+"drain",
+"-exec",
+"hivemill"
+]
+],
+[
+36,
+37,
+[]
+],
+[
+38,
+38,
+[]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 5 hivemill --owner-words x goal close G-1",
+"mask_quotes_pre": "timeout 5 hivemill --owner-words x goal close G-1",
+"mask_quotes_raw": "timeout 5 hivemill --owner-words x goal close G-1",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill --owner-words x goal close G-1"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill --owner-words x goal close G-1"
+},
+"segments_pre": [
+[
+0,
+49,
+[
+"timeout",
+"5",
+"hivemill",
+"--owner-words",
+"x",
+"goal",
+"close",
+"G-1"
+]
+]
+],
+"segments_raw": [
+[
+0,
+49,
+[
+"timeout",
+"5",
+"hivemill",
+"--owner-words",
+"x",
+"goal",
+"close",
+"G-1"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "env hivemill --owner-words x drain",
+"mask_quotes_pre": "env hivemill --owner-words x drain",
+"mask_quotes_raw": "env hivemill --owner-words x drain",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "env hivemill --owner-words x drain"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "env hivemill --owner-words x drain"
+},
+"segments_pre": [
+[
+0,
+34,
+[
+"env",
+"hivemill",
+"--owner-words",
+"x",
+"drain"
+]
+]
+],
+"segments_raw": [
+[
+0,
+34,
+[
+"env",
+"hivemill",
+"--owner-words",
+"x",
+"drain"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill digest --se*",
+"mask_quotes_pre": "hivemill digest --se*",
+"mask_quotes_raw": "hivemill digest --se*",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --se*"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --se*"
+},
+"segments_pre": [
+[
+0,
+21,
+[
+"hivemill",
+"digest",
+"--se*"
+]
+]
+],
+"segments_raw": [
+[
+0,
+21,
+[
+"hivemill",
+"digest",
+"--se*"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill waste --al?rt",
+"mask_quotes_pre": "hivemill waste --al?rt",
+"mask_quotes_raw": "hivemill waste --al?rt",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --al?rt"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --al?rt"
+},
+"segments_pre": [
+[
+0,
+22,
+[
+"hivemill",
+"waste",
+"--al?rt"
+]
+]
+],
+"segments_raw": [
+[
+0,
+22,
+[
+"hivemill",
+"waste",
+"--al?rt"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill digest --{send,json}",
+"mask_quotes_pre": "hivemill digest --{send,json}",
+"mask_quotes_raw": "hivemill digest --{send,json}",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --{send,json}"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --{send,json}"
+},
+"segments_pre": [
+[
+0,
+18,
+[
+"hivemill",
+"digest",
+"--"
+]
+],
+[
+19,
+28,
+[
+"send,json"
+]
+],
+[
+29,
+29,
+[]
+]
+],
+"segments_raw": [
+[
+0,
+18,
+[
+"hivemill",
+"digest",
+"--"
+]
+],
+[
+19,
+28,
+[
+"send,json"
+]
+],
+[
+29,
+29,
+[]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill digest *",
+"mask_quotes_pre": "hivemill digest *",
+"mask_quotes_raw": "hivemill digest *",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest *"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest *"
+},
+"segments_pre": [
+[
+0,
+17,
+[
+"hivemill",
+"digest",
+"*"
+]
+]
+],
+"segments_raw": [
+[
+0,
+17,
+[
+"hivemill",
+"digest",
+"*"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report",
+"mask_quotes_pre": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report",
+"mask_quotes_raw": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report"
+},
+"segments_pre": [
+[
+0,
+71,
+[
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"@SCRATCH@/bin/hivemill",
+"report"
+]
+]
+],
+"segments_raw": [
+[
+0,
+71,
+[
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"@SCRATCH@/bin/hivemill",
+"report"
 ]
 ]
 ],
@@ -196112,7 +196666,7 @@
 ]
 }
 },
-"corpus_commands": 3646,
+"corpus_commands": 3657,
 "edge_inputs": 97,
 "python": "3.13"
 }
