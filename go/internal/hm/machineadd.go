@@ -199,7 +199,7 @@ func (r *Runner) binaryFor(m, binary string) ([]byte, error) {
 // isExecGo reports whether a go candidate is an executable file. Tests replace it to hide the host's go installs.
 var isExecGo = install.IsExecFile
 
-// findGo is the go the installer would pick on this machine (HIVEMILL_GO, PATH, Homebrew, /usr/local/go,
+// findGo is the go the installer would pick on this machine (HIVEMILL_GO, ~/.local/bin, PATH, Homebrew, /usr/local/go,
 // ~/.local/go; the first new enough), by its absolute path, so a go missing from PATH still builds.
 func (r *Runner) findGo() (string, error) {
 	env := map[string]string{}
