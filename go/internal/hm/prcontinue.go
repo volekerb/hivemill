@@ -357,6 +357,13 @@ type prSweep struct {
 	specGrace time.Duration        // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
 	openAsk   map[string]int64     // task: its oldest open ask, which keeps the PR of its failed run open (a deliberate hold)
 	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
+	prAsk     map[string]askHold   // PR url: the open ask of a task whose run has that PR; a re-file shares its origin's PR
+}
+
+// askHold is an open ask that keeps a PR from the failed-run sweep.
+type askHold struct {
+	task string
+	id   int64
 }
 
 func (r *Runner) readSweep() (*prSweep, error) {
@@ -377,8 +384,15 @@ func (r *Runner) readSweep() (*prSweep, error) {
 	if err := s.sweepAsks(w); err != nil {
 		return nil, err
 	}
+	w.prAsk = map[string]askHold{}
 	for i := range runs {
-		w.runs[runs[i].Task] = &runs[i]
+		x := &runs[i]
+		w.runs[x.Task] = x
+		if id := w.openAsk[x.Task]; id != 0 && x.PRURL != "" {
+			if h, ok := w.prAsk[x.PRURL]; !ok || id < h.id {
+				w.prAsk[x.PRURL] = askHold{x.Task, id}
+			}
+		}
 	}
 	origin := refileOrigins(rows)
 	for _, t := range rows {
@@ -442,10 +456,22 @@ func (s *SQLite) sweepAsks(w *prSweep) error {
 // gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace and no open ask
 // on the task holds it.
 func (w *prSweep) gone(task string) bool {
-	return w.ended(task) && (w.status[task] == "cancelled" || w.openAsk[task] == 0)
+	return w.ended(task) && (w.status[task] == "cancelled" || w.hold(task).id == 0)
 }
 
-// ended is gone without the ask hold: an open ask keeps its own task's PR, not the PR of the task it re-files.
+// hold is the open ask that keeps the task's PR: one on the task, else one on a task whose run has the same PR, as a
+// re-file and its origin do (zero: none).
+func (w *prSweep) hold(task string) askHold {
+	if id := w.openAsk[task]; id != 0 {
+		return askHold{task, id}
+	}
+	if run := w.runs[task]; run != nil && run.PRURL != "" {
+		return w.prAsk[run.PRURL]
+	}
+	return askHold{}
+}
+
+// ended is gone without the ask hold: an open ask keeps its own PR, not a separate PR of the task it re-files.
 func (w *prSweep) ended(task string) bool {
 	run := w.runs[task]
 	if w.status[task] == "cancelled" {
@@ -523,20 +549,20 @@ func (r *Runner) sweepPRs() {
 			if w.status[id] == "cancelled" {
 				why = id + " was cancelled."
 			} else {
-				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes.\n\nReason: %s", id,
-					int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+				since := ""
 				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosed[id].After(ended) {
-					why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes of its last ask closing.\n\nReason: %s",
-						id, int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+					since = " of its last ask closing"
 				}
+				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes%s.\n\nReason: %s", id,
+					int(prDropGrace.Minutes()), since, truncate(firstLine(run.FailReason), 300))
 				if g := w.dropGrace(run); g != prDropGrace {
-					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours.\n\nReason: %s",
-						id, int(g.Hours()), truncate(firstLine(run.FailReason), 300))
+					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours%s.\n\nReason: %s",
+						id, int(g.Hours()), since, truncate(firstLine(run.FailReason), 300))
 				}
 			}
 		} else {
-			if ask := w.openAsk[id]; ask != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
-				r.printf("%s: kept its PR: open ask #%d on the task holds it from the failed-run sweep\n", id, ask)
+			if h := w.hold(id); h.id != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+				r.printf("%s: kept its PR: open ask #%d on %s holds it from the failed-run sweep\n", id, h.id, h.task)
 			}
 			continue
 		}

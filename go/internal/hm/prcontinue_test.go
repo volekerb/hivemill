@@ -1012,6 +1012,17 @@ func draftBlocked(t *testing.T, ago time.Duration) (*Runner, *SQLite, *fakePRs, 
 	return r, s, f, out
 }
 
+// addRefile files task as a blocked re-file of origin.
+func addRefile(t *testing.T, s *SQLite, task, origin string) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES(?,'G-001','zz-test re-file','spec','1. x - cmd:true => 0','blocked')`, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hm_refile(task, refile_of) VALUES(?,?)`, task, origin); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func addTaskAsk(t *testing.T, s *SQLite, task string) int64 {
 	t.Helper()
 	id, _, err := s.AddAsk(Ask{Task: task, Question: "hold the draft until the release?", AskedBy: "planner"})
@@ -1029,18 +1040,29 @@ func TestSweepPRsKeepsPRWithOpenAsk(t *testing.T) {
 	if len(f.did("close")) != 0 {
 		t.Fatalf("closed a PR its open ask holds: %v", f.calls)
 	}
-	want := fmt.Sprintf("T-0001: kept its PR: open ask #%d on the task holds it from the failed-run sweep\n", id)
+	want := fmt.Sprintf("T-0001: kept its PR: open ask #%d on T-0001 holds it from the failed-run sweep\n", id)
 	if out.String() != want {
 		t.Fatalf("log %q, want %q", out.String(), want)
 	}
-	// an ask on another task holds nothing, nor does an ask on a failed re-file of the task
+	// an ask on a failed re-file that shares the PR holds it too, and the line names the task of the ask
+	r4, s4, f4, out4 := draftBlocked(t, 3*time.Hour)
+	shared := endedRun("T-0002", Failed, "https://github.com/zz-test/www/pull/1", 3*time.Hour)
+	shared.Branch = "factory/t-0001"
+	putRuns(t, s4, shared)
+	addRefile(t, s4, "T-0002", "T-0001")
+	held := addTaskAsk(t, s4, "T-0001")
+	r4.sweepPRs()
+	if len(f4.did("close")) != 0 {
+		t.Fatalf("closed a shared PR its origin's open ask holds: %v", f4.calls)
+	}
+	if !strings.Contains(out4.String(), fmt.Sprintf("T-0002: kept its PR: open ask #%d on T-0001 holds it", held)) {
+		t.Fatalf("log %q", out4.String())
+	}
+	// an ask on another task holds nothing, nor does an ask on a failed re-file of the task with its own PR
 	r3, s3, f3, _ := draftBlocked(t, 3*time.Hour)
 	refile := endedRun("T-0002", Failed, "", 3*time.Hour)
 	putRuns(t, s3, refile)
-	setStatus(t, s3, "T-0002", "blocked")
-	if _, err := s3.db.Exec(`INSERT INTO hm_refile(task, refile_of) VALUES('T-0002','T-0001')`); err != nil {
-		t.Fatal(err)
-	}
+	addRefile(t, s3, "T-0002", "T-0001")
 	addTaskAsk(t, s3, "T-0002")
 	r3.sweepPRs()
 	if len(f3.did("close")) != 1 {
