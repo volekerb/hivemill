@@ -65,8 +65,8 @@ func TestFnMatch(t *testing.T) {
 		path, pat string
 		want      bool
 	}{
-		{"ci/scrub_scan.py", "ci/scrub_*", true},
-		{"ci/x/scrub_scan.py", "ci/scrub_*", false},
+		{"ci/scrub_allowlist.txt", "ci/scrub_*", true},
+		{"ci/x/scrub_allowlist.txt", "ci/scrub_*", false},
 		{"roles/hooks/a/b.py", "roles/hooks/*", true}, // `*` crosses `/`, like fnmatch
 		{"roles/x-settings.json", "roles/*settings*", true},
 		{".github/workflows/t.yml", ".github/*", true},
