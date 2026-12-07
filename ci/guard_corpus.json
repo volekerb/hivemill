@@ -21220,6 +21220,56 @@
       "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
       "cmd": "hivemill task show T-1; hivemill task add x",
       "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill digest --send",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill digest --json -send=true",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill waste --alert",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill waste --since 7d --alert",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "~/.local/bin/hivemil? config max_live_agents 9",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "/usr/local/bin/hive*ill task add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemil[l] report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill task show",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill goal show",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill goal tokens",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -26155,7 +26205,7 @@
     },
     {
       "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
-      "cmd": "hivemill spend --by goal",
+      "cmd": "hivemill spend polling --since 7d",
       "role": "coder"
     },
     {

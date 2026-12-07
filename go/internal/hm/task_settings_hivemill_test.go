@@ -38,7 +38,7 @@ func TestTaskSettingsHivemillAllowsOnlyReadOnlyForms(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("task hivemill allows\n got %q\nwant %q", got, want)
 	}
-	for _, deny := range []string{"Bash(gh pr merge:*)", "Bash(gh pr create*)", "Bash(sqlite3:*)"} {
+	for _, deny := range []string{"Bash(gh pr merge:*)", "Bash(gh pr create*)", "Bash(sqlite3:*)", "Bash(hivemill digest *-send*)", "Bash(hivemill waste *-alert*)"} {
 		if !slices.Contains(d.Permissions.Deny, deny) {
 			t.Errorf("deny %s lost", deny)
 		}

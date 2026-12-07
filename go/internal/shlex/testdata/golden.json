@@ -123053,6 +123053,381 @@
 "src": "corpus"
 },
 {
+"input": "hivemill digest --send",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--send"
+]
+},
+{
+"input": "hivemill digest --send",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--send"
+]
+},
+{
+"input": "hivemill digest --send",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--send"
+]
+},
+{
+"input": "hivemill digest --send",
+"mode": "quote",
+"quoted": "'hivemill digest --send'",
+"src": "corpus"
+},
+{
+"input": "hivemill digest --json -send=true",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--json",
+"-send=true"
+]
+},
+{
+"input": "hivemill digest --json -send=true",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--json",
+"-send=true"
+]
+},
+{
+"input": "hivemill digest --json -send=true",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"--json",
+"-send=true"
+]
+},
+{
+"input": "hivemill digest --json -send=true",
+"mode": "quote",
+"quoted": "'hivemill digest --json -send=true'",
+"src": "corpus"
+},
+{
+"input": "hivemill waste --alert",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --alert",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --alert",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --alert",
+"mode": "quote",
+"quoted": "'hivemill waste --alert'",
+"src": "corpus"
+},
+{
+"input": "hivemill waste --since 7d --alert",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--since",
+"7d",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --since 7d --alert",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--since",
+"7d",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --since 7d --alert",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"waste",
+"--since",
+"7d",
+"--alert"
+]
+},
+{
+"input": "hivemill waste --since 7d --alert",
+"mode": "quote",
+"quoted": "'hivemill waste --since 7d --alert'",
+"src": "corpus"
+},
+{
+"input": "~/.local/bin/hivemil? config max_live_agents 9",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"~/.local/bin/hivemil?",
+"config",
+"max_live_agents",
+"9"
+]
+},
+{
+"input": "~/.local/bin/hivemil? config max_live_agents 9",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"~/.local/bin/hivemil?",
+"config",
+"max_live_agents",
+"9"
+]
+},
+{
+"input": "~/.local/bin/hivemil? config max_live_agents 9",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"~/.local/bin/hivemil?",
+"config",
+"max_live_agents",
+"9"
+]
+},
+{
+"input": "~/.local/bin/hivemil? config max_live_agents 9",
+"mode": "quote",
+"quoted": "'~/.local/bin/hivemil? config max_live_agents 9'",
+"src": "corpus"
+},
+{
+"input": "/usr/local/bin/hive*ill task add x",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"/usr/local/bin/hive*ill",
+"task",
+"add",
+"x"
+]
+},
+{
+"input": "/usr/local/bin/hive*ill task add x",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"/usr/local/bin/hive*ill",
+"task",
+"add",
+"x"
+]
+},
+{
+"input": "/usr/local/bin/hive*ill task add x",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"/usr/local/bin/hive*ill",
+"task",
+"add",
+"x"
+]
+},
+{
+"input": "/usr/local/bin/hive*ill task add x",
+"mode": "quote",
+"quoted": "'/usr/local/bin/hive*ill task add x'",
+"src": "corpus"
+},
+{
+"input": "hivemil[l] report",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemil[l]",
+"report"
+]
+},
+{
+"input": "hivemil[l] report",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemil",
+"[",
+"l",
+"]",
+"report"
+]
+},
+{
+"input": "hivemil[l] report",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemil[l]",
+"report"
+]
+},
+{
+"input": "hivemil[l] report",
+"mode": "quote",
+"quoted": "'hivemil[l] report'",
+"src": "corpus"
+},
+{
+"input": "hivemill task show",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"task",
+"show"
+]
+},
+{
+"input": "hivemill task show",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"task",
+"show"
+]
+},
+{
+"input": "hivemill task show",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"task",
+"show"
+]
+},
+{
+"input": "hivemill task show",
+"mode": "quote",
+"quoted": "'hivemill task show'",
+"src": "corpus"
+},
+{
+"input": "hivemill goal show",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"show"
+]
+},
+{
+"input": "hivemill goal show",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"show"
+]
+},
+{
+"input": "hivemill goal show",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"show"
+]
+},
+{
+"input": "hivemill goal show",
+"mode": "quote",
+"quoted": "'hivemill goal show'",
+"src": "corpus"
+},
+{
+"input": "hivemill goal tokens",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"tokens"
+]
+},
+{
+"input": "hivemill goal tokens",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"tokens"
+]
+},
+{
+"input": "hivemill goal tokens",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"goal",
+"tokens"
+]
+},
+{
+"input": "hivemill goal tokens",
+"mode": "quote",
+"quoted": "'hivemill goal tokens'",
+"src": "corpus"
+},
+{
 "input": "echo hc",
 "mode": "script",
 "src": "corpus",
@@ -152833,42 +153208,45 @@
 "src": "corpus"
 },
 {
-"input": "hivemill spend --by goal",
+"input": "hivemill spend polling --since 7d",
 "mode": "script",
 "src": "corpus",
 "tokens": [
 "hivemill",
 "spend",
-"--by",
-"goal"
+"polling",
+"--since",
+"7d"
 ]
 },
 {
-"input": "hivemill spend --by goal",
+"input": "hivemill spend polling --since 7d",
 "mode": "default",
 "src": "corpus",
 "tokens": [
 "hivemill",
 "spend",
-"--by",
-"goal"
+"polling",
+"--since",
+"7d"
 ]
 },
 {
-"input": "hivemill spend --by goal",
+"input": "hivemill spend polling --since 7d",
 "mode": "split",
 "src": "corpus",
 "tokens": [
 "hivemill",
 "spend",
-"--by",
-"goal"
+"polling",
+"--since",
+"7d"
 ]
 },
 {
-"input": "hivemill spend --by goal",
+"input": "hivemill spend polling --since 7d",
 "mode": "quote",
-"quoted": "'hivemill spend --by goal'",
+"quoted": "'hivemill spend polling --since 7d'",
 "src": "corpus"
 },
 {
@@ -157290,7 +157668,7 @@
 "src": "edge"
 }
 ],
-"corpus_commands": 3626,
+"corpus_commands": 3636,
 "edge_inputs": 123,
 "python": "3.13"
 }

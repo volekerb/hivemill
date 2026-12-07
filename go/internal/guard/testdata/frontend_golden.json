@@ -187572,52 +187572,6 @@
 "extract_subs_raw": {
 "subs": []
 },
-"input": "hivemill spend --by goal",
-"mask_quotes_pre": "hivemill spend --by goal",
-"mask_quotes_raw": "hivemill spend --by goal",
-"preprocess": {
-"bodies": [],
-"extras": [],
-"text": "hivemill spend --by goal"
-},
-"preprocess_fold": {
-"bodies": [],
-"extras": [],
-"text": "hivemill spend --by goal"
-},
-"segments_pre": [
-[
-0,
-24,
-[
-"hivemill",
-"spend",
-"--by",
-"goal"
-]
-]
-],
-"segments_raw": [
-[
-0,
-24,
-[
-"hivemill",
-"spend",
-"--by",
-"goal"
-]
-]
-],
-"src": "corpus"
-},
-{
-"extract_subs_pre": {
-"subs": []
-},
-"extract_subs_raw": {
-"subs": []
-},
 "input": "hivemill run status",
 "mask_quotes_pre": "hivemill run status",
 "mask_quotes_raw": "hivemill run status",
@@ -194556,6 +194510,502 @@
 ]
 ],
 "src": "edge"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill digest --send",
+"mask_quotes_pre": "hivemill digest --send",
+"mask_quotes_raw": "hivemill digest --send",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --send"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --send"
+},
+"segments_pre": [
+[
+0,
+22,
+[
+"hivemill",
+"digest",
+"--send"
+]
+]
+],
+"segments_raw": [
+[
+0,
+22,
+[
+"hivemill",
+"digest",
+"--send"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill digest --json -send=true",
+"mask_quotes_pre": "hivemill digest --json -send=true",
+"mask_quotes_raw": "hivemill digest --json -send=true",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --json -send=true"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill digest --json -send=true"
+},
+"segments_pre": [
+[
+0,
+33,
+[
+"hivemill",
+"digest",
+"--json",
+"-send=true"
+]
+]
+],
+"segments_raw": [
+[
+0,
+33,
+[
+"hivemill",
+"digest",
+"--json",
+"-send=true"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill waste --alert",
+"mask_quotes_pre": "hivemill waste --alert",
+"mask_quotes_raw": "hivemill waste --alert",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --alert"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --alert"
+},
+"segments_pre": [
+[
+0,
+22,
+[
+"hivemill",
+"waste",
+"--alert"
+]
+]
+],
+"segments_raw": [
+[
+0,
+22,
+[
+"hivemill",
+"waste",
+"--alert"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill waste --since 7d --alert",
+"mask_quotes_pre": "hivemill waste --since 7d --alert",
+"mask_quotes_raw": "hivemill waste --since 7d --alert",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --since 7d --alert"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill waste --since 7d --alert"
+},
+"segments_pre": [
+[
+0,
+33,
+[
+"hivemill",
+"waste",
+"--since",
+"7d",
+"--alert"
+]
+]
+],
+"segments_raw": [
+[
+0,
+33,
+[
+"hivemill",
+"waste",
+"--since",
+"7d",
+"--alert"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "~/.local/bin/hivemil? config max_live_agents 9",
+"mask_quotes_pre": "~/.local/bin/hivemil? config max_live_agents 9",
+"mask_quotes_raw": "~/.local/bin/hivemil? config max_live_agents 9",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "~/.local/bin/hivemil? config max_live_agents 9"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "~/.local/bin/hivemil? config max_live_agents 9"
+},
+"segments_pre": [
+[
+0,
+46,
+[
+"~/.local/bin/hivemil?",
+"config",
+"max_live_agents",
+"9"
+]
+]
+],
+"segments_raw": [
+[
+0,
+46,
+[
+"~/.local/bin/hivemil?",
+"config",
+"max_live_agents",
+"9"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "/usr/local/bin/hive*ill task add x",
+"mask_quotes_pre": "/usr/local/bin/hive*ill task add x",
+"mask_quotes_raw": "/usr/local/bin/hive*ill task add x",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "/usr/local/bin/hive*ill task add x"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "/usr/local/bin/hive*ill task add x"
+},
+"segments_pre": [
+[
+0,
+34,
+[
+"/usr/local/bin/hive*ill",
+"task",
+"add",
+"x"
+]
+]
+],
+"segments_raw": [
+[
+0,
+34,
+[
+"/usr/local/bin/hive*ill",
+"task",
+"add",
+"x"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemil[l] report",
+"mask_quotes_pre": "hivemil[l] report",
+"mask_quotes_raw": "hivemil[l] report",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemil[l] report"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemil[l] report"
+},
+"segments_pre": [
+[
+0,
+17,
+[
+"hivemil[l]",
+"report"
+]
+]
+],
+"segments_raw": [
+[
+0,
+17,
+[
+"hivemil[l]",
+"report"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill task show",
+"mask_quotes_pre": "hivemill task show",
+"mask_quotes_raw": "hivemill task show",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill task show"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill task show"
+},
+"segments_pre": [
+[
+0,
+18,
+[
+"hivemill",
+"task",
+"show"
+]
+]
+],
+"segments_raw": [
+[
+0,
+18,
+[
+"hivemill",
+"task",
+"show"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill goal show",
+"mask_quotes_pre": "hivemill goal show",
+"mask_quotes_raw": "hivemill goal show",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill goal show"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill goal show"
+},
+"segments_pre": [
+[
+0,
+18,
+[
+"hivemill",
+"goal",
+"show"
+]
+]
+],
+"segments_raw": [
+[
+0,
+18,
+[
+"hivemill",
+"goal",
+"show"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill goal tokens",
+"mask_quotes_pre": "hivemill goal tokens",
+"mask_quotes_raw": "hivemill goal tokens",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill goal tokens"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill goal tokens"
+},
+"segments_pre": [
+[
+0,
+20,
+[
+"hivemill",
+"goal",
+"tokens"
+]
+]
+],
+"segments_raw": [
+[
+0,
+20,
+[
+"hivemill",
+"goal",
+"tokens"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "hivemill spend polling --since 7d",
+"mask_quotes_pre": "hivemill spend polling --since 7d",
+"mask_quotes_raw": "hivemill spend polling --since 7d",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "hivemill spend polling --since 7d"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "hivemill spend polling --since 7d"
+},
+"segments_pre": [
+[
+0,
+33,
+[
+"hivemill",
+"spend",
+"polling",
+"--since",
+"7d"
+]
+]
+],
+"segments_raw": [
+[
+0,
+33,
+[
+"hivemill",
+"spend",
+"polling",
+"--since",
+"7d"
+]
+]
+],
+"src": "corpus"
 }
 ],
 "constants": {
@@ -195188,7 +195638,7 @@
 ]
 }
 },
-"corpus_commands": 3626,
+"corpus_commands": 3636,
 "edge_inputs": 97,
 "python": "3.13"
 }
