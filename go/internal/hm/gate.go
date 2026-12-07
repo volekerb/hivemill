@@ -750,10 +750,12 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("affected", ok, note)
 	}
 	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes
-	if checks, src, err := r.RequiredChecks(run); err != nil {
+	// They share the Stop hook's time with the proof reruns after them: leave those a base-run budget and a margin.
+	if checks, src, err := r.requiredChecksAt(at, run); err != nil {
 		add("required", false, err.Error())
 	} else if len(checks) > 0 {
-		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir)
+		deadline := started.Add(gateHookTimeout - baseRunBudget - 5*time.Minute)
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "")
 		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
 			add("required", false, strings.Join(probs, "; "))
 		} else {
@@ -900,6 +902,10 @@ func onlyNoPR(problems []string) bool {
 // was resumed to change (resumeAs).
 func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	if run.Eval {
+		return false
+	}
+	// a rescued head has no run of the project's required checks, so it could not reach the judge
+	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	url := r.openPR(run)

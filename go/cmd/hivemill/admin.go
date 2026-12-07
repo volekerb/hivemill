@@ -212,15 +212,15 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fs := newFlags("project checks", stderr)
 		var checks multi
 		fs.Var(&checks, "check", "required check command (repeat for more; each must pass on every head)")
-		clear := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
-		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clear {
+		clearFlag := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clearFlag {
 			fmt.Fprintln(stderr, usage)
 			return 2
 		}
 		if err := r.SetProjectChecks(args[1], checks); err != nil {
 			return fail(stderr, err)
 		}
-		if *clear {
+		if *clearFlag {
 			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
 		} else {
 			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))

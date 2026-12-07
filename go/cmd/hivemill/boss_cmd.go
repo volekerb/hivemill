@@ -119,7 +119,7 @@ var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
-	checksWordsRe  = regexp.MustCompile(`(?i)\bchecks?\b`)
+	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the

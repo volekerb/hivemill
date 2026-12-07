@@ -250,9 +250,17 @@ func or(a, b string) string {
 func (r *Runner) StartJudge(run *Run) error {
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
-	// a head without a passing record of every required check never reaches the judge
-	if err := r.judgeRequiredChecks(run); err != nil {
-		return err
+	// A head without a passing record of every required check never reaches the judge. When the head moved after the
+	// gate, or the list changed since, the session stops again so the gate runs them there; an unreadable list refuses.
+	// An eval run (never merged) still gets its judge, whose packet shows each check's result.
+	if err := r.judgeRequiredChecks(run); err != nil && !run.Eval {
+		if _, _, rerr := r.RequiredChecks(run); rerr != nil || run.Agent == "" {
+			return err
+		}
+		run.History = append(run.History, fmt.Sprintf("round %d: back to the session before the judge: %s", run.Round, truncate(err.Error(), 300)))
+		r.resume(run, fmt.Sprintf("The factory has no passing run of every required check on head %.12s, so the judge did not start: %s. "+
+			"Make each required check pass on your head, %s.", run.Head, truncate(err.Error(), 1500), pushAndStop))
+		return nil
 	}
 	packet, err := r.Packet(run)
 	if err != nil {

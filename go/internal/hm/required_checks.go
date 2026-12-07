@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A project's required checks are commands that must pass on every head before it may merge (a root build, a second
@@ -87,6 +88,11 @@ func (r *Runner) configRequiredChecks(project string) ([]string, error) {
 // RequiredChecks is the list of required checks of run's project and where it comes from ("config", "repo file" or
 // "" for none). An error means the list could not be read: the callers fail closed on it.
 func (r *Runner) RequiredChecks(run *Run) ([]string, string, error) {
+	return r.requiredChecksAt(r.at(run), run)
+}
+
+// requiredChecksAt is RequiredChecks read through at: the gate passes its own place, so an ssh failure marks it lost.
+func (r *Runner) requiredChecksAt(at place, run *Run) ([]string, string, error) {
 	checks, err := r.configRequiredChecks(run.Project)
 	if err != nil {
 		return nil, "", fmt.Errorf("cannot read the project's required checks: %w", err)
@@ -97,7 +103,7 @@ func (r *Runner) RequiredChecks(run *Run) ([]string, string, error) {
 	if run.Worktree == "" || run.Base == "" {
 		return nil, "", nil
 	}
-	rc, text, errs := r.at(run).git(run.Worktree, "show", "origin/"+run.Base+":"+requiredChecksFile)
+	rc, text, errs := at.git(run.Worktree, "show", "origin/"+run.Base+":"+requiredChecksFile)
 	if rc != 0 {
 		low := strings.ToLower(errs)
 		if strings.Contains(low, "does not exist") || strings.Contains(low, "exists on disk, but not in") {
@@ -111,23 +117,38 @@ func (r *Runner) RequiredChecks(run *Run) ([]string, string, error) {
 	return nil, "", nil
 }
 
+// requiredMinRun is the least time a required check is started with: with less left before the deadline it is not run.
+var requiredMinRun = 30 * time.Second
+
 // runRequiredChecks runs every check with bash in the run's worktree at head (the environment without Claude or
-// GitHub tokens), each with the proof time limit, and logs its output to required-N.log.
-func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string) []RequiredRun {
+// GitHub tokens), each with the proof time limit cut to the deadline, and logs its output to required-N.log. A check
+// that no longer fits before the deadline is not run (OK nil), so the Stop hook still gets its block in time. When the
+// tree was clean before (restore), tracked files the checks rewrote (build output, codegen) are restored afterwards.
+func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string, deadline time.Time, restore bool) []RequiredRun {
 	var out []RequiredRun
 	for i, cmd := range checks {
-		rc, text := at.sh(run.Worktree, proofTimeout, cleanEnv(), "bash", "-c", cmd)
+		limit := min(proofTimeout, time.Until(deadline))
+		if limit < requiredMinRun {
+			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "not run: the gate's time in the Stop hook is used up"})
+			continue
+		}
+		rc, text := at.sh(run.Worktree, limit, cleanEnv(), "bash", "-c", cmd)
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)
 		ok := rc == 0
 		if rc == 124 {
-			x.Note = timeoutNote(proofTimeout)
+			x.Note = timeoutNote(limit)
 		} else if !ok {
 			x.Note = fmt.Sprintf("exit %d (log %s):\n%s", rc, x.Log, lastLines(text, 8))
 		}
 		x.OK = &ok
 		out = append(out, x)
+	}
+	if restore {
+		if _, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
+			at.git(run.Worktree, "checkout", "-q", "--", ".")
+		}
 	}
 	return out
 }
@@ -154,8 +175,10 @@ func requiredProblems(checks []string, runs []RequiredRun, head string) []string
 	for _, cmd := range checks {
 		x := requiredRecord(runs, cmd, head)
 		switch {
-		case x == nil || x.OK == nil:
+		case x == nil:
 			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (missing: the factory did not run it there)", cmd, head))
+		case x.OK == nil:
+			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (%s)", cmd, head, x.Note))
 		case !*x.OK:
 			out = append(out, fmt.Sprintf("required check `%s`: the factory ran it on head %.12s and it failed: %s", cmd, head, x.Note))
 		}
@@ -215,11 +238,15 @@ func (r *Runner) SetProjectChecks(project string, checks []string) error {
 	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
 		return fmt.Errorf("%w: project checks are the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
 	}
+	clean := make([]string, 0, len(checks))
 	for _, c := range checks {
-		if strings.TrimSpace(c) == "" || strings.Contains(c, "\n") {
-			return fmt.Errorf("%w: a required check is one nonempty line", ErrRefused)
+		c = strings.TrimSpace(c)
+		if c == "" || strings.Contains(c, "\n") || strings.HasPrefix(c, "#") {
+			return fmt.Errorf("%w: a required check is one nonempty line that does not start with #", ErrRefused)
 		}
+		clean = append(clean, c)
 	}
+	checks = clean
 	s, err := r.sq()
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // requiredRepo is a real git clone for run: origin/main holds base, HEAD one more commit. The runner's git is real
@@ -83,8 +84,10 @@ func TestRequiredChecksFromConfig(t *testing.T) {
 	if err := r.SetProjectChecks("nope", []string{"x"}); !errors.Is(err, ErrRefused) {
 		t.Errorf("an unknown project: %v", err)
 	}
-	if err := r.SetProjectChecks("www", []string{"  "}); !errors.Is(err, ErrRefused) {
-		t.Errorf("a blank check: %v", err)
+	for _, bad := range []string{"  ", "# make build", "a\nb"} {
+		if err := r.SetProjectChecks("www", []string{"make build", bad}); !errors.Is(err, ErrRefused) {
+			t.Errorf("check %q: %v", bad, err)
+		}
 	}
 	if err := r.SetProjectChecks("www", nil); err != nil {
 		t.Fatal(err)
@@ -183,6 +186,20 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 		t.Errorf("gate.json keeps the required records: %v", err)
 	}
 
+	// a check that no longer fits before the gate's deadline is not run and blocks; a check that rewrites a tracked file
+	// leaves the tree as it found it
+	runs := r.runRequiredChecks(r.at(run), run, []string{"echo changed > state", "true"}, head, t.TempDir(), time.Now().Add(time.Hour), true)
+	if !*runs[0].OK || runs[1].OK == nil {
+		t.Errorf("both run: %+v", runs)
+	}
+	if st := git("status", "--porcelain", "--untracked-files=no"); st != "" {
+		t.Errorf("the checks leave the tree changed: %q", st)
+	}
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(10*time.Second), false)
+	if runs[0].OK != nil || !strings.Contains(strings.Join(requiredProblems([]string{"true"}, runs, head), ""), "not run: the gate's time") {
+		t.Errorf("a check past the deadline: %+v", runs)
+	}
+
 	write("built", "")
 	rec = r.Gate(run)
 	for _, p := range rec.Problems {
@@ -231,9 +248,9 @@ func TestJudgeNeedsRequiredCheckRecord(t *testing.T) {
 			[]string{"`make build`: PASS", "`make bot-build`: FAIL (exit 2"}},
 	} {
 		run.LastGate = c.gate
-		err := r.StartJudge(run)
-		if !errors.Is(err, errRequiredChecks) || !strings.Contains(err.Error(), "make bot-build") || len(run.Judges) != 0 {
-			t.Errorf("%s: the judge starts: %v %v", c.name, err, run.Judges)
+		err := r.judgeRequiredChecks(run)
+		if !errors.Is(err, errRequiredChecks) || !strings.Contains(err.Error(), "make bot-build") {
+			t.Errorf("%s: the judge may start: %v", c.name, err)
 		}
 		p, perr := r.Packet(run)
 		if perr != nil {
@@ -246,11 +263,33 @@ func TestJudgeNeedsRequiredCheckRecord(t *testing.T) {
 		}
 	}
 
+	// StartJudge does not start the judge: the session goes back to make the gate run the checks on its head
+	round := run.Round
+	if err := r.StartJudge(run); err != nil || len(run.Judges) != 0 || run.State != Working || run.Round != round+1 {
+		t.Errorf("a head without the records reaches the judge or fails: %v judges %v state %s round %d", err, run.Judges, run.State, run.Round)
+	}
+	if last := run.History[len(run.History)-1]; !strings.Contains(last, "back to the session before the judge") {
+		t.Errorf("history: %q", last)
+	}
+
 	run.LastGate = &GateRecord{Required: []RequiredRun{pass("make build", head), pass("make bot-build", head)}}
 	if err := r.judgeRequiredChecks(run); err != nil {
 		t.Errorf("both passed on the head: %v", err)
 	}
 	if p, _ := r.Packet(run); !strings.Contains(p, "`make bot-build`: PASS (exit 0 on head bbbbbbbbbbbb)") || strings.Contains(p, "UNPROVEN") {
 		t.Errorf("packet with both passing:\n%s", p)
+	}
+}
+
+// A run about to fail is not rescued to the judge when its project has required checks: the rescued head has no run of
+// them, so it could not reach the judge.
+func TestRescueOpenPRNotWithRequiredChecks(t *testing.T) {
+	r, _, run := landRunner(t, "OPEN", landHead)
+	r.Env.Actor = "owner"
+	if err := r.SetProjectChecks("www", []string{"make build"}); err != nil {
+		t.Fatal(err)
+	}
+	if stall(r, run); run.State != Failed {
+		t.Errorf("run %s", run.State)
 	}
 }
