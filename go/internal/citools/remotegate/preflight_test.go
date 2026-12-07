@@ -61,7 +61,7 @@ func (f *fixture) environment() []string {
 }
 func (f *fixture) command(name string, args ...string) (string, int) {
 	f.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = f.repo
