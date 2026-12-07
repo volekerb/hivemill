@@ -46,7 +46,7 @@ func TestMergedEvidenceRecipe(t *testing.T) {
 	for _, role := range []string{"qa", "judge"} {
 		text := roleAsset(t, "roles/"+role+".md")
 		command := "git merge-tree --write-tree origin/main <pr-head>"
-		export, cleanup := "factory src <tree-id> <scratchpad>/merged", "rm -rf <scratchpad>/merged"
+		export, cleanup := "export the tree to `<scratchpad>/merged`", "rm -rf <scratchpad>/merged"
 		if role == "judge" {
 			command = "git -C <task-worktree> merge-tree --write-tree origin/main <pr-head>"
 			export, cleanup = "Exporting the tree to `<scratchpad>/merged`", "(src: no tree export)"
