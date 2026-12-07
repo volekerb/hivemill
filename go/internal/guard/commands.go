@@ -1193,6 +1193,7 @@ var wrapOptModels = map[string]wrapOptModel{
 	"env":   {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
 	"exec":  {value: set("-a"), flag: set("-c", "-l")},
 	"nohup": {value: set(), flag: set()},
+	"heavy": {value: set(), flag: set()},
 	"timeout": {value: set("-s", "-k", "--signal", "--kill-after"),
 		flag: set("-v", "--foreground", "--preserve-status", "--verbose")},
 	"nice":   {value: set("-n", "--adjustment"), flag: set()},
