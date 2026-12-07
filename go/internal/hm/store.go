@@ -174,6 +174,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS planner_work_open ON planner_work(kind, ref) W
 CREATE TABLE IF NOT EXISTS hm_refile (task TEXT PRIMARY KEY, refile_of TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_release (task TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS hm_release_project (project TEXT PRIMARY KEY, cmd TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL, tasks TEXT NOT NULL,
+  owner_words TEXT NOT NULL, recorded_by TEXT NOT NULL, actor TEXT NOT NULL, recorded TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
