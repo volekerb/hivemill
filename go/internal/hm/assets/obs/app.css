@@ -670,7 +670,7 @@ svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .sp-waste details.poll > summary { min-height:28px; font-size:var(--t-s); }
 @media (max-width:900px) {
   .sp-limits .meter { grid-template-columns:1fr max-content; }
-  .sp-limits .meter .mbar { grid-column:1 / -1; grid-row:2; }
+  .sp-limits .meter .mbar, .sp-limits .meter .nobar { grid-column:1 / -1; grid-row:2; }
   .sp-limits .meter .sub { grid-column:1 / -1; }
 }
 .group { flex-wrap:wrap; }
