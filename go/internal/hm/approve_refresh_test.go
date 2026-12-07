@@ -242,3 +242,34 @@ func TestApprovedHeldRunRefreshFailureRetriesOnce(t *testing.T) {
 		t.Fatalf("fresh question %+v", fresh)
 	}
 }
+
+func TestApprovedRunNewHoldRetiresPriorQuestion(t *testing.T) {
+	for _, kind := range []string{"judge", "gate"} {
+		t.Run(kind, func(t *testing.T) {
+			c := newLimitHold(t)
+			c.answer(t, "owner", "approved, merge")
+			c.r.checkHeld(c.run)
+			if c.run.HeldApproval == nil {
+				t.Fatal("approval not accepted")
+			}
+			if kind == "judge" {
+				c.run.Verdicts = []Verdict{{Verdict: VerdictHold, Reasons: []string{"missing regression proof"}}}
+				c.r.judged(c.run)
+			} else {
+				c.run.LocalCI = &LocalCI{Head: c.run.Head, TimedOut: true}
+				c.r.holdGateTimeout(c.run)
+			}
+			if c.run.State != Held || c.run.HeldApproval != nil || len(c.merges) != 0 {
+				t.Fatalf("new hold retained approval or merged: %+v", c.run)
+			}
+			old, err := c.s.Ask(c.ask)
+			if err != nil || !strings.HasPrefix(old.Ref, "superseded:") {
+				t.Fatalf("prior approval still stands: %+v %v", old, err)
+			}
+			fresh := openAsk(t, c.s)
+			if fresh.Ref != heldRef(c.run) || !strings.Contains(fresh.Question, c.run.MergeHold) {
+				t.Fatalf("new hold missing from inbox: %+v", fresh)
+			}
+		})
+	}
+}
