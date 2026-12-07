@@ -49,11 +49,11 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	if err := json.Unmarshal([]byte(api), &v); err != nil {
 		t.Fatal(err)
 	}
-	if got := v.Quality.Tiles[0]; got.Label != "First-try merge rate" || got.Value != ft.Text() || !strings.Contains(got.Sub, "7 of 8 merged PRs") {
+	if got := v.Quality.Tiles[0]; got.Label != "Merged without judge rejection" || got.Value != ft.Text() || !strings.Contains(got.Sub, "7 of 8 merged PRs") {
 		t.Errorf("Quality API tile %+v, want %s", got, ft.Text())
 	}
 	_, quality := obsGet(t, h, "/quality")
-	if !strings.Contains(quality, `aria-label="First-try merge rate 88%"`) || !strings.Contains(quality, ">88%</text>") {
+	if !strings.Contains(quality, `aria-label="Merged without judge rejection 88%"`) || !strings.Contains(quality, ">88%</text>") {
 		t.Errorf("Quality gauge does not show 88%%:\n%s", quality)
 	}
 	_, home := obsGet(t, h, "/")
