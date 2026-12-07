@@ -254,11 +254,13 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	}
 	// A spec that forbids any file ("Do not edit X", "FILES: a/*.go (not b.go)") is the owner's to check: its paths are
 	// written loosely (module-relative, package names, bare names), so matching them could miss one. Fail closed.
+	// Any line that holds both a negation and a path counts, whatever its wording ("without X", "Do not delete X", "leave
+	// X alone", "except its tests", "no non-test file in X").
 	if excluded, _ := specPaths(t.Spec); len(excluded) > 0 {
 		return nil
 	}
-	for _, m := range filesLineRe.FindAllStringSubmatch(t.Spec, -1) {
-		if filesNoRe.MatchString(m[1]) {
+	for _, line := range strings.Split(t.Spec, "\n") {
+		if standingNegRe.MatchString(line) && (specPathRe.MatchString(line) || standingFileRe.MatchString(line)) {
 			return nil
 		}
 	}
@@ -277,6 +279,13 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	}
 	return sa
 }
+
+var (
+	// standingNegRe: the words a spec line forbids or carves out files with, broadly, for standingCovers to fail closed
+	standingNegRe = regexp.MustCompile(`(?i)\b(?:no|not|never|nothing|without|except|excluding|exclude|excluded|other than|leave|untouched|don't|doesn't|mustn't|non-test)\b`)
+	// standingFileRe: a bare file name with an extension (zz.go), which specPathRe misses for want of a slash
+	standingFileRe = regexp.MustCompile(`\b[\w*-]+\.[A-Za-z]\w*\b`)
+)
 
 // standingFileMatch is the strict FILES: match a standing approval needs: the entry is the path, or a glob whose `*`, `?`
 // and `[...]` never cross a `/` (path.Match). A bare directory entry covers nothing, so the owner's approval never

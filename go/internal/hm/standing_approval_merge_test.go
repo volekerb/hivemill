@@ -122,6 +122,10 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		if f.r.standingCovers(task, "pass", files) == nil {
 			t.Error("the same task without a release is covered")
 		}
+		task.Spec = standingSpec + "Rules: do not loosen any hard limit; never push to main.\n"
+		if f.r.standingCovers(task, "pass", files) == nil {
+			t.Error("a rule that names no path does not stop the approval")
+		}
 	})
 	t.Run("glob crosses a directory", func(t *testing.T) {
 		change := map[string]string{"go/internal/shlex/sub/zz.go": "package sub\n\n// zz\n"}
@@ -142,6 +146,10 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		for _, spec := range []string{
 			standingSpec + "Do not edit internal/shlex/zz.go.\n",                          // module-relative
 			"FILES: go/internal/shlex/*.go (not zz.go), go/internal/hm/assets/boss.md.\n", // bare name in FILES
+			"FILES: go/internal/shlex/*.go; without go/internal/shlex/zz.go\n",
+			standingSpec + "Do not edit go/internal/shlex/ except its tests.\n",
+			standingSpec + "Do not delete go/internal/shlex/zz.go.\n",
+			standingSpec + "Leave zz.go alone.\n",
 		} {
 			task.Spec = spec
 			if f.r.standingCovers(task, "pass", files) != nil {
