@@ -47,7 +47,7 @@ func TestAskRoundTripJudgeHoldApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// pass 1: the judge HOLD holds the run, and the planner's wake files the question
+	// pass 1: the judge HOLD holds the run; the planner wake's syncHeldAsks files the question
 	f.pass(t)
 	run = f.run(t, 1)
 	if run.State != Held || !strings.HasPrefix(run.MergeHold, "judge HOLD: ") {
@@ -124,6 +124,9 @@ func TestAskRoundTripRetryNote(t *testing.T) {
 	if got := mustGit(t, run2.Worktree, "branch", "--show-current"); got != branch {
 		t.Fatalf("worktree on %q, want %q", got, branch)
 	}
+	if _, err := os.Stat(filepath.Join(run2.Worktree, "marker.txt")); err != nil {
+		t.Fatalf("the retry lost the pushed work: %v", err)
+	}
 	kick := ""
 	for _, c := range *hc {
 		if strings.HasPrefix(c, "send "+run2.Agent+" ") {
@@ -162,11 +165,14 @@ func TestAskRoundTripT3ApproveViaBoss(t *testing.T) {
 	if err := c.r.AcceptOwnerWords("a", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.r.AskClose(c.ask, true, "approved, the owner chose a"); !errors.Is(err, ErrRefused) {
+	if err := c.r.AskClose(c.ask, true, "approved, the owner chose a"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), approve) {
 		t.Fatalf("owner words %q approved a T3 hold: %v", "a", err)
 	}
 	c.r.OwnerWords, c.r.OwnerWordsSHA = "", ""
 	c.r.Env.Actor = ""
+	if c.run, err = c.s.Run(c.run.Task); err != nil || c.run == nil { // the stored run: a refused answer writes nothing
+		t.Fatal(c.run, err)
+	}
 	c.r.checkHeld(c.run)
 	c.r.Merge(c.run)
 	if c.run.State != Held || len(c.merges) != 0 {
