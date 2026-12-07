@@ -9,6 +9,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- ci: the Python `ci/risk_tier.py`, `ci/shard.py` and `ci/shlex_golden.py` are deleted (T-2269); `ci-risk-tier` classifies tiers and `go/internal/shlex/testdata/golden.json` stays as the checked-in record. In the paused `bin/factory`, `factory task tier --classify`, the mechanical merger's tier and the fix carry-over now fail closed; a manual `factory task tier T up TX` still works. `ci/affected.py` and `ci/shard_timings.json` stay while the guard tests read them.
+
 - obs: the Overview's "Needs you" rows are told apart at a glance: held runs first, then questions, oldest first; each row leads with its task id and title, gives the reason in two lines, offers the PR as a button and the whole question behind a disclosure; a held run and its own question share a row; rows past the first eight sit behind "N more"; a line above gives the command that answers (`hivemill ask answer N`). The summary's question rows gain `ask` (the question's number), and `key`, `title` and `pr` where the text or the task gives them.
 
 - obs: the rail's Machines block shows swap in use, disk use (with a bar) and load beside free memory, from the probe placement already runs (`/api/obs/v1/summary` machines gain optional `swap_used_mb`, `disk_used_pct`, `load_1m`, `cpus`); a reading near its limit says so in words, and a reading that was not taken is left out. The session cap is shown once for the factory, and each machine shows what runs on it.

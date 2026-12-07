@@ -1889,8 +1889,9 @@ history scans still read those old blobs.
 ## Retired Python risk tier, sharder and shlex golden tools (T-2269)
 
 T-2269 deleted `ci/risk_tier.py`, `ci/shard.py` and `ci/shlex_golden.py`.
-Their tests under `tests/` were already gone (T-2274). The Go commands
-`ci-risk-tier` and `ci-shard` replace the first two. No kept `ci/*.sh`,
+Their tests under `tests/` were already gone (T-2274). The Go `ci-risk-tier`
+replaces the tier module; nothing replaces the sharder, because CI runs native
+Go tests and the Go `ci-shard` wrapper was already retired. No kept `ci/*.sh`,
 `.githooks`, workflow, `go/internal/hm` or `go/internal/citools` file ran them;
 the edits are text and rules:
 
@@ -1901,9 +1902,12 @@ the edits are text and rules:
   record; only its generator is gone.
 - The risk tier testdata README names the deleted module in words and keeps its
   provenance commit.
-- The paused `bin/factory_cli.py` loads no Python tier module: its tier
-  commands fail closed.
-- `ci/affected.py` names the retired sharder in words in its docstring; its
+- The paused `bin/factory_cli.py` loads no Python tier module. A manual
+  `factory task tier T up TX` still works; `factory task tier --classify`, the
+  mechanical merger's tier (`mech_tier`) and the fix carry-over
+  (`judge_fix_carry_walk`) fail closed with "classifier unavailable", so with
+  `risk_tiers` on, mechanical merges block and fix pushes are reviewed again.
+- `ci/affected.py` names the retired sharder in words in its docstrings; its
   code is unchanged.
 
 Left: `ci/affected.py` and `ci/shard_timings.json` stay until the guard tests

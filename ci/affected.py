@@ -251,7 +251,7 @@ _CHILD = ("import sys; sys.path.insert(0, sys.argv[1]); import affected; "
 
 
 def child(tests_dir, module):
-    """Child process of a quick run: one module through the shard.py loader; prints a result line on stdout."""
+    """Child process of a quick run: one module through the retired sharder's loader; prints a result line on stdout."""
     root = os.path.dirname(os.path.abspath(tests_dir))
     os.chdir(root)
     sys.path.insert(0, root)
@@ -313,7 +313,7 @@ def run_quick(modules, tests_dir, budget):
 
 
 def run(modules, tests_dir, budget=None):
-    """Run the modules through the shard.py loader; exit 1 on failure or on 0 tests. With a budget (seconds) this is
+    """Run the modules through the retired sharder's loader; exit 1 on failure or on 0 tests. With a budget (seconds) this is
     run_quick (hard cap, child processes); without one it runs in process, uncapped."""
     if budget is not None:
         return run_quick(modules, tests_dir, budget)
