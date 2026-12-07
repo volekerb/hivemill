@@ -279,6 +279,7 @@ type obsPage struct {
 	Machines   []string
 	Harnesses  []string
 	Now        string
+	AsOf       time.Time // when the page's data was read: the shell's "As of" line
 	Me         string
 	Portfolio  []ProjectLine
 	Sources    []sourceLine
@@ -292,10 +293,11 @@ type obsPage struct {
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
-	Head       *NowTop   // the Overview page's top, from the summary
-	HomePg     *HomePage // Home's inbox, agents, usage and shipped (obs_home.go)
-	Tab        string    // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail  // the shell's rail and the top bar's count (obs_shell.go)
+	Head       *NowTop      // the Overview page's top, from the summary
+	Decisions  *TaskActions // Task-local decisions and their recorded outcomes.
+	HomePg     *HomePage    // Home's inbox, agents, usage and shipped (obs_home.go)
+	Tab        string       // the Overview's open tab: needs, look, activity or results
+	Rail       *obsRail     // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
 	Transcript *Transcript // the session page's transcript
@@ -311,7 +313,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show"}, insightKeys...) {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show", "view", "stage"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -362,7 +364,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view"}, insightKeys...) {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view", "stage"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -590,6 +592,9 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	if req.Method == http.MethodHead {
 		return
 	}
+	if p.AsOf.IsZero() {
+		p.AsOf = time.Now()
+	}
 	if err := t.Execute(w, p); err != nil {
 		fmt.Fprintf(w, "<p>render: %s</p>", template.HTMLEscapeString(err.Error()))
 	}
@@ -605,7 +610,7 @@ func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error
 		return
 	}
 	q := req.URL.Query()
-	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), AsOf: s.now(), Me: s.r.Machine(), path: req.URL.Path,
 		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	p.Theme = pageTheme(w, req)
@@ -713,7 +718,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if s.wide {
 		redactSources(srcs)
 	}
-	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"),
+	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"), AsOf: o.Now,
 		Me: s.r.Machine(), obs: o, UsageRead: o.UsageRead, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
 		HasHub: s.hub != nil, Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
@@ -761,7 +766,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
-		p.HubPg = BuildHubPage(s.hub.Factories(req.Context(), sum))
+		p.HubPg = BuildHubPage(s.hub.Current(sum)) // never waits for a peer: the last answers, with their age
 	case "/spend", "/api/obs/spend":
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
@@ -889,6 +894,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.TermsNote = rd.notice()
 		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
+		s.taskActions(w, req, p)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
