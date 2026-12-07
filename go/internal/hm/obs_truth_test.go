@@ -21,9 +21,11 @@ import (
 // with one working run and one merge today, and a weekly cap.
 func twoProjects(t *testing.T) (*Runner, http.Handler) {
 	t.Helper()
-	r, s := summaryRunner(t)
+	// Keep the today sessions on the same calendar day, even when CI runs near midnight.
+	now := time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC)
+	r, s := summaryRunnerAt(t, now)
 	at := func(minAgo int) string {
-		return time.Now().UTC().Add(-time.Duration(minAgo) * time.Minute).Format(time.RFC3339)
+		return now.Add(-time.Duration(minAgo) * time.Minute).Format(time.RFC3339)
 	}
 	writeEvents(t, r.Log.Path,
 		ev(at(10), "task.dispatched", "T-9", "G-2", "docs", "", "", nil),
@@ -47,6 +49,7 @@ func twoProjects(t *testing.T) (*Runner, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.(*obsServer).now = func() time.Time { return now }
 	return r, h
 }
 
