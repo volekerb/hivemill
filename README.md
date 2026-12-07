@@ -73,9 +73,11 @@ The runner does the rest, with no model in the loop: the spec gate, the Stop-hoo
 
 Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions. The home is any empty directory; it needs no checkout of this repository. Python 3 is needed only for Python unittest proofs.
 
+Go is needed only to build from source: a built `hivemill` binary, its daemon and the launchd or systemd jobs that run it need no Go. On macOS, Homebrew puts go in `/opt/homebrew/bin` (Apple silicon), which may not be on PATH; build with `GOTOOLCHAIN=local` so go never downloads another toolchain. The installer uses `HIVEMILL_GO=/path/to/go` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin`, `/usr/local/go/bin`, `/usr/local/bin` or `~/.local/go/bin`, and takes the first that is Go 1.27 or newer.
+
 ```
 git clone https://github.com/volekerb/hivemill && cd hivemill/go
-go build -o ~/.local/bin/hivemill ./cmd/hivemill
+GOTOOLCHAIN=local go build -o ~/.local/bin/hivemill ./cmd/hivemill   # macOS Homebrew: /opt/homebrew/bin/go
 hivemill init --home ~/hivemill-home --noreply-email YOU@users.noreply.github.com
 export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
