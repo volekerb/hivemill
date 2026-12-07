@@ -677,10 +677,12 @@ func (r *Runner) fail(run *Run, reason string) {
 		r.reapRun(run, "failed")
 		return
 	}
-	_ = r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
-	r.repointRefiles()      // after the save: it reads the run state
+	err := r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
+	r.repointRefiles()         // after the save: it reads the run state
 	r.closeSessions(run)
-	r.reapRun(run, "failed") // a run failed from its own gate hook may end with the hook here: the next pass reaps it
+	if err == nil { // an unsaved fail leaves the run active for the next pass: its processes stay
+		r.reapRun(run, "failed") // a run failed from its own gate hook may end with the hook here: the next pass reaps it
+	}
 }
 
 // resume sends text to the same task session and starts a new round. A session whose pane has closed is relaunched by
