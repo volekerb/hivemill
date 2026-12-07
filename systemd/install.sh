@@ -88,7 +88,7 @@ done
 
 for u in "${retired[@]}"; do
   if systemctl --user is-active --quiet "$u" 2>/dev/null; then  # a loaded unit keeps running after its file is gone
-    echo "WARNING: retired unit $u is still running; stop it yourself with: systemctl --user stop $u" >&2
+    echo "NOTE: retired unit $u is still loaded from its deleted file; it runs until you stop it (systemctl --user stop $u) or reboot" >&2
   fi
   if [[ -L "$dest/$u" && ( "$(readlink "$dest/$u")" == "$src/$u" || "$(readlink -f "$dest/$u")" == "$(readlink -f "$src")/$u" ) ]]; then
     for w in "$dest"/*.wants/"$u"; do  # disable by hand: systemctl cannot disable a unit whose file is gone
