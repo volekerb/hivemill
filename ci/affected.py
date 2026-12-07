@@ -4,7 +4,7 @@
   affected.py --base origin/main [--head HEAD] [--list|--run]
 
 Reads `git diff --name-only --no-renames BASE...HEAD` and prints the module names to run, one per line, or the
-word FULL with the rule that triggered it. --run executes the selection (all modules for FULL) with the same loader as ci/shard.py
+word FULL with the rule that triggered it. --run executes the selection (all modules for FULL) with the same loader as the retired Python sharder
 (a selection above tests/_slot.py's full-run size takes a host-wide test slot). Rules, in order:
   1 tests/test_X.py -> X; tests/harness.py, tests/_slot.py, tests/stubs/** -> FULL.
   1b a tests/test_*.py deleted at HEAD (a rename is delete + add) or any change to ci/shard_timings.json also selects
@@ -13,10 +13,8 @@ word FULL with the rule that triggered it. --run executes the selection (all mod
     (test_guard_impl_coverage, test_git_env_hermetic, test_repo_hygiene, test_no_duplicate_defs, test_scrub_clean; T-1017: a bad new test module is otherwise only
     caught by main's full run). A diff touching no tests/ path does not add them. Never FULL by itself.
   2 ci/X.py -> modules mentioning "ci/X" or "X.py", plus tests/test_X.py.
-  3 bin/factory -> top-level defs whose source changed (ast, base vs head). SCHEMA, DEFAULT_CONFIG, main, db, an
-    unnamed top-level statement or a def with >= 15 call sites -> FULL; else modules mentioning a changed def name
-    (cmd_judge also "judge") as a whole word.
-  3b any other .py file also selects modules that import it (`from web.views import home`, `import web.views.home`).
+  3 every other file goes through the path and name rule; a .py file also selects modules that import it
+    (`from lib.views import home`, `import lib.views.home`).
   4 roles/** -> modules mentioning "roles/" or the role file name; docs/** and *.md -> the smoke set.
   5 smoke set (config key affected_smoke, default below) is always added; over 40% of the modules -> FULL.
 Quick mode (T-0642): `--quick` (or `--budget SECONDS`, default 120) is the role-facing form: only the
@@ -43,9 +41,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
 DEFAULT_SMOKE = "test_db_layout.py test_inbox.py test_judge.py"
 CAP = 0.40
-HUB_CALLS = 15
-FULL_DEFS = {"SCHEMA", "DEFAULT_CONFIG", "main", "db"}
-BIN = "bin/factory_cli.py"
 SHARD_TEST = "test_shard.py"
 # Whole-tree test lints (T-1017): each walks every tests/*.py (guard_impl_coverage: os.listdir(HERE); git_env_hermetic:
 # TESTS.glob/rglob) or every tracked file incl. tests/ (repo_hygiene: git ls-files; no_duplicate_defs:
@@ -186,30 +181,6 @@ def changed_defs(base_src, head_src):
     return names
 
 
-def select_bin_factory(root, base, head, tests_dir, modules):
-    base_src = git(root, "show", "%s:%s" % (base, BIN)) if _exists(root, base, BIN) else ""
-    head_src = git(root, "show", "%s:%s" % (head, BIN)) if _exists(root, head, BIN) else ""
-    try:
-        names = changed_defs(base_src, head_src)
-        calls = call_sites(head_src) if head_src else {}
-    except SyntaxError as e:
-        raise Full("rule 3: %s does not parse (%s)" % (BIN, e.msg))
-    sel = set()
-    for n in sorted(names):
-        if n == "<stmt>" or n in FULL_DEFS:
-            raise Full("rule 3: %s changed (%s)" % (n if n != "<stmt>" else "a top-level statement", BIN))
-        if calls.get(n, 0) >= HUB_CALLS:
-            raise Full("rule 3: %s has %d call sites (>= %d)" % (n, calls[n], HUB_CALLS))
-        sel |= mentions(tests_dir, modules, n, word=True)
-        if n.startswith("cmd_") and len(n) > 4:
-            sel |= mentions(tests_dir, modules, n[4:], word=True)
-    return sel
-
-
-def _exists(root, rev, path):
-    return subprocess.run(["git", "-C", root, "cat-file", "-e", "%s:%s" % (rev, path)], capture_output=True).returncode == 0
-
-
 def select(root, base, head, tests_dir=None):
     """(modules, rule note) or ('FULL', rule). Raises AffectedError on git failure."""
     tests_dir = tests_dir or os.path.join(root, "tests")
@@ -249,9 +220,6 @@ def _select(root, base, head, tests_dir, modules):
             if "test_%s.py" % x in modules:
                 sel.add("test_%s.py" % x)
             continue
-        if path == BIN:
-            sel |= select_bin_factory(root, base, head, tests_dir, modules)
-            continue
         if path.startswith("roles/"):
             sel |= mentions(tests_dir, modules, "roles/") | mentions(tests_dir, modules, os.path.basename(path))
             continue
@@ -283,7 +251,7 @@ _CHILD = ("import sys; sys.path.insert(0, sys.argv[1]); import affected; "
 
 
 def child(tests_dir, module):
-    """Child process of a quick run: one module through the shard.py loader; prints a result line on stdout."""
+    """Child process of a quick run: one module through the retired sharder's loader; prints a result line on stdout."""
     root = os.path.dirname(os.path.abspath(tests_dir))
     os.chdir(root)
     sys.path.insert(0, root)
@@ -345,7 +313,7 @@ def run_quick(modules, tests_dir, budget):
 
 
 def run(modules, tests_dir, budget=None):
-    """Run the modules through the shard.py loader; exit 1 on failure or on 0 tests. With a budget (seconds) this is
+    """Run the modules through the retired sharder's loader; exit 1 on failure or on 0 tests. With a budget (seconds) this is
     run_quick (hard cap, child processes); without one it runs in process, uncapped."""
     if budget is not None:
         return run_quick(modules, tests_dir, budget)

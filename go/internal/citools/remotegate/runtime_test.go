@@ -50,7 +50,7 @@ func runtimeFixture(t *testing.T) *fixture {
 // command timeout. Only that trusted build shares the cache: the probed project
 // steps still see the driver's isolated environment.
 var supervisorCacheOnce = sync.OnceValues(func() (string, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin/go"), "env", "GOCACHE").Output()
 	cache := strings.TrimSpace(string(out))

@@ -330,11 +330,11 @@ func (r *Runner) killCIOrphans(j *ciJob) error {
 	return nil
 }
 
-// jobEnv is cleanEnv without the caller's session identity: a queued job is started by whichever process looks next,
-// another task's gate included.
+// jobEnv is cleanEnv without the caller's factory and guard variables (session identity, push task): a queued job is
+// started by whichever process looks next, another task's gate included.
 func jobEnv() []string {
 	return slices.DeleteFunc(cleanEnv(), func(kv string) bool { // a run's marker is set by markEnv only, never inherited
-		return strings.HasPrefix(kv, "FACTORY_AGENT=") || strings.HasPrefix(kv, "FACTORY_ROLE=") ||
+		return strings.HasPrefix(kv, "FACTORY_") || strings.HasPrefix(kv, "WORKER_GUARD_") ||
 			strings.HasPrefix(kv, runMarkerVar+"=") || strings.HasPrefix(kv, runGroupsVar+"=")
 	})
 }

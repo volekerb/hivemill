@@ -25,9 +25,9 @@
     },
     "deleted sensitive file": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:SCHEMA",
-        "sensitive def bin/factory_cli.py:cmd_judge",
-        "sensitive def bin/factory_cli.py:judge_pick"
+        "sensitive def lib/merge_policy.py:SCHEMA",
+        "sensitive def lib/merge_policy.py:cmd_judge",
+        "sensitive def lib/merge_policy.py:judge_pick"
       ],
       "tier": "T3"
     },
@@ -59,13 +59,13 @@
     },
     "sensitive def": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:cmd_judge"
+        "sensitive def lib/merge_policy.py:cmd_judge"
       ],
       "tier": "T3"
     },
     "sensitive def by glob": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:judge_pick"
+        "sensitive def lib/merge_policy.py:judge_pick"
       ],
       "tier": "T3"
     },
@@ -93,15 +93,15 @@
       "reasons": [],
       "tier": "T1"
     },
-    "top-level statement in bin": {
+    "top-level statement in def file": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:<stmt>"
+        "sensitive def lib/merge_policy.py:<stmt>"
       ],
       "tier": "T3"
     },
     "unreadable sensitive file": {
       "reasons": [
-        "sensitive def bin/factory_cli.py:<unparsable>"
+        "sensitive def lib/merge_policy.py:<unparsable>"
       ],
       "tier": "T3"
     }

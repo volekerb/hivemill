@@ -74,7 +74,7 @@ func (r *Runner) blockerText(now, since time.Time, blocked []BlockedTask) string
 		_ = json.Unmarshal([]byte(b.Task.DependsOn), &deps)
 		slices.Sort(deps)
 		for _, id := range slices.Compact(deps) {
-			if t, err := r.Store.Task(id); err != nil || t.Status != "done" {
+			if r.depStatus(id) != "done" {
 				waiting[id]++
 			}
 		}
@@ -101,6 +101,9 @@ func (r *Runner) blockerText(now, since time.Time, blocked []BlockedTask) string
 // blockerState says what a blocking task is doing and for how long, with its PR; stop reports a local CI wait past a
 // limit, which `hivemill run stop` ends: the job running past gate_timeout_s, or the whole wait past ci_timeout_s.
 func (r *Runner) blockerState(id string, now time.Time) (text string, stop bool) {
+	if IsGoalDep(id) {
+		return "goal " + r.depStatus(id), false
+	}
 	run, err := r.Store.Run(id)
 	if err != nil || run == nil {
 		t, err := r.Store.Task(id)
