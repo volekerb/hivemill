@@ -674,6 +674,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	_ = r.Log.Emit("task.failed", run, Event{Data: data})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
+		r.reapRun(run, "failed")
 		return
 	}
 	_ = r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass

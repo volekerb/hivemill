@@ -276,3 +276,26 @@ func TestReapNothingRecordedReturnsAtOnce(t *testing.T) {
 		t.Fatalf("groups files kept: %v", files)
 	}
 }
+
+func TestReapLockedByOtherProcessKeepsGroups(t *testing.T) {
+	r, _ := reapRunner(t)
+	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordGroup(r.procFile("T-0001"), 999999); err != nil {
+		t.Fatal(err)
+	}
+	unlock, ok := lockReap(r.procDir(), "T-0001") // another process reaping the task holds its lock
+	if !ok {
+		t.Fatal("lock not taken")
+	}
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
+	if _, err := os.Stat(r.procFile("T-0001")); err != nil {
+		t.Fatalf("groups file taken while another reap held the lock: %v", err)
+	}
+	unlock()
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
+	if files, _ := filepath.Glob(r.procFile("T-0001") + "*"); len(files) != 0 {
+		t.Fatalf("groups files kept after the lock was released: %v", files)
+	}
+}

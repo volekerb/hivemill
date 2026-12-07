@@ -115,14 +115,23 @@ func (r *Runner) reapRun(run *Run, why string) {
 	if run == nil || run.Task == "" || !reapable(run.State) {
 		return
 	}
+	file := r.procFile(run.Task)
+	if had, _ := filepath.Glob(file + "*"); len(had) == 0 {
+		return // nothing was ever recorded for the task
+	}
 	if _, busy := r.reaping.LoadOrStore(run.Task, true); busy {
 		return // this process reaps the task already; the next pass takes what it left
 	}
-	file := r.procFile(run.Task)
+	unlock, locked := lockReap(r.procDir(), run.Task)
+	if !locked {
+		r.reaping.Delete(run.Task)
+		return // another process (a command run by hand, the daemon) reaps the task; the next pass takes what it left
+	}
+	release := func() { unlock(); r.reaping.Delete(run.Task) }
 	_ = os.Rename(file, fmt.Sprintf("%s.%d.reaping", file, time.Now().UnixNano()))
 	taken, _ := filepath.Glob(file + ".*.reaping")
 	if len(taken) == 0 {
-		r.reaping.Delete(run.Task)
+		release()
 		return
 	}
 	groups := map[int]bool{}
@@ -142,13 +151,17 @@ func (r *Runner) reapRun(run *Run, why string) {
 		for _, f := range taken {
 			_ = os.Remove(f)
 		}
-		r.reaping.Delete(run.Task)
+		release()
 	}
 	if len(groups) == 0 && wt == "" { // nothing recorded and no worktree here: no process table scan, no grace
 		done()
 		return
 	}
-	found := reapTargets(run.Task, groups, wt)
+	found, err := reapTargets(run.Task, groups, wt)
+	if err != nil { // the process table could not be read: keep the taken files, the next pass scans again
+		release()
+		return
+	}
 	if len(found) == 0 {
 		done()
 		return
@@ -168,19 +181,30 @@ func (r *Runner) reapRun(run *Run, why string) {
 }
 
 // reapFinish waits up to grace for the SIGTERMed targets to end, sends SIGTERM to a marked process that appeared
-// meanwhile (a child forked on the way out), SIGKILLs what is left and logs run.reaped.
+// meanwhile in a recorded group (a child forked on the way out), SIGKILLs what is left and logs run.reaped. A new process
+// that matches by cwd alone is left alone: it may belong to a new attempt of the task in the same worktree.
 func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string, found map[int]string, failed []string, grace time.Duration) {
 	var left map[int]string
-	for end := time.Now().Add(grace); ; time.Sleep(100 * time.Millisecond) {
-		left = reapTargets(run.Task, groups, wt)
+	scanFailed := false
+	for end := time.Now().Add(grace); ; time.Sleep(reapPoll) {
+		now, err := reapTargets(run.Task, groups, wt)
+		left = map[int]string{}
 		fresh := map[int]string{}
-		for pid, how := range left {
-			if _, ok := found[pid]; !ok {
-				fresh[pid], found[pid] = how, how
+		if err != nil { // nothing is signalled on a failed scan: a listed pid may have been reused
+			if !scanFailed {
+				failed = append(failed, "scan: "+err.Error())
+			}
+			scanFailed = true
+		}
+		for pid, how := range now {
+			if _, ok := found[pid]; ok {
+				left[pid] = how
+			} else if how == "group" {
+				left[pid], fresh[pid], found[pid] = how, how, how
 			}
 		}
 		failed = append(failed, signalTargets(fresh, syscall.SIGTERM)...)
-		if len(left) == 0 || !time.Now().Before(end) {
+		if (err == nil && len(left) == 0) || !time.Now().Before(end) {
 			break
 		}
 	}
@@ -221,10 +245,10 @@ func signalTargets(targets map[int]string, sig syscall.Signal) []string {
 // reapTargets lists the live processes of task's run: in a recorded group, or with a cwd inside wt (wt "" = no cwd
 // scan), and carrying HIVEMILL_RUN=<task>/. The value says what matched (group or cwd). This process, its ancestors and
 // its process group are never listed.
-func reapTargets(task string, groups map[int]bool, wt string) map[int]string {
+func reapTargets(task string, groups map[int]bool, wt string) (map[int]string, error) {
 	procs, err := listProcs()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	byPID := map[int]procInfo{}
 	for _, p := range procs {
@@ -261,7 +285,24 @@ func reapTargets(task string, groups map[int]bool, wt string) map[int]string {
 			out[p.pid] = how
 		}
 	}
-	return out
+	return out, nil
+}
+
+// reapPoll is how often a reap in its grace checks whether its targets have ended.
+const reapPoll = 250 * time.Millisecond
+
+// lockReap takes the task's reap lock (procs/<task>.lock), so two processes never reap one task at once. It returns
+// false when another process holds it. The returned func releases it.
+func lockReap(dir, task string) (func(), bool) {
+	f, err := os.OpenFile(filepath.Join(dir, task+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	return func() { _ = f.Close() }, true // closing the file releases the lock
 }
 
 // markedEnv reports whether an environment (one entry per element) carries the marker of a run of task.

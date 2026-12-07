@@ -264,11 +264,10 @@ func (r *Runner) startCIJob(j *ciJob) error {
 	default:
 		env, run := jobEnv(), (*Run)(nil)
 		if j.Main == "" && j.Task != "" { // a run's job carries its marker; its session (its own group) is reaped when the run ends
-			run = &Run{Task: j.Task} // the reap matches the task; the round only names it
-			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil {
-				run = stored
+			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil && !reapable(stored.State) {
+				run = stored // a job of a run that has ended, or has no row, is not marked: no reap would wait for it
+				env = r.markEnv(run, env)
 			}
-			env = r.markEnv(run, env)
 		}
 		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)

@@ -87,7 +87,7 @@ func run(timeout time.Duration, dir, input string, env []string, argv ...string)
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Start()
 	if err == nil {
-		recordGroupFromEnv(env, cmd.Process.Pid) // a run's command: its group is reaped when the run ends (reap.go)
+		recordGroupFromEnv(cmd.Environ(), cmd.Process.Pid) // a run's command: its group is reaped when the run ends (reap.go)
 		err = cmd.Wait()
 	}
 	if ctx.Err() == context.DeadlineExceeded {
