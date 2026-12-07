@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"factory/go/internal/guard"
 )
 
 // The Go port of judge_ci_gate=none (docs/judge-ci-gate.md, "Go runner"): the project has no PR checks to read, so its
@@ -228,9 +230,10 @@ const withheldLine = "[line withheld by the public-text guard]"
 var tailGuard = (*Runner).guardText
 
 // publicTail is the part of the gate log tail that may go on the PR. A tail the guard passes goes as it is. A tail it
-// refuses is checked line by line (it is at most localCITailLines lines), each refused line is replaced by withheldLine,
-// and the result goes only if the guard passes it as a whole. A Private tail, a guard that cannot run, or a private-key
-// hit gives nothing: the guard flags only a key's BEGIN line, so withholding that line would post the key body.
+// refuses for owner terms or identity rules alone (who and where) is checked line by line (it is at most
+// localCITailLines lines), each refused line is replaced by withheldLine, and the result goes only if the guard passes
+// it as a whole. A Private tail, a guard that cannot run, a guard error, a token or key hit, or a private-key marker
+// gives nothing: a secret may span lines that the guard does not flag on their own (a key body, a wrapped token).
 func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if c.Private {
 		return "", false
@@ -243,7 +246,7 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	if rc == 0 {
 		return c.Tail, true
 	}
-	if rc != 1 || blockHit(out) || keyMarker(c.Tail) { // rc 1 is hits; any other code is a guard error
+	if !identityHitsOnly(rc, out) || keyMarker(c.Tail) {
 		return "", false
 	}
 	lines := strings.Split(c.Tail, "\n")
@@ -256,7 +259,7 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 			continue
 		}
 		if rc, out := tailGuard(r, args, l); rc != 0 {
-			if rc != 1 || blockHit(out) {
+			if !identityHitsOnly(rc, out) {
 				return "", false
 			}
 			lines[i] = withheldLine
@@ -273,15 +276,14 @@ func (r *Runner) publicTail(c *LocalCI) (string, bool) {
 	return tail, true
 }
 
-// blockHit reports whether the guard output names a hit that starts a multi-line block (a private key), whose other
-// lines the guard does not flag on their own.
-func blockHit(out string) bool {
-	for _, ln := range strings.Split(out, "\n") {
-		if id, _, _ := strings.Cut(ln, " "); id == "private-key" {
-			return true
-		}
+// identityHitsOnly reports whether a guard run refused its text for owner-term or identity hits alone. Exit 1 with no
+// hit line is a guard error, and any token or key hit is a secret: neither may be redacted line by line.
+func identityHitsOnly(rc int, out string) bool {
+	if rc != 1 {
+		return false
 	}
-	return false
+	owner, secrets := guard.CIHitParts(out)
+	return owner && !secrets
 }
 
 // keyMarker reports whether the text holds a private-key block marker, such as the END line of a key whose BEGIN line

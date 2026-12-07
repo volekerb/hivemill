@@ -50,7 +50,7 @@ func TestPostLocalCIRedactedStillFailsLeftOut(t *testing.T) {
 	tailGuard = func(_ *Runner, _ []string, text string) (int, string) {
 		seen = append(seen, text)
 		if strings.Contains(text, "\n") || strings.Contains(text, "zz-bad") {
-			return 1, "1 hits\n"
+			return 1, "owner-term line 1 zz-***\n1 hits\n"
 		}
 		return 0, "0 hits\n"
 	}
@@ -129,7 +129,7 @@ func TestPostLocalCIRedactGuardErrorLeftOut(t *testing.T) {
 	// the whole tail has hits, then the guard fails to run on a line: no line is posted
 	tailGuard = func(_ *Runner, _ []string, text string) (int, string) {
 		if strings.Contains(text, "\n") {
-			return 1, "1 hits\n"
+			return 1, "owner-term line 2 zz-***\n1 hits\n"
 		}
 		if strings.Contains(text, "zz-error") {
 			return 2, ""
@@ -140,5 +140,15 @@ func TestPostLocalCIRedactGuardErrorLeftOut(t *testing.T) {
 	f.r.postLocalCI(f.run)
 	if len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) || strings.Contains(f.comments[0], "zz-ok-line") {
 		t.Fatalf("a guard error leaves the whole tail out: %q", f.comments)
+	}
+}
+
+func TestPostLocalCIRedactSecretHitLeftOut(t *testing.T) {
+	f := redactFake(t)
+	// a token rule hit: a secret may wrap onto lines the guard does not flag, so no line goes out
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 1, Tail: "zz-ok-line\napi_tok" + "en = zQ9x" + "W4mK7pL2vN8rT5wY1bC6dF3gH0jAs8Ek2Rt\nzz-wrap"}
+	f.r.postLocalCI(f.run)
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], leftOut) || strings.Contains(f.comments[0], "zz-ok-line") {
+		t.Fatalf("a secret hit leaves the whole tail out: %q", f.comments)
 	}
 }
