@@ -89,6 +89,7 @@ func TestSettingsPostFormsCarryOnlyNavigationQuery(t *testing.T) {
 }
 
 func TestSettingsLimitsSaveAndErrorRetainContext(t *testing.T) {
+	t.Parallel()
 	for _, context := range []string{"project=www&days=30&theme=dark", "project=www&from=2026-11-01&to=2026-11-07&theme=light"} {
 		t.Run(context, func(t *testing.T) {
 			c := newConsoleRig(t)
@@ -132,6 +133,7 @@ func TestSettingsLimitsSaveAndErrorRetainContext(t *testing.T) {
 }
 
 func TestSettingsAgentConfirmationRetainsContext(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	const context = "project=www&from=2026-11-01&to=2026-11-07&theme=dark"
@@ -167,6 +169,7 @@ func TestSettingsAgentConfirmationRetainsContext(t *testing.T) {
 }
 
 func TestSettingsNavigationCannotAuthorizeOrRescopeWrites(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing-session", "stale-session", "bad-csrf", "cross-origin", "owner-only"} {
 		t.Run(kind, func(t *testing.T) {
 			c := newConsoleRig(t)
@@ -211,6 +214,7 @@ func TestSettingsNavigationCannotAuthorizeOrRescopeWrites(t *testing.T) {
 }
 
 func TestSettingsConfirmationStillRequiresLiveSessionAndBodyCSRF(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"expired-session", "bad-csrf"} {
 		t.Run(kind, func(t *testing.T) {
 			c := newConsoleRig(t)
