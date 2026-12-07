@@ -386,10 +386,10 @@ func (r *Runner) readSweep() (*prSweep, error) {
 }
 
 // specDefectFail: the run failed on a proof that cannot pass as written, so the planner repairs the acceptance and retries
-// the task on the same PR. The reason must name the spec defect and the gate must have classified one (SpecDefect is the
-// trusted record; proof output alone can contain the words).
+// the task on the same PR. Only the reason kind fail records counts: the words "spec defect:" in a reason can come from
+// proof output or from a classification the head has moved past, and runs saved before the kind existed have none.
 func specDefectFail(run *Run) bool {
-	return run != nil && run.State == Failed && run.SpecDefect != "" && strings.Contains(run.FailReason, specDefect)
+	return run != nil && run.State == Failed && run.FailKind == reasonSpecDefect
 }
 
 // specDefectGrace is spec_defect_grace in hours: off is 0, and more than a year is a year (no Duration overflow).

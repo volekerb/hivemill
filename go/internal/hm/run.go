@@ -659,6 +659,10 @@ func (r *Runner) fail(run *Run, reason string) {
 		reason += "; " + defect // a stall's reason does not quote the block
 	}
 	run.State, run.Outcome, run.FailReason, run.Ended = Failed, "failed", reason, nowISO()
+	run.FailKind = ""
+	if defect != "" {
+		run.FailKind = reasonSpecDefect
+	}
 	run.HookStarted = ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-fail", truncate(reason, 900))
