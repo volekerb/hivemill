@@ -52,33 +52,54 @@ func cursorDeny(out []byte) bool {
 	return bytes.HasPrefix(first, []byte(`{"permission": "deny"`))
 }
 
-// misplacedMode is true when the guard arguments hold a mode flag (--cursor-adapter, --boss-inbox) before any `--`
-// at a place HookMain does not read it: HookMain reads one only first or right after a leading --py-hook PATH. A mode
-// flag further on silently fell back to Claude hook mode, where a Cursor payload without tool_name was allowed with
-// exit 0 (T-2332); such a call now blocks instead.
-func misplacedMode(args []string) bool {
-	at := 0
+// modeAt is the index where HookMain reads a mode flag (--cursor-adapter, --boss-inbox): first, or right after a
+// leading --py-hook PATH.
+func modeAt(args []string) int {
 	if len(args) >= 2 && args[0] == "--py-hook" {
-		at = 2
+		return 2
 	}
+	return 0
+}
+
+// misplacedMode is true when the guard arguments hold a mode flag, or a spelling of one (--cursor-adapter=1), anywhere
+// HookMain does not read it, `--` included: HookMain has no end of options. A mode flag further on silently fell back
+// to Claude hook mode, where a Cursor payload without tool_name was allowed with exit 0 (T-2332).
+func misplacedMode(args []string) bool {
+	at := modeAt(args)
 	for i, a := range args {
-		if a == "--" {
-			return false
-		}
-		if (a == "--cursor-adapter" || a == "--boss-inbox") && i != at {
-			return true
+		if strings.HasPrefix(a, "--cursor-adapter") || strings.HasPrefix(a, "--boss-inbox") {
+			if i != at || (a != "--cursor-adapter" && a != "--boss-inbox") {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// hookMain runs the guard, blocking a call whose mode flag HookMain would not read.
-func hookMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// cursorPayload is true for a Cursor hook payload (a JSON object with a command and no tool_name). Claude hook mode
+// allows any object without tool_name, so one without --cursor-adapter was allowed with exit 0 unjudged (T-2332).
+func cursorPayload(raw []byte) bool {
+	var data map[string]any
+	if json.Unmarshal(raw, &data) != nil {
+		return false
+	}
+	_, tool := data["tool_name"]
+	_, command := data["command"]
+	return !tool && command
+}
+
+// hookMain runs the guard, blocking a call whose mode flag HookMain would not read, or a Cursor payload in Claude hook
+// mode.
+func hookMain(args []string, raw []byte, stdout, stderr io.Writer) int {
 	if misplacedMode(args) {
 		fmt.Fprintln(stderr, "hivemill guard: blocked: --cursor-adapter and --boss-inbox go first, right after --home DIR")
 		return 2
 	}
-	return guard.HookMain(args, stdin, stdout, stderr)
+	if at := modeAt(args); (len(args) <= at || args[at] != "--cursor-adapter") && cursorPayload(raw) {
+		fmt.Fprintln(stderr, "hivemill guard: blocked: a Cursor payload (command, no tool_name) needs --cursor-adapter --event EVENT")
+		return 2
+	}
+	return guard.HookMain(args, bytes.NewReader(raw), stdout, stderr)
 }
 
 // runGuard is the guard run of cmdGuard, its output written to stdout as it is.
@@ -104,17 +125,16 @@ func runGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 		fmt.Fprintln(stderr, "hivemill guard: blocked: App Store release refused: the owner has not answered release build N for this build")
 		return 2
 	}
-	stdin = bytes.NewReader(raw)
 	guard.SetLiveHome(home)
 	for _, a := range rest {
 		if a == "--py-hook" {
-			return hookMain(rest, stdin, stdout, stderr)
+			return hookMain(rest, raw, stdout, stderr)
 		}
 	}
 	// The repo layout under the home: the checkout the hook belongs to is the home (its ci/scrub_allowlist.txt for a
 	// push check). The shell shim is only a checkout marker; HookMain never executes it.
 	py := filepath.Join(home, "roles", "hooks", "worker-guard")
-	return hookMain(append([]string{"--py-hook", py}, rest...), stdin, stdout, stderr)
+	return hookMain(append([]string{"--py-hook", py}, rest...), raw, stdout, stderr)
 }
 
 // releaseRefused is true for a Bash call that submits or releases to the App Store while the home's DB holds no owner

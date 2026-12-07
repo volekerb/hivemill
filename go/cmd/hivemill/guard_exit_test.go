@@ -125,9 +125,28 @@ func TestGuardBlockedExitMisplacedMode(t *testing.T) {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2 and blocked", c.args, code, out, errs)
 		}
 	}
-	// A mode flag after `--` is command text, not a mode: the Bash payload is still judged and blocked.
-	if code, _, errs := guardRun(t, blockedBash, "--home", home, "--role", "coder", "--", "x", "--boss-inbox"); code != 2 || !strings.Contains(errs, "blocked") {
-		t.Errorf("-- --boss-inbox: exit %d, stderr %q; want 2 and blocked", code, errs)
+	// HookMain has no end of options, so a mode flag after `--` or a spelling of one falls back to Claude hook mode too.
+	for _, args := range [][]string{
+		{"--role", "coder", "--", "--cursor-adapter", "--event", "beforeShellExecution"},
+		{"--", "--cursor-adapter"},
+		{"--cursor-adapter=1", "--event", "beforeShellExecution"},
+	} {
+		code, out, errs := guardRun(t, cursorBlocked, append([]string{"--home", home}, args...)...)
+		if code != 2 || !strings.Contains(errs, "blocked") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2 and blocked", args, code, out, errs)
+		}
+	}
+}
+
+// A Cursor payload (a command, no tool_name) without --cursor-adapter was allowed unjudged in Claude hook mode.
+func TestGuardBlockedExitCursorPayloadNoMode(t *testing.T) {
+	home := guardExitEnv(t)
+	for _, mode := range [][]string{{"--role", "coder"}, {"--hq"}} {
+		args := append([]string{"--home", home}, mode...)
+		code, out, errs := guardRun(t, `{"command":"sudo id","cwd":"/tmp"}`, args...)
+		if code != 2 || !strings.Contains(errs, "blocked") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2 and blocked", mode, code, out, errs)
+		}
 	}
 }
 
@@ -140,7 +159,10 @@ func TestGuardBlockedExitMisplacedModeParse(t *testing.T) {
 		{[]string{"--py-hook", "/p", "--cursor-adapter", "--role", "coder"}, false},
 		{[]string{"--py-hook", "/p", "--boss-inbox"}, false},
 		{[]string{"--py-hook", "/p", "--role", "coder"}, false},
-		{[]string{"--role", "coder", "--", "x", "--boss-inbox"}, false},
+		{[]string{"--role", "coder", "--", "x"}, false},
+		{[]string{"--role", "coder", "--", "x", "--boss-inbox"}, true},
+		{[]string{"--cursor-adapter=1", "--role", "coder"}, true},
+		{[]string{"--py-hook", "/p", "--boss-inbox=x"}, true},
 		{[]string{"--py-hook", "/p", "--role", "coder", "--cursor-adapter"}, true},
 		{[]string{"--role", "coder", "--boss-inbox"}, true},
 		{[]string{"--cursor-adapter", "--boss-inbox"}, true},
