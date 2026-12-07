@@ -187,6 +187,17 @@ func TestRefileReusesBranchAndPR(t *testing.T) {
 		t.Errorf("gh calls %v, body %q", f.calls, f.inputs)
 	}
 
+	var created, edited int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id=? AND action='pr-create'`, id).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id=? AND action='pr-edit'`, id).Scan(&edited); err != nil {
+		t.Fatal(err)
+	}
+	if created != 0 || edited != 1 {
+		t.Fatalf("adopted PR audit: create=%d edit=%d", created, edited)
+	}
+
 	// the old task's PR is the new run's now: no sweep closes it
 	r.sweepPRs()
 	if c := f.did("close"); len(c) != 0 {
