@@ -104,7 +104,9 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 			t.Fatalf("go build -buildvcs=false: %v\n%s", err, out)
 		}
 	}
-	meta, err := exec.Command(goBin, "version", "-m", bin).CombinedOutput()
+	vm := exec.Command(goBin, "version", "-m", bin)
+	vm.Env = append(slices.Clone(env), "GOTOOLCHAIN=local")
+	meta, err := vm.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go version -m: %v\n%s", err, meta)
 	}

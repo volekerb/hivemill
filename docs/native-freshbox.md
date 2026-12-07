@@ -59,9 +59,8 @@ factory database or invoking Git, Python, or Go. Checkout builds report `dev`
 and the first twelve characters of the embedded Git revision when available;
 modified source builds also report `modified`. Module builds report their
 embedded module version. A build without a Git revision reports
-`(git unknown)`. `hivemill dev (git unknown)` identifies no release;
-`hivemill v1.2.3 (git unknown)`, from a `go install` of a tagged module,
-still identifies that module version. The revision comes only from the
+`(git unknown)`, for example `hivemill dev (git unknown)`; it identifies no
+release. Build from a checkout (`go build ./cmd/hivemill`) to get a revision. The revision comes only from the
 executable's build info (as `go version -m` shows it), never from the current
 checkout's HEAD or `VERSION` file, which may differ from the installed binary.
 On a worker, `--version` never forwards to the coordinator: it reports the
