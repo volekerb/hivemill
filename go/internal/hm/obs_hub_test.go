@@ -284,7 +284,6 @@ func TestHubKeepsTheLastGoodAnswerAndMarksEachPeer(t *testing.T) {
 }
 
 func TestHubPageOnAFactoryAndAlone(t *testing.T) {
-	t.Parallel()
 	peer := peerServer(t, "Pilot", nil, nil)
 	r, s := summaryRunner(t)
 	h0, _ := r.ObsHandler()
