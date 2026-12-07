@@ -26,6 +26,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
 - [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
+- [releases/v0.6.0-readiness.md](releases/v0.6.0-readiness.md): v0.6.0 readiness checks, with the fresh-install test and the same steps by hand.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 
 ### Legacy pipeline (paused)
@@ -156,6 +157,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [testing.md](testing.md): local = fast checks, CI = full; the policy for coder, reviewer and QA.
 - [test-cgroups.md](test-cgroups.md): per-run cgroup caps for `factory test` and the user unit the owner installs.
 - [cli-layout.md](cli-layout.md): why `bin/factory` is a stub and the CLI code lives in `bin/factory_cli.py`.
+- [roles.md](roles.md): the old factory CLI calls under `roles/` and the `hivemill` command that replaces each, or why none does.
 - [coder-rules.md](coder-rules.md): the quality bar coders work to.
 - [review-rules.md](review-rules.md): rules that keep reviewer, QA and judge verdicts evidence-based.
 - [review-workflow.md](review-workflow.md): the multi-angle review used on risky PRs.

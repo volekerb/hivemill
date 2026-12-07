@@ -254,20 +254,21 @@ func (f ObsFilter) onMachine(m string) bool { return f.Machine == "" || m == f.M
 
 // ObsSession is one agent session: its role, model, harness, machine, time span, $ and tokens.
 type ObsSession struct {
-	ID        string    `json:"id"`
-	TaskKey   string    `json:"task_key,omitempty"`
-	Project   string    `json:"project,omitempty"`
-	Role      string    `json:"role"`
-	Model     string    `json:"model,omitempty"`
-	Effort    string    `json:"effort,omitempty"`
-	Harness   string    `json:"harness"`
-	Machine   string    `json:"machine"` // where it ran: its task's placement, else Origin
-	Origin    string    `json:"-"`       // the machine whose log it is in
-	Start     string    `json:"start"`
-	End       string    `json:"end,omitempty"` // the last session.ended line
-	Usage     SessUsage `json:"usage"`
-	CostKnown bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
-	Events    []Event   `json:"-"`
+	ID             string    `json:"id"`
+	TaskKey        string    `json:"task_key,omitempty"`
+	Project        string    `json:"project,omitempty"`
+	Role           string    `json:"role"`
+	Model          string    `json:"model,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"` // where it ran: its task's placement, else Origin
+	Origin         string    `json:"-"`       // the machine whose log it is in
+	OriginConflict bool      `json:"-"`       // more than one factory log uses this session ID
+	Start          string    `json:"start"`
+	End            string    `json:"end,omitempty"` // the last session.ended line
+	Usage          SessUsage `json:"usage"`
+	CostKnown      bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
+	Events         []Event   `json:"-"`
 }
 
 // ObsTask is one task of one factory: its scoreboard row, sessions and events. Task ids are per factory DB, so the
@@ -340,7 +341,21 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 	openAsk := map[string][2]string{} // machine/id -> machine, project
 	placed, run := placements(evs)
 	inFilter := map[string]bool{} // writer/task with a line on the filter's machine
+	// Provenance must see every writer, including those hidden by view filters.
+	sessionOrigins := map[string]struct {
+		writer   string
+		conflict bool
+	}{}
 	for i, e := range evs {
+		if e.Session != "" && !strings.HasPrefix(e.Event, "ask.") {
+			origin, seen := sessionOrigins[e.Session]
+			if seen {
+				origin.conflict = origin.conflict || origin.writer != e.Machine
+			} else {
+				origin.writer = e.Machine
+			}
+			sessionOrigins[e.Session] = origin
+		}
 		if e.TaskID != "" && e.Event != upstreamFiledEvent && !strings.HasPrefix(e.Event, "ask.") && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
 			inFilter[TaskKey(e.Machine, e.TaskID)] = true
 		}
@@ -404,7 +419,7 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		s := o.Sessions[e.Session]
 		if s == nil {
 			s = &ObsSession{ID: e.Session, Role: e.Role, Harness: e.Harness, Machine: e.Machine, Origin: origin,
-				Start: e.TS}
+				Start: e.TS, OriginConflict: sessionOrigins[e.Session].conflict}
 			o.Sessions[e.Session] = s
 		}
 		s.Events = append(s.Events, e)
