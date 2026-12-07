@@ -191,7 +191,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	cmd := strings.Join(args[:min(2, len(args))], " ")
 	if need != "" && args[0] == "project" {
-		cmd = strings.Join(args, " ") // the owner must see which project and what its gate becomes
+		cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
 	}
 	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
 	if need != "" { // ask answer alerts by itself

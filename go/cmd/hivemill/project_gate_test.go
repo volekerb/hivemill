@@ -131,3 +131,61 @@ func TestProjectGateEvent(t *testing.T) {
 		t.Errorf("%s", got[0])
 	}
 }
+
+// Shell payloads belong to the gate-change audit, not the owner notification feed.
+func TestProjectGateAlertOmitsPayload(t *testing.T) {
+	c, home, _ := gateHome(t)
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES('boss','boss','live')"); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("config", "alert_cmd", "true")
+	t.Setenv("FACTORY_AGENT", "boss")
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	c.run(`{"session_id":"sid-1","hook_event_name":"UserPromptSubmit","prompt":"change the gate of www"}`, "boss", "hook")
+	const payload = "echo synthetic-private-payload"
+	c.ok("project", "gate", "www", "--gate", payload, "--owner-words", "change the gate of www")
+	b, err := os.ReadFile(filepath.Join(home, "logs", "alerts.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "hivemill project gate www") || strings.Contains(string(b), payload) {
+		t.Fatalf("unexpected owner alert: %s", b)
+	}
+	found := false
+	err = filepath.WalkDir(home, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() != "events.jsonl" {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if !strings.Contains(line, `"boss.owner_words"`) {
+				continue
+			}
+			found = true
+			if strings.Contains(line, payload) || !strings.Contains(line, `"command":"project gate www"`) {
+				t.Errorf("unexpected approval audit: %s", line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("missing owner approval audit")
+	}
+	if got := gateOf(t, home); got != payload {
+		t.Fatalf("gate payload changed: %q", got)
+	}
+}
