@@ -126,3 +126,39 @@ func TestLintKeepsLiteralAngleExpectations(t *testing.T) {
 		}
 	}
 }
+
+func TestLintPinnedText(t *testing.T) {
+	const repo = "testdata/pinned"
+	const pin = "go/internal/guard/contracts_test.go:8"
+	const gone = `1. old calls gone - cmd:git grep -lE 'bin/factory|\bfactory (task|spawn)\b' -- roles/lead.md | wc -l | grep -x 0 => exit 0`
+	for _, c := range []struct {
+		name, spec, acceptance, want string
+	}{
+		{"T-2292 shape", "Rewrite the calls.\nDo NOT edit go/internal/guard, ci/guard_corpus.json or roles/settings.", gone, pin},
+		{"fixed string", "do not change internal/guard.", "1. x - cmd:grep -cF 'factory spawn coder' roles/lead.md => 0", pin},
+		{"basic regexp", "Never touch the guard package.", `1. x - cmd:grep -c 'zz\|spawn coder' roles/lead.md => 0`, pin},
+		{"FILES exclusion", "FILES: roles/lead.md (not go/internal/guard).", gone, pin},
+		{"passive", "go/internal/guard/ must not be edited.", gone, pin},
+		{"no exclusion", "Rewrite the calls.\nFILES: roles/lead.md", gone, ""},
+		{"not pinned", "Do not edit go/internal/guard.", "1. x - cmd:grep -c 'old wording' roles/lead.md => 0", ""},
+		{"piped grep", "Do not edit go/internal/guard.", "1. x - cmd:git diff | grep -c 'factory spawn' => 0", ""},
+		{"other path excluded", "Do not edit roles/settings.", gone, ""},
+		{"only non-test files", "Do NOT edit any non-test file in go/internal/guard.", gone, ""},
+		{"outside", "Do not change anything outside go/internal/guard.", gone, ""},
+		{"test listed in FILES", "Do not edit go/internal/guard.\nFILES: roles/lead.md, go/internal/guard/*_test.go.", gone, ""},
+		{"FILES test listed after a negated clause", "Do not edit go/internal/guard.\nFILES: no docs; internal/guard.", gone, ""},
+		{"except its tests", "Do not edit go/internal/guard except its tests.", gone, ""},
+		{"passive names another subject", "Move text out of go/internal/guard and generated files must not be edited.", gone, ""},
+		{"quoted substitution", "Do not edit go/internal/guard.", `1. x - cmd:test "$(grep -c 'factory spawn coder' roles/lead.md)" = 0 => exit 0`, pin},
+		{"rg valued flag", "Do not edit go/internal/guard.", "1. x - cmd:rg -g '*.md' 'factory spawn' roles => exit 1", pin},
+		{"word anchors", "Do not edit go/internal/guard.", `1. x - cmd:grep -c '\<spawn\>' roles/lead.md => 0`, pin},
+	} {
+		p := PinnedTextProblems(c.spec, c.acceptance, repo)
+		switch {
+		case c.want == "" && len(p) != 0:
+			t.Errorf("%s: want clean, got %v", c.name, p)
+		case c.want != "" && (len(p) != 1 || !strings.Contains(p[0], c.want) || !strings.Contains(p[0], "editing go/internal/guard")):
+			t.Errorf("%s: got %v, want %s", c.name, p, c.want)
+		}
+	}
+}
