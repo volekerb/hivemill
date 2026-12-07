@@ -205,6 +205,7 @@ func lintRejectsRunnableProse(t *testing.T) {
 		"TestBossMerge (subtests): boss merge without a review refused; merge with one passes",
 		"go test ./internal/hm/ (the merge tests)",
 		"TestBossMerge refuses a merge without a review",
+		"TestBossMerge -count=1",
 		"Boss merge refuses a merge without a review",
 		"merge refused, review needed",
 		"pnpm test 'unclosed",
@@ -226,7 +227,7 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 	for _, proof := range []string{"pnpm test", "pnpm --filter web test", "npm run test -- --run", "tests/test_x.py",
 		"./scripts/test.sh --all", "CI=1 pnpm test", "go test ./internal/hm/ -run 'Test(Lint|Gate)'", "(cd web && pnpm test)",
 		"go test $(go list ./internal/...)", "Rscript tests/run.R", "[ -x build/app ] && build/app --selftest",
-		"$PYTHON -m pytest tests/", "make test SUITES=unit,"} {
+		"$PYTHON -m pytest tests/", "make test SUITES=unit,", "R CMD check pkg", "Rscript runtests"} {
 		if p := RunnableTestProblems("1. x - test:"+proof, goRepo(t)); len(p) != 0 {
 			t.Errorf("%q: %v", proof, p)
 		}

@@ -213,13 +213,15 @@ func testProofProblem(proof string, pyTests int) string {
 			"write the proof as the project's test command (test:pnpm test) or as cmd:", p)
 	case len(f) == 1:
 		return ""
+	case goTestNameRe.MatchString(strings.TrimRight(f[0], ":,")):
+		return fmt.Sprintf("test:%s starts with a Go test name, which is not a command, so the gate cannot run it: %s", p, suggest)
 	case proseWords(f):
 		return fmt.Sprintf("test:%s is prose, not a command, a path or a test id, so the gate cannot run it: %s", p, suggest)
 	}
 	if bash, err := exec.LookPath("bash"); err == nil {
 		if out, err := exec.Command(bash, "-n", "-c", p).CombinedOutput(); err != nil {
 			what := "is a shell syntax error"
-			if strings.ContainsAny(p, "()") {
+			if strings.Contains(string(out), "`('") || strings.Contains(string(out), "`)'") {
 				what = "has parenthesised text, a shell syntax error"
 			}
 			return fmt.Sprintf("test:%s %s when the gate runs it as bash -c (%s): %s",
@@ -229,12 +231,9 @@ func testProofProblem(proof string, pyTests int) string {
 	return ""
 }
 
-// proseWords reports words that read as a sentence, not a command: a Go test name followed by words, or only plain
-// words that start with a capital or have a clause-ending comma. A path, flag, assignment or quote is a command.
+// proseWords reports words that read as a sentence, not a command: only plain words, with a clause-ending comma or
+// at least three of them after a capitalised first word. A path, flag, assignment or quote is a command.
 func proseWords(words []string) bool {
-	if goTestNameRe.MatchString(strings.TrimRight(words[0], ":,")) {
-		return true
-	}
 	comma := false
 	for _, w := range words {
 		if !proseWordRe.MatchString(w) {
@@ -243,7 +242,8 @@ func proseWords(words []string) bool {
 		comma = comma || strings.HasSuffix(w, ",")
 	}
 	first := words[0]
-	return comma || first[0] >= 'A' && first[0] <= 'Z' && strings.ToLower(first[1:]) == first[1:]
+	return comma || len(words) >= 3 && len(first) > 1 && first[0] >= 'A' && first[0] <= 'Z' &&
+		strings.ToLower(first[1:]) == first[1:]
 }
 
 // GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in.
