@@ -1,6 +1,5 @@
 [Unit]
 Description=hivemill daemon: the Option B pass loop (docs/option-b-runner.md#running-unattended)
-After=factory-up.service
 [Service]
 Type=notify
 NotifyAccess=main
