@@ -175,9 +175,13 @@ func TestDocsOnlySpecNeedsIndex(t *testing.T) {
 }
 
 func TestDocsSpecWithIndexPasses(t *testing.T) {
-	const spec = "FILES: docs/releases/v0.6.0-canary.md, docs/README.md"
-	if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", ""); len(p) != 0 {
-		t.Errorf("got %v", p)
+	for _, spec := range []string{
+		"FILES: docs/releases/v0.6.0-canary.md, docs/README.md",
+		"FILES: docs/releases/v0.6.0-canary.md (no code), docs/README.md",
+	} {
+		if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", ""); len(p) != 0 {
+			t.Errorf("%s: got %v", spec, p)
+		}
 	}
 }
 

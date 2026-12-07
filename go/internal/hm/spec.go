@@ -187,7 +187,9 @@ func ExpectOK(expect string, rc int, out string) (bool, string) {
 // It also reports a FILES list that leaves out a doc's index entry (docIndexProblems), which needs no checkout.
 func PinnedTextProblems(spec, acceptance, repo string) []string {
 	excluded, allowed := specPaths(spec)
-	probs := docIndexProblems(allowed)
+	// specPaths drops what follows a negation, so "a.md (no code), docs/README.md" would lose the index
+	_, listed := specPaths(negParenRe.ReplaceAllString(spec, ""))
+	probs := docIndexProblems(listed)
 	if repo == "" || len(excluded) == 0 {
 		return probs
 	}
@@ -230,10 +232,11 @@ func docIndexProblems(files []string) []string {
 }
 
 var (
-	excludeRe = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
-	passiveRe = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
-	filesNoRe = regexp.MustCompile(`(?i)(?:^|[\s(,])(?:not|never|excluding|exclude|except|no)\s`)
-	exceptRe  = regexp.MustCompile(`(?i)\b(?:except|other than|besides|unless)\b`)
+	excludeRe  = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
+	passiveRe  = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
+	filesNoRe  = regexp.MustCompile(`(?i)(?:^|[\s(,])(?:not|never|excluding|exclude|except|no)\s`)
+	negParenRe = regexp.MustCompile(`(?i)\((?:not|never|no|excluding|except)\b[^()]*\)`)
+	exceptRe   = regexp.MustCompile(`(?i)\b(?:except|other than|besides|unless)\b`)
 	// the list of paths and packages right before "must not be edited"
 	subjectRe = regexp.MustCompile(`(?:(?:[\w.*-]+(?:/[\w.*-]*)+|\w+\s+package)(?:\s*,\s*|\s+(?:and|or)\s+|\s+))+$`)
 	// after one of these words a clause names what may be edited
