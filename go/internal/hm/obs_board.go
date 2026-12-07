@@ -58,6 +58,9 @@ type Board struct {
 	Projects []string      `json:"projects"`
 	Columns  []BoardColumn `json:"columns"`
 	Done     BoardDone     `json:"done"`
+
+	readAt      time.Time // oldest additional cached reading included in the board
+	publishedAt time.Time // forced-reload throttling starts after the build completes
 }
 
 const boardCards = 30
@@ -112,13 +115,20 @@ func (s *obsServer) dispatchBlock() string {
 }
 
 // board is the cached board of one project filter: one build serves every client for summaryTTL.
-func (s *obsServer) board(o *Obs, project string) *Board {
+func (s *obsServer) board(o *Obs, project string) *Board { return s.boardReload(o, project, false) }
+
+func (s *obsServer) boardReload(o *Obs, project string, reload bool) *Board {
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
-	if b := s.boards[project]; b != nil && s.now().Sub(b.Now) < summaryTTL && s.now().After(b.Now.Add(-time.Second)) {
-		return b
+	if b := s.boards[project]; b != nil && s.now().After(b.Now.Add(-time.Second)) {
+		// Ordinary/API reads retain their existing TTL. A queued explicit reload
+		// must wait its interval after publication, even when the build itself was slow.
+		if (!reload && s.now().Sub(b.Now) < summaryTTL) || (reload && s.now().Sub(b.publishedAt) < obsReloadMin) {
+			return b
+		}
 	}
 	b := s.buildBoard(o, project)
+	b.publishedAt = s.now()
 	if s.boards == nil || len(s.boards) > 32 {
 		s.boards = map[string]*Board{}
 	}
@@ -239,7 +249,9 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 	if ready, blocked, err := r.Queue(csv(r.Store.Cfg("projects"))); err == nil {
 		readyCause := "Ready, waiting for a free session"
 		if len(ready) > 0 {
-			if why := s.dispatchBlock(); why != "" {
+			why := s.dispatchBlock()
+			b.readAt = s.capsAt
+			if why != "" {
 				readyCause = "Ready, dispatch held: " + truncate(why, 60)
 			}
 		}
@@ -254,7 +266,7 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 			if x.Kind == BlockedRun || !projectMatches(project, x.Task.Project) {
 				continue
 			}
-			cause := "Waiting for another task"
+			cause := "Waiting for a dependency"
 			if x.Kind == BlockedLint {
 				cause = "Spec does not pass the lint"
 			}

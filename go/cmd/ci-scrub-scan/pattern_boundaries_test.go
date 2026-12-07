@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,11 +110,23 @@ func TestScrubPatternBoundedInputs(t *testing.T) {
 				t.Fatal("fixture too small")
 			}
 			write(t, path, c.body+"\n")
+			// Bound scanner work, not time waiting for a CPU on a busy CI host.
+			// Keep the original CPU budget and independently bound hangs or I/O waits.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, bin, "--path", path, "--allowlist", allow)
+			cmd.Dir, cmd.Env = dir, e
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			start := time.Now()
-			r := run(t, dir, e, "", bin, "--path", path, "--allowlist", allow)
-			elapsed := time.Since(start)
-			if r.code != 0 || !strings.Contains(r.stdout, "0 hits") || elapsed >= c.limit {
-				t.Fatalf("scan took %s (limit %s): %+v", elapsed, c.limit, r)
+			err := cmd.Run()
+			if err != nil {
+				t.Fatalf("scan failed: %v (deadline: %v): %s %s", err, ctx.Err(), stdout.String(), stderr.String())
+			}
+			cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+			t.Logf("scanner CPU %s, wall %s, CPU limit %s", cpu, time.Since(start), c.limit)
+			if !strings.Contains(stdout.String(), "0 hits") || cpu >= c.limit {
+				t.Fatalf("scan used %s CPU (limit %s): %s %s", cpu, c.limit, stdout.String(), stderr.String())
 			}
 		})
 	}

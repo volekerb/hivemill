@@ -276,10 +276,12 @@ func (s *SQLite) refiled() map[string]bool {
 // summary is the cached answer: one build serves every client for summaryTTL. A summary built while the transcript
 // scan is pending carries that pending read (pages show Calculating…) and is replaced by the first request after the
 // scan publishes, failed or not (usageGen). It never waits for the scan.
-func (s *obsServer) summary() (*Summary, error) {
+func (s *obsServer) summary() (*Summary, error) { return s.summaryReload(false) }
+
+func (s *obsServer) summaryReload(reload bool) (*Summary, error) {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.summaryFresh() {
+	if s.summaryFresh() && (!reload || s.now().Sub(s.sumAt) < obsReloadMin) {
 		return s.sum, nil
 	}
 	o, srcs, err := s.load(ObsFilter{})
@@ -292,9 +294,13 @@ func (s *obsServer) summary() (*Summary, error) {
 // summaryFrom is summary, built from a page's own unfiltered load when the cache is stale, so the page and its rail
 // read the events once. o and srcs must come from s.load(ObsFilter{}); o is only read.
 func (s *obsServer) summaryFrom(o *Obs, srcs []ObsSource) *Summary {
+	return s.summaryFromReload(o, srcs, false)
+}
+
+func (s *obsServer) summaryFromReload(o *Obs, srcs []ObsSource, reload bool) *Summary {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.summaryFresh() {
+	if s.summaryFresh() && (!reload || s.now().Sub(s.sumAt) < obsReloadMin) {
 		return s.sum
 	}
 	return s.keepSummary(o, srcs)

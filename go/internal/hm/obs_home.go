@@ -85,9 +85,10 @@ type HomeShipped struct {
 	Spark       string // polyline points in a 160x24 box
 	SparkLabel  string
 	Days        int
-	FirstTry    string // "83%", or "-": FirstTryRate, the same number as Quality's gauge
-	FirstDef    string // what FirstTry counts, shown under it
-	Median      string // "4.2 h", or "-"
+	FirstTry    string   // "83%", or "-": FirstTryRate, the same number as Quality's gauge
+	FirstDef    string   // what FirstTry counts, shown under it
+	FirstCohort FirstTry // shared numerator and denominator, not a second calculation
+	Median      string   // "4.2 h", or "-"
 	HasMerges   bool
 }
 
@@ -434,7 +435,7 @@ func homeSpark(vals []int) string {
 // homeShipped is merged work for the page's project ("" = all): merged is that scope's merges per day, now the page's
 // projects table, whose own line (the project's under a filter) gives the median.
 func homeShipped(merged *SummaryMerged, now *NowPage, project string, days int, ft FirstTry) HomeShipped {
-	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, Median: "-", HasMerges: ft.Merged > 0}
+	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, FirstCohort: ft, Median: "-", HasMerges: ft.Merged > 0}
 	if merged != nil {
 		sh.Today = merged.Today
 		var vals []int
@@ -479,7 +480,7 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 		hp.Flash, hp.FlashBad = flashText(c.Value)
 		http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
 	}
-	sum, err := s.summary()
+	sum, err := s.pageSummary(p)
 	if err != nil {
 		hp.InboxUnset = "The list did not load: " + err.Error() + ". Reload to retry."
 		sum = nil
@@ -494,6 +495,8 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 	hp.Project = p.PFilter
 	var merged *SummaryMerged
 	if sum != nil {
+		p.UsageRead = sum.Spend.UsageRead
+		p.includeRead(sum.Now, parseTS(sum.Spend.UsageRead.At))
 		hp.SpentToday, hp.SpentWeek, merged = sum.Spend.TodayUSD, sum.Spend.WeekUSD, &sum.Merged
 		if p.PFilter != "" { // the project's own spend and merges; the cap stays the factory's, beside its spend
 			sc := sum.scope(p.PFilter)
