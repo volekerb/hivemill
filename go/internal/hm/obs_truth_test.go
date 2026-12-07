@@ -316,7 +316,7 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 		"/settings/projects":         "/settings/projects?refresh=1",
 	} {
 		code, body := obsGet(t, h, path)
-		want := `<p class="asof">As of ` + hhmmss + ` (local) · <a href="` + reload + `">Reload to update</a> · at most every 2s</p>`
+		want := `<p class="asof"><span>As of ` + hhmmss + ` (local)</span><span class="reload-group"><a class="btn" href="` + reload + `">Reload to update</a><span>at most every 2s</span></span></p>`
 		if code != 200 || strings.Count(body, `<p class="asof">`) != 1 || !strings.Contains(body, want) {
 			t.Errorf("%s (%d): want once %s", path, code, want)
 		}
@@ -328,7 +328,7 @@ func TestEveryConsolePageSaysWhenItsDataWasRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local) · <a href="/all?refresh=1">Reload to update</a>`) {
+	if _, body := obsGet(t, alone, "/all"); !strings.Contains(body, `As of `+hhmmss+` (local)</span><span class="reload-group"><a class="btn" href="/all?refresh=1">Reload to update</a>`) {
 		t.Error("the hub page says when its answers were read")
 	}
 }

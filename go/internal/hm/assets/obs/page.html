@@ -94,8 +94,8 @@
 </header>
 {{with .SectionNav}}<nav class="section-nav" aria-label="{{$.NavGroup}}">{{range .}}<a href="{{.Href}}"{{if .Current}} class="on" aria-current="{{.Current}}"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
 <div class="view">
-<p class="asof">As of {{.AsOfText}} (local) · <a href="{{.ReloadQ}}">Reload to update</a> · at most every 2s</p>
-{{with .UsageRead.Note}}<p class="note{{if $.UsageRead.Failed}} warn{{end}}">{{.}}{{if $.UsageRead.Pending}} <a href="{{$.ReloadQ}}">Reload</a>{{end}}</p>{{end}}
+<p class="asof"><span>As of {{.AsOfText}} (local)</span><span class="reload-group"><a class="btn" href="{{.ReloadQ}}">Reload to update</a><span>at most every 2s</span></span></p>
+{{with .UsageRead.Note}}<p class="note{{if $.UsageRead.Failed}} warn{{end}}">{{.}}{{if $.UsageRead.Pending}} <a class="btn" href="{{$.ReloadQ}}">Reload</a>{{end}}</p>{{end}}
 {{if and .DateFilters (not .RangeErr) (or (ne .Kind "tasks") (not .TasksPg) .TasksPg.Any .TasksPg.Filtered)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
 {{if .RangeErr}}<p class="bad" role="alert">No results loaded. {{.RangeErr}} Correct the dates in Filters or choose a preset.</p>{{end}}
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p>{{end}}
