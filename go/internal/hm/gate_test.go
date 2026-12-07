@@ -134,6 +134,7 @@ func TestGateSpecDefect(t *testing.T) {
 		}
 		return last.Data["reason_kind"]
 	}
+	_ = s.SetCfg("gate_hold_blocks", "99") // this test pins the fail-at-cap path
 	for i := 0; i < 3; i++ {
 		var out bytes.Buffer
 		if err := r.GateHook(strings.NewReader(`{}`), &out); err != nil {
@@ -175,5 +176,156 @@ func TestGateSpecDefect(t *testing.T) {
 	head := r.rerunProofs(r.at(run), run, crit, logs)
 	if why := r.specDefects(r.at(run), run, crit, head, git("rev-parse", "HEAD~1"), logs); len(why) != 0 || time.Since(began) > 30*time.Second {
 		t.Errorf("hang on the base: %v after %s", why, time.Since(began))
+	}
+}
+
+// gateStops stops the task session n times on a gate with the same problems and returns the hook outputs.
+func gateStops(t *testing.T, r *Runner, s *SQLite, n int) []string {
+	t.Helper()
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: t.TempDir(),
+		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Working, Round: 1}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
+	_ = os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "findings.json"), []byte(`{"findings": []}`), 0o600)
+	var outs []string
+	for i := 0; i < n; i++ {
+		var out bytes.Buffer
+		if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+			t.Fatal(err)
+		}
+		outs = append(outs, out.String())
+	}
+	return outs
+}
+
+// Two blocks on the same problems in one round hold the run for the boss: no third nudge.
+func TestGateHoldsAfterTwoBlocks(t *testing.T) {
+	r, s := testRunner(t, "claude-task-t-0001")
+	if cfgInt(s, "gate_hold_blocks") != 2 || cfgInt(s, "gate_max_blocks") != 3 {
+		t.Fatalf("defaults hold %d max %d", cfgInt(s, "gate_hold_blocks"), cfgInt(s, "gate_max_blocks"))
+	}
+	outs := gateStops(t, r, s, 3)
+	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "(1/2)") {
+		t.Errorf("stop 1 is nudged: %q", outs[0])
+	}
+	if outs[1] != "" || outs[2] != "" {
+		t.Errorf("no nudge after the hold: %q", outs[1:])
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || got.GateBlocks != 2 || !strings.HasPrefix(got.MergeHold, "gate blocked 2 times in round 1: ") ||
+		!strings.Contains(got.MergeHold, "uncommitted") {
+		t.Errorf("run %s blocks %d hold %q", got.State, got.GateBlocks, got.MergeHold)
+	}
+	if events(t, r, "gate.blocked") != 2 || events(t, r, "run.held") != 1 || events(t, r, "task.failed") != 0 {
+		t.Errorf("events: %d blocked, %d held, %d failed", events(t, r, "gate.blocked"), events(t, r, "run.held"), events(t, r, "task.failed"))
+	}
+	var status, waits string
+	_ = s.db.QueryRow(`SELECT status, waits FROM tasks WHERE id='T-0001'`).Scan(&status, &waits)
+	if status != "blocked" || waits != "owner" {
+		t.Errorf("task %s/%s, want blocked/owner", status, waits)
+	}
+	asks, err := s.Asks("open")
+	if err != nil || len(asks) != 1 || !strings.Contains(asks[0].Question, "answer with what to change") ||
+		strings.Contains(asks[0].Question, "approved") {
+		t.Errorf("held question %v: %+v", err, asks)
+	}
+}
+
+// One block nudges the session as before.
+func TestGateOneBlockNudges(t *testing.T) {
+	r, s := testRunner(t, "claude-task-t-0001")
+	outs := gateStops(t, r, s, 1)
+	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "Factory gate (1/2)") {
+		t.Errorf("stop 1: %q", outs[0])
+	}
+	if got, _ := s.Run("T-0001"); got.State != Working || got.MergeHold != "" {
+		t.Errorf("run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+// gate_hold_blocks at or above gate_max_blocks keeps the fail at the cap.
+func TestGateHoldAboveCapFailsAtCap(t *testing.T) {
+	r, s := testRunner(t, "claude-task-t-0001")
+	_ = s.SetCfg("gate_hold_blocks", "5")
+	outs := gateStops(t, r, s, 3)
+	for i, want := range []string{"(1/3)", "(2/3)"} {
+		if !strings.Contains(outs[i], `"decision":"block"`) || !strings.Contains(outs[i], want) {
+			t.Errorf("stop %d: %q", i+1, outs[i])
+		}
+	}
+	got, _ := s.Run("T-0001")
+	if outs[2] != "" || got.State != Failed || !strings.HasPrefix(got.FailReason, "gate blocked 3 times in round 1: ") ||
+		events(t, r, "run.held") != 0 {
+		t.Errorf("stop 3 %q: run %s %q", outs[2], got.State, got.FailReason)
+	}
+}
+
+// A hold-count block whose only problem is the missing PR still rescues an open PR instead of holding the run.
+func TestGateHoldRescuesNoPROnly(t *testing.T) {
+	r, _, run := landRunner(t, "OPEN", landHead)
+	run.GateBlocks = 2
+	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, 3) {
+		t.Fatal("not capped at gate_hold_blocks")
+	}
+	if run.State != Gated || run.PRURL != landPR || run.MergeHold != "" || events(t, r, "run.rescued") != 1 || events(t, r, "run.held") != 0 {
+		t.Errorf("run %s %q hold %q", run.State, run.PRURL, run.MergeHold)
+	}
+	// without an open PR to rescue, the run is held, and a stored PR of an earlier round (closed by now) is dropped
+	r, _, run = landRunner(t, "OPEN", landHead)
+	noOpenPR(r)
+	run.GateBlocks, run.PRURL = 2, landPR
+	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, 3) || run.State != Held || run.PRURL != "" ||
+		!strings.HasPrefix(run.MergeHold, "gate blocked 2 times in round 1: "+noPRProblem) {
+		t.Errorf("run %s pr %q hold %q", run.State, run.PRURL, run.MergeHold)
+	}
+}
+
+// A runner pass that filed the usual held question first (it offers an approval) gets the gate hold's wording.
+func TestGateHoldRewordsAnEarlierHeldQuestion(t *testing.T) {
+	r, s, run := landRunner(t, "OPEN", landHead)
+	sq, err := r.sq()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.State = Held
+	r.fileHeldAsk(sq, run, "gate blocked 2 times in round 1: x")
+	run.State, run.GateBlocks = Working, 2
+	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held {
+		t.Fatalf("run %s", run.State)
+	}
+	asks, err := s.Asks("open")
+	if err != nil || len(asks) != 1 || strings.Contains(asks[0].Question, "approved") ||
+		!strings.Contains(asks[0].Question, "answer with what to change") {
+		t.Errorf("held question %v: %+v", err, asks)
+	}
+}
+
+// At gate_hold_blocks an eval run and a run with a spec defect are nudged on and fail at the cap; a held run keeps its
+// open PR, and its earlier judged head is not the boss's to approve.
+func TestGateHoldFallsBackToFail(t *testing.T) {
+	for name, set := range map[string]func(run *Run){
+		"eval run":    func(run *Run) { run.Eval, run.EvalMode = true, EvalFull },
+		"spec defect": func(run *Run) { run.SpecDefect, run.SpecDefectHead = specDefect+" criterion 1: exit 127", landHead },
+	} {
+		r, _, run := landRunner(t, "OPEN", landHead)
+		set(run)
+		run.GateBlocks = 2
+		if r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Working {
+			t.Errorf("%s: at the hold count: run %s hold %q", name, run.State, run.MergeHold)
+		}
+		run.GateBlocks = 3
+		if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Failed || run.MergeHold != "" {
+			t.Errorf("%s: at the cap: run %s hold %q", name, run.State, run.MergeHold)
+		}
+	}
+	r, s, run := landRunner(t, "OPEN", landHead)
+	run.GateBlocks, run.JudgeHead = 2, landHead
+	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held || run.PRURL != landPR {
+		t.Errorf("run %s pr %q", run.State, run.PRURL)
+	}
+	if got, _ := s.Run(run.Task); got.State != Held || got.PRURL != landPR || got.Agent != run.Agent || got.JudgeHead != "" {
+		t.Errorf("saved run %s pr %q agent %q judged %q", got.State, got.PRURL, got.Agent, got.JudgeHead)
 	}
 }
