@@ -101,6 +101,7 @@ var limitDefs = []struct {
 		{"backup_interval", "Backup every", "Off: only when asked.", ""},
 		{"backup_keep", "Backups kept", "Only increases here, to retain more backups.", ""},
 		{"worktree_keep_h", "Finished worktrees kept", "Only increases here, to keep worktrees longer.", "h"},
+		{"spec_defect_grace", "Spec-defect PRs kept open", "A run that failed on a spec defect keeps its PR this long for the planner's retry; 0 or off closes it after 30 minutes.", "h"},
 		{"transcript_keep_d", "Transcripts kept before they are compressed", "Only increases here, to delay compression.", "d"},
 		{"clean_every_min", "Cleanup every", "", "min"},
 		{"go_cache_max_gb", "Go build cache cap", "Only increases here; 0 or off disables cache trimming.", "GB"},
