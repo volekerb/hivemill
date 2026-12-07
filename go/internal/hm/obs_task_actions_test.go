@@ -74,6 +74,7 @@ func TestTaskActionsAnswerAndVerifyInContext(t *testing.T) {
 }
 
 func TestTaskActionsApprovalPendingAndResolved(t *testing.T) {
+	t.Parallel()
 	c, run := heldRig(t, "judge HOLD")
 	taskActionEvents(t, c, run.Task)
 	sess, form := homeSignIn(c)
@@ -99,6 +100,7 @@ func TestTaskActionsApprovalPendingAndResolved(t *testing.T) {
 }
 
 func TestTaskActionsStaleApprovalAndConfirmKeepContext(t *testing.T) {
+	t.Parallel()
 	for _, hold := range []string{"judge HOLD", "T3 hard limits: guard path"} {
 		t.Run(hold, func(t *testing.T) {
 			c, run := heldRig(t, hold)
