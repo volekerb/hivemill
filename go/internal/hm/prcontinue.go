@@ -390,9 +390,16 @@ func (r *Runner) readSweep() (*prSweep, error) {
 	for i := range runs {
 		w.runs[runs[i].Task] = &runs[i]
 	}
+	origin := refileOrigins(rows)
+	for _, t := range rows {
+		w.status[t.id] = t.status
+		if o := origin[t.id]; o != "" {
+			w.refiledBy[o] = append(w.refiledBy[o], t.id)
+		}
+	}
 	for task := range w.runs {
 		url := w.prOf(task)
-		if url == "" {
+		if url == "" || w.status[task] == "cancelled" { // a cancelled task's PR closes anyway: its ask holds no PR
 			continue
 		}
 		if id := w.openAsk[task]; id != 0 {
@@ -402,13 +409,6 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		}
 		if at := w.askClosed[task]; at.After(w.prClosed[url]) {
 			w.prClosed[url] = at
-		}
-	}
-	origin := refileOrigins(rows)
-	for _, t := range rows {
-		w.status[t.id] = t.status
-		if o := origin[t.id]; o != "" {
-			w.refiledBy[o] = append(w.refiledBy[o], t.id)
 		}
 	}
 	return w, nil

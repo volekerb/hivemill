@@ -1172,3 +1172,34 @@ func TestSweepPRsSharedPRAskGrace(t *testing.T) {
 		})
 	}
 }
+
+// A re-file on its origin's branch with no PR url recorded anywhere is held by the origin's open ask: closePR records
+// the PR it finds by branch on the task and re-reads the sweep before closing. An open ask on a cancelled task holds no
+// PR it shares.
+func TestSweepPRsBranchShareAndCancelledAsk(t *testing.T) {
+	r, s, f, _ := draftBlocked(t, 3*time.Hour)
+	refile := endedRun("T-0002", Failed, "", 3*time.Hour)
+	refile.Branch = "factory/t-0001"
+	addRefile(t, s, "T-0002", "T-0001")
+	putRuns(t, s, refile)
+	addTaskAsk(t, s, "T-0001")
+	r.sweepPRs()
+	if len(f.calls) != 0 {
+		t.Fatalf("a re-file found the held PR by branch and closed it: %v", f.calls)
+	}
+
+	r2, s2, f2, out2 := draftBlocked(t, 3*time.Hour)
+	cancelled := endedRun("T-0002", Failed, "https://github.com/zz-test/www/pull/1", 3*time.Hour)
+	cancelled.Branch = "factory/t-0001"
+	putRuns(t, s2, cancelled)
+	addRefile(t, s2, "T-0002", "T-0001")
+	setStatus(t, s2, "T-0002", "cancelled")
+	addTaskAsk(t, s2, "T-0002")
+	r2.sweepPRs()
+	if len(f2.did("close")) == 0 {
+		t.Fatalf("a cancelled task's ask held the shared PR: %v", f2.calls)
+	}
+	if strings.Contains(out2.String(), "kept its PR") {
+		t.Fatalf("logged a hold by a cancelled task's ask: %q", out2.String())
+	}
+}
