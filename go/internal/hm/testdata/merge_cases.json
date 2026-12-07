@@ -117,7 +117,7 @@
     "identity_ok": true,
     "public_text_ok": true
    },
-   "action": "block",
+   "action": "hold",
    "why_has": "draft"
   },
   {
@@ -600,7 +600,7 @@
     "identity_ok": true,
     "public_text_ok": true
    },
-   "action": "block",
+   "action": "hold",
    "why_has": "draft"
   },
   {
