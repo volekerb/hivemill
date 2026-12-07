@@ -82,14 +82,20 @@
       "Bash(hivemill project profile *)",
       "Bash(hivemill config * *)",
       "Bash(hivemill resume*)",
-      "Bash(hivemill drain*)",
+      "Bash(hivemill drain)",
+      "Bash(hivemill drain --project*)",
+      "Bash(hivemill drain -project*)",
       "Bash(hivemill merge *)",
       "Bash(hivemill restore *)",
-      "Bash(hivemill release *)",
+      "Bash(hivemill release*)",
+      "Bash(hivemill boss *)",
+      "Bash(hivemill planner *)",
+      "Bash(hivemill run repair *)",
+      "Bash(hivemill backup*)",
+      "Bash(hivemill eval *)",
       "Bash(hivemill daemon *)",
       "Bash(hivemill redmain *)",
-      "Bash(hivemill --owner-words*)",
-      "Bash(hivemill -owner-words*)"
+      "Bash(hivemill --owner-words*)"
     ]
   },
   "autoMode": {
