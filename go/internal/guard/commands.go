@@ -959,7 +959,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if name == "find" {
 		for j, x := range rest {
 			if in(FindExec, x) {
-				if err := a.loose(rest[j+1:], depth, nil, nil); err != nil {
+				if err := a.loose(rest[j+1:], depth, nil, nil, -1); err != nil {
 					return err
 				}
 			}
@@ -970,7 +970,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 				return err
 			}
 		}
-		return a.loose(rest, depth, assigns, stdin)
+		return a.loose(rest, depth, assigns, stdin, wrapperArgsFrom(name, rest))
 	}
 	return nil
 }
@@ -1118,8 +1118,15 @@ func (a *Analyzer) claudeLaunchers(name string, rest []string) error {
 }
 
 // loose is a port of Analyzer.loose.
-func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *stdinChannel) error {
+//
+// argsFrom (T-2280) is the index of the first word that is an argument of the command the wrapper runs, -1 when that
+// command is not known (wrapperArgsFrom). From there on, a word built only from script positionals ($1, "$1", ${1})
+// is data, as it is after a command named directly; every other word is still checked as a possible command.
+func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *stdinChannel, argsFrom int) error {
 	for k := range rest {
+		if argsFrom >= 0 && k >= argsFrom && positionalOnly(rest[k]) {
+			continue
+		}
 		whole := true
 		if IsAssign(rest[k]) {
 			v := strings.TrimLeft(rest[k][strings.IndexByte(rest[k], '=')+1:], "\\")
@@ -1154,6 +1161,67 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 		}
 	}
 	return nil
+}
+
+// rePositionalRef is one script positional reference: $1 or ${1}.
+var rePositionalRef = regexp.MustCompile(`\$(?:[0-9]|\{[0-9]+\})`)
+
+// positionalOnly reports whether every expansion in w is a script positional ($1, ${1}, "$1" once unquoted), as in
+// a file name like "$1" or "$1.log" (T-2280). A word with any other expansion, a default (${1:-x}) or a backtick is
+// not.
+func positionalOnly(w string) bool {
+	if !rePositionalRef.MatchString(w) {
+		return false
+	}
+	rem := rePositionalRef.ReplaceAllString(w, "")
+	return !strings.ContainsAny(rem, "$`")
+}
+
+// wrapperArgsFrom (T-2280) is the index in rest of the first argument of the command that the wrapper name runs, or
+// -1 when it is not known. Only wrappers with a full option table (WrapValueOpts) are read, the options and
+// their values, env assignments and the timeout duration skipped as the PRIV pass does. watch (which hands its words
+// to a shell) and busybox (whose applet may be a wrapper) are left out, and the command word must be a plain literal
+// name: not dynamic, an option, an assignment, a wrapper, a shell, eval, source or a reserved word.
+func wrapperArgsFrom(name string, rest []string) int {
+	vopts, ok := WrapValueOpts[name]
+	if !ok || name == "watch" || name == "busybox" {
+		return -1
+	}
+	i := 0
+opts:
+	for i < len(rest) {
+		x := rest[i]
+		switch {
+		case x == "--":
+			i++
+			break opts
+		case name == "env" && IsAssign(x):
+			i++
+		case name == "env" && (x == "-S" || x == "--split-string" || strings.HasPrefix(x, "--split-string=")):
+			return -1
+		case strings.HasPrefix(x, "-") && len(x) > 1:
+			if in(vopts, x) {
+				i += 2
+			} else {
+				i++
+			}
+		default:
+			break opts
+		}
+	}
+	if name == "timeout" {
+		i++ // the duration
+	}
+	if i >= len(rest) {
+		return -1
+	}
+	w := rest[i]
+	base := pyBasename(w)
+	if w == "" || IsDynamic(w, true) || strings.HasPrefix(w, "-") || IsAssign(w) || in(Wrappers, base) ||
+		in(Shells, base) || in(Reserved, base) || base == "eval" || base == "source" || base == "." {
+		return -1
+	}
+	return i + 1
 }
 
 // xargs is a port of Analyzer.xargs.
