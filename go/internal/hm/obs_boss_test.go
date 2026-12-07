@@ -2,9 +2,30 @@ package hm
 
 import (
 	"html"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
+
+// The boss is on when unset, so stopping it is a change from on, not from off.
+func TestBossStopAuditsOldOn(t *testing.T) {
+	t.Parallel()
+	r, sq, _ := plannerRunner(t, "")
+	h, err := r.ObsHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &consoleRig{t: t, r: r, sq: sq, h: h}
+	sess := c.login()
+	stop := url.Values{"csrf": {csrfToken(sess)}, "who": {BossName}, "op": {"stop"}}
+	if w := c.post("/settings/agents/session", stop, sess); w.Code != http.StatusSeeOther {
+		t.Fatalf("stop: %d %s", w.Code, w.Body.String())
+	}
+	if ch := c.changes(); len(ch) != 1 || ch[0]["old"] != "on" || ch[0]["new"] != "off" {
+		t.Fatalf("audit %v", ch)
+	}
+}
 
 func TestBossStateAgrees(t *testing.T) {
 	t.Parallel()

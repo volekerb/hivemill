@@ -436,6 +436,9 @@ func (s *obsServer) postAgentSession(w http.ResponseWriter, req *http.Request, s
 		return
 	}
 	old := or(strings.TrimSpace(s.r.Store.Meta(who)), "off")
+	if who == BossName && s.r.bossOn() {
+		old = "on" // the boss is on when unset
+	}
 	back := "/settings/agents#agent-" + who
 	if op == "stop" {
 		var err error
