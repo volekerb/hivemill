@@ -19,7 +19,7 @@ mac mini that runs `hivemill health` on its own home and holds the app project, 
 
 ## Both: prerequisites on the mac mini
 
-- `claude`, `git`, `gh`, `sqlite3` and the Go toolchain required by `go/go.mod` installed (currently Go 1.27). Run `claude` once and log in; run `gh auth login` and
+- `claude`, `git`, `gh`, `sqlite3` and, only to build from source, the Go toolchain required by `go/go.mod` (currently Go 1.27). The built daemon and the launchd jobs need no Go. With `brew install go` it is `/opt/homebrew/bin/go`; put `/opt/homebrew/bin` on PATH; the builds below use `GOTOOLCHAIN=local`, so they use the installed Go and download none. Run `claude` once and log in; run `gh auth login` and
   `gh auth setup-git`.
 - Xcode with its command line tools and the project's Node/package-manager, Ruby/CocoaPods and app dependencies, as required by its own setup instructions. Check the selected Xcode with `xcode-select -p`; run the project's build once interactively before using it as a gate.
 - For A, `hc` too: the runner starts task sessions as hc terminals. Run `hc server start` and `hc server status`.
@@ -38,7 +38,7 @@ git switch main
 git pull --ff-only
 mkdir -p "$HOME/.local/bin"
 cd go
-GOTOOLCHAIN=auto GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$HOME/.local/bin/hivemill.next" ./cmd/hivemill
+GOTOOLCHAIN=local GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$HOME/.local/bin/hivemill.next" ./cmd/hivemill
 mv "$HOME/.local/bin/hivemill.next" "$HOME/.local/bin/hivemill"
 ```
 
@@ -138,12 +138,13 @@ hivemill health
 ## B. Clone session machine of a coordinator
 
 Use this only to run task sessions of another factory on the mac mini. Set up the ssh login in both directions and the
-other points of [machines.md](machines.md), then on the coordinator, from an up-to-date main:
+other points of [machines.md](machines.md), then on the coordinator (which needs Go 1.27 or newer for this build), from an
+up-to-date main:
 
 ```
 cd "<source-clone>/go"
 artifact_dir=$(mktemp -d)
-GOTOOLCHAIN=auto GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o "$artifact_dir/hivemill-darwin" ./cmd/hivemill
+GOTOOLCHAIN=local GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o "$artifact_dir/hivemill-darwin" ./cmd/hivemill
 hivemill machine add "<mac-mini>" --mode clone --coordinator "<coordinator>" --binary "$artifact_dir/hivemill-darwin"
 hivemill config session_machines "local,<mac-mini>"
 ```
