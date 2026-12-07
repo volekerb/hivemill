@@ -485,6 +485,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if items != "" {
 		msg += " items=" + items
 	}
+	if ids := r.specDefectRefs(batch); len(ids) > 0 {
+		msg += " spec_defect=" + strings.Join(ids, ",") // the reason kind: repair the proof and retry in place
+	}
 	if err := r.Prompt(PlannerName, msg); err != nil {
 		_ = r.Store.SetMeta("planner_pending", "send failed: "+firstLine(err.Error()))
 		return false
@@ -513,6 +516,20 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
+func (r *Runner) specDefectRefs(batch []PlannerWork) []string {
+	var out []string
+	for _, w := range batch {
+		if w.Kind != "task.failed" || slices.Contains(out, w.Ref) {
+			continue
+		}
+		if run, err := r.Store.Run(w.Ref); err == nil && specDefectFail(run) {
+			out = append(out, w.Ref)
+		}
+	}
+	return out
 }
 
 // plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.

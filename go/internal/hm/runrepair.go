@@ -191,7 +191,7 @@ func (r *Runner) RepairRun(task string, dryRun bool) (*RunRepair, error) {
 	run.TierApproved, run.Guarded, run.MergeHold = "", "", ""
 	run.HeldAnswer, run.Unattended, run.Car, run.HeldApproval = 0, false, nil, nil
 	run.State, run.Outcome, run.FailReason, run.Ended = Failed, "failed", repairedRunReason, s.now()
-	run.RepairPending, run.HookStarted = true, ""
+	run.RepairPending, run.HookStarted, run.FailKind = true, "", "" // a repaired failure is no spec defect
 	if merged != nil {
 		markMerged(run, merged, s.now())
 		run.RepairPending, run.FailReason = false, ""

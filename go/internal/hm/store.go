@@ -57,6 +57,7 @@ type Run struct {
 	EvalMode, CINote string
 	SpecDefectHead   string `json:",omitempty"` // commit for the diagnostic, checked before classifying a later failure
 	SpecDefect       string `json:",omitempty"` // trusted classification from the latest decided gate, not proof output
+	FailKind         string `json:",omitempty"` // reason_kind of the last fail (spec_defect), set only by fail
 	LastBlock        string // the problems of the last gate block, to tell progress from a repeated block
 	BlockStops       int    // gate stops blocked in this round, progress or not (hard limit 3x gate_max_blocks)
 	WorkflowAgents   int    `json:",omitempty"` // agent cap of the workflow request in the first prompt; 0 = no request
