@@ -185,8 +185,8 @@ func TestProofProblem(proof string, pyTests bool) string {
 	return testProofProblem(proof, map[bool]int{true: 1, false: 0}[pyTests])
 }
 
-// goTestNameRe is a bare Go test name, optionally with a /subtest.
-var goTestNameRe = regexp.MustCompile(`^Test\w*(?:/[\w/.-]+)?$`)
+// goTestNameRe is a bare Go test name (Test, then no lower-case letter), optionally with a /subtest.
+var goTestNameRe = regexp.MustCompile(`^Test[A-Z0-9_]\w*(?:/[\w/-]+)?$`)
 
 // proseWordRe is a plain word of a sentence, with the punctuation that may follow it.
 var proseWordRe = regexp.MustCompile(`^[A-Za-z']+[,.;:]?$`)
@@ -219,7 +219,9 @@ func testProofProblem(proof string, pyTests int) string {
 		return fmt.Sprintf("test:%s is prose, not a command, a path or a test id, so the gate cannot run it: %s", p, suggest)
 	}
 	if bash, err := exec.LookPath("bash"); err == nil {
-		if out, err := exec.Command(bash, "-n", "-c", p).CombinedOutput(); err != nil {
+		check := exec.Command(bash, "-n", "-c", p)
+		check.Env = append(os.Environ(), "LC_ALL=C") // the parenthesis wording reads bash's English message
+		if out, err := check.CombinedOutput(); err != nil {
 			what := "is a shell syntax error"
 			if strings.Contains(string(out), "`('") || strings.Contains(string(out), "`)'") {
 				what = "has parenthesised text, a shell syntax error"

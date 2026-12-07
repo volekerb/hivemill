@@ -227,7 +227,7 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 	for _, proof := range []string{"pnpm test", "pnpm --filter web test", "npm run test -- --run", "tests/test_x.py",
 		"./scripts/test.sh --all", "CI=1 pnpm test", "go test ./internal/hm/ -run 'Test(Lint|Gate)'", "(cd web && pnpm test)",
 		"go test $(go list ./internal/...)", "Rscript tests/run.R", "[ -x build/app ] && build/app --selftest",
-		"$PYTHON -m pytest tests/", "make test SUITES=unit,", "R CMD check pkg", "Rscript runtests"} {
+		"$PYTHON -m pytest tests/", "make test SUITES=unit,", "R CMD check pkg", "Rscript runtests", "Tests/run_all.sh --verbose"} {
 		if p := RunnableTestProblems("1. x - test:"+proof, goRepo(t)); len(p) != 0 {
 			t.Errorf("%q: %v", proof, p)
 		}
