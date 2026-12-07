@@ -220,16 +220,29 @@ func (r *Runner) saveRetry(id string, m retryMark) error {
 	return r.Store.SetMeta(retryKey(id), string(b))
 }
 
+// priorFail is the failure the run after old retries: old's own, or the one old was retrying when its session did not
+// start.
+func priorFail(old *Run) string {
+	if old.NotStarted != "" && old.FailReason == "" {
+		return old.PriorFail
+	}
+	return old.FailReason
+}
+
 // retryBrief is the part of a retried run's kickoff that says it continues the failed or stopped attempt.
 func retryBrief(attempt int, old *Run, branch, pr, note string) string {
 	var b strings.Builder
 	at, next := "Branch "+branch+" already holds that attempt's commits", "read the PR and the failure, fix what failed"
-	if stoppedRun(old) {
-		b.WriteString("\n\nThis task is restarted in place: run stop ended the previous run, which had not failed.\n")
+	if failed := priorFail(old); stoppedRun(old) && failed == "" {
+		why := "run stop ended the previous run, which had not failed."
+		if old.NotStarted != "" {
+			why = "the previous run had not failed: " + old.NotStarted + "."
+		}
+		b.WriteString("\n\nThis task is restarted in place: " + why + "\n")
 		at, next = "Branch "+branch+" holds what that run pushed", "read the branch and any PR, finish the task"
 	} else {
 		fmt.Fprintf(&b, "\n\nThis is attempt %d of this task: a retry in place. The previous attempt failed: %s\n", attempt,
-			truncate(old.FailReason, 600))
+			truncate(failed, 600))
 	}
 	if pr != "" {
 		at += " and its PR is " + pr

@@ -390,6 +390,9 @@ func (r *Runner) Start(id string) error {
 		State:     Working, Round: 1, Risky: risky, RiskWhy: why, Model: model, Effort: effort, Dispatched: nowISO(), RoundStart: nowISO(),
 		Criteria: len(Criteria(t.Acceptance)), CINone: ciNone, Machine: pl.Machine, WorkflowAgents: workflowAgents(r.Store, t),
 		Mirror: mirror, RemoteHome: remoteHome}
+	if retry {
+		run.PriorFail = priorFail(old)
+	}
 	if err := r.saveStarted(run, t); err != nil {
 		return err
 	}
@@ -472,8 +475,10 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
 	if err != nil {
-		r.fail(run, "the session did not start: "+err.Error())
-		_ = r.Store.PutRun(run)
+		if !r.requeueUnchecked(run, err, "") {
+			r.fail(run, "the session did not start: "+err.Error())
+			_ = r.Store.PutRun(run)
+		}
 		return err
 	}
 	return nil
@@ -717,7 +722,9 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		send = func(name, text string) error { return r.resumeSession(run, name, text) }
 	}
 	if err := send(run.Agent, text); err != nil {
-		r.fail(run, "cannot reach the task session: "+err.Error())
+		if !r.requeueUnchecked(run, err, text) {
+			r.fail(run, "cannot reach the task session: "+err.Error())
+		}
 		return
 	}
 	if !relaunch {

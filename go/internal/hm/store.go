@@ -91,6 +91,8 @@ type Run struct {
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
+	NotStarted        string `json:",omitempty"` // why no session started (a failed credential check): the run is requeued
+	PriorFail         string `json:",omitempty"` // the failure this run retries, kept for the brief if it does not start
 }
 
 // Session is one Claude session of a run (task, judge).
