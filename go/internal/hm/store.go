@@ -170,6 +170,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS planner_work_open ON planner_work(kind, ref) W
 CREATE TABLE IF NOT EXISTS hm_refile (task TEXT PRIMARY KEY, refile_of TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hm_release (task TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS hm_release_project (project TEXT PRIMARY KEY, cmd TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL, tasks TEXT NOT NULL,
+  owner_words TEXT NOT NULL, recorded_by TEXT NOT NULL, actor TEXT NOT NULL, recorded TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
@@ -1116,13 +1119,8 @@ func (s *SQLite) UpdateTask(id string, set map[string]any) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("no task %s", id)
 	}
-	if _, ok := set["spec"]; ok { // a standing approval covers the spec (its FILES: line) the owner approved, not a later one
-		return s.SetMeta(specChangedKey(id), s.now())
-	}
 	return nil
 }
-
-func specChangedKey(task string) string { return "spec_changed:" + strings.ToUpper(task) }
 
 // Ask is one owner question (table hm_asks): the one queue where the planner and the runner put what only the owner can
 // decide, so nothing waits on the owner silently.

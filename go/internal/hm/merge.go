@@ -296,16 +296,6 @@ func (r *Runner) Merge(run *Run) {
 	}
 	run.pr, run.prRead = pr, true
 	d := Decide(in)
-	if d.Action == "block" && tierHoldReason(d.Why) && in.LaneVerdict == "pass" {
-		// the tier hold of a judged head: the owner's standing approval of the goal's chain stands in for their answer
-		if sa, why := r.standingCovers(run, in.Files); sa != nil {
-			r.useStanding(run, in.Head, sa)
-			in.TierApproved = true
-			d = Decide(in)
-		} else if why != "" {
-			r.printf("%s: the standing approval does not cover head %.12s: %s\n", run.Task, in.Head, why)
-		}
-	}
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
 	if pr.State == "OPEN" && r.ciNone(run.Project) {
@@ -544,18 +534,6 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	tierHold := v == "pass" && tierHoldReason(run.MergeHold)
 	if err != nil || (v != "fail" && !tierHold) {
 		return
-	}
-	if tierHold { // held before the owner's standing approval was on record
-		sa, why := r.standingCovers(run, r.ownFiles(run, head))
-		if why != "" {
-			r.printf("%s: the standing approval does not cover head %.12s: %s\n", run.Task, head, why)
-		}
-		if sa != nil {
-			r.useStanding(run, head, sa)
-			run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
-			_ = r.Store.TaskStatus(run.Task, "in_review", "")
-			return
-		}
 	}
 	s, err := r.sq()
 	if err != nil {
@@ -1027,12 +1005,6 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		return in, MergeDecision{}, err
 	}
 	d := Decide(in)
-	if d.Action == "block" && tierHoldReason(d.Why) && in.LaneVerdict == "pass" {
-		if sa, _ := r.standingCovers(run, in.Files); sa != nil { // as Merge would, without recording a use
-			in.TierApproved = true
-			d = Decide(in)
-		}
-	}
 	if _, limits, wait := r.t3Guard(run, in, d); wait != "" {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 {

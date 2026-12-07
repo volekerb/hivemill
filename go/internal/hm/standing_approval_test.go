@@ -1,0 +1,144 @@
+package hm
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func standingFixture(t *testing.T) (*Runner, *SQLite) {
+	t.Helper()
+	r, s := testRunner(t, "")
+	for _, q := range []string{
+		"INSERT INTO goals(id,project_id,title) VALUES('G-002','www','zz-test other goal')",
+		"INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES('T-0002','G-001','b','spec','1. x - cmd:true => 0','todo')",
+		"INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES('T-0003','G-001','c','spec','1. x - cmd:true => 0','todo')",
+		"INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES('T-0010','G-002','d','spec','1. x - cmd:true => 0','todo')",
+		"INSERT INTO agents(name,role,status) VALUES('boss','boss','live')",
+		"INSERT INTO agents(name,role,status) VALUES('planner','planner','live')",
+		"INSERT INTO agents(name,role,status) VALUES('claude-coder-t-0002','task','live')",
+		"INSERT INTO agents(name,role,status) VALUES('director','director','live')",
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	return r, s
+}
+
+func standingCount(t *testing.T, s *SQLite) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM hm_standing_approvals").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestStandingApprovalRecord(t *testing.T) {
+	r, s := standingFixture(t)
+	words := "approve the G-001 chain T-0001 and T-0002 once"
+	sa, err := r.RecordStandingApproval("g-001", []string{"t-0001", " T-0002", "T-0001"}, words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sa.Goal != "G-001" || !slices.Equal(sa.Tasks, []string{"T-0001", "T-0002"}) || sa.OwnerWords != words || sa.By != "owner" || sa.At == "" {
+		t.Fatalf("recorded %+v", sa)
+	}
+	list, err := s.StandingApprovals("G-001")
+	if err != nil || len(list) != 1 || list[0].ID != sa.ID || list[0].OwnerWords != words || !slices.Equal(list[0].Tasks, sa.Tasks) || list[0].By != "owner" {
+		t.Fatalf("stored %+v %v", list, err)
+	}
+	for _, id := range []string{"T-0001", "t-0002"} {
+		if got, err := s.StandingApprovalFor(id); err != nil || got == nil || got.ID != sa.ID {
+			t.Fatalf("%s: %+v %v", id, got, err)
+		}
+	}
+	for _, id := range []string{"T-0003", "T-0010", "T-000", "T-00012", "bad"} {
+		if got, err := s.StandingApprovalFor(id); err != nil || got != nil {
+			t.Fatalf("%s is not listed: %+v %v", id, got, err)
+		}
+	}
+	// the owner is told, like other approvals
+	if b, err := os.ReadFile(r.Env.AlertLog()); err != nil || !strings.Contains(string(b), "hivemill-standing-approval") || !strings.Contains(string(b), words) {
+		t.Fatalf("alert: %q %v", b, err)
+	}
+	var ev int
+	if err := s.db.QueryRow("SELECT count(*) FROM events WHERE entity='goal' AND entity_id='G-001' AND action='standing-approval'").Scan(&ev); err != nil || ev != 1 {
+		t.Fatal(ev, err)
+	}
+
+	// the boss records one with the owner's quoted words; they must approve and name the goal and every task
+	r.Env.Actor = "boss"
+	r.OwnerWords = "yes, approve G-001 T-0003 as a chain"
+	boss, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, r.OwnerWords)
+	if err != nil || boss.By != "owner (via boss)" || boss.OwnerWords != r.OwnerWords {
+		t.Fatalf("boss: %+v %v", boss, err)
+	}
+	if got, _ := s.StandingApprovalFor("T-0003"); got == nil || got.ID != boss.ID {
+		t.Fatalf("T-0003: %+v", got)
+	}
+	for _, c := range []struct{ quote, words string }{
+		{"approve G-001 T-0003", "approve G-001 T-0003 T-0002"},                          // --words differ from the quote
+		{"approve G-001 T-0003", ""},                                                     // no words
+		{"approve G-001 and T-0003 but not yet", "approve G-001 and T-0003 but not yet"}, // defers
+		{"G-001 T-0003 looks fine", "G-001 T-0003 looks fine"},                           // does not approve
+		{"approve G-001", "approve G-001"},                                               // the task is not named
+	} {
+		r.OwnerWords = c.quote
+		if _, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, c.words); !errors.Is(err, ErrRefused) {
+			t.Fatalf("boss quote %q words %q: %v", c.quote, c.words, err)
+		}
+	}
+	r.OwnerWords = ""
+	if _, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, "approve G-001 T-0003"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("boss without --owner-words: %v", err)
+	}
+
+	// the owner's record is checked against the goal's tasks
+	r.Env.Actor = ""
+	for _, tasks := range [][]string{{"T-0010"}, {"T-9999"}, {""}, {"X-1"}} {
+		if _, err := r.RecordStandingApproval("G-001", tasks, "approve"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("tasks %v: %v", tasks, err)
+		}
+	}
+	if _, err := r.RecordStandingApproval("G-404", []string{"T-0001"}, "approve"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("unknown goal: %v", err)
+	}
+	if n := standingCount(t, s); n != 2 {
+		t.Fatalf("records %d", n)
+	}
+	// a newer owner record of the same task is the one that covers it
+	newer, err := r.RecordStandingApproval("G-001", []string{"T-0002"}, "approve T-0002 again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.StandingApprovalFor("T-0002"); got == nil || got.ID != newer.ID {
+		t.Fatalf("newest: %+v", got)
+	}
+}
+
+func TestStandingApprovalOwnerOnly(t *testing.T) {
+	r, s := standingFixture(t)
+	for _, actor := range []string{"planner", "claude-coder-t-0002", "director", "zz-unknown"} {
+		r.Env.Actor = actor
+		r.OwnerWords = "approve G-001 T-0001" // even a quote does not make a non-boss role the owner
+		_, err := r.RecordStandingApproval("G-001", []string{"T-0001"}, "approve G-001 T-0001")
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "owner's alone") {
+			t.Fatalf("%s: %v", actor, err)
+		}
+	}
+	// an agent session without FACTORY_AGENT is not the owner either
+	r.Env.Actor, r.Env.AgentSession, r.OwnerWords = "", true, ""
+	if _, err := r.RecordStandingApproval("G-001", []string{"T-0001"}, "approve"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("agent session: %v", err)
+	}
+	if n := standingCount(t, s); n != 0 {
+		t.Fatalf("a refused caller wrote %d records", n)
+	}
+	if got, err := s.StandingApprovalFor("T-0001"); err != nil || got != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
