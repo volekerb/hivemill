@@ -78,7 +78,7 @@ func jsonInner(s string) string {
 }
 
 // PrePushHook is the git pre-push hook of a task clone: the public-text check of what the push publishes
-// (`hivemill check public-text`, the Go port of ci/pre_push_public_text.py, same arguments and exit codes). git treats
+// (`hivemill check public-text`, the same check as ci-pre-push-public-text, same arguments and exit codes). git treats
 // any non-zero exit, a missing binary included, as a refused push.
 func PrePushHook(home string) (string, error) {
 	bin, err := SelfBinary()
