@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -81,18 +82,24 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	if err != nil {
 		t.Skipf("no git: %v", err)
 	}
+	// No inherited GIT_DIR and friends (hooks, rebase -x) may point git or go's VCS
+	// stamping at another repository, and no FACTORY_*/HIVEMILL_* setting may steer the binary.
+	env := cleanVersionEnv()
 	bin := filepath.Join(t.TempDir(), "hivemill")
 	build := exec.Command(goBin, "build", "-o", bin, ".")
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	build.Env = append(env, "GOTOOLCHAIN=local")
 	if out, err := build.CombinedOutput(); err != nil {
-		if !strings.Contains(string(out), "VCS") {
+		if strings.Contains(string(out), "requires go >=") {
+			t.Skipf("go tool %s is too old for this module:\n%s", goBin, out)
+		}
+		if !strings.Contains(string(out), "error obtaining VCS status") {
 			t.Fatalf("go build: %v\n%s", err, out)
 		}
 		// Git cannot read this checkout (ownership, missing common dir): build without
 		// VCS stamping; the binary must then say "(git unknown)".
 		t.Logf("go build cannot stamp VCS here, checking the (git unknown) path only:\n%s", out)
 		build = exec.Command(goBin, "build", "-buildvcs=false", "-o", bin, ".")
-		build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+		build.Env = append(env, "GOTOOLCHAIN=local")
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("go build -buildvcs=false: %v\n%s", err, out)
 		}
@@ -110,7 +117,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	}
 
 	repo := t.TempDir()
-	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+	gitEnv := append(slices.Clone(env), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "other"}} {
 		c := exec.Command(git, args...)
@@ -133,7 +140,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	run := exec.Command(bin, "--version")
 	run.Dir = repo
 	// No coordinator and no factory home: --version must answer from the build alone.
-	run.Env = append(os.Environ(), "HIVEMILL_COORDINATOR=", "HOME="+t.TempDir(), "FACTORY_HOME="+filepath.Join(repo, "missing"))
+	run.Env = append(slices.Clone(env), "HIVEMILL_COORDINATOR=", "HOME="+t.TempDir(), "FACTORY_HOME="+filepath.Join(repo, "missing"))
 	out, err := run.Output()
 	if err != nil {
 		t.Fatalf("--version: %v", err)
@@ -161,4 +168,16 @@ func TestVersionDoesNotForward(t *testing.T) {
 	if code, done := preMain([]string{"--version"}, strings.NewReader(""), &out, &errOut); done || code != 0 || out.Len() != 0 || errOut.Len() != 0 {
 		t.Fatalf("preMain forwarded --version: done=%v code=%d %q %q", done, code, out.String(), errOut.String())
 	}
+}
+
+// cleanVersionEnv is the environment without git repository overrides or factory settings.
+func cleanVersionEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GIT_") || strings.HasPrefix(kv, "FACTORY_") || strings.HasPrefix(kv, "HIVEMILL_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
 }
