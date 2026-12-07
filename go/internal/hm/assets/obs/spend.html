@@ -36,6 +36,7 @@
 {{end -}}
 </table></div>
 {{end}}{{end}}<details class="poll"><summary>Polling by tool call{{with $.SpendPg.Polling}}: {{usd .USD}} estimated{{end}}</summary>
+<p class="note">Polling is an estimate, not measured waste, and is not counted in the waste total. {{$.SpendPg.PollingHowText}}</p>
 {{with $.SpendPg.Polling}}<p class="note">Estimated {{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read). Model-priced estimates, not actual billing; short output alone does not prove wasted work.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{if $.SpendPg.PollingNote}}
 <p class="note">{{$.SpendPg.PollingNote}}</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Polling by tool call"><table class="poll">

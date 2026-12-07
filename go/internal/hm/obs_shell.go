@@ -17,13 +17,15 @@ type railProject struct {
 	Waits bool // a held run or an open question waits for the owner
 }
 
-// railPeer is another factory: a link to its own dashboard.
+// railPeer is another factory: a link to its own dashboard, its open runs and how old that answer is.
 type railPeer struct {
 	Label string
 	Href  template.URL
 	Known bool // it has answered at least once
 	Open  int
 	Waits bool
+	Age   string // "answered 12s ago", "stale: answered 3m ago", "failed: unreachable; answered 3m ago", "asking now"
+	Tone  string // "" fresh, "warn" stale, "bad" failed
 }
 
 type obsRail struct {
@@ -38,19 +40,28 @@ type obsRail struct {
 	// With a hub, the rail's numbers are this factory's while the hub's are over every factory: the shell says which is
 	// which, so "3 machines" here and "6" on All factories do not read as a contradiction.
 	Hub         bool
-	AllNeeds    int // what waits for the owner over all fresh factories (the hub's count)
-	AllMachines int // machines over all factories that answered, this one included
+	AllNeeds    int    // what waits for the owner over all fresh factories (the hub's count)
+	AllMachines int    // machines over all fresh factories, this one included
+	Left        string // the factories the all-factories counts leave out ("" = none): HubPage.LeftOut
 }
 
-// MachinesScope labels the rail's machines and the hub's: "this factory: 3 machines · all factories: 6 machines".
+// MachinesScope labels the rail's machines and the hub's: "this factory: 3 machines · all factories: 6 machines",
+// and names the factories the second count leaves out.
 func (r *obsRail) MachinesScope() string {
 	return "this factory: " + plural(len(r.Machines), "machine", "machines") + " · all factories: " +
-		plural(r.AllMachines, "machine", "machines")
+		plural(r.AllMachines, "machine", "machines") + r.leftNote()
 }
 
 // NeedsScope labels the top bar's count against the hub's: "waiting in this factory: 3 · in all factories: 6".
 func (r *obsRail) NeedsScope() string {
-	return fmt.Sprintf("waiting in this factory: %d · in all factories: %d", r.Needs, r.AllNeeds)
+	return fmt.Sprintf("waiting in this factory: %d · in all factories: %d", r.Needs, r.AllNeeds) + r.leftNote()
+}
+
+func (r *obsRail) leftNote() string {
+	if r.Left == "" {
+		return ""
+	}
+	return " (" + r.Left + ")"
 }
 
 // railPeers are the page's other factories, in the hub's order.
@@ -65,9 +76,32 @@ func railPeers(rows []HubRow) []railPeer {
 			p.Open = s.Counts.Working + s.Counts.CI + s.Counts.Merge + s.Counts.Held
 			p.Waits = row.State == "" && s.NeedsCount > 0
 		}
+		switch {
+		case row.Summary == nil && row.Refreshing:
+			p.Age = "asking now"
+		case row.Summary == nil:
+			p.Age, p.Tone = "no answer"+or(prefixed(": ", row.Error), ""), "bad"
+		case row.State == "unreachable":
+			p.Age, p.Tone = "failed: "+row.Error+"; answered "+dur(row.AgeSec)+" ago", "bad"
+		case row.State == "stale":
+			p.Age, p.Tone = "stale: answered "+dur(row.AgeSec)+" ago", "warn"
+		default:
+			p.Age = "answered " + dur(row.AgeSec) + " ago"
+		}
+		if row.Refreshing && row.Summary != nil {
+			p.Age += ", refreshing"
+		}
 		out = append(out, p)
 	}
 	return out
+}
+
+// prefixed is pre+s, or "" when s is empty.
+func prefixed(pre, s string) string {
+	if s == "" {
+		return ""
+	}
+	return pre + s
 }
 
 // rail builds the page's rail. Without a summary it still lists the projects, with no counts.
@@ -99,9 +133,9 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		if hp == nil {
 			hp = BuildHubPage(s.hub.Last(sum))
 		}
-		rl.Peers, rl.Hub, rl.AllNeeds = railPeers(hp.Rows), true, hp.NeedsCount
+		rl.Peers, rl.Hub, rl.AllNeeds, rl.Left = railPeers(hp.Rows), true, hp.NeedsCount, hp.LeftOut()
 		for _, row := range hp.Rows {
-			if row.Summary != nil {
+			if row.Current() { // a stale or failed factory's old numbers are not summed; Left says so
 				rl.AllMachines += len(row.Summary.Machines)
 			}
 		}

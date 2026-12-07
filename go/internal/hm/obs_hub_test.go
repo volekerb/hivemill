@@ -308,6 +308,8 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, _ = get(h, "GET", "/all", "127.0.0.1:7461") // the page never waits for a peer: it asks in the background
+	h.(*obsServer).hub.wait()
 	code, body, hdr := get(h, "GET", "/all", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") || strings.Contains(body, "<script") {
 		t.Fatalf("hub page %d\n%s", code, body)
@@ -351,10 +353,13 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	}
 
 	// a hub with no factory behind it
-	alone, err := HubHandler(NewHub([]string{peer.URL}), false)
+	aloneHub := NewHub([]string{peer.URL})
+	alone, err := HubHandler(aloneHub, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, _ = get(alone, "GET", "/", "127.0.0.1:7461")
+	aloneHub.wait()
 	code, body, _ = get(alone, "GET", "/", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(body, `<a href="`+peer.URL+`/">Pilot</a>`) || strings.Contains(body, `href="/spend"`) || !strings.Contains(body, "hivemill obs hub, read-only") {
 		t.Fatalf("hub alone %d\n%s", code, body)
