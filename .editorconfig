@@ -13,10 +13,6 @@ trim_trailing_whitespace = false
 indent_style = space
 indent_size = 4
 
-[bin/factory]
-indent_style = space
-indent_size = 4
-
 [*.{yml,yaml,json,js,css,html}]
 indent_style = space
 indent_size = 2
