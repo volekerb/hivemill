@@ -21050,6 +21050,321 @@
     {
       "cmd": "git diff $(git merge-base origin/main HEAD)..HEAD",
       "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task add --goal G-078 x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task update T-1 --status done",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task retry T-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task cancel T-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task requeue T-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task list",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill goal add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill goal close G-078",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill ask add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill ask answer 1 approve",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill config max_live_agents 9",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill gate",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill gate hook",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill merge 12",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill planner done",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill release",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill release promote",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill run stop T-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill --help report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill pr ready --force",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill pr merge 12",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report; hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report && hivemill merge 12",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report | hivemill gate",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report $(hivemill drain)",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "sh -c 'hivemill config x y'",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "env hivemill release",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "timeout 5 hivemill goal close G-078",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "~/.local/bin/hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "/usr/local/bin/hivemill task add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "echo x | xargs hivemill task update",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task show T-1; hivemill task add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill digest --send",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill digest --json -send=true",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill waste --alert",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill waste --since 7d --alert",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "~/.local/bin/hivemil? config max_live_agents 9",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "/usr/local/bin/hive*ill task add x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemil[l] report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill task show",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill goal show",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
+      "cmd": "hivemill goal tokens",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "HOME=@SCRATCH@/h hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "timeout 600 hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "env CGO_ENABLED=0 hivemill config x y",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "~/.local/bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "./bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "@SCRATCH@/bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "timeout 5 hivemill --owner-words x goal close G-1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "env hivemill --owner-words x drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest --se*",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a wrapped hivemill glob command and a wrapped pre-gate command are refused",
+      "cmd": "timeout 5 hivemill [d]rain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a wrapped hivemill glob command and a wrapped pre-gate command are refused",
+      "cmd": "timeout 5 hivemill worker-credential git-credential get x",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill waste --al?rt",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest --{send,json}",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
+      "cmd": "hivemill digest *",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "hivemill digest $(echo --send)",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "F=--send; hivemill digest $F",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "timeout 5 ./bin/hivemill --owner-words x drain",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -25947,6 +26262,166 @@
       "note": "T-1498 round 8 (N12): a pkg@version argument downloads the module unless GOPROXY=off",
       "cmd": "~/.local/go/bin/go run .",
       "role": "reviewer"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill report --since 24h",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill waste",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill waste --since 7d",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill digest",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill digest --json",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill spend",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill spend polling --since 7d",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill run status",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill run status --peers",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill task show T-2307",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill goal show G-078",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill goal tokens G-078",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill pr ready",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "hivemill pr create --title 'T-1: x' --body -",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 600 go test ./cmd/hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "go test ./cmd/hivemill ./internal/hm",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 60 grep -rn hivemill .",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 600 go test ./cmd/hivemill -count=1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 60 grep hivemill -r docs",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 60 grep -rn hivemill docs",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "git ls-files | xargs grep -l hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "find . -name '*.go' -exec grep -l hivemill {} ;",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "find . -exec cp hivemill dist ;",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "cp hivemill dist",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "mv hivemill old",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "cp ./bin/hivemill dist",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill report",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "grep -rn 'hivemill drain' docs",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
+      "cmd": "git commit -m 'hivemill task add is refused'",
+      "role": "coder"
     }
   ]
 }

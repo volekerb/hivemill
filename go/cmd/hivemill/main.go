@@ -20,7 +20,7 @@
 //	hivemill upstream add|status      file and follow a factory task on the factory runner over ssh (config upstream, upstream_goal)
 //	hivemill upstream serve           the command= of an upstream ssh key: runs only what upstream add|status sends
 //	hivemill goal new|list|show|close|approve          goals
-//	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project profile ID [--sensitive GLOB]...
+//	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project gate ID --gate CMD... | project profile ID [--sensitive GLOB]...
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
 //	hivemill launchd daemon|digest|health|obs   print one of this home's LaunchAgents
 //	hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]   set up a session machine without a shared home
@@ -96,7 +96,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	}
 	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
-		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
+		"project add|list|gate | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
@@ -196,13 +196,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		role := r.Store.AgentRole(env.Actor)
 		// a session may read tasks, never change one: the gate re-runs the proofs stored in the task row
 		readTask := (args[0] == "task" && (arg(1) == "lint" || arg(1) == "list" || arg(1) == "show")) || (args[0] == "lesson" && (arg(1) == "list" || arg(1) == "show"))
-		ownPR := args[0] == "pr" && (role == "task" || role == "coder") // the PR of the session's own task only
+		ownPR := args[0] == "pr" && (role == "task" || role == "coder")         // the PR of the session's own task only
+		taskReport := (role == "task" || role == "coder") && taskReadOnly(args) // T-2307: the forms the worker guard admits
 		if role == "planner" {
 			if !plannerMay(args) {
 				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
-		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || args[0] == "report" || args[0] == "health") {
+		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || taskReport || args[0] == "report" || args[0] == "health") {
 			fmt.Fprintf(stderr, "hivemill: %s is for the owner or the director, not %s\n", args[0], env.Actor)
 			return 3
 		}
