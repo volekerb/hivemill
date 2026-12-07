@@ -67,7 +67,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- In a worker session, if `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- If `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
