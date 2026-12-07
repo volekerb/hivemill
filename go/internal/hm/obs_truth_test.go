@@ -130,7 +130,7 @@ func TestHomeProjectFilterShowsTheProjectsOwnFiguresOrSaysAllProjects(t *testing
 
 // peerSum is a peer's summary with machines and what waits.
 func peerSum(label string, machines, needs int, at time.Time) *Summary {
-	s := &Summary{API: 1, Now: at, Runner: RunnerInfo{Label: label}, NeedsCount: needs, NeedsYou: []Need{}, Counts: SummaryCounts{Working: 2}}
+	s := &Summary{API: 1, Now: at, Runner: RunnerInfo{ID: "r-" + label, Label: label}, NeedsCount: needs, NeedsYou: []Need{}, Counts: SummaryCounts{Working: 2}}
 	for i := 0; i < machines; i++ {
 		s.Machines = append(s.Machines, SummaryMachine{Name: label + string(rune('a'+i)), Label: label})
 	}
@@ -156,7 +156,7 @@ func TestHubPeersShowTheirAgeAndStaleOrFailedNumbersAreNotSummed(t *testing.T) {
 	sum, _ := getSummary(t, r)
 	_, body := obsGet(t, h, "/all")
 	for _, want := range []string{
-		"<td>fresh: answered 12s ago</td>",
+		`<td class="freshness" data-label="Data">fresh: answered 12s ago`,
 		`<span class="warn">stale: last answer 3m ago</span>`,
 		`<span class="bad">failed: unreachable; last answer 5m ago</span>`,
 		`2 factories not counted: no current answer: the count leaves out their old numbers.`,
@@ -272,7 +272,7 @@ func TestHubAllNeverWaitsForASlowPeer(t *testing.T) {
 	free()
 	hub.wait()
 	body = get()
-	if !strings.Contains(body, "<td>fresh: answered 0s ago</td>") || strings.Contains(body, "; refreshing") || strings.Contains(body, ", refreshing") {
+	if !strings.Contains(body, `<td class="freshness" data-label="Data">fresh: answered 0s ago`) || strings.Contains(body, "; refreshing") || strings.Contains(body, ", refreshing") {
 		t.Errorf("after the answer the row is fresh:\n%s", body)
 	}
 	if n := atomic.LoadInt32(&hits); n != 2 {
