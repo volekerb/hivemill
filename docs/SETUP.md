@@ -71,7 +71,7 @@ The script downloads the release's `hivemill-install`, checks its sha256 and cac
 
 The installer runs the steps prereqs, tools, auth, clone, link, services and smoke. It refuses to run as root or inside an agent session. It clones into `FACTORY_HOME` (default `~/factory`) at the newest `vX.Y.Z` tag, builds `hivemill` and `worker-guard` into `<home>/bin`, links them into `~/.local/bin`, installs the skills listed in `kit/skills.json`, and finishes with `hivemill health`.
 
-A home that is a checkout of this repository, as the installer makes, runs the worker guard through a shim, and the installer does not build the binary it runs. Until you do, the hook blocks every tool call of a session. On Linux, build it from your own shell, and again after every update of the checkout (the builder has no macOS support; there, use a home that is not a checkout):
+A home that is a checkout of this repository, as the installer makes, runs the worker guard through a shim, and the installer does not build the binary it runs. Until you do, the hook blocks every tool call of a session. On Linux, build it from your own shell, and again after every update of the checkout (the builder has no macOS support, so sessions in an installer home do not work on macOS yet: use the source build there, as in the [README quickstart](../README.md#quickstart)):
 
 ```
 cd ~/factory
@@ -104,7 +104,7 @@ On Linux the installer copies `hivemill.service`, `hivemill-obs.service` and the
 
 ```
 export FACTORY_HOME=~/factory   # the installer's home; after a source build, use the home you initialized
-hivemill init --home "$FACTORY_HOME" --no-service   # creates the database; the installer does this only with --port
+hivemill init --home "$FACTORY_HOME" --no-service --noreply-email YOU@users.noreply.github.com   # creates the database and sets the commit identity
 hivemill project add www --repo OWNER/NAME --path ~/src/www --gate 'make test'
 hivemill goal new --project www --title '...'
 hivemill config projects www
