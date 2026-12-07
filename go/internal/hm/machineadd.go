@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"factory/go/internal/install"
 	"factory/go/internal/shlex"
 )
 
@@ -184,11 +185,44 @@ func (r *Runner) binaryFor(m, binary string) ([]byte, error) {
 	}
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, "hivemill")
-	env := append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
-	if rc, out := r.Tools.Sh(src, 10*time.Minute, env, "go", "build", "-o", bin, "./cmd/hivemill"); rc != 0 {
+	goBin, err := r.findGo()
+	if err != nil {
+		return nil, err
+	}
+	env := append(goBuildEnv(os.Environ()), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+	if rc, out := r.Tools.Sh(src, 10*time.Minute, env, goBin, "build", "-o", bin, "./cmd/hivemill"); rc != 0 {
 		return nil, fmt.Errorf("go build for %s/%s: exit %d: %s", goos, goarch, rc, firstLine(out))
 	}
 	return os.ReadFile(bin)
+}
+
+// isExecGo reports whether a go candidate is an executable file. Tests replace it to hide the host's go installs.
+var isExecGo = install.IsExecFile
+
+// findGo is the go the installer would pick on this machine (HIVEMILL_GO, PATH, Homebrew, /usr/local/go,
+// ~/.local/go; the first new enough), by its absolute path, so a go missing from PATH still builds.
+func (r *Runner) findGo() (string, error) {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
+	}
+	return install.PickGo(env, r.Env.UserHome, isExecGo, func(argv []string) (int, string) {
+		return r.Tools.Sh("", time.Minute, nil, argv...)
+	})
+}
+
+// goBuildEnv is env for a go build with the installed go only: GOTOOLCHAIN=local (never download another go), no
+// stale GOROOT of another install.
+func goBuildEnv(env []string) []string {
+	out := []string{}
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GOTOOLCHAIN=") && !strings.HasPrefix(kv, "GOROOT=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "GOTOOLCHAIN=local")
 }
 
 // checkRemoteGuard runs the Bash guard hook of the settings file on machine m as Claude Code would: a force push to

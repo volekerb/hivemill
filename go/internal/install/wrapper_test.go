@@ -138,7 +138,7 @@ chmod 700 "$4"
 				} else if !os.IsNotExist(err) {
 					t.Fatal("unexpected Go build", err)
 				}
-				if route == "missing Go" && !strings.Contains(errs.String(), "needs Go on PATH") {
+				if route == "missing Go" && !strings.Contains(errs.String(), "go not found") {
 					t.Fatal("missing actionable Go diagnostic")
 				}
 			})
