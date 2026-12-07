@@ -87,6 +87,9 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 	if a.Role != "coder" || a.HQ || !isHivemillName(name) || (word == "hivemill" && taskHivemillAllowed(rest)) {
 		return nil
 	}
+	if inLoose && a.dataWrap { // `cp hivemill dist`: a file argument, never run
+		return nil
+	}
 	if inLoose && (len(rest) == 0 && strings.Contains(word, "/") ||
 		len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && rest[0] != "{}" && !reSubcommandWord.MatchString(rest[0])) {
 		return nil

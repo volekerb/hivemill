@@ -977,6 +977,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 		if w == name { // a wrapper called by path (./nohup) may be any program: no option model applies
 			argsFrom = wrapperArgsFrom(name, rest)
 		}
+		prev := a.dataWrap
+		a.dataWrap = in(WrapData, name)
+		defer func() { a.dataWrap = prev }()
 		return a.loose(rest, depth, assigns, stdin, argsFrom)
 	}
 	return nil

@@ -26359,6 +26359,21 @@
       "role": "coder"
     },
     {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "cp hivemill dist",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "mv hivemill old",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill file argument of cp, mv or another data wrapper is not refused",
+      "cmd": "cp ./bin/hivemill dist",
+      "role": "coder"
+    },
+    {
       "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
       "cmd": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
       "role": "coder"

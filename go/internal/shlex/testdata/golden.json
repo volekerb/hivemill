@@ -154477,6 +154477,114 @@
 "src": "corpus"
 },
 {
+"input": "cp hivemill dist",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"cp",
+"hivemill",
+"dist"
+]
+},
+{
+"input": "cp hivemill dist",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"cp",
+"hivemill",
+"dist"
+]
+},
+{
+"input": "cp hivemill dist",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"cp",
+"hivemill",
+"dist"
+]
+},
+{
+"input": "cp hivemill dist",
+"mode": "quote",
+"quoted": "'cp hivemill dist'",
+"src": "corpus"
+},
+{
+"input": "mv hivemill old",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"mv",
+"hivemill",
+"old"
+]
+},
+{
+"input": "mv hivemill old",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"mv",
+"hivemill",
+"old"
+]
+},
+{
+"input": "mv hivemill old",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"mv",
+"hivemill",
+"old"
+]
+},
+{
+"input": "mv hivemill old",
+"mode": "quote",
+"quoted": "'mv hivemill old'",
+"src": "corpus"
+},
+{
+"input": "cp ./bin/hivemill dist",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"cp",
+"./bin/hivemill",
+"dist"
+]
+},
+{
+"input": "cp ./bin/hivemill dist",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"cp",
+"./bin/hivemill",
+"dist"
+]
+},
+{
+"input": "cp ./bin/hivemill dist",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"cp",
+"./bin/hivemill",
+"dist"
+]
+},
+{
+"input": "cp ./bin/hivemill dist",
+"mode": "quote",
+"quoted": "'cp ./bin/hivemill dist'",
+"src": "corpus"
+},
+{
 "input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
 "mode": "script",
 "src": "corpus",
@@ -158728,7 +158836,7 @@
 "src": "edge"
 }
 ],
-"corpus_commands": 3661,
+"corpus_commands": 3664,
 "edge_inputs": 123,
 "python": "3.13"
 }

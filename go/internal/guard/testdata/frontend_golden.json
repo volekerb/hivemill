@@ -196260,6 +196260,138 @@
 ]
 ],
 "src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "cp hivemill dist",
+"mask_quotes_pre": "cp hivemill dist",
+"mask_quotes_raw": "cp hivemill dist",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "cp hivemill dist"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "cp hivemill dist"
+},
+"segments_pre": [
+[
+0,
+16,
+[
+"cp",
+"hivemill",
+"dist"
+]
+]
+],
+"segments_raw": [
+[
+0,
+16,
+[
+"cp",
+"hivemill",
+"dist"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "mv hivemill old",
+"mask_quotes_pre": "mv hivemill old",
+"mask_quotes_raw": "mv hivemill old",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "mv hivemill old"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "mv hivemill old"
+},
+"segments_pre": [
+[
+0,
+15,
+[
+"mv",
+"hivemill",
+"old"
+]
+]
+],
+"segments_raw": [
+[
+0,
+15,
+[
+"mv",
+"hivemill",
+"old"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "cp ./bin/hivemill dist",
+"mask_quotes_pre": "cp ./bin/hivemill dist",
+"mask_quotes_raw": "cp ./bin/hivemill dist",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "cp ./bin/hivemill dist"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "cp ./bin/hivemill dist"
+},
+"segments_pre": [
+[
+0,
+22,
+[
+"cp",
+"./bin/hivemill",
+"dist"
+]
+]
+],
+"segments_raw": [
+[
+0,
+22,
+[
+"cp",
+"./bin/hivemill",
+"dist"
+]
+]
+],
+"src": "corpus"
 }
 ],
 "constants": {
@@ -196892,7 +197024,7 @@
 ]
 }
 },
-"corpus_commands": 3661,
+"corpus_commands": 3664,
 "edge_inputs": 97,
 "python": "3.13"
 }
