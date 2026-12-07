@@ -318,11 +318,13 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 		`<a href="/">Workshop</a> <span class="muted">this one</span>`,
 		`<a href="` + peer.URL + `/">Pilot</a>`,
 		`<a href="` + peer.URL + `/task?k=m%2FT-9">T-9</a>`,
-		`<a href="https://example.com/pr/9">PR</a>`,
-		`<a href="https://github.com/zz-test/www/pull/7">PR</a>`,
+		`<a class="btn" href="https://example.com/pr/9">Open PR</a>`,
+		`<a class="btn" href="https://github.com/zz-test/www/pull/7">Open PR</a>`,
 		"Ship with the old colours?",
 		`<span class="bad">1 down</span>`,
-		`aria-current="page">All factories</a>`,
+		`href="/all?theme=auto" aria-current="true">All factories</a>`,
+		`href="/all?theme=auto" class="on" aria-current="page">Home</a>`,
+		"Choose a factory for Work, Insights and Settings.",
 		"3 need you, over 2 factories.",
 	} {
 		if !strings.Contains(body, want) {
@@ -340,7 +342,7 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &fac); err != nil || code != 200 || fac.API != 1 || len(fac.Factories) != 2 || !fac.Factories[0].Self || fac.Factories[1].URL != peer.URL {
 		t.Fatalf("factories API %d: %s", code, body)
 	}
-	if _, body, _ := get(h, "GET", "/", "127.0.0.1:7461"); !strings.Contains(body, `<a href="/all">All factories</a>`) {
+	if _, body, _ := get(h, "GET", "/", "127.0.0.1:7461"); !strings.Contains(body, `<a href="/all?theme=auto">All factories</a>`) {
 		t.Fatal("a factory with peers links its hub page")
 	}
 
@@ -348,7 +350,7 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	_ = s.SetCfg("obs_peers", "")
 	_ = s.SetCfg("obs_hub_url", "http://192.0.2.9:7461/")
 	h2, _ := r.ObsHandler()
-	if _, body, _ := get(h2, "GET", "/flow", "127.0.0.1:7461"); !strings.Contains(body, `<a href="http://192.0.2.9:7461/all">All factories</a>`) {
+	if _, body, _ := get(h2, "GET", "/flow", "127.0.0.1:7461"); !strings.Contains(body, `<a href="http://192.0.2.9:7461/all?theme=auto">All factories</a>`) {
 		t.Fatal("obs_hub_url gives the link back to the hub")
 	}
 

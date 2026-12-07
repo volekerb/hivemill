@@ -49,15 +49,15 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	if err := json.Unmarshal([]byte(api), &v); err != nil {
 		t.Fatal(err)
 	}
-	if got := v.Quality.Tiles[0]; got.Label != "First-try merge rate" || got.Value != ft.Text() || !strings.Contains(got.Sub, "7 of 8 merged PRs") {
+	if got := v.Quality.Tiles[0]; got.Label != "Merged without judge rejection" || got.Value != ft.Text() || !strings.Contains(got.Sub, "7 of 8 merged PRs") {
 		t.Errorf("Quality API tile %+v, want %s", got, ft.Text())
 	}
 	_, quality := obsGet(t, h, "/quality")
-	if !strings.Contains(quality, `aria-label="First-try merge rate 88%"`) || !strings.Contains(quality, ">88%</text>") {
+	if !strings.Contains(quality, `aria-label="Merged without judge rejection 88%"`) || !strings.Contains(quality, ">88%</text>") {
 		t.Errorf("Quality gauge does not show 88%%:\n%s", quality)
 	}
-	_, home := obsGet(t, h, "/")
-	if !strings.Contains(home, `<span class="k">First-try merges</span><span class="v">88%</span>`) {
+	_, home := obsGet(t, h, "/?tab=results")
+	if !strings.Contains(home, `<span class="k">Merged without judge rejection</span><span class="v">88%</span>`) {
 		t.Errorf("Home does not show the shared 88%%:\n%s", home)
 	}
 	// both pages state the one definition in plain text
@@ -68,7 +68,7 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	}
 	// the same days on both: a range of 7 days still agrees
 	ft7 := ob.FirstTryRate(7, "")
-	_, home7 := obsGet(t, h, "/?days=7")
+	_, home7 := obsGet(t, h, "/?days=7&tab=results")
 	_, api7 := obsGet(t, h, "/api/obs/quality?days=7")
 	if err := json.Unmarshal([]byte(api7), &v); err != nil {
 		t.Fatal(err)
@@ -165,9 +165,16 @@ func TestObsAllFactoriesLabelsScope(t *testing.T) {
 		t.Errorf("the rail's machines do not say their scope, want %s:\n%s", want, mach)
 	}
 	top := shellSection(t, body, `<header class="top">`, "</header>")
-	needs := regexp.MustCompile(`waiting in this factory: (\d+) · in all factories: (\d+)`).FindStringSubmatch(top)
-	if needs == nil || needs[1] != fmt.Sprint(localNeeds) || needs[2] != fmt.Sprint(localNeeds+4) {
-		t.Errorf("the top bar does not say its scope (%d here, %d in all):\n%s", localNeeds, localNeeds+4, top)
+	if strings.Contains(top, `class="you"`) || strings.Contains(top, "waiting in this factory") {
+		t.Error("fleet attention must appear once in the overview, not repeat in the header")
+	}
+	_, board := obsGet(t, h, "/board?project=www")
+	top = shellSection(t, board, `<header class="top">`, "</header>")
+	if strings.Count(top, `class="you"`) != 1 || !strings.Contains(top, waitsLine(localNeeds)+" in all projects</a>") || strings.Contains(top, "waiting in this factory") {
+		t.Errorf("the secondary header needs one factory-wide attention link: %s", top)
+	}
+	if !strings.Contains(body, fmt.Sprintf(`<p class="summary">%d need you, over 2 factories.`, localNeeds+4)) {
+		t.Error("fleet attention total must stay in the fleet overview with its scope")
 	}
 	// the hub table's per-factory machine counts add up to the labelled total
 	sumRows := 0

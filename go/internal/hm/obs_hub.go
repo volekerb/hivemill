@@ -34,14 +34,15 @@ const (
 
 // HubPeer is one factory as the hub sees it: its last good summary, and how the last ask went.
 type HubPeer struct {
-	URL        string   `json:"url"` // "" for the factory that serves the hub
-	Self       bool     `json:"self,omitempty"`
-	FetchedAt  string   `json:"fetched_at,omitempty"` // when the summary was fetched
-	AgeSec     int64    `json:"age_sec"`              // the summary's age now (not when it was fetched)
-	Stale      bool     `json:"stale"`
-	Error      string   `json:"error,omitempty"`
-	Refreshing bool     `json:"refreshing,omitempty"` // an ask is in flight; the summary is the last one
-	Summary    *Summary `json:"summary"`              // null: never answered
+	URL        string     `json:"url"` // "" for the factory that serves the hub
+	Self       bool       `json:"self,omitempty"`
+	FetchedAt  string     `json:"fetched_at,omitempty"` // when the summary was fetched
+	AgeSec     int64      `json:"age_sec"`              // the summary's age now (not when it was fetched)
+	Stale      bool       `json:"stale"`
+	Error      string     `json:"error,omitempty"`
+	Refreshing bool       `json:"refreshing,omitempty"` // an ask is in flight; the summary is the last one
+	Aliases    []HubAlias `json:"aliases,omitempty"`    // configured addresses for this runner, with individual health
+	Summary    *Summary   `json:"summary"`              // null: never answered
 }
 
 // hubPeerState is one peer's last answer and its ask in flight. Hub.mu guards every field; no lock is held while a
@@ -260,7 +261,7 @@ func (h *Hub) list(self *Summary) []HubPeer {
 	for _, u := range h.Peers {
 		out = append(out, h.snapshot(u))
 	}
-	return out
+	return identifyHubPeers(out)
 }
 
 // ---- the page ---------------------------------------------------------------------------------------------------
@@ -280,16 +281,18 @@ func (r HubRow) Current() bool { return r.State == "" && r.Summary != nil }
 // HubNeed is one row of the page's Needs you, with the factory it came from.
 type HubNeed struct {
 	Need
-	Factory string
-	Base    string
+	Factory  string
+	Base     string
+	DataNote string // the selected factory snapshot’s freshness, separate from the decision age
 }
 
 // HubPage is the model of /all.
 type HubPage struct {
-	Rows       []HubRow
-	Needs      []HubNeed
-	NeedsCount int // act rows over all fresh factories
-	Left       int // factories whose numbers are not in the totals: stale, unreachable or never answered
+	Rows         []HubRow
+	Needs        []HubNeed
+	NeedsCount   int // act rows over all fresh factories
+	Unidentified int // connections without a discovered runner identity
+	Left         int // factories whose numbers are not in the totals: stale, unreachable or never answered
 }
 
 // LeftOut says which factories the page's totals leave out, and why ("" when every factory is counted).
@@ -305,6 +308,9 @@ func (p *HubPage) LeftOut() string {
 func BuildHubPage(peers []HubPeer) *HubPage {
 	p := &HubPage{}
 	for i, f := range peers {
+		if f.Summary == nil || strings.TrimSpace(f.Summary.Runner.ID) == "" {
+			p.Unidentified++
+		}
 		row := HubRow{HubPeer: f, Label: fmt.Sprintf("Factory %d", i+1)}
 		if f.Summary != nil && f.Summary.Runner.Label != "" {
 			row.Label = f.Summary.Runner.Label
@@ -339,7 +345,7 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 			}
 			if row.State == "" {
 				for _, n := range f.Summary.NeedsYou {
-					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL})
+					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL, DataNote: row.Note})
 				}
 				p.NeedsCount += f.Summary.NeedsCount
 			}
@@ -413,6 +419,7 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now(), HubPg: BuildHubPage(s.hub.Current(nil))}
 		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0, Left: p.HubPg.LeftOut()}
 		p.Theme = pageTheme(w, req)
+		p.setNavigationContext(req.URL.Query())
 		renderObs(w, req, s.tmpl, p, http.StatusOK)
 	default:
 		p := &obsPage{Kind: "missing", HubOnly: true, HasHub: true, Days: 30, path: req.URL.Path, Sel: url.Values{}, NotFound: "no page " + req.URL.Path,

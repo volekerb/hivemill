@@ -234,10 +234,8 @@ digests and per-test invocation counts reject missing or stale contracts. Neithe
 package skips when Python is absent.
 
 `TestGenericTreeRejectsNewHomePath` runs the clean-to-blocked Git-tree regression
-without Python or owner terms. The two legacy `test_scrub_clean.py` methods still
-serve the old test selector and harness-isolation checks, but now build and run
-the native scanner instead of `ci/scrub_scan.py`. Keep this compatibility module
-until those callers are retired. Workflow activation is separate from this
+without Python or owner terms. The Python scanner is retired (T-2266; the Python
+tests under `tests/` go in T-2274); `ci-scrub-scan` is the only scanner. Workflow activation is separate from this
 migration; a disabled workflow is not evidence that the repository scan passed.
 
 The migration-only `ci/guard_port_check.py` and its embedded self-test are retired

@@ -23,7 +23,7 @@ file name. In order, it:
    installs anything: no package manager, no privilege escalation);
 4. seeds a demo home with `ci/demo_seed.py --now <current hour, floored>` and serves it on `127.0.0.1` only, with
    its own `HOME` and `FACTORY_HOME` (the live home is never read or written);
-5. scrub-scans each page's HTML with `ci/scrub_scan.py --path` and aborts on any hit. Set `SCRUB_TERMS_FILE` to the
+5. scrub-scans each page's HTML with the Go scrub scanner (`ci-scrub-scan --path`) and aborts on any hit. Set `SCRUB_TERMS_FILE` to the
    owner terms file (kept outside the repo) to include owner-specific terms; without it only the generic patterns run;
 6. captures each page, light and dark, at 1280 CSS px wide and a device pixel ratio of 2 (`--force-device-scale-factor=2`,
    2560 px PNGs), in a window `HMAX` (1600) CSS px high, one browser process at a time with a fresh profile. The theme
