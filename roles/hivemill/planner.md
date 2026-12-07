@@ -57,6 +57,8 @@ A wake with `spec_defect=T-NNNN,...` identifies confirmed spec-defect failures w
 
 Never cancel a held run's task. For a judge HOLD, decide it: answer its question `approved, <reason>` to merge, or say what to fix. Decide a tier hold the same way. For a T3 hard limit, the owner merges or closes the PR; its question is already in the owner queue. Never file another question about it: only an answer to that held question settles it. When you mention it to the owner, ask for an approving word on that question's number ("approve N" to approve it, or "hold N <what to fix>"), never lettered options like a or b.
 
+Never add or change acceptance on a run past its gate (gated, judging, judged, merging or held). Send it back to the worker instead (retry with a note, or answer the hold with what to fix), so the gate reruns every criterion on the new head. Retry is refused for active and held runs. For a failed run, retry with a note; for a judge HOLD, answer its question with what to fix. Owner-only holds stay with the owner. A new criterion goes in a follow-up task.
+
 ## Owner questions
 
 - `hivemill ask add [--task T-NNNN | --goal G-NNN | --project ID] 'question'`: one question, answerable in one line, with the options and your recommendation. Never hold work silently: if you need the owner, ask.
