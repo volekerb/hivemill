@@ -70,9 +70,12 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
+	// The toolchain running this test first; PATH when GOROOT is unknown (-trimpath).
 	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
 	if _, err := os.Stat(goBin); err != nil {
-		t.Skipf("no go tool: %v", err)
+		if goBin, err = exec.LookPath("go"); err != nil {
+			t.Skipf("no go tool: %v", err)
+		}
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -87,6 +90,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 		}
 		// Git cannot read this checkout (ownership, missing common dir): build without
 		// VCS stamping; the binary must then say "(git unknown)".
+		t.Logf("go build cannot stamp VCS here, checking the (git unknown) path only:\n%s", out)
 		build = exec.Command(goBin, "build", "-buildvcs=false", "-o", bin, ".")
 		build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 		if out, err := build.CombinedOutput(); err != nil {
@@ -98,6 +102,7 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 		t.Fatalf("go version -m: %v\n%s", err, meta)
 	}
 	revision := ""
+	defer func() { t.Logf("build revision %q", revision) }()
 	for _, line := range strings.Split(string(meta), "\n") {
 		if f := strings.Fields(line); len(f) == 2 && f[0] == "build" && strings.HasPrefix(f[1], "vcs.revision=") {
 			revision = strings.TrimPrefix(f[1], "vcs.revision=")

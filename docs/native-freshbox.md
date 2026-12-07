@@ -58,9 +58,10 @@ replacement binary. It reads embedded Go build metadata without opening the
 factory database or invoking Git, Python, or Go. Checkout builds report `dev`
 and the first twelve characters of the embedded Git revision when available;
 modified source builds also report `modified`. Module builds report their
-embedded module version. A build without a Git revision reports
-`(git unknown)`, for example `hivemill dev (git unknown)`; this is not
-evidence of a particular release. The revision comes only from the
+embedded module version. A build without a Git revision, including a
+`go install` of a tagged module, reports `(git unknown)`, for example
+`hivemill dev (git unknown)` or `hivemill v1.2.3 (git unknown)`; without a
+module version this is not evidence of a particular release. The revision comes only from the
 executable's build info (as `go version -m` shows it), never from the current
 checkout's HEAD or `VERSION` file, which may differ from the installed binary.
 On a worker, `--version` never forwards to the coordinator: it reports the
