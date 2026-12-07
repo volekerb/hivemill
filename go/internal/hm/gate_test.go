@@ -276,3 +276,26 @@ func TestGateHoldRescuesNoPROnly(t *testing.T) {
 		t.Errorf("run %s hold %q", run.State, run.MergeHold)
 	}
 }
+
+// At gate_hold_blocks an eval run and a run with a spec defect fail as at the cap; a held run keeps its open PR.
+func TestGateHoldFallsBackToFail(t *testing.T) {
+	for name, set := range map[string]func(run *Run){
+		"eval run":    func(run *Run) { run.Eval, run.EvalMode = true, EvalFull },
+		"spec defect": func(run *Run) { run.SpecDefect, run.SpecDefectHead = specDefect+" criterion 1: exit 127", landHead },
+	} {
+		r, _, run := landRunner(t, "OPEN", landHead)
+		set(run)
+		run.GateBlocks = 2
+		if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Failed || run.MergeHold != "" {
+			t.Errorf("%s: run %s hold %q", name, run.State, run.MergeHold)
+		}
+	}
+	r, s, run := landRunner(t, "OPEN", landHead)
+	run.GateBlocks = 2
+	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held || run.PRURL != landPR {
+		t.Errorf("run %s pr %q", run.State, run.PRURL)
+	}
+	if got, _ := s.Run(run.Task); got.State != Held || got.PRURL != landPR || got.Agent != run.Agent {
+		t.Errorf("saved run %s pr %q agent %q", got.State, got.PRURL, got.Agent)
+	}
+}

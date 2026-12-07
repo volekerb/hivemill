@@ -1061,13 +1061,36 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 		if hold <= 0 || hold >= limit || run.GateBlocks < hold {
 			return false
 		}
-		end = r.hold
+		end = r.gateHold
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
 	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
 		end(run, why)
 	}
 	return true
+}
+
+// gateHold holds a run at gate_hold_blocks for the boss. An eval run is never asked about, and a proof that cannot pass
+// is the planner's to re-file: both fail as at gate_max_blocks. The hook runs inside the task session that hold would
+// close, so the held state is saved before the session is closed.
+func (r *Runner) gateHold(run *Run, why string) {
+	if run.Eval || run.SpecDefect != "" {
+		r.fail(run, why)
+		return
+	}
+	if run.PRURL == "" {
+		run.PRURL = r.openPR(run) // checkHeld follows the PR
+	}
+	agent := run.Agent
+	run.Agent = "" // hold closes no session here
+	r.hold(run, why)
+	run.Agent, run.HookStarted = agent, ""
+	_ = r.Store.PutRun(run)
+	if s, err := r.sq(); err == nil {
+		r.fileHeldAsk(s, run, why)
+	}
+	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	r.Close(agent)
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.
