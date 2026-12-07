@@ -1053,12 +1053,13 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 
 // gateCapped ends the round of a run whose gate blocked often enough and reports whether it did. At gate_max_blocks the
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
-// A block whose only problem is the missing PR first tries to rescue an open PR.
+// An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
+// gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
 func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		hold := cfgInt(r.Store, "gate_hold_blocks")
-		if hold <= 0 || hold >= limit || run.GateBlocks < hold {
+		if hold <= 0 || hold >= limit || run.GateBlocks < hold || run.Eval || run.SpecDefect != "" {
 			return false
 		}
 		end = r.gateHold
@@ -1070,17 +1071,18 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 	return true
 }
 
-// gateHold holds a run at gate_hold_blocks for the boss. An eval run is never asked about, and a proof that cannot pass
-// is the planner's to re-file: both fail as at gate_max_blocks. The hook runs inside the task session that hold would
-// close, so the held state is saved before the session is closed.
+// gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
+// so the held state is saved before the session is closed.
 func (r *Runner) gateHold(run *Run, why string) {
-	if run.Eval || run.SpecDefect != "" {
-		r.fail(run, why)
-		return
+	if run.PRURL == "" { // checkHeld follows the PR
+		run.PRURL = r.openPR(run)
+		if t, err := r.Store.Task(run.Task); run.PRURL == "" && err == nil && t != nil {
+			run.PRURL = t.PRURL
+		}
 	}
-	if run.PRURL == "" {
-		run.PRURL = r.openPR(run) // checkHeld follows the PR
-	}
+	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
+	// to merge or close the PR by hand), and a new round judges its own head.
+	run.JudgeHead = ""
 	agent := run.Agent
 	run.Agent = "" // hold closes no session here
 	r.hold(run, why)
@@ -1090,7 +1092,7 @@ func (r *Runner) gateHold(run *Run, why string) {
 		r.fileHeldAsk(s, run, why)
 	}
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
-	r.Close(agent)
+	r.closeSessions(run)
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

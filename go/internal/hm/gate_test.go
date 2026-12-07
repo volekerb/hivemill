@@ -277,7 +277,8 @@ func TestGateHoldRescuesNoPROnly(t *testing.T) {
 	}
 }
 
-// At gate_hold_blocks an eval run and a run with a spec defect fail as at the cap; a held run keeps its open PR.
+// At gate_hold_blocks an eval run and a run with a spec defect are nudged on and fail at the cap; a held run keeps its
+// open PR, and its earlier judged head is not the boss's to approve.
 func TestGateHoldFallsBackToFail(t *testing.T) {
 	for name, set := range map[string]func(run *Run){
 		"eval run":    func(run *Run) { run.Eval, run.EvalMode = true, EvalFull },
@@ -286,16 +287,20 @@ func TestGateHoldFallsBackToFail(t *testing.T) {
 		r, _, run := landRunner(t, "OPEN", landHead)
 		set(run)
 		run.GateBlocks = 2
+		if r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Working {
+			t.Errorf("%s: at the hold count: run %s hold %q", name, run.State, run.MergeHold)
+		}
+		run.GateBlocks = 3
 		if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Failed || run.MergeHold != "" {
-			t.Errorf("%s: run %s hold %q", name, run.State, run.MergeHold)
+			t.Errorf("%s: at the cap: run %s hold %q", name, run.State, run.MergeHold)
 		}
 	}
 	r, s, run := landRunner(t, "OPEN", landHead)
-	run.GateBlocks = 2
+	run.GateBlocks, run.JudgeHead = 2, landHead
 	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held || run.PRURL != landPR {
 		t.Errorf("run %s pr %q", run.State, run.PRURL)
 	}
-	if got, _ := s.Run(run.Task); got.State != Held || got.PRURL != landPR || got.Agent != run.Agent {
-		t.Errorf("saved run %s pr %q agent %q", got.State, got.PRURL, got.Agent)
+	if got, _ := s.Run(run.Task); got.State != Held || got.PRURL != landPR || got.Agent != run.Agent || got.JudgeHead != "" {
+		t.Errorf("saved run %s pr %q agent %q judged %q", got.State, got.PRURL, got.Agent, got.JudgeHead)
 	}
 }
