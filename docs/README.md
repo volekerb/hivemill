@@ -26,6 +26,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
 - [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
+- [releases/v0.6.0-readiness.md](releases/v0.6.0-readiness.md): v0.6.0 readiness checks, with the fresh-install test and the same steps by hand.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 
 ### Legacy pipeline (paused)
