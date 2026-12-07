@@ -86,7 +86,7 @@ func (p *obsPage) RangeOn() bool {
 }
 func (p *obsPage) PresetQ(days int) string {
 	extra := []string{"days", strconv.Itoa(days)}
-	for _, k := range append([]string{"by", "g", "status", "q"}, insightKeys...) {
+	for _, k := range append([]string{"by", "g", "status", "q", "view", "stage"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
