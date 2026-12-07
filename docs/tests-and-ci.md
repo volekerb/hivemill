@@ -24,7 +24,7 @@ These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` 
 still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
 `required_checks` now lists only existing aggregate checks. Changing that file does not itself change live GitHub protection.
 
-The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; `ci/shard.py` and `ci/affected.py` stay until their own tasks retire them. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
+The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; `ci/shard.py` and `ci/affected.py` stay until their own tasks retire them; they no longer work without `tests/`. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
 
 The judge only treats a missing CI report as green until `required_checks` is set. After this workflow has merged, the director enables the gate with `factory config required_checks unittest`; from then on `factory judge --merge` refuses with "required check unittest missing" until that check is present and green.
 
@@ -34,15 +34,13 @@ Inside the `unittest` aggregator job, the lines matching `^func Test` in the tra
 
 Config `max_total_claude` (default `10`, see `factory config`): the spawn gate also closes when the host runs that many claude processes in total, the owner's own panes included (top-level ones only; a spawn with no process yet still counts).
 
-Source: Repo hygiene tests: idea from gAmUssA/coding-policy @7a25169 (declares MIT, no LICENSE file); our own code.
-
 ### Generic scrub check (T-0392)
 
 The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tree .. --allowlist ../ci/scrub_allowlist.txt` from `go/` with `SCRUB_TERMS_FILE` unset (generic patterns only: home paths, LAN addresses, non-example emails, token shapes) and fails on any hit, printing it. A new hit is fixed by rewriting the line to a neutral placeholder (`/home/user`, `example.com`) or, when the literal is the point (vendored attribution, guard-test data), by adding an exact `path:pattern-id:regex  # reason` line to `ci/scrub_allowlist.txt` (format in `docs/scrub-scan.md`; write `hom[e]` instead of `home` in the regex so the allowlist is not a hit itself). Owner terms are never in CI: they live only in the owner's local terms file and are never allowlisted.
 
 ### Running tests locally
 
-Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). `ci/affected.py` selected Python test modules only; with `tests/` gone it selects nothing.
+Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). `ci/affected.py` and `ci/shard.py` select and run Python test modules only; with `tests/` gone they fail (missing `tests/`), and they stay only until their own retirement tasks.
 
 ### CI tiers: native Go classifier
 
