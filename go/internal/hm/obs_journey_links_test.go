@@ -85,12 +85,13 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 }
 
 func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	if err := c.sq.SetCfg("obs_hub_url", " http://192.0.2.9:7461/ "); err != nil {
 		t.Fatal(err)
 	}
 	sess := c.login()
-	const link = `<a href="http://192.0.2.9:7461/all">All factories</a>`
+	const link = `<a href="http://192.0.2.9:7461/all?theme=auto">All factories</a>`
 	for _, token := range []string{"", sess} {
 		for _, path := range []string{"/settings/limits", "/settings/agents", "/settings/projects", "/settings/search?q=machine", "/settings/audit"} {
 			w := c.do(http.MethodGet, path, nil, token, nil)
@@ -103,12 +104,13 @@ func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
 	// on the factory's non-settings pages.
 	c.h.(*obsServer).hub = NewHub(nil)
 	w := c.do(http.MethodGet, "/settings/limits", nil, sess, nil)
-	if !strings.Contains(w.Body.String(), `<a href="/all">All factories</a>`) || strings.Contains(w.Body.String(), link) {
+	if !strings.Contains(w.Body.String(), `<a href="/all?theme=auto">All factories</a>`) || strings.Contains(w.Body.String(), link) {
 		t.Fatal("settings did not prefer this factory's own hub")
 	}
 }
 
 func TestObsJourneyHubReturnRejectsNonWebSchemes(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for _, value := range []string{"javascript:alert(1)", "data:text/html,hidden", "//hub-a.example"} {
 		if err := c.sq.SetCfg("obs_hub_url", value); err != nil {

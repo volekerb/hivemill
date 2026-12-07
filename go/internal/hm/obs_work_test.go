@@ -82,6 +82,7 @@ func TestTasksPageGroupsByStateAndLinksTheTrace(t *testing.T) {
 }
 
 func TestTasksPageFiltersAndSortsThroughLinks(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	_, body, _ := workGet(t, r, "/tasks?status=failed", now)
 	if !strings.Contains(body, `href="/task?k=box-a%2FT-5"`) || strings.Contains(body, `href="/task?k=box-a%2FT-3"`) {
@@ -112,6 +113,7 @@ func TestTasksPageFiltersAndSortsThroughLinks(t *testing.T) {
 }
 
 func TestTasksPageShowsFiftyAtATime(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	var evs []Event
 	for i := 0; i < 60; i++ {
@@ -146,11 +148,12 @@ func TestTaskRowsSortUnknownLast(t *testing.T) {
 }
 
 func TestWorkPagesEmptyStatesNameTheNextStep(t *testing.T) {
+	t.Parallel()
 	r, _ := testRunner(t, "")
 	r.Log.Machine = "box-a"
 	now := time.Now()
 	_, body, _ := workGet(t, r, "/tasks", now)
-	if !strings.Contains(body, "No task yet") || !strings.Contains(body, "hivemill task add") {
+	if !strings.Contains(body, "No task yet") || !strings.Contains(body, "Open setup guide") {
 		t.Fatalf("empty /tasks:\n%s", body)
 	}
 	_, body, _ = workGet(t, r, "/goals", now)
@@ -161,6 +164,7 @@ func TestWorkPagesEmptyStatesNameTheNextStep(t *testing.T) {
 }
 
 func TestGoalsPageListsProgressAndWhatWaits(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	code, body, _ := workGet(t, r, "/goals", now)
 	if code != 200 {
@@ -181,6 +185,7 @@ func TestGoalsPageListsProgressAndWhatWaits(t *testing.T) {
 }
 
 func TestGoalPageAnswersStateBlockersAndTasks(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	code, _, loc := workGet(t, r, "/goal?theme=dark", now)
 	if code != 303 || loc != "/goals?theme=dark" {

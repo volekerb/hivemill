@@ -6,12 +6,13 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"factory/go/internal/guard"
 )
 
 // `hivemill pr create|ready`: the task session opens (or marks ready) the PR of its own task without the old factory
-// CLI. It mirrors `factory pr` (bin/factory_cli.py cmd_pr): the repo and base come from the task's project in the DB
+// CLI. It mirrors the old `factory pr` (cmd_pr): the repo and base come from the task's project in the DB
 // and the head from the session's own branch, never from arguments or GH_REPO/GH_HOST, so the PR cannot be aimed at
 // another repo; the body comes on stdin; in a public_text_repos repo the title, body and branch must pass the
 // public-text check (raw `gh pr create` stays denied by the settings).
@@ -151,7 +152,11 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	if rc != 0 {
 		return out, fmt.Errorf("gh pr %s exited %d: %s", action, rc, strings.TrimSpace(errs))
 	}
-	_ = r.Store.Event(actor, "task", tid, "pr-"+action, repo+" "+branch)
+	eventAction := action
+	if updated != "" {
+		eventAction = "edit" // adopting an existing PR is not evidence that this run created it
+	}
+	_ = r.Store.Event(actor, "task", tid, "pr-"+eventAction, repo+" "+branch)
 	if updated != "" {
 		out = updated // the PR's URL, as `gh pr create` prints it
 	}
@@ -196,4 +201,54 @@ func (r *Runner) prTextHits(title, body, branch string) string {
 		return fmt.Sprintf("exit %d: %s", rc, lastLines(strings.TrimSpace(out.String()+"\n"+errb.String()), 4))
 	}
 	return ""
+}
+
+// prReady marks a draft PR ready for review (`gh pr ready`), the runner's form of `hivemill pr ready`.
+func prReady(t Tools, url string) error {
+	if url == "" {
+		return fmt.Errorf("the run has no PR")
+	}
+	if rc, _, errs := t.GH("", "pr", "ready", url); rc != 0 {
+		return fmt.Errorf("gh pr ready %s: exit %d: %s", url, rc, firstLine(errs))
+	}
+	return nil
+}
+
+// prOpenedByRun reports whether the factory opened the run's PR for this run: its head branch is the run branch
+// factory/<task> in the repo itself, and either the runner opened it (a revert run) or a session of the task opened it
+// with `hivemill pr create` (its pr-create event) since the run was dispatched. A PR anyone else opened is not.
+func (r *Runner) prOpenedByRun(run *Run, pr *PR) bool {
+	if pr == nil || run.Branch == "" || !strings.HasPrefix(run.Branch, "factory/") ||
+		!ownedContinuationPR(pr, run.Repo, run.Branch) {
+		return false
+	}
+	if run.Kind == "revert" {
+		return true // revertMerge opens the PR itself
+	}
+	s, ok := r.Store.(*SQLite)
+	if !ok {
+		return false
+	}
+	since, err := time.Parse(time.RFC3339, run.Dispatched)
+	if err != nil {
+		return false
+	}
+	rows, err := s.db.Query(`SELECT ts, COALESCE(actor,''), COALESCE(detail,'') FROM events
+		WHERE entity='task' AND entity_id=? AND action='pr-create' ORDER BY id DESC`, run.Task)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts, actor, detail string
+		if rows.Scan(&ts, &actor, &detail) != nil {
+			return false
+		}
+		repo, branch, _ := strings.Cut(detail, " ")
+		at, err := time.Parse(time.RFC3339, ts)
+		if err == nil && !at.Before(since) && actor != "" && actor != "owner" && strings.EqualFold(repo, run.Repo) && branch == run.Branch {
+			return true
+		}
+	}
+	return false
 }

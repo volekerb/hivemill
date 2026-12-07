@@ -9,6 +9,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 ### Runner and shared
 
 - [option-b-runner.md](option-b-runner.md): the runner (`hivemill`, Go): one Claude Code session per task, the spec gate, the Stop-hook gate, a fresh judge, mechanical merge, budgets, daemon, backup and deployment profiles. Start here.
+- [first-project.md](first-project.md): register a project, verify its checkout and gate, file a first goal and draft task, review effective settings, and start work from the correct factory.
 - [standby.md](standby.md): the warm standby for `hivemill`: set up, the monthly `standby check`, fail over, hand back and the daemon lock.
 - [run-repair.md](run-repair.md): offline recovery of damaged saved runs, private evidence, explicit owner retry and startup backups.
 - [hivemill-planner.md](hivemill-planner.md): the `hivemill` planner session (keeps ready queues full), the owner queue (`hivemill ask`), wakes, starvation alerts and the morning digest.
@@ -26,6 +27,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
 - [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
+- [releases/v0.6.0-readiness.md](releases/v0.6.0-readiness.md): v0.6.0 readiness checks, with the fresh-install test and the same steps by hand.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 
 ### Legacy pipeline (paused)

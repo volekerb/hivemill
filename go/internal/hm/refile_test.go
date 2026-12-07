@@ -215,3 +215,31 @@ func TestRefileTitleFallback(t *testing.T) {
 	repoint(t, r)
 	wantDeps(t, s, onE, `["`+e+`"]`)
 }
+
+func TestRefileGoalDependencyRespectsCompletedGoal(t *testing.T) {
+	for _, status := range []string{"active", "done"} {
+		t.Run(status, func(t *testing.T) {
+			r, s, _ := plannerRunner(t, "")
+			old := refileAdd(t, s, "old", "cancelled", "[]")
+			dependent := refileAdd(t, s, "dependent", "todo", `["T-0001"]`)
+			next := refileAdd(t, s, "replacement", "todo", `["G-001"]`)
+			g, err := s.NewGoal("www", "replacement goal", "", "", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.Exec(`UPDATE tasks SET goal_id=? WHERE id=?`, g, next); err != nil {
+				t.Fatal(err)
+			}
+			refileOf(t, s, next, old)
+			if _, err := s.db.Exec(`UPDATE goals SET status=? WHERE id='G-001'`, status); err != nil {
+				t.Fatal(err)
+			}
+			repoint(t, r)
+			want := `["T-0001"]`
+			if status == "done" {
+				want = `["T-0003"]`
+			}
+			wantDeps(t, s, dependent, want)
+		})
+	}
+}

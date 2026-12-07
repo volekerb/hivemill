@@ -23,7 +23,7 @@ func TestCursorCoderPromptContract(t *testing.T) {
 	if len([]rune(text)) >= len([]rune(old))/2 {
 		t.Fatal("Cursor prompt exceeds size contract")
 	}
-	for _, want := range []string{"## Loop contract", "No human reads this pane. There is no user.", "\"Briefly inform the user about the task result\"", "begins \"Factory watchdog: your turn ended\"", "an offer", "`env -u CURSOR_AGENT git commit -m", "`env -u CURSOR_AGENT git merge origin/main`", "A CI check that is red on your head is yours", "`Co-authored-by: Cursor`", "git commit-tree HEAD^{tree} -p origin/main", "`git reset --soft <the printed sha>`", "the only allowed end of your turn", "`git push origin HEAD:factory/<task-id>`", "factory pr create --title 'T-xxxx: <what the change does>' --body - <<'EOF'", "Never only the id.", "## Acceptance walk", "`factory prcheck`", "`factory task update <T> --status in_review --pr <PR url>`", "`factory done \"BLOCKED:", "Merge, review your own PR, or push to main", "dollar-paren sequence", "Machine-level changes", "any GitHub repo other than this project's own"} {
+	for _, want := range []string{"## Loop contract", "No human reads this pane. There is no user.", "\"Briefly inform the user about the task result\"", "begins \"Factory watchdog: your turn ended\"", "an offer", "`env -u CURSOR_AGENT git commit -m", "`env -u CURSOR_AGENT git merge origin/main`", "A CI check that is red on your head is yours", "`Co-authored-by: Cursor`", "git commit-tree HEAD^{tree} -p origin/main", "`git reset --soft <the printed sha>`", "the only allowed end of your turn", "`git push origin HEAD:factory/<task-id>`", "hivemill pr create --title 'T-xxxx: <what the change does>' --body - <<'EOF'", "Never only the id.", "## Acceptance walk", "The pre-PR check (not supported in hivemill", "Set the task in_review with the PR url", "write `.hivemill/blocked.md` with the exact command and error", "Merge, review your own PR, or push to main", "dollar-paren sequence", "Machine-level changes", "any GitHub repo other than this project's own"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -34,7 +34,7 @@ func TestCursorCoderPromptContract(t *testing.T) {
 		}
 	}
 	previous := -1
-	for _, step := range []string{"git push origin HEAD", "factory pr create", "`factory prcheck`", "--status in_review", "10. `factory done"} {
+	for _, step := range []string{"git push origin HEAD", "hivemill pr create", "The pre-PR check (not supported in hivemill", "Set the task in_review", "10. Stop with the PR url"} {
 		at := strings.Index(text, step)
 		if at < 0 || at < previous {
 			t.Fatalf("missing or out-of-order step %q", step)
@@ -63,7 +63,7 @@ func TestRetainedRoleGoldens(t *testing.T) {
 			continue
 		}
 		roles = append(roles, role)
-		golden := roleAsset(t, filepath.Join("tests", "testdata", "claude_prompts", role+".txt"))
+		golden := roleAsset(t, filepath.Join("go", "internal", "guard", "testdata", "claude_prompts", role+".txt"))
 		_, body, ok := strings.Cut(golden, "\n----- role prompt (run/<name>.prompt.md) -----\n")
 		if !ok {
 			t.Fatalf("golden %s lacks role delimiter", role)
@@ -81,7 +81,7 @@ func TestRetainedRoleGoldens(t *testing.T) {
 			t.Error("required role absent", role)
 		}
 	}
-	goldens, err := filepath.Glob(filepath.Join(root, "tests", "testdata", "claude_prompts", "*.txt"))
+	goldens, err := filepath.Glob(filepath.Join(g2RepoRoot(t), "go", "internal", "guard", "testdata", "claude_prompts", "*.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

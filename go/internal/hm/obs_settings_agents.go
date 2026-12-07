@@ -387,7 +387,7 @@ func (s *obsServer) postAgents(w http.ResponseWriter, req *http.Request, sess st
 	}
 	if len(changes) == 0 {
 		setFlash(w, req, "nochange")
-		http.Redirect(w, req, back, http.StatusSeeOther)
+		settingsRedirect(w, req, back)
 		return
 	}
 	if f.Get("confirm") != "yes" {
@@ -418,7 +418,7 @@ func (s *obsServer) postAgents(w http.ResponseWriter, req *http.Request, sess st
 		saved++
 	}
 	setFlash(w, req, "saved."+strconv.Itoa(saved))
-	http.Redirect(w, req, back, http.StatusSeeOther)
+	settingsRedirect(w, req, back)
 }
 
 // postAgentSession starts or stops the boss or the planner through the CLI's own functions. A start needs the
@@ -445,7 +445,7 @@ func (s *obsServer) postAgentSession(w http.ResponseWriter, req *http.Request, s
 		}
 		s.consoleAudit(req, who+" session", old, "off")
 		setFlash(w, req, "stopped."+who)
-		http.Redirect(w, req, back, http.StatusSeeOther)
+		settingsRedirect(w, req, back)
 		return
 	}
 	if f.Get("confirm") != "yes" {
@@ -478,7 +478,7 @@ func (s *obsServer) postAgentSession(w http.ResponseWriter, req *http.Request, s
 	}
 	s.consoleAudit(req, who+" session", old, "on")
 	setFlash(w, req, "started."+who)
-	http.Redirect(w, req, back, http.StatusSeeOther)
+	settingsRedirect(w, req, back)
 }
 
 func (s *obsServer) agentStartFailed(w http.ResponseWriter, req *http.Request, sess, who, op string, err error) {

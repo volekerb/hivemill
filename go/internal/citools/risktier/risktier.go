@@ -1,4 +1,4 @@
-// Package risktier is the Go port of ci/risk_tier.py (G-022 #1): the risk tier T0..T3 of a PR diff, read from the
+// Package risktier is the Go port of the retired Python risk tier module (G-022 #1): the risk tier T0..T3 of a PR diff, read from the
 // rules in ci/tier_rules.json.
 //
 //	T3  any sensitive path or sensitive top-level def (rules sensitive_*), or more than large_lines changed lines
@@ -6,7 +6,7 @@
 //	T1  tests only, or at most small_lines changed lines
 //	T2  everything else
 //
-// ci/risk_tier.py has no command line (bin/factory imports it); the ci-risk-tier command is new and prints the tier on
+// The Python module had no command line (callers imported it); the ci-risk-tier command is new and prints the tier on
 // the first line and one "reason: ..." line per T3 reason. It fails closed: a sensitive file that cannot be read is
 // T3 ("<unparsable>"), a git or rules error is exit 2. Python top-level defs come from package affected (the same
 // reader as ci-affected).

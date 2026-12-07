@@ -75,6 +75,7 @@ func TestSettingsTimingSavesAndAuditsEffectiveKeys(t *testing.T) {
 }
 
 func TestSettingsTimingRejectsInvalidAndLooserFormsAtomically(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		key      string
 		min, max int
@@ -128,6 +129,7 @@ func TestSettingsTimingRechecksCurrentLimit(t *testing.T) {
 }
 
 func TestSettingsDuplicateValuesLinkToEditors(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, cookie := range []string{"", sess} {
