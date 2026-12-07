@@ -25,7 +25,7 @@ func draftPR(t *testing.T, f *t3Fixture) func() int {
 			if err := json.Unmarshal([]byte(out), &m); err != nil {
 				t.Fatal(err)
 			}
-			m["isDraft"], m["headRefName"] = draft, "factory/t-0001"
+			m["isDraft"], m["headRefName"], m["isCrossRepository"] = draft, "factory/t-0001", false
 			b, _ := json.Marshal(m)
 			out = string(b)
 		}
@@ -94,7 +94,7 @@ func TestDraftForeignHolds(t *testing.T) {
 	}
 }
 
-// A draft block never fails the task: every draft decision is a hold, a ready or a step that runs the gate or judge,
+// A draft block never fails the task: every draft decision is a hold or a ready,
 // and a factory draft whose judge rejected the head is held, not failed.
 func TestDraftNeverFailsTask(t *testing.T) {
 	base := MergeInput{PRState: "OPEN", Draft: true, Mergeable: "MERGEABLE", Head: "aaaaaaaa", LaneVerdict: "pass", CI: "green",
@@ -119,7 +119,7 @@ func TestDraftNeverFailsTask(t *testing.T) {
 			in.FactoryDraft = factory
 			v(&in)
 			d := Decide(in)
-			ok := d.Action == "hold" || (factory && (d.Action == "ready" || d.Action == "rejudge"))
+			ok := d.Action == "hold" || (factory && d.Action == "ready")
 			if !ok {
 				t.Errorf("case %d factory=%v: %s (%s)", i, factory, d.Action, d.Why)
 			}
@@ -147,5 +147,50 @@ func TestDraftNeverFailsTask(t *testing.T) {
 	task, err := f.s.Task("T-0001")
 	if err != nil || task == nil || task.Status == "failed" {
 		t.Fatalf("task %+v, err %v", task, err)
+	}
+}
+
+func TestDraftOwnershipRequiresRepositoryEvidence(t *testing.T) {
+	f := newT3(t, t3Clean)
+	draftPR(t, f)
+	factoryOpened(t, f)
+	same, cross := false, true
+	base := PR{URL: f.run.PRURL, HeadRefName: f.run.Branch, IsCrossRepository: &same}
+	if !f.r.prOpenedByRun(f.run, &base) {
+		t.Fatal("known factory PR not recognized")
+	}
+	for _, c := range []struct {
+		name  string
+		alter func(*PR)
+	}{
+		{"unknown repository", func(p *PR) { p.IsCrossRepository = nil }},
+		{"fork", func(p *PR) { p.IsCrossRepository = &cross }},
+		{"different repository", func(p *PR) { p.URL = "https://github.com/zz-test/other/pull/1" }},
+		{"missing URL", func(p *PR) { p.URL = "" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := base
+			c.alter(&p)
+			if f.r.prOpenedByRun(f.run, &p) {
+				t.Fatal("unproven ownership accepted")
+			}
+		})
+	}
+}
+
+func TestDraftUnpassedJudgeHolds(t *testing.T) {
+	f := newT3(t, t3Clean)
+	readies := draftPR(t, f)
+	factoryOpened(t, f)
+	if _, err := f.s.db.Exec("DELETE FROM verdicts"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Merge(f.run)
+	if f.run.State != Held || readies() != 0 || len(f.merges) != 0 {
+		t.Fatalf("state %s, ready %d, merges %v", f.run.State, readies(), f.merges)
+	}
+	asks, err := f.s.Asks("open")
+	if err != nil || len(asks) != 1 {
+		t.Fatalf("asks %v: %v", asks, err)
 	}
 }

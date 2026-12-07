@@ -109,8 +109,7 @@ const draftHold = "the PR is a draft"
 
 // decideDraft is the decision on a draft PR: never a merge and never a failure. A draft the factory opened for this run
 // that passes every other merge check is marked ready (gh pr ready), and the next pass decides again from fresh PR
-// data. While its gate or judge has yet to run on this head (no verdict yet, CI pending) that decision stands, so they
-// run as on a ready PR. Any other draft (not the factory's, or a gate or judge that did not pass) holds for the owner.
+// data. Any other draft (not the factory's, or a gate or judge that did not pass) holds for the owner.
 func decideDraft(in MergeInput) MergeDecision {
 	ready := in
 	ready.Draft = false
@@ -118,8 +117,6 @@ func decideDraft(in MergeInput) MergeDecision {
 	switch {
 	case in.FactoryDraft && d.Action == "merge":
 		return MergeDecision{"ready", "the PR is a draft the factory opened and every merge check passes: mark it ready"}
-	case in.FactoryDraft && (d.Action == "rejudge" || d.Why == ciPending):
-		return d
 	case !in.FactoryDraft:
 		return MergeDecision{"hold", draftHold + " the factory did not open; mark it ready or merge it by hand"}
 	}

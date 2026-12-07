@@ -152,7 +152,11 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	if rc != 0 {
 		return out, fmt.Errorf("gh pr %s exited %d: %s", action, rc, strings.TrimSpace(errs))
 	}
-	_ = r.Store.Event(actor, "task", tid, "pr-"+action, repo+" "+branch)
+	eventAction := action
+	if updated != "" {
+		eventAction = "edit" // adopting an existing PR is not evidence that this run created it
+	}
+	_ = r.Store.Event(actor, "task", tid, "pr-"+eventAction, repo+" "+branch)
 	if updated != "" {
 		out = updated // the PR's URL, as `gh pr create` prints it
 	}
@@ -214,8 +218,8 @@ func prReady(t Tools, url string) error {
 // factory/<task> in the repo itself, and either the runner opened it (a revert run) or a session of the task opened it
 // with `hivemill pr create` (its pr-create event) since the run was dispatched. A PR anyone else opened is not.
 func (r *Runner) prOpenedByRun(run *Run, pr *PR) bool {
-	if pr == nil || run.Branch == "" || pr.HeadRefName != run.Branch || !strings.HasPrefix(run.Branch, "factory/") ||
-		(pr.IsCrossRepository != nil && *pr.IsCrossRepository) {
+	if pr == nil || run.Branch == "" || !strings.HasPrefix(run.Branch, "factory/") ||
+		!ownedContinuationPR(pr, run.Repo, run.Branch) {
 		return false
 	}
 	if run.Kind == "revert" {
