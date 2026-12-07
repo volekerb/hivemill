@@ -42,8 +42,15 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
+	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
+	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like
+	// a finished PR
+	if r.rescueOpenPR(run, reason) {
+		r.Close(run.Agent)
+		return true
+	}
 	r.pushRunBranch(run)
-	r.failUnlessRescued(run, fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute)))
+	r.fail(run, reason)
 	return true
 }
 
@@ -71,11 +78,13 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	if r.workingExpired(run, now) {
 		return true
 	}
-	if run.LongResumed != "" {
+	// every pass past the limit, before and after the message: a disconnected worker's outage moves the deadline, and
+	// nothing can be sent to it
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
-	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		run.LongOutage = now.Format(time.RFC3339) // nothing can be sent to a disconnected worker; its outage moves the deadline
+	if run.LongResumed != "" {
 		return false
 	}
 	// Not resume(): the round goes on, so its findings and review evidence stay valid.
@@ -95,9 +104,14 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 }
 
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
-// the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going.
+// the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
+// run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass).
 func (r *Runner) pushRunBranch(run *Run) {
-	if run.Worktree == "" || run.Branch == "" {
+	if run.Worktree == "" || run.Branch == "" || run.Eval {
+		return
+	}
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		r.printf("%s: %s not pushed before the stop: worker %s is disconnected\n", run.Task, run.Branch, run.Machine)
 		return
 	}
 	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {

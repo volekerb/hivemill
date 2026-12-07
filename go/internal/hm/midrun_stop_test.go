@@ -147,3 +147,55 @@ func TestRunMaxWorkingDefaultIs120(t *testing.T) {
 		t.Fatalf("run_max_working_min default %q, want 120", got)
 	}
 }
+
+// A worker that disconnects after the one limit message moves the deadline: the run fails workGrace after the outage,
+// not at the round start plus the limit plus the grace. A branch on a disconnected worker or of an eval run is not pushed.
+func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
+	r, s := testRunner(t, "")
+	now := time.Now()
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
+		Machine: "m1", Worktree: t.TempDir(), Branch: "factory/t-0001", LongPct: 100,
+		LongResumed: now.Add(-20 * time.Minute).Format(time.RFC3339),
+		RoundStart:  now.Add(-140 * time.Minute).Format(time.RFC3339)}
+	putRuns(t, s, run)
+	down := true
+	var calls []string
+	git, hc := r.Tools.Git, r.Tools.HC
+	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "push" {
+			calls = append(calls, "push")
+			return 0, "", ""
+		}
+		return git(repo, args...)
+	}
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if args[0] == "ls" {
+			state := "connected"
+			if down {
+				state = "disconnected"
+			}
+			return 0, `{"machines": [{"name": "m1", "state": "` + state + `"}]}`, ""
+		}
+		return hc(args...)
+	}
+	if r.workingLimit(run, now) || run.LongOutage == "" {
+		t.Fatalf("an outage after the message is recorded: %q", run.LongOutage)
+	}
+	down = false
+	// 160 minutes: past the round start plus the limit plus the grace (150), inside the outage plus the grace (170)
+	if r.workingLimit(run, now.Add(20*time.Minute)) || run.State != Working {
+		t.Fatalf("failed inside the grace after the outage: %s %q", run.State, run.FailReason)
+	}
+	if !r.workingLimit(run, now.Add(31*time.Minute)) || run.State != Failed || calls[0] != "push" {
+		t.Fatalf("past the outage plus the grace: %s %q %v", run.State, run.FailReason, calls)
+	}
+
+	calls, down = nil, true
+	r.pushRunBranch(run)
+	down = false
+	run.Eval = true
+	r.pushRunBranch(run)
+	if len(calls) != 0 {
+		t.Fatalf("pushed to a disconnected worker or an eval branch: %v", calls)
+	}
+}
