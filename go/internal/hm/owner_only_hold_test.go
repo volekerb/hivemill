@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -54,8 +55,9 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 		t.Fatalf("the refused answer was stored: %+v", got)
 	}
 	// approving words that name another question, ask to hold it, or say not to merge are refused too
-	for _, w := range []string{fmt.Sprintf("approve %d", a.ID+100), fmt.Sprintf("hold %d fix the merge script first", a.ID), "don't merge it yet"} {
-		r.OwnerWords = w
+	for _, w := range []string{fmt.Sprintf("approve %d", a.ID+100), fmt.Sprintf("hold %d fix the merge script first", a.ID), "don't merge it yet",
+		"don’t merge it yet", "can't ship this", fmt.Sprintf("approve %d but hold the deploy", a.ID), "fix the merge script first"} {
+		r.OwnerWords, r.OwnerWordsSHA = w, ""
 		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
 			t.Errorf("%q: %v, want refused", w, err)
 		}
@@ -63,6 +65,15 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 			t.Fatalf("%q: the refused answer was stored: %+v", w, got)
 		}
 	}
+	// an approving fragment quoted from a message that refuses is refused too
+	said := fmt.Sprintf("do not approve %d yet, wait for the guard fix", a.ID)
+	r.OwnerWords, r.OwnerWordsSHA = fmt.Sprintf("approve %d", a.ID), "frag"
+	setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
+	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
+		t.Errorf("fragment of %q: %v, want refused", said, err)
+	}
+	setOwnerSaid(t, s)
+	r.OwnerWordsSHA = ""
 	// a non-approving answer with the same words is recorded as before
 	r2, s2, _, a2 := t3Held(t)
 	r2.Env.Actor, r2.OwnerWords = BossName, "b"
@@ -97,5 +108,17 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	if got, _ := s3.Ask(id); got.Status != "answered" {
 		t.Fatalf("ordinary question: %+v", got)
+	}
+}
+
+// setOwnerSaid records the owner prompts the boss can quote.
+func setOwnerSaid(t *testing.T, s *SQLite, said ...ownerSaid) {
+	t.Helper()
+	b, err := json.Marshal(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMeta("boss_said", string(b)); err != nil {
+		t.Fatal(err)
 	}
 }

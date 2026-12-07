@@ -74,15 +74,21 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return r.closeAsk(id, answered, text, by, via)
 }
 
-// ownerWordsNumRe finds a question number the owner's words name ("approve 171", "hold #171").
-var ownerWordsNumRe = regexp.MustCompile(`(?i)\b(?:approve[sd]?|hold|answer|merge|ship)\s+#?(\d+)\b`)
+// ownerWordsNumRe finds the question number the owner's words approve or hold ("approve 171", "hold #171").
+var ownerWordsNumRe = regexp.MustCompile(`(?i)\b(?:approve[sd]?|hold)\s+#?(\d+)\b`)
 
-// ownerWordsNotRe finds a negation in the owner's words ("don't merge", "do not ship"): they do not approve.
-var ownerWordsNotRe = regexp.MustCompile(`(?i)\b(don'?t|do not|not|never)\b`)
+// ownerWordsLeadRe is how an approval of an owner-only hold starts: an approving word first ("approve 171", "merge
+// it", "yes, ship"), not a request that only mentions one ("fix the merge script first").
+var ownerWordsLeadRe = regexp.MustCompile(`(?i)^\W*(approve[sd]?|merge|ship|yes|ok|okay|go)\b`)
+
+// ownerWordsNotRe finds what keeps the owner's words from approving: a negation ("don't merge", "can’t ship", "no"),
+// a wait or a hold.
+var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless)\b)`)
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
 // of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
 // ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never.
+// The whole prompt the quote came from is checked too, so an approving fragment of a refusing message is refused.
 func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
 	if err != nil {
@@ -105,19 +111,29 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 			owner = true
 		}
 	}
-	switch {
-	case !owner:
+	if !owner {
 		return "", nil
-	case !ownerWordsApprove(words):
-		return "do not approve", nil
-	case strings.HasPrefix(normWords(words), "hold"):
-		return "ask to hold it", nil
-	case ownerWordsNotRe.MatchString(words):
-		return "say not to", nil
 	}
-	for _, m := range ownerWordsNumRe.FindAllStringSubmatch(words, -1) {
-		if m[1] != strconv.FormatInt(id, 10) {
-			return "name question #" + m[1], nil
+	if !ownerWordsApprove(words) {
+		return "do not approve", nil
+	}
+	if !ownerWordsLeadRe.MatchString(words) {
+		return "do not start with an approving word", nil
+	}
+	prompt := words
+	for _, x := range r.ownerSaid() {
+		if r.OwnerWordsSHA != "" && x.SHA256 == r.OwnerWordsSHA {
+			prompt = x.Text
+		}
+	}
+	for _, t := range []string{words, prompt} {
+		if m := ownerWordsNotRe.FindString(t); m != "" {
+			return fmt.Sprintf("come from a message that says %q", m), nil
+		}
+		for _, m := range ownerWordsNumRe.FindAllStringSubmatch(t, -1) {
+			if m[1] != strconv.FormatInt(id, 10) {
+				return "name question #" + m[1], nil
+			}
 		}
 	}
 	return "", nil

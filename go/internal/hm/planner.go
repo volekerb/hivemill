@@ -1261,7 +1261,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 	if ownerOnlyHold(x) {
 		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
 		// options, which the boss would record as owner words that cannot settle the hold
-		q = fmt.Sprintf("%s is held for you: %s. PR %s. Only you can settle a T3 hard limit. Reply \"approve %s\" to merge the judged head as it is, or \"hold %s <what to fix>\". You can also merge or close the PR by hand.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot)
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. Only you can settle a T3 hard limit. Tell the boss \"approve %s\" to approve the judged head as it is (answering here yourself, start with \"approved\"), or \"hold %s <what to fix>\". You can also merge or close the PR by hand.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot)
 	}
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
@@ -1277,7 +1277,9 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed
-			_, _ = s.db.Exec(`UPDATE hm_asks SET question=REPLACE(question, ?, ?) WHERE id=?`, heldAskSlot, strconv.FormatInt(id, 10), id)
+			if _, err := s.db.Exec(`UPDATE hm_asks SET question=REPLACE(question, ?, ?) WHERE id=?`, heldAskSlot, strconv.FormatInt(id, 10), id); err != nil {
+				r.printf("held question #%d keeps its number placeholder: %v\n", id, err)
+			}
 		}
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}
