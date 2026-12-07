@@ -48,7 +48,7 @@ func smokeHome(t *testing.T) *consoleRig {
 		ev(ts, "task.failed", "T-112", "G-003", "demo-app", "", "", map[string]any{"reason": "gate"}),
 		// the demo's held run is a DB row: these put its task on the pages too
 		ev(ts, "task.dispatched", "T-108", "G-002", "demo-app", "", "", nil),
-		ev(ts, "run.held", "T-108", "G-002", "demo-app", "", "", nil))
+		ev(ts, "run.held", "T-108", "G-002", "demo-app", "", "", map[string]any{"why": "T3 hard limits: guard path"}))
 	peer := httptest.NewServer(c.h)
 	t.Cleanup(peer.Close)
 	if err := c.r.Store.SetCfg("obs_peers", peer.URL); err != nil {
