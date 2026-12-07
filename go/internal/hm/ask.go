@@ -73,48 +73,15 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return r.closeAsk(id, answered, text, by, via)
 }
 
-// ownerWordsOnlyRe is the whole of an owner's approval of an owner-only hold: an approving word and that question's
-// number, nothing else ("approve 171", "merge #171."). %d is the question number.
-const ownerWordsOnlyRe = `(?i)^\W*(?:approve[sd]?|merge|ship)\s+#?%d\W*$`
-
-// ownerWordsNotRe finds what keeps an approval from settling a hold now: a negation ("don't", "can’t", "no"), a hold,
-// a wait or a condition ("first", "after the fix", "but", "only").
-var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless|first|after|before|once|when|if|but|or|only|except|yet|later|tomorrow|stop|pause)\b)`)
-
-// ownerSentenceRe splits an owner prompt into sentences.
-var ownerSentenceRe = regexp.MustCompile(`[^.;!?\n]+`)
-
-// ownerWordsContext is the part of prompt that bears on the quoted words for question id: the sentence that holds
-// them, the one after it, and every sentence that names the question's number. It is the whole prompt when words is
-// not found in it. Matching ignores case and runs of whitespace, as AcceptOwnerWords does.
-func ownerWordsContext(prompt, words string, id int64) string {
-	f := strings.Fields(words)
-	for i := range f {
-		f[i] = regexp.QuoteMeta(f[i])
-	}
-	loc := regexp.MustCompile(`(?i)` + strings.Join(f, `\s+`)).FindStringIndex(prompt)
-	if len(f) == 0 || loc == nil {
-		return prompt
-	}
-	num := regexp.MustCompile(fmt.Sprintf(`(^|\D)%d(\D|$)`, id))
-	var out []string
-	next := false
-	for _, s := range ownerSentenceRe.FindAllStringIndex(prompt, -1) {
-		text := prompt[s[0]:s[1]]
-		in := s[0] < loc[1] && loc[0] < s[1]
-		if in || next || num.MatchString(text) {
-			out = append(out, text)
-		}
-		next = in
-	}
-	return strings.Join(out, ". ")
-}
+// ownerApprovalRe is the whole of the owner's message that approves an owner-only hold: "approve" and that question's
+// number, with only courtesy words around it ("approve 171", "Approve #171, thanks."). %d is the question number. A
+// question ("approve 171?"), a condition, a withdrawal or another number makes it something else.
+const ownerApprovalRe = `(?i)^[\s,.!]*((yes|ok|okay|sure|please|go ahead)[\s,.!]+)*approve[sd]?\s+#?%d([\s,.!]+(please|thanks|thank you|go ahead|ok))*[\s,.!]*$`
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
 // of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
 // ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never:
-// the quote must be exactly an approval of this question, and the owner's message around it (ownerWordsContext) must
-// not hold, negate or put a condition on it.
+// both the quote and the whole owner message it came from must be just an approval of this question (ownerApprovalRe).
 func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
 	if err != nil {
@@ -132,8 +99,10 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 		return "", fmt.Errorf("%w: cannot tell whether question #%d is an owner-only hold: %v", ErrRefused, id, err)
 	}
 	owner := false
-	for i := range runs { // the ref has the run's task and round; a blocked gate adds a suffix after the question
-		if x := &runs[i]; x.State == Held && ownerOnlyHold(x) && strings.HasPrefix(a.Ref, "held:"+x.Task+":") {
+	for i := range runs { // the held question of this round; a blocked gate adds a suffix to its ref
+		x := &runs[i]
+		round := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
+		if x.State == Held && ownerOnlyHold(x) && (a.Ref == round || strings.HasPrefix(a.Ref, round+":")) {
 			owner = true
 		}
 	}
@@ -143,17 +112,18 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	if !ownerWordsApprove(words) {
 		return "do not approve", nil
 	}
-	if !regexp.MustCompile(fmt.Sprintf(ownerWordsOnlyRe, id)).MatchString(words) {
+	only := regexp.MustCompile(fmt.Sprintf(ownerApprovalRe, id))
+	if !only.MatchString(words) {
 		return "are not just an approval of this question", nil
 	}
-	clause := words
+	said := ""
 	for _, x := range r.ownerSaid() {
 		if r.OwnerWordsSHA != "" && x.SHA256 == r.OwnerWordsSHA {
-			clause = ownerWordsContext(x.Text, words, id)
+			said = x.Text
 		}
 	}
-	if m := ownerWordsNotRe.FindString(clause); m != "" {
-		return fmt.Sprintf("come from a message that says %q about it", m), nil
+	if !only.MatchString(said) {
+		return "come from a message that says more than that approval", nil
 	}
 	return "", nil
 }
