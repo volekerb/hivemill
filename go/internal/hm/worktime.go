@@ -43,7 +43,9 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		return false
 	}
 	// a PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a time-out
-	if r.prSettled(run) {
+	// a PR merged or closed by hand is reconcile's to settle. An unreadable PR state does not hold the stop (a long gh
+	// outage would keep the run going, as T-2223 went on); only the push waits for a readable state.
+	if settled, _ := r.prSettled(run); settled {
 		return false
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
@@ -107,21 +109,41 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	return true
 }
 
-// prSettled says whether the run's recorded PR is merged or closed. A PR that cannot be read counts as not settled.
-func (r *Runner) prSettled(run *Run) bool {
-	if run.PRURL == "" {
-		return false
+// prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
+// recorded PR is read as reconcile reads it; without one, a PR of the branch at the clone's head counts (a first-round
+// PR merged by hand before the runner recorded it).
+func (r *Runner) prSettled(run *Run) (settled, known bool) {
+	var pr *PR
+	var err error
+	if run.PRURL != "" {
+		pr, err = r.prView(run)
+	} else {
+		rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD")
+		url := ""
+		if rc == 0 {
+			url = r.headPR(run, strings.TrimSpace(head))
+		}
+		if url == "" {
+			return false, true
+		}
+		pr, err = PRView(r.Tools, url)
 	}
-	pr, err := PRView(r.Tools, run.PRURL)
-	return err == nil && (pr.State == "MERGED" || pr.State == "CLOSED")
+	if err != nil {
+		return false, false
+	}
+	return pr.State == "MERGED" || pr.State == "CLOSED", true
 }
 
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
 // the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
 // run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
-// nor one whose PR is merged or closed (the push would bring back a deleted branch).
+// nor one whose PR is merged, closed or unreadable (the push could bring back a deleted branch).
 func (r *Runner) pushRunBranch(run *Run) {
-	if run.Worktree == "" || run.Branch == "" || run.Eval || r.prSettled(run) {
+	if run.Worktree == "" || run.Branch == "" || run.Eval {
+		return
+	}
+	if settled, known := r.prSettled(run); settled || !known {
+		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
 		return
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {

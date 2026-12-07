@@ -13,7 +13,13 @@ import (
 // session is stopped. hc lists the agent as live while alive is true.
 func stopCalls(r *Runner, agent string, alive *bool) *[]string {
 	var calls []string
-	git, hc := r.Tools.Git, r.Tools.HC
+	git, hc, gh := r.Tools.Git, r.Tools.HC, r.Tools.GH
+	r.Tools.GH = func(dir string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "view" {
+			return 0, `{"state":"OPEN"}`, "" // the branch's PR is open: the stop pushes its branch
+		}
+		return gh(dir, args...)
+	}
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		if args[0] == "push" {
 			calls = append(calls, "push "+strings.Join(args[1:], " "))
@@ -161,6 +167,7 @@ func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
 	down := true
 	var calls []string
 	git, hc := r.Tools.Git, r.Tools.HC
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, `{"state":"OPEN"}`, "" }
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		if args[0] == "push" {
 			calls = append(calls, "push")
@@ -220,7 +227,20 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pushed the branch of a closed PR: %v", *calls)
 	}
-	prState = "OPEN"
+	// a PR state gh cannot read: the push waits for a readable state (the stop itself goes on)
+	ghErr := true
+	gh := r.Tools.GH
+	r.Tools.GH = func(dir string, args ...string) (int, string, string) {
+		if ghErr {
+			return 1, "", "HTTP 502"
+		}
+		return gh(dir, args...)
+	}
+	r.pushRunBranch(run)
+	if len(*calls) != 0 {
+		t.Fatalf("pushed with an unreadable PR: %v", *calls)
+	}
+	ghErr, prState = false, "OPEN"
 	if !r.workingExpired(run, now) || run.State != Failed || len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "push") {
 		t.Fatalf("an open PR's run past its deadline: %s %v", run.State, *calls)
 	}

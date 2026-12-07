@@ -78,7 +78,7 @@ var limitDefs = []struct {
 		{"planner_busy_max_s", "Longest busy planner with work due", "Then restart it within the existing restart limit. Only decreases here. 0 means no timeout. You can set a timeout here when it is off; removing an active timeout stays in the boss chat.", "s"},
 	}},
 	{"patience", "Patience", []limitDef{
-		{"run_max_working_min", "Longest working time", "Per round, 120 by default. Then one resume; 30 minutes later the branch is pushed and the run fails as timed out, however late the runner looks.", "min"},
+		{"run_max_working_min", "Longest working time", "Per round, 120 by default. Then one resume; 30 minutes later the branch is pushed and the run fails as timed out (an open PR at the head goes to evaluation instead), however late the runner looks.", "min"},
 		{"obs_stuck_dispatched_min", "Building counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
 		{"obs_stuck_gate_min", "Gate fixing counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
 		{"obs_stuck_ci_min", "CI counts as stuck after", "Shown as trouble on the board and in the lists.", "min"},
