@@ -156,6 +156,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [testing.md](testing.md): local = fast checks, CI = full; the policy for coder, reviewer and QA.
 - [test-cgroups.md](test-cgroups.md): per-run cgroup caps for `factory test` and the user unit the owner installs.
 - [cli-layout.md](cli-layout.md): why `bin/factory` is a stub and the CLI code lives in `bin/factory_cli.py`.
+- [roles.md](roles.md): the old factory CLI calls under `roles/` and the `hivemill` command that replaces each, or why none does.
 - [coder-rules.md](coder-rules.md): the quality bar coders work to.
 - [review-rules.md](review-rules.md): rules that keep reviewer, QA and judge verdicts evidence-based.
 - [review-workflow.md](review-workflow.md): the multi-angle review used on risky PRs.
