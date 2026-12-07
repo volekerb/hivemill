@@ -24,8 +24,8 @@ import (
 // exists, a decision that needs these values fails closed (exit 2) when the file is missing, unreadable, unparsable,
 // of an unknown version, or older than GuardExportMaxAge.
 
-// GuardExportMaxAge is how old generated_at may be. The tick writes the file about once a minute; fifteen minutes
-// tolerates a slow or restarting tick and still fails closed when the tick is dead (a coder cannot push, a worker
+// GuardExportMaxAge is how old generated_at may be. The daemon writes the file about once a minute; fifteen minutes
+// tolerates a slow or restarting daemon and still fails closed when the daemon is dead (a coder cannot push, a worker
 // cannot read its goal, until the daemon or `hivemill guard export` writes it again).
 const GuardExportMaxAge = 15 * time.Minute
 

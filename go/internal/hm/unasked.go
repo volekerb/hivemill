@@ -27,7 +27,7 @@ var unaskedRiskPaths = []string{
 	"go/internal/hm/ciwait.go", "go/internal/hm/projectgate.go", "go/internal/hm/pr*", "go/internal/hm/touchedproofs.go",
 	"go/internal/hm/wholemodule.go", "go/internal/hm/trust.go", "go/internal/install/**", "ci/**",
 	"go/internal/hm/factorykeys.go", "go/internal/hm/config.go", "go/internal/gate/**",
-	"bin/**", // deleted in T-2250; the guard still treats bin/ and factory_cli names as special
+	"bin/factory", "bin/factory_cli.py", // deleted in T-2250; exact names, since bin/** would hold every project's bin/
 	"go/internal/hm/assets.go", "go/internal/hm/clonemachine.go", "go/internal/hm/sessionend.go",
 	"go/internal/hm/release.go", "go/internal/hm/ask.go", "go/internal/hm/refile.go", "kit/skills.json", "launchd/**",
 }
