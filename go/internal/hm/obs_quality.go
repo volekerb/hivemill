@@ -576,11 +576,15 @@ var insightKeys = []string{"goal", "group", "sort", "dir"}
 
 // Keep is the page's own query values for the filter form's hidden fields.
 func (p *obsPage) Keep() []struct{ K, V string } {
-	if p.Kind != "quality" && p.Kind != "changelog" {
+	if p.Kind != "quality" && p.Kind != "changelog" && p.Kind != "flow" {
 		return nil
 	}
 	var out []struct{ K, V string }
-	for _, k := range insightKeys {
+	keys := insightKeys
+	if p.Kind == "flow" {
+		keys = append([]string{"view", "status", "stage"}, keys...)
+	}
+	for _, k := range keys {
 		if v := p.Sel.Get(k); v != "" {
 			out = append(out, struct{ K, V string }{k, v})
 		}
