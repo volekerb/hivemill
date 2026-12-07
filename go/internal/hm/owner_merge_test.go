@@ -256,6 +256,20 @@ func TestBossMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("a message typed after the words were checked refused", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().Add(time.Second)
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", now)
+		if err := c.r.AcceptOwnerWords("approved, merge it", now); err != nil {
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "wait", now)
+		_, err := bossMerge(c)
+		refused(t, c, err, "typed again")
+	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
 		c := newLimitHold(t)
 		c.mainCommit(t, "go/internal/guard/zz_test.go", "package guard\n\n// main changed the file the PR deletes\n")

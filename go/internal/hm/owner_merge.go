@@ -175,6 +175,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if r.ownerMessageUsed(said) {
 		return refuse("that owner message was already used for a merge; the owner must say it again")
 	}
+	if r.OwnerWordsSHA != "" && said != "" && !strings.HasSuffix(said, " "+r.OwnerWordsSHA) {
+		return refuse("the owner typed again after the quoted words; read that message first")
+	}
 	in, _, err := r.gatherMerge(run)
 	if err != nil {
 		return nil, err
@@ -247,6 +250,9 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 			}
 		}
 		if id == 0 { // no pass has asked about this hold yet: ask now, and take the owner's next message
+			if err := r.Store.PutRun(run); err != nil { // an old failed run: the next command must find this question
+				return err
+			}
 			r.fileHeldAsk(s, run, run.MergeHold)
 			return refuse("the owner has not been asked about this hold yet; it is asked now, the owner must say it again")
 		}

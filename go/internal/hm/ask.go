@@ -70,13 +70,13 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 		// an approving answer spends the quoted message, shared with `hivemill merge`: an "approved" said about one
 		// question never merges another PR. Only a held run's question refuses a spent message: no other one merges.
 		if approves(text) {
+			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
+			if one == nil {
+				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
+			}
+			defer one.Close()
 			spend = r.ownerSaidID(r.OwnerWordsSHA)
 			if q, ok := r.openHeldAsk(id); ok {
-				one := r.lock("owner-merge", false)
-				if one == nil {
-					return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
-				}
-				defer one.Close()
 				ts, _, _ := strings.Cut(spend, " ")
 				at, _ := time.Parse(time.RFC3339, ts)
 				if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q, at) {
