@@ -11,25 +11,25 @@ import (
 
 // pythonProofExample matches a Python proof or test command shown as an example:
 // the factory runs Go, so prompts teach the native cmd: form instead.
-var pythonProofExample = regexp.MustCompile(`python3? -m (unittest|pytest)|python3? tests/|test:tests[./]|"command": "(python|pytest)`)
+var pythonProofExample = regexp.MustCompile(`python3? -m (unittest|pytest)|python3? tests/|\bpytest\b|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
 
 // No role, planner, boss or skill prompt shows a python3 proof or command example.
 func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	scanned := 0
+	scanned := map[string]int{}
 	for _, dir := range []string{"roles", filepath.Join("go", "internal", "hm", "assets")} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			if ext := filepath.Ext(path); ext != ".md" && ext != ".in" && ext != ".json" {
+			if ext := filepath.Ext(path); ext != ".md" && ext != ".in" && ext != ".json" && ext != ".js" {
 				return nil
 			}
 			b, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			scanned++
+			scanned[dir]++
 			for i, line := range strings.Split(string(b), "\n") {
 				if m := pythonProofExample.FindString(line); m != "" {
 					rel, _ := filepath.Rel(root, path)
@@ -51,7 +51,7 @@ func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 			t.Errorf("embedded assets/%s shows a Python proof example (%q)", name, m)
 		}
 	}
-	if scanned < 10 {
-		t.Fatalf("scanned only %d prompt files; the walk missed roles/", scanned)
+	if scanned["roles"] < 50 {
+		t.Fatalf("scanned only %d prompt files under roles/; the walk missed them", scanned["roles"])
 	}
 }
