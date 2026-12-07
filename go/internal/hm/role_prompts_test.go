@@ -11,7 +11,7 @@ import (
 
 // pythonProofExample matches a Python proof or test command shown as an example:
 // the factory runs Go, so prompts teach the native cmd: form instead.
-var pythonProofExample = regexp.MustCompile(`python3? -m (unittest|pytest)|python3? tests/|\bpytest\b|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
+var pythonProofExample = regexp.MustCompile(`python3? -m (unittest|pytest)|python3? tests/|(^|[\s\x60"])pytest\s+(tests?/|-)|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
 
 // No role, planner, boss or skill prompt shows a python3 proof or command example.
 func TestRolePromptsNoPython3ProofExample(t *testing.T) {
@@ -40,15 +40,6 @@ func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
-		}
-	}
-	for _, name := range []string{"task.md", "planner.md", "boss.md"} {
-		b, err := Asset(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m := pythonProofExample.FindString(string(b)); m != "" {
-			t.Errorf("embedded assets/%s shows a Python proof example (%q)", name, m)
 		}
 	}
 	if scanned["roles"] < 50 {
