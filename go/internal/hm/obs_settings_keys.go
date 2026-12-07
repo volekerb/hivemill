@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -12,6 +13,33 @@ import (
 // (secretstore.go). A value is never rendered, logged or echoed back, not even in part: the form's password input
 // never gets a value attribute, an error names the field only, and the audit names the secret. The page needs a
 // session to list anything, like Audit.
+
+// secretReaders names, by secret name, the runtime feature that reads a console secret through SecretGet. It is empty:
+// no runner code calls SecretGet yet (secretstore.go), so a secret saved on this page has no effect. A feature that
+// starts reading one adds its name here, and the page then says which secret it reads.
+var secretReaders = map[string]string{}
+
+// noSecretReader is what the page says while nothing reads a stored secret.
+const noSecretReader = "nothing reads it yet: saving it has no effect"
+
+// secretReadersLine is the page's one line on who reads the stored secrets.
+func secretReadersLine() string {
+	if len(secretReaders) == 0 {
+		return "No runner reads stored secrets yet, so saving one here has no effect until a feature uses it. " +
+			"A name such as GH_TOKEN does not set that variable: gh, alert_cmd, ntfy and the release job still read " +
+			"their own sources listed above."
+	}
+	names := make([]string, 0, len(secretReaders))
+	for n := range secretReaders {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		parts = append(parts, n+" ("+secretReaders[n]+")")
+	}
+	return "Read by the runner: " + strings.Join(parts, ", ") + ". Any other stored secret has no effect until a feature uses it."
+}
 
 type keyRow struct {
 	Name, Use, Source, Changed string
@@ -28,6 +56,7 @@ type keysPage struct {
 	Env        []keyRow
 	IOS        []string // projects with a release_cmd
 	Stored     []keyRow
+	Readers    string // who reads the stored secrets: today, nobody (secretReaders)
 	StoreErr   string
 	Name       string // the name a failed form entered (never the value)
 	NameErr    string
@@ -47,7 +76,7 @@ func fileState(p string) (bool, string) {
 }
 
 func (s *obsServer) keysPage(signed bool, name string, errs ...string) *keysPage {
-	k := &keysPage{Signed: signed, Name: name}
+	k := &keysPage{Signed: signed, Name: name, Readers: secretReadersLine()}
 	if len(errs) > 0 {
 		k.NameErr = errs[0]
 	}
@@ -106,7 +135,10 @@ func (s *obsServer) keysPage(signed bool, name string, errs ...string) *keysPage
 	}
 	for _, n := range SecretNames(s.r.Env) {
 		in, err := st.Info(n)
-		r := keyRow{Name: n, Source: k.Store, Stored: true, Set: in.Set, Use: "set from this page"}
+		r := keyRow{Name: n, Source: k.Store, Stored: true, Set: in.Set, Use: noSecretReader}
+		if by := secretReaders[n]; by != "" {
+			r.Use = "read by " + by
+		}
 		if err != nil {
 			k.StoreErr = "The " + k.Store + " did not answer for every secret; the list may be incomplete."
 		}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,8 +14,31 @@ import (
 // The dashboard pages of `hivemill obs`: Now, Spend and Flow. Each is a plain model built from the Obs (so the numbers
 // are the report's: the same SessionUsages, the same Row rules) that the template and /api/obs/* both render.
 
-// StuckAfter is how long a run may sit in one stage before the Flow page lists it.
-const StuckAfter = time.Hour
+// defaultStuckLimits are the per-stage limits of "stuck" from the defaults of obs_stuck_<stage>_min, for a caller
+// with no store (the summary's merge counts). The Flow page reads the configured ones (StuckLimits).
+func defaultStuckLimits() map[string]time.Duration {
+	out := map[string]time.Duration{}
+	for _, st := range FlowStages {
+		if n, err := strconv.Atoi(Defaults["obs_stuck_"+st+"_min"]); err == nil && n > 0 {
+			out[st] = time.Duration(n) * time.Minute
+		}
+	}
+	return out
+}
+
+// stuckLimitsText names each stage's limit in stage order: "dispatched 2h 00m, gate 15m, ...".
+func stuckLimitsText(limits map[string]time.Duration) string {
+	var parts []string
+	for _, st := range FlowStages {
+		if lim, ok := limits[st]; ok {
+			parts = append(parts, st+" "+dur(int64(lim.Seconds())))
+		}
+	}
+	if len(parts) == 0 {
+		return "no stage limit set"
+	}
+	return strings.Join(parts, ", ")
+}
 
 // FlowStages are the stages of a task, in order. A run sits in "held" while it waits for the owner.
 var FlowStages = []string{"dispatched", "gate", "ci", "judge", "merge"}
@@ -109,17 +133,18 @@ type DayCount struct {
 
 // FlowPage is the Flow page.
 type FlowPage struct {
-	Days        int        `json:"days"`
-	Stages      []string   `json:"stages"`
-	Tasks       []FlowTask `json:"tasks"`
-	Stuck       []FlowTask `json:"stuck"`
-	Long        []FlowTask `json:"long_working"` // runs past half of run_max_working_min, whatever the range
-	StuckAfter  string     `json:"stuck_after"`
-	MergedByDay []DayCount `json:"merged_per_day"`
-	Merged      int        `json:"merged"`
-	PRs         int        `json:"prs"`              // tasks in the window with a PR
-	Rounds2     int        `json:"prs_2plus_rounds"` // of PRs
-	Banners     []string   `json:"banners"`
+	Days        int            `json:"days"`
+	Stages      []string       `json:"stages"`
+	Tasks       []FlowTask     `json:"tasks"`
+	Stuck       []FlowTask     `json:"stuck"`
+	Long        []FlowTask     `json:"long_working"`     // runs past half of run_max_working_min, whatever the range
+	StuckAfter  string         `json:"stuck_after"`      // the per-stage limits in words (obs_stuck_<stage>_min)
+	StuckMin    map[string]int `json:"stuck_limits_min"` // the same limits in minutes, by stage
+	MergedByDay []DayCount     `json:"merged_per_day"`
+	Merged      int            `json:"merged"`
+	PRs         int            `json:"prs"`              // tasks in the window with a PR
+	Rounds2     int            `json:"prs_2plus_rounds"` // of PRs
+	Banners     []string       `json:"banners"`
 	// GuardBlocks counts the window's run.guard_block events by class.
 	GuardBlocks map[string]int `json:"guard_blocks"`
 	// Chart is the merged-per-day SVG; ChartNote says which leading days it left out.
@@ -161,9 +186,19 @@ func dayList(now time.Time, days int) []string {
 	return out
 }
 
-// BuildFlow is the Flow page over the last days days and one project (empty = all).
+// BuildFlow is the Flow page over the last days days and one project (empty = all), with the default stuck limits.
 func (o *Obs) BuildFlow(days int, project string) *FlowPage {
-	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: StuckAfter.String(), GuardBlocks: map[string]int{}, Wider: widerRange(days)}
+	return o.BuildFlowLimits(days, project, defaultStuckLimits())
+}
+
+// BuildFlowLimits is BuildFlow with the per-stage limits of "stuck" (StuckLimits): the same rule as the Board and the
+// summary, a run past its stage's limit is stuck; a stage with no limit, and a held run, never is.
+func (o *Obs) BuildFlowLimits(days int, project string, limits map[string]time.Duration) *FlowPage {
+	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: stuckLimitsText(limits), StuckMin: map[string]int{},
+		GuardBlocks: map[string]int{}, Wider: widerRange(days)}
+	for st, lim := range limits {
+		p.StuckMin[st] = int(lim / time.Minute)
+	}
 
 	perDay := map[string]int{}
 	keys := make([]string, 0, len(o.Tasks))
@@ -187,7 +222,7 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 			}
 		}
 		f := flowOf(t, o.Now)
-		if f.Stage != "" && f.Stage != "held" && time.Duration(f.AgeSec)*time.Second > StuckAfter {
+		if lim, has := limits[f.Stage]; has && f.Stage != "held" && time.Duration(f.AgeSec)*time.Second > lim {
 			p.Stuck = append(p.Stuck, f) // stuck now, whatever the range
 		}
 		if f.LongPct > 0 {

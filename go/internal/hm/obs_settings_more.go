@@ -69,7 +69,10 @@ func takeMoreFlash(w http.ResponseWriter, req *http.Request) (string, bool) {
 	case "nochange":
 		return "Nothing changed.", false
 	case "secret-set":
-		return "Saved the secret " + arg + ". Its value is not shown again.", false
+		if by := secretReaders[arg]; by != "" {
+			return "Saved the secret " + arg + ". Its value is not shown again. " + by + " reads it.", false
+		}
+		return "Saved the secret " + arg + ". Its value is not shown again. Nothing reads it yet, so it has no effect until a feature uses it.", false
 	case "secret-deleted":
 		return "Deleted the secret " + arg + ".", false
 	case "secret-missing":
