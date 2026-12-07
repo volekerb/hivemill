@@ -27,8 +27,9 @@ func t3Held(t *testing.T) (*Runner, *SQLite, *Run, Ask) {
 
 func TestOwnerOnlyHoldAskWording(t *testing.T) {
 	_, _, _, a := t3Held(t)
-	if !strings.Contains(a.Question, `"approve`) || !strings.Contains(a.Question, "T3 hard limit") {
-		t.Errorf("the T3 hold question does not ask for an approving word: %q", a.Question)
+	if !strings.Contains(a.Question, fmt.Sprintf(`"approve %d"`, a.ID)) || !strings.Contains(a.Question, fmt.Sprintf(`"hold %d `, a.ID)) ||
+		!strings.Contains(a.Question, "T3 hard limit") || strings.Contains(a.Question, heldAskSlot) {
+		t.Errorf("the T3 hold question does not ask for an approving word on its own number: %q", a.Question)
 	}
 	if regexp.MustCompile(`(?i)(^|[\s(])["']?[ab]["']?\s*(\)|:|=|or\b)|\b(reply|answer)\s+["']?[ab]["']?(\s|$|[.,])`).MatchString(a.Question) {
 		t.Errorf("the T3 hold question offers lettered options: %q", a.Question)
@@ -51,6 +52,16 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	if got, _ := s.Ask(a.ID); got.Status != "open" || got.Answer != "" {
 		t.Fatalf("the refused answer was stored: %+v", got)
+	}
+	// approving words that name another question, ask to hold it, or say not to merge are refused too
+	for _, w := range []string{fmt.Sprintf("approve %d", a.ID+100), fmt.Sprintf("hold %d fix the merge script first", a.ID), "don't merge it yet"} {
+		r.OwnerWords = w
+		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
+			t.Errorf("%q: %v, want refused", w, err)
+		}
+		if got, _ := s.Ask(a.ID); got.Status != "open" {
+			t.Fatalf("%q: the refused answer was stored: %+v", w, got)
+		}
 	}
 	// a non-approving answer with the same words is recorded as before
 	r2, s2, _, a2 := t3Held(t)

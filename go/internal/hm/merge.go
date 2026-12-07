@@ -509,12 +509,12 @@ func (r *Runner) hold(run *Run, why string) {
 	_ = r.Log.Emit("run.held", run, Event{Data: map[string]any{"why": why, "pr": run.PRURL, "attempt": run.Dispatched}})
 }
 
-// heldForOwner: a held run, or a run failed by the older binary on an owner-only merge block.
 // ownerOnlyHold reports a hold only the owner settles: a T3 hard limit.
 func ownerOnlyHold(x *Run) bool {
 	return strings.HasPrefix(x.MergeHold, "T3 hard limits")
 }
 
+// heldForOwner: a held run, or a run failed by the older binary on an owner-only merge block.
 func heldForOwner(x *Run) bool {
 	return x.State == Held || (x.State == Failed && strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))
 }
@@ -991,7 +991,7 @@ func (r *Runner) refreshHolder(run *Run) string {
 // reopenOwnerOnly puts a planner or boss approval of an owner-only hold (a T3 hard limit)
 // back in the owner's queue: neither may settle it, and a closed question would strand the run.
 func (r *Runner) reopenOwnerOnly(run *Run) {
-	if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
+	if run.State != Held || !ownerOnlyHold(run) {
 		return
 	}
 	s, err := r.sq()

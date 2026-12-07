@@ -2,6 +2,8 @@ package hm
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -58,33 +60,67 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
-		if approves(text) && !ownerWordsApprove(r.OwnerWords) && r.ownerOnlyAsk(id) {
-			// recorded, it would never settle the hold (viaBossUnapproved): refuse it instead of storing a dead answer
-			return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q do not approve: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that",
-				ErrRefused, id, r.OwnerWords, id, id)
+		if approves(text) {
+			if why, err := r.ownerOnlyRefusal(id, r.OwnerWords); err != nil {
+				return err
+			} else if why != "" {
+				// recorded, it would never settle the hold, or settle it on words that did not approve it: refuse it
+				return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q %s: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that",
+					ErrRefused, id, r.OwnerWords, why, id, id)
+			}
 		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
 	return r.closeAsk(id, answered, text, by, via)
 }
 
-// ownerOnlyAsk reports whether question id is the held question of a run on an owner-only hold (a T3 hard limit).
-func (r *Runner) ownerOnlyAsk(id int64) bool {
+// ownerWordsNumRe finds a question number the owner's words name ("approve 171", "hold #171").
+var ownerWordsNumRe = regexp.MustCompile(`(?i)\b(?:approve[sd]?|hold|answer|merge|ship)\s+#?(\d+)\b`)
+
+// ownerWordsNotRe finds a negation in the owner's words ("don't merge", "do not ship"): they do not approve.
+var ownerWordsNotRe = regexp.MustCompile(`(?i)\b(don'?t|do not|not|never)\b`)
+
+// ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
+// of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
+// ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never.
+func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
 	if err != nil {
-		return false
+		return "", err
 	}
 	a, err := s.Ask(id)
-	if err != nil || a == nil || !strings.HasPrefix(a.Ref, "held:") {
-		return false
+	if err != nil {
+		return "", err
 	}
-	runs, _ := r.Store.Runs()
+	if a == nil || !strings.HasPrefix(a.Ref, "held:") {
+		return "", nil
+	}
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot tell whether question #%d is an owner-only hold: %v", ErrRefused, id, err)
+	}
+	owner := false
 	for i := range runs {
 		if x := &runs[i]; heldRef(x) == a.Ref && ownerOnlyHold(x) {
-			return true
+			owner = true
 		}
 	}
-	return false
+	switch {
+	case !owner:
+		return "", nil
+	case !ownerWordsApprove(words):
+		return "do not approve", nil
+	case strings.HasPrefix(normWords(words), "hold"):
+		return "ask to hold it", nil
+	case ownerWordsNotRe.MatchString(words):
+		return "say not to", nil
+	}
+	for _, m := range ownerWordsNumRe.FindAllStringSubmatch(words, -1) {
+		if m[1] != strconv.FormatInt(id, 10) {
+			return "name question #" + m[1], nil
+		}
+	}
+	return "", nil
 }
 
 // AskAnswerConsole records an answer from the signed-in obs console (docs/adr/0010-obs-console-writes.md): the session
