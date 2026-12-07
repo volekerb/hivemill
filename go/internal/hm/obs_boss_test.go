@@ -7,6 +7,7 @@ import (
 )
 
 func TestBossStateAgrees(t *testing.T) {
+	t.Parallel()
 	live := []Terminal{{Name: BossName, State: "live"}}
 	for _, tc := range []struct {
 		name         string
