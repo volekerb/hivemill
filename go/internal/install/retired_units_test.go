@@ -9,12 +9,18 @@ import (
 )
 
 func TestRetiredUnitCleanupPreservesForeignLinks(t *testing.T) {
-	for _, dry := range []bool{true, false} {
+	for _, tc := range []struct {
+		user string
+		dry  bool
+	}{
+		{"<unset>", true}, {"<unset>", false}, {"", true}, {"", false}, {"fixture-user", true}, {"fixture-user", false},
+	} {
+		dry := tc.dry
 		name := "apply"
 		if dry {
 			name = "dry-run"
 		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(name+"/user="+tc.user, func(t *testing.T) {
 			root := t.TempDir()
 			src := filepath.Join(root, "checkout", "systemd")
 			dest := filepath.Join(root, "config", "systemd", "user")
@@ -41,7 +47,8 @@ func TestRetiredUnitCleanupPreservesForeignLinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(filepath.Join(src, "install.sh"), string(script))
-			write(filepath.Join(bin, "loginctl"), "#!/bin/sh\necho yes\n")
+			write(filepath.Join(bin, "id"), "#!/bin/sh\necho fixture-fallback\n")
+			write(filepath.Join(bin, "loginctl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$LOGIN_CALLS\"\necho yes\n")
 			write(filepath.Join(bin, "systemctl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$UNIT_CALLS\"\nexit 0\n")
 			alias := filepath.Join(root, "alias")
 			link(src, alias)
@@ -65,8 +72,15 @@ func TestRetiredUnitCleanupPreservesForeignLinks(t *testing.T) {
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				cmd := exec.Command("bash", args...)
-				// install.sh reads USER under set -u; a gate or task shell may not have it
-				cmd.Env = append(os.Environ(), "USER=tester", "HOME="+root, "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_CALLS="+calls)
+				for _, item := range os.Environ() {
+					if !strings.HasPrefix(item, "USER=") {
+						cmd.Env = append(cmd.Env, item)
+					}
+				}
+				if tc.user != "<unset>" {
+					cmd.Env = append(cmd.Env, "USER="+tc.user)
+				}
+				cmd.Env = append(cmd.Env, "LOGIN_CALLS="+filepath.Join(root, "login-calls"), "HOME="+root, "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_CALLS="+calls)
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("install: %v\n%s", err, out)
@@ -74,6 +88,18 @@ func TestRetiredUnitCleanupPreservesForeignLinks(t *testing.T) {
 				if !strings.Contains(string(out), "still loaded") {
 					t.Fatalf("missing active-unit warning: %s", out)
 				}
+			}
+			loginCalls, err := os.ReadFile(filepath.Join(root, "login-calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			expectedUser := tc.user
+			if expectedUser == "<unset>" || expectedUser == "" {
+				expectedUser = "fixture-fallback"
+			}
+			expectedCall := "show-user " + expectedUser + " -p Linger --value\n"
+			if string(loginCalls) != strings.Repeat(expectedCall, 2) {
+				t.Fatalf("linger calls: %q, want two %q", loginCalls, expectedCall)
 			}
 			for _, p := range []string{foreignWant, foreignUnit, regularUnit} {
 				if _, err := os.Lstat(p); err != nil {
