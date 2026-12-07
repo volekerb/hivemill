@@ -1,6 +1,6 @@
 # Documentation
 
-Pages about `hivemill`, the runner: a Go binary that runs one Claude Code session per task, checks it with a gate, asks a fresh judge and merges mechanically. Start with [SETUP.md](SETUP.md).
+Pages about `hivemill`, the runner: a Go binary that runs one Claude Code session per task, checks it with a gate, asks a fresh judge and merges mechanically. Start with the setup page.
 
 ## Use it
 
@@ -36,13 +36,16 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [token-discipline.md](token-discipline.md), [ci-cost.md](ci-cost.md), [native-freshbox.md](native-freshbox.md): cost and fresh-box testing.
 - [cursor-session-audit.md](cursor-session-audit.md), [pilot-results.md](pilot-results.md): measurements.
 
-## Old roles
+**Old roles** (kept to try, unsupported)
 
-- [roles.md](roles.md): the old chat-agent roles, kept to try and unsupported.
+- [roles.md](roles.md): the old chat-agent roles.
+- [testing.md](testing.md), [staleness.md](staleness.md), [review-workflow.md](review-workflow.md), [test-first-pilot.md](test-first-pilot.md), [per-role-plugins.md](per-role-plugins.md), [self-review.md](self-review.md): pages those roles point to.
 - [old-chain-deletion-map.md](old-chain-deletion-map.md): how the Python factory was removed (done).
 
-## Records
+**Records**
 
 - [adr/README.md](adr/README.md): architecture decision records.
+- Decisions: [0001-language-policy](adr/0001-language-policy.md), [0002-sandbox-runtime-v3](adr/0002-sandbox-runtime-v3.md), [0003-macos-support](adr/0003-macos-support.md), [0004-node-esm-hivemill-ios-release](adr/0004-node-esm-hivemill-ios-release.md), [0005-self-hosted-ci-runners](adr/0005-self-hosted-ci-runners.md), [0006-worker-sandbox-assessment](adr/0006-worker-sandbox-assessment.md), [0007-hivemill-kit](adr/0007-hivemill-kit.md), [0008-resource-hygiene](adr/0008-resource-hygiene.md), [0009-option-b-runner](adr/0009-option-b-runner.md), [0010-obs-console-writes](adr/0010-obs-console-writes.md).
 - `design/`: [product](design/PRODUCT.md), [console UI](design/obs-ui.md), [console gaps](design/obs-gap-list.md), [task decisions](design/obs-task-decisions.md), [UI audit](design/obs-ui-audit.md), [UX simplification](design/obs-ux-simplification.md), [several factories](design/multi-factory.md), [macOS facts](design/macos-facts-2026-11-15.md).
-- `releases/`: release announcements.
+- Releases: [v0.4.0-announcement](releases/v0.4.0-announcement.md), [v0.5.0-announcement](releases/v0.5.0-announcement.md), [v0.5.0-linkedin](releases/v0.5.0-linkedin.md), [v0.6.0-readiness](releases/v0.6.0-readiness.md).
+- [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
