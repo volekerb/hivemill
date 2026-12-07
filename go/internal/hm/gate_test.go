@@ -366,7 +366,8 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 		"/usr/bin/bash: -c: line 1: `go test -run (^TestX)'\n"
 	french := "bash: -c : ligne 1 : erreur de syntaxe\nbash: -c : ligne 1 : `go test -run (^TestX)'\n"
 	eval := "bash: eval: line 1: syntax error near unexpected token `('\nbash: eval: line 1: `go test -run (^TestX)'\n"
-	for _, text := range []string{localized, banner, french, eval} {
+	glued := "TestXbash: eval: line 1: syntax error near unexpected token `('\n"
+	for _, text := range []string{localized, banner, french, eval, glued} {
 		if !proofDidNotRun("TestX", 2, text) {
 			t.Errorf("a syntax error passed: %q", text)
 		}

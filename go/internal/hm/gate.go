@@ -390,8 +390,9 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 
 // bashErrorRe is bash -c's (or eval's) message about its own command string: "bash: -c: line 1: syntax error ...".
 // The shell and its source ("bash: -c") are never translated; the rest may be in the shell's language ("Zeile 1:
-// Syntaxfehler"), and some languages put a space before the colon ("bash: -c : ligne 1 : ").
-var bashErrorRe = regexp.MustCompile(`(?m)^(?:\S*/)?bash: (?:-c|eval) ?: \S+ \d+ ?: `)
+// Syntaxfehler"), and some languages put a space before the colon ("bash: -c : ligne 1 : "). It is not anchored to a
+// line start: the proof's own output without a trailing newline may come right before it.
+var bashErrorRe = regexp.MustCompile(`bash: (?:-c|eval) ?: \S+ \d+ ?: `)
 
 // proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 with bash's message about a
 // command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
