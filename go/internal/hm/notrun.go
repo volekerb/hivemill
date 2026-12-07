@@ -272,7 +272,7 @@ func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
 	if check == "" {
 		return ""
 	}
-	return fmt.Sprintf("required check not run: %s: %q", check, strings.ToValidUTF8(truncate(quote, 300), ""))
+	return fmt.Sprintf("required check not run: %s: %q", check, strings.ToValidUTF8(quote, ""))
 }
 
 // holdNotRun fails the gate of a run that admits a required check was not run and holds the run for the planner

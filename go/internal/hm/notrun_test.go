@@ -275,3 +275,18 @@ func TestNotRunHoldNotJudged(t *testing.T) {
 		t.Errorf("rescue: %s hold %q", run.State, run.MergeHold)
 	}
 }
+
+func TestNotRunHoldPreservesRefusalTail(t *testing.T) {
+	line := strings.Repeat("diagnostic context ", 24) + "Criterion 2 could not run: required tool is missing"
+	r, s, _ := notRunFixture(t, line)
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-long"}`), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Held || !strings.Contains(got.MergeHold, line) {
+		t.Fatalf("hold lost the admitted check or refusal: state=%s, reason=%q", got.State, got.MergeHold)
+	}
+}
