@@ -1089,9 +1089,7 @@ func (r *Runner) gateHold(run *Run, why string) {
 	// closed, so it is kept only when the list cannot be read.
 	if rc, out, _ := r.listOpenPR(run.Repo, run.Branch); rc == 0 {
 		run.PRURL = strings.TrimSpace(out)
-		if run.PRURL != "" {
-			_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier)
-		}
+		_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier) // "" too: the gate defers a stop while the task has no PR
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
