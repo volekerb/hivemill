@@ -9,7 +9,7 @@ How to read it:
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `inbox`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name. Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs`.
+- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, except that a boss session may not run `boss start|stop` (those are the owner's). Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the one exception, `obs --hub --peers URL`, is not checked by role).
 - `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
@@ -18,8 +18,8 @@ How to read it:
 |---|---|
 | `factory --help`, `factory <cmd> --help` | `hivemill --help` (one usage text for all commands) |
 | `factory whoami` | not supported in hivemill: there are no named agents; the runner starts each session for one task or role |
-| `factory inbox`, `inbox --show M####` | `hivemill inbox [--all] [--peek] [--full] [--show M123] [--limit N]` |
-| `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT`, `ask withdraw N [WHY]` |
+| `factory inbox`, `inbox --show M####` | `hivemill inbox [--all] [--peek] [--full] [--show M123] [--limit N] [--agent NAME]` (`--agent` is for privileged readers). It only reads the mailbox kept from the old runner: nothing in hivemill sends to it, so for new information use `ask list`, `brief` or `task show` |
+| `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT` (only a boss session passes `--owner-words`), `ask withdraw N [WHY]` |
 | `factory msg boss ... --kind report [--goal G]` | not supported in hivemill: reports are not sent; the owner reads `hivemill digest` and `hivemill goal show G`. A report that needs a decision is a `hivemill ask add` |
 | `factory msg <agent\|role\|lead:team\|staff-engineer> ...` (other than the two rows above) | not supported in hivemill: sessions do not message each other |
 | `factory report "<headline>" - --goal G` | not supported in hivemill: there are no status messages (`hivemill report` is the cost report, a different thing) |
@@ -54,7 +54,7 @@ How to read it:
 | `factory task update T --status done --merged-externally --reason TEXT` | not supported in hivemill: these flags do not exist, and nothing checks a hand merge on request |
 | `factory task update T --judge-hold-clear` | not supported in hivemill: there is no judge hold flag to clear |
 | `factory task note T TEXT` | not supported in hivemill: tasks have no free-text notes (`task retry T --note TEXT` only briefs the next session) |
-| `factory task reopen T --reason TEXT` | not supported in hivemill: a done task is not reopened (`task retry` refuses it); file a new one with `hivemill task add` |
+| `factory task reopen T --reason TEXT` | not supported in hivemill: there is no reopen command (`task retry` refuses a done task, and setting `task update T --status todo` by hand is not a reopen path); file a new task with `hivemill task add` |
 | `factory lesson link` | `hivemill lesson link ID (--task T \| --pr URL) [--via METHOD]` |
 
 ### Agents and teams
@@ -65,7 +65,7 @@ How to read it:
 | `factory spawn director` | `hivemill planner start` (the planner takes the director's place) |
 | `factory spawn pm\|qa\|reviewer\|judge\|researcher\|cleaner ...` | not supported in hivemill: these roles are not spawned (the task session reviews itself, the runner starts the judge, `hivemill clean` cleans) |
 | `factory stop <agent> --reason TEXT` | `hivemill run stop T` (names the task, not the agent; no `--reason`) |
-| `factory relaunch <name> [--when-idle] [--fresh]` | not supported in hivemill: no relaunch; `hivemill planner stop` then `planner start`, or `boss stop` then `boss start`, restarts those two sessions |
+| `factory relaunch <name> [--when-idle] [--fresh]` | not supported in hivemill: no relaunch; `hivemill planner stop` then `planner start`, or `boss stop` then `boss start`, restarts those two sessions (a boss session cannot run the `boss` pair) |
 | `factory unblock <agent> [--reason TEXT] [--dry-run]` | not supported in hivemill: there is no command to answer a session's permission dialog |
 | `factory park "<note>"` | not supported in hivemill: there are no leads and no panes to hand back |
 | `factory reap-agent` | not supported in hivemill: the runner tracks runs, not agent rows |
