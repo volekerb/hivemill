@@ -3,7 +3,6 @@ package hm
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -74,21 +73,33 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return r.closeAsk(id, answered, text, by, via)
 }
 
-// ownerWordsNumRe finds the question number the owner's words approve or hold ("approve 171", "hold #171").
-var ownerWordsNumRe = regexp.MustCompile(`(?i)\b(?:approve[sd]?|hold)\s+#?(\d+)\b`)
+// ownerWordsOnlyRe is the whole of an owner's approval of an owner-only hold: an approving word and that question's
+// number, nothing else ("approve 171", "merge #171."). %d is the question number.
+const ownerWordsOnlyRe = `(?i)^\W*(?:approve[sd]?|merge|ship)\s+#?%d\W*$`
 
-// ownerWordsLeadRe is how an approval of an owner-only hold starts: an approving word first ("approve 171", "merge
-// it", "yes, ship"), not a request that only mentions one ("fix the merge script first").
-var ownerWordsLeadRe = regexp.MustCompile(`(?i)^\W*(approve[sd]?|merge|ship|yes|ok|okay|go)\b`)
+// ownerWordsNotRe finds what keeps an approval from settling a hold now: a negation ("don't", "can’t", "no"), a hold,
+// a wait or a condition ("first", "after the fix", "but").
+var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless|first|after|before|once|when|if|but|later|stop|pause)\b)`)
 
-// ownerWordsNotRe finds what keeps the owner's words from approving: a negation ("don't merge", "can’t ship", "no"),
-// a wait or a hold.
-var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless)\b)`)
+// ownerWordsClause is the sentence of prompt that holds words (the whole prompt when words is not found in it).
+func ownerWordsClause(prompt, words string) string {
+	i := strings.Index(strings.ToLower(prompt), strings.ToLower(words))
+	if i < 0 {
+		return prompt
+	}
+	start := strings.LastIndexAny(prompt[:i], ".;!?\n") + 1
+	end := len(prompt)
+	if j := strings.IndexAny(prompt[i+len(words):], ".;!?\n"); j >= 0 {
+		end = i + len(words) + j
+	}
+	return prompt[start:end]
+}
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
 // of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
-// ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never.
-// The whole prompt the quote came from is checked too, so an approving fragment of a refusing message is refused.
+// ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never:
+// the quote must be exactly an approval of this question, and the sentence of the owner's message it came from must
+// not hold, negate or put a condition on it.
 func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
 	if err != nil {
@@ -106,8 +117,8 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 		return "", fmt.Errorf("%w: cannot tell whether question #%d is an owner-only hold: %v", ErrRefused, id, err)
 	}
 	owner := false
-	for i := range runs {
-		if x := &runs[i]; heldRef(x) == a.Ref && ownerOnlyHold(x) {
+	for i := range runs { // the ref has the run's task and round; a blocked gate adds a suffix after the question
+		if x := &runs[i]; x.State == Held && ownerOnlyHold(x) && strings.HasPrefix(a.Ref, "held:"+x.Task+":") {
 			owner = true
 		}
 	}
@@ -117,24 +128,17 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	if !ownerWordsApprove(words) {
 		return "do not approve", nil
 	}
-	if !ownerWordsLeadRe.MatchString(words) {
-		return "do not start with an approving word", nil
+	if !regexp.MustCompile(fmt.Sprintf(ownerWordsOnlyRe, id)).MatchString(words) {
+		return "are not just an approval of this question", nil
 	}
-	prompt := words
+	clause := words
 	for _, x := range r.ownerSaid() {
 		if r.OwnerWordsSHA != "" && x.SHA256 == r.OwnerWordsSHA {
-			prompt = x.Text
+			clause = ownerWordsClause(x.Text, words)
 		}
 	}
-	for _, t := range []string{words, prompt} {
-		if m := ownerWordsNotRe.FindString(t); m != "" {
-			return fmt.Sprintf("come from a message that says %q", m), nil
-		}
-		for _, m := range ownerWordsNumRe.FindAllStringSubmatch(t, -1) {
-			if m[1] != strconv.FormatInt(id, 10) {
-				return "name question #" + m[1], nil
-			}
-		}
+	if m := ownerWordsNotRe.FindString(clause); m != "" {
+		return fmt.Sprintf("come from a sentence that says %q", m), nil
 	}
 	return "", nil
 }

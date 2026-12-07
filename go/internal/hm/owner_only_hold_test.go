@@ -56,7 +56,8 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	// approving words that name another question, ask to hold it, or say not to merge are refused too
 	for _, w := range []string{fmt.Sprintf("approve %d", a.ID+100), fmt.Sprintf("hold %d fix the merge script first", a.ID), "don't merge it yet",
-		"don’t merge it yet", "can't ship this", fmt.Sprintf("approve %d but hold the deploy", a.ID), "fix the merge script first"} {
+		"don’t merge it yet", "can't ship this", fmt.Sprintf("approve %d but hold the deploy", a.ID), "fix the merge script first",
+		fmt.Sprintf("merge %d", a.ID+1), "approve T-2290", "yes, fix the merge script first", "merge after the guard fix lands", "okay"} {
 		r.OwnerWords, r.OwnerWordsSHA = w, ""
 		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
 			t.Errorf("%q: %v, want refused", w, err)
@@ -72,8 +73,14 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
 		t.Errorf("fragment of %q: %v, want refused", said, err)
 	}
-	setOwnerSaid(t, s)
-	r.OwnerWordsSHA = ""
+	// an approval in its own sentence of a message that settles other questions too is accepted below; one that
+	// shares its sentence with a condition is refused
+	said = fmt.Sprintf("approve %d after the guard fix lands", a.ID)
+	setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
+	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
+		t.Errorf("fragment of %q: %v, want refused", said, err)
+	}
+	setOwnerSaid(t, s, ownerSaid{Text: fmt.Sprintf("Approve %d. Hold 999 until CI is green; T-2290 isn't ready", a.ID), SHA256: "frag"})
 	// a non-approving answer with the same words is recorded as before
 	r2, s2, _, a2 := t3Held(t)
 	r2.Env.Actor, r2.OwnerWords = BossName, "b"
@@ -85,7 +92,7 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	// an approving owner word is accepted and settles the hold
 	r.OwnerWords = fmt.Sprintf("approve %d", a.ID)
-	if err := r.AskClose(a.ID, true, "approved, the owner said approve"); err != nil {
+	if err := r.AskClose(a.ID, true, "approved, the owner said approve"); err != nil { // its sentence of the message only
 		t.Fatal(err)
 	}
 	if got, _ := s.Ask(a.ID); got.Status != "answered" || got.AnsweredBy != "owner" {
