@@ -97,6 +97,7 @@ func assertNoLeak(t *testing.T, c *consoleRig, w interface {
 }
 
 func TestSettingsMorePagesRender(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, signed := range []string{"", sess} {

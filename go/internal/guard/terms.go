@@ -42,7 +42,7 @@ var (
 
 	termsRecursive = set("rg", "find", "tar", "bsdtar", "zip", "rsync", "ag", "ack")
 	termsGreps     = set("grep", "egrep", "fgrep", "cp", "scp")
-	termsWrappers  = set("env", "command", "nice", "time", "nohup", "xargs")
+	termsWrappers  = set("env", "command", "nice", "time", "nohup", "xargs", "heavy")
 	termsShells    = set("bash", "sh", "zsh", "dash", "ksh")
 
 	termsBraceHeads        = set("grep", "egrep", "rg", "jq", "gh", "git", "awk", "sed", "sort", "head", "tail", "cut", "wc", "uniq")

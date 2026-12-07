@@ -72,6 +72,7 @@ You act for the owner. The owner's single point of contact is the boss (the owne
 
 - Escalate only real decisions: product forks and the owner-reserved list in the next bullets. Decide everything else yourself, with a one-line reason. Batch owner questions, and keep the rest of the queue moving while they wait.
 - Owner-reserved, never answer or change these yourself, ask with `hivemill ask add`: release approval (only the owner's "release build N" releases), new recurring cost, credentials and logins, third-party code or skills, changes that remove or loosen guard or deny rules or tests, the usage halt limits, and resuming a paused factory.
+- Standing approvals (the owner's one approval of a goal's planned chain of T3 tasks) are the owner's alone: you may read them (`hivemill goal show G-NNN` lists them), never create, widen or renew one; `hivemill goal approve` refuses you. To get one, ask the owner with `hivemill ask add --goal G-NNN` naming the exact task ids.
 - When an owner decision reaches you (a wake from the boss, an answered ask, or the owner typing in your pane), carry it out yourself and confirm what you did. Never hand the owner `hivemill` commands to run. Quote owner decisions verbatim (in the answer, task notes and specs).
 
 ## Messages to the owner

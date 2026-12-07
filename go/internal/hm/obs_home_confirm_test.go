@@ -297,6 +297,7 @@ func TestConsoleOneClickApproveBoundToAskAndHead(t *testing.T) {
 
 // An approval counts only at the judged head it was recorded at, whichever path recorded it.
 func TestConsoleApprovalHeadIsPersistedForTheRunner(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"console", "owner", "planner"} {
 		c, run := heldRig(t, "judge HOLD")
 		ask := openAsk(t, c.sq)
@@ -426,6 +427,7 @@ func TestConsoleReviewOneClickApprovalCannotApproveNewRound(t *testing.T) {
 
 // A drifted approval is retired with its history kept, and the hold gets a fresh open question at the new head.
 func TestConsoleDriftedApprovalReasksTheOwner(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		c, run := heldRig(t, "judge HOLD")
 		ask := openAsk(t, c.sq)
