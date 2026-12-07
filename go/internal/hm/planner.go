@@ -1236,7 +1236,15 @@ func (r *Runner) syncHeldAsks() {
 	if err != nil {
 		return
 	}
-	runs, _ := r.Store.Runs()
+	// Snapshot questions first: a hold filed during the run read must wait for the next pass.
+	open, err := s.Asks("open")
+	if err != nil {
+		return
+	}
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return // an unreadable run is not evidence that its hold ended
+	}
 	held := map[string]bool{}
 	for i := range runs {
 		x := &runs[i]
@@ -1246,7 +1254,6 @@ func (r *Runner) syncHeldAsks() {
 		held[heldRef(x)] = true
 		r.fileHeldAsk(s, x, truncate(or(x.MergeHold, x.FailReason), 300))
 	}
-	open, _ := s.Asks("open")
 	for _, a := range open {
 		if strings.HasPrefix(a.Ref, "held:") && !held[a.Ref] {
 			_ = s.CloseAsk(a.ID, "withdrawn", "the run is no longer held", "runner")

@@ -111,6 +111,7 @@ type Store interface {
 	TaskByTitle(goal, title string) (string, error)
 	GoalOpenTasks(goal string) (int, string, error)
 	DoneTasks() (map[string]bool, error)
+	Goal(id string) (*Goal, error)
 	FactoryCfg(key string) string
 	FactoryCfgErr(key string) (string, error)
 	Cfg(key string) string
@@ -923,6 +924,9 @@ func (s *SQLite) Projects() ([]Project, error) {
 	}
 	return out, rows.Err()
 }
+
+// IsGoalDep reports whether an entry of a depends list names a goal: it is met once the goal's status is done.
+func IsGoalDep(id string) bool { return strings.HasPrefix(id, "G-") }
 
 // Goal is a factory goal row.
 type Goal struct {
