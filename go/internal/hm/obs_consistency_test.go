@@ -60,6 +60,9 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	if !strings.Contains(home, `<span class="k">Merged without judge rejection</span><span class="v">88%</span>`) {
 		t.Errorf("Home does not show the shared 88%%:\n%s", home)
 	}
+	if !strings.Contains(home, "7 of 8 merged PRs") {
+		t.Error("Home must show the shared numerator and denominator")
+	}
 	// both pages state the one definition in plain text
 	for name, body := range map[string]string{"Home": home, "Quality": quality} {
 		if !strings.Contains(body, FirstTryDefinition) {

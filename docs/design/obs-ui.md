@@ -5,7 +5,7 @@ The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2
 What is built and what is spec:
 
 - **Built** (PR "obs: v2 design system and sidebar shell"): the tokens, the components in `go/internal/hm/assets/obs/app.css`, the grouped sidebar and top bar in `page.html`, the theme cookie (`pageTheme` in `obs_shell.go`), and the existing pages moved onto them.
-- **Spec**: every page in "Pages" that does not exist yet, the write paths (answer, approve, settings forms) and the live refresh. Other tasks build those from this document.
+- **Spec**: every page in "Pages" that does not exist yet, the write paths (answer, approve, settings forms). Other tasks build the remaining pages and write paths from this document. Refresh follows the implemented manual snapshot contract below.
 
 The audit that led here is `docs/design/obs-ui-audit.md`.
 
@@ -117,8 +117,8 @@ One authored set of 16px line icons, with a 1.5px stroke, round caps and `curren
 ### Theme and refresh
 
 - The theme switch is a segmented control: Auto, Light, Dark. The current choice is marked by `data-current` on the group and by its `aria-label` ("Theme: dark").
-- Live refresh (spec, to match the old UI): pages that show live state (Home, Board, Tasks, Spend, Flow, Machines, All factories) carry `<meta http-equiv="refresh" content="60">`. The top bar shows "Live, every 60 s · Pause". Pause is a link to the same URL with `live=off`, which drops the meta tag on that view.
-- A page with a form, a settings page, a task or goal detail and an error page never refreshes, because a refresh would discard typed input and a flash message (WCAG 2.2.1 needs the pause).
+- Pages are manual snapshots. Show "As of" using the oldest included snapshot/read time, with an explicit "Reload to update" link. Reload preserves reading context and may rebuild the summary and requested Board at most once every two seconds; immediate repeats keep the published snapshot and its timestamp. Keep normal cache TTLs and show the compact two-second minimum beside Reload. Transcript pricing and peer refresh stay asynchronous, with their own pending, age and failure states.
+- No page automatically reloads. Forms, confirmations, settings errors and task/goal/transcript reading stay stable while time passes; only the reader explicitly follows Reload. There is no automatic-refresh timer or Pause control.
 
 ## Components
 
@@ -501,7 +501,7 @@ The per-day charts of Spend and Flow use one builder, `barChart` in `go/internal
   - Labelled controls (a visible `<label>`, never a placeholder alone).
   - Errors next to their field, and the flash in a live role.
 - **Targets.** At least 24px everywhere, and 36 to 44px for nav and buttons on a phone. Zoom to 200% keeps content usable. Wide tables scroll in their own named, focusable box.
-- **Motion.** Every transition and the view transition are declared inside `prefers-reduced-motion: no-preference`. The 60 s refresh has a pause.
+- **Motion.** Every transition and the view transition are declared inside `prefers-reduced-motion: no-preference`. Snapshot updates are explicit; no automatic refresh or refresh animation is added.
 
 ## Constraints
 
