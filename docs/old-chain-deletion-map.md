@@ -1727,6 +1727,29 @@ Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
 
+### Native per-session credential setup
+
+`workercred.Prepare` creates private per-agent Git configuration and a `gh`
+wrapper under the selected account's state directory. Directory traversal uses
+owned, no-follow directory descriptors. Config and wrapper files are written
+atomically relative to those descriptors; an existing file symlink is replaced,
+not followed. Modes are 0700 for private directories/wrappers and 0600 for Git
+configuration. Only paths and commands are written, never token contents.
+
+Setup requires a valid token directly under the account's resolved
+`.config/factory` directory, absolute executable paths, an allowlist, a valid
+agent name, and absolute nonempty PATH entries. Returned environment values clear
+inherited token/askpass/config overrides and point to the worker files. Caller
+supplied identity values are quoted as Git configuration, and the wrapper uses
+shell-quoted command arguments. Tests parse the configuration with Git and run
+the wrapper against a harmless fake binary, including paths containing spaces.
+
+Role selection, identity lookup, local/remote setup invocation, launch preflight,
+and enforcing this environment in actual sessions remain to be integrated.
+The Python helper remains until that is done. Main removed the legacy Python
+test tree in T-2274; the native setup tests cover this primitive, not session
+launch integration.
+
 ### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
 
 None of these ran in CI after G-048 (main is Go only). Removing their timing
@@ -1827,6 +1850,21 @@ not run, so its tests retire too.
 `ci/shard_timings.json` and `ci/scrub_allowlist.txt` lose their entries for these files. The
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
+
+## Step 6 kept-set cut, ci/ and Go part (T-2249)
+
+The risk-tier and release-check tests under `go/internal/citools` use neutral
+fixture paths; the classifier's definition matching is tested with a fixture
+rules file. `ci/affected.py` drops its old-CLI rule (rule 3), and the three
+`tier_rules.json` copies drop the old-CLI `sensitive_defs` entries, so the
+shipped `sensitive_defs` is empty and a change to the paused old chain under
+`bin/` is tiered by size until `bin/` is deleted (a `bin/**` path rule would
+also hold every managed project's own `bin/` changes). `docs/risk-tiers.md`
+still describes the old entries; it goes with the step 6 doc pass. The `scout/` sandbox paths stay in
+`sensitive_paths` while those files ship and go with `scout/`. The web-only CI
+tools (`ci/screenshots.py` and the like) were already gone, and T-2274
+deleted `tests/`. The guard corpus, guard tests and the role
+prompt goldens keep their old-CLI strings (guard and `roles/` scope).
 
 ## Python in ci/ shell scripts (T-2288)
 
