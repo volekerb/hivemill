@@ -1,6 +1,9 @@
 package guard
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // T-2307: a task session (worker role coder) may run only these hivemill forms; every other subcommand is refused.
 // The settings template go/internal/hm/assets/task.json.in allows the same forms, and the hivemill binary's actor
@@ -65,11 +68,26 @@ func isHivemillName(name string) bool {
 	return name != "[" && name != "[[" && strings.ContainsAny(name, "*?[") && fnmatchCase("hivemill", name)
 }
 
-func (a *Analyzer) taskHivemill(name string, rest []string) error {
+// reSubcommandWord is a word that may be a hivemill subcommand: lower-case letters and dashes.
+var reSubcommandWord = regexp.MustCompile(`^[a-z][a-z-]*$`)
+
+// taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. inLoose: the word was found
+// while scanning a wrapper's arguments (loose), where it may be a path argument (`go test ./cmd/hivemill`,
+// `cp bin/hivemill x`), not the command; there it is judged only when a subcommand word follows it. A command run
+// with HOME and FACTORY_HOME in the scratchpad (scratchHomes, as for `factory init`) tests a hivemill build and
+// is not refused.
+func (a *Analyzer) taskHivemill(name string, rest, assigns []string, inLoose bool) error {
 	if a.Role != "coder" || a.HQ || !isHivemillName(name) || (name == "hivemill" && taskHivemillAllowed(rest)) {
 		return nil
 	}
-	return blockf("hivemill " + strings.Join(rest, " ") + ": a task session may run only `hivemill pr create`, " +
+	if inLoose && (len(rest) == 0 || !reSubcommandWord.MatchString(rest[0])) {
+		return nil
+	}
+	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) {
+		return nil
+	}
+	return blockf(name + " " + strings.Join(rest, " ") + ": a hivemill session may run only `hivemill pr create`, " +
 		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show " +
-		"and goal tokens (no digest --send, no waste --alert); ask your lead for anything else")
+		"and goal tokens (no digest --send, no waste --alert); to test a hivemill build, set HOME and FACTORY_HOME " +
+		"to scratchpad paths; ask your lead for anything else")
 }

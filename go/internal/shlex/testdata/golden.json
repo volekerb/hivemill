@@ -123428,6 +123428,216 @@
 "src": "corpus"
 },
 {
+"input": "HOME=@SCRATCH@/h hivemill drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h hivemill drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"HOME=",
+"@",
+"SCRATCH",
+"@",
+"/h",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h hivemill drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h hivemill drain",
+"mode": "quote",
+"quoted": "'HOME=@SCRATCH@/h hivemill drain'",
+"src": "corpus"
+},
+{
+"input": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"FACTORY_HOME=@SCRATCH@/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"FACTORY_HOME=",
+"@",
+"SCRATCH",
+"@",
+"/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"FACTORY_HOME=@SCRATCH@/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "quote",
+"quoted": "'FACTORY_HOME=@SCRATCH@/f hivemill drain'",
+"src": "corpus"
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@LIVE_HOME@",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"HOME=",
+"@",
+"SCRATCH",
+"@",
+"/h",
+"FACTORY_HOME=",
+"@",
+"LIVE_HOME",
+"@",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@LIVE_HOME@",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+"mode": "quote",
+"quoted": "'HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain'",
+"src": "corpus"
+},
+{
+"input": "timeout 600 hivemill drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "timeout 600 hivemill drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "timeout 600 hivemill drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "timeout 600 hivemill drain",
+"mode": "quote",
+"quoted": "'timeout 600 hivemill drain'",
+"src": "corpus"
+},
+{
+"input": "env CGO_ENABLED=0 hivemill config x y",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"env",
+"CGO_ENABLED=0",
+"hivemill",
+"config",
+"x",
+"y"
+]
+},
+{
+"input": "env CGO_ENABLED=0 hivemill config x y",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"env",
+"CGO_ENABLED=0",
+"hivemill",
+"config",
+"x",
+"y"
+]
+},
+{
+"input": "env CGO_ENABLED=0 hivemill config x y",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"env",
+"CGO_ENABLED=0",
+"hivemill",
+"config",
+"x",
+"y"
+]
+},
+{
+"input": "env CGO_ENABLED=0 hivemill config x y",
+"mode": "quote",
+"quoted": "'env CGO_ENABLED=0 hivemill config x y'",
+"src": "corpus"
+},
+{
 "input": "echo hc",
 "mode": "script",
 "src": "corpus",
@@ -153559,6 +153769,244 @@
 "src": "corpus"
 },
 {
+"input": "timeout 600 go test ./cmd/hivemill",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill",
+"mode": "quote",
+"quoted": "'timeout 600 go test ./cmd/hivemill'",
+"src": "corpus"
+},
+{
+"input": "go test ./cmd/hivemill ./internal/hm",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"go",
+"test",
+"./cmd/hivemill",
+"./internal/hm"
+]
+},
+{
+"input": "go test ./cmd/hivemill ./internal/hm",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"go",
+"test",
+"./cmd/hivemill",
+"./internal/hm"
+]
+},
+{
+"input": "go test ./cmd/hivemill ./internal/hm",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"go",
+"test",
+"./cmd/hivemill",
+"./internal/hm"
+]
+},
+{
+"input": "go test ./cmd/hivemill ./internal/hm",
+"mode": "quote",
+"quoted": "'go test ./cmd/hivemill ./internal/hm'",
+"src": "corpus"
+},
+{
+"input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"go",
+"build",
+"-o",
+"@SCRATCH@/bin/hivemill",
+"./cmd/hivemill"
+]
+},
+{
+"input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"go",
+"build",
+"-o",
+"@",
+"SCRATCH",
+"@",
+"/bin/hivemill",
+"./cmd/hivemill"
+]
+},
+{
+"input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"go",
+"build",
+"-o",
+"@SCRATCH@/bin/hivemill",
+"./cmd/hivemill"
+]
+},
+{
+"input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+"mode": "quote",
+"quoted": "'go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill'",
+"src": "corpus"
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"@SCRATCH@/bin/hivemill",
+"goal",
+"new",
+"--project",
+"a",
+"--title",
+"b"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"HOME=",
+"@",
+"SCRATCH",
+"@",
+"/h",
+"FACTORY_HOME=",
+"@",
+"SCRATCH",
+"@",
+"/f",
+"@",
+"SCRATCH",
+"@",
+"/bin/hivemill",
+"goal",
+"new",
+"--project",
+"a",
+"--title",
+"b"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"@SCRATCH@/bin/hivemill",
+"goal",
+"new",
+"--project",
+"a",
+"--title",
+"b"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+"mode": "quote",
+"quoted": "'HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b'",
+"src": "corpus"
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"HOME=",
+"@",
+"SCRATCH",
+"@",
+"/h",
+"FACTORY_HOME=",
+"@",
+"SCRATCH",
+"@",
+"/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"HOME=@SCRATCH@/h",
+"FACTORY_HOME=@SCRATCH@/f",
+"hivemill",
+"drain"
+]
+},
+{
+"input": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
+"mode": "quote",
+"quoted": "'HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain'",
+"src": "corpus"
+},
+{
 "input": "grep -rn 'hivemill drain' docs",
 "mode": "script",
 "src": "corpus",
@@ -157668,7 +158116,7 @@
 "src": "edge"
 }
 ],
-"corpus_commands": 3636,
+"corpus_commands": 3646,
 "edge_inputs": 123,
 "python": "3.13"
 }

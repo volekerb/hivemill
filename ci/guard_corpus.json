@@ -21270,6 +21270,31 @@
       "note": "T-2307: a task session may not run the side-effect report flags, a hivemill glob or a show without an id",
       "cmd": "hivemill goal tokens",
       "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "HOME=@SCRATCH@/h hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "FACTORY_HOME=@SCRATCH@/f hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@LIVE_HOME@ hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "timeout 600 hivemill drain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill subcommand after a wrapper, or with a home outside the scratchpad, stays refused",
+      "cmd": "env CGO_ENABLED=0 hivemill config x y",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -26246,6 +26271,31 @@
     {
       "note": "T-2307: a task session may run only the read-only hivemill forms plus pr create and pr ready",
       "cmd": "hivemill pr create --title 'T-1: x' --body -",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 600 go test ./cmd/hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "go test ./cmd/hivemill ./internal/hm",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f @SCRATCH@/bin/hivemill goal new --project a --title b",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "HOME=@SCRATCH@/h FACTORY_HOME=@SCRATCH@/f hivemill drain",
       "role": "coder"
     },
     {
