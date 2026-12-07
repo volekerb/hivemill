@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -167,6 +168,10 @@ func TestObsEveryRouteServes(t *testing.T) {
 				code, body := get(target, session)
 				if code != want {
 					t.Errorf("GET %s (signed in %v): %d, want %d\n%.300s", target, session != "", code, want, body)
+				}
+				// an encoding that failed leaves a 200 with no JSON
+				if code == http.StatusOK && strings.HasPrefix(route, "/api/") && !json.Valid([]byte(body)) {
+					t.Errorf("GET %s (signed in %v): not JSON: %.300s", target, session != "", body)
 				}
 				for _, mark := range obsErrorMarks {
 					if i := strings.Index(body, mark); i >= 0 {
