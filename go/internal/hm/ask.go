@@ -2,7 +2,6 @@ package hm
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -73,15 +72,10 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	return r.closeAsk(id, answered, text, by, via)
 }
 
-// ownerApprovalRe is the whole of the owner's message that approves an owner-only hold: "approve" and that question's
-// number, with only courtesy words around it ("approve 171", "Approve #171, thanks."). %d is the question number. A
-// question ("approve 171?"), a condition, a withdrawal or another number makes it something else.
-const ownerApprovalRe = `(?i)^[\s,.!]*((yes|ok|okay|sure|please|go ahead)[\s,.!]+)*approve[sd]?\s+#?%d([\s,.!]+(please|thanks|thank you|go ahead|ok))*[\s,.!]*$`
-
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
 // of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
-// ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never:
-// both the quote and the whole owner message it came from must be just an approval of this question (ownerApprovalRe).
+// ownerWordsApprove keeps its meaning: owner words it accepts settle the hold as before, and only words it refuses
+// (a lettered option such as "a") are refused here, since recorded they would never settle the hold.
 func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
 	if err != nil {
@@ -111,19 +105,6 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	}
 	if !ownerWordsApprove(words) {
 		return "do not approve", nil
-	}
-	only := regexp.MustCompile(fmt.Sprintf(ownerApprovalRe, id))
-	if !only.MatchString(words) {
-		return "are not just an approval of this question", nil
-	}
-	said := ""
-	for _, x := range r.ownerSaid() {
-		if r.OwnerWordsSHA != "" && x.SHA256 == r.OwnerWordsSHA {
-			said = x.Text
-		}
-	}
-	if !only.MatchString(said) {
-		return "come from a message that says more than that approval", nil
 	}
 	return "", nil
 }

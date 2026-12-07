@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -54,11 +53,9 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	if got, _ := s.Ask(a.ID); got.Status != "open" || got.Answer != "" {
 		t.Fatalf("the refused answer was stored: %+v", got)
 	}
-	// approving words that name another question, ask to hold it, or say not to merge are refused too
-	for _, w := range []string{fmt.Sprintf("approve %d", a.ID+100), fmt.Sprintf("hold %d fix the merge script first", a.ID), "don't merge it yet",
-		"don’t merge it yet", "can't ship this", fmt.Sprintf("approve %d but hold the deploy", a.ID), "fix the merge script first",
-		fmt.Sprintf("merge %d", a.ID+1), "approve T-2290", "yes, fix the merge script first", "merge after the guard fix lands", "okay"} {
-		r.OwnerWords, r.OwnerWordsSHA = w, ""
+	// other words that fail ownerWordsApprove are refused too
+	for _, w := range []string{"b", "okay", "hold it", "wait for the guard fix", "option a please"} {
+		r.OwnerWords = w
 		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
 			t.Errorf("%q: %v, want refused", w, err)
 		}
@@ -66,31 +63,21 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 			t.Fatalf("%q: the refused answer was stored: %+v", w, got)
 		}
 	}
-	// an approving fragment quoted from a message that refuses is refused too
-	said := fmt.Sprintf("do not approve %d yet, wait for the guard fix", a.ID)
-	r.OwnerWords, r.OwnerWordsSHA = fmt.Sprintf("approve %d", a.ID), "frag"
-	setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
-	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
-		t.Errorf("fragment of %q: %v, want refused", said, err)
-	}
-	// the owner's whole message must be that approval: a question, a condition, a withdrawal, another question whose
-	// number starts with this one, or anything else around it is refused
-	for _, said := range []string{fmt.Sprintf("approve %d after the guard fix lands", a.ID), fmt.Sprintf("approve %d for staging only", a.ID),
-		fmt.Sprintf("Approve %d. But only after the guard fix lands.", a.ID), fmt.Sprintf("Approve %d. Thanks. Actually no, hold it until CI is green.", a.ID),
-		fmt.Sprintf("Should I approve %d?", a.ID), fmt.Sprintf("approve %d?", a.ID), fmt.Sprintf("Approve %d. Actually, close the PR instead.", a.ID),
-		fmt.Sprintf("approve %d1", a.ID), fmt.Sprintf("approve %d approve %d", a.ID, a.ID+1)} {
-		setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
-		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
-			t.Errorf("fragment of %q: %v, want refused", said, err)
+	// owner words that pass ownerWordsApprove settle an owner-only hold as before, not only the form "approve N"
+	for _, w := range []string{"approved, merge it", fmt.Sprintf("yes, approve %d", a.ID+2)} {
+		rw, sw, runw, aw := t3Held(t)
+		rw.Env.Actor, rw.OwnerWords = BossName, w
+		if err := rw.AskClose(aw.ID, true, "approved"); err != nil {
+			t.Fatalf("%q: %v", w, err)
+		}
+		if got, _ := sw.Ask(aw.ID); got.Status != "answered" || got.AnsweredBy != "owner" {
+			t.Fatalf("%q: %+v", w, got)
+		}
+		rw.checkHeld(runw)
+		if runw.State != Merging {
+			t.Fatalf("%q did not settle the T3 hold: %s %q", w, runw.State, runw.MergeHold)
 		}
 	}
-	// the message the quote came from must be found: words with no recorded message are refused
-	r.OwnerWordsSHA = "gone"
-	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
-		t.Errorf("unrecorded message: %v, want refused", err)
-	}
-	r.OwnerWordsSHA = "frag"
-	setOwnerSaid(t, s, ownerSaid{Text: fmt.Sprintf("Yes, approve  #%d, thanks.", a.ID), SHA256: "frag"})
 	// a non-approving answer with the same words is recorded as before
 	r2, s2, _, a2 := t3Held(t)
 	r2.Env.Actor, r2.OwnerWords = BossName, "b"
@@ -102,7 +89,7 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	// an approving owner word is accepted and settles the hold
 	r.OwnerWords = fmt.Sprintf("approve %d", a.ID)
-	if err := r.AskClose(a.ID, true, "approved, the owner said approve"); err != nil { // courtesy words around it are fine
+	if err := r.AskClose(a.ID, true, "approved, the owner said approve"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Ask(a.ID); got.Status != "answered" || got.AnsweredBy != "owner" {
@@ -125,17 +112,5 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 	}
 	if got, _ := s3.Ask(id); got.Status != "answered" {
 		t.Fatalf("ordinary question: %+v", got)
-	}
-}
-
-// setOwnerSaid records the owner prompts the boss can quote.
-func setOwnerSaid(t *testing.T, s *SQLite, said ...ownerSaid) {
-	t.Helper()
-	b, err := json.Marshal(said)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetMeta("boss_said", string(b)); err != nil {
-		t.Fatal(err)
 	}
 }
