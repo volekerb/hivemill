@@ -4,12 +4,17 @@
 package langshare
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"factory/go/internal/nonewpy"
 )
@@ -17,66 +22,138 @@ import (
 // keptPrefix is the tree the owner keeps as it is (old roles and skills).
 const keptPrefix = "roles/"
 
-// shebangLimit bounds how much of a file is read to find its first line.
+// shebangLimit bounds how much of each blob is kept to find its first line.
 const shebangLimit = 512
 
-// PythonFiles lists the files tracked by git under root that are Python:
-// a Python extension (.py, .pyi, .pyw, .pyx), or a first line that is a
-// Python shebang. Files under roles/ are skipped, as are tracked paths
-// missing from the worktree.
+const gitTimeout = 2 * time.Minute
+
+// PythonFiles lists the files in the git index under root that are Python:
+// a Python extension (.py, .pyi, .pyw, .pyx), or a blob whose first line is a
+// Python shebang. It reads the indexed blobs, not the worktree, so sparse or
+// locally deleted files still count. Paths under roles/ are skipped.
+// Symlinks are judged by their name only and submodules are skipped.
 func PythonFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z")
-	cmd.Env = cleanEnv()
-	out, err := cmd.Output()
+	out, err := git(root, "ls-files", "-s", "-z")
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	var found []string
-	for _, path := range strings.Split(string(out), "\x00") {
-		if path == "" || strings.HasPrefix(path, keptPrefix) {
+	var blobs, blobPaths []string
+	for _, rec := range strings.Split(string(out), "\x00") {
+		meta, path, ok := strings.Cut(rec, "\t")
+		if !ok || seen[path] || strings.HasPrefix(path, keptPrefix) {
 			continue
 		}
+		seen[path] = true // an unmerged path is listed once per stage
 		if nonewpy.IsPythonPath(path) {
 			found = append(found, path)
 			continue
 		}
-		py, err := hasPythonShebang(filepath.Join(root, filepath.FromSlash(path)))
-		if err != nil {
-			return nil, err
+		f := strings.Fields(meta) // mode sha stage
+		if len(f) != 3 || !strings.HasPrefix(f[0], "100") {
+			continue // symlink (120000) or submodule (160000)
 		}
-		if py {
-			found = append(found, path)
+		blobs = append(blobs, f[1])
+		blobPaths = append(blobPaths, path)
+	}
+	heads, err := blobHeads(root, blobs)
+	if err != nil {
+		return nil, err
+	}
+	for i, head := range heads {
+		if nonewpy.HasPythonShebang(head) {
+			found = append(found, blobPaths[i])
 		}
 	}
 	sort.Strings(found)
 	return found, nil
 }
 
-func hasPythonShebang(path string) (bool, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return false, nil
+// blobHeads returns the first shebangLimit bytes of each blob, in order,
+// through one `git cat-file --batch` process.
+func blobHeads(root string, shas []string) ([][]byte, error) {
+	if len(shas) == 0 {
+		return nil, nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "--batch")
+	cmd.Env = cleanEnv()
+	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return false, nil
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
-	f, err := os.Open(path)
+	r := bufio.NewReader(stdout)
+	heads := make([][]byte, 0, len(shas))
+	var readErr error
+	for range shas {
+		var head []byte
+		if head, readErr = readBlob(r); readErr != nil {
+			break
+		}
+		heads = append(heads, head)
+	}
+	if readErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w: %s", readErr, strings.TrimSpace(stderr.String()))
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return heads, nil
+}
+
+// readBlob reads one `<sha> <type> <size>\n<content>\n` record and keeps
+// only the start of the content.
+func readBlob(r *bufio.Reader) ([]byte, error) {
+	header, err := r.ReadString('\n')
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	defer f.Close()
-	head, err := io.ReadAll(io.LimitReader(f, shebangLimit))
+	f := strings.Fields(header)
+	if len(f) != 3 {
+		return nil, fmt.Errorf("unexpected header %q", strings.TrimSpace(header))
+	}
+	size, err := strconv.ParseInt(f[2], 10, 64)
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("unexpected header %q", strings.TrimSpace(header))
 	}
-	return nonewpy.HasPythonShebang(head), nil
+	keep := min(size, shebangLimit)
+	head := make([]byte, keep)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return nil, err
+	}
+	if _, err := r.Discard(int(size - keep + 1)); err != nil { // rest plus "\n"
+		return nil, err
+	}
+	return head, nil
+}
+
+func git(root string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = cleanEnv()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
 }
 
 // cleanEnv drops GIT_* variables so a hook's GIT_DIR or GIT_INDEX_FILE cannot
-// redirect git to another repository.
+// redirect git to another repository. It mirrors nonewpy's unexported helper.
 func cleanEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {

@@ -11,13 +11,26 @@ import (
 
 // TestNoPythonInRepo keeps G-048: no tracked Python file outside roles/.
 func TestNoPythonInRepo(t *testing.T) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	cmd.Env = cleanEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		t.Skipf("not in a git worktree: %v", err)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("git is not installed: %v", err)
 	}
-	root := strings.TrimSpace(string(out))
+	out, err := git(".", "rev-parse", "--show-toplevel", "--git-path", "index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("git rev-parse: unexpected output %q", out)
+	}
+	root, index := lines[0], lines[1]
+	if !filepath.IsAbs(index) {
+		index = filepath.Join(".", index)
+	}
+	// Opening the index puts it in go test's cache key, so staging a new
+	// Python file invalidates a cached pass.
+	if _, err := os.ReadFile(index); err != nil {
+		t.Fatal(err)
+	}
 	found, err := PythonFiles(root)
 	if err != nil {
 		t.Fatal(err)
@@ -61,13 +74,18 @@ func TestPythonFilesFindsNameAndShebang(t *testing.T) {
 		}
 	}
 	git("init", "-q")
-	git("add", "ci", "docs", "roles", "empty")
+	put("tools/gone", "#!/usr/bin/env python3\n")
+	git("add", "ci", "docs", "roles", "tools", "empty")
+	// Deleted from the worktree but still in the index: the blob is read.
+	if err := os.Remove(filepath.Join(root, "tools", "gone")); err != nil {
+		t.Fatal(err)
+	}
 
 	found, err := PythonFiles(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ci/envvar", "ci/fast.pyx", "ci/run", "ci/runw", "ci/stub.pyi", "ci/tool.py"}
+	want := []string{"ci/envvar", "ci/fast.pyx", "ci/run", "ci/runw", "ci/stub.pyi", "ci/tool.py", "tools/gone"}
 	if !reflect.DeepEqual(found, want) {
 		t.Fatalf("PythonFiles = %v, want %v", found, want)
 	}
