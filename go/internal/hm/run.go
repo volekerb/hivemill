@@ -69,6 +69,8 @@ type Runner struct {
 	outMu         sync.Mutex             // guards Out
 	stableRunning sync.Map               // projects whose stable pass runs
 	stableWG      sync.WaitGroup         // the stable passes
+	reapWG        sync.WaitGroup         // the daemon's reaps waiting out their grace (reap.go)
+	reaping       sync.Map               // tasks whose reap runs in this process
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)
 	takenOver     atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon
@@ -470,7 +472,7 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
 	}
 	if run.Machine == "" && os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
-		_ = writeFile(r.procFile(run.Task), "", 0o600)
+		_ = touchGroups(r.procFile(run.Task)) // never truncated: groups of an earlier round not reaped yet stay
 	}
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})

@@ -198,3 +198,57 @@ func TestReapMarkEnvReplacesInherited(t *testing.T) {
 		t.Fatal("markedEnv")
 	}
 }
+
+// In the daemon, a process that ignores SIGTERM does not hold up the caller: the grace and the SIGKILL run in the
+// background, and the event names the pid that needed SIGKILL.
+func TestReapDaemonGraceInBackground(t *testing.T) {
+	r, s := reapRunner(t)
+	if err := s.SetCfg("proc_reap_grace_s", "1"); err != nil {
+		t.Fatal(err)
+	}
+	r.inDaemon = true
+	cmd := exec.Command("sh", "-c", `trap "" TERM; exec sleep 300`)
+	cmd.SysProcAttr, cmd.Env = &syscall.SysProcAttr{Setpgid: true}, marked("T-0001")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stubborn := &fakeProc{cmd: cmd, done: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(stubborn.done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-stubborn.done })
+	time.Sleep(100 * time.Millisecond) // the trap is set before sleep runs
+	_ = os.MkdirAll(r.procDir(), 0o700)
+	_ = recordGroup(r.procFile("T-0001"), cmd.Process.Pid)
+	start := time.Now()
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
+	if d := time.Since(start); d > 700*time.Millisecond {
+		t.Fatalf("reapRun blocked the daemon for %v", d)
+	}
+	if stubborn.ended(300 * time.Millisecond) {
+		t.Fatal("ended before the grace")
+	}
+	r.reapWG.Wait()
+	if !stubborn.ended(5 * time.Second) {
+		t.Fatal("SIGKILL after the grace did not end it")
+	}
+	if ev := reapEvents(t, r); len(ev) != 1 || !strings.Contains(ev[0], `"killed":[`+strconv.Itoa(cmd.Process.Pid)+`]`) {
+		t.Fatalf("run.reaped events: %v", ev)
+	}
+	if files, _ := filepath.Glob(r.procFile("T-0001") + "*"); len(files) != 0 {
+		t.Fatalf("groups files kept: %v", files)
+	}
+}
+
+// A new round's groups file keeps the groups an earlier round recorded and that were not reaped yet.
+func TestReapTouchGroupsKeepsRecorded(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "procs", "T-0001.groups")
+	_ = os.MkdirAll(filepath.Dir(file), 0o700)
+	if err := recordGroup(file, 4242); err != nil {
+		t.Fatal(err)
+	}
+	if err := touchGroups(file); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "4242\n" {
+		t.Fatalf("groups file: %q", b)
+	}
+}
