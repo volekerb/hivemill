@@ -1,5 +1,7 @@
 # ADR 0001: Language policy
 
+> Historical record: written while the old Python factory existed. That code has since been removed ([old-chain-deletion-map.md](../old-chain-deletion-map.md)).
+
 ## Status
 
 Accepted (2026-10-27). Director approval recorded on T-0344 (Gate A).
@@ -9,13 +11,13 @@ not re-decide it. Task: T-0344.
 
 ## Context
 
-The owner asked for more performant and safer code, "go or rust". The factory is Python today (`bin/factory`,
+The owner asked for more performant and safer code, "go or rust". The factory is Python today (`the old CLI`,
 `factory/`, `roles/hooks/worker-guard.py`). Two things motivate a policy:
 
 - The worker-guard hook runs on every agent Bash call, and its Python bash parsing (regexes, `shlex`) has had
   repeated security gaps.
 - Nobody had measured where time goes. The numbers are in [Profiling report](#profiling-report), produced by
-  `ci/profile_baseline.py` (see [docs/profiling.md](../profiling.md)).
+  `ci/profile_baseline.py` (see `docs/profiling.md`, since removed).
 
 ## Language policy
 
@@ -35,7 +37,7 @@ The owner asked for more performant and safer code, "go or rust". The factory is
 | component | language | why |
 |---|---|---|
 | worker-guard hook (`roles/hooks/worker-guard.py`) | Go port behind a flag, Python stays default and fallback | runs on every Bash call; parser with repeated security gaps; see [Port decision](#port-decision) |
-| CLI `bin/factory` | Go (G-041 port, Python until each stage flips) | startup cost is mostly imports; lazy imports (T-0345) in the meantime |
+| CLI `the old CLI` | Go (G-041 port, Python until each stage flips) | startup cost is mostly imports; lazy imports (T-0345) in the meantime |
 | tick | Go (G-041 port, Python until each stage flips) | I/O bound (git, gh, sqlite, journald) |
 | `factory serve` | Go (G-041 port, Python until each stage flips) | not measured as hot; ported for the single-language rule |
 | scout | Go (G-041 port, Python until each stage flips) | glue around fetch and sandbox; not hot |
@@ -109,11 +111,11 @@ toolchains; a missing `go` is reported to the lead.
 | guard unittests | `GUARD_IMPL=go` runs the existing guard unittests against the Go binary (T-0352) |
 | test-count rule | the test count on the branch is at least that on `origin/main` (`go/cmd/ci-test-count-gate`); a run with 0 tests fails |
 
-Hook and settings changes also follow [docs/test-first-pilot.md](../test-first-pilot.md).
+Hook and settings changes also follow `docs/test-first-pilot.md` (since removed).
 
 ## Profiling report
 
-Run on the dev box with `python3 ci/profile_baseline.py --runs 20` (T-0341, [docs/profiling.md](../profiling.md)), against
+Run on the dev box with `python3 ci/profile_baseline.py --runs 20` (T-0341, `docs/profiling.md`, since removed), against
 main at the sha below. The box was not idle (load 5.7 on 8 vCPU, other agents running), so treat absolute values as
 upper bounds; min vs median shows the jitter.
 
@@ -129,9 +131,9 @@ guard        judge                             60     37.84     40.12     49.82
 guard        cleaner                           60     37.73     40.03     50.29
 guard        evaluator                         60     38.07     41.76     52.91
 guard        hq                                60     38.16     40.44     52.25  exit={'allowed': 0, 'blocked': 0, 'heredoc': 0}
-cli          bin/factory --help                20    138.07    146.59    173.89
+cli          the old CLI --help                20    138.07    146.59    173.89
 cli          import total: 53.7 ms; scout.* total: 5.9 ms
-tick         wall time                         10   2853.73  11835.84 110589.14  [journald factory-tick.service, last 10 runs, whole-second stamps]
+tick         wall time                         10   2853.73  11835.84 110589.14  [journald old-tick.service, last 10 runs, whole-second stamps]
 ```
 
 (The exit codes of the other roles equal the coder's; `exit_codes` confirms the hook really allowed and blocked.)
@@ -205,7 +207,7 @@ The rules below apply to every PR of G-048 (stages P0-P7), so a reviewer can che
 
 - At the v0.6.0 tag no Python file is under bin/, roles/hooks/, web/, scout/, retro/ or plugins/hivemill/scripts/.
 - Tests for code ported to Go are Go tests. A Python test module stays as the parity oracle while the Python code it tests exists, and is deleted in the same PR that deletes that code (G-048 SC4).
-- POSIX sh is allowed only for thin entry shims (roles/hooks/worker-guard and its sibling hook shims, plugins/hivemill/scripts/install, bin/factory at cut-over): no logic beyond locating, verifying and exec-ing a Go binary; at most 80 lines each.
+- POSIX sh is allowed only for thin entry shims (roles/hooks/worker-guard and its sibling hook shims, plugins/hivemill/scripts/install, the old CLI at cut-over): no logic beyond locating, verifying and exec-ing a Go binary; at most 80 lines each.
 - Each Python removal ships after a parity-test stage that passes; the Python path stays the fallback until then.
 
 Stages (from G-048 plan v1, section 3; T = 2026-11-16):

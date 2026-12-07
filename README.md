@@ -11,7 +11,6 @@
   <a href="https://github.com/volekerb/hivemill/actions/workflows/tests.yml"><img src="https://github.com/volekerb/hivemill/actions/workflows/tests.yml/badge.svg?branch=main&event=push" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="docs/go-toolchain.md"><img src="https://img.shields.io/badge/go-runner-00ADD8.svg" alt="Go (the runner)"></a>
-  <a href="docs/SETUP.md"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+"></a>
   <a href="https://github.com/volekerb/hivemill/releases"><img src="https://img.shields.io/github/v/release/volekerb/hivemill?include_prereleases&sort=semver" alt="Release"></a>
 </p>
 
@@ -22,11 +21,6 @@
   <a href="SECURITY.md">Security</a> ·
   <a href="https://github.com/volekerb/hivemill/discussions">Discussions</a>
 </p>
-
-<!-- SLOT:VIDEO (T-0708): replace only the bare user-attachments URL on the next line and keep the links below it. -->
-https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
-
-<p align="center"><a href="docs/demo/README.md">how it was made</a> · seeded demo data only · the film shows the <a href="#how-it-works">legacy pipeline</a>; the screenshots show <a href="#the-console">the console</a></p>
 
 <!-- SLOT:HERO (T-0480): one big screenshot. Swap the two paths (light in img src, dark in source srcset) and the alt text. -->
 <p align="center">
@@ -83,7 +77,7 @@ export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
 ```
 
-To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
+To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) does the install and the services for you ([setup](docs/SETUP.md)).
 
 ## A task's life in commands
 
@@ -134,7 +128,7 @@ flowchart LR
 
 **Model choice comes from files, not words.** Sessions run Sonnet 5.5 at medium effort. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
 
-**The legacy pipeline.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge, run by the Python `factory` CLI and a tick. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)). The legacy pipeline is paused, kept as the rollback, and will be removed in its own PR. Its pages are kept and marked legacy in [docs/README.md](docs/README.md). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
+**The old chat-agent roles.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)) and the code that drove it is gone. `roles/`, `roles/plugins` and the skills are kept so you can try the old chat-agent roles; they are unsupported ([docs/roles.md](docs/roles.md)). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
 
 Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-planner.md](docs/hivemill-planner.md).
 
@@ -211,8 +205,6 @@ The settings, under Settings in the sidebar:
 - **Notifications** and **Audit**: where alerts go, and who changed what.
 
 The console is not the chat. You talk to the factory in the boss chat, in the Herdr tab `hivemill/boss` (it opens when the daemon starts). The console shows the state and takes the decisions that sit next to it.
-
-The old web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables and does not show runner state.
 
 The screenshots come from fictional demo data only; click one for the full-size light image.
 

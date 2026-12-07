@@ -14,5 +14,5 @@ Rules for a swap:
 - Change file paths, URLs and alt text only. Do not move, add or remove blocks, and keep the `width` attributes.
 - Upload a new video through a GitHub comment or release to get a `user-attachments` URL; do not commit video files.
 - Screenshots come from `python3 ci/screenshots.py` ([images/README.md](images/README.md)) or the demo seed
-  ([demo-data.md](demo-data.md)), never from real data.
+  (fictional demo data), never from real data.
 - Keep a light and a dark file for each image so the `prefers-color-scheme` switch keeps working.

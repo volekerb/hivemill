@@ -28,7 +28,7 @@ After:
 >
 > ## Changes
 > - One resolver, `web/dbpath.py`, picks `<FACTORY_HOME>/db/factory.db`, else the legacy file until migration. There is no `FACTORY_DB` override.
-> - `factory tick` migrates once under the tick lock: backup, row-count check, fsync, rename. Abort triggers on the old file reject late writers; the old file is renamed `factory.db.migrated-<ts>`.
+> - The scheduler pass migrates once under its lock: backup, row-count check, fsync, rename. Abort triggers on the old file reject late writers; the old file is renamed `factory.db.migrated-<ts>`.
 > - A failed migration keeps the legacy file authoritative and alerts the director once an hour.
 > - `db()` opens with `mode=rw`; only `factory init` creates a file.
 > - Deny rules for `db/**` in all 12 settings files; worker-guard and web follow the new path.
@@ -60,7 +60,7 @@ After:
 > - Override: `factory config opus_effort high`. Documented in `docs/opus-effort.md`.
 >
 > ## Test evidence
-> `python3 -m unittest discover -s tests -p test_opus_effort.py` -> `Ran 8 ... OK`. Full suite: branch 1577, main 1569. With `bin/factory` reverted, 3 of the new tests fail. `claude` was not executed; the `--effort` flag was confirmed in the installed binary's help text.
+> `python3 -m unittest discover -s tests -p test_opus_effort.py` -> `Ran 8 ... OK`. Full suite: branch 1577, main 1569. With the change reverted, 3 of the new tests fail. `claude` was not executed; the `--effort` flag was confirmed in the installed binary's help text.
 >
 > ## Risk / rollback
 > A wrong level string would break every Opus spawn; it is validated before anything is created. Rollback: revert the PR. Persistent roles pick it up at their next relaunch.

@@ -7,7 +7,6 @@ File: `roles/plugins/pm/pm-skills/skills/plan-quality/SKILL.md`. Applies when wr
 - P1 Shared contracts: a task that changes something others depend on lists every consumer, how each keeps working, and the check command.
 - P2 Guards in acceptance: every hook, deny rule, CLI refusal or CI check gets one test it must reject and one it must accept, each run through its real entry point.
 - P3 Shared files: tasks on the same file run in sequence (`--after`); cross-goal files are named in the spec.
-  `factory task add --spec` and `task update --spec` now warn on stderr when another open task names the same repo files (same goal: chain with `--after`; other goal: name it in the spec); the CLI never refuses.
   A named file is a tracked file or a new path in a tracked directory whose last component has an extension (leading `./` ignored); prefixes and globs like `tests/test_` are skipped, so an extensionless new file such as `bin/newtool` is not counted.
 - P4 Merge conditions are acceptance: anything the merge is held to is a numbered acceptance item, never only a note or reviewer nit.
 - P5 New state values: a spec that adds or re-means a status/enum value lists every code path that reads that column, with expected behaviour.

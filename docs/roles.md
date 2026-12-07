@@ -1,8 +1,10 @@
 # Roles
 
+`roles/`, `roles/plugins` and the skills are kept so people can try the old chat-agent roles. They are unsupported: the runner uses only `roles/hivemill/` and the guard hook, the Python CLI those files call has been removed, and some of them link to pages that are gone (git history has them).
+
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written `factory ...` or `bin/factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written as `factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
 
 How to read it:
 
@@ -94,8 +96,8 @@ How to read it:
 | `factory test <cmd>` | not supported in hivemill: there is no test sandbox command |
 | `factory clean`, `factory clean --dry-run` | `hivemill clean [--dry-run]` |
 | `factory clean --remote-branch factory/<x>` | not supported in hivemill: `clean` has no remote branch flag |
-| `python3 bin/factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
-| `python3 bin/factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
+| `factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
+| `factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
 
 ### Projects, settings and background jobs
 
@@ -109,4 +111,4 @@ How to read it:
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
 | `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+`roles/` also names the removed Python CLI's files in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
