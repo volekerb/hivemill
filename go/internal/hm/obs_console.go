@@ -27,7 +27,45 @@ var consoleReservedGroups = map[string]bool{"money": true, "usage": true, "model
 // one shows only whether it is set.
 var consoleOwnerKeys = []string{"max_day_pct", "day_start_hour", "usage_require_5h", "t3_auto_merge", "auto_revert",
 	"alert_cmd", "backup_target", "backup_dir", "standby_from", "obs_listen", "session_machines", "upstream",
-	"noreply_email", "scrub_terms_file", "public_text_repos", "frozen_repos", "required_checks"}
+	"noreply_email", "scrub_terms_file", "public_text_repos", "frozen_repos", "required_checks",
+	"judge_ci_gate", "red_main_freeze", "stale_policy", "upstream_goal", "machine_name", "boss_quote_ttl_s",
+	"obs_port", "obs_hub_url", "obs_peers", "otel_endpoint"}
+
+// consoleFactoryFlags are merge-gate flags of the factory's config table that the runner reads (FactoryCfg) but neither
+// `hivemill config` nor the console sets, with the value an unset key means. They are listed in Owner only so they are
+// not invisible; there is no CLI write path the console could reuse (ADR 0010).
+var consoleFactoryFlags = map[string]string{"judge_ci_gate": "pr", "red_main_freeze": "0", "stale_policy": "behind_ok"}
+
+// consoleOwnerWhy says, for each Owner only row, what the key does and why the page does not change it.
+var consoleOwnerWhy = map[string]string{
+	"max_day_pct":       "Daily usage cap. Set or lower it on Guardrails; raising or clearing it stays in the boss chat.",
+	"day_start_hour":    "The hour the usage day starts. It moves the daily cap's window, so it stays in the boss chat.",
+	"usage_require_5h":  "Hold new runs without a 5-hour reading. Turn it on on Guardrails; turning it off stays in the boss chat.",
+	"t3_auto_merge":     "Merge T3 tasks on a judge MERGE. Turn it off on Review bot; turning it on stays in the boss chat.",
+	"auto_revert":       "Revert a merge that turns main red. A merge rule, so it stays in the boss chat.",
+	"alert_cmd":         "The command owner alerts run. A command, so the value is never shown here.",
+	"backup_target":     "Where backups are copied. An address, so the value is never shown here.",
+	"backup_dir":        "Where backups are written. A path, so the value is never shown here.",
+	"standby_from":      "The warm standby's source. An address, so the value is never shown here.",
+	"obs_listen":        "The address this page listens on. Changing it from the page could lock you out or open it wider.",
+	"session_machines":  "Which machines take task sessions. Change the placement on Machines, through a confirm step.",
+	"upstream":          "The factory that upstream tasks are filed to. An address, so the value is never shown here.",
+	"noreply_email":     "The commit identity of every session, checked by the gate and the merge.",
+	"scrub_terms_file":  "The owner terms file the public-text checks read. A path, so the value is never shown here.",
+	"public_text_repos": "Repos whose pushes and PR text are checked for owner terms. Opening it as add-only needs the owner's decision.",
+	"frozen_repos":      "Repos the runner never merges into. A merge guard: opening it as add-only needs the owner's decision.",
+	"required_checks":   "CI checks every PR needs before a merge. A merge guard: opening it as add-only needs the owner's decision.",
+	"judge_ci_gate":     "pr reads the PR's checks before a merge; none merges without them (a project's ci_gate wins). A merge gate with no hivemill config setter, so it stays the owner's.",
+	"red_main_freeze":   "1 holds merges into a repo while its main is red. A merge gate with no hivemill config setter, so it stays the owner's.",
+	"stale_policy":      "behind_ok may merge a clean PR behind main without a refresh; strict always refreshes, which restarts CI and adds cost. A merge rule with no hivemill config setter, so it stays the owner's.",
+	"upstream_goal":     "The goal `upstream add` files tasks under on the upstream factory. It routes work into another factory, so it stays the owner's.",
+	"machine_name":      "This machine's name in every event line and in machine matching; empty uses the host name. Renaming it re-keys the runner and its machine matching, so it stays the owner's.",
+	"boss_quote_ttl_s":  "How long an owner quote stays valid for an owner-only approval. It decides how long approvals last, so it stays the owner's.",
+	"obs_port":          "The port of this page. Changing it from the page could lock you out; set it on the machine.",
+	"obs_hub_url":       "The All factories hub's address. An address, so the value is never shown here.",
+	"obs_peers":         "Other factories' page addresses for the All factories page. Addresses, so the value is never shown here.",
+	"otel_endpoint":     "Where finished tasks are sent as traces. An address, so the value is never shown here.",
+}
 
 // consoleReservedWords mark a key as owner-reserved by its name: guard and deny rules, budgets, the usage halt and its
 // override, and keys that hold a command, an address or a credential.
@@ -38,12 +76,15 @@ var consoleReservedWords = []string{"model", "effort", "guard", "deny", "budget"
 var consoleSecretWords = []string{"_cmd", "secret", "token", "password", "key", "url", "endpoint", "target", "from",
 	"file", "dir", "email", "listen", "machines", "upstream"}
 
+// consoleSecretKeys are keys whose value is never shown although no word above matches: a list of addresses.
+var consoleSecretKeys = map[string]bool{"obs_peers": true}
+
 // consoleSecret reports whether a key's value must never be rendered or logged.
 func consoleSecret(k string) bool {
 	if k == "goal_token_tally_s" {
 		return false
 	} // numeric timer; never a token value
-	if plannerConfigSecret[k] {
+	if plannerConfigSecret[k] || consoleSecretKeys[k] {
 		return true
 	}
 	for _, w := range consoleSecretWords {
@@ -122,6 +163,8 @@ func consoleCheck(k, old, v string) error {
 	switch k {
 	case "obs_label": // display text; empty shows no name
 		return checkMachineLabel(v)
+	case "obs_machine_labels": // display names only; keys and links keep the machine names
+		return checkObsMachineLabels(v)
 	case "herdr_spaces":
 		if v != "on" && v != "off" {
 			return fmt.Errorf("enter on or off")
@@ -204,7 +247,8 @@ type consoleRow struct {
 	Shown                   string // the value as the read-only table shows it
 	Default                 string
 	Reserved, Secret        bool
-	Changed                 bool // differs from the default: the "set" badge
+	Changed                 bool   // differs from the default: the "set" badge
+	Why                     string // an Owner only row: what the key does and why the page does not change it
 	Err                     string
 }
 
@@ -245,6 +289,7 @@ type consoleView struct {
 	MCP        *setMCP            // /settings/mcp (obs_settings_mcp.go)
 	SysConfirm *sysConfirm        // the confirm step of a placement change on /settings/machines
 	Ext        *settingsExt       // guardrails, keys, notifications (obs_settings_more.go)
+	Search     *setSearch         // /settings/search (obs_settings_search.go)
 }
 
 // Tabs are the console's own screens.
@@ -393,6 +438,8 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		s.skillsConsole(w, req, cv)
 	case "/settings/mcp":
 		s.mcpConsole(w, req, cv)
+	case "/settings/search":
+		s.searchConsole(w, req, cv)
 	case "/settings/audit":
 		cv.Tab = "audit"
 		if cv.Signed {
@@ -497,22 +544,27 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 	for _, k := range consoleOwnerKeys {
 		_, factory := FactoryKeys[k]
 		_, known := Defaults[k]
-		if !factory && !known {
+		flagDef, flag := consoleFactoryFlags[k]
+		if !factory && !known && !flag {
 			continue
 		}
 		raw := ""
-		if factory {
+		if factory || flag {
 			raw = strings.TrimSpace(s.r.Store.FactoryCfg(k))
 		} else {
 			raw = strings.TrimSpace(s.r.Store.Cfg(k))
 		}
-		row := consoleRow{Key: k, Name: k, Reserved: true, Secret: consoleSecret(k)}
+		row := consoleRow{Key: k, Name: k, Why: consoleOwnerWhy[k], Reserved: true, Secret: consoleSecret(k)}
 		row.EditorLink, row.EditorLabel = consoleEditor(k)
 		switch {
 		case row.Secret && raw == "":
 			row.Shown = "not set"
 		case row.Secret:
 			row.Shown = "set"
+		case flag:
+			row.Shown = or(raw, flagDef)
+		case k == "machine_name":
+			row.Shown = or(raw, "not set")
 		default:
 			row.Shown = or(raw, "off")
 		}

@@ -23,7 +23,7 @@ Columns:
 | Theme: system, light, dark | Personal settings | Theme switch in the top bar, `obs_theme` cookie | have | all | - |
 | Active sessions with "sign out everywhere" | Personal settings | `hivemill console logout` revokes every session and unused link, and each settings page has Sign out; no session list in the browser and no revoke-all button | partial | power | W2 |
 | Notification sounds and link previews in chat | Personal settings | Notifications choose channels and events only | not planned | - | - |
-| Search across settings | Personal settings | None | missing | power | W1 |
+| Search across settings | Personal settings | `/settings/search`: a GET form on the settings pages finds a setting by key, name or description and links to its row or section | have | power | - |
 | Delete account, privacy and data-sharing choices | Personal settings | Not applicable to a self-hosted runner | not planned | - | - |
 
 ## Agents, runs and machines
