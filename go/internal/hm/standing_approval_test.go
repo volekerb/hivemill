@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func standingFixture(t *testing.T) (*Runner, *SQLite) {
@@ -211,5 +212,52 @@ func TestStandingApprovalOwnerOnly(t *testing.T) {
 	}
 	if got, err := s.StandingApprovalFor("T-0001"); err != nil || got != nil {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// Exercise the real prompt recorder and quote verifier: a retained prefix is
+// not the whole owner message when a later condition was truncated.
+func TestStandingApprovalTruncatedOwnerPrompt(t *testing.T) {
+	for name, padding := range map[string]string{"ASCII": " ", "Unicode": "\u2003"} {
+		t.Run(name, func(t *testing.T) {
+			r, s := standingFixture(t)
+			r.Env.Actor = "boss"
+			if err := s.SetMeta("boss_sid", "standing-session"); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			quote := "approve G-001 T-0003"
+			prompt := quote + strings.Repeat(padding, ownerSaidMax-len(quote)) + "but do not approve yet"
+			r.recordOwnerSaid("standing-session", prompt, now)
+			if err := r.AcceptOwnerWords(quote, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, quote); !errors.Is(err, ErrRefused) {
+				t.Fatalf("truncated approval should be refused, got %v", err)
+			}
+			if n := standingCount(t, s); n != 0 {
+				t.Fatalf("recorded %d approvals", n)
+			}
+		})
+	}
+}
+
+func TestStandingApprovalWholeRecordedOwnerPrompt(t *testing.T) {
+	r, s := standingFixture(t)
+	r.Env.Actor = "boss"
+	if err := s.SetMeta("boss_sid", "standing-session"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	words := "approve G-001 T-0003"
+	r.recordOwnerSaid("standing-session", words, now)
+	if err := r.AcceptOwnerWords(words, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, words); err != nil {
+		t.Fatal(err)
+	}
+	if n := standingCount(t, s); n != 1 {
+		t.Fatalf("recorded %d approvals", n)
 	}
 }

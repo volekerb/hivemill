@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // A standing approval is the owner's one approval of a planned chain of T3 tasks of a goal (owner 2026-12-07: "I don't
@@ -128,7 +129,9 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		// the whole of the owner's latest prompt, never a piece that leaves a "do not" behind or one the owner has
 		// since taken back
 		latest := r.latestOwnerPrompt()
-		if latest == "" || normWords(latest) != normWords(words) {
+		// The prompt recorder caps text by runes. At that boundary we cannot
+		// prove the retained text includes every condition the owner wrote.
+		if latest == "" || utf8.RuneCountInString(latest) >= ownerSaidMax || normWords(latest) != normWords(words) {
 			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it", ErrRefused)
 		}
 		words = strings.TrimSpace(latest) // the record keeps what the owner typed, never the boss's copy
