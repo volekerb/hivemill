@@ -102,22 +102,18 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if !standingTaskRe.MatchString(id) {
 			return StandingApproval{}, fmt.Errorf("%w: %q is not a task id", ErrRefused, id)
 		}
-		var n int
-		if err := s.db.QueryRow(`SELECT count(*) FROM tasks WHERE id=?`, id).Scan(&n); err != nil {
-			return StandingApproval{}, err
-		}
-		if n == 0 {
+		var taskGoal, taskStatus string
+		err := s.db.QueryRow(`SELECT goal_id, status FROM tasks WHERE id=?`, id).Scan(&taskGoal, &taskStatus)
+		if errors.Is(err, sql.ErrNoRows) {
 			return StandingApproval{}, fmt.Errorf("%w: no task %s", ErrRefused, id)
-		}
-		t, err := s.Task(id)
-		if err != nil {
+		} else if err != nil {
 			return StandingApproval{}, err
 		}
-		if !strings.EqualFold(t.Goal, goal) {
-			return StandingApproval{}, fmt.Errorf("%w: %s is a task of %s, not %s", ErrRefused, id, t.Goal, goal)
+		if !strings.EqualFold(taskGoal, goal) {
+			return StandingApproval{}, fmt.Errorf("%w: %s is a task of %s, not %s", ErrRefused, id, taskGoal, goal)
 		}
-		if t.Status == "done" || t.Status == "cancelled" {
-			return StandingApproval{}, fmt.Errorf("%w: %s is %s: a standing approval covers planned work", ErrRefused, id, t.Status)
+		if taskStatus == "done" || taskStatus == "cancelled" {
+			return StandingApproval{}, fmt.Errorf("%w: %s is %s: a standing approval covers planned work", ErrRefused, id, taskStatus)
 		}
 		ids = append(ids, id)
 	}
@@ -131,9 +127,11 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		}
 		// the whole of the owner's latest prompt, never a piece that leaves a "do not" behind or one the owner has
 		// since taken back
-		if latest := r.latestOwnerPrompt(); latest == "" || normWords(latest) != normWords(words) {
+		latest := r.latestOwnerPrompt()
+		if latest == "" || normWords(latest) != normWords(words) {
 			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it", ErrRefused)
 		}
+		words = strings.TrimSpace(latest) // the record keeps what the owner typed, never the boss's copy
 		if !standingApproveRe.MatchString(words) {
 			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly: the owner's message must be just \"approve G-NNN T-1 T-2\" (after at most \"yes\" or \"ok\")", ErrRefused)
 		}
@@ -206,15 +204,19 @@ func (s *SQLite) StandingApprovals(goal string) ([]StandingApproval, error) {
 	return out, rows.Err()
 }
 
-// StandingApprovalFor returns the newest standing approval that lists taskID, nil when none does.
+// StandingApprovalFor returns the newest standing approval that lists taskID while the task is still in the record's
+// goal and that goal is open; nil when none does.
 func (s *SQLite) StandingApprovalFor(taskID string) (*StandingApproval, error) {
 	id := strings.ToUpper(strings.TrimSpace(taskID))
 	if !standingTaskRe.MatchString(id) {
 		return nil, nil
 	}
 	// the comma-wrapped list matches the exact id only: T-12 never matches T-123
-	row := s.db.QueryRow(`SELECT `+standingCols+` FROM hm_standing_approvals WHERE ','||tasks||',' LIKE ? ORDER BY id DESC LIMIT 1`,
-		"%,"+id+",%")
+	// a record applies only while the task is still a task of the record's goal and that goal is open
+	row := s.db.QueryRow(`SELECT `+standingCols+` FROM hm_standing_approvals a WHERE ','||a.tasks||',' LIKE ?
+		AND EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id=t.goal_id WHERE t.id=? AND t.goal_id=a.goal
+			AND COALESCE(g.status,'') NOT IN ('done','cancelled'))
+		ORDER BY a.id DESC LIMIT 1`, "%,"+id+",%", id)
 	sa, err := scanStanding(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

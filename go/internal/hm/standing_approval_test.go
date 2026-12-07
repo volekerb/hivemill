@@ -97,6 +97,11 @@ func TestStandingApprovalRecord(t *testing.T) {
 	if got, _ := s.StandingApprovalFor("T-0003"); got == nil || got.ID != boss.ID {
 		t.Fatalf("T-0003: %+v", got)
 	}
+	// the record keeps what the owner typed, never the boss's differently cased copy
+	r.OwnerWords = "YES, APPROVE g-001 t-0003"
+	if again, err := r.RecordStandingApproval("G-001", []string{"T-0003"}, r.OwnerWords); err != nil || again.OwnerWords != "yes, approve G-001 T-0003" {
+		t.Fatalf("boss copy: %+v %v", again, err)
+	}
 	for _, c := range []struct{ prompt, quote, words string }{
 		{"approve G-001 T-0003", "approve G-001 T-0003", "approve G-001 T-0003 T-0002"},                                                                                    // --words differ from the quote
 		{"approve G-001 T-0003", "approve G-001 T-0003", ""},                                                                                                               // no words
@@ -157,7 +162,7 @@ func TestStandingApprovalRecord(t *testing.T) {
 	if _, err := r.RecordStandingApproval("G-002", []string{"T-0010"}, "approve"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("done goal: %v", err)
 	}
-	if n := standingCount(t, s); n != 2 {
+	if n := standingCount(t, s); n != 3 {
 		t.Fatalf("records %d", n)
 	}
 	// a newer owner record of the same task is the one that covers it
@@ -167,6 +172,22 @@ func TestStandingApprovalRecord(t *testing.T) {
 	}
 	if got, _ := s.StandingApprovalFor("T-0002"); got == nil || got.ID != newer.ID {
 		t.Fatalf("newest: %+v", got)
+	}
+	// a record stops applying when its task leaves the goal or the goal closes
+	if _, err := s.db.Exec("UPDATE tasks SET goal_id='G-002' WHERE id='T-0002'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.StandingApprovalFor("T-0002"); err != nil || got != nil {
+		t.Fatalf("moved task: %+v %v", got, err)
+	}
+	if got, _ := s.StandingApprovalFor("T-0001"); got == nil {
+		t.Fatal("T-0001 lost its record")
+	}
+	if _, err := s.db.Exec("UPDATE goals SET status='cancelled' WHERE id='G-001'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.StandingApprovalFor("T-0001"); err != nil || got != nil {
+		t.Fatalf("cancelled goal: %+v %v", got, err)
 	}
 }
 

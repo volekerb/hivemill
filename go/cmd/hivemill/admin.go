@@ -230,7 +230,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdGoal is `hivemill goal new|list|show|close`.
+// cmdGoal is `hivemill goal new|list|show|tokens|edit|close|status|approve`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
 		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled | " +
