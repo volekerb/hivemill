@@ -1,7 +1,7 @@
 # Director plugin
 
 `factory-director` is loaded (via `--plugin-dir roles/plugins/director`) only for agents with role `director`.
-`factory spawn` passes the directory when `roles/plugins/<role>/` exists, so the director picks it up when it is relaunched.
+The old spawn passed the directory when `roles/plugins/<role>/` exists, so the director picked it up when it was relaunched. The director role is not spawned now: `hivemill planner start` starts the planner, which takes the director's place.
 
 All text here is factory-authored; nothing is copied from third parties.
 

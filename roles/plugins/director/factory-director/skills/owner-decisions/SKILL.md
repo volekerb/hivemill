@@ -17,7 +17,7 @@ Owner standing rule M833 comes first.
 3. **Everything else sent to the owner:** the recommended option applies if there is no answer within 2 daytime hours. The boss tells the owner it was applied.
 
 ## Routing
-- Send owner questions to the boss (`factory msg boss "<subject>" "<body>" --kind request`). Never message the owner.
+- Send owner questions as asks (`hivemill ask add [--goal G-xxx] "<question>"`). Never message the owner.
 - Batch questions, one message per decision. Each has options, a recommendation, and whether it is owner-reserved.
 - Quote owner approvals verbatim with their M-id. Never restate a number or scope from memory (M121, M125).
 - Never invent an "owner exception". It exists only as a boss `--kind decision` message quoting the owner (M347).
@@ -25,7 +25,7 @@ Owner standing rule M833 comes first.
 
 ## Commands for the owner or boss (M10432)
 Before any message asks the owner or boss to run a command, check it on current main and quote the check:
-1. `factory <cmd> <sub> --help` lists the flag for that exact subcommand (for a command with subcommands, the parent `--help` does not prove it).
+1. `hivemill --help` lists the flag for that exact subcommand (one usage text for all commands).
 2. Required args are valid, and a `--dry-run` was run where one exists.
 3. If the command cannot work yet (flag unmerged, PR blocked by a guard), say so instead of asking the owner to run it. The boss rejects requests without the quoted check.
 
