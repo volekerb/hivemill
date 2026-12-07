@@ -63,6 +63,7 @@ type InboxOpt struct{ Label, Answer string }
 // HomeAgents is the agents strip.
 type HomeAgents struct {
 	Boss, BossTone       string
+	BossWhy              string // why the boss is in that state (bossState)
 	Planner, PlannerTone string
 	Rows                 []AgentRow // live working and judging sessions (the project's under a filter)
 	Unread               string
@@ -320,14 +321,12 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 		t := o.Tasks[TaskKey(p.Me, r.Name)]
 		return t != nil && projectMatches(p.PFilter, t.Project)
 	}
-	bossLive, plannerLive := false, false
+	plannerLive := false
 	for _, r := range av.Rows {
 		if r.State != "Live" {
 			continue
 		}
 		switch r.Role {
-		case "boss":
-			bossLive = true
 		case "planner":
 			plannerLive = true
 		case "task": // as the rail counts: a gated run is in CI, a judged or merging one in Merge
@@ -340,14 +339,8 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 			}
 		}
 	}
-	switch {
-	case bossLive:
-		ha.Boss, ha.BossTone = "Live", "ok"
-	case s.r.bossOn():
-		ha.Boss, ha.BossTone = "On, no session", "warn"
-	default:
-		ha.Boss = "Off"
-	}
+	boss := s.bossState()
+	ha.Boss, ha.BossTone, ha.BossWhy = boss.Text, boss.Tone, boss.Reason
 	pl := SummaryPlanner{On: s.r.Store.Meta("planner") == "on"}
 	if sum != nil {
 		pl = sum.Planner
