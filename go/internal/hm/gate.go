@@ -931,6 +931,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 
 // GateHook is the Stop hook of a task session. It allows the stop when the gate passes and blocks with the problems
 // otherwise, at most gate_max_blocks times per round; then it allows the stop and marks the task FAIL for the owner.
+// At gate_hold_blocks repeated blocks (below gate_max_blocks) it allows the stop and holds the run for the boss instead.
 func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	h := readHook(in)
 	found := r.runFor(r.Env.Actor)
@@ -1043,15 +1044,30 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if run.GateBlocks >= limit {
-		why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(rec.Problems, "; "), 600))
-		if !onlyNoPR(rec.Problems) || !r.rescueOpenPR(run, why) {
-			r.fail(run, why)
-		}
+	if r.gateCapped(run, rec.Problems, limit) {
 		return nil
 	}
 	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
 	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
+}
+
+// gateCapped ends the round of a run whose gate blocked often enough and reports whether it did. At gate_max_blocks the
+// run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
+// A block whose only problem is the missing PR first tries to rescue an open PR.
+func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+	end := r.fail
+	if run.GateBlocks < limit {
+		hold := cfgInt(r.Store, "gate_hold_blocks")
+		if hold <= 0 || hold >= limit || run.GateBlocks < hold {
+			return false
+		}
+		end = r.hold
+	}
+	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
+		end(run, why)
+	}
+	return true
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

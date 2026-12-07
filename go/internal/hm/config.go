@@ -29,6 +29,7 @@ var Defaults = map[string]string{
 	"task_goal":           "1",    // 1: the first prompt of a claude-code task session starts with /goal; 0: no prefix
 	"task_goal_turns":     "60",   // the goal stops after this many turns
 	"gate_max_blocks":     "3",    // Stop-hook blocks per round, then the stop is allowed and the task is FAIL for the owner
+	"gate_hold_blocks":    "2",    // Stop-hook blocks per round, then the run is held for the boss; at or above gate_max_blocks: no hold
 	"gate_wait_s":         "900",  // wait for a test slot before leaving the affected tests to CI
 	"judge_rounds_max":    "2",    // judge REJECT rounds before FAIL
 	"ci_rounds_max":       "3",    // red-CI rounds sent back to the session before FAIL
