@@ -879,6 +879,7 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
   .hub-factories thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .hub-factories tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--sp3) var(--sp4); margin-bottom:var(--sp3); padding:var(--sp4); border:1px solid var(--border); border-radius:var(--r3); background:var(--surface); }
   .hub-factories td, .hub-factories .freshness { display:block; height:auto; min-width:0; max-width:none; padding:0; border:0; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+  .hub-factories tbody tr:hover td { background:transparent; }
   .hub-factories td::before { content:attr(data-label); display:block; margin-bottom:var(--sp1); font-size:var(--t-xs); color:var(--text-2); }
   .hub-factories :is(.factory,.freshness,.hub-budget) { grid-column:1 / -1; }
   .hub-factories .factory { font-size:var(--t-l); font-weight:600; }
