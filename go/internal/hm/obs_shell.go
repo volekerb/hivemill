@@ -104,13 +104,14 @@ func prefixed(pre, s string) string {
 // rail builds the page's rail. Without a summary it still lists the projects, with no counts.
 func (s *obsServer) rail(p *obsPage) *obsRail {
 	rl := &obsRail{}
-	sum, err := s.summary()
+	sum, err := s.pageSummary(p)
 	if err != nil {
 		sum = nil
 	}
 	waits := map[string]bool{}
 	if sum != nil {
 		rl.KnownProjects = sum.Runner.Projects
+		p.includeRead(sum.Now)
 		c := sum.Counts
 		rl.Open, rl.Needs, rl.Machines, rl.Cap = c.Working+c.CI+c.Merge+c.Held, sum.NeedsCount, sum.Machines, sum.Cap
 		for _, n := range sum.NeedsYou {
@@ -133,6 +134,12 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		}
 		rl.Peers, rl.Hub, rl.Left = railPeers(hp.Rows), true, hp.LeftOut()
 		for _, row := range hp.Rows {
+			if row.Summary != nil {
+				p.includeRead(row.Summary.Now)
+				if p.HubPg != nil {
+					p.includeRead(parseTS(row.Summary.Spend.UsageRead.At))
+				}
+			}
 			if row.Current() { // a stale or failed factory's old numbers are not summed; Left says so
 				rl.AllMachines += len(row.Summary.Machines)
 			}
