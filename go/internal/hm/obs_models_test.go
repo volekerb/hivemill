@@ -128,7 +128,7 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 			wantForms := 1 // the read-only settings search
 			if session != "" {
 				wantForms++ // sign out; never a model mutation
-				if !strings.Contains(body, `action="/settings/logout"`) || !strings.Contains(body, "Sign out") {
+				if !strings.Contains(body, `action="/settings/logout?theme=`+theme+`"`) || !strings.Contains(body, "Sign out") {
 					t.Error("signed-in Models lost its sign-out control")
 				}
 			} else if !strings.Contains(body, "hivemill console login") {

@@ -8,8 +8,8 @@
 <p class="k">Now</p><p><code>{{.Old}}</code></p>
 <p class="k">After</p><p><code>{{.New}}</code></p>
 <p class="k">Effect</p><p>{{.Effect}}</p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
-<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+<form method="post" action="{{$.Navigation.Q .Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
 </form></div></section>{{end}}{{end}}
 
 {{define "set-machines"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Machines}}{{$solo := .Solo}}
@@ -18,7 +18,7 @@
 
 <section aria-labelledby="cap-h">
 <h2 id="cap-h">Capacity</h2>
-{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="cap">{{else}}<div class="rows">{{end}}
+{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="cap">{{else}}<div class="rows">{{end}}
 {{range .Cap}}<div class="frow">
 <div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
 <div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{else}}<span class="val">{{.Value}}</span>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{end}}
@@ -41,14 +41,14 @@
 
 {{range .Machines}}<section aria-labelledby="{{.ID}}">
 <h2 id="{{.ID}}">{{.Title}}{{if ne .Title .Name}} <code class="mname">{{.Name}}</code>{{end}} {{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</h2>
-{{$m := .}}{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="label"><input type="hidden" name="name" value="{{.Name}}">{{else}}<div class="rows">{{end}}
+{{$m := .}}{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="label"><input type="hidden" name="name" value="{{.Name}}">{{else}}<div class="rows">{{end}}
 <div class="frow"><div><span class="lbl">Mode</span><span class="help">{{.ModeHelp}}</span></div><div class="ctl"><span class="val">{{.Mode}}</span>{{template "set-src" .ModeSrc}}</div></div>
 {{range .Facts}}<div class="frow"><div><span class="lbl">{{.Name}}</span></div><div class="ctl">{{if .Tone}}<span class="chip {{.Tone}}">{{.Value}}</span>{{else}}<span class="fact">{{.Value}}</span>{{end}}</div></div>
 {{end}}{{with .Label}}<div class="frow"><div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
 <div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="label" value="{{.Value}}" maxlength="40" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{else}}<span class="fact">{{or .Value "not set"}}</span>{{end}}{{template "set-src" .Src}}</div>
 {{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}</div>{{end}}
 {{if $signed}}<div class="foot"><button type="submit" aria-label="Save the label of {{.Name}}">Save label</button></div></form>
-{{if or .CanUnlist .CanList}}<form method="post" action="/settings/machines" class="mplace"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}">{{if .CanUnlist}}<input type="hidden" name="op" value="unlist"><button type="submit" class="danger">Stop placing sessions on {{.Name}}</button>{{else}}<input type="hidden" name="op" value="list"><button type="submit">Place sessions on {{.Name}}</button>{{end}}<span class="help">A confirm step follows: the placement list is owner-reserved.</span></form>{{end}}{{else}}</div>{{end}}
+{{if or .CanUnlist .CanList}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="mplace"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}">{{if .CanUnlist}}<input type="hidden" name="op" value="unlist"><button type="submit" class="danger">Stop placing sessions on {{.Name}}</button>{{else}}<input type="hidden" name="op" value="list"><button type="submit">Place sessions on {{.Name}}</button>{{end}}<span class="help">A confirm step follows: the placement list is owner-reserved.</span></form>{{end}}{{else}}</div>{{end}}
 </section>
 {{end}}
 
