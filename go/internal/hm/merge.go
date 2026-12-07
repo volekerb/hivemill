@@ -572,8 +572,16 @@ func (r *Runner) approveHeld(run *Run, head string) {
 				r.printf("%s: cannot compare head %.12s with the approved %.12s, asking again: %v\n", run.Task, head, a.ApprovedHead, err)
 			}
 			if !ok {
+				if err == nil {
+					r.printf("%s: head %.12s is not only a main merge of the approved %.12s with the same own diff, asking again\n", run.Task, head, a.ApprovedHead)
+				}
 				drifted = append(drifted, a)
 				continue
+			}
+			// the answer now approves the head it carried to, so the task page shows it as the approval being merged
+			if err := s.CarryApproval(a.ID, a.ApprovedHead, head); err != nil {
+				r.printf("%s: %v\n", run.Task, err)
+				return
 			}
 			carried = a.ApprovedHead
 		}
@@ -606,9 +614,11 @@ func (r *Runner) approveHeld(run *Run, head string) {
 // PR's own diff against its merge base is byte-identical at both heads. A git failure is an error, which the caller logs;
 // it does not carry the approval but asks the owner again.
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
-	wt, base := run.coordWT(), "origin/"+run.Base
+	// an unset base is main, as the held question names it (fileHeldAsk)
+	wt, branch := run.coordWT(), or(run.Base, "main")
+	base := "origin/" + branch
 	g := r.Tools.Git
-	if wt == "" || run.Base == "" || approved == head {
+	if wt == "" || approved == head {
 		return false, nil
 	}
 	// --is-ancestor exits 1 for "no" and above 1 when git cannot answer
@@ -622,7 +632,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	if rc, out, _ := g(wt, "rev-parse", "--is-bare-repository"); rc != 0 || (out != "true" && out != "false") {
 		return false, nil // no clone to compare in
 	}
-	if rc, _, errs := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 {
+	if rc, _, errs := g(wt, "fetch", "-q", "origin", branch, run.Branch); rc != 0 {
 		return false, fmt.Errorf("git fetch: %s", firstLine(errs))
 	}
 	// after a good fetch, a head this clone cannot see (a force-push dropped it) is not carried over

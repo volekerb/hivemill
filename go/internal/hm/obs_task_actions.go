@@ -102,8 +102,8 @@ func taskDecisionOutcome(a Ask, run *Run) (string, string) {
 		return "Saved — superseded", "The hold changed after this answer. Review the current question before approving again."
 	}
 	if strings.HasPrefix(a.Ref, "held:") && approves(a.Answer) {
-		// a merge on an approval of an earlier head is one carried over a main merge (approveHeld)
-		if run != nil && a.Ref == heldRef(run) && a.ApprovedHead != "" && (a.ApprovedHead == run.JudgeHead || run.State == Merging || run.State == Merged) {
+		// an approval carried over a main merge names the head it carried to (approveHeld, CarryApproval)
+		if run != nil && a.Ref == heldRef(run) && a.ApprovedHead != "" && a.ApprovedHead == run.JudgeHead {
 			switch run.State {
 			case Merged:
 				return "Resolved — merged", "The runner recorded this task as merged."

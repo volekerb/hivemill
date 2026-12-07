@@ -336,3 +336,12 @@ func gitRC(t *testing.T, dir string, args ...string) int {
 	}
 	return 0
 }
+
+// An approval of an earlier head that the runner did not carry is not shown as the one being merged.
+func TestApprovalNotCarriedIsNotShownAsMerging(t *testing.T) {
+	run := &Run{Task: "T-1", Round: 1, State: Merging, JudgeHead: "bbb"}
+	a := Ask{Ref: heldRef(run), Answer: "approved", ApprovedHead: "aaa"}
+	if title, _ := taskDecisionOutcome(a, run); title != "Answer saved — review current state" {
+		t.Fatalf("task page: %q", title)
+	}
+}
