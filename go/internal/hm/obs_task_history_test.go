@@ -14,6 +14,7 @@ import (
 
 // A large unstarted queue must not push recent failed and merged runs off page one.
 func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
+	t.Parallel()
 	r, now := workRunner(t)
 	sq, err := r.sq()
 	if err != nil {
