@@ -3,6 +3,7 @@
 //
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
+//	hivemill run status --peers [--json]  what the obs_peers runners have open, read only
 //	hivemill run stop T-1234
 //	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
@@ -92,7 +93,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
-	usage := "usage: hivemill --version | run [T-1234|status [T-1234]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
@@ -261,6 +262,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			}
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
+		case a == "status" && arg(2) == "--peers":
+			return cmdPeersStatus(r, args[3:], stdout, stderr)
 		case a == "status" && arg(2) == "":
 			err = r.Status()
 		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
