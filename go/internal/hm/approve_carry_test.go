@@ -18,9 +18,14 @@ type carryFixture struct {
 
 func newCarry(t *testing.T, by, answer string) *carryFixture {
 	t.Helper()
+	return newCarryHold(t, by, answer, "T3 hard limits: guard path")
+}
+
+func newCarryHold(t *testing.T, by, answer, hold string) *carryFixture {
+	t.Helper()
 	f := newT3(t, t3Clean)
 	run := f.run
-	run.State, run.JudgeHead, run.MergeHold = Held, run.Head, "T3 hard limits: guard path"
+	run.State, run.JudgeHead, run.MergeHold = Held, run.Head, hold
 	run.Dispatched = time.Now().Add(-time.Hour).Format(time.RFC3339)
 	putRuns(t, f.s, run)
 	if err := f.s.Verdict(run.Task, run.PRURL, run.Head, "fail", "HOLD", "judge"); err != nil {
@@ -118,6 +123,58 @@ func TestApprovalCarriesOverMainMergeOnly(t *testing.T) {
 	}
 	if len(c.events(t, "ask.superseded")) != 0 {
 		t.Fatal("superseded as well")
+	}
+}
+
+// mainMerged merges one new main commit into the branch and returns the re-judged head.
+func (c *carryFixture) mainMerged(t *testing.T) string {
+	t.Helper()
+	c.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+	sh(t, c.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
+	return c.rejudged(t)
+}
+
+// A judge that holds the new head for another reason than the one the owner approved asks again.
+func TestApprovalSupersededByAnotherHold(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x")
+	head := c.mainMerged(t)
+	c.run.MergeHold = "judge HOLD: conflicts with y, new on main"
+	c.superseded(t, head)
+}
+
+// A planner approval of a judge HOLD (not owner-only) carries over like the owner's: who may approve is unchanged.
+func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
+	c := newCarryHold(t, PlannerName, "approved", "judge HOLD: missing test for x")
+	head := c.mainMerged(t)
+	c.r.checkHeld(c.run) // reopenOwnerOnly leaves a judge HOLD alone
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Merging || len(c.events(t, "run.approved")) != 1 {
+		t.Fatalf("run %s", c.run.State)
+	}
+}
+
+// A git failure while comparing the heads neither carries nor supersedes the approval: the next pass decides.
+func TestApprovalCarryUndecidedOnGitFailure(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	head := c.mainMerged(t)
+	git := c.r.Tools.Git
+	c.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "fetch" {
+			return 128, "", "fatal: unable to access"
+		}
+		return git(repo, args...)
+	}
+	c.r.approveHeld(c.run, head)
+	if a, _ := c.s.Ask(c.ask); c.run.State != Held || strings.HasPrefix(a.Ref, "superseded:") || a.Status != "answered" {
+		t.Fatalf("run %s ask %+v", c.run.State, a)
+	}
+	if open, _ := c.s.Asks("open"); len(open) != 0 || len(c.events(t, "ask.superseded")) != 0 {
+		t.Fatalf("asked again on a git failure: %+v", open)
+	}
+	c.r.Tools.Git = git
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Merging {
+		t.Fatalf("next pass: run %s", c.run.State)
 	}
 }
 

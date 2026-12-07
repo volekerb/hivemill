@@ -518,6 +518,8 @@ var approvalRe = regexp.MustCompile(`(?i)^\s*(approved|merge it)\b`)
 
 // approveHeld turns the owner's approval of a hold into a MERGE verdict: the held question of this run and round was
 // answered by the owner with "approved..." or "merge it...", and the PR is still at the judged head. A newer head needs its own judge.
+// An approval of an earlier head carries over when the head since only merged origin/<base> in, with the same own diff
+// and the same hold (mainMergeOnly, sameHold); otherwise it is superseded and the owner is asked again.
 // Every other limit of the merge decision still applies.
 func (r *Runner) approveHeld(run *Run, head string) {
 	if run.State != Held || head != run.JudgeHead {
@@ -557,8 +559,18 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		}
 		carried := ""
 		if a.ApprovedHead != head {
-			// the owner is not asked again when the head only merged origin/<base> in and the PR's own diff is the same
-			if a.ApprovedHead == "" || !r.mainMergeOnly(run, a.ApprovedHead, head) {
+			// the owner is not asked again when the head only merged origin/<base> in, the PR's own diff is the same and
+			// the hold is the one the owner saw (a judge that holds the new head for another reason asks again)
+			if a.ApprovedHead == "" || !sameHold(a, run.MergeHold) {
+				drifted = append(drifted, a)
+				continue
+			}
+			ok, err := r.mainMergeOnly(run, a.ApprovedHead, head)
+			if err != nil {
+				r.printf("%s: cannot compare head %.12s with the approved %.12s, deciding on the next pass: %v\n", run.Task, head, a.ApprovedHead, err)
+				return
+			}
+			if !ok {
 				drifted = append(drifted, a)
 				continue
 			}
@@ -590,49 +602,83 @@ func (r *Runner) approveHeld(run *Run, head string) {
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
 // the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
-// PR's own diff against its merge base is byte-identical at both heads. Any doubt answers false (the owner is asked).
-func (r *Runner) mainMergeOnly(run *Run, approved, head string) bool {
+// PR's own diff against its merge base is byte-identical at both heads. A git failure is an error: the caller neither
+// carries nor supersedes the approval, and the next pass decides again.
+func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	wt, base := run.coordWT(), "origin/"+run.Base
 	g := r.Tools.Git
 	if wt == "" || approved == head {
-		return false
+		return false, nil
 	}
-	if rc, _, _ := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 {
-		return false
+	// --is-ancestor exits 1 for "no" and above 1 when git cannot answer
+	ancestor := func(a, b string) (bool, error) {
+		rc, _, errs := g(wt, "merge-base", "--is-ancestor", a, b)
+		if rc > 1 {
+			return false, fmt.Errorf("git merge-base --is-ancestor: %s", firstLine(errs))
+		}
+		return rc == 0, nil
 	}
-	if rc, _, _ := g(wt, "merge-base", "--is-ancestor", approved, head); rc != 0 {
-		return false
+	have := func() bool {
+		for _, x := range []string{approved, head} {
+			if rc, _, _ := g(wt, "cat-file", "-e", x+"^{commit}"); rc != 0 {
+				return false
+			}
+		}
+		return true
 	}
-	rc, out, _ := g(wt, "rev-list", "--first-parent", "--parents", approved+".."+head)
-	lines := strings.Split(out, "\n")
-	if rc != 0 || out == "" {
-		return false
+	// a failed fetch is decided on the next pass; a head this clone cannot see at all is not carried over
+	if rc, _, errs := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 && have() {
+		return false, fmt.Errorf("git fetch: %s", firstLine(errs))
+	}
+	if !have() {
+		return false, nil
+	}
+	if ok, err := ancestor(approved, head); !ok || err != nil {
+		return false, err
+	}
+	rc, out, errs := g(wt, "rev-list", "--first-parent", "--parents", approved+".."+head)
+	if rc != 0 {
+		return false, fmt.Errorf("git rev-list: %s", firstLine(errs))
 	}
 	next := head
-	for _, l := range lines {
+	for _, l := range strings.Split(out, "\n") {
 		f := strings.Fields(l)
 		if len(f) != 3 || f[0] != next { // a commit with one parent is the PR's own; an octopus is not a plain merge
-			return false
+			return false, nil
 		}
-		if rc, _, _ := g(wt, "merge-base", "--is-ancestor", f[2], base); rc != 0 {
-			return false
+		if ok, err := ancestor(f[2], base); !ok || err != nil {
+			return false, err
 		}
 		next = f[1]
 	}
 	if next != approved {
-		return false
+		return false, nil
 	}
-	own := func(x string) (string, bool) {
-		rc, mb, _ := g(wt, "merge-base", base, x)
+	own := func(x string) (string, error) {
+		rc, mb, errs := g(wt, "merge-base", base, x)
 		if rc != 0 || mb == "" {
-			return "", false
+			return "", fmt.Errorf("git merge-base: %s", firstLine(errs))
 		}
-		rc, d, _ := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", mb+".."+x)
-		return d, rc == 0
+		rc, d, errs := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", mb+".."+x)
+		if rc != 0 {
+			return "", fmt.Errorf("git diff: %s", firstLine(errs))
+		}
+		return d, nil
 	}
-	before, ok1 := own(approved)
-	after, ok2 := own(head)
-	return ok1 && ok2 && before == after
+	before, err := own(approved)
+	if err != nil {
+		return false, err
+	}
+	after, err := own(head)
+	if err != nil {
+		return false, err
+	}
+	return before == after, nil
+}
+
+// sameHold: the question the owner answered names the run's current hold, as fileHeldAsk wrote it.
+func sameHold(a Ask, hold string) bool {
+	return hold != "" && strings.Contains(a.Question, " is held for you: "+truncate(hold, 1500)+". ")
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
@@ -704,7 +750,8 @@ func (r *Runner) refresh(run *Run) {
 	}
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
-	// TierApproved names its exact head; an owner's held-question approval may carry over (approveHeld, mainMergeOnly).
+	// An approval authorizes only its exact head here: TierApproved stays on the old head. (A held-question approval
+	// carries over only in approveHeld, to a head the judge held again for the same reason.)
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)

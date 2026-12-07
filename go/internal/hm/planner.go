@@ -1257,7 +1257,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
 	}
-	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is (or a later head that only merged origin/%s in, with the same own diff and the same hold), unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), x.Base)
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
 		if len(tail) > 1500 {
