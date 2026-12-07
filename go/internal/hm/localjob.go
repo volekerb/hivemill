@@ -647,7 +647,11 @@ func (r *Runner) localCIJobs(machine string) int {
 	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
 }
 
-// sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
+// ciAgedAfter is how long a job waits before it goes ahead of the younger ones, so no job starves.
+const ciAgedAfter = 20 * time.Minute
+
+// sortQueuedCIJobs orders queued jobs: merging runs, then aged jobs (Order, the queue time, more than ciAgedAfter ago),
+// oldest first, whatever their rank and dependents; then by rank (judged before gated), then the job that unblocks more
 // todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
 // todo tasks per pass; nothing else is asked.
 func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
@@ -661,12 +665,21 @@ func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
 		}
 	}
 	unblocks := r.todoDependents()
+	cutoff := time.Now().Add(-ciAgedAfter) // one reading, so a job cannot age in the middle of the sort
 	slices.SortStableFunc(queued, func(a, b *ciJob) int {
 		if merging[a] != merging[b] {
 			if merging[a] {
 				return -1
 			}
 			return 1
+		}
+		if aged := a.Order.Before(cutoff); aged != b.Order.Before(cutoff) {
+			if aged {
+				return -1
+			}
+			return 1
+		} else if aged {
+			return a.Order.Compare(b.Order)
 		}
 		if a.Rank != b.Rank {
 			return a.Rank - b.Rank
