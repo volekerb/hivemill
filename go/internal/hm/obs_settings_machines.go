@@ -447,7 +447,7 @@ func (s *obsServer) postMachineCap(w http.ResponseWriter, req *http.Request, ses
 		s.consoleAudit(req, c.key, c.old, c.val)
 		saved++
 	}
-	http.Redirect(w, req, "/settings/machines?saved="+strconv.Itoa(saved)+"#cap-h", http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved="+strconv.Itoa(saved)+"#cap-h")
 }
 
 // registered reports whether m is a machine of the page.
@@ -472,7 +472,7 @@ func (s *obsServer) postMachineLabel(w http.ResponseWriter, req *http.Request, s
 	v := strings.TrimSpace(req.PostForm.Get("label"))
 	old := strings.TrimSpace(s.r.Store.Cfg(key))
 	if v == old {
-		http.Redirect(w, req, "/settings/machines?saved=0", http.StatusSeeOther)
+		settingsRedirect(w, req, "/settings/machines?saved=0")
 		return
 	}
 	if err := checkMachineLabel(v); err != nil {
@@ -484,7 +484,7 @@ func (s *obsServer) postMachineLabel(w http.ResponseWriter, req *http.Request, s
 		return
 	}
 	s.consoleAudit(req, key, old, v)
-	http.Redirect(w, req, "/settings/machines?saved=1", http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved=1")
 }
 
 // postMachineList adds a set-up machine to session_machines or takes one out. session_machines is owner-reserved, so
@@ -550,5 +550,5 @@ func (s *obsServer) postMachineList(w http.ResponseWriter, req *http.Request, se
 		return
 	}
 	s.consoleAudit(req, "session_machines", old, val)
-	http.Redirect(w, req, "/settings/machines?saved=1#"+url.PathEscape("mach-h"), http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved=1#"+url.PathEscape("mach-h"))
 }

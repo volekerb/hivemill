@@ -25,9 +25,9 @@ A calm "macOS utility" look: neutral grey canvas, grouped lists instead of boxes
 
 ## What the checks say
 
-Regenerate everything with `python3 docs/design/g-019/capture.py` (downloads the pinned headless Chrome through the helpers of `ci/screenshots.py`, imported read-only; `--chrome PATH` skips the download).
+The shots and the numbers below are a record from the time of the design review; the capture script that made them has been removed.
 
-**Blank area on the overview** (`python3 docs/design/g-019/capture.py --blank-report overview`), measured in 8x8 px cells of one uniform colour equal to the page or section surface:
+**Blank area on the overview**, measured in 8x8 px cells of one uniform colour equal to the page or section surface:
 
 | Shot | Largest empty block | Uniform cells overall | Uniform cells in the content column |
 |---|---|---|---|
@@ -36,7 +36,7 @@ Regenerate everything with `python3 docs/design/g-019/capture.py` (downloads the
 
 The gate (a lead decision) is the largest axis-aligned rectangular block of blank 8x8 px cells, as a share of the 1280x860 viewport; it must be 35% or less. Both shots print `blank <= 35%` (the largest block is the unused bottom of the sidebar). The share of blank cells over the whole viewport and over the content column (excluding sidebar and header; the grid has 107 whole rows, so the denominator is 856 px, not 860) are INFO only, not gating: any calm layout has uniform cells between words, so those numbers stay high without the page being empty.
 
-**No sideways scroll at 390** (`python3 docs/design/g-019/capture.py --check-width`, exit 0): every `*-390.png` is 390 px wide and the page `scrollWidth` equals the 390 px window width.
+**No sideways scroll at 390**: every `*-390.png` is 390 px wide and the page `scrollWidth` equals the 390 px window width.
 
 | Page | PNG width | window width | scrollWidth (light and dark) | result |
 |---|---|---|---|---|
@@ -75,6 +75,6 @@ All six sections end above y=860 in `overview-light-1280.png` and `overview-dark
 
 ## Files
 
-`mock.css` holds tokens v2 (light under `:root`, dark under `prefers-color-scheme` and `[data-theme=dark]`) and the components C1-C18 that the six pages use. `capture.py` renders and checks. The dark shots are rendered from a temp copy with `data-theme="dark"` on `<html>`, light ones with `data-theme="light"`; the mockups themselves have no `?theme` parameter.
+`mock.css` holds tokens v2 (light under `:root`, dark under `prefers-color-scheme` and `[data-theme=dark]`) and the components C1-C18 that the six pages use. The dark shots were rendered from a temp copy with `data-theme="dark"` on `<html>`, light ones with `data-theme="light"`; the mockups themselves have no `?theme` parameter.
 
 Not drawn in these mockups (not among the six pages): the task detail timeline (C11/C12), `/throughput`, `/resources`, `/tokens`, `/changelog`; they are built later from the same tokens and components. Charts are drawn at a fixed 96 px height on both widths; the build makes the phone chart 80 px.

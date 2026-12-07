@@ -34,7 +34,7 @@ func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
 	tree := shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>")
 	waits := `<i class="dot"></i><span class="vh">Waits for you: </span>`
 	for _, want := range []string{
-		`<a class="fac" href="/board">` + waits + `Workshop<span class="n">5 open</span></a>`,
+		`<a class="fac" href="/machines">` + waits + `Workshop<span class="n">5 open</span></a>`,
 		`<a class="prj" href="/board?project=www">` + waits + `www<span class="n">4</span></a>`,
 		`<a class="prj" href="/board?project=docs"><i class="nodot"></i>docs<span class="n">1</span></a>`,
 		`<p class="legend"><i class="dot"></i>something waits for you</p>`,
@@ -87,7 +87,7 @@ func TestObsShellTopBarOnAFilteredPage(t *testing.T) {
 		`<a href="/spend?by=task&amp;days=7&amp;project=www&amp;theme=light">light</a>`,
 		`<a class="fac" href="/spend?by=task&amp;days=7&amp;theme=dark">`,
 		`<a class="prj" href="/spend?by=task&amp;days=7&amp;project=www&amp;theme=dark" aria-current="true">`,
-		`<a href="/board?days=7&amp;project=www&amp;theme=dark">Board</a>`,
+		`<a href="/tasks?days=7&amp;project=www&amp;theme=dark">Work</a>`,
 		`<a href="/spend?days=7&amp;project=www&amp;theme=dark" class="on" aria-current="page">Spend &amp; tokens</a>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -116,13 +116,13 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 	}
 	hub := h.(*obsServer).hub
 	hub.quiet = true // the rail starts no ask in this test
-	if _, body := obsGet(t, h, "/"); !strings.Contains(body, `<a class="fac" href="`+peer.URL+`/"><i class="nodot"></i>Factory 2<span class="n">no answer</span></a>`) {
+	if _, body := obsGet(t, h, "/"); !strings.Contains(body, `<a class="fac" href="`+peer.URL+`/?theme=auto"><i class="nodot"></i>Factory 2<span class="n">no answer</span></a>`) {
 		t.Errorf("a peer that was never asked is listed without numbers, and the page did not wait for it:\n%s", shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>"))
 	}
 	_, _ = obsGet(t, h, "/all") // the hub page asks the peers, in the background
 	hub.wait()
 	_, body := obsGet(t, h, "/")
-	want := `<a class="fac" href="` + peer.URL + `/"><i class="dot"></i><span class="vh">Waits for you: </span>Pilot<span class="n">3 open</span></a>`
+	want := `<a class="fac" href="` + peer.URL + `/?theme=auto"><i class="dot"></i><span class="vh">Waits for you: </span>Pilot<span class="n">3 open</span></a>`
 	if !strings.Contains(body, want) || !strings.Contains(body, `>All factories</a>`) {
 		t.Errorf("the rail links the other factory's own dashboard:\n%s", shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>"))
 	}
@@ -135,7 +135,7 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 	_, _ = obsGet(t, alone, "/all") // asks in the background
 	aloneHub.wait()
 	_, body = obsGet(t, alone, "/all")
-	if !strings.Contains(body, want) || strings.Contains(body, ">Board</a>") || !strings.Contains(body, `<a class="you" href="/all"><i class="dot"></i>1 thing waits for you</a>`) {
+	if !strings.Contains(body, want) || strings.Contains(body, ">Board</a>") || strings.Contains(body, `class="you"`) || !strings.Contains(body, "Choose a factory for Work, Insights and Settings.") {
 		t.Errorf("the hub's own rail:\n%s", shellSection(t, body, `<aside class="side">`, "</aside>"))
 	}
 }

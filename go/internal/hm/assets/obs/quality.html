@@ -1,7 +1,7 @@
 {{define "quality"}}{{with .QualityPg}}
-<div class="phead"><p>Is the work getting better? {{$.RangeText}}{{if $.PFilter}} of {{$.PFilter}}{{end}}, each number against the {{.Days}} days before.{{if .NoPrev}} No PR merged in those days, so there is no change to show yet.{{end}}</p></div>
+<div class="phead"><p>Delivery and rework activity. {{$.RangeText}}{{if $.PFilter}} of {{$.PFilter}}{{end}}; changes compare with the previous {{.Days}} days.{{if .NoPrev}} No merges in the previous {{.Days}} days; comparison unavailable.{{end}}</p></div>
 <div class="stats">
-{{range .Tiles}}<div class="stat"><span class="k">{{.Label}}</span>{{if .Gauge}}{{.Gauge}}{{else}}<span class="v">{{.Value}}</span>{{end}}<span class="sub">{{.Sub}}</span>{{if .Delta}}<span class="sub{{if .Class}} {{.Class}}{{end}}">{{.Delta}}</span>{{end}}</div>
+{{range .Tiles}}<div class="stat"><span class="k">{{.Label}}</span>{{if .Gauge}}{{.Gauge}}{{else}}<span class="v">{{.Value}}</span>{{end}}<span class="sub">{{.Sub}}</span>{{if .Delta}}<span class="sub">{{.Delta}}</span>{{end}}</div>
 {{end -}}
 </div>
 <section class="panel" aria-labelledby="q-bouncing">
@@ -42,7 +42,8 @@
 <section class="panel" aria-labelledby="q-projects">
 <div class="ph"><h2 id="q-projects">By project</h2><span class="n">{{len .Projects}}</span></div>
 {{if .Projects -}}
-<div class="scroll" tabindex="0" role="region" aria-label="Quality by project"><table>
+<p class="note pb">Activity per merge divides gate and judge events in the range by PRs merged in that range. Events can belong to unmerged work. The judge and CI shares describe the merged PRs only.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Delivery and rework by project"><table>
 <tr>{{range $.QualityCols}}<th scope="col"{{if .Num}} class="num"{{end}}{{if .Aria}} aria-sort="{{.Aria}}"{{end}}><a class="sort" href="{{.Href}}">{{.Label}}</a></th>{{end}}</tr>
 {{range .Projects}}<tr><td><a href="{{$.Q "/project" "p" .Project}}">{{.Project}}</a></td><td class="num">{{.Merged}}</td><td class="num">{{qlPct .FirstPct}}</td><td class="num">{{.Rejections}}</td><td class="num">{{fp .PerMerged}}</td><td class="num">{{fp .CIPer}}</td><td class="num">{{qlDur .MedianSec}}</td></tr>
 {{end -}}
@@ -69,10 +70,10 @@
 <details class="notes"><summary>How these numbers are counted</summary>
 <ul class="note">
 <li>A merged PR counts in the range its PR merged in. Evaluation runs are left out.</li>
-<li>First-try merge rate: merged PRs the judge never answered REJECT, as a share of merged PRs. Green from 75%, amber from 50%, red below.</li>
-<li>Gate and judge rejections per merged PR: gate blocks and judge REJECT verdicts in the range, divided by the PRs merged in it.</li>
+<li>Merged without judge rejection: share of PRs merged in the range that the judge never answered REJECT. This does not measure CI success, review findings or product quality.</li>
+<li>Gate + judge activity per merge: gate blocks and judge REJECT verdicts in the range, divided by PRs merged in it. Events may come from different tasks, including unmerged work; this is an activity ratio, not a rejection rate for the merged cohort.</li>
 <li>Median dispatch to merge: from the first dispatch of the task to the merge of its PR.</li>
-<li>CI rounds per PR: red CI rounds of the PRs merged in the range, divided by those PRs.</li>
+<li>Red CI rounds per merged PR: red CI rounds of the PRs merged in the range, divided by those PRs.</li>
 <li>Bouncing now: an open run that one source sent back two or more times. Attempt counts the task's retries.</li>
 <li>Sources: gate is a gate.blocked event, CI a ci.red, judge a REJECT verdict (HOLD waits for you and is not counted), review a review pass that raised findings.</li>
 <li>Churn comes from the last waste report: <code>ci_churn</code> (CI red again on the same head), <code>review_churn</code> (the judge rejected the same head again) and <code>gate_churn</code> (the gate blocked on the same problems again).</li>

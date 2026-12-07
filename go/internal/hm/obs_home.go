@@ -42,6 +42,7 @@ type InboxRow struct {
 	NeedRow
 	Anchor    string
 	Text      string     // the question's whole text from the factory DB, or the summary's
+	Preview   string     // a verbatim excerpt for long ordinary questions; empty keeps material approval context visible
 	Open      bool       // the question is open in this factory's DB, so it can be answered here
 	Options   []InboxOpt // one-click answers the question lists
 	Held      bool       // a held run of this factory
@@ -279,10 +280,28 @@ func (s *obsServer) inbox(p *obsPage, top *NowTop) []InboxRow {
 				row.Options = askOptions(row.Text)
 			}
 			row.Release = releaseOf(row.Text)
+			if !heldText && row.Release == "" && !row.T3 {
+				row.Preview = homeQuestionPreview(row.Text)
+			}
 			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// homeQuestionPreview is an exact prefix, never a generated summary or consequence.
+// Approval and release questions do not call it: their material context stays visible.
+func homeQuestionPreview(question string) string {
+	const previewRunes = 180
+	runes := []rune(strings.TrimSpace(question))
+	if len(runes) <= previewRunes {
+		return ""
+	}
+	preview := string(runes[:previewRunes])
+	if last := strings.LastIndex(preview, " "); last > len(preview)/2 {
+		preview = preview[:last]
+	}
+	return strings.TrimSpace(preview) + "…"
 }
 
 // homeAgents is the strip: the boss and the planner, then the live working and judging sessions.
