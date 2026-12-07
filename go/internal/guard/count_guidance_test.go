@@ -46,10 +46,12 @@ func TestMergedEvidenceRecipe(t *testing.T) {
 	for _, role := range []string{"qa", "judge"} {
 		text := roleAsset(t, "roles/"+role+".md")
 		command := "git merge-tree --write-tree origin/main <pr-head>"
+		export, cleanup := "factory src <tree-id> <scratchpad>/merged", "rm -rf <scratchpad>/merged"
 		if role == "judge" {
-			command = "git -C <task-worktree> merge-tree --write-tree origin/main <pr-head>"
+			command = "Tree export (src) is not supported in hivemill"
+			export, cleanup = "so this route is unavailable", "reject under J3 with \"insufficient evidence:\""
 		}
-		requirePluginText(t, text, "do not run git merge", command, "factory src <tree-id> <scratchpad>/merged", "rm -rf <scratchpad>/merged")
+		requirePluginText(t, text, "do not run git merge", command, export, cleanup)
 		absentPluginText(t, text, "git worktree add")
 		withoutWarning := strings.ReplaceAll(strings.ToLower(text), "do not run git merge", "")
 		if regexp.MustCompile(`\bgit merge(?:[^-\w]|$)`).MatchString(withoutWarning) {
