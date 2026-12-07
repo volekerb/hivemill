@@ -217,3 +217,17 @@ func withAnswer(f url.Values, answer string) url.Values {
 	f.Set("answer", answer)
 	return f
 }
+
+// TestObsScreenScriptsParse checks that both screenshot scripts are valid shell, without running them.
+func TestObsScreenScriptsParse(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not on PATH")
+	}
+	for _, name := range []string{"obs_screens.sh", "obs_work_screens.sh"} {
+		path := filepath.Join("..", "..", "..", "ci", name)
+		if out, err := exec.Command(bash, "-n", path).CombinedOutput(); err != nil {
+			t.Errorf("bash -n %s: %v\n%s", name, err, out)
+		}
+	}
+}
