@@ -6,7 +6,7 @@
   <div class="hub-need-context"><b>{{.Factory}}</b><span{{if needClass .Kind}} class="{{needClass .Kind}}"{{end}}>{{.Kind}}{{if .AgeSec}} · {{dur .AgeSec}}{{end}}</span>{{if .DataNote}}<span>Data {{.DataNote}}</span>{{end}}</div>
   <div class="hub-need-copy">{{if or .Task .Title}}<p class="hub-need-task">{{if .Key}}<a href="{{peerHref .Base (taskHref .Key)}}">{{.Task}}</a>{{else if .Task}}{{.Task}}{{end}}{{if .Title}} {{.Title}}{{end}}</p>{{end}}
   <p>{{.Text}}</p>{{if .Cut}}<p class="note">The factory may have shortened this preview. Open the {{if eq .Kind "question"}}question{{else}}task{{end}} for the full wording.</p>{{end}}</div>
-  <div class="hub-need-actions"><a class="btn" href="{{peerHref .Base .Href}}">Open {{if and .PR (eq .Href .PR)}}PR{{else if eq .Kind "question"}}question{{else if .Key}}task{{else}}factory{{end}}</a>{{if and .PR (ne .Href .PR)}}{{with safeURL .PR}}<a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}{{end}}</div>
+  <div class="hub-need-actions"><a class="btn" href="{{peerHref .Base .Href}}">Open {{if and .PR (eq .Href .PR)}}PR{{else if or (eq .Kind "question") .Ask}}question{{else if .Key}}task{{else}}factory{{end}}</a>{{if and .PR (ne .Href .PR)}}{{with safeURL .PR}}<a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}{{end}}</div>
 </li>{{end}}
 </ul>
 <p class="muted">Questions and held runs wait for you and are counted. Failed and stuck runs and system lines are listed for a look. A factory with no current, verified answer contributes only its status.</p>

@@ -72,11 +72,19 @@ func TestOwnerWaitingCountAgrees(t *testing.T) {
 
 	// All factories lists a held run and its question as the one item the total counts.
 	pair := []Need{
-		{Kind: "question", Task: "T-0001", Ask: 1, Act: true, Text: "T-0001 is held for you: judge HOLD"},
-		{Kind: "held", Task: "T-0001", Act: true, Text: "owner"},
+		{Kind: "question", Task: "T-0001", Key: "a/T-0001", Ask: 1, Act: true, Href: "/#ask-1", PR: landPR, Text: "T-0001 is held for you: judge HOLD"},
+		{Kind: "held", Task: "T-0001", Key: "a/T-0001", Act: true, Href: "/task?k=a/T-0001", Text: "owner"},
 	}
 	hub := BuildHubPage([]HubPeer{{Self: true, Summary: &Summary{API: 1, NeedsYou: pair, NeedsCount: ownerWaiting(pair, "")}}})
-	if hub.NeedsCount != 1 || len(hub.Needs) != 1 || hub.Needs[0].Kind != "held" || hub.Needs[0].Text != pair[0].Text {
-		t.Errorf("All factories: %d counted, rows %+v", hub.NeedsCount, hub.Needs)
+	if hub.NeedsCount != 1 || len(hub.Needs) != 1 {
+		t.Fatalf("All factories: %d counted, rows %+v", hub.NeedsCount, hub.Needs)
+	}
+	if n := hub.Needs[0]; n.Kind != "held" || n.Text != pair[0].Text || n.Href != "/#ask-1" || n.PR != landPR {
+		t.Errorf("All factories: the folded row lost the question's text, link or PR: %+v", n)
+	}
+	// Another machine's run with the same task id is a second item, not the one the question was filed for.
+	pair[1].Key = "b/T-0001"
+	if n, rows := ownerWaiting(pair, ""), foldHeldAsks(pair); n != 2 || len(rows) != 2 {
+		t.Errorf("another machine's T-0001: %d counted, %d rows", n, len(rows))
 	}
 }

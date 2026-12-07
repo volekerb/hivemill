@@ -130,10 +130,10 @@ func needRow(n Need) NeedRow {
 // the oldest first). The question the runner filed for a held run joins that run's row.
 func needList(acts []Need, href func(key string) string) NeedList {
 	var held, asks []NeedRow
-	at := map[string]int{}
-	for _, n := range acts {
+	at, taken := map[int]int{}, map[int]bool{} // at: a held run's index in acts to its index in held
+	for i, n := range acts {
 		if n.Kind == "held" {
-			at[n.Task] = len(held)
+			at[i] = len(held)
 			held = append(held, needRow(n))
 		}
 	}
@@ -142,8 +142,9 @@ func needList(acts []Need, href func(key string) string) NeedList {
 			continue
 		}
 		row := needRow(n)
-		if i, ok := at[n.Task]; ok && n.Task != "" && held[i].Ask == 0 && heldAskRe.MatchString(n.Text) {
-			h := &held[i]
+		if i := askedHeld(acts, n, taken); i >= 0 {
+			taken[i] = true
+			h := &held[at[i]]
 			h.Ask, h.Full, h.Cut = n.Ask, n.Text, row.Cut
 			if h.PR == "" {
 				h.PR, h.PRN = row.PR, row.PRN
@@ -188,27 +189,38 @@ func ownerWaiting(needs []Need, project string) int {
 	return needList(acts, func(string) string { return "" }).Rows
 }
 
-// foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which takes
-// the question's wording: a flat list then has one row for what ownerWaiting counts once.
-func foldHeldAsks(needs []Need) []Need {
-	held := map[string]bool{}
-	for _, n := range needs {
-		if n.Kind == "held" {
-			held[n.Task] = true
+// askedHeld is the index in needs of the held run that question q was filed for, or -1. A held run takes one question,
+// and another machine's run with the same task id is not it.
+func askedHeld(needs []Need, q Need, taken map[int]bool) int {
+	if q.Kind != "question" || q.Task == "" || !heldAskRe.MatchString(q.Text) {
+		return -1
+	}
+	for i, n := range needs {
+		if n.Kind == "held" && !taken[i] && n.Task == q.Task && (q.Key == "" || n.Key == q.Key) {
+			return i
 		}
 	}
-	asked := map[string]Need{}
-	var out []Need
-	for _, n := range needs {
-		if _, taken := asked[n.Task]; !taken && n.Kind == "question" && held[n.Task] && heldAskRe.MatchString(n.Text) {
-			asked[n.Task] = n
+	return -1
+}
+
+// foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which takes
+// the question's wording and link: a flat list then has one row for what ownerWaiting counts once.
+func foldHeldAsks(needs []Need) []Need {
+	rows := append([]Need(nil), needs...)
+	taken, folded := map[int]bool{}, map[int]bool{}
+	for j, q := range needs {
+		i := askedHeld(needs, q, taken)
+		if i < 0 {
 			continue
 		}
-		out = append(out, n)
+		taken[i], folded[j] = true, true
+		rows[i].Text, rows[i].Ask, rows[i].Href = q.Text, q.Ask, q.Href
+		rows[i].PR = or(rows[i].PR, q.PR)
 	}
-	for i, n := range out {
-		if q, ok := asked[n.Task]; ok && n.Kind == "held" {
-			out[i].Text, out[i].Ask = q.Text, q.Ask
+	var out []Need
+	for i, n := range rows {
+		if !folded[i] {
+			out = append(out, n)
 		}
 	}
 	return out
