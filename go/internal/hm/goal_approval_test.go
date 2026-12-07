@@ -54,7 +54,7 @@ const tierHold = "tier T3 is above T2; the owner merges"
 func TestStandingApprovalMerges(t *testing.T) {
 	t.Run("at the tier hold", func(t *testing.T) {
 		f := newStanding(t, t3Clean, standingFiles)
-		id := f.answer(t, "G-001", "", "", "standing approval G-001 T-0001, T-0002: merge them when the judge says MERGE")
+		id := f.answer(t, "G-001", "", "", "standing approval G-001 T-0001, T-0002.")
 		f.r.Merge(f.run)
 		if f.run.State != Merged || len(f.merges) != 1 {
 			t.Fatalf("state %s (%s), merges %v", f.run.State, f.run.MergeHold, f.merges)
@@ -65,11 +65,24 @@ func TestStandingApprovalMerges(t *testing.T) {
 		}
 		d := ev[0].Data
 		if d["standing"] != float64(id) || d["goal"] != "G-001" || d["head"] != f.run.Head || d["by"] != "owner" ||
-			d["owner_words"] != "standing approval G-001 T-0001, T-0002: merge them when the judge says MERGE" {
+			d["owner_words"] != "standing approval G-001 T-0001, T-0002." {
 			t.Errorf("run.approved data %v", d)
 		}
 		if f.alerts != 1 { // the use is posted to the owner
 			t.Errorf("alert_cmd ran %d times", f.alerts)
+		}
+	})
+	t.Run("spec changed before the approval", func(t *testing.T) {
+		f := newStanding(t, t3Clean, "go/internal/guard/*.go")
+		f.s.Now = func() time.Time { return time.Now().Add(-time.Hour) }
+		if err := f.s.UpdateTask("T-0001", map[string]any{"spec": "Change zz.\nFILES: " + standingFiles + "\n"}); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Now = time.Now
+		f.answer(t, "G-001", "", "", "standing approval G-001 T-0001")
+		f.r.Merge(f.run)
+		if f.run.State != Merged {
+			t.Fatalf("state %s (%s)", f.run.State, f.run.MergeHold)
 		}
 	})
 	t.Run("held before the approval", func(t *testing.T) {
@@ -92,10 +105,10 @@ func TestStandingApprovalMerges(t *testing.T) {
 	})
 	t.Run("the boss records the owner's words", func(t *testing.T) {
 		f := newStanding(t, t3Clean, standingFiles)
-		f.answer(t, "G-001", BossName, "approve the G-001 chain", "standing approval G-001 T-0001")
+		f.answer(t, "G-001", BossName, "approve the G-001 chain T-0001 and T-0002", "standing approval G-001 T-0001")
 		f.r.Merge(f.run)
 		ev := f.events(t, "run.approved")
-		if f.run.State != Merged || len(ev) != 1 || ev[0].Data["owner_words"] != "approve the G-001 chain" || ev[0].Data["by"] != "owner (via boss)" {
+		if f.run.State != Merged || len(ev) != 1 || ev[0].Data["owner_words"] != "approve the G-001 chain T-0001 and T-0002" || ev[0].Data["by"] != "owner (via boss)" {
 			t.Fatalf("state %s (%s), events %+v", f.run.State, f.run.MergeHold, ev)
 		}
 	})
@@ -124,6 +137,15 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 		f.answer(t, "G-001", "", "", "standing approval G-001 T-0001")
 		f.standingHeld(t, tierHold)
+	})
+	t.Run("spec changed after the approval", func(t *testing.T) {
+		f := newStanding(t, t3Clean, "go/internal/guard/*.go")
+		f.answer(t, "G-001", "", "", "standing approval G-001 T-0001")
+		f.s.Now = func() time.Time { return time.Now().Add(time.Hour) }
+		if err := f.s.UpdateTask("T-0001", map[string]any{"spec": "Change zz.\nFILES: " + standingFiles + "\n"}); err != nil {
+			t.Fatal(err)
+		}
+		f.standingHeld(t, tierHold) // the planner widened FILES: after the owner approved
 	})
 	t.Run("judge HOLD", func(t *testing.T) {
 		f := newStanding(t, t3Clean, standingFiles)
@@ -157,7 +179,7 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		if _, err := f.s.db.Exec(`INSERT INTO hm_release(task) VALUES('T-0001')`); err != nil {
 			t.Fatal(err)
 		}
-		f.answer(t, "G-001", "", "", "standing approval G-001 T-0001 and its release")
+		f.answer(t, "G-001", "", "", "standing approval G-001 T-0001")
 		f.standingHeld(t, tierHold)
 		asks, _ := f.s.Asks("answered")
 		if ReleaseAllowed(asks, "1") {
@@ -186,7 +208,12 @@ func TestStandingApprovalOwnerOnly(t *testing.T) {
 	})
 	for name, a := range map[string]Ask{
 		"owner words that do not approve": {AnsweredBy: "owner", Answer: OwnerViaBoss("what is G-001 about?", form)},
-		"owner words without the goal":    {AnsweredBy: "owner", Answer: OwnerViaBoss("approve the chain", form)},
+		"owner words without the goal":    {AnsweredBy: "owner", Answer: OwnerViaBoss("approve the chain T-0001", form)},
+		"boss adds a task":                {AnsweredBy: "owner", Answer: OwnerViaBoss("approve the G-001 chain T-0001", form+",T-0009")},
+		"owner words without the tasks":   {AnsweredBy: "owner", Answer: OwnerViaBoss("approve the G-001 chain", form)},
+		"owner words that refuse":         {AnsweredBy: "owner", Answer: OwnerViaBoss("don't approve G-001 T-0001 yet", form)},
+		"owner words that defer":          {AnsweredBy: "owner", Answer: OwnerViaBoss("approve G-001 T-0001 but wait for T-0002", form)},
+		"more text after the list":        {AnsweredBy: "owner", Answer: form + ",T-0002 - no wait, not T-0002"},
 		"open question":                   {AnsweredBy: "owner", Answer: form, Status: "open"},
 		"question of another goal":        {AnsweredBy: "owner", Answer: form, Goal: "G-002"},
 		"no task list":                    {AnsweredBy: "owner", Answer: "standing approval G-001"},

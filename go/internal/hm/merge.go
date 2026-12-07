@@ -546,7 +546,11 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		return
 	}
 	if tierHold { // held before the owner's standing approval was on record
-		if sa, _ := r.standingCovers(run, r.ownFiles(run, head)); sa != nil {
+		sa, why := r.standingCovers(run, r.ownFiles(run, head))
+		if why != "" {
+			r.printf("%s: the standing approval does not cover head %.12s: %s\n", run.Task, head, why)
+		}
+		if sa != nil {
 			r.useStanding(run, head, sa)
 			run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 			_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -1023,6 +1027,12 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		return in, MergeDecision{}, err
 	}
 	d := Decide(in)
+	if d.Action == "block" && tierHoldReason(d.Why) && in.LaneVerdict == "pass" {
+		if sa, _ := r.standingCovers(run, in.Files); sa != nil { // as Merge would, without recording a use
+			in.TierApproved = true
+			d = Decide(in)
+		}
+	}
 	if _, limits, wait := r.t3Guard(run, in, d); wait != "" {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 {

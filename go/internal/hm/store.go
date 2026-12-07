@@ -1116,8 +1116,13 @@ func (s *SQLite) UpdateTask(id string, set map[string]any) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("no task %s", id)
 	}
+	if _, ok := set["spec"]; ok { // a standing approval covers the spec (its FILES: line) the owner approved, not a later one
+		return s.SetMeta(specChangedKey(id), s.now())
+	}
 	return nil
 }
+
+func specChangedKey(task string) string { return "spec_changed:" + strings.ToUpper(task) }
 
 // Ask is one owner question (table hm_asks): the one queue where the planner and the runner put what only the owner can
 // decide, so nothing waits on the owner silently.

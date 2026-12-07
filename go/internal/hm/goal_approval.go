@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A standing approval is the owner's one approval of a planned chain of T3 tasks (owner 2026-12-07: "I don't want to
@@ -33,7 +34,12 @@ type StandingApproval struct {
 	At         string   // when it was answered (RFC 3339)
 }
 
-var standingRe = regexp.MustCompile(`(?i)^\s*standing approval\s+(G-\d+)\s*:?\s+(T-\d+(?:\s*,\s*T-\d+)*)(?:$|[\s.;:])`)
+// standingRe is the whole answer: nothing may follow the task list but a full stop, so an answer that goes on to take
+// part of it back is not one.
+var standingRe = regexp.MustCompile(`(?i)^\s*standing approval\s+(G-\d+)\s*:?\s+(T-\d+(?:\s*,\s*T-\d+)*)\s*\.?\s*$`)
+
+// standingNoRe finds owner words that refuse or defer: they never approve a chain, whatever else they say.
+var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?)\b|n't\b`)
 
 // ParseStandingApproval reads a standing approval from an answered question, ok false when it holds none.
 func ParseStandingApproval(a Ask) (StandingApproval, bool) {
@@ -50,19 +56,29 @@ func ParseStandingApproval(a Ask) (StandingApproval, bool) {
 		return StandingApproval{}, false // the question is filed for the goal it approves
 	}
 	sa := StandingApproval{Ask: a.ID, Goal: goal, OwnerWords: strings.TrimSpace(a.Answer), By: "owner", At: a.Answered}
-	if viaBoss {
-		// a T3 hard-limit answer's rule (viaBossUnapproved), and the owner's own words name the chain's goal
-		if !ownerWordsApprove(words) || !regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(goal)+`\b`).MatchString(words) {
-			return StandingApproval{}, false
-		}
-		sa.OwnerWords, sa.By = words, "owner (via boss)"
-	}
 	for _, id := range strings.Split(m[2], ",") {
 		if id = strings.ToUpper(strings.TrimSpace(id)); !slices.Contains(sa.Tasks, id) {
 			sa.Tasks = append(sa.Tasks, id)
 		}
 	}
+	if viaBoss {
+		// a T3 hard-limit answer's rule (viaBossUnapproved), the owner's own words name the goal and every listed task,
+		// and they neither refuse nor defer: the boss never adds a task the owner did not name
+		if !ownerWordsApprove(words) || standingNoRe.MatchString(words) || !wordRe(goal).MatchString(words) {
+			return StandingApproval{}, false
+		}
+		for _, id := range sa.Tasks {
+			if !wordRe(id).MatchString(words) {
+				return StandingApproval{}, false
+			}
+		}
+		sa.OwnerWords, sa.By = words, "owner (via boss)"
+	}
 	return sa, true
+}
+
+func wordRe(id string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(id) + `\b`)
 }
 
 // StandingApprovals lists the standing approvals on record for goal, oldest first.
@@ -105,6 +121,9 @@ func (r *Runner) standingCovers(run *Run, files []string) (sa *StandingApproval,
 	if named == nil {
 		return nil, ""
 	}
+	if changed := s.Meta(specChangedKey(t.ID)); changed != "" && !specBefore(changed, named.At) {
+		return nil, "the task spec changed after standing approval #" + fmt.Sprint(named.Ask) + ": its FILES: line is not the one the owner approved"
+	}
 	sc := DeclaredScope(t)
 	switch {
 	case len(sc.Files) == 0:
@@ -120,9 +139,20 @@ func (r *Runner) standingCovers(run *Run, files []string) (sa *StandingApproval,
 	return named, ""
 }
 
+// specBefore reports whether the spec change at changed came strictly before the approval answered at at (unreadable
+// times never do).
+func specBefore(changed, at string) bool {
+	c, err1 := time.Parse(time.RFC3339, changed)
+	a, err2 := time.Parse(time.RFC3339, at)
+	return err1 == nil && err2 == nil && c.Before(a)
+}
+
 // ownFiles lists the files of the PR's own diff at head against its merge base with origin/<base>.
 func (r *Runner) ownFiles(run *Run, head string) []string {
-	rc, out, _ := r.Tools.Git(run.coordWT(), "diff", "--name-only", "--no-renames", "origin/"+or(run.Base, "main")+"..."+head)
+	// a held run's clone is not refreshed by gatherMerge: a stale base would put main's own changes in the PR's diff
+	base := or(run.Base, "main")
+	r.Tools.Git(run.coordWT(), "fetch", "-q", "origin", base, run.Branch)
+	rc, out, _ := r.Tools.Git(run.coordWT(), "diff", "--name-only", "--no-renames", "origin/"+base+"..."+head)
 	if rc != 0 {
 		return nil
 	}
@@ -130,13 +160,15 @@ func (r *Runner) ownFiles(run *Run, head string) []string {
 }
 
 // useStanding records a standing approval's use at head: the tier approval of that head, a run.approved event naming
-// the approval and the owner's words, and an owner alert.
+// the approval and the owner's words, and an owner alert. It lifts the tier hold only; the T3 hard limits still apply.
 func (r *Runner) useStanding(run *Run, head string, sa *StandingApproval) {
 	run.TierApproved = head
 	why := fmt.Sprintf("tier hold approved by standing approval #%d for %s (%s, %s): %q", sa.Ask, sa.Goal, sa.By, sa.At, sa.OwnerWords)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", why)
 	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "standing": sa.Ask,
 		"goal": sa.Goal, "owner_words": sa.OwnerWords, "by": sa.By}})
-	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s merges on your standing approval #%d for %s (%q): judge MERGE at %.12s, diff inside FILES. PR %s",
+	// the tier hold only: the T3 hard limits and every other merge gate still run after this, and a hold they make
+	// alerts the owner on its own, so the alert does not say the PR merged
+	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s: your standing approval #%d for %s (%q) lifts its tier hold at %.12s (judge MERGE, diff inside FILES); it merges unless a T3 hard limit or another gate holds it. PR %s",
 		run.Task, sa.Ask, sa.Goal, sa.OwnerWords, head, or(run.PRURL, "-")))
 }
