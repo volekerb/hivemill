@@ -950,6 +950,9 @@ func ParseDepends(s Store, v string) ([]string, error) {
 			} else if err != nil {
 				return nil, err
 			}
+			if g.Status == "cancelled" {
+				return nil, fmt.Errorf("%w: --depends: goal %s is cancelled, so it is never done", ErrRefused, d)
+			}
 			if g.Title == "Releases" && g.Intent == "release builds" {
 				return nil, fmt.Errorf("%w: --depends: %s is the recurring release goal of %s, which is never done", ErrRefused, d, g.Project)
 			}

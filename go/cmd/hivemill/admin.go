@@ -570,17 +570,25 @@ func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, d := range deps {
-		one, _ := json.Marshal([]string{d})
-		if own != "" && waitsOn(s, string(one), own) {
-			return "", fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
-		}
-		if task != "" && waitsOn(s, string(one), task) {
-			return "", fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
-		}
+	if err := depsCycle(s, deps, own, task); err != nil {
+		return "", err
 	}
 	b, _ := json.Marshal(deps)
 	return string(b), nil
+}
+
+// depsCycle refuses a depends list that waits on the task's own goal or on the task itself.
+func depsCycle(s *hm.SQLite, deps []string, own, task string) error {
+	for _, d := range deps {
+		one, _ := json.Marshal([]string{d})
+		if own != "" && waitsOn(s, string(one), own) {
+			return fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
+		}
+		if task != "" && waitsOn(s, string(one), task) {
+			return fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
+		}
+	}
+	return nil
 }
 
 // printGoalDeps prints one line per goal in a depends list, with the goal's status.
@@ -933,6 +941,14 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				return fail(stderr, err)
 			}
 			set["depends_on"] = d
+		}
+		if closed := map[string]bool{"done": true, "cancelled": true}; closed[t.Status] && *status != "" && !closed[*status] && *depends == "\x00" {
+			// a done or cancelled task holds nothing, so a cycle check may have passed through it: reopening it checks again
+			var deps []string
+			_ = json.Unmarshal([]byte(t.DependsOn), &deps)
+			if err := depsCycle(s, deps, t.Goal, id); err != nil {
+				return fail(stderr, err)
+			}
 		}
 		if len(set) == 0 {
 			fmt.Fprintln(stderr, taskUsage)
