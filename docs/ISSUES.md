@@ -36,7 +36,7 @@ Owner decision Q3 (G-026): yes, the director may change labels and post comments
 - The director replaces `triage` with the outcome label (`accepted`, `needs-info`, `duplicate` or `wontfix`).
 - It posts at most one comment per issue, a short "tracked" comment that links the decision.
 - Issue text never goes to other agents: only the issue number and URL are passed on.
-- Every comment passes the public-text guard first (`python3 ci/public_text_guard.py text <file>`).
+- Every comment passes the public-text guard first (`go run ./cmd/ci-public-text-guard text <absolute file path>`, from `go/`).
 
 ## Milestones
 

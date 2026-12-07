@@ -76,7 +76,7 @@ removals and chmods of it and Edit-class calls on it (realpath and symlink forms
    `--py-hook` identifies `HOOK_REAL` (the checkout the hook belongs to). Push scanning reads
    `ci/scrub_allowlist.txt` from that checkout; a missing hook path or unreadable/invalid allowlist blocks the push.
    Text scanning does not need that path. The scanner is compiled into the Go binary and does not check for,
-   import, or execute `ci/public_text_guard.py` or `ci/scrub_scan.py`. Missing or unreadable owner terms still
+   import, or execute the retired Python public-text guard or scrub scanner. Missing or unreadable owner terms still
    fail closed. The native tests deliberately omit both Python scanner files while checking clean and blocked
    commits, GitHub writes, and pushes. The `Delegate` error type remains for fail-closed export errors;
    it does not delegate execution to Python. Archive inspection also runs natively.

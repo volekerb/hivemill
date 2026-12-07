@@ -1,7 +1,7 @@
 # Pre-push reference contracts
 
 The expected refusal messages in main_test.go and the 21 `slugs.json` results
-were verified against `ci/pre_push_public_text.py` at commit
+were verified against the retired Python pre-push script at commit
 0a149ac2fc582b263733e2f7605e0beb6cf13694 before removing the Python runtime calls.
 Native tests still build the Go command and execute it against real Git repositories
 and SQLite config. All ten push scenarios, four usage errors, two invalid-config
