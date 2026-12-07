@@ -158,6 +158,26 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	if !strings.HasPrefix(got, "hivemill ") || !strings.Contains(got, want) {
 		t.Fatalf("--version %q, want it to contain %q (go version -m revision %q)", got, want, revision)
 	}
+
+	// Exercise the real entry point in worker mode, not only preMain in-process.
+	// An SSH sentinel prevents network access and makes accidental forwarding fail.
+	sshDir := t.TempDir()
+	marker := filepath.Join(sshDir, "called")
+	if err := os.WriteFile(filepath.Join(sshDir, "ssh"), []byte("#!/bin/sh\nprintf called > \"$SSH_SENTINEL\"\nexit 42\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := exec.Command(bin, "--version")
+	worker.Dir = repo
+	worker.Env = append(slices.Clone(env), "HIVEMILL_COORDINATOR=coordinator.invalid",
+		"HOME="+t.TempDir(), "FACTORY_HOME="+filepath.Join(repo, "missing"),
+		"PATH="+sshDir, "SSH_SENTINEL="+marker)
+	workerOut, err := worker.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(workerOut)) != got {
+		t.Fatalf("worker --version: %v, output %q; want local version %q", err, workerOut, got)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("worker --version invoked SSH or sentinel could not be checked: %v", err)
+	}
 }
 
 // A worker forwards most commands to its coordinator; --version must still name this
