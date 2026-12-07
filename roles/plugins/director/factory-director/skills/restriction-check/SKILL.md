@@ -5,6 +5,8 @@ description: List every automated writer of a target before proposing a restrict
 
 # Restriction check
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 A restriction that blocks an automated writer breaks the factory silently (M733). Before you propose or approve one, write this list.
 
 ## Automated writers to check

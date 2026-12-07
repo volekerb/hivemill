@@ -5,6 +5,8 @@ description: How the director owns goal delivery (rules D1-D5, owner M7486): dir
 
 # Delivery (director)
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 Purpose: every active goal is delivered on time (D1-D5 in director.md). Owner order M7486, verbatim: "i want goals to be conpleted. Director shall find out and be accoontable for the delivery in time. It has all resources management and can spawn any agents needed to accomplish work either coding or qa or review or making pm work"
 
 Direct dispatch (D2, D5):

@@ -5,6 +5,8 @@ description: Change a running worker's spec, acceptance or scope safely through 
 
 # Changing a running worker's spec
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 A running worker does not re-read its task, so a spec delta sent by message is ignored (T-0016 failed 3 attempts this way; M253/M255). Stop the worker, update the task in the DB, respawn.
 
 1. Stop the worker:

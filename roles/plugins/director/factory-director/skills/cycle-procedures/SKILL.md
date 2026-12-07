@@ -5,6 +5,8 @@ description: Detail text moved out of director.md to fit the role budget (staffi
 
 # Cycle procedures
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 These blocks are moved verbatim from director.md; the rules stay in force. Use them in the cycle steps that point here.
 
 3. **Staff the goals** (`hivemill goal list`).

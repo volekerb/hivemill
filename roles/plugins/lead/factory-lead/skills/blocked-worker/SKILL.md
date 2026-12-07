@@ -5,6 +5,8 @@ description: Answer a worker that is stuck on a permission dialog without changi
 
 # Blocked worker
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 Deny a stuck worker's permission dialog once, so it keeps working and the owner's user settings stay untouched (L-021).
 
 Follow these steps in order.
@@ -12,7 +14,7 @@ Follow these steps in order.
 1. Read the alert body. The pane tail shows what the worker is waiting on.
 2. Decide what the dialog asks for. Dialog options 1 and 2 ("don't ask again", "add directory") change the owner's user settings for every session. A settings change is the owner's call, never the worker's or yours.
 3. If it is a permission dialog for something inside the worker's worktree or scratchpad that the task really needs, escalate to the director with what it needs and the task id (not supported in hivemill: sessions do not message each other; a blocked task session writes `.hivemill/blocked.md`). Do not unblock until the director answers.
-4. If it is any other permission dialog (a read or write outside the worktree and scratchpad, a command the worker does not need), deny it once with the reason `L-021: <what was denied>` (not supported in hivemill: there is no command to answer a session's permission dialog; the old `factory unblock` did it).
+4. If it is any other permission dialog (a read or write outside the worktree and scratchpad, a command the worker does not need), deny it once with the reason `L-021: <what was denied>` (not supported in hivemill: there is no command to answer a session's permission dialog; the old unblock command did it).
    - It sent an UNBLOCK decision message, pressed Esc (the dialog's No) and nudged the worker to read its inbox. The worker kept running; the pane, the task and the stop flag were untouched.
    - Its dry run showed the steps and changed nothing (not supported in hivemill: there is no command to answer a session's permission dialog).
 5. Check the worker moved on: `hivemill task show T` after a minute or two (the old agent list is not supported in hivemill: there is no agent list; the director's `hivemill run status T` shows runs).

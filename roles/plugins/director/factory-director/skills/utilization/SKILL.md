@@ -5,6 +5,8 @@ description: How to measure and raise worker utilization, check goal starvation 
 
 # Utilization
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 Purpose: keep real workers busy and every active goal progressing (rules R1-R6 in director.md).
 
 Follow these steps in order.

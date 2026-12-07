@@ -5,6 +5,8 @@ description: Hand your pane back by parking (not supported in hivemill: there ar
 
 # Park
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 A parked lead has no pane; the tick wakes a fresh lead on your next unread message (worker done, report, alert, CI green/red, director or boss mail). Parking saves a slot for workers. Details for operators: docs/lead-parking.md.
 
 ## When to park

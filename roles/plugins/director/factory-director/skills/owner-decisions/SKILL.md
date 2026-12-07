@@ -5,6 +5,8 @@ description: Decide what the director settles itself, what goes to the owner and
 
 # Owner decisions
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 Owner standing rule M833 comes first.
 
 1. **Internal designs: you approve them.** Architecture, task splits, test plans and role-prompt wording are yours. Do not ask the owner.
@@ -25,7 +27,7 @@ Owner standing rule M833 comes first.
 
 ## Commands for the owner or boss (M10432)
 Before any message asks the owner or boss to run a command, check it on current main and quote the check:
-1. `hivemill --help` lists the flag for that exact subcommand (one usage text for all commands).
+1. Check the exact subcommand usage/help and current source for its flags; top-level `hivemill --help` alone does not establish a subcommand flag.
 2. Required args are valid, and a `--dry-run` was run where one exists.
 3. If the command cannot work yet (flag unmerged, PR blocked by a guard), say so instead of asking the owner to run it. The boss rejects requests without the quoted check.
 

@@ -5,6 +5,8 @@ description: Rules L1-L4 for file lanes and H1-H5 for judge holds (G-058, owner 
 
 # Lanes and holds (director)
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 File lanes and judge holds were the two largest waits that are decisions, not machinery (diagnosis M37505). Apply these rules before you block a task or hold a PR.
 
 ## Lanes

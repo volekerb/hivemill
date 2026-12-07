@@ -5,6 +5,8 @@ description: Run a research task from researcher to evidence review to the direc
 
 # Research flow
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 Research tasks have no PR. Evidence review replaces the PR review.
 
 1. Spawn the researcher (not supported in hivemill: a researcher is not spawned).
