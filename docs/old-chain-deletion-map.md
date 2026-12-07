@@ -1925,7 +1925,8 @@ consent, the guard tests that pinned them were swapped one for one:
 - `TestG2UvWrapperRealFilesExist` stats `go/cmd/hivemill/standalone.go` in
   place of `ci/affected.py`.
 - `TestG2UvWrapperCoderRealFileArgumentsAllowed` runs the same `uv run python3
-  <file> --help` case on a `.py` file the test writes into a temporary directory.
+  <file> --help` case on a `.py` file the test writes into a temporary directory
+  outside the repository (the spec forbids adding a tracked `.py` file).
 - `TestLegacyShardTimingMetadata` now requires that `ci/shard_timings.json` does
   not exist, where it used to require `{}`.
 
