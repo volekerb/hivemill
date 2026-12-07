@@ -108,7 +108,7 @@ func TestNeedsTabRows(t *testing.T) {
 			got = &sum.NeedsYou[i]
 		}
 	}
-	if got == nil || got.Key != "box-a/T-4" || got.Title != "Runner channel per project" || got.PR != testPR || got.Href != "/#questions" || !strings.Contains(raw, `"ask":`) {
+	if got == nil || got.Key != "box-a/T-4" || got.Title != "Runner channel per project" || got.PR != testPR || got.Href != fmt.Sprintf("/#ask-%d", held) || !strings.Contains(raw, `"ask":`) {
 		t.Fatalf("the summary's question row names its number, task and PR: %+v", got)
 	}
 	body := pageBody(t, r, "/?theme=dark")
