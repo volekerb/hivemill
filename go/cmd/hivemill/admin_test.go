@@ -556,3 +556,18 @@ func TestTaskDependsCancelledGoal(t *testing.T) {
 		t.Errorf("--depends a cancelled goal: exit %d %q", code, errs)
 	}
 }
+
+// A cancelled task inside a goal can be reopened, so a dep on that goal through it still counts as a cycle.
+func TestTaskDependsCycleThroughCancelledTaskInGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc, "--depends", "T-0001")
+	c.ok("task", "cancel", "T-0002")
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-002"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("--depends a goal whose cancelled task waits on this one: exit %d %q", code, errs)
+	}
+}

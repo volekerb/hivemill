@@ -1060,7 +1060,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 }
 
 // waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
-// goal that is not done waits on its open tasks.
+// goal waits on all its tasks. A done goal, or a done or cancelled task, can be reopened, so its edges still count.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1075,16 +1075,11 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 		}
 		seen[id] = true
 		if hm.IsGoalDep(id) {
-			if g, err := s.Goal(id); err != nil || g.Status == "done" {
-				continue
-			}
 			ts, _ := s.Tasks(id, "")
 			for _, t := range ts {
-				if t.Status != "done" && t.Status != "cancelled" {
-					queue = append(queue, t.ID)
-				}
+				queue = append(queue, t.ID)
 			}
-		} else if t, err := s.Task(id); err == nil { // a done or cancelled task can be reopened, so its deps still count
+		} else if t, err := s.Task(id); err == nil {
 			var next []string
 			_ = json.Unmarshal([]byte(t.DependsOn), &next)
 			queue = append(queue, next...)

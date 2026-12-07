@@ -99,4 +99,14 @@ func TestGoalDependsUnknown(t *testing.T) {
 	if _, err := ParseDepends(s, bucket); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "never done") {
 		t.Errorf("parse of the recurring release goal %s: %v", bucket, err)
 	}
+	mixed, err := s.NewGoal("www", "Releases", "release builds", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTask(mixed, "zz-test coding work", "spec", "1. works - cmd:true => exit 0", "todo", "[]", 1); err != nil {
+		t.Fatal(err)
+	}
+	if deps, err := ParseDepends(s, mixed); err != nil || !slices.Equal(deps, []string{mixed}) {
+		t.Errorf("parse of a mixed Releases goal %s, which the planner closes: %q %v", mixed, deps, err)
+	}
 }
