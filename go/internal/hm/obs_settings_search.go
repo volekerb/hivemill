@@ -82,7 +82,7 @@ func settingsIndex() []settingHit {
 		row(rv, "/settings/review#rv-timing", "CI and merge timing", d.key, d.name, d.help)
 	}
 
-	const mc = "Machines & environments"
+	const mc = "Machines"
 	sec(mc, "/settings/machines#cap-h", "Capacity", "")
 	for _, k := range machineCapKeys(true) {
 		t := machineCapText[k]
@@ -94,8 +94,8 @@ func settingsIndex() []settingHit {
 	sec("Skills & plugins", "/settings/skills#sk-h", "Third-party skills", "Registered skills, their pins and install commands.")
 	sec("Skills & plugins", "/settings/skills#rp-h", "Role plugins", "")
 	sec("Skills & plugins", "/settings/skills#kp-h", "Kit plugins", "")
-	sec("Connectors / MCP", "/settings/mcp#mr-h", "Servers per role", "MCP servers each role's sessions get.")
-	sec("Connectors / MCP", "/settings/mcp#ms-h", "Configured servers", "")
+	sec("Connectors / MCP", "/settings/mcp#mr-h", "Effective session configuration", "Loaded MCP servers and role connector settings.")
+	sec("Connectors / MCP", "/settings/mcp#ms-h", "Declared servers (inactive)", "Declared MCP servers are not loaded into sessions.")
 
 	const gr = "Guardrails"
 	sec(gr, "/settings/guardrails#g-modes", "Permission mode per role", "")

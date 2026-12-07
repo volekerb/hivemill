@@ -17,6 +17,7 @@ type ObsUsageRead struct {
 	AgeSec     int64  `json:"age_sec"`
 	Refreshing bool   `json:"refreshing"`
 	Failed     bool   `json:"failed"`
+	gen        uint64 // obsServer.usageGen when this status was read: which published scan the costs come from
 }
 
 func (u ObsUsageRead) Note() string {
@@ -130,6 +131,7 @@ func (s *obsServer) usages(ids []string) (map[string]SessUsage, ObsUsageRead) {
 			}
 		}
 		s.priceAttempt, s.priceFailed = time.Now(), err != nil
+		s.usageGen++ // a cached summary built from the earlier state is now stale, after a failure too
 		if err == nil {
 			s.usage, s.priced = usage, s.priceAttempt
 		} else {
@@ -163,7 +165,7 @@ func (s *obsServer) usages(ids []string) (map[string]SessUsage, ObsUsageRead) {
 			s.pricing = nil
 		}()
 	}
-	status := ObsUsageRead{Refreshing: s.pricing != nil, Failed: s.priceFailed}
+	status := ObsUsageRead{Refreshing: s.pricing != nil, Failed: s.priceFailed, gen: s.usageGen}
 	if !s.priced.IsZero() {
 		status.At = s.priced.UTC().Format(time.RFC3339)
 		status.AgeSec = max(0, int64(time.Since(s.priced).Seconds()))

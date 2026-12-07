@@ -1,18 +1,25 @@
 {{define "settings"}}{{with .Console}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{$tab := .Tab}}
-{{if ne .Tab "login"}}<div class="phead">
-<nav class="seg" aria-label="Settings">{{range .Tabs}}<a href="/settings/{{index . 0}}"{{if eq (index . 0) $tab}} aria-current="true"{{end}}>{{index . 1}}</a>{{end}}</nav>
-{{if ne .Tab "models"}}<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings"><label for="set-q">Search settings</label><input type="search" id="set-q" name="q" value="{{with .Search}}{{.Query}}{{end}}" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="set-q-help"><button type="submit" class="btn">Search</button><span id="set-q-help" class="vh">Finds settings on every settings page by key, name or description.</span></form>{{end}}
-{{if eq .Tab "models"}}<p class="session">Read-only model catalog. Change model and effort settings on <a href="/settings/agents">Agents</a>.</p>
-{{end}}{{if $signed}}<p>Signed in on this browser for up to 12 hours. Every change is logged.</p>
+{{if ne .Tab "login"}}<div class="phead set-context">
+<div class="set-tools">
+<details class="set-categories"><summary>{{if eq $tab "search"}}Settings{{else}}{{range .Tabs}}{{if eq (index . 0) $tab}}{{index . 1}}{{end}}{{end}}{{end}} · Categories</summary>
+<nav class="set-category-links" aria-label="Settings categories">{{range .Tabs}}<a href="/settings/{{index . 0}}"{{if eq (index . 0) $tab}} aria-current="true"{{end}}>{{index . 1}}</a>{{end}}</nav>
+</details>
+<details class="set-account"><summary>{{if $signed}}Signed in · Account{{else}}Read only · Sign in{{end}}</summary>
+{{if $signed}}<p>Signed in on this browser for up to 12 hours. Every change is logged.</p>
 <form class="acts" method="post" action="/settings/logout"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn">Sign out</button></form>
 {{else}}<p class="session">Read-only without sign-in. To change settings, run <code>hivemill console login</code> on the factory's machine and open the link it prints.</p>
-{{end}}</div>{{end}}
+{{end}}</details>
+</div>
+<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings"><label for="set-q">Search settings</label><input type="search" id="set-q" name="q" value="{{with .Search}}{{.Query}}{{end}}" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="set-q-help"><button type="submit" class="btn">Search</button><span id="set-q-help" class="vh">Finds settings on every settings page by key, name or description.</span></form>
+{{if eq .Tab "models"}}<p class="session">Read-only model catalog. Change model and effort settings on <a href="/settings/agents">Agents</a>.</p>{{end}}
+</div>{{end}}
 {{with .Saved}}<p class="flash ok" role="status"><i class="dot"></i>{{.}}</p>{{end}}
 {{if .Errs}}<div class="flash bad errsum" role="alert"><p>{{if not .Saved}}Nothing was saved. {{end}}Fix {{if eq (len .Errs) 1}}this value{{else}}these {{len .Errs}} values{{end}}:</p><ul>{{range .Errs}}<li><a href="#f-{{.Key}}">{{.Name}}: {{.Err}}</a></li>{{end}}</ul></div>{{end}}
 
 {{if eq .Tab "login"}}<div class="flash bad" role="alert"><p>{{.LoginErr}}. Run <code>hivemill console login</code> on the factory's machine for a new link. Each link works once, for 10 minutes. <a href="/">Back to Home</a></p></div>{{end}}
 
 {{if eq .Tab "limits"}}
+<p class="note"><a href="/limits">Usage and defaults</a> shows current readings and command-line equivalents.</p>
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}</a>{{end}}</nav>
 {{range .Groups}}{{$edit := and $signed (not .Reserved)}}<section aria-labelledby="lim-{{.ID}}">
 <h2 id="lim-{{.ID}}">{{.Name}}{{if .Reserved}} <span class="src locked">owner</span>{{end}}</h2>
