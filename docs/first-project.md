@@ -85,7 +85,8 @@ hivemill config projects
 The list should show the project ID, repository, checkout, base and exact gate.
 Registration does not add the ID to the enabled `projects` configuration. Leave
 the new project off while preparing its first task. If the ID already exists,
-inspect its recorded values; do not assume that `project add` updated it.
+inspect its recorded values; do not assume that `project add` updated it. To change
+only the gate of an existing project, use `hivemill project gate ID --gate CMD`.
 
 ## File the first goal and task
 
