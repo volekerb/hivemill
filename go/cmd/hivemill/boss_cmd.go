@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -153,13 +152,18 @@ func ownerWordsFit(args []string, words string) string {
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 			if args[1] == "checks" {
-				// --clear=VALUE is refused: the verb is chosen from the bare flag, so its value cannot turn a clear into a set
+				// the verb is chosen from the flags as `project checks` itself parses them, so "--check --clear" (a check
+				// named "--clear") or "--clear=false" cannot pass a set under words that ask to clear
+				fs := newFlags("project checks", io.Discard)
+				var checks multi
+				fs.Var(&checks, "check", "")
+				clearFlag := fs.Bool("clear", false, "")
+				parsed := fs.Parse(args[3:]) == nil && fs.NArg() == 0 && (len(checks) == 0) == *clearFlag
 				verbRe := checksSetRe
-				if slices.Contains(args, "--clear") || slices.Contains(args, "-clear") {
+				if *clearFlag {
 					verbRe = checksClearRe
 				}
-				valued := slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "clear=") })
-				ok = !valued && idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
+				ok = parsed && idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
 			}
 		}
 	case "config":

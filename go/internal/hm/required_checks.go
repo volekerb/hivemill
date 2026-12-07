@@ -158,7 +158,7 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 			continue
 		}
 		// the project gate or an earlier check may have rewritten tracked files; a tree that cannot be put back is not the head
-		if !resetTracked(at, run.Worktree) {
+		if !resetTracked(at, run.Worktree, head) {
 			out = append(out, RequiredRun{Cmd: cmd, Head: head, Note: "waits for the next stop: the tree could not be reset to the head"})
 			continue
 		}
@@ -172,7 +172,7 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		// timeout(1) exits 124, or 137 when it had to kill a check that ignored TERM; either only counts as a cut
 		// when the limit was reached
 		cut := (rc == 124 || rc == 137) && time.Since(began) >= limit-time.Second
-		_ = resetTracked(at, run.Worktree)
+		_ = resetTracked(at, run.Worktree, head)
 		switch {
 		case cut && limit < proofTimeout:
 			x.Note = fmt.Sprintf("cut short, runs again at the next stop: the gate's time in the Stop hook ran out after %ds", int(limit.Seconds()))
@@ -192,7 +192,11 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 // resetTracked puts tracked files a command rewrote (build output, codegen) back to head, so each required check runs
 // on the head and leaves it as it found it.
 // It says whether the tree is the head afterwards.
-func resetTracked(at place, wt string) bool {
+func resetTracked(at place, wt, head string) bool {
+	// a check that committed or checked out moved HEAD: a later check would run on another commit than head
+	if rc, got, _ := at.git(wt, "rev-parse", "HEAD"); rc != 0 || strings.TrimSpace(got) != head {
+		return false
+	}
 	rc, dirty, _ := at.git(wt, "status", "--porcelain", "--untracked-files=no")
 	if rc != 0 {
 		return false
