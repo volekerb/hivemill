@@ -183,6 +183,33 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 	for _, k := range keys {
 		argv = append(argv, k+"="+env[k])
 	}
+	policy, err := r.sessionCredentialPolicy(l, h.UserHome)
+	if err != nil {
+		return "", err
+	}
+	if policy != "" {
+		bin, err := SelfBinary()
+		if err != nil {
+			return "", fmt.Errorf("worker credential binary unavailable")
+		}
+		if stable != "" {
+			bin = stable
+		}
+		if l.Machine != "" {
+			bin = remoteBin(h.UserHome)
+		}
+		check := append(append([]string{}, argv...), bin, "worker-credential", "session-check", policy)
+		var rc int
+		if l.Machine != "" {
+			rc, _, _ = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" && exec "+quoteAll(check))
+		} else {
+			rc, _ = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
+		}
+		if rc != 0 {
+			return "", fmt.Errorf("worker credentials unavailable: session not started")
+		}
+		argv = append(argv, bin, "worker-credential", "session", policy)
+	}
 	argv = append(argv, "claude")
 	argv = append(argv, args...)
 	script := filepath.Join(dir, l.Name+".sh")

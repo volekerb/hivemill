@@ -1,5 +1,7 @@
 # Verdict carry-over
 
+This page describes the legacy factory verdict chain. Its fix carry-over now fails closed because T-2269 removed the Python tier classifier. Native runner approval and judge carry rules are documented in [option-b-runner.md](option-b-runner.md); the legacy commands below are not native validation instructions.
+
 Reviewer and QA verdicts survive a pure `git merge origin/main`. `factory judge` accepts a PASS recorded at head X for the PR's current head Y when Y == X, or when every commit on the first-parent path from Y back to X is a pure main merge. For each such commit C:
 
 1. C has exactly two parents, and its first parent is the next commit on the path (the last step's first parent is X).
