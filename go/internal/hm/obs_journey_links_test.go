@@ -42,7 +42,7 @@ func TestObsJourneyQuestionLinksReachTheExactInboxRow(t *testing.T) {
 
 func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 	const pr = "https://github.com/demo/app/pull/42"
-	sum := Summary{API: ObsAPI, Runner: RunnerInfo{Label: "Workshop"}, NeedsCount: 2, NeedsYou: []Need{
+	sum := Summary{API: ObsAPI, Runner: RunnerInfo{ID: "r-workshop", Label: "Workshop"}, NeedsCount: 2, NeedsYou: []Need{
 		{Kind: "question", Ask: 42, Href: "/#ask-42", PR: pr, Act: true},
 		{Kind: "failed", Task: "T-2", Key: "box-a/T-2", Href: "/task?k=box-a%2FT-2", PR: pr},
 		{Kind: "held", Task: "T-3", Key: "box-a/T-3", Href: pr, PR: pr, Act: true},
@@ -68,16 +68,16 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 		t.Fatalf("hub status %d", code)
 	}
 	for _, want := range []string{
-		`<td><a href="` + peer.URL + `/#ask-42">question</a> · <a href="` + pr + `" rel="noreferrer">PR</a></td>`,
-		`<td><a href="` + peer.URL + `/task?k=box-a%2FT-2">trace</a> · <a href="` + pr + `" rel="noreferrer">PR</a></td>`,
-		`<td><a href="` + pr + `">PR</a></td>`,
-		`<td><a href="` + peer.URL + `/">factory</a></td>`,
+		`<a class="btn" href="` + peer.URL + `/#ask-42">Open question</a><a href="` + pr + `" rel="noreferrer">Open PR</a>`,
+		`<a class="btn" href="` + peer.URL + `/task?k=box-a%2FT-2">Open task</a><a href="` + pr + `" rel="noreferrer">Open PR</a>`,
+		`<a class="btn" href="` + pr + `">Open PR</a>`,
+		`<a class="btn" href="` + peer.URL + `/">Open factory</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("hub action missing %s", want)
 		}
 	}
-	for _, wrong := range []string{`/#ask-42">PR</a>`, `/task?k=box-a%2FT-2">PR</a>`} {
+	for _, wrong := range []string{`/#ask-42">Open PR</a>`, `/task?k=box-a%2FT-2">Open PR</a>`} {
 		if strings.Contains(body, wrong) {
 			t.Errorf("hub labels a local action as a PR: %s", wrong)
 		}

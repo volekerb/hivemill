@@ -38,3 +38,32 @@ separates a recorded answer from its eventual effect:
 **Reload decision status** reads the latest state explicitly. Question activity
 and the full event record remain further down the same task page. These records
 are display-only and do not enter task cost, round or timing accounting.
+
+
+## Evidence copied from another factory
+
+A copied task keeps its event summaries here and names a verified origin route
+when the configured peer cache has a fresh successful answer with one unambiguous
+coordinator name and stable runner identity. Worker names, labels, SSH source
+paths and request-supplied hosts never establish ownership. Consistent aliases
+of one identity use the first configured fresh route; missing, stale or
+conflicting identities expose an explicit unavailable-route message. The helper
+reads cached snapshots only; it performs no remote request or transcript fetch.
+
+**Open on origin factory** opens the same task and project, preserving the
+selected theme. It does not claim that a prompt or transcript still exists. The
+origin task page checks which evidence remains. Local foreign-session links say
+**View session events**; the session page does not search local transcript files,
+even if a file happens to share that session ID.
+
+If the same session ID appears in logs from multiple factories, the session view
+reports the ambiguity and refuses to open a transcript. It does not choose an
+owner from event order. This provenance flag does not change session accounting.
+
+A return link is included only when the destination's cached summary names this
+server as its hub. The destination independently validates the link against its
+configured `obs_hub_url`, the same task key or a session belonging to that task,
+and an allowlist of project/theme/view fields. It is an ordinary link, never a
+redirect. Without this mutual configuration, the destination retains its usual
+hub navigation and the browser history still holds the copied record. No remote
+write permission, authentication, redaction or task accounting rule changes.
