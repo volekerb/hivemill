@@ -277,6 +277,10 @@ func workflowDisabled(t Tools, slug, file string) bool {
 	return rc == 0 && strings.HasPrefix(strings.TrimSpace(out), "disabled")
 }
 
+// approvalWait is the hold of an approved run whose approval could not be checked on this pass; the next pass checks it
+// once more before the owner is asked again.
+const approvalWait = "hold: cannot check the owner's approval yet: "
+
 // Merge is one merge attempt of a run in state merging.
 func (r *Runner) Merge(run *Run) {
 	defer func() {
@@ -345,9 +349,8 @@ func (r *Runner) Merge(run *Run) {
 				approved, why, retry = r.limitsApproved(run, in.Head, limits)
 			}
 			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
-				const wait = "hold: cannot check the owner's approval yet: "
-				if !strings.HasPrefix(prev, wait) {
-					run.MergeHold = wait + retry.Error()
+				if !strings.HasPrefix(prev, approvalWait) {
+					run.MergeHold = approvalWait + retry.Error()
 					return
 				}
 				why = "the approval could not be checked on two passes in a row: " + retry.Error()
@@ -369,7 +372,7 @@ func (r *Runner) Merge(run *Run) {
 		if OwnerMerges(d.Why) {
 			ha := run.HeldApproval
 			r.hold(run, d.Why)
-			r.afterApproval(run, in.Head, ha, d.Why, true, false)
+			r.afterApproval(run, in.Head, ha, d.Why, true, tierHoldReason(d.Why)) // a tier approval of the new head helps
 			return
 		}
 		r.fail(run, "merge blocked: "+d.Why)
@@ -378,7 +381,11 @@ func (r *Runner) Merge(run *Run) {
 		// head (run.Head, or one whose push reported a failure but landed: only a main merge of the approved head) that
 		// lost its carried verdict keeps the approval, which a merge carries over as usual
 		if ha := run.HeldApproval; ha != nil && in.Head != run.Head {
-			if ok, err := r.mainMergeOnly(run, ha.Head, in.Head); err != nil || !ok {
+			if ok, err := r.mainMergeOnly(run, ha.Head, in.Head); !ok {
+				if err != nil && !strings.HasPrefix(prev, approvalWait) { // a passing failure: one more pass
+					run.MergeHold = approvalWait + err.Error()
+					return
+				}
 				r.retireApproval(run, in.Head, ha)
 			}
 		}
@@ -842,7 +849,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		return rc == 0, nil
 	}
 	if rc, out, _ := g(wt, "rev-parse", "--is-bare-repository"); rc != 0 || (out != "true" && out != "false") {
-		return false, nil // no clone to compare in
+		return false, fmt.Errorf("no clone to compare in") // the check could not run
 	}
 	if rc, _, errs := g(wt, "fetch", "-q", "origin", branch, run.Branch); rc != 0 {
 		return false, fmt.Errorf("git fetch: %s", firstLine(errs))
