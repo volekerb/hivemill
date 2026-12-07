@@ -2,6 +2,7 @@ package hm
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,6 +209,10 @@ func lintRejectsRunnableProse(t *testing.T) {
 		"merge refused, review needed",
 		"pnpm test 'unclosed",
 	} {
+		if _, err := exec.LookPath("bash"); err != nil && !strings.HasPrefix(proof, "TestBoss") && !strings.Contains(proof, ",") &&
+			!strings.HasPrefix(proof, "Boss") {
+			continue // a syntax error is found by bash -n
+		}
 		for _, repo := range []string{goRepo(t), pyRepo(t), ""} {
 			if p := RunnableTestProblems("1. x - cmd:true => 0\n2. y - test:"+proof, repo); len(p) != 1 ||
 				!strings.HasPrefix(p[0], "criterion 2: ") {
@@ -219,7 +224,9 @@ func lintRejectsRunnableProse(t *testing.T) {
 
 func TestLintKeepsRunnerTestProof(t *testing.T) {
 	for _, proof := range []string{"pnpm test", "pnpm --filter web test", "npm run test -- --run", "tests/test_x.py",
-		"./scripts/test.sh --all", "CI=1 pnpm test"} {
+		"./scripts/test.sh --all", "CI=1 pnpm test", "go test ./internal/hm/ -run 'Test(Lint|Gate)'", "(cd web && pnpm test)",
+		"go test $(go list ./internal/...)", "Rscript tests/run.R", "[ -x build/app ] && build/app --selftest",
+		"$PYTHON -m pytest tests/", "make test SUITES=unit,"} {
 		if p := RunnableTestProblems("1. x - test:"+proof, goRepo(t)); len(p) != 0 {
 			t.Errorf("%q: %v", proof, p)
 		}

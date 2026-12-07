@@ -162,11 +162,11 @@ func proseTestProof(proof string) bool {
 func RunnableTestProblems(acceptance, repo string) []string {
 	var probs []string
 	for _, c := range Criteria(acceptance) {
-		if c.Kind != "test" || c.Proof == "" || proseTestProof(c.Proof) {
+		if c.Kind != "test" || c.Proof == "" || proseTestProof(c.Proof) || wholeModuleGoTest(c.Proof) {
 			continue
 		}
-		pyTests := -1
-		if repo != "" {
+		pyTests := -1 // a checkout not on this host is unknown, not a repo without tests/
+		if st, err := os.Stat(repo); repo != "" && err == nil && st.IsDir() {
 			pyTests = 0
 			if st, err := os.Stat(filepath.Join(repo, "tests")); err == nil && st.IsDir() {
 				pyTests = 1
@@ -186,10 +186,10 @@ func TestProofProblem(proof string, pyTests bool) string {
 }
 
 // goTestNameRe is a bare Go test name, optionally with a /subtest.
-var goTestNameRe = regexp.MustCompile(`^Test\w*(?:/\S+)?$`)
+var goTestNameRe = regexp.MustCompile(`^Test\w*(?:/[\w/.-]+)?$`)
 
-// commandWordRe is a word a shell command can start with: an assignment, a path or a lower-case program name.
-var commandWordRe = regexp.MustCompile(`^(?:[A-Za-z_]\w*=\S*|[./~]\S*|[a-z0-9_][\w.+-]*)$`)
+// proseWordRe is a plain word of a sentence, with the punctuation that may follow it.
+var proseWordRe = regexp.MustCompile(`^[A-Za-z']+[,.;:]?$`)
 
 // testProofProblem is TestProofProblem with pyTests -1 when the tests/ dir is unknown.
 func testProofProblem(proof string, pyTests int) string {
@@ -203,8 +203,6 @@ func testProofProblem(proof string, pyTests int) string {
 		suggest = "use " + GoTestCmdForm(name)
 	}
 	switch {
-	case strings.ContainsAny(p, "()"):
-		return fmt.Sprintf("test:%s has parenthesised text, which the gate runs as bash -c and fails: %s", p, suggest)
 	case len(f) == 1 && strings.HasSuffix(p, ".py"):
 		return ""
 	case len(f) == 1 && pyTests == 0 && goTestNameRe.MatchString(p):
@@ -215,26 +213,37 @@ func testProofProblem(proof string, pyTests int) string {
 			"write the proof as the project's test command (test:pnpm test) or as cmd:", p)
 	case len(f) == 1:
 		return ""
-	case !commandWordRe.MatchString(f[0]) || hasProsePunct(f):
+	case proseWords(f):
 		return fmt.Sprintf("test:%s is prose, not a command, a path or a test id, so the gate cannot run it: %s", p, suggest)
 	}
 	if bash, err := exec.LookPath("bash"); err == nil {
 		if out, err := exec.Command(bash, "-n", "-c", p).CombinedOutput(); err != nil {
-			return fmt.Sprintf("test:%s is a shell syntax error when the gate runs it as bash -c (%s): %s",
-				p, truncate(strings.TrimSpace(string(out)), 80), suggest)
+			what := "is a shell syntax error"
+			if strings.ContainsAny(p, "()") {
+				what = "has parenthesised text, a shell syntax error"
+			}
+			return fmt.Sprintf("test:%s %s when the gate runs it as bash -c (%s): %s",
+				p, what, truncate(strings.TrimSpace(string(out)), 80), suggest)
 		}
 	}
 	return ""
 }
 
-// hasProsePunct reports a word that ends a clause (a trailing comma or colon), which no command word does.
-func hasProsePunct(words []string) bool {
-	for _, w := range words {
-		if len(w) > 1 && (strings.HasSuffix(w, ",") || strings.HasSuffix(w, ":")) {
-			return true
-		}
+// proseWords reports words that read as a sentence, not a command: a Go test name followed by words, or only plain
+// words that start with a capital or have a clause-ending comma. A path, flag, assignment or quote is a command.
+func proseWords(words []string) bool {
+	if goTestNameRe.MatchString(strings.TrimRight(words[0], ":,")) {
+		return true
 	}
-	return false
+	comma := false
+	for _, w := range words {
+		if !proseWordRe.MatchString(w) {
+			return false
+		}
+		comma = comma || strings.HasSuffix(w, ",")
+	}
+	first := words[0]
+	return comma || first[0] >= 'A' && first[0] <= 'Z' && strings.ToLower(first[1:]) == first[1:]
 }
 
 // GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in.
