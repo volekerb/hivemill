@@ -175,6 +175,24 @@ func needList(acts []Need, href func(key string) string) NeedList {
 	return out
 }
 
+// ownerWaiting is the owner-waiting total of one project ("" = all): the one number Home, the header and the board
+// show. It counts every open question and every held run once, so a held run and the question filed for it are one.
+// needs must be the rows before the display cut. A row without a project counts under every project.
+func ownerWaiting(needs []Need, project string) int {
+	var acts []Need
+	for _, n := range needs {
+		if n.Act && needInProject(n, project) {
+			acts = append(acts, n)
+		}
+	}
+	return needList(acts, func(string) string { return "" }).Rows
+}
+
+// needInProject says whether a page narrowed to project ("" = all) shows the row.
+func needInProject(n Need, project string) bool {
+	return project == "" || n.Project == "" || or(n.Project, NoProject) == project
+}
+
 // NeedList is the first tab's rows, with task links that keep the page's filters.
 func (p *obsPage) NeedList() NeedList {
 	if p.Head == nil {

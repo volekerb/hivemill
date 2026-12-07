@@ -272,6 +272,7 @@ type obsPage struct {
 	FlowPg     *FlowPage
 	MachPg     *MachinesPage
 	BoardPg    *Board
+	Waiting    int // /board: what waits for the owner under the page's project (ownerWaiting)
 	LimitsPg   *Limits
 	TasksPg    *TasksPage     // /tasks (obs_tasks.go)
 	GoalsPg    *GoalsPage     // /goals (obs_goals.go)
@@ -853,6 +854,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
 		p.BoardPg = s.boardReload(o, p.PFilter, obsReloadRequested(req))
 		p.includeRead(p.BoardPg.Now, p.BoardPg.readAt)
+		if sum, err := s.pageSummary(p); err == nil { // the same reading the header counts
+			p.Waiting = sum.waiting(p.PFilter)
+		}
 		if key := q.Get("t"); key != "" {
 			p.Panel = s.boardPanel(o, key)
 		}
