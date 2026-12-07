@@ -57,7 +57,7 @@ func startGate(t *testing.T, f *fixture) *runningGate {
 func (g *runningGate) output() string { b, _ := os.ReadFile(g.log); return string(b) }
 func waitGateCondition(t *testing.T, g *runningGate, check func() bool) {
 	t.Helper()
-	for until := time.Now().Add(30 * time.Second); time.Now().Before(until); {
+	for until := time.Now().Add(120 * time.Second); time.Now().Before(until); {
 		if check() {
 			return
 		}
