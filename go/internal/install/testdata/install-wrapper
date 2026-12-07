@@ -25,7 +25,10 @@ if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; t
     # Pick go as the installer does: HIVEMILL_GO alone when set; else ~/.local/bin, PATH, Homebrew on Apple
     # silicon, the go.dev tarball, Homebrew on Intel, ~/.local/go; the first that runs and is new enough.
     gobin=
-    case ${HIVEMILL_GO:-} in *[![:space:]]*) ;; *) HIVEMILL_GO= ;; esac # only blanks: unset, as FindGoAll trims it
+    # Match FindGoAll: trim surrounding whitespace, preserving spaces inside the path.
+    HIVEMILL_GO=${HIVEMILL_GO:-}
+    HIVEMILL_GO=${HIVEMILL_GO#"${HIVEMILL_GO%%[![:space:]]*}"}
+    HIVEMILL_GO=${HIVEMILL_GO%"${HIVEMILL_GO##*[![:space:]]}"}
     if [ -n "$HIVEMILL_GO" ]; then
         c=$HIVEMILL_GO
         case $c in /*) ;; *) c=$PWD/$c ;; esac

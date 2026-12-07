@@ -116,11 +116,26 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("relative HIVEMILL_GO", func(t *testing.T) {
-		home := t.TempDir()
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		log := filepath.Join(home, "go-log")
 		goBin := filepath.Join(home, "sdk", "bin", "go")
 		fakeGo(t, goBin, "go1.27.1", log)
 		rc, out, errs := run(t, home, t.TempDir(), nil, "HIVEMILL_GO=sdk/bin/go")
+		if rc != 0 || out != "installer ran\n" {
+			t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, errs)
+		}
+		built(t, log, goBin)
+	})
+
+	t.Run("padded HIVEMILL_GO", func(t *testing.T) {
+		home := t.TempDir()
+		log := filepath.Join(home, "go-log")
+		goBin := filepath.Join(home, "sdk", "bin", "go")
+		fakeGo(t, goBin, "go1.27.1", log)
+		rc, out, errs := run(t, home, t.TempDir(), nil, "HIVEMILL_GO= \t"+goBin+"\t ")
 		if rc != 0 || out != "installer ran\n" {
 			t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, errs)
 		}
