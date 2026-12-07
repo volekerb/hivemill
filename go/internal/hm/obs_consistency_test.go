@@ -56,7 +56,7 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	if !strings.Contains(quality, `aria-label="Merged without judge rejection 88%"`) || !strings.Contains(quality, ">88%</text>") {
 		t.Errorf("Quality gauge does not show 88%%:\n%s", quality)
 	}
-	_, home := obsGet(t, h, "/")
+	_, home := obsGet(t, h, "/?tab=results")
 	if !strings.Contains(home, `<span class="k">First-try merges</span><span class="v">88%</span>`) {
 		t.Errorf("Home does not show the shared 88%%:\n%s", home)
 	}
@@ -68,7 +68,7 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	}
 	// the same days on both: a range of 7 days still agrees
 	ft7 := ob.FirstTryRate(7, "")
-	_, home7 := obsGet(t, h, "/?days=7")
+	_, home7 := obsGet(t, h, "/?days=7&tab=results")
 	_, api7 := obsGet(t, h, "/api/obs/quality?days=7")
 	if err := json.Unmarshal([]byte(api7), &v); err != nil {
 		t.Fatal(err)
