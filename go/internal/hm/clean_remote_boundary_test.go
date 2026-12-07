@@ -7,7 +7,6 @@ import (
 // Native clean owns local worktrees; it must not inherit the retired Python
 // clean --remote-branch behavior. All Git operations use a temporary bare origin.
 func TestCleanPreservesRemoteRefs(t *testing.T) {
-	t.Parallel()
 	for _, merged := range []bool{false, true} {
 		name := "saved-on-origin"
 		if merged {

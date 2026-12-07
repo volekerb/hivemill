@@ -9,7 +9,6 @@ import (
 )
 
 func TestCleanMergedCloneWithoutMainObjects(t *testing.T) {
-	t.Parallel()
 	for _, extra := range []string{"none", "head", "side", "stash"} {
 		t.Run(extra, func(t *testing.T) {
 			f := newCleanFix(t)
@@ -44,7 +43,6 @@ func TestCleanMergedCloneWithoutMainObjects(t *testing.T) {
 }
 
 func TestCleanCancelledCloneWithoutPR(t *testing.T) {
-	t.Parallel()
 	for _, local := range []bool{false, true} {
 		t.Run(map[bool]string{false: "saved", true: "unsaved"}[local], func(t *testing.T) {
 			f := newCleanFix(t)
@@ -63,7 +61,6 @@ func TestCleanCancelledCloneWithoutPR(t *testing.T) {
 }
 
 func TestCleanIgnoresSymlinkedClone(t *testing.T) {
-	t.Parallel()
 	f := newCleanFix(t)
 	outside := filepath.Join(t.TempDir(), "saved-clone")
 	if err := os.Rename(f.wt, outside); err != nil {

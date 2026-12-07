@@ -6,7 +6,6 @@ import (
 )
 
 func TestCleanRejectsForgedBaseRef(t *testing.T) {
-	t.Parallel()
 	for _, side := range []bool{false, true} {
 		name := "head"
 		if side {
@@ -36,7 +35,6 @@ func TestCleanRejectsForgedBaseRef(t *testing.T) {
 }
 
 func TestCleanBaseProofRequiresExactRemoteAnswer(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, ref string
 		rc        int
