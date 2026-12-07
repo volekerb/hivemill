@@ -69,4 +69,14 @@ func TestOwnerWaitingCountAgrees(t *testing.T) {
 	scopedBoard := homeGet(c, "/board?project=app").Body.String()
 	has("board ?project=app", shellSection(t, scopedBoard, `<p class="summary">`, "</p>"), waitsLine(app)+".")
 	has("header ?project=app", scopedBoard, waitsLine(want)+" in all projects</a>")
+
+	// All factories lists a held run and its question as the one item the total counts.
+	pair := []Need{
+		{Kind: "question", Task: "T-0001", Ask: 1, Act: true, Text: "T-0001 is held for you: judge HOLD"},
+		{Kind: "held", Task: "T-0001", Act: true, Text: "owner"},
+	}
+	hub := BuildHubPage([]HubPeer{{Self: true, Summary: &Summary{API: 1, NeedsYou: pair, NeedsCount: ownerWaiting(pair, "")}}})
+	if hub.NeedsCount != 1 || len(hub.Needs) != 1 || hub.Needs[0].Kind != "held" || hub.Needs[0].Text != pair[0].Text {
+		t.Errorf("All factories: %d counted, rows %+v", hub.NeedsCount, hub.Needs)
+	}
 }
