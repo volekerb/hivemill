@@ -28,7 +28,7 @@ Write `{"head": "<sha>", "findings": []}` when the review found nothing.
 
 `evidence.json`:
 ```json
-{"criteria": [{"id": 1, "proof": "test:tests.test_x.TestY.test_z", "command": "python3 -m unittest tests.test_x.TestY.test_z", "exit_code": 0}]}
+{"criteria": [{"id": 1, "proof": "cmd: cd go && go test ./internal/hm/ -run 'TestX$' -count=1 -v | grep -c -- '--- PASS: TestX' | grep -vx 0 => exit 0", "command": "cd go && go test ./internal/hm/ -run 'TestX$' -count=1 -v | grep -c -- '--- PASS: TestX' | grep -vx 0", "exit_code": 0}, {"id": 2, "proof": "cmd: git grep -n 'old text' -- docs | wc -l | grep -x 0 => exit 0", "command": "git grep -n 'old text' -- docs | wc -l | grep -x 0", "exit_code": 0}]}
 ```
 Use the criterion numbers from the kickoff. A `manual:` criterion gets `"command": null` and a note in `"note"`.
 
