@@ -3,6 +3,8 @@ name: evidence-review
 description: Review a research report for evidence quality when the task has no PR. Use when your task is titled "Evidence review of T-x" or the spec says evidence review.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 # Evidence review
 
 There is no PR and no diff. You never write a verdict (not supported in hivemill: the judge reads PRs).

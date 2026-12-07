@@ -3,6 +3,8 @@ name: audit-scope
 description: What the pm goal audit must not redo, so it stays a paper check of records. Use when you are about to run tests, open a PR head, re-verify QA, check CI or touch git during a goal audit.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 # Audit scope: what the audit does NOT redo
 
 The audit reads records (DB, `gh pr view`, `git log`, `git show`). If you feel the need to do any of these, stop.

@@ -65,4 +65,4 @@ Values may be bare, quoted on one line, or a `>` / `|` block scalar.
 4. Run `cd go && go test ./internal/guard -run 'TestRolePlugin|TestSkillAuthoring'`.
 5. If it is a new role tree, add the expected child list in `go/internal/guard/role_plugins_test.go`.
 6. Open the PR. It goes through reviewer, QA and judge.
-7. Link the lesson it applies with `hivemill lesson link ID --pr URL`.
+7. Ask an authorized owner, director or lead to link the lesson it applies with `hivemill lesson link ID --pr URL`; a task/coder session has read-only lesson access.

@@ -3,6 +3,8 @@ name: research-plan
 description: Plan a research goal or task as researcher tasks with a brief, numbered acceptance and an evidence-review task. Use when a goal asks to research, compare, benchmark or evaluate something, or when you add a research task to a plan.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 # Research plan
 
 A research task answers questions with cited evidence. It has no PR and no code diff.

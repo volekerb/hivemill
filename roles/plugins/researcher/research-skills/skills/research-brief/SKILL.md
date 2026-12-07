@@ -3,6 +3,8 @@ name: research-brief
 description: Turn a research question into a written brief before any searching. Use when a research task starts, when the question is broad or ambiguous, or before you open the first source.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 Purpose: fix scope, method and exit criteria first, so the research stays short and answers the question that was asked.
 
 Follow these steps in order.

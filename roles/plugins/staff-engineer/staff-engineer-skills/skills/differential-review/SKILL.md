@@ -4,6 +4,8 @@ description: "Performs security-focused differential review of code changes. Ada
 allowed-tools: Read Grep Glob Bash
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 <!--
 Source: https://github.com/trailofbits/skills (plugins/differential-review) at commit 196a9073ab10d35bacf111f945e02c00b2c6883a
 Licence: CC-BY-SA-4.0, copyright Trail of Bits (see ../../LICENSE-trailofbits)
@@ -204,7 +206,7 @@ These patterns require adversarial analysis even in quick triage.
 - Claim full analysis when time-limited
 - Forget to check test coverage
 - Miss high blast radius changes
-- Write the report to a file or only to chat (deliver it in the reply)
+- Write the report to a file or give only a summary (deliver the full report in the reply)
 
 ---
 

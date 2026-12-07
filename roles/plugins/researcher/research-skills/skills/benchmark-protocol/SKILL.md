@@ -3,6 +3,8 @@ name: benchmark-protocol
 description: Run a repeatable measurement of a tool or approach with pinned versions and raw output. Use when a task asks how fast, how big or how costly something is, or to compare options by measurement.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 Purpose: numbers that someone else can reproduce from the commands in the report.
 
 Follow these steps in order.

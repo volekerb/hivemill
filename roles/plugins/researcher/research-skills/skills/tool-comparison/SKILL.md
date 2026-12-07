@@ -3,6 +3,8 @@ name: tool-comparison
 description: Compare tools, libraries or approaches against criteria fixed in advance and give an adopt, adapt or skip verdict for each. Use when a task asks which tool to use, or to compare two or more options.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 Purpose: a fair comparison where the criteria come before the candidates, and the verdict says what adoption would cost.
 
 Follow these steps in order.

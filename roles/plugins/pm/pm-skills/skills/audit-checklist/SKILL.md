@@ -3,6 +3,8 @@ name: audit-checklist
 description: The pm goal-audit checklist: what to check per task, how to trace success criteria, how to act on gaps. Use when you are the pm on an "Audit G-xxx (round n)" task.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 # Goal audit checklist (pm)
 
 ### The audit DOES
@@ -19,8 +21,7 @@ description: The pm goal-audit checklist: what to check per task, how to trace s
 
 ## Permissions (own goal only)
 
-Moved verbatim from the pm role prompt.
-"Own goal" means the goal your agent row is attached to. With no goal you are refused every lifecycle command.
+Historical PM permissions, retained as audit guidance. The PM role is not spawned by the native runner, and a session identified as PM cannot run task mutations or goal commands. Ask the owner or planner to file follow-ups; only an authorized owner or director can close a task by hand. The native goal-close command checks for open tasks, not an audit or sign-off. The legacy own-goal and non-coder rules below are review constraints, not native authorization guarantees.
 - Reopen a done task without a PR (not supported in hivemill: there is no reopen command; file a new task with `hivemill task add`). A task with a PR is never reopened; file a follow-up instead.
 - `hivemill task add --goal G …` for a follow-up (no `--follow-up-of`; name T-x in the spec): the parent must be a done task in your goal.
 - `hivemill task update T --status done` (no `--note`: task notes are not supported in hivemill, so the evidence must already be in the DB): only a NON-coder task with no PR (for example your own audit task, or a doc/decision task whose evidence is in the DB). You may NOT close a coder-role task without a PR. For such a task you reopen it or file a follow-up, and only the lead, director or owner may close it.

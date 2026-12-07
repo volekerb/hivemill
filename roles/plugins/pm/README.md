@@ -1,6 +1,6 @@
 # PM plugin
 
-`pm-skills` is loaded (via `--plugin-dir roles/plugins/pm`) only for agents with role `pm`.
+`pm-skills` was loaded (via `--plugin-dir roles/plugins/pm`) only for agents with role `pm`.
 The old spawn call passed the directory when `roles/plugins/<role>/` existed (not supported in hivemill: the pm role is not spawned).
 
 All text here is factory-authored; nothing is copied from third parties.

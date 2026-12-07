@@ -4,6 +4,8 @@ description: Scan a codebase for deepening opportunities, present them as a repo
 disable-model-invocation: true
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 <!-- Source: mattpocock/skills skills/engineering/improve-codebase-architecture @ 5beb35b040e3de97e54fa9e386d7e42d15c295c2, MIT (see ../../LICENSE-mattpocock). Modified: HTML report and CDN steps removed, output goes to the reply; grilling skill call and GLOSSARY.md/ADR file writes replaced by discussion in the reply and text proposals in the report. -->
 
 # Improve Codebase Architecture

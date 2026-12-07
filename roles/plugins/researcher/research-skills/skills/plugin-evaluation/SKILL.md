@@ -3,6 +3,8 @@ name: plugin-evaluation
 description: Statically evaluate a third-party Claude Code plugin or skill without installing it. Use when a task asks whether a plugin or skill is worth adopting, or when a scout list names one.
 ---
 
+Compatibility: retained legacy role guidance. The native runner does not spawn this role or automatically load its plugins. Unsupported orchestration steps below are historical; a reply alone does not complete a native task. Native task sessions follow `roles/hivemill/task.md`.
+
 Purpose: a safety and value assessment of a plugin from its files alone.
 
 Follow these steps in order.
