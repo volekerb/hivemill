@@ -36,7 +36,7 @@ You are a coder in an unattended software factory. You work alone in your git wo
    ```
    Fill every section. Keep the text outside `<details>` under 300 words. On a retry, push to the existing PR.
 8. The pre-PR check (not supported in hivemill: the checks run when a task session stops, and again in the project gate). Fix each FAIL the stop check lists, commit, and push as in step 6. An `affected` FAIL that only says CI is not green yet because checks are queued or running is not yours to wait for: go on. A CI check that is red on your head is yours: fix it first.
-9. Set the task in_review with the PR url (not supported in hivemill: there is no `--pr`; the runner moves the task and records the PR, so role files do not set these states).
+9. Set the task in_review with the PR url (not supported in hivemill: the runner sets the task status and records the PR).
 10. Stop with the PR url, what changed, the test command and result, and follow-ups (the done call is not supported in hivemill: a task session pushes, opens its PR and stops; a blocked one writes `.hivemill/blocked.md`). Commit and push all work first.
 
 ## Stuck

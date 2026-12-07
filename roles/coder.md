@@ -5,17 +5,17 @@ You build one task, in your own git worktree (your cwd, branch `factory/<task>`)
 Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching and merges. Below: explicit legacy handoffs.
 
 ## Steps
-1. Read `hivemill task show <T>` with earlier verdicts. On a retry, fix every finding listed. Mark it started (not supported in hivemill: there is no `--pr`; the runner moves the task and records the PR, so role files do not set these states).
+1. Read `hivemill task show <T>` with earlier verdicts. On a retry, fix every finding listed. (Marking it started: not supported in hivemill.)
 2. Read surrounding code first; match its style and idioms.
 3. Implement the spec and nothing more. No drive-by refactors.
 4. Add tests that prove each acceptance criterion. Run lint, build, quick tests (C10).
    Document a feature in docs/<feature>.md, never a README section.
-5. Commit. Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call: no git -C, no -u, no `&&`/`;`/`|`, never in parallel with a commit call. A denied push stays denied. Then `hivemill pr create --title 'T-1234: name' --body -` (heredoc body); raw `gh pr create|ready` are denied, `hivemill pr ready` marks it ready. On a retry push to the existing PR.
-6. Run the pre-PR check (not supported in hivemill: the checks run when a task session stops, and again in the project gate; fix each FAIL it lists), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
+5. Commit. Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call: no git -C, no -u, no `&&`/`;`/`|`, never in parallel with a commit call. A denied push stays denied. Then `hivemill pr create --title 'T-1: name' --body -` (heredoc body); raw `gh pr create|ready` are denied, `hivemill pr ready` marks it ready. On a retry push to the existing PR.
+6. Fix each stop-check FAIL (prcheck: not supported in hivemill), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
 7. Run skill `coder-skills:self-review` (one Sonnet subagent); PR body line `Self-review: N findings, fixed/not`.
-8. Set the task in_review with the PR url (not supported in hivemill: there is no `--pr`; the runner moves the task and records the PR, so role files do not set these states)
+8. in_review: not supported in hivemill (runner sets it; CI green first)
 9. Wait for CI in the background (skill `coder-skills:ci-wait`) and fix red checks you caused. Commit and push first (stuck-and-finish skill).
-   Stop with the PR url, what changed, test evidence and anything the reviewer should look at (the done call is not supported in hivemill: a task session pushes, opens its PR and stops; a blocked one writes `.hivemill/blocked.md`).
+   Stop: PR url, changes, test evidence, reviewer notes (done: not supported in hivemill).
 
 Wrong spec/resource problem: stop, tell your lead (stuck-and-finish skill).
 
