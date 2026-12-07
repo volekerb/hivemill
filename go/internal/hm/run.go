@@ -695,7 +695,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.RoundStart = nowISO()
-	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
+	run.LongPct, run.LongResumed, run.LongOutage = 0, "", ""
 	run.HookStarted = ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
@@ -941,6 +941,10 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		r.syncActiveTranscripts(run) // before overBudget here and the day and week caps read costs later in the pass
 	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
+		return run.State, nil
+	}
+	// before reconcile: a run past its working deadline is failed, not resumed (T-2223 was resumed 13 hours late)
+	if listed && r.workingExpired(run, time.Now()) {
 		return run.State, nil
 	}
 	if r.reconcile(run, list, listed) {

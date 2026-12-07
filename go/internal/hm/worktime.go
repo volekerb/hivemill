@@ -12,13 +12,48 @@ import (
 // workGrace is the time between the one resume at run_max_working_min and the failure.
 const workGrace = 30 * time.Minute
 
-// workingLimit watches the time a run has been in working in this round (run_max_working_min, 0 or less = off). A run
-// that leaves working (gate pass) starts over at its next round. It emits run.long_working at 50% and 100% of the limit,
-// resumes the session once at 100% and fails the run workGrace later. It returns true when it did either of the last two.
-func (r *Runner) workingLimit(run *Run, now time.Time) bool {
-	limit := cfgInt(r.Store, "run_max_working_min")
+// workDeadline is when a run in working fails as timed out: the round start plus run_max_working_min plus workGrace,
+// or workGrace after the end of the last worker outage past the limit (a disconnected worker's outage does not count).
+// It is fixed: a late runner pass, a failed send or a resumed session does not move it. ok is false when the limit is off
+// or the round start is unreadable.
+func (r *Runner) workDeadline(run *Run) (start time.Time, limit int, deadline time.Time, ok bool) {
+	limit = cfgInt(r.Store, "run_max_working_min")
 	start, err := time.Parse(time.RFC3339, run.RoundStart)
 	if limit <= 0 || err != nil || strings.EqualFold(strings.TrimSpace(r.Store.Cfg("run_max_working_min")), "off") {
+		return start, limit, time.Time{}, false
+	}
+	deadline = start.Add(time.Duration(limit)*time.Minute + workGrace)
+	if back, err := time.Parse(time.RFC3339, run.LongOutage); err == nil && back.Add(workGrace).After(deadline) {
+		deadline = back.Add(workGrace)
+	}
+	return start, limit, deadline, true
+}
+
+// workingExpired fails a run in working whose workDeadline has passed: it pushes the run branch first, so the work stays
+// on the branch and its PR, then fails the run "timed out" (failUnlessRescued, which stops the session). A session on a
+// disconnected worker is kept: it may be finishing, and its outage moves the deadline. It returns true when it failed
+// the run. The runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
+func (r *Runner) workingExpired(run *Run, now time.Time) bool {
+	start, _, deadline, ok := r.workDeadline(run)
+	if !ok || run.State != Working || now.Before(deadline) {
+		return false
+	}
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		run.LongOutage = now.Format(time.RFC3339)
+		return false
+	}
+	r.pushRunBranch(run)
+	r.failUnlessRescued(run, fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute)))
+	return true
+}
+
+// workingLimit watches the time a run has been in working in this round (run_max_working_min, 0 or less = off). A run
+// that leaves working (gate pass) starts over at its next round. It emits run.long_working at 50% and 100% of the limit,
+// resumes the session once at 100% and fails the run at workDeadline (workingExpired). It returns true when it did
+// either of the last two.
+func (r *Runner) workingLimit(run *Run, now time.Time) bool {
+	start, limit, _, ok := r.workDeadline(run)
+	if !ok {
 		return false
 	}
 	spent := now.Sub(start)
@@ -33,40 +68,22 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	if spent < full {
 		return false
 	}
-	reason := fmt.Sprintf("timed out: %d minutes in working", mins)
-	if resumed, err := time.Parse(time.RFC3339, run.LongResumed); err == nil {
-		// a disconnected worker keeps its session, which may be finishing: its grace starts over until it is back
-		if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-			run.LongResumed = now.Format(time.RFC3339)
-			return false
-		}
-		if now.Sub(resumed) < workGrace {
-			return false
-		}
-		r.failUnlessRescued(run, reason)
+	if r.workingExpired(run, now) {
 		return true
+	}
+	if run.LongResumed != "" {
+		return false
+	}
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		run.LongOutage = now.Format(time.RFC3339) // nothing can be sent to a disconnected worker; its outage moves the deadline
+		return false
 	}
 	// Not resume(): the round goes on, so its findings and review evidence stay valid.
 	text := fmt.Sprintf("You have worked %d minutes without a passing gate. Stop any wait loop, finish or report what "+
 		"blocks you.", mins)
 	if err := r.Prompt(run.Agent, text); err != nil {
-		r.printf("%s: working limit resume: %v\n", run.Task, err)
-		// The next pass tries again. The grace runs from the first failed send, not from the limit: the daemon may have
-		// been down past it. A disconnected worker keeps its session: it is never failed, and its outage does not count.
-		if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-			run.LongSendFailed = ""
-			return false
-		}
-		first, perr := time.Parse(time.RFC3339, run.LongSendFailed)
-		if perr != nil {
-			run.LongSendFailed = now.Format(time.RFC3339)
-			return false
-		}
-		if now.Sub(first) < workGrace {
-			return false
-		}
-		r.failUnlessRescued(run, reason)
-		return true
+		r.printf("%s: working limit resume: %v\n", run.Task, err) // the next pass tries again; the deadline stays
+		return false
 	}
 	run.LongResumed = now.Format(time.RFC3339)
 	// the message is new work: a quick answer must not read as 15 minutes idle, nor an earlier idle nudge fail it as
@@ -75,6 +92,17 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	r.recordPrompt(run, "task", "resume", text)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-resume", text)
 	return true
+}
+
+// pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
+// the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going.
+func (r *Runner) pushRunBranch(run *Run) {
+	if run.Worktree == "" || run.Branch == "" {
+		return
+	}
+	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {
+		r.printf("%s: push %s before the stop: %s\n", run.Task, run.Branch, firstLine(errs))
+	}
 }
 
 // deadDeps lists the dependencies of t that can never be done, as id -> "cancelled" or "failed", in the order of the

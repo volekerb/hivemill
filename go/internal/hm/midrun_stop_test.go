@@ -1,0 +1,149 @@
+package hm
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// stopCalls records the git pushes and hc kills of a runner in order, so a test can see the branch pushed before the
+// session is stopped. hc lists the agent as live while alive is true.
+func stopCalls(r *Runner, agent string, alive *bool) *[]string {
+	var calls []string
+	git, hc := r.Tools.Git, r.Tools.HC
+	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "push" {
+			calls = append(calls, "push "+strings.Join(args[1:], " "))
+			return 0, "", ""
+		}
+		return git(repo, args...)
+	}
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		switch args[0] {
+		case "kill", "send", "run", "new", "resume":
+			calls = append(calls, args[0]+" "+args[1])
+		case "ls":
+			if *alive {
+				return 0, `{"terminals": [{"name": "` + agent + `", "state": "live", "status": "working"}]}`, ""
+			}
+		}
+		return hc(args...)
+	}
+	return &calls
+}
+
+func liveList(agent string) []Terminal {
+	return []Terminal{{Name: agent, State: "live", Status: "working"}}
+}
+
+// A run whose task spend across attempts passes task_budget_usd mid-run: branch pushed, session stopped, run FAIL budget.
+func TestTaskBudgetStopsRunMidRun(t *testing.T) {
+	r, s, run := spentBeforeRetry(t) // an earlier attempt's session already cost more than $1
+	before := SessionCosts(r.Env.UserHome, []string{"previous"})["previous"]
+	// the cap sits above the earlier attempt's spend: this attempt starts under it
+	if err := s.SetCfg("task_budget_usd", fmt.Sprintf("%.2f", before+1)); err != nil {
+		t.Fatal(err)
+	}
+	run.Agent, run.Worktree, run.Branch, run.Round = "zz-test-agent", t.TempDir(), "factory/t-0001", 1
+	run.RoundStart = time.Now().Format(time.RFC3339)
+	putRuns(t, s, run)
+	alive := true
+	calls := stopCalls(r, run.Agent, &alive)
+
+	if st, err := r.Advance(run.Task, liveList(run.Agent), true); err != nil || st != Working || len(*calls) != 0 {
+		t.Fatalf("under the cap: %s %v %v", st, err, *calls)
+	}
+	// this attempt's session spends: the task's sum crosses the cap while the run is working
+	if err := s.AddSession(Session{SID: "current", Task: run.Task, Role: "task", Agent: run.Agent,
+		Started: time.Now().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(r.Env.UserHome, ".claude", "projects", "fixture")
+	if err := os.WriteFile(filepath.Join(dir, "current.jsonl"), []byte(`{"type":"assistant","timestamp":"2026-12-07T10:00:00Z","requestId":"r2","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":10,"output_tokens":1000000}}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.Advance(run.Task, liveList(run.Agent), true)
+	if err != nil || st != Failed {
+		t.Fatalf("over the cap: %s %v", st, err)
+	}
+	got, _ := s.Run(run.Task)
+	if got.State != Failed || !strings.HasPrefix(got.FailReason, "budget: ") ||
+		!strings.Contains(got.FailReason, "over task_budget_usd") {
+		t.Fatalf("run: %s %q", got.State, got.FailReason)
+	}
+	if len(*calls) < 2 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
+		t.Fatalf("want the push, then the kill: %v", *calls)
+	}
+}
+
+// T-2223: the runner made no pass for 13 hours while the run was in working; when it came back it resumed the lost
+// session, then sent the limit message and waited a new grace, so the run failed at 814 minutes instead of at the limit
+// plus the grace. Now the deadline is fixed: the run fails at the limit plus the grace, branch pushed first, and a run
+// found past it is failed without being resumed.
+func TestRunMaxWorkingT2223(t *testing.T) {
+	r, s := testRunner(t, "") // the default limit: 120 minutes
+	now := time.Now()
+	limit := 120*time.Minute + workGrace
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
+		Resumes: 1, Worktree: t.TempDir(), Branch: "factory/t-0001",
+		RoundStart: now.Add(-limit + 2*time.Minute).Format(time.RFC3339)}
+	putRuns(t, s, run)
+	alive := true
+	calls := stopCalls(r, run.Agent, &alive)
+
+	// just inside the deadline: the one message, no stop
+	if st, err := r.Advance(run.Task, liveList(run.Agent), true); err != nil || st != Working {
+		t.Fatalf("inside the deadline: %s %v %v", st, err, *calls)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "send zz-test-agent" {
+		t.Fatalf("want the limit message: %v", *calls)
+	}
+	// a relaunched session (reconcile clears LongResumed) gets no new grace
+	got, _ := s.Run(run.Task)
+	got.LongResumed = ""
+	got.RoundStart = now.Add(-limit).Format(time.RFC3339)
+	putRuns(t, s, got)
+	*calls = nil
+	if st, err := r.Advance(run.Task, liveList(run.Agent), true); err != nil || st != Failed {
+		t.Fatalf("at the deadline: %s %v %v", st, err, *calls)
+	}
+	got, _ = s.Run(run.Task)
+	if !strings.HasPrefix(got.FailReason, "timed out: 150 minutes in working") {
+		t.Fatalf("reason: %q", got.FailReason)
+	}
+	if len(*calls) < 2 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
+		t.Fatalf("want the push, then the kill: %v", *calls)
+	}
+
+	// the T-2223 shape: 783 minutes in working, the session lost while the runner was down. The run fails at once: no
+	// resume of the lost session, no message, no new grace.
+	run.RoundStart, run.State, run.LongPct, run.LongResumed = now.Add(-783*time.Minute).Format(time.RFC3339), Working, 0, ""
+	run.FailReason, run.Outcome = "", ""
+	putRuns(t, s, run)
+	alive, *calls = false, nil
+	if st, err := r.Advance(run.Task, nil, true); err != nil || st != Failed {
+		t.Fatalf("T-2223 shape: %s %v %v", st, err, *calls)
+	}
+	got, _ = s.Run(run.Task)
+	if !strings.HasPrefix(got.FailReason, "timed out: 783 minutes in working") || got.Resumes != 1 {
+		t.Fatalf("run: %q resumes %d", got.FailReason, got.Resumes)
+	}
+	if len(*calls) == 0 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" {
+		t.Fatalf("want the push first: %v", *calls)
+	}
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "send") || strings.HasPrefix(c, "run") || strings.HasPrefix(c, "new") {
+			t.Fatalf("resumed or messaged a run past its deadline: %v", *calls)
+		}
+	}
+}
+
+func TestRunMaxWorkingDefaultIs120(t *testing.T) {
+	_, s := testRunner(t, "")
+	if got := s.Cfg("run_max_working_min"); got != "120" {
+		t.Fatalf("run_max_working_min default %q, want 120", got)
+	}
+}
