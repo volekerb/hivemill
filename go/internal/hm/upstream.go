@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"factory/go/internal/shlex"
 )
@@ -112,6 +113,10 @@ func (r *Runner) UpstreamAdd(t UpstreamTask) (string, error) {
 	title := strings.TrimSpace(t.Title)
 	if title == "" || strings.ContainsAny(title, "\r\n") || strings.TrimSpace(t.Spec) == "" {
 		return "", fmt.Errorf("%w: a task needs a one-line title and a spec", ErrRefused)
+	}
+	// `upstream serve` rebuilds the command from its text, so a byte that is not UTF-8 would not survive
+	if !utf8.ValidString(title) || !utf8.ValidString(t.Acceptance) {
+		return "", fmt.Errorf("%w: the title and the criteria must be UTF-8", ErrRefused)
 	}
 	if probs := FilingProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: the criteria fail the spec gate:\n  - %s", ErrRefused, strings.Join(probs, "\n  - "))

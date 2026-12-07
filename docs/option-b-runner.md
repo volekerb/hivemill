@@ -183,7 +183,8 @@ command="hivemill upstream serve",restrict ssh-ed25519 KEY
 
 - `upstream serve` reads `SSH_ORIGINAL_COMMAND` and runs it only when it is byte for byte what `upstream add` or `upstream status` sends: `task add` with those flags alone (the spec on stdin) or `task show T-NNNN`. No shell reads the command. Anything else, an interactive login included, exits non-zero with one line on stderr.
 - The FACTORY_HOME in the filer's `config upstream` must be spelled exactly as the serving one: `FACTORY_HOME` of the forced command, else `~/factory`. For another home, use `command="FACTORY_HOME=/path/to/factory-home hivemill upstream serve"`.
-- A forced command may get a short `PATH`: if `hivemill` is not found, give its absolute path in `command=`.
+- sshd starts the forced command with a short `PATH`, often without `~/.local/bin`. If `upstream add` is refused with exit 127, give the binary's absolute path: `command="/path/to/hivemill upstream serve"`.
+- The key must be on the machine that holds the factory database: a worker that forwards to a coordinator drops `SSH_ORIGINAL_COMMAND`, and every call is refused.
 - The two runners must agree on the form of the command, so update both when it changes.
 
 ## Running it
