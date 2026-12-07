@@ -58,7 +58,7 @@ chmod 700 "$4"
 			}
 			write(filepath.Join(bin, "go"), goStub)
 			cmd := exec.Command("/bin/sh", entry, "one argument", "--check")
-			cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "HOME="+root, "TMPDIR="+tmp, "GOWORK=invalid", "GOFLAGS=-invalid")
+			cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "HOME="+root, "HIVEMILL_GO=", "TMPDIR="+tmp, "GOWORK=invalid", "GOFLAGS=-invalid")
 			out, err := cmd.CombinedOutput()
 			want := 17
 			if mode == "packaged" {
