@@ -48,7 +48,9 @@ func (r *Runner) holdGateTimeout(run *Run) {
 		run.PRURL = r.openPR(run) // checkHeld follows the PR
 	}
 	r.postLocalCI(run)
+	ha := run.HeldApproval
 	r.hold(run, why)
+	r.afterApproval(run, run.LocalCI.Head, ha, why, false, false)
 	if s, err := r.sq(); err == nil {
 		r.fileHeldAsk(s, run, why)
 	}
