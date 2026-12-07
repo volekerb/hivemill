@@ -573,15 +573,15 @@ func (r *Runner) approveHeld(run *Run, head string) {
 			}
 			if !ok {
 				if err == nil {
-					r.printf("%s: head %.12s is not only a main merge of the approved %.12s with the same own diff, asking again\n", run.Task, head, a.ApprovedHead)
+					r.printf("%s: head %.12s is not shown to be only a main merge of the approved %.12s with the same own diff, asking again\n", run.Task, head, a.ApprovedHead)
 				}
 				drifted = append(drifted, a)
 				continue
 			}
 			// the answer now approves the head it carried to, so the task page shows it as the approval being merged
 			if err := s.CarryApproval(a.ID, a.ApprovedHead, head); err != nil {
-				r.printf("%s: %v\n", run.Task, err)
-				return
+				r.printf("%s: %v\n", run.Task, err) // the answer changed meanwhile: the next pass looks at it again
+				continue
 			}
 			carried = a.ApprovedHead
 		}
@@ -591,6 +591,11 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		}
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, "pass", why, a.AnsweredBy); err != nil {
 			r.printf("%s: %v\n", run.Task, err)
+			if carried != "" { // the run stays held: the answer goes back to the head it was given for
+				if err := s.CarryApproval(a.ID, head, carried); err != nil {
+					r.printf("%s: %v\n", run.Task, err)
+				}
+			}
 			return
 		}
 		if tierHold {
