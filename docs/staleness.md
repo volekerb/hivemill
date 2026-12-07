@@ -75,7 +75,7 @@ skips none: the merge gate (T-0152 STALE-ONLY, CI green, verdict carry-over) is 
 
 ## stale_policy (G-022, T-1000)
 
-Config key `stale_policy` (`behind_ok` default, `strict` = rollback); details in `stale-policy.md` (since removed). With
+Config key `stale_policy` (`behind_ok` default, `strict` = rollback); what the runner does with it: [option-b-runner.md](option-b-runner.md). With
 `behind_ok` and GitHub's `required_status_checks.strict == false`, a clean BEHIND head is merged by `factory judge --merge`
 and the mechanical merger without a refresh, so the J4 "origin/main is an ancestor" rule above is waived for it. The
 verdict reason then says `merged behind main by stale_policy=behind_ok (strict=false on GitHub); tests.yml unchanged on

@@ -57,7 +57,7 @@ file name. In order, it:
 
 ## Evidence mode (`--evidence`)
 
-For design reviews (G-015 SC4, `docs/web-redesign-brief.md`). `python3 ci/screenshots.py --evidence --out docs/images/before`
+For design reviews (G-015 SC4). `python3 ci/screenshots.py --evidence --out docs/images/before`
 captures 11 pages, each light and dark at desktop (1280 CSS px) and phone (390 CSS px): the seven pages above plus `task`
 (`/task/T-0010`, a task the demo seed creates), `tokens`, `resources` and `changelog` (constant `EVIDENCE_EXTRA`; `PAGES`
 is unchanged). Files are `<page>-<theme>-<device>.png`, e.g. `task-dark-phone.png`: 44 PNGs. `--out` must be a directory

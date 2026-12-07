@@ -18,6 +18,12 @@ The builder serializes on `.build.lock`, archives a pinned committed tree, publi
 
 The runner refreshes the guard's data export itself.
 
+## Go toolchain for workers
+
+The roles coder, qa and reviewer may run the toolchain by full path, `~/.local/go/bin/go` and `~/.local/go/bin/gofmt` (also written with `$HOME`). Allowed: `go build|test|vet|run|list|env|version|fmt` and `go mod verify|graph|why`; `gofmt -w` and `go fmt` only on files inside the caller's working tree or scratchpad. Allowed environment prefixes: `GOTOOLCHAIN=local`, `GOFLAGS=...`, `GOPROXY=off`, `GOCACHE=<path>`, `GOMODCACHE=<path>`, `CGO_ENABLED=0`, `PATH=~/.local/go/bin:$PATH`.
+
+Flags are a per-subcommand allow-list, default deny (`tcSubFlags` in `go/internal/guard/gotoolchain.go`). `build` and `run` take `-race -v -trimpath -tags -mod -p -buildvcs` (`build` also `-o`); `test` adds `-short -cover -failfast -json -benchmem -c -run -skip -count -timeout -bench -benchtime -cpu -parallel -shuffle -coverpkg -covermode -list -fuzz -fuzztime` and the path flags `-o -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -outputdir`; `vet` takes `-race -v -tags -mod`; `gofmt` takes `-l -d -s -e -w -r`. A word holding `$`, a backtick, `*`, `?`, `[` or `{` is refused, even when quoted. Path flags and `-C` accept a plain path inside the worktree or scratchpad only. `-mod` accepts `readonly` or `vendor`, and `mod` only with `GOPROXY=off`.
+
 ## Package layout (`go/internal/guard`)
 
 - `frontend.go`: preprocessing, heredocs, substitutions, quote masking and segmentation (uses `go/internal/shlex`).

@@ -50,6 +50,15 @@ The script downloads the release's `hivemill-install`, checks its sha256 and cac
 
 The installer runs the steps prereqs, tools, auth, clone, link, services and smoke. It refuses to run as root or inside an agent session. It clones into `FACTORY_HOME` (default `~/factory`) at the newest `vX.Y.Z` tag, builds `hivemill` and `worker-guard` into `<home>/bin`, links them into `~/.local/bin`, installs the skills listed in `kit/skills.json`, and finishes with `hivemill health`.
 
+The installer does not build the binary the worker guard hook runs. Until you do, the hook blocks every tool call of a session. On Linux, build it from your own shell, and again after every update of the checkout:
+
+```
+cd ~/factory
+bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"
+```
+
+Details: [worker-guard-go.md](worker-guard-go.md#build).
+
 Options worth knowing (`hivemill-install --help` lists all of them):
 
 - `--ref`, `--repo-url`: what to install and from where.

@@ -1,7 +1,5 @@
 # Testing policy: native Go validation
 
-> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
-
 The active tests workflow and remote gate run Go checks. The earlier local-fast,
 Python-full policy is historical; it is not the native runner's validation contract.
 Legacy Python helpers remain only while their remaining callers are migrated.
