@@ -1947,6 +1947,6 @@ is a Python shebang anywhere in the repository, `ci/` and `docs/` included.
 does not cover it.
 
 `TestNoPythonInRepo` in `go/internal/citools/langshare` keeps it so: it lists
-the tracked files at the repository root and fails on any `*.py` name or
+the tracked files at the repository root and fails on any Python extension (`.py`, `.pyi`, `.pyw`, `.pyx`, the same set `internal/nonewpy` uses) or
 Python-shebang first line outside `roles/`. A new Python tool must be written
 in Go instead.

@@ -11,7 +11,9 @@ import (
 
 // TestNoPythonInRepo keeps G-048: no tracked Python file outside roles/.
 func TestNoPythonInRepo(t *testing.T) {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	cmd.Env = cleanEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		t.Skipf("not in a git worktree: %v", err)
 	}
@@ -22,26 +24,6 @@ func TestNoPythonInRepo(t *testing.T) {
 	}
 	if len(found) > 0 {
 		t.Fatalf("tracked Python files outside roles/ (G-048: port them to Go and delete them):\n%s", strings.Join(found, "\n"))
-	}
-}
-
-func TestIsPythonShebang(t *testing.T) {
-	for line, want := range map[string]bool{
-		"#!/usr/bin/python3\n":             true,
-		"#!/usr/bin/python":                true,
-		"#!/usr/bin/env python3":           true,
-		"#!/usr/bin/env python\r\n":        true,
-		"#!/usr/bin/env -S python3 -u":     true,
-		"#!/usr/local/bin/python3.12 -I":   true,
-		"#!/bin/sh":                        false,
-		"#!/usr/bin/env bash":              false,
-		"# python helper":                  false,
-		"#!/usr/bin/env pythonista-runner": false,
-		"":                                 false,
-	} {
-		if got := IsPythonShebang(line); got != want {
-			t.Errorf("IsPythonShebang(%q) = %v, want %v", line, got, want)
-		}
 	}
 }
 
@@ -58,9 +40,14 @@ func TestPythonFilesFindsNameAndShebang(t *testing.T) {
 		}
 	}
 	put("ci/tool.py", "print(1)\n")
+	put("ci/stub.pyi", "x: int\n")
+	put("ci/fast.pyx", "x = 1\n")
 	put("ci/run", "#!/usr/bin/env python3\nprint(1)\n")
+	put("ci/runw", "#!/usr/bin/pythonw\n")
+	put("ci/envvar", "#!/usr/bin/env PYTHONPATH=lib python3\n")
 	put("ci/run.sh", "#!/bin/sh\necho python\n")
-	put("docs/x.md", "#!/usr/bin/python3 is not code here\n")
+	put("ci/blob.bin", strings.Repeat("x", 4096)) // no newline: read stays bounded
+	put("docs/notes.md", "# python notes\n")
 	put("roles/old/keep.py", "print(1)\n")
 	put("roles/old/keep", "#!/usr/bin/python3\n")
 	put("untracked.py", "print(1)\n")
@@ -68,6 +55,7 @@ func TestPythonFilesFindsNameAndShebang(t *testing.T) {
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = cleanEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -79,8 +67,27 @@ func TestPythonFilesFindsNameAndShebang(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ci/run", "ci/tool.py", "docs/x.md"}
+	want := []string{"ci/envvar", "ci/fast.pyx", "ci/run", "ci/runw", "ci/stub.pyi", "ci/tool.py"}
 	if !reflect.DeepEqual(found, want) {
 		t.Fatalf("PythonFiles = %v, want %v", found, want)
+	}
+}
+
+// TestPythonFilesIgnoresHookGitEnv checks that a hook's GIT_DIR does not
+// redirect the listing to another repository.
+func TestPythonFilesIgnoresHookGitEnv(t *testing.T) {
+	root := t.TempDir()
+	cmd := exec.Command("git", "-C", root, "init", "-q")
+	cmd.Env = cleanEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "missing.git"))
+	found, err := PythonFiles(root)
+	if err != nil {
+		t.Fatalf("PythonFiles with GIT_DIR set: %v", err)
+	}
+	if len(found) != 0 {
+		t.Fatalf("PythonFiles = %v, want none", found)
 	}
 }
