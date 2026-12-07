@@ -13,6 +13,10 @@ import (
 func notRunFixture(t *testing.T, body string) (*Runner, *SQLite, *Run) {
 	t.Helper()
 	r, s := testRunner(t, "claude-task-t-0001")
+	if _, err := s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`,
+		"1. x - cmd:true => 0\n2. lint - cmd:make lint => 0\n3. e2e - cmd:make e2e => 0"); err != nil {
+		t.Fatal(err)
+	}
 	pr, _ := json.Marshal(map[string]any{"state": "OPEN", "headRefOid": strings.Repeat("a", 40), "body": body,
 		"url": "https://github.com/zz-test/www/pull/1", "number": 1})
 	gh := r.Tools.GH
@@ -106,6 +110,13 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"```\n// a criterion that was not run holds the run\n```",
 		"8. manual: owner opens the console => not run here, reviewer checks",
 		"Acceptance criterion 8 not run: the reviewer opens the console",
+		"Criterion 3 will be skipped on docs-only PRs",
+		"The required check can be skipped for docs-only PRs",
+		"Criterion 3 passed, nothing was skipped",
+		"Criterion 3 needs no network, skipped: nothing",
+		"The required check is skipped (path filter) for docs-only PRs",
+		"Criterion 3 previously failed to run, now passes",
+		"Upstream: criterion 30 not run",
 		"<details>\n3. cmd: make e2e => 0: skipped 0 steps; passed\n</details>",
 		"",
 	}
@@ -128,6 +139,11 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"<details>\n3. Not run: guard refused the command":                          "criterion 3",
 		"<details>\n3. Skipped (guard refusal)":                                     "criterion 3",
 		"Criterion 3 failed to run":                                                 "criterion 3",
+		"Criterion 1: 40 passed, 2 skipped":                                         "criterion 1",
+		"Criterion 3: 5 tests skipped (no network)":                                 "criterion 3",
+		"Criterion 3 skipped: 2 steps need network":                                 "criterion 3",
+		"Criterion 3 is not run: go is missing":                                     "criterion 3",
+		"Criteria 8, 3 skipped: no network":                                         "criterion 3",
 		"Criterion 8 (manual) and criterion 3 not run":                              "criterion 3",
 		"Criteria 2, 3 skipped: no network":                                         "criterion 2",
 		"Criterion 3 had to be skipped (no network)":                                "criterion 3",
