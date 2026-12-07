@@ -89,7 +89,10 @@ func TestBossMerge(t *testing.T) {
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
 		}
-		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(-time.Minute))
+		asked := *c.run
+		asked.State, asked.MergeHold = Held, "tier T3 is above "+MaxMechTier+"; the owner merges"
+		c.r.fileHeldAsk(c.s, &asked, asked.MergeHold)
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now())
 		run, err := bossMerge(c)
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +103,7 @@ func TestBossMerge(t *testing.T) {
 		if _, err := bossMerge(c); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "already used") || len(c.merges) != 0 {
 			t.Fatalf("the spent message approved the new hold: %v", err)
 		}
-		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now())
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(30*time.Second))
 		if run, err = bossMerge(c); err != nil {
 			t.Fatal(err)
 		}
@@ -153,6 +156,40 @@ func TestBossMerge(t *testing.T) {
 		c.r.fileHeldAsk(c.s, c.run, c.run.MergeHold)
 		_, err := bossMerge(c)
 		refused(t, c, err, "newer than the owner's message")
+	})
+	t.Run("a hold not asked about yet takes a new message", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.s.db.Exec("DELETE FROM hm_asks"); err != nil { // the fixture's question
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now())
+		_, err := bossMerge(c)
+		refused(t, c, err, "has not been asked")
+	})
+	t.Run("a spent message answers no other question", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", now)
+		if err := c.r.useOwnerMessage(); err != nil {
+			t.Fatal(err)
+		}
+		id, err := c.r.AskAdd(Ask{Question: "another one?"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.r.Env.Actor = BossName
+		if err := c.r.AcceptOwnerWords("approved, merge it", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.r.AskClose(id, true, "approved"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("a spent message approved again: %v", err)
+		}
 	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
 		c := newLimitHold(t)

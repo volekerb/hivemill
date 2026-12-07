@@ -92,7 +92,16 @@ func (r *Runner) OwnerMergeWords(task string) string {
 			}
 		}
 	}
+	var others []Ask // "approve 12" is how the owner answers question 12: it must not merge the PR numbered 12
+	if s, err := r.sq(); err == nil {
+		others, _ = s.Asks("open")
+	}
 	for _, n := range numbers {
+		for _, a := range others {
+			if a.Task != task && strconv.FormatInt(int64(a.ID), 10) == n {
+				return "the message names number " + n + ", which is also open question #" + n
+			}
+		}
 		if !slices.Contains(own, n) {
 			return "the message names number " + n + ", which is neither the PR nor the held question of " + task
 		}
@@ -186,10 +195,26 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 	}
 	// a message typed before the hold's question was filed cannot have approved that hold
 	if at, ok := r.latestOwnerSaidAt(); ok {
-		for _, a := range open {
-			if asked, perr := time.Parse(time.RFC3339, a.Asked); a.Ref == ref && perr == nil && asked.After(at) {
-				return refuse("the hold (question #%d) is newer than the owner's message; the owner must say it again", a.ID)
+		var asked time.Time
+		var id int64
+		for _, status := range []string{"open", "answered", "withdrawn"} {
+			asks, err := s.Asks(status)
+			if err != nil {
+				return err
 			}
+			for _, a := range asks {
+				if a.Ref == ref {
+					id = int64(a.ID)
+					asked, _ = time.Parse(time.RFC3339, a.Asked)
+				}
+			}
+		}
+		if id == 0 { // no pass has asked about this hold yet: ask now, and take the owner's next message
+			r.fileHeldAsk(s, run, run.MergeHold)
+			return refuse("the owner has not been asked about this hold yet; it is asked now, the owner must say it again")
+		}
+		if asked.After(at) {
+			return refuse("the hold (question #%d) is newer than the owner's message; the owner must say it again", id)
 		}
 	}
 	if in.PRState != "OPEN" {
@@ -282,7 +307,8 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 		if a.Ref != ref {
 			continue
 		}
-		if err := r.AskClose(a.ID, true, "approved"); err != nil {
+		// not AskClose: this command has already spent the message
+		if err := r.closeAsk(a.ID, true, OwnerViaBoss(r.OwnerWords, "approved"), "owner", BossName); err != nil {
 			return err
 		}
 		r.approveHeld(run, head)

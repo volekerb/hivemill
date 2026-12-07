@@ -67,8 +67,14 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
-		// an approval recorded here spends the message: `hivemill merge` must not use it for another PR
-		spend = approves(text)
+		// an approval spends the owner's latest message, shared with `hivemill merge`: one "approved" approves one PR.
+		// An older message is not spent here: merge never takes one.
+		if id := r.latestOwnerSaidID(); approves(text) && strings.HasSuffix(id, " "+r.OwnerWordsSHA) {
+			if id == r.Store.Meta(ownerMergeUsed) {
+				return fmt.Errorf("%w: that owner message already approved a merge; the owner must say it again", ErrRefused)
+			}
+			spend = true
+		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
 	if err := r.closeAsk(id, answered, text, by, via); err != nil || !spend {
