@@ -364,7 +364,9 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 	localized := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol\nbash: -c: Zeile 1: `go test -run (^TestX)'\n"
 	banner := "Warning: Permanently added the host key\n/usr/bin/bash: -c: line 1: syntax error near unexpected token `('\n" +
 		"/usr/bin/bash: -c: line 1: `go test -run (^TestX)'\n"
-	for _, text := range []string{localized, banner} {
+	french := "bash: -c : ligne 1 : erreur de syntaxe\nbash: -c : ligne 1 : `go test -run (^TestX)'\n"
+	eval := "bash: eval: line 1: syntax error near unexpected token `('\nbash: eval: line 1: `go test -run (^TestX)'\n"
+	for _, text := range []string{localized, banner, french, eval} {
 		if !proofDidNotRun("TestX", 2, text) {
 			t.Errorf("a syntax error passed: %q", text)
 		}
@@ -372,7 +374,8 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 			t.Errorf("a syntax error passed an exit 2 expectation: %q", text)
 		}
 	}
-	if proofDidNotRun("exit 2", 2, "usage: hivemill") || proofDidNotRun("exit 127", 127, "") || proofDidNotRun("TestX", 2, "TestX") {
+	if proofDidNotRun("exit 2", 2, "usage: hivemill") || proofDidNotRun("exit 127", 127, "") || proofDidNotRun("TestX", 2, "TestX") ||
+		proofDidNotRun("usage", 2, "bash: line 1: cd: nope: No such file or directory\nusage: x\n") {
 		t.Error("a proof that ran was counted as not run")
 	}
 	// Fail-closed: a script whose own bash -c fails with exit 2 cannot be told apart from the proof's shell.
