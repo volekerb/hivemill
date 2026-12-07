@@ -1,5 +1,7 @@
 # Risk tiers (G-022 #1)
 
+Current implementation: Go `go/internal/citools/risktier` and `go/cmd/ci-risk-tier`, with rules in `ci/tier_rules.json`. The Python classifier was deleted in T-2269. The legacy `factory task tier --classify` and mechanical merge classification now refuse; manual tier raises still work. The legacy implementation and commands below are historical. See [option-b-runner.md](option-b-runner.md) for native merge policy.
+
 The commands below describe the historical Python task CLI. Current classification
 is implemented by `go/internal/citools/risktier`; run it with
 `cd go && go run ./cmd/ci-risk-tier --root .. --base origin/main`. The native runner
