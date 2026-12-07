@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -283,7 +284,8 @@ func TestSmokeIsIsolatedAndTempRemoved(t *testing.T) {
 		t.Fatal("no smoke call saw an environment")
 	}
 	env := strings.Join(smoke, "\n")
-	if strings.Contains(env, "HOME=/h") || !strings.Contains(env, "release-check-") {
+	// the outer HOME is exactly "/h": a substring test would also match an isolated HOME under a /home/... TMPDIR
+	if slices.Contains(smoke, "HOME=/h") || !strings.Contains(env, "release-check-") {
 		t.Errorf("smoke must run with an isolated HOME and FACTORY_HOME:\n%s", env)
 	}
 	for _, c := range f.calls {
