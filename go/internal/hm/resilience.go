@@ -119,6 +119,7 @@ func (r *Runner) resumeSession(run *Run, name, text string) error {
 			machine = run.Machine // except for a clone-mode run: its worktree is only there
 		}
 		kick = "The factory restarted your session after it was lost. Finish your verdict with the JSON block."
+		env = judgeEnv(run)
 	} else {
 		env = r.taskEnv(run)
 	}

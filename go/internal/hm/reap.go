@@ -29,6 +29,10 @@ const (
 
 func runMarker(run *Run) string { return fmt.Sprintf("%s/%d", run.Task, run.Round) }
 
+// judgeEnv is the environment of a judge session: only the run marker, so what the judge starts in the worktree is
+// reaped with the run.
+func judgeEnv(run *Run) map[string]string { return map[string]string{runMarkerVar: runMarker(run)} }
+
 // parseMarker splits a HIVEMILL_RUN value into its task and round.
 func parseMarker(v string) (task string, round int, ok bool) {
 	i := strings.LastIndexByte(v, '/')
@@ -165,7 +169,7 @@ func (r *Runner) reapEnded(why string) {
 // CI job starting) lands in a new <task>.groups, which the next pass reaps; a taken file left by a crash is reaped
 // with it. Each recorded group is reaped only for the marker it was recorded with: a group of an earlier round of the
 // task (that round is over) with that round's marker, a group of a later round is put back, and a line of another task
-// is dropped. The worktree scan matches only the run's own marker. In the daemon the grace runs in the background, so a
+// is dropped. The worktree scan matches a marker of the run's task with a round up to the run's (runRound). In the daemon the grace runs in the background, so a
 // process that ignores SIGTERM never holds up a pass; a command run by hand waits it out.
 func (r *Runner) reapRun(run *Run, why string) {
 	if run == nil || run.Task == "" || !reapable(run) {
@@ -383,7 +387,7 @@ func recheck(pid int, t target) string {
 }
 
 // reapTargets lists the live processes of a run: in a recorded group and carrying the exact marker that group was
-// recorded with, or with a cwd inside wt (wt "" = no cwd scan) and carrying marker. A recorded group whose leader is
+// recorded with, or with a cwd inside wt (wt "" = no cwd scan) and carrying a marker of the run (runRound). A recorded group whose leader is
 // alive with another start time than recorded is a reused id: it is skipped and named in the second result. This
 // process, its ancestors and its process group are never listed.
 func reapTargets(groups map[int]groupRec, marker, wt string) (map[int]target, []string, error) {
@@ -429,8 +433,10 @@ func reapTargets(groups map[int]groupRec, marker, wt string) (map[int]target, []
 			continue
 		}
 		c := strings.TrimSuffix(cwds[p.pid], " (deleted)")
-		if c != "" && slices.ContainsFunc(roots, func(root string) bool { return inside([]string{c}, root) }) && procMarked(p.pid, marker) {
-			out[p.pid] = target{how: "cwd", marker: marker, start: p.start}
+		if c != "" && slices.ContainsFunc(roots, func(root string) bool { return inside([]string{c}, root) }) {
+			if m := procMarker(p.pid); runRound(m, marker) {
+				out[p.pid] = target{how: "cwd", marker: m, start: p.start}
+			}
 		}
 	}
 	slices.Sort(skipped)
@@ -457,15 +463,27 @@ func lockReap(dir, task string) (func(), bool) {
 // markedEnv reports whether an environment (one entry per element) carries exactly the run marker <task>/<round>: no
 // prefix match, so T-23/1 is neither T-230/1 nor T-23/2.
 func markedEnv(env []string, marker string) bool {
-	if _, _, ok := parseMarker(marker); !ok {
-		return false
-	}
+	_, _, ok := parseMarker(marker)
+	return ok && envMarker(env) == marker
+}
+
+// envMarker is the run marker an environment carries: the first HIVEMILL_RUN entry, as getenv reads it; "" for none.
+func envMarker(env []string) string {
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok && v == marker {
-			return true
+		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok {
+			return v
 		}
 	}
-	return false
+	return ""
+}
+
+// runRound reports whether marker m is one of the run whose marker is run: the same task, parsed exactly, and a round
+// up to the run's. A task session started in round 1 and resumed for round 2 keeps its round-1 marker, so the worktree
+// scan at the run's end takes it; a later round's marker is not the run's (its own end reaps it).
+func runRound(m, run string) bool {
+	task, round, ok := parseMarker(m)
+	rtask, rround, rok := parseMarker(run)
+	return ok && rok && task == rtask && round <= rround
 }
 
 // errProcGone: the process does not exist (any more).

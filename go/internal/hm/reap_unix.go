@@ -153,19 +153,31 @@ func procCwds(procs []procInfo) map[int]string {
 // procMarked reports whether pid carries exactly the run marker <task>/<round> in its environment; false when it
 // cannot be read.
 func procMarked(pid int, marker string) bool {
+	_, _, ok := parseMarker(marker)
+	return ok && procMarker(pid) == marker
+}
+
+// procMarker is the run marker in pid's environment; "" when it has none or the environment cannot be read.
+func procMarker(pid int) string {
 	if runtime.GOOS == "linux" {
 		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
-		return err == nil && markedEnv(strings.Split(string(b), "\x00"), marker)
+		if err != nil {
+			return ""
+		}
+		return envMarker(strings.Split(string(b), "\x00"))
 	}
 	// ps -E appends the environment to the command line: read both and keep what follows the command
 	cmdline, err := psOut("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid))
 	if err != nil {
-		return false
+		return ""
 	}
 	withEnv, err := psOut("ps", "-ww", "-E", "-o", "command=", "-p", strconv.Itoa(pid))
 	cmdline, withEnv = strings.TrimRight(cmdline, "\n"), strings.TrimRight(withEnv, "\n")
 	envText, ok := strings.CutPrefix(withEnv, cmdline)
-	return err == nil && ok && markedEnv(strings.Fields(envText), marker)
+	if err != nil || !ok {
+		return ""
+	}
+	return envMarker(strings.Fields(envText))
 }
 
 func psOut(argv ...string) (string, error) {

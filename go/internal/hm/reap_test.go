@@ -375,6 +375,25 @@ func TestReapExactTaskRound(t *testing.T) {
 			t.Errorf("markedEnv(%s, %s) = %v", c.env, c.marker, got)
 		}
 	}
+	// A task session started in round 1 and resumed for round 2 keeps its round-1 marker: the run's end at round 2
+	// takes it from the worktree scan, with round 2's group; T-230 stays.
+	warm := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-23/1"))
+	r.reapRun(&Run{Task: "T-23", Round: 2, Worktree: wt, State: Merged}, "merged")
+	if !warm.ended(5*time.Second) || !later.ended(5*time.Second) {
+		t.Fatal("the end at round 2 left the round-1 session's process or round 2's group running")
+	}
+	if prefix.ended(300*time.Millisecond) || other.ended(0) {
+		t.Fatal("the reap of T-23 round 2 signalled T-230")
+	}
+	for _, c := range []struct {
+		m, run string
+		want   bool
+	}{{"T-23/1", "T-23/2", true}, {"T-23/2", "T-23/2", true}, {"T-23/3", "T-23/2", false}, {"T-230/1", "T-23/2", false},
+		{"T-23/01", "T-23/2", false}, {"", "T-23/2", false}} {
+		if got := runRound(c.m, c.run); got != c.want {
+			t.Errorf("runRound(%s, %s) = %v", c.m, c.run, got)
+		}
+	}
 }
 
 // Right before a signal the target's start time and marker are read again: a pid that names another process than the
