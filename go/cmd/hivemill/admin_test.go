@@ -583,4 +583,10 @@ func TestTaskRefileDependsOnGoalOfCancelled(t *testing.T) {
 	c.ok("task", "add", "--goal", "G-002", "--title", "tc", "--spec", "s", "--acceptance", acc)
 	c.ok("task", "cancel", "T-0001")
 	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0001", "--depends", "G-002")
+	// A failed task still holds its goal open, so a re-file of it may not wait on that goal.
+	c.ok("task", "update", "T-0002", "--status", "blocked")
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "td", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0002",
+		"--depends", "G-002"); code != 3 || !strings.Contains(errs, "files again") {
+		t.Errorf("re-file of a failed task waiting on its goal: exit %d %q", code, errs)
+	}
 }
