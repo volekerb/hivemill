@@ -1,6 +1,6 @@
 # Unittest shard split for oversized modules (T-1168)
 
-Since T-2255 (owner 2026-12-01) CI runs no Python tests and no guard comparison jobs; the split applies only to a run of `ci/shard.py` by hand.
+Historical design: the Python tests were removed in T-2274 and the sharder was deleted in T-2269. The commands below document the retired implementation; they are not current validation instructions. Native CI runs Go directly.
 
 ## Problem
 
