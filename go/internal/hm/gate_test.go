@@ -338,7 +338,7 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 	run := &Run{Task: "T-0001", Worktree: t.TempDir()}
 	crit := []Criterion{
 		{ID: 1, Kind: "cmd", Proof: `go test ./x/ -run (^TestX$) -count=1`, Expect: "TestX"},
-		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-cmd -run TestX`, Expect: "not found"},
+		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-cmd -run TestX`, Expect: "zz-no-such-proof-cmd"},
 		{ID: 3, Kind: "cmd", Proof: `go test ./x/ -run '^TestX$'' -count=1`, Expect: "exit 0"},
 		{ID: 4, Kind: "cmd", Proof: `zz-no-such-proof-cmd`, Expect: "empty"},
 		{ID: 5, Kind: "cmd", Proof: `echo '--- PASS: TestX'`, Expect: "--- PASS: TestX"},
