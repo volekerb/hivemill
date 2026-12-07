@@ -8,17 +8,17 @@
 <p class="k">Now</p><p><code>{{.Old}}</code></p>
 <p class="k">After</p><p><code>{{.New}}</code></p>
 <p class="k">Effect</p><p>{{.Effect}}</p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
-<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{.Back}}">Cancel</a></p>
+<form method="post" action="{{$.Navigation.Q .Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
 </form></div></section>{{end}}{{end}}
 
 {{define "set-machines"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Machines}}{{$solo := .Solo}}
-<p class="note">Which machines take task sessions, and under which caps. Adding a machine stays a command in a terminal: this page never opens ssh.</p>
-{{with .NoReading}}<p class="note">{{.}}</p>{{end}}{{if $solo}}<p class="note">Environment variables per machine: later, hivemill does not record them yet.</p>{{end}}
+<p class="note">Which machines take task sessions, and under which caps. Add machines with the terminal checklist below. Environment variables are not recorded or editable here. Manage them on the machine.</p>
+{{with .NoReading}}<p class="note">{{.}}</p>{{end}}
 
 <section aria-labelledby="cap-h">
 <h2 id="cap-h">Capacity</h2>
-{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="cap">{{else}}<div class="rows">{{end}}
+{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="cap">{{else}}<div class="rows">{{end}}
 {{range .Cap}}<div class="frow">
 <div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
 <div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{else}}<span class="val">{{.Value}}</span>{{with .Unit}}<span class="unit">{{.}}</span>{{end}}{{end}}
@@ -26,12 +26,12 @@
 {{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}
 </div>
 {{end}}{{if $signed}}<div class="foot"><button type="submit" class="primary">Save capacity</button></div></form>{{else}}</div>{{end}}
-<p class="note">A memory floor only rises here. Lower one, or set a cap per machine (later), in the boss chat.</p>
+<p class="note">A memory floor only rises here. To lower a floor, use the boss chat. These capacity settings apply across the factory.</p>
 </section>
 
 {{if not $solo}}<section aria-labelledby="mach-h">
 <h2 id="mach-h">Machines</h2>
-<p class="note">Placement list (<code>session_machines</code>, owner-reserved): {{if .Placement}}<code>{{.List}}</code>{{else}}empty, so every session runs on this machine{{end}}. Each machine's environment variables: later, hivemill does not record them yet.</p>
+<p class="note">Placement list (<code>session_machines</code>, owner-reserved): {{if .Placement}}<code>{{.List}}</code>{{else}}empty, so every session runs on this machine{{end}}.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Machines"><table class="smach">
 <tr><th scope="col">Machine</th><th scope="col">Mode</th><th scope="col">Takes sessions</th><th scope="col">State</th><th scope="col" class="num">Running</th><th scope="col">Last event</th></tr>
 {{range .Machines}}<tr><th scope="row"><a href="#{{.ID}}">{{.Name}}</a></th><td>{{.Mode}}</td><td>{{if .Listed}}<span class="chip ok">place {{.Order}}</span>{{else if .Coordinator}}<span class="chip">fallback</span>{{else}}<span class="chip warn">not listed</span>{{end}}</td><td>{{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</td><td class="num">{{.Running}}</td><td>{{if .LastSeen}}<code>{{when .LastSeen}}</code>{{else}}none{{end}}</td></tr>
@@ -41,14 +41,14 @@
 
 {{range .Machines}}<section aria-labelledby="{{.ID}}">
 <h2 id="{{.ID}}">{{.Title}}{{if ne .Title .Name}} <code class="mname">{{.Name}}</code>{{end}} {{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</h2>
-{{$m := .}}{{if $signed}}<form method="post" action="/settings/machines" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="label"><input type="hidden" name="name" value="{{.Name}}">{{else}}<div class="rows">{{end}}
+{{$m := .}}{{if $signed}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="label"><input type="hidden" name="name" value="{{.Name}}">{{else}}<div class="rows">{{end}}
 <div class="frow"><div><span class="lbl">Mode</span><span class="help">{{.ModeHelp}}</span></div><div class="ctl"><span class="val">{{.Mode}}</span>{{template "set-src" .ModeSrc}}</div></div>
 {{range .Facts}}<div class="frow"><div><span class="lbl">{{.Name}}</span></div><div class="ctl">{{if .Tone}}<span class="chip {{.Tone}}">{{.Value}}</span>{{else}}<span class="fact">{{.Value}}</span>{{end}}</div></div>
 {{end}}{{with .Label}}<div class="frow"><div>{{if $signed}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}<span class="help" id="h-{{.Key}}">{{.Help}}</span></div>
 <div class="ctl">{{if $signed}}<input id="f-{{.Key}}" name="label" value="{{.Value}}" maxlength="40" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}} h-{{.Key}}"{{else}} aria-describedby="h-{{.Key}}"{{end}}>{{else}}<span class="fact">{{or .Value "not set"}}</span>{{end}}{{template "set-src" .Src}}</div>
 {{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}</div>{{end}}
 {{if $signed}}<div class="foot"><button type="submit" aria-label="Save the label of {{.Name}}">Save label</button></div></form>
-{{if or .CanUnlist .CanList}}<form method="post" action="/settings/machines" class="mplace"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}">{{if .CanUnlist}}<input type="hidden" name="op" value="unlist"><button type="submit" class="danger">Stop placing sessions on {{.Name}}</button>{{else}}<input type="hidden" name="op" value="list"><button type="submit">Place sessions on {{.Name}}</button>{{end}}<span class="help">A confirm step follows: the placement list is owner-reserved.</span></form>{{end}}{{else}}</div>{{end}}
+{{if or .CanUnlist .CanList}}<form method="post" action="{{$.Navigation.Q "/settings/machines"}}" class="mplace"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}">{{if .CanUnlist}}<input type="hidden" name="op" value="unlist"><button type="submit" class="danger">Stop placing sessions on {{.Name}}</button>{{else}}<input type="hidden" name="op" value="list"><button type="submit">Place sessions on {{.Name}}</button>{{end}}<span class="help">A confirm step follows: the placement list is owner-reserved.</span></form>{{end}}{{else}}</div>{{end}}
 </section>
 {{end}}
 
@@ -69,14 +69,14 @@
 </section>
 {{end}}{{end}}
 
-{{define "set-skills"}}{{with .Skills}}
+{{define "set-skills"}}{{with .Console.Skills}}
 <p class="note">Registered third-party skills on this machine. Descriptions come from installed <code>SKILL.md</code> files. Installing runs the author's code, so commands stay in the terminal. Add a skill through a reviewed change to <code>kit/skills.json</code>.</p>
 <section aria-labelledby="sk-h">
 <h2 id="sk-h">Third-party skills {{template "set-src" .Src}}</h2>
 <form class="fbar skill-search" method="get" action="/settings/skills" role="search" aria-label="Search registered skills">
-<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="/settings/skills">Clear search</a>{{end}}
+{{range $.SettingsContext}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="{{$.Q "/settings/skills"}}">Clear search</a>{{end}}
 </form><p id="skill-search-help" class="note">Search names and descriptions. {{len .Skills}} of {{.Total}} skills match.</p>
-{{if not .Total}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else if not .Skills}}<div class="empty-box"><h3>No skills match “{{.Query}}”</h3><p>Try a shorter name or a word from a description, or clear the search to see all registered skills.</p><a class="btn" href="/settings/skills">Show all skills</a></div>{{else}}
+{{if not .Total}}<p class="empty">No skill is registered in <code>kit/skills.json</code>. Add one with a pull request that also adds its row to <code>kit/skills/THIRD_PARTY.md</code>.</p>{{else if not .Skills}}<div class="empty-box"><h3>No skills match “{{.Query}}”</h3><p>Try a shorter name or a word from a description, or clear the search to see all registered skills.</p><a class="btn" href="{{$.Q "/settings/skills"}}">Show all skills</a></div>{{else}}
 {{if .Missing}}<p class="note">{{if eq .Missing 1}}1 skill is{{else}}{{.Missing}} skills are{{end}} not installed at the pin on this machine. Run its command below in a terminal here.</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Third-party skills"><table class="sskills">
 <tr><th scope="col">Skill and description</th><th scope="col">Author</th><th scope="col">Pinned commit</th><th scope="col">Licence</th><th scope="col">Role access</th><th scope="col">Use when</th><th scope="col">On this machine</th></tr>
@@ -111,24 +111,24 @@
 {{end}}{{end}}
 
 {{define "set-mcp"}}{{with .MCP}}
-<p class="note">The MCP servers each role's sessions get. Read-only: adding or removing a server changes what a session can reach past the guard, so it stays a reviewed change to the role settings. Editing here: later.</p>
+<p class="note">No MCP servers are loaded into runner-launched sessions. This page is read-only. Enabling a server requires a reviewed change to the role settings and launch flags.</p>
 <section aria-labelledby="mr-h">
-<h2 id="mr-h">Servers per role</h2>
+<h2 id="mr-h">Effective session configuration</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="MCP servers per role"><table class="smcp">
-<tr><th scope="col">Role</th><th scope="col">Settings template</th><th scope="col">MCP servers</th><th scope="col">claude.ai connectors</th></tr>
+<tr><th scope="col">Role</th><th scope="col">Settings template</th><th scope="col">MCP servers</th><th scope="col">claude.ai connector setting</th></tr>
 {{range .Roles}}<tr><th scope="row">{{.Role}}</th><td><code>{{.Template}}</code> {{template "set-src" .Src}}</td><td>{{if .Err}}<span class="chip bad">{{.Err}}</span>{{else}}none{{end}}</td><td>{{if eq .Connectors "off"}}<span class="chip ok">off</span>{{else if eq .Connectors "on"}}<span class="chip warn">on</span>{{else}}<span class="chip">unknown</span>{{end}}</td></tr>
 {{end -}}
 </table></div>
-<p class="note">Every session starts with <code>{{.Strict}}</code>, so no MCP configuration from a template, a project's <code>.mcp.json</code> or the user's settings reaches it.</p>
+<p class="note">Every session starts with <code>{{.Strict}}</code>, so no MCP configuration from a template, a project's <code>.mcp.json</code> or the user's settings reaches it. The claude.ai column shows the role template setting, not a verified connection.</p>
 </section>
 
-<section aria-labelledby="ms-h">
-<h2 id="ms-h">Configured servers</h2>
-{{if .Servers}}<p class="note">Declared in a template or a project file. Names only: values of environment variables, headers and arguments are never shown.</p>
-<div class="scroll" tabindex="0" role="region" aria-label="Configured MCP servers"><table class="smcp">
+<details id="ms-h">
+<summary>Advanced: declared servers (inactive)</summary>
+{{if .Servers}}<p class="note">These declarations are not loaded. They come from role templates or project files. Names only: values of environment variables, headers and arguments are never shown.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Declared inactive MCP servers"><table class="smcp">
 <tr><th scope="col">Server</th><th scope="col">Transport</th><th scope="col">Command or URL</th><th scope="col">Environment</th><th scope="col">Headers</th><th scope="col">From</th><th scope="col">Roles</th><th scope="col">State</th></tr>
 {{range .Servers}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{.Transport}}</td><td><code>{{.Target}}</code><span class="sub">{{.ArgsText}}</span></td><td class="wrap">{{.Names .EnvNames}}</td><td class="wrap">{{.Names .HeaderNames}}</td><td><code>{{.From}}</code> {{template "set-src" .Src}}</td><td>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</td><td><span class="chip {{.Tone}}">{{.State}}</span></td></tr>
 {{end -}}
-</table></div>{{else}}<p class="empty">No MCP server is declared in a role template or in a registered project's <code>.mcp.json</code>. To give a role one, change its template and the launch flags in a pull request.</p>{{end}}
-</section>
+</table></div>{{else}}<p class="empty">No MCP server is declared in a role template or in a registered project's <code>.mcp.json</code>. To enable a server, change its template and the launch flags in a pull request.</p>{{end}}
+</details>
 {{end}}{{end}}

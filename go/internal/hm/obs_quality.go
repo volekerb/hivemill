@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// The Quality page (/quality): is the work getting better? Four headline numbers against the previous range, the runs
+// The Quality page (/quality): delivery and rework activity. Four headline numbers against the previous range, the runs
 // that bounce now, rejections by source and per week, a per-project table, and the churn findings of the last waste
 // report. Everything comes from the event logs (and waste.json); docs/design/obs-ui.md, "Quality".
 
@@ -51,8 +51,7 @@ type QualityTile struct {
 	Value string        `json:"value"`
 	Gauge template.HTML `json:"-"`
 	Sub   string        `json:"sub,omitempty"`   // what the value is made of
-	Delta string        `json:"delta,omitempty"` // "down 0.25 vs the previous 30 days, better"
-	Class string        `json:"-"`               // "ok" when the change is for the better
+	Delta string        `json:"delta,omitempty"` // neutral change and previous sample size
 }
 
 // QualityBounce is an open run that failed the same check more than once.
@@ -342,24 +341,22 @@ func (p *QualityPage) loadWaste(rep *WasteReport, now time.Time) {
 
 // tiles are the four headline numbers, each against the previous range of the same length.
 func (p *QualityPage) tiles(cur, prev qualityWindow, ft, ftPrev FirstTry) {
-	vs := fmt.Sprintf("vs the previous %d days", p.Days)
-	// delta words the change of a number where lower (or higher) is better; nil on either side: no comparison.
-	delta := func(c, q *float64, lowerBetter bool, f func(float64) string) (string, string) {
-		if c == nil || q == nil { // the page says once that there is nothing to compare with
-			return "", ""
+	// These are process observations, not quality judgments. Include the previous
+	// sample size even for a single merge; absent denominators have no delta.
+	delta := func(c, q *float64, sample int, f func(float64) string) string {
+		if c == nil || q == nil {
+			return ""
 		}
+		vs := fmt.Sprintf("the previous %d days (%s)", p.Days, plural(sample, "merged PR", "merged PRs"))
 		d := *c - *q
 		if math.Abs(d) < 1e-9 {
-			return "same as the previous " + fmt.Sprint(p.Days) + " days", ""
+			return "same as " + vs
 		}
-		word, better := "up", d > 0 != lowerBetter
+		word := "up"
 		if d < 0 {
 			word = "down"
 		}
-		if better {
-			return fmt.Sprintf("%s %s %s, better", word, f(math.Abs(d)), vs), "ok"
-		}
-		return fmt.Sprintf("%s %s %s, worse", word, f(math.Abs(d)), vs), ""
+		return fmt.Sprintf("%s %s vs %s", word, f(math.Abs(d)), vs)
 	}
 	two := func(v float64) string { return fmt.Sprintf("%.2f", v) }
 	pts := func(v float64) string { return fmt.Sprintf("%.0f pts", v) }
@@ -371,50 +368,34 @@ func (p *QualityPage) tiles(cur, prev qualityWindow, ft, ftPrev FirstTry) {
 		f := float64(*s)
 		return &f
 	}
-	first := QualityTile{Label: "First-try merge rate", Value: ft.Text(), Sub: "no merged PR in this range"}
-	if v := ft.Rate(); v != nil {
-		first.Sub = fmt.Sprintf("%d of %d merged PRs", ft.First, ft.Merged)
+	first := QualityTile{Label: "Merged without judge rejection", Value: ft.Text(), Sub: "no merged PR in this range"}
+	if ft.Merged > 0 {
+		first.Sub = fmt.Sprintf("%d of %d merged PRs · no recorded judge REJECT", ft.First, ft.Merged)
 		first.Gauge = qualityGauge(float64(ft.Whole()))
-		switch { // the gauge's colour in a word
-		case *v < 50:
-			first.Sub += " · below 50%"
-		case *v < 75:
-			first.Sub += " · below 75%"
-		default:
-			first.Sub += " · 75% or more"
-		}
 	}
-	first.Sub += " · " + FirstTryDefinition
-	first.Delta, first.Class = delta(ft.Rate(), ftPrev.Rate(), false, pts)
-	rej := QualityTile{Label: "Rejections per merged PR", Value: qlFp(cur.perMerged()), Sub: fmt.Sprintf("%d gate and judge, %d merged", cur.gateJudge, cur.merged)}
-	rej.Delta, rej.Class = delta(cur.perMerged(), prev.perMerged(), true, two)
-	med := QualityTile{Label: "Dispatch to merge, median", Value: "-", Sub: plural(len(cur.hours), "merged PR", "merged PRs")}
+	first.Delta = delta(ft.Rate(), ftPrev.Rate(), ftPrev.Merged, pts)
+	rej := QualityTile{Label: "Gate + judge activity per merge", Value: qlFp(cur.perMerged()), Sub: fmt.Sprintf("%s / %s in this range. Events can belong to unmerged work.", plural(cur.gateJudge, "event", "events"), plural(cur.merged, "merged PR", "merged PRs"))}
+	rej.Delta = delta(cur.perMerged(), prev.perMerged(), prev.merged, two)
+	med := QualityTile{Label: "Dispatch to merge, median", Value: "-", Sub: plural(len(cur.hours), "merged PR", "merged PRs") + " with recorded dispatch time"}
 	if m := cur.median(); m != nil {
 		med.Value = dur(*m)
 	}
-	med.Delta, med.Class = delta(asF(cur.median()), asF(prev.median()), true, secs)
-	ci := QualityTile{Label: "CI rounds per PR", Value: qlFp(cur.ciPer()), Sub: fmt.Sprintf("%s over %s", plural(cur.ci, "red round", "red rounds"), plural(cur.merged, "merged PR", "merged PRs"))}
-	ci.Delta, ci.Class = delta(cur.ciPer(), prev.ciPer(), true, two)
+	med.Delta = delta(asF(cur.median()), asF(prev.median()), len(prev.hours), secs)
+	ci := QualityTile{Label: "Red CI rounds per merged PR", Value: qlFp(cur.ciPer()), Sub: fmt.Sprintf("%s across %s", plural(cur.ci, "red round", "red rounds"), plural(cur.merged, "merged PR", "merged PRs"))}
+	ci.Delta = delta(cur.ciPer(), prev.ciPer(), prev.merged, two)
 	p.Tiles = []QualityTile{first, rej, med, ci}
 }
 
 // fpOr is a ratio with two decimals, or "-" when there is none.
 func qlFp(v *float64) string { return fp(v) }
 
-// qualityGauge is the half-arc gauge of the first-try merge rate (pct 0 to 100): green from 75%, amber from 50%, red
-// below. The number sits in the middle as text; the tile's sub-line says what it is made of.
+// qualityGauge shows the share of merged PRs without a judge rejection. The neutral arc
+// has no quality thresholds; the tile states its cohort and sample size.
 func qualityGauge(pct float64) template.HTML {
 	f := math.Max(0, math.Min(100, pct)) / 100
-	class := "gauge"
-	switch {
-	case pct < 50:
-		class += " is-bad"
-	case pct < 75:
-		class += " is-warn"
-	}
 	const cx, cy, r = 48.0, 48.0, 40.0
 	var sb strings.Builder
-	fmt.Fprintf(&sb, `<svg class="%s" viewBox="0 0 96 56" width="96" height="56" role="img" aria-label="First-try merge rate %.0f%%">`, class, pct)
+	fmt.Fprintf(&sb, `<svg class="gauge" viewBox="0 0 96 56" width="96" height="56" role="img" aria-label="Merged without judge rejection %.0f%%">`, pct)
 	fmt.Fprintf(&sb, `<path class="track" d="M%.0f %.0fA%.0f %.0f 0 0 1 %.0f %.0f"/>`, cx-r, cy, r, r, cx+r, cy)
 	if f > 0 {
 		x, y := cx-r*math.Cos(math.Pi*f), cy-r*math.Sin(math.Pi*f)
@@ -501,8 +482,8 @@ func (p *obsPage) QualityCols() []QualitySortCol {
 	heads := []struct {
 		k, label string
 		num      bool
-	}{{"project", "project", false}, {"merged", "merged", true}, {"first", "first try", true}, {"rejections", "gate and judge rejections", true},
-		{"rate", "per merged PR", true}, {"ci", "CI rounds per PR", true}, {"median", "median to merge", true}}
+	}{{"project", "project", false}, {"merged", "merged", true}, {"first", "without judge rejection", true}, {"rejections", "gate and judge rejections", true},
+		{"rate", "activity per merge", true}, {"ci", "red CI rounds per merged PR", true}, {"median", "median to merge", true}}
 	out := make([]QualitySortCol, 0, len(heads))
 	for _, h := range heads {
 		dir := qualitySorts[h.k]

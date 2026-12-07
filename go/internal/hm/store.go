@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // CGO-free driver, the same one the rest of go/ uses
@@ -143,6 +144,11 @@ type Store interface {
 type SQLite struct {
 	db  *sql.DB
 	Now func() time.Time
+
+	refileMu  sync.Mutex // refiled's last answer (obs_summary.go)
+	refileSet map[string]bool
+	refileFP  [4]int64
+	refileAt  time.Time
 }
 
 const schema = `
@@ -597,7 +603,29 @@ func (s *SQLite) PutRun(r *Run) error {
 }
 
 func (s *SQLite) Runs() ([]Run, error) {
-	rows, err := s.db.Query(`SELECT task,data FROM hm_runs ORDER BY task`)
+	return s.queryRuns(`SELECT task,data FROM hm_runs ORDER BY task`)
+}
+
+// OpenRuns is Runs without the finished ones: every run that is Active or heldForOwner (a held run, and a failed one
+// whose merge waits for the owner), in task order. Only those rows' JSON is decoded; the state column is the one PutRun
+// writes with the record.
+func (s *SQLite) OpenRuns() ([]Run, error) {
+	runs, err := s.queryRuns(`SELECT task,data FROM hm_runs WHERE state IN ('` + Working + `','` + Gated + `','` + Judging + `','` + Judged +
+		`','` + Merging + `','` + Held + `') OR (state='` + Failed + `' AND json_extract(data,'$.FailReason') LIKE 'merge blocked: %') ORDER BY task`)
+	if err != nil {
+		return nil, err
+	}
+	out := runs[:0]
+	for _, x := range runs {
+		if Active(x.State) || heldForOwner(&x) {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+func (s *SQLite) queryRuns(query string) ([]Run, error) {
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
