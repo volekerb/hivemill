@@ -191,4 +191,16 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 	if run.State != Gated || run.LastGate == nil || len(run.LastGate.Reruns) != 2 || run.LastGate.TaskDigest == "" {
 		t.Errorf("rescued: state %s, gate %+v", run.State, run.LastGate)
 	}
+
+	// the gate that just ran hands its re-runs to the rescue: they are not run twice
+	r, _, run = landRunner(t, "OPEN", landHead)
+	stored, err := r.Store.Task(run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := gatePassed(landHead)
+	ran.TaskDigest, ran.Reruns[0].Note = taskDigest(stored), "from the gate"
+	if !r.rescueOpenPR(run, "zz", ran) || len(run.LastGate.Reruns) != 1 || run.LastGate.Reruns[0].Note != "from the gate" {
+		t.Errorf("reuse: state %s, gate %+v", run.State, run.LastGate)
+	}
 }

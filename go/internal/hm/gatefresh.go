@@ -69,7 +69,7 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
 		return wait(staleGateWhy + "; waiting for machine " + run.Machine + " to resume the session")
 	}
-	if run.HeldApproval != nil {
+	if run.HeldApproval != nil || run.TierApproved != "" {
 		r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s: your approval no longer counts, %s; the run goes back to its "+
 			"session. PR %s", run.Task, staleGateWhy, run.PRURL))
 	}
@@ -108,7 +108,8 @@ func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
 		run.MergeHold = "the PR head moved after the gate; waiting for machine " + run.Machine + " to resume the session"
 	default:
 		run.History = append(run.History, fmt.Sprintf("round %d: the PR head moved after the gate", run.Round))
-		r.resume(run, "The PR head moved after your gate pass: "+unrerunWhy(ids)+", "+pushAndStop+".")
+		r.resume(run, "The PR head moved after your gate pass. First run `git fetch origin && git merge origin/"+run.Branch+
+			"`: someone else may have pushed to it; never force-push. Then, "+unrerunWhy(ids)+", "+pushAndStop+".")
 		return true
 	}
 	r.ciOverdue(run, now)

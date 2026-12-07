@@ -888,8 +888,8 @@ func onlyNoPR(problems []string) bool {
 // so CI, the judge and the merge decide about the PR. It returns false, and the caller fails the run, for an eval run,
 // with no open non-draft PR, when the worktree is not at the PR head (the judge reads the diff there), for a head the
 // judge already rejected, with uncommitted tracked changes, and for a head that was rescued before or that the session
-// was resumed to change (resumeAs).
-func (r *Runner) rescueOpenPR(run *Run, why string) bool {
+// was resumed to change (resumeAs). ran is the record of a gate that just ran: its proof re-runs of that head count.
+func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if run.Eval {
 		return false
 	}
@@ -925,10 +925,20 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
 	if t, err := r.Store.Task(run.Task); err == nil {
-		// the proofs run on this head (the clone is clean at it): without their records the PR could never merge
-		logdir := r.logDir(run)
-		_ = os.MkdirAll(logdir, 0o700)
-		run.LastGate.TaskDigest, run.LastGate.Reruns = taskDigest(t), r.RerunProofs(run, Criteria(t.Acceptance), logdir)
+		// without a record of each proof on this head (the clone is clean at it) the PR could never merge
+		run.LastGate.TaskDigest = taskDigest(t)
+		if len(ran) > 0 && ran[0].Head == pr.HeadRefOid && ran[0].TaskDigest == run.LastGate.TaskDigest && ran[0].Reruns != nil {
+			run.LastGate.Reruns = ran[0].Reruns // the Stop hook has no time to run them twice
+		} else {
+			logdir := r.logDir(run)
+			_ = os.MkdirAll(logdir, 0o700)
+			at, lost := r.at(run), false
+			at.lost = &lost
+			dropBaseCheckout(at, run, time.Now().Add(30*time.Second))
+			if x := r.rerunProofs(at, run, Criteria(t.Acceptance), logdir); !lost {
+				run.LastGate.Reruns = x // a lost connection is no proof failure: they stay unproven
+			}
+		}
 	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
@@ -1053,7 +1063,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if r.gateCapped(run, rec.Problems, limit) {
+	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil
 	}
 	if hold := r.gateHoldAt(run, limit); hold > 0 {
@@ -1067,7 +1077,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
 // An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
 // gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
-func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+func (r *Runner) gateCapped(run *Run, problems []string, limit int, ran ...*GateRecord) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
@@ -1076,7 +1086,7 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 		end = r.gateHold
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
-	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why, ran...) {
 		end(run, why)
 	}
 	return true
