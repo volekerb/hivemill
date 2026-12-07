@@ -354,6 +354,7 @@ type prSweep struct {
 	runs      map[string]*Run
 	status    map[string]string
 	refiledBy map[string][]string
+	specGrace time.Duration // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
 }
 
 func (r *Runner) readSweep() (*prSweep, error) {
@@ -369,7 +370,8 @@ func (r *Runner) readSweep() (*prSweep, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{}}
+	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
+		specGrace: time.Duration(cfgInt(r.Store, "spec_defect_grace")) * time.Hour}
 	for i := range runs {
 		w.runs[runs[i].Task] = &runs[i]
 	}
@@ -383,6 +385,22 @@ func (r *Runner) readSweep() (*prSweep, error) {
 	return w, nil
 }
 
+// specDefectFail: the run failed on a proof that cannot pass as written, so the planner repairs the acceptance and retries
+// the task on the same PR. The reason must name the spec defect and the gate must have classified one (SpecDefect is the
+// trusted record; proof output alone can contain the words).
+func specDefectFail(run *Run) bool {
+	return run != nil && run.State == Failed && run.SpecDefect != "" && strings.Contains(run.FailReason, specDefect)
+}
+
+// dropGrace is how long the failed run waits for a re-file or retry before its PR is closed: spec_defect_grace for a
+// spec-defect failure (never less than prDropGrace), else prDropGrace.
+func (w *prSweep) dropGrace(run *Run) time.Duration {
+	if w.specGrace > 0 && specDefectFail(run) {
+		return max(w.specGrace, prDropGrace)
+	}
+	return prDropGrace
+}
+
 // gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace.
 func (w *prSweep) gone(task string) bool {
 	run := w.runs[task]
@@ -393,7 +411,7 @@ func (w *prSweep) gone(task string) bool {
 		return false
 	}
 	ended, err := time.Parse(time.RFC3339, run.Ended)
-	return err == nil && time.Since(ended) >= prDropGrace
+	return err == nil && time.Since(ended) >= w.dropGrace(run)
 }
 
 // carried: a re-file of the task, or a re-file of that one, may still finish the work.
@@ -449,7 +467,7 @@ func (r *Runner) sweepPRs() {
 				why = id + " was cancelled."
 			} else {
 				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes.\n\nReason: %s", id,
-					int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+					int(w.dropGrace(run).Minutes()), truncate(firstLine(run.FailReason), 300))
 			}
 		} else {
 			continue

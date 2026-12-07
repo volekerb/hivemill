@@ -94,6 +94,9 @@ var Defaults = map[string]string{
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
 	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
+	// PR sweep (prcontinue.go): hours a run that failed on a spec defect keeps its PR open for the planner's in-place retry;
+	// 0 = closed after the usual 30 minutes like any other failure
+	"spec_defect_grace": "72",
 }
 
 // DefaultKeys returns the config keys, sorted.
