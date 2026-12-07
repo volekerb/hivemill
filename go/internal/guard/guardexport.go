@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,11 +44,14 @@ type guardExport struct {
 	Config      map[string]string   `json:"config"`
 	AgentGoals  map[string]string   `json:"agent_goals"`
 	Worktrees   map[string]string   `json:"task_worktrees"`
+	at          time.Time           // generated_at, parsed once by parseExport
 }
 
 // cachedExport is the parsed export of the last read, keyed on the path and the sha256 of the bytes read (T-2330):
 // every load reads the file again, a changed file is parsed again, and a read that fails never falls back to a
-// cached result. The age check runs on every load, so a cached export still goes stale.
+// cached result. The age check runs on every load, so a cached export still goes stale. cachedExportMu guards it.
+var cachedExportMu sync.Mutex
+
 var cachedExport struct {
 	path string
 	sum  [sha256.Size]byte
@@ -75,10 +79,14 @@ func loadExport() (*guardExport, error) {
 	p := guardExportPath()
 	raw, err := readExportBytes(p)
 	if err != nil {
+		cachedExportMu.Lock()
 		cachedExport.done = false // fail closed: an unreadable file never reuses an earlier verdict
+		cachedExportMu.Unlock()
 		return nil, err
 	}
 	sum := sha256.Sum256(raw)
+	cachedExportMu.Lock()
+	defer cachedExportMu.Unlock()
 	if !cachedExport.done || cachedExport.path != p || cachedExport.sum != sum {
 		cachedExport.exp, cachedExport.err = parseExport(p, raw)
 		cachedExport.path, cachedExport.sum, cachedExport.done = p, sum, true
@@ -131,19 +139,17 @@ func parseExport(path string, raw []byte) (*guardExport, error) {
 	if e.Version != guardExportVersion || e.Config == nil || e.AgentGoals == nil || e.Worktrees == nil {
 		return nil, exportFail("the guard export " + path + " has an unknown layout; " + exportFix)
 	}
-	if _, err := time.Parse(time.RFC3339, e.GeneratedAt); err != nil {
+	at, err := time.Parse(time.RFC3339, e.GeneratedAt)
+	if err != nil {
 		return nil, exportFail("the guard export " + path + " has no valid generated_at; " + exportFix)
 	}
+	e.at = at
 	return &e, nil
 }
 
-// checkExportAge refuses an export whose generated_at is further than GuardExportMaxAge from now.
+// checkExportAge refuses a parsed export whose generated_at is further than GuardExportMaxAge from now.
 func checkExportAge(path string, e *guardExport) error {
-	at, err := time.Parse(time.RFC3339, e.GeneratedAt)
-	if err != nil {
-		return exportFail("the guard export " + path + " has no valid generated_at; " + exportFix)
-	}
-	if age := guardNow().Sub(at); age > GuardExportMaxAge || age < -GuardExportMaxAge {
+	if age := guardNow().Sub(e.at); age > GuardExportMaxAge || age < -GuardExportMaxAge {
 		return exportFail(fmt.Sprintf("the guard export %s is stale (generated_at %s, limit %s); %s",
 			path, e.GeneratedAt, GuardExportMaxAge, exportFix))
 	}
