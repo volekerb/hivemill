@@ -40,7 +40,7 @@ var rolesCommandTree = map[string][]string{
 	"spend":    {"polling"},
 	"standby":  {"check"},
 	"task":     {"lint", "add", "list", "show", "update", "cancel", "retry", "requeue"},
-	"upstream": {"add", "status"},
+	"upstream": {"add", "status", "serve"},
 }
 
 // rolesHidden is what hivemill dispatches but leaves out of its usage text.
