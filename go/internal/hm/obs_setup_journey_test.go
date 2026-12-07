@@ -7,6 +7,7 @@ import (
 )
 
 func TestObsFirstProjectJourneyHasOneCompleteSetupGuide(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for _, table := range []string{"tasks", "goals", "projects"} {
 		if _, err := c.sq.db.Exec("DELETE FROM " + table); err != nil {

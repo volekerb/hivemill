@@ -363,6 +363,7 @@ func TestOtelTailExportsFinishedTasksOnce(t *testing.T) {
 }
 
 func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
+	t.Parallel()
 	r, day := obsRunner(t)
 	var raw strings.Builder
 	for _, e := range boxB(day) {
@@ -460,6 +461,7 @@ func TestObsListenDefaultLoopback(t *testing.T) {
 }
 
 func TestObsListenFlag(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{{"0.0.0.0", ""}, {"", "0.0.0.0"}, {"0.0.0.0", "127.0.0.1"}} {
 		var warn strings.Builder
 		h, err := ObsListen(c[0], c[1], &warn)

@@ -19,6 +19,7 @@ var ciWaitRe = regexp.MustCompile(`(?i)wait(s|ing)?\s+(for\s+(the\s+)?)?CI\b|\bC
 // No task session waits for CI: it pushes and stops, and the runner watches the checks. Every role prompt, its embedded
 // copy and every string of the package (the kickoffs, nudges and resume texts are built from them) is scanned.
 func TestPromptHasNoCIWait(t *testing.T) {
+	t.Parallel()
 	check := func(where, text string) {
 		// The dispatcher's pause reason describes waiting runs; no session receives it.
 		text = strings.ReplaceAll(text, "runs wait for CI, a merge or the owner", "")

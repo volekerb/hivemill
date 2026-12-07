@@ -50,6 +50,7 @@ func TestHomeAttentionPrecedesCompactStatusAndHistory(t *testing.T) {
 }
 
 func TestHomeReleaseAndHeldApprovalContextStaysVisible(t *testing.T) {
+	t.Parallel()
 	long := "go/internal/guard/public_text_corpus_test.go: " + strings.Repeat("The deployment has an important constraint. ", 18) + "MATERIAL-CONTEXT-END"
 	t.Run("release", func(t *testing.T) {
 		c := newConsoleRig(t)

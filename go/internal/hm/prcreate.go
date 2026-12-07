@@ -12,7 +12,7 @@ import (
 )
 
 // `hivemill pr create|ready`: the task session opens (or marks ready) the PR of its own task without the old factory
-// CLI. It mirrors `factory pr` (bin/factory_cli.py cmd_pr): the repo and base come from the task's project in the DB
+// CLI. It mirrors the old `factory pr` (cmd_pr): the repo and base come from the task's project in the DB
 // and the head from the session's own branch, never from arguments or GH_REPO/GH_HOST, so the PR cannot be aimed at
 // another repo; the body comes on stdin; in a public_text_repos repo the title, body and branch must pass the
 // public-text check (raw `gh pr create` stays denied by the settings).
