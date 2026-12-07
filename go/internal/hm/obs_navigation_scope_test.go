@@ -52,6 +52,17 @@ func TestHomeAttentionHasOnePrimaryDisplay(t *testing.T) {
 	if !strings.Contains(body, `<details class="machine-status">`) {
 		t.Error("machine telemetry must disclose on demand rather than repeat on every view")
 	}
+	h.(*obsServer).hub = NewHub(nil)
+	for _, path := range []string{"/tasks?project=www", "/spend?project=www", "/settings/limits?project=www"} {
+		_, page := obsGet(t, h, path)
+		top := shellSection(t, page, `<header class="top">`, `</header>`)
+		if strings.Count(top, `class="you"`) != 1 || strings.Contains(top, "waiting in this factory") || strings.Contains(top, "in all factories") {
+			t.Errorf("%s must have one attention link without repeating its count: %s", path, top)
+		}
+		if !strings.Contains(path, "/settings/") && !strings.Contains(top, "in all projects</a>") {
+			t.Errorf("%s must label the factory-wide count", path)
+		}
+	}
 }
 
 func TestFactoryScopeKeepsTransferableContext(t *testing.T) {

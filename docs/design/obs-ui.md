@@ -158,7 +158,7 @@ The top bar (`header.top`) is 64px and sticky. From the left, it holds:
 
 - The breadcrumb (`div.crumb`): the factory, then the project or "all projects", then the trail, at 13px.
 - The page's `h1` at 20px.
-- The "N things wait for you" pill (`.you`, honey tint) on secondary factory pages. Home and All factories show attention in their content once.
+- One "N things wait for you" link (`.you`, honey tint) on secondary factory pages, qualified as "in all projects" when the page is project-filtered. It never repeats a factory/fleet comparison. Home and All factories show attention in their content once.
 - The data timestamp appears once beside the reload action below the header.
 - The filters popover (`details.filters`).
 - The theme switch.

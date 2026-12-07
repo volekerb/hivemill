@@ -42,7 +42,6 @@ type obsRail struct {
 	// With a hub, the rail's numbers are this factory's while the hub's are over every factory: the shell says which is
 	// which, so "3 machines" here and "6" on All factories do not read as a contradiction.
 	Hub         bool
-	AllNeeds    int    // what waits for the owner over all fresh factories (the hub's count)
 	AllMachines int    // machines over all fresh factories, this one included
 	Left        string // the factories the all-factories counts leave out ("" = none): HubPage.LeftOut
 }
@@ -52,11 +51,6 @@ type obsRail struct {
 func (r *obsRail) MachinesScope() string {
 	return "this factory: " + plural(len(r.Machines), "machine", "machines") + " · all factories: " +
 		plural(r.AllMachines, "machine", "machines") + r.leftNote()
-}
-
-// NeedsScope labels the top bar's count against the hub's: "waiting in this factory: 3 · in all factories: 6".
-func (r *obsRail) NeedsScope() string {
-	return fmt.Sprintf("waiting in this factory: %d · in all factories: %d", r.Needs, r.AllNeeds) + r.leftNote()
 }
 
 func (r *obsRail) leftNote() string {
@@ -137,7 +131,7 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		if hp == nil {
 			hp = BuildHubPage(s.hub.Last(sum))
 		}
-		rl.Peers, rl.Hub, rl.AllNeeds, rl.Left = railPeers(hp.Rows), true, hp.NeedsCount, hp.LeftOut()
+		rl.Peers, rl.Hub, rl.Left = railPeers(hp.Rows), true, hp.LeftOut()
 		for _, row := range hp.Rows {
 			if row.Current() { // a stale or failed factory's old numbers are not summed; Left says so
 				rl.AllMachines += len(row.Summary.Machines)

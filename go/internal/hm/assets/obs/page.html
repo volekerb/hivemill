@@ -70,7 +70,7 @@
     {{if not .HubOnly}}<nav aria-label="Breadcrumb"><a href="{{.Home}}">{{or .Label "This factory"}}</a><span class="sl">/</span>{{if .Scoped}}{{if .PFilter}}<span>{{.PFilter}}</span>{{else}}<span class="muted">all projects</span>{{end}}<span class="sl">/</span>{{end}}{{range $i, $c := .Crumbs}}{{if and $i $c.Href}}<a href="{{$c.Href}}">{{$c.Label}}</a><span class="sl">/</span>{{end}}{{end}}</nav>{{end}}
     <h1>{{or .Title "Not found"}}</h1>
   </div>
-  {{if not (or (eq .Kind "now") .FleetScope)}}{{with .Rail}}{{if and $.HubOnly .Left}}<span class="muted">{{.Left}}</span>{{end}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}{{if and $.Scoped $.PFilter}} in all projects{{end}}</a>{{end}}{{if and .Hub (not $.HubOnly) (or .Needs .AllNeeds)}} <span class="muted">{{.NeedsScope}}</span>{{end}}{{end}}
+  {{if not (or (eq .Kind "now") .FleetScope)}}{{with .Rail}}{{if .Needs}}<a class="you" href="{{$.Home}}"><i class="dot"></i>{{waitsLine .Needs}}{{if and $.Scoped $.PFilter}} in all projects{{end}}</a>{{end}}{{end}}
   {{end}}
   {{if not (or (eq .Kind "board") (eq .Kind "hub") (eq .Kind "error") (eq .Kind "machines") (eq .Kind "limits") (eq .Kind "settings") (and (eq .Kind "tasks") .TasksPg.Any) (eq .Kind "goals") .HubOnly)}}<details class="filters"{{if .RangeErr}} open{{end}}><summary>Filters <span class="n{{if or .F.Machine .F.Harness .RangeOn}} on{{end}}">{{if .DateFilters}}{{.RangeText}}{{else}}{{.Days}} days{{end}}{{if .F.Machine}}, {{.F.Machine}}{{end}}{{if .F.Harness}}, {{.F.Harness}}{{end}}</span></summary>
   <form method="get" action="{{.Path}}">

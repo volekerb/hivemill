@@ -168,11 +168,13 @@ func TestObsAllFactoriesLabelsScope(t *testing.T) {
 	if strings.Contains(top, `class="you"`) || strings.Contains(top, "waiting in this factory") {
 		t.Error("fleet attention must appear once in the overview, not repeat in the header")
 	}
-	_, board := obsGet(t, h, "/board")
+	_, board := obsGet(t, h, "/board?project=www")
 	top = shellSection(t, board, `<header class="top">`, "</header>")
-	needs := regexp.MustCompile(`waiting in this factory: (\d+) · in all factories: (\d+)`).FindStringSubmatch(top)
-	if needs == nil || needs[1] != fmt.Sprint(localNeeds) || needs[2] != fmt.Sprint(localNeeds+4) {
-		t.Errorf("the top bar does not say its scope (%d here, %d in all):\n%s", localNeeds, localNeeds+4, top)
+	if strings.Count(top, `class="you"`) != 1 || !strings.Contains(top, waitsLine(localNeeds)+" in all projects</a>") || strings.Contains(top, "waiting in this factory") {
+		t.Errorf("the secondary header needs one factory-wide attention link: %s", top)
+	}
+	if !strings.Contains(body, fmt.Sprintf(`<p class="summary">%d need you, over 2 factories.`, localNeeds+4)) {
+		t.Error("fleet attention total must stay in the fleet overview with its scope")
 	}
 	// the hub table's per-factory machine counts add up to the labelled total
 	sumRows := 0
