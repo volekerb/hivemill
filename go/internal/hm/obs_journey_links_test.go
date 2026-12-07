@@ -56,10 +56,13 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(sum)
 	}))
 	t.Cleanup(peer.Close)
-	h, err := HubHandler(NewHub([]string{peer.URL}), false)
+	hub := NewHub([]string{peer.URL})
+	h, err := HubHandler(hub, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = obsGet(t, h, "/all") // the page never waits for a peer: it asks in the background
+	hub.wait()
 	code, body := obsGet(t, h, "/all")
 	if code != http.StatusOK {
 		t.Fatalf("hub status %d", code)

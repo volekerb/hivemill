@@ -149,12 +149,14 @@ func TestObsAllFactoriesLabelsScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.(*obsServer).hub.asking = true // no background round in this test
+	h.(*obsServer).hub.quiet = true // the rail starts no ask in this test
 	sum, _ := getSummary(t, r)
 	local, localNeeds := len(sum.Machines), sum.NeedsCount
 	if local == 0 || localNeeds == 0 {
 		t.Fatalf("fixture: %d machines, %d needs", local, localNeeds)
 	}
+	_, _ = obsGet(t, h, "/all") // the page never waits for a peer: it asks in the background
+	h.(*obsServer).hub.wait()
 	_, body := obsGet(t, h, "/all")
 	all := local + 3
 	mach := shellSection(t, body, `<section class="mach"`, "</section>")

@@ -115,21 +115,25 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := h.(*obsServer).hub
-	hub.asking = true // no background round in this test
+	hub.quiet = true // the rail starts no ask in this test
 	if _, body := obsGet(t, h, "/"); !strings.Contains(body, `<a class="fac" href="`+peer.URL+`/"><i class="nodot"></i>Factory 2<span class="n">no answer</span></a>`) {
 		t.Errorf("a peer that was never asked is listed without numbers, and the page did not wait for it:\n%s", shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>"))
 	}
-	_, _ = obsGet(t, h, "/all") // the hub page asks the peers
+	_, _ = obsGet(t, h, "/all") // the hub page asks the peers, in the background
+	hub.wait()
 	_, body := obsGet(t, h, "/")
 	want := `<a class="fac" href="` + peer.URL + `/"><i class="dot"></i><span class="vh">Waits for you: </span>Pilot<span class="n">3 open</span></a>`
 	if !strings.Contains(body, want) || !strings.Contains(body, `>All factories</a>`) {
 		t.Errorf("the rail links the other factory's own dashboard:\n%s", shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>"))
 	}
 	// a hub with no factory behind it lists the factories and no factory screen
-	alone, err := HubHandler(NewHub([]string{peer.URL}), false)
+	aloneHub := NewHub([]string{peer.URL})
+	alone, err := HubHandler(aloneHub, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = obsGet(t, alone, "/all") // asks in the background
+	aloneHub.wait()
 	_, body = obsGet(t, alone, "/all")
 	if !strings.Contains(body, want) || strings.Contains(body, ">Board</a>") || !strings.Contains(body, `<a class="you" href="/all"><i class="dot"></i>1 thing waits for you</a>`) {
 		t.Errorf("the hub's own rail:\n%s", shellSection(t, body, `<aside class="side">`, "</aside>"))
