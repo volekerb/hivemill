@@ -371,7 +371,8 @@ func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 		{"MERGED " + old, 2, 1, false, true},    // branch deleted, an unrelated head
 		{"MERGED " + old, 2, 128, false, false}, // the old head is not in the clone
 		{"CLOSED " + old, 0, 0, false, true},    // branch on origin: a retry in place
-		{"CLOSED " + old, 128, 0, false, false},
+		{"MERGED " + old, 128, 0, false, false},
+		{"CLOSED " + old, 2, 0, false, true}, // a closed, unmerged PR of a deleted branch: the retry is pushed
 	} {
 		lsRemote, ancestor = c.ls, c.anc
 		r.Tools.GH = func(_ string, args ...string) (int, string, string) {

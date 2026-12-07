@@ -42,7 +42,7 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		return false
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		run.LongOutage = now.Format(time.RFC3339)
+		run.LongOutage, run.LongPRUnread = now.Format(time.RFC3339), "" // the new deadline gets a hold of its own
 		return false
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
@@ -107,7 +107,7 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	// every pass past the limit, before and after the message: a disconnected worker's outage moves the deadline, and
 	// nothing can be sent to it
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		run.LongOutage = now.Format(time.RFC3339)
+		run.LongOutage, run.LongPRUnread = now.Format(time.RFC3339), "" // the new deadline gets a hold of its own
 		return false
 	}
 	if run.LongResumed != "" {
@@ -131,7 +131,7 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 
 // prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
 // recorded PR is read as reconcile reads it. Without one, lookup reads the branch's own PRs (a fork's PR of the same
-// branch name does not count): one open is not settled; one merged or closed at the clone's head is settled, and so is
+// branch name does not count): one open is not settled; one merged or closed at the clone's head is settled, and so is a merged
 // one whose head the clone's head continues while the branch is gone from origin (a PR merged by hand with the branch
 // deleted, then more commits). An old PR of a branch that is still on origin, at another head, does not count: a retry
 // in place continues the branch. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a
@@ -166,7 +166,7 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 			return false, true
 		case (state == "MERGED" || state == "CLOSED") && oid == head:
 			settled = true
-		case state == "MERGED" || state == "CLOSED":
+		case state == "MERGED": // a closed, unmerged PR of a deleted branch does not stop a retry's push
 			older = append(older, oid)
 		}
 	}
