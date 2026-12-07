@@ -632,6 +632,7 @@ func (r *Runner) endHeld(run *Run) {
 	_ = r.Log.Emit("task.cancelled", run, Event{})
 	if err := r.Store.PutRun(run); err != nil {
 		r.printf("%s: %v\n", run.Task, err)
+	} else {
+		r.reapRun(run, "cancelled") // an unsaved cancel leaves the run active: its processes stay
 	}
-	r.reapRun(run, "cancelled")
 }

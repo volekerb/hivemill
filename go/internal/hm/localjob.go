@@ -264,7 +264,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 	default:
 		env, run := jobEnv(), (*Run)(nil)
 		if j.Main == "" && j.Task != "" { // a run's job carries its marker; its session (its own group) is reaped when the run ends
-			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil && !reapable(stored.State) {
+			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil && !reapable(stored) {
 				run = stored // a job of a run that has ended, or has no row, is not marked: no reap would wait for it
 				env = r.markEnv(run, env)
 			}

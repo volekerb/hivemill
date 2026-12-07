@@ -79,8 +79,9 @@ func recordGroupFromEnv(env []string, pgid int) {
 	}
 }
 
-// reapable: the run is over. A held run keeps its processes: the owner may send it back to work.
-func reapable(state string) bool { return !Active(state) && state != Held }
+// reapable: the run is over. A held run (or one failed only to wait for the owner's merge) keeps its processes: the
+// owner may send it back to work.
+func reapable(run *Run) bool { return !Active(run.State) && !heldForOwner(run) }
 
 // reapEnded reaps every run with a groups file that has ended: at daemon start (leftovers of a crash or an older binary)
 // and in each pass (a run ended by a path that did not reap it).
@@ -112,7 +113,7 @@ func (r *Runner) reapEnded(why string) {
 // with it. In the daemon the grace runs in the background, so a process that ignores SIGTERM never holds up a pass;
 // a command run by hand waits it out.
 func (r *Runner) reapRun(run *Run, why string) {
-	if run == nil || run.Task == "" || !reapable(run.State) {
+	if run == nil || run.Task == "" || !reapable(run) {
 		return
 	}
 	file := r.procFile(run.Task)

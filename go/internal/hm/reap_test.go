@@ -313,3 +313,15 @@ func TestReapLocalWorktreeWithoutGroupsFile(t *testing.T) {
 		t.Fatalf("files kept: %v", files)
 	}
 }
+
+// A run failed only to wait for the owner's merge is held: its processes stay until it really ends.
+func TestReapOwnerMergeHoldKeepsProcesses(t *testing.T) {
+	r, _ := reapRunner(t)
+	wt := t.TempDir()
+	p := startFake(t, wt, &syscall.SysProcAttr{Setsid: true}, marked("T-0001"))
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Worktree: wt,
+		FailReason: "merge blocked: tier T3 is above T2; the owner merges"}, "failed")
+	if p.ended(300 * time.Millisecond) {
+		t.Fatal("a run held for the owner's merge lost its process")
+	}
+}

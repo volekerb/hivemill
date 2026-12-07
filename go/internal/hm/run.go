@@ -680,7 +680,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	_ = r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
 	r.repointRefiles()      // after the save: it reads the run state
 	r.closeSessions(run)
-	r.reapRun(run, "failed")
+	r.reapRun(run, "failed") // a run failed from its own gate hook may end with the hook here: the next pass reaps it
 }
 
 // resume sends text to the same task session and starts a new round. A session whose pane has closed is relaunched by
@@ -1146,8 +1146,9 @@ func (r *Runner) Stop(task string) error {
 	r.endSessions(run)
 	_ = r.Log.Emit("task.cancelled", run, Event{})
 	_ = r.Store.TaskStatus(task, "todo", "")
-	err = r.Store.PutRun(run)
-	r.reapRun(run, "cancelled")
+	if err = r.Store.PutRun(run); err == nil { // an unsaved cancel leaves the run active: its processes stay
+		r.reapRun(run, "cancelled")
+	}
 	return err
 }
 
