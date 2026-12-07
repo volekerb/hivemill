@@ -27,8 +27,30 @@ type StandingApproval struct {
 
 var standingTaskRe = regexp.MustCompile(`^T-\d+$`)
 
-// standingNoRe finds owner words that refuse or defer: they never approve a chain, whatever else they say.
-var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?)\b|n't\b`)
+// standingNoRe finds owner words that refuse, defer, ask or set a condition: they never approve a chain, whatever else
+// they say. Curly apostrophes are folded first (standingWords).
+var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?|reject(?:s|ed)?|decline[sd]?|deny|denied|later|until|unless|if|maybe|after|once i|before)\b|n't\b|\?`)
+
+// standingApproveRe is the explicit approval a boss-recorded standing approval needs: "merge" or "ship" alone may be a
+// question about merging, never a standing approval.
+var standingApproveRe = regexp.MustCompile(`(?i)\bapprove[sd]?\b`)
+
+// standingWords folds curly apostrophes and quotes, so "don’t" is read as "don't".
+func standingWords(w string) string {
+	return strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u02bc", "'", "\uff07", "'").Replace(w)
+}
+
+// latestOwnerPrompt is the owner's latest prompt in the boss's current session ("" when there is none).
+func (r *Runner) latestOwnerPrompt() string {
+	sid := r.Store.Meta("boss_sid")
+	said := r.ownerSaid()
+	for i := len(said) - 1; i >= 0; i-- {
+		if sid != "" && said[i].SID == sid {
+			return said[i].Text
+		}
+	}
+	return ""
+}
 
 // standingRecorder says who records a standing approval for the runner's actor: "owner", "owner (via boss)", or an
 // error that refuses everyone else.
@@ -69,12 +91,14 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 	if words == "" {
 		return StandingApproval{}, fmt.Errorf("%w: a standing approval needs the owner's words verbatim (--words)", ErrRefused)
 	}
-	var known int
-	if err := s.db.QueryRow(`SELECT count(*) FROM goals WHERE id=?`, goal).Scan(&known); err != nil {
+	var status string
+	if err := s.db.QueryRow(`SELECT COALESCE(status,'') FROM goals WHERE id=?`, goal).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+		return StandingApproval{}, fmt.Errorf("%w: no goal %s", ErrRefused, goal)
+	} else if err != nil {
 		return StandingApproval{}, err
 	}
-	if known == 0 {
-		return StandingApproval{}, fmt.Errorf("%w: no goal %s", ErrRefused, goal)
+	if status == "done" || status == "cancelled" {
+		return StandingApproval{}, fmt.Errorf("%w: %s is %s", ErrRefused, goal, status)
 	}
 	var ids []string
 	for _, id := range tasks {
@@ -92,6 +116,9 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if !strings.EqualFold(t.Goal, goal) {
 			return StandingApproval{}, fmt.Errorf("%w: %s is a task of %s, not %s", ErrRefused, id, t.Goal, goal)
 		}
+		if t.Status == "done" || t.Status == "cancelled" {
+			return StandingApproval{}, fmt.Errorf("%w: %s is %s: a standing approval covers planned work", ErrRefused, id, t.Status)
+		}
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
@@ -102,8 +129,13 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if normWords(words) != normWords(r.OwnerWords) {
 			return StandingApproval{}, fmt.Errorf("%w: --words must be the owner's quoted words (--owner-words)", ErrRefused)
 		}
-		if !ownerWordsApprove(words) || standingNoRe.MatchString(words) {
-			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain", ErrRefused)
+		// the whole of the owner's latest prompt, never a piece that leaves a "do not" behind or one the owner has
+		// since taken back
+		if latest := r.latestOwnerPrompt(); latest == "" || normWords(latest) != normWords(words) {
+			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it", ErrRefused)
+		}
+		if w := standingWords(words); !standingApproveRe.MatchString(w) || standingNoRe.MatchString(w) {
+			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly (an \"approve\" with no question, condition, refusal or delay)", ErrRefused)
 		}
 		for _, id := range append([]string{goal}, ids...) {
 			if !regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(id) + `\b`).MatchString(words) {

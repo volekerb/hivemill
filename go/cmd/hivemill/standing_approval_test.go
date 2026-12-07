@@ -20,7 +20,7 @@ func standingCLI(t *testing.T) (cli, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	for _, role := range []string{"planner", "task"} {
+	for _, role := range []string{"planner", "task", "director"} {
 		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
 			t.Fatal(err)
 		}
@@ -55,10 +55,10 @@ func TestStandingApprovalRecordCLI(t *testing.T) {
 
 func TestStandingApprovalOwnerOnlyCLI(t *testing.T) {
 	c, db := standingCLI(t)
-	for _, actor := range []string{"planner", "task"} {
+	for _, actor := range []string{"planner", "task", "director"} {
 		t.Setenv("FACTORY_AGENT", actor)
 		code, _, errs := c.run("", "goal", "approve", "G-001", "--tasks", "T-0001", "--words", "approve G-001 T-0001")
-		if code != 3 || errs == "" {
+		if code != 3 || errs == "" || (actor == "director" && !strings.Contains(errs, "owner's alone")) {
 			t.Fatalf("%s: exit %d %q", actor, code, errs)
 		}
 	}
