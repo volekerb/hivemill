@@ -92,7 +92,7 @@ for u in "${retired[@]}"; do
   fi
   if [[ -L "$dest/$u" && ( "$(readlink "$dest/$u")" == "$src/$u" || "$(readlink -f "$dest/$u")" == "$(readlink -f "$src")/$u" ) ]]; then
     for w in "$dest"/*.wants/"$u"; do  # disable by hand: systemctl cannot disable a unit whose file is gone
-      if [[ -L "$w" ]]; then run rm -f "$w"; fi
+      if [[ -L "$w" && "$(readlink -f "$w")" == "$(readlink -f "$src")/$u" ]]; then run rm -f "$w"; fi
     done
     run rm -f "$dest/$u"
   fi
