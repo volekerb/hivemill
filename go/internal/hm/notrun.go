@@ -14,16 +14,23 @@ import (
 const notRunProblem = "not-run: "
 
 var (
-	// notRunRe is an admission that something was not run. Group 1 is the bare "not run"/"not executed", which also
-	// describes behaviour ("the hook does not run twice"), so its prefix is checked (notRunDescribeRe).
-	notRunRe = regexp.MustCompile(`(?i)\b(?:(not\s+(?:been\s+)?(?:run|executed))|(?:was|were|is|are)n['’]?t\s+(?:been\s+)?(?:run|executed)|` +
-		`never\s+(?:been\s+)?(?:run|executed)|could\s*n(?:o|['’])t\s+(?:be\s+)?(?:run|executed?)|` +
+	// notRunRe is an admission that something was not run. Group 1 is the bare "not run"/"not executed" and group 2
+	// "skipped", which also describe behaviour ("the hook does not run twice", "checks are skipped for docs"), so their
+	// prefix is checked (notRunDescribeRe).
+	notRunRe = regexp.MustCompile(`(?i)\b(?:(not\s+(?:been\s+)?(?:run|executed))|(?:was|were)n['’]?t\s+(?:been\s+)?(?:run|executed)|` +
+		`(?:has|have)(?:\s*n['’]?t|\s+not|\s+never)\s+been\s+(?:run|executed)|failed\s+to\s+(?:run|execute)|` +
+		`never\s+(?:been\s+)?(?:run|executed)|could\s*n(?:o|['’])?t\s+(?:be\s+)?(?:run|executed?)|` +
 		`can(?:\s*no|['’])t\s+(?:be\s+)?(?:run|executed?)|unable\s+to\s+(?:be\s+)?(?:run|executed?)|` +
 		`did\s*n(?:o|['’])t\s+(?:run|execute)|(skipped)|accepted\s+by\s+construction)\b`)
-	// notRunDescribeRe ends a prefix that makes a bare "not run" a description, not an admission ("does not run").
-	notRunDescribeRe = regexp.MustCompile(`(?i)\b(?:do|does|will|would|should|must|may|might|shall|need|to)\s+$`)
-	// reportedRe in the clause before the phrase makes it reported or conditional speech ("admits a check was not run").
-	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether|if|when|unless)\b`)
+	// notRunDescribeRe ends a prefix that makes a bare "not run" or "skipped" a description of behaviour, in the present
+	// or future tense ("does not run", "is not executed on CI", "are skipped for docs-only PRs"), not an admission.
+	notRunDescribeRe = regexp.MustCompile(`(?i)\b(?:do|does|will|would|should|must|may|might|shall|need|to|is|are|get|gets|be|as)\s+$`)
+	// pendingRe follows a phrase that is still to be done ("criterion 3 not run yet"): mid-work, not an admission.
+	pendingRe = regexp.MustCompile(`(?i)^\s*yet\b`)
+	// reportedRe in the clause before the phrase makes it reported speech ("admits a check was not run"); condRe opens a
+	// conditional clause ("if go is missing, ..."; "when a check was not run, the gate holds").
+	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether)\b`)
+	condRe     = regexp.MustCompile(`(?i)^\s*(?:if|when|unless|once)\b`)
 	// skipCountRe ends a prefix that makes "skipped" a count or a denial ("0 skipped", "312 tests, 0 skipped", "nothing
 	// skipped"). A bare number counts only at the clause start or after punctuation: "criterion 3 skipped", "criteria 2
 	// and 3 skipped" and "proof 3 skipped" name what was skipped.
@@ -35,7 +42,7 @@ var (
 	notRunSubjectRe = regexp.MustCompile(`(?i)\bcriteri(?:on|a)\s*#?(\d*)|\b(?:cmd|test|flow):|\bproofs?\b|\brequired\s+checks?\b|` +
 		`\bacceptance\s+(?:criteri(?:on|a)|checks?|tests?)\b`)
 	// passRe shows a check passing: inside <details> evidence a "skipped" in the same clause is not an admission.
-	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|\bok\b|\bgreen\b|✅`)
+	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|\bgreen\b|✅`)
 	// negatedRe ends a prefix that negates a pass word ("could not pass", "never green").
 	negatedRe = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno)\s+(?:\w+\s+)?$`)
 	fenceRe   = regexp.MustCompile("^\\s*(?:```|~~~)")
@@ -53,13 +60,14 @@ const countWords = `(?:tests?|cases?|subtests?|files?|items?|checks?)`
 // it names and the admitting line. check is "" when no text admits one.
 func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
 	for _, text := range texts {
-		depth, fenced := 0, false
+		depth, fence := 0, ""
 		for _, line := range strings.Split(text, "\n") {
-			if fenceRe.MatchString(line) { // a fenced block quotes code or logs, not the worker's own report
-				fenced = !fenced
+			// a fenced block quotes code or logs, not the worker's own report: it ends on its own marker
+			if f := fenceRe.FindString(line); f != "" && (fence == "" || strings.TrimSpace(f) == fence) {
+				fence = map[bool]string{true: strings.TrimSpace(f), false: ""}[fence == ""]
 				continue
 			}
-			if fenced {
+			if fence != "" {
 				continue
 			}
 			low := strings.ToLower(line)
@@ -94,7 +102,7 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 		if !admitsNotRun(prose, inDetails) {
 			continue
 		}
-		if c := notRunSubject(crit, walk, first, prose, orig); c != "" {
+		if c := notRunSubject(crit, walk, first, inDetails, prose, orig); c != "" {
 			return c
 		}
 	}
@@ -106,12 +114,13 @@ func admitsNotRun(prose string, inDetails bool) bool {
 	for _, m := range notRunRe.FindAllStringSubmatchIndex(prose, -1) {
 		before := prose[:m[0]]
 		if i := strings.LastIndex(before, ","); i >= 0 {
-			before = before[i+1:] // "When the guard refused, criterion 3 could not be run" is an admission
+			// "When the guard refused, criterion 3 could not be run" is an admission; "312 passed, 0 skipped" a count
+			before = strings.TrimLeft(before[i+1:], " \t")
 		}
 		switch {
-		case reportedRe.MatchString(before):
+		case reportedRe.MatchString(before), condRe.MatchString(before), pendingRe.MatchString(prose[m[1]:]):
 			continue
-		case m[2] >= 0 && notRunDescribeRe.MatchString(before): // bare "not run" after "does", "will", ...
+		case (m[2] >= 0 || m[4] >= 0) && notRunDescribeRe.MatchString(before): // "does not run", "are skipped", ...
 			continue
 		case m[4] >= 0 && (skipCountRe.MatchString(before) || skipCountAfterRe.MatchString(prose[m[1]:])):
 			continue
@@ -136,13 +145,22 @@ func passes(prose string) bool {
 // notRunSubject is the criterion or check an admitting clause names, or "". prose is the clause with code spans masked,
 // orig the clause as written; walk is the number of the acceptance-walk line, which names the line's first clause and
 // any clause that names a check. A manual: criterion is left to the reviewer: saying it was not run is no admission.
-func notRunSubject(crit []Criterion, walk string, first bool, prose, orig string) string {
+func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, orig string) string {
 	m := notRunSubjectRe.FindStringSubmatch(prose)
 	if m != nil && m[1] != "" {
-		return criterionCheck(crit, m[1])
+		if manual(crit, m[1]) {
+			return ""
+		}
+		return "criterion " + m[1] // named outright, even when the task's criteria cannot be matched
 	}
-	if walk != "" && (m != nil || first) {
-		return criterionCheck(crit, walk)
+	// the acceptance walk sits in <details>; a numbered list elsewhere names a criterion only next to its cmd:/test:
+	if walk != "" && m != nil && !manual(crit, walk) {
+		return "criterion " + walk
+	}
+	if walk != "" && first && inDetails {
+		if c := criterionCheck(crit, walk); c != "" {
+			return c
+		}
 	}
 	if c := proofNamed(crit, orig); c != "" {
 		return c
@@ -153,14 +171,30 @@ func notRunSubject(crit []Criterion, walk string, first bool, prose, orig string
 	return ""
 }
 
-// criterionCheck names criterion n, or "" when it is a manual: criterion.
-func criterionCheck(crit []Criterion, n string) string {
+// manual: criterion n is a manual: criterion.
+func manual(crit []Criterion, n string) bool {
 	for _, c := range crit {
 		if fmt.Sprint(c.ID) == n && c.Kind == "manual" {
-			return ""
+			return true
 		}
 	}
-	return "criterion " + n
+	return false
+}
+
+// criterionCheck names criterion n, or "" when it is a manual: criterion or the task has no criterion n.
+func criterionCheck(crit []Criterion, n string) string {
+	for _, c := range crit {
+		if fmt.Sprint(c.ID) == n {
+			if c.Kind == "manual" {
+				return ""
+			}
+			return "criterion " + n
+		}
+	}
+	if len(crit) == 0 { // the task's criteria cannot be read: trust the number
+		return "criterion " + n
+	}
+	return ""
 }
 
 // proofNamed is the criterion whose proof the text quotes, or "".

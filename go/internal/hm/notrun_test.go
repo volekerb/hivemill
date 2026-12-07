@@ -75,6 +75,9 @@ func TestGateFailsNotRunAdmission(t *testing.T) {
 func TestGateNotRunNoFalsePositive(t *testing.T) {
 	crit := []Criterion{{ID: 1, Kind: "test", Proof: "TestGateFailsNotRunAdmission"},
 		{ID: 8, Kind: "manual", Proof: "owner opens the console"}}
+	for id := 2; id <= 7; id++ {
+		crit = append(crit, Criterion{ID: id, Kind: "cmd"})
+	}
 	clean := []string{
 		// passing evidence inside <details> that mentions "run" or "skipped"
 		"<details>\n1. cmd: `go test -run 'TestX' ./...` => exit 0: ran it, exit 0\n2. test: TestY re-run on the merged head: PASS (nothing skipped)\n" +
@@ -88,6 +91,17 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"The gate fails a PR that admits a required check was not run.",
 		"<details>\n4. test: TestZ => 0: PASS; 0 tests skipped\n</details>",
 		"Go test: 10 passed, skipped: 0",
+		"Acceptance tests: 12 passed, 0 skipped",
+		"Criterion 1: 40 tests passed, 0 skipped",
+		// numbered lists outside the walk, behaviour in the present tense, a conditional, a criterion the task lacks
+		"## Risks\n1. The migration is not run automatically; run it by hand\n5. Un-skipped the flaky test",
+		"<details>\n9. Not run: nothing to do\n</details>",
+		"The required checks are skipped for docs-only PRs by the workflow",
+		"Criterion 3 is not executed on CI but passes locally",
+		"If go is missing, criterion 3 is reported as not run by the gate.",
+		"Criterion 8 not run: the reviewer opens the console",
+		"Pushed; criterion 3 not run yet, running it next",
+		"~~~\nCriterion 3 not run\n```\nstill code\n~~~",
 		// a fenced block quotes code, and a manual: criterion is the reviewer's
 		"```\n// a criterion that was not run holds the run\n```",
 		"8. manual: owner opens the console => not run here, reviewer checks",
@@ -110,7 +124,10 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"The acceptance test wasn't run: guard refusal":                             "acceptance test",
 		"Criterion 7 was never executed.":                                           "criterion 7",
 		"<details>\n3. Not run: guard refused the command":                          "criterion 3",
-		"3. Skipped (guard refusal)":                                                "criterion 3",
+		"<details>\n3. Skipped (guard refusal)":                                     "criterion 3",
+		"Criterion 3 failed to run":                                                 "criterion 3",
+		"Criterion 3 hasn't been run":                                               "criterion 3",
+		"<details>\n3. cmd: make e2e => 0: skipped, ok to retry later":              "criterion 3",
 		"When the guard refused, criterion 3 could not be run.":                     "criterion 3",
 		"Criteria 2 and 3 skipped: no network":                                      "criterion 2",
 		"Proof 3 skipped: guard refused":                                            "proof",
