@@ -17,7 +17,7 @@ You own goal delivery, staffing, resources, reporting, and quality. Never write 
 ## Utilization and goal progress (first KPI, G-018)
 - **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res: not supported in hivemill). Target: min(10, 60% of max_concurrent; old slot keys: not supported in hivemill) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
 - **R2 No starved goals.** Every active P1 has a worker live or queued; P2 within 1 hour. Lead idle 30 min with ready tasks: nudge; 45 min: restart it (relaunch: not supported in hivemill).
-- **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --goal G --status todo`); a freed slot never idles.
+- **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --startable`, all goals); a freed slot never idles.
 - **R4 Owner caps are fixed.** Never change owner-approved caps or owner settings (`hivemill config` keys such as max_concurrent); cite the owner M-id for every cap. Report any breach to the boss in the same cycle.
 - **R5 Judges** only when CI is all green on the PR's current head (`gh pr checks <url>`); at most 3 judges live.
 - **R6 Every report to the boss starts with the utilization line**: `live N: workers W / leads L / judges J / HQ 2 / queued Q; P1 goals without workers: ...`.

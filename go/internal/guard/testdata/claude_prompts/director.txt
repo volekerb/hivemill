@@ -67,7 +67,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- If `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- In a worker session, if `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
@@ -93,7 +93,7 @@ You own goal delivery, staffing, resources, reporting, and quality. Never write 
 ## Utilization and goal progress (first KPI, G-018)
 - **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res: not supported in hivemill). Target: min(10, 60% of max_concurrent; old slot keys: not supported in hivemill) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
 - **R2 No starved goals.** Every active P1 has a worker live or queued; P2 within 1 hour. Lead idle 30 min with ready tasks: nudge; 45 min: restart it (relaunch: not supported in hivemill).
-- **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --goal G --status todo`); a freed slot never idles.
+- **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --startable`, all goals); a freed slot never idles.
 - **R4 Owner caps are fixed.** Never change owner-approved caps or owner settings (`hivemill config` keys such as max_concurrent); cite the owner M-id for every cap. Report any breach to the boss in the same cycle.
 - **R5 Judges** only when CI is all green on the PR's current head (`gh pr checks <url>`); at most 3 judges live.
 - **R6 Every report to the boss starts with the utilization line**: `live N: workers W / leads L / judges J / HQ 2 / queued Q; P1 goals without workers: ...`.
