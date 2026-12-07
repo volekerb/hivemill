@@ -12,9 +12,6 @@ import (
 // workGrace is the time between run_max_working_min (the one resume) and the deadline, counted from the round start.
 const workGrace = 30 * time.Minute
 
-// prReadWait is how long past the deadline an unreadable state of the run's recorded PR holds the time-out.
-const prReadWait = 10 * time.Minute
-
 // workDeadline is when a run in working fails as timed out: the round start plus run_max_working_min plus workGrace,
 // or workGrace after the end of the last worker outage past the limit (a disconnected worker's outage does not count).
 // It is fixed: a late runner pass, a failed send or a resumed session does not move it. ok is false when the limit is off
@@ -33,40 +30,26 @@ func (r *Runner) workDeadline(run *Run) (start time.Time, limit int, deadline ti
 }
 
 // workingExpired fails a run in working whose workDeadline has passed: it pushes the run branch first, so the work stays
-// on the branch and its PR, then fails the run "timed out" (failUnlessRescued, which stops the session). A session on a
-// disconnected worker is kept: it may be finishing, and its outage moves the deadline. It returns true when it failed
-// the run, or holds it while its recorded PR cannot be read. The runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
+// on the branch and its PR, then fails the run "timed out" (fail, which stops the session). A session on a disconnected
+// worker is kept: it may be finishing, and its outage moves the deadline. It returns true when it failed the run. The
+// runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
 func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	start, _, deadline, ok := r.workDeadline(run)
 	if !ok || run.State != Working || now.Before(deadline) {
 		return false
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		run.LongOutage, run.LongPRUnread = now.Format(time.RFC3339), "" // the new deadline gets a hold of its own
+		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
-	// time-out. An unreadable PR state (a PR missing from this pass's poll, a gh error) holds the stop for prReadWait
-	// from the first pass that could not read it (a late pass too: a PR merged by hand while the runner was down is
-	// still read); not longer, or a gh outage would keep the run going as T-2223 went on. A held run is not resumed nor
-	// messaged (true: the pass stops here); the next pass reads the PR again. Past prReadWait the run fails without the
-	// push, which needs a readable state.
-	settled, known := r.prSettled(run, false)
-	if known {
-		run.LongPRUnread = ""
+	// time-out. A PR state that cannot be read does not hold the stop: the error is logged and the run stops.
+	settled, err := r.prSettled(run, false)
+	if err != nil {
+		r.printf("%s: time-out: the state of %s cannot be read: %v\n", run.Task, run.PRURL, err)
 	}
 	if settled {
 		return false
-	}
-	if !known {
-		first, err := time.Parse(time.RFC3339, run.LongPRUnread)
-		if err != nil {
-			first, run.LongPRUnread = now, now.Format(time.RFC3339)
-		}
-		if now.Before(first.Add(prReadWait)) {
-			r.printf("%s: time-out held: the state of %s cannot be read\n", run.Task, run.PRURL)
-			return true
-		}
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
 	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like
@@ -107,7 +90,7 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	// every pass past the limit, before and after the message: a disconnected worker's outage moves the deadline, and
 	// nothing can be sent to it
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		run.LongOutage, run.LongPRUnread = now.Format(time.RFC3339), "" // the new deadline gets a hold of its own
+		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
 	if run.LongResumed != "" {
@@ -129,41 +112,41 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	return true
 }
 
-// prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
+// prSettled says whether the run's PR is merged or closed (settled); err says why its state could not be read. The
 // recorded PR is read as reconcile reads it. Without one, lookup reads the branch's own PRs (a fork's PR of the same
 // branch name does not count): one open is not settled; one merged or closed at the clone's head is settled, and so is a merged
 // one whose head the clone's head continues while the branch is gone from origin (a PR merged by hand with the branch
 // deleted, then more commits). An old PR of a branch that is still on origin, at another head, does not count: a retry
 // in place continues the branch. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a
 // recorded one.
-func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
+func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
 	if run.PRURL != "" {
 		pr, err := r.prView(run)
 		if err != nil {
-			return false, false
+			return false, err
 		}
-		return pr.State == "MERGED" || pr.State == "CLOSED", true
+		return pr.State == "MERGED" || pr.State == "CLOSED", nil
 	}
 	if !lookup {
-		return false, true
+		return false, nil
 	}
 	g := r.at(run).git
-	rc, head, _ := g(run.Worktree, "rev-parse", "HEAD")
+	rc, head, errs := g(run.Worktree, "rev-parse", "HEAD")
 	if rc != 0 {
-		return false, false
+		return false, fmt.Errorf("rev-parse HEAD: %s", firstLine(errs))
 	}
 	head = strings.TrimSpace(head)
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
+	rc, out, errs := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
 		"state,headRefOid,isCrossRepository", "-q", `.[] | select(.isCrossRepository|not) | "\(.state) \(.headRefOid)"`)
 	if rc != 0 {
-		return false, false
+		return false, fmt.Errorf("gh pr list: %s", firstLine(errs))
 	}
 	var older []string // heads of settled PRs other than the clone's head
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		state, oid, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch {
 		case state == "OPEN":
-			return false, true
+			return false, nil
 		case (state == "MERGED" || state == "CLOSED") && oid == head:
 			settled = true
 		case state == "MERGED": // a closed, unmerged PR of a deleted branch does not stop a retry's push
@@ -171,25 +154,25 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 		}
 	}
 	if settled || len(older) == 0 {
-		return settled, true
+		return settled, nil
 	}
-	switch rc, _, _ := g(run.Worktree, "ls-remote", "--exit-code", "origin", "refs/heads/"+run.Branch); rc {
+	switch rc, _, errs := g(run.Worktree, "ls-remote", "--exit-code", "origin", "refs/heads/"+run.Branch); rc {
 	case 0:
-		return false, true // the branch is on origin: pushing to it brings nothing back
+		return false, nil // the branch is on origin: pushing to it brings nothing back
 	case 2:
 	default:
-		return false, false
+		return false, fmt.Errorf("ls-remote: %s", firstLine(errs))
 	}
 	for _, oid := range older {
-		switch rc, _, _ := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc {
+		switch rc, _, errs := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc {
 		case 0:
-			return true, true
+			return true, nil
 		case 1:
 		default: // the PR's head is not in the clone (a commit made on GitHub): cannot tell
-			return false, false
+			return false, fmt.Errorf("merge-base %s: %s", oid, firstLine(errs))
 		}
 	}
-	return false, true
+	return false, nil
 }
 
 // stopPushCheck runs the public-text guard over the commits a stop would push: the runner's git runs with hooks off,
@@ -205,8 +188,8 @@ var stopPushCheck = func(r *Runner, run *Run) (bool, string) {
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
 // the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
 // run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
-// nor one whose PR is merged, closed or unreadable (the push could bring back a deleted branch), nor commits the
-// public-text guard does not pass.
+// nor one whose PR is merged or closed (the push could bring back a deleted branch), nor commits the public-text guard
+// does not pass. A PR state that cannot be read is logged, and the branch is pushed.
 func (r *Runner) pushRunBranch(run *Run) {
 	if run.Worktree == "" || run.Branch == "" || run.Eval {
 		return
@@ -220,8 +203,12 @@ func (r *Runner) pushRunBranch(run *Run) {
 		r.printf("%s: %s not pushed before the stop: %s\n", run.Task, run.Branch, note)
 		return
 	}
-	if settled, known := r.prSettled(run, true); settled || !known {
-		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
+	settled, err := r.prSettled(run, true)
+	if err != nil {
+		r.printf("%s: the PR state of %s cannot be read before the stop: %v\n", run.Task, run.Branch, err)
+	}
+	if settled {
+		r.printf("%s: %s not pushed before the stop: its PR is merged or closed\n", run.Task, run.Branch)
 		return
 	}
 	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {

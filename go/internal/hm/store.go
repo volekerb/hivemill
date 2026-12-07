@@ -84,7 +84,6 @@ type Run struct {
 	LongPct           int    `json:",omitempty"`
 	LongResumed       string `json:",omitempty"`
 	LongOutage        string `json:",omitempty"`
-	LongPRUnread      string `json:",omitempty"` // when workingExpired first could not read the recorded PR (the read hold), this round
 	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation

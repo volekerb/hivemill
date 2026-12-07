@@ -234,7 +234,8 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pushed the branch of a closed PR: %v", *calls)
 	}
-	// a PR state gh cannot read: the push waits for a readable state (the stop itself goes on)
+	// a PR state gh cannot read does not hold the stop: the read error is logged, the branch is pushed first and the
+	// run fails as timed out
 	ghErr := true
 	gh := r.Tools.GH
 	r.Tools.GH = func(dir string, args ...string) (int, string, string) {
@@ -243,24 +244,15 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 		}
 		return gh(dir, args...)
 	}
-	r.pushRunBranch(run)
-	if len(*calls) != 0 {
-		t.Fatalf("pushed with an unreadable PR: %v", *calls)
-	}
-	// an unreadable recorded PR holds the time-out for prReadWait from the first pass that cannot read it, a late pass
-	// hours past the deadline too (a PR merged by hand while the runner was down is read by the next pass), then the
-	// run fails as timed out all the same
-	run.LongPRUnread = ""
+	var out strings.Builder
+	r.Out = &out
 	_, _, deadline, _ := r.workDeadline(run)
-	late := deadline.Add(3 * time.Hour)
-	for _, at := range []time.Time{late, late.Add(prReadWait - time.Minute)} {
-		if !r.workingExpired(run, at) || run.State != Working {
-			t.Fatalf("not held, or timed out, inside the PR read wait: %s", run.State)
-		}
+	if !r.workingExpired(run, deadline.Add(3*time.Hour)) || run.State != Failed || len(*calls) == 0 ||
+		!strings.HasPrefix((*calls)[0], "push") || !strings.HasPrefix(run.FailReason, "timed out: ") {
+		t.Fatalf("an unreadable PR past the deadline: %s %q %v", run.State, run.FailReason, *calls)
 	}
-	if !r.workingExpired(run, late.Add(prReadWait)) || run.State != Failed || len(*calls) == 0 ||
-		strings.HasPrefix((*calls)[0], "push") {
-		t.Fatalf("an unreadable PR past the read wait: %s %v", run.State, *calls)
+	if !strings.Contains(out.String(), "cannot be read") {
+		t.Fatalf("the read error is not logged: %q", out.String())
 	}
 	run.State, run.FailReason, *calls = Working, "", nil
 	ghErr, prState = false, "OPEN"
@@ -269,7 +261,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	}
 
 	// an unrecorded PR at the head, merged by hand: reconcile cannot settle it, so the run still times out, but its
-	// deleted branch is not pushed back; nor is the branch pushed when gh cannot list its PRs
+	// deleted branch is not pushed back; when gh cannot list its PRs the branch is pushed
 	run.PRURL, run.State, run.FailReason = "", Working, ""
 	*calls = nil
 	listRC, listOut := 0, "MERGED "+strings.Repeat("a", 40)
@@ -284,8 +276,8 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	}
 	listRC, listOut, *calls = 1, "", nil
 	r.pushRunBranch(run)
-	if len(*calls) != 0 {
-		t.Fatalf("pushed while gh could not list the branch's PRs: %v", *calls)
+	if len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "push") {
+		t.Fatalf("not pushed while gh could not list the branch's PRs: %v", *calls)
 	}
 
 	r2, s2, run2 := spentBeforeRetry(t)
@@ -379,8 +371,8 @@ func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 			query = strings.Join(args, " ")
 			return 0, c.out + "\n", ""
 		}
-		if settled, known := r.prSettled(run, true); settled != c.settled || known != c.known {
-			t.Errorf("%q ls-remote %d ancestor %d: settled %v known %v", c.out, c.ls, c.anc, settled, known)
+		if settled, err := r.prSettled(run, true); settled != c.settled || (err == nil) != c.known {
+			t.Errorf("%q ls-remote %d ancestor %d: settled %v err %v", c.out, c.ls, c.anc, settled, err)
 		}
 	}
 	if !strings.Contains(query, "isCrossRepository|not") {
