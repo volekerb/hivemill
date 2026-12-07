@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"factory/go/internal/citools/risktier"
@@ -514,12 +515,17 @@ func heldForOwner(x *Run) bool {
 	return x.State == Held || (x.State == Failed && strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))
 }
 
+// carryTries: passes a failing compare of an approved head with a new one waits before the owner is asked again.
+const carryTries = 3
+
 var approvalRe = regexp.MustCompile(`(?i)^\s*(approved|merge it)\b`)
 
 // approveHeld turns the owner's approval of a hold into a MERGE verdict: the held question of this run and round was
 // answered by the owner with "approved..." or "merge it...", and the PR is still at the judged head. A newer head needs its own judge.
 // An approval of an earlier head carries over when the head since only merged origin/<base> in, with the same own diff
-// and the same hold (mainMergeOnly, sameHold); otherwise it is superseded and the owner is asked again.
+// and a hold of the same kind (mainMergeOnly, sameHold); otherwise it is superseded and the owner is asked again. "Same own
+// diff" is byte for byte, so a main change inside a file the PR touches asks the owner again. A tier hold's question
+// is bound to its head (heldRef) and never carries over.
 // Every other limit of the merge decision still applies.
 func (r *Runner) approveHeld(run *Run, head string) {
 	if run.State != Held || head != run.JudgeHead {
@@ -560,16 +566,22 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		carried := ""
 		if a.ApprovedHead != head {
 			// the owner is not asked again when the head only merged origin/<base> in, the PR's own diff is the same and
-			// the hold is the one the owner saw (a judge that holds the new head for another reason asks again)
+			// the hold is of the kind the owner saw (a judge's wording changes between rounds; the code it judged did not)
 			if a.ApprovedHead == "" || !sameHold(a, run.MergeHold) {
 				drifted = append(drifted, a)
 				continue
 			}
 			ok, err := r.mainMergeOnly(run, a.ApprovedHead, head)
 			if err != nil {
-				r.printf("%s: cannot compare head %.12s with the approved %.12s, deciding on the next pass: %v\n", run.Task, head, a.ApprovedHead, err)
-				return
+				// a passing git failure is decided on the next pass; one that keeps failing asks the owner again
+				n, _ := r.carryFails.LoadOrStore(a.ID, new(atomic.Int32))
+				if c := n.(*atomic.Int32).Add(1); c < carryTries {
+					r.printf("%s: cannot compare head %.12s with the approved %.12s, deciding on the next pass: %v\n", run.Task, head, a.ApprovedHead, err)
+					return
+				}
+				r.printf("%s: cannot compare head %.12s with the approved %.12s after %d tries, asking again: %v\n", run.Task, head, a.ApprovedHead, carryTries, err)
 			}
+			r.carryFails.Delete(a.ID)
 			if !ok {
 				drifted = append(drifted, a)
 				continue
@@ -618,20 +630,17 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		}
 		return rc == 0, nil
 	}
-	have := func() bool {
-		for _, x := range []string{approved, head} {
-			if rc, _, _ := g(wt, "cat-file", "-e", x+"^{commit}"); rc != 0 {
-				return false
-			}
-		}
-		return true
+	if rc, out, _ := g(wt, "rev-parse", "--is-bare-repository"); rc != 0 || (out != "true" && out != "false") {
+		return false, nil // no clone to compare in
 	}
-	// a failed fetch is decided on the next pass; a head this clone cannot see at all is not carried over
-	if rc, _, errs := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 && have() {
+	if rc, _, errs := g(wt, "fetch", "-q", "origin", run.Base, run.Branch); rc != 0 {
 		return false, fmt.Errorf("git fetch: %s", firstLine(errs))
 	}
-	if !have() {
-		return false, nil
+	// after a good fetch, a head this clone cannot see (a force-push dropped it) is not carried over
+	for _, x := range []string{approved, head} {
+		if rc, _, _ := g(wt, "cat-file", "-e", x+"^{commit}"); rc != 0 {
+			return false, nil
+		}
 	}
 	if ok, err := ancestor(approved, head); !ok || err != nil {
 		return false, err
@@ -676,9 +685,15 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	return before == after, nil
 }
 
-// sameHold: the question the owner answered names the run's current hold, as fileHeldAsk wrote it.
+// sameHold: the question the owner answered names a hold of the run's current kind (the text before the first colon,
+// such as "judge HOLD" or "T3 hard limits"), as fileHeldAsk wrote it.
 func sameHold(a Ask, hold string) bool {
-	return hold != "" && strings.Contains(a.Question, " is held for you: "+truncate(hold, 1500)+". ")
+	kind, _, _ := strings.Cut(hold, ":")
+	if kind = strings.TrimSpace(kind); kind == "" {
+		return false
+	}
+	at := " is held for you: " + kind
+	return strings.Contains(a.Question, at+":") || strings.Contains(a.Question, at+". ")
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold

@@ -134,11 +134,42 @@ func (c *carryFixture) mainMerged(t *testing.T) string {
 	return c.rejudged(t)
 }
 
-// A judge that holds the new head for another reason than the one the owner approved asks again.
+// A new head held for another kind of hold than the one the owner approved asks again.
 func TestApprovalSupersededByAnotherHold(t *testing.T) {
 	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x")
 	head := c.mainMerged(t)
-	c.run.MergeHold = "judge HOLD: conflicts with y, new on main"
+	c.run.MergeHold = "T3 hard limits: guard path"
+	c.superseded(t, head)
+}
+
+// The judge words the same hold differently on the re-judge, and a long hold is cut in the question: it still carries.
+func TestApprovalCarriesOverRewordedJudgeHold(t *testing.T) {
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: missing test for x. "+strings.Repeat("more reasons ", 200))
+	head := c.mainMerged(t)
+	c.run.MergeHold = "judge HOLD: no test covers x"
+	c.r.approveHeld(c.run, head)
+	if c.run.State != Merging || len(c.events(t, "run.approved")) != 1 {
+		t.Fatalf("run %s", c.run.State)
+	}
+}
+
+// A git failure that keeps happening does not leave the approval waiting for good: the owner is asked again.
+func TestApprovalCarryAsksAgainAfterRepeatedGitFailures(t *testing.T) {
+	c := newCarry(t, "owner", "approved")
+	head := c.mainMerged(t)
+	git := c.r.Tools.Git
+	c.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "fetch" {
+			return 128, "", "fatal: unable to access"
+		}
+		return git(repo, args...)
+	}
+	for i := 1; i < carryTries; i++ {
+		c.r.approveHeld(c.run, head)
+		if open, _ := c.s.Asks("open"); len(open) != 0 || c.run.State != Held {
+			t.Fatalf("pass %d: asked again or merged: %s %+v", i, c.run.State, open)
+		}
+	}
 	c.superseded(t, head)
 }
 
