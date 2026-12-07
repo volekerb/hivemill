@@ -27,19 +27,10 @@ type StandingApproval struct {
 
 var standingTaskRe = regexp.MustCompile(`^T-\d+$`)
 
-// standingNoRe finds owner words that refuse, defer, ask or set a condition: they never approve a chain, whatever else
-// they say. Curly apostrophes are folded first (standingWords).
-var standingNoRe = regexp.MustCompile(`(?i)\b(not|no|never|don'?t|do not|won'?t|wait|hold|stop|revoke[sd]?|cancel(?:led)?|reject(?:s|ed)?|decline[sd]?|deny|denied|later|until|unless|if|maybe|after|once i|before|but|except|excluding|exclude[sd]?|skip(?:ping)?|without|other than|apart from|leave out|leaving out)\b|n't\b|\?`)
-
-// standingApproveRe is the explicit approval a boss-recorded standing approval needs: the owner's message opens with
-// "approve" (after at most a "yes" or "ok"), so a question ("should I approve ...") or reported speech ("the planner
-// wants me to approve ...") never counts; "merge" or "ship" alone may be a question about merging.
-var standingApproveRe = regexp.MustCompile(`(?i)^\W*(?:(?:yes|ok|okay|sure)\b\W*)?approved?\b`)
-
-// standingWords folds curly apostrophes and quotes, so "don’t" is read as "don't".
-func standingWords(w string) string {
-	return strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u02bc", "'", "\uff07", "'").Replace(w)
-}
+// standingApproveRe is the whole owner message a boss-recorded standing approval accepts: "approve G-NNN T-1 T-2"
+// (ids split by spaces or commas), after at most a "yes" or "ok", ending in at most a "." or "!". Nothing else is
+// allowed in it, so no question, condition, exclusion, retraction or quote of someone else ever reads as an approval.
+var standingApproveRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|ok)[,.!]?\s+)?approve\s+G-\d+(?:[\s,]+T-\d+)+\s*[.!]?\s*$`)
 
 // latestOwnerPrompt is the owner's latest prompt in the boss's current session ("" when there is none).
 func (r *Runner) latestOwnerPrompt() string {
@@ -143,8 +134,8 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if latest := r.latestOwnerPrompt(); latest == "" || normWords(latest) != normWords(words) {
 			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it", ErrRefused)
 		}
-		if w := standingWords(words); !standingApproveRe.MatchString(w) || standingNoRe.MatchString(w) {
-			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly (an \"approve\" with no question, condition, refusal or delay)", ErrRefused)
+		if !standingApproveRe.MatchString(words) {
+			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly: the owner's message must be just \"approve G-NNN T-1 T-2\" (after at most \"yes\" or \"ok\")", ErrRefused)
 		}
 		for _, id := range append([]string{goal}, ids...) {
 			if !regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(id) + `\b`).MatchString(words) {
