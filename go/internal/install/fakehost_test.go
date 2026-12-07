@@ -86,6 +86,13 @@ func (f *fakeHost) GOOS() string {
 func (f *fakeHost) MemGiB() (float64, error) {
 	return f.mem, nil
 }
+// LookGo finds the fake go when the test lists it as a tool.
+func (f *fakeHost) LookGo() (string, error) {
+	if !f.tools["go"] {
+		return "", stepf("%s", goNotFound)
+	}
+	return "go", nil
+}
 func (f *fakeHost) CPUCount() int         { return f.cpus }
 func (f *fakeHost) Sleep(d time.Duration) {}
 func (f *fakeHost) HTTPStatus(url string) int {
@@ -122,6 +129,11 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 		if rc, out, ok := f.rules(argv); ok {
 			return rc, out
 		}
+	}
+	if len(argv) > 2 && argv[0] == "env" && argv[1] == "GOTOOLCHAIN=local" { // goCmd
+		argv = argv[2:]
+	} else if filepath.Base(argv[0]) == "go" {
+		return 1, "go run without GOTOOLCHAIN=local"
 	}
 	joined := strings.Join(argv, " ")
 	name := filepath.Base(argv[0])
