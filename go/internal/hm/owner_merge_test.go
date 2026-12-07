@@ -110,9 +110,20 @@ func TestBossMerge(t *testing.T) {
 		c := newLimitHold(t)
 		c.run.MergeHold = "refresh limit reached (4 successful refreshes); the owner merges"
 		putRuns(t, c.s, c.run)
+		ref := heldRef(c.run)
+		c.r.fileHeldAsk(c.s, c.run, c.run.MergeHold)
 		run, err := bossMerge(c)
 		if err != nil {
 			t.Fatal(err)
+		}
+		open, err := c.s.Asks("open")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range open {
+			if a.Ref == ref && strings.Contains(a.Question, "refresh limit") {
+				t.Fatalf("the approved hold's question is still open: %+v", a)
+			}
 		}
 		if run.TierApproved != c.approved || strings.HasSuffix(run.MergeHold, "tier T3 is above "+MaxMechTier+"; the owner merges") {
 			t.Fatalf("state %s, hold %q, tier approved %q", run.State, run.MergeHold, run.TierApproved)
@@ -132,6 +143,16 @@ func TestBossMerge(t *testing.T) {
 				t.Fatalf("%s: state %s, hold %q, events %+v", name, c.run.State, c.run.MergeHold, ev)
 			}
 		}
+	})
+	t.Run("a message older than the hold refused", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(-time.Hour))
+		c.r.fileHeldAsk(c.s, c.run, c.run.MergeHold)
+		_, err := bossMerge(c)
+		refused(t, c, err, "newer than the owner's message")
 	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
 		c := newLimitHold(t)

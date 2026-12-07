@@ -54,7 +54,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	via := ""
+	via, spend := "", false
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -67,9 +67,14 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
+		// an approval recorded here spends the message: `hivemill merge` must not use it for another PR
+		spend = approves(text)
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
-	return r.closeAsk(id, answered, text, by, via)
+	if err := r.closeAsk(id, answered, text, by, via); err != nil || !spend {
+		return err
+	}
+	return r.useOwnerMessage()
 }
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question

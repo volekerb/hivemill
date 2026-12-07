@@ -27,7 +27,7 @@ The planner (`hivemill planner ...`) keeps the ready queues full and turns faile
 
 - Planning (new tasks, splitting, retries, closing goals) goes to the planner: `hivemill planner wake 'owner: <what the owner wants, in their words>'`. The planner reads the state itself.
 - A new goal the owner asked for: `hivemill goal new --project ID --title '...'` with the intent in the owner's words and checkable success criteria, then wake the planner. Check `hivemill goal list` first, so you do not file a duplicate.
-- Code changes go only through tasks (`hivemill task add`, or the planner). You never edit files, commit, push or merge.
+- Code changes go only through tasks (`hivemill task add`, or the planner). You never edit files, commit, push or merge yourself.
 - A change to the factory (hivemill) itself that this runner has no project for: `hivemill upstream add`.
 
 ## Messages to the owner
@@ -47,7 +47,7 @@ Ask only questions whose answers change the outcome. Batch them, and keep every 
 
 ## Hard limits
 
-- Never use `--admin` and never merge (`gh pr merge` is denied). The runner merges; the owner merges a T3 hard limit.
+- Never use `--admin` and never merge with the GitHub CLI (`gh pr merge` is denied). The runner merges; a T3 hard limit merges only on the owner's decision, by hand or with `hivemill merge T --owner-words`.
 - The weekly usage halt (95%) has no override. Never raise a usage or budget limit to get around it, even with the owner's words; tell the owner when it lifts.
 - Never remove or loosen guard or deny rules, hooks or tests, and never ask a task to.
 - A public release needs the owner's own words "release build N". Without them, nothing ships.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -36,6 +37,13 @@ func (r *Runner) latestOwnerSaidID() string {
 		}
 	}
 	return ""
+}
+
+// latestOwnerSaidAt is when the owner typed that message.
+func (r *Runner) latestOwnerSaidAt() (time.Time, bool) {
+	ts, _, _ := strings.Cut(r.latestOwnerSaidID(), " ")
+	at, err := time.Parse(time.RFC3339, ts)
+	return at, err == nil
 }
 
 // useOwnerMessage spends the owner's latest message: one "merge it" merges one PR, and never approves a hold that
@@ -70,23 +78,23 @@ func (r *Runner) OwnerMergeWords(task string) string {
 	if len(numbers) == 0 {
 		return ""
 	}
-	var own []string // the numbers that mean this task: its PR and its held questions, answered ones too
+	var own []string // the numbers that mean this task: its PR and the question of its current hold, answered or not
 	if run, err := r.Store.Run(task); err == nil && run != nil {
 		own = append(own, path.Base(run.PRURL))
-	}
-	if s, err := r.sq(); err == nil {
-		for _, status := range []string{"open", "answered"} {
-			asks, _ := s.Asks(status)
-			for _, a := range asks {
-				if strings.Contains(a.Ref, "held:"+task+":") {
-					own = append(own, strconv.FormatInt(int64(a.ID), 10))
+		if s, err := r.sq(); err == nil {
+			for _, status := range []string{"open", "answered"} {
+				asks, _ := s.Asks(status)
+				for _, a := range asks {
+					if a.Ref == heldRef(run) { // an earlier hold's question is renamed or has another ref
+						own = append(own, strconv.FormatInt(int64(a.ID), 10))
+					}
 				}
 			}
 		}
 	}
 	for _, n := range numbers {
 		if !slices.Contains(own, n) {
-			return "the message names number " + n + ", which is neither the PR nor a held question of " + task
+			return "the message names number " + n + ", which is neither the PR nor the held question of " + task
 		}
 	}
 	return ""
@@ -99,6 +107,11 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if r.OwnerWords == "" {
 		return nil, fmt.Errorf("%w: an owner merge needs the owner's words", ErrRefused)
 	}
+	one := r.lock("owner-merge", false) // one at a time: two commands must not both find the message unused
+	if one == nil {
+		return nil, fmt.Errorf("%w: %s: another owner merge is running; run it again", ErrRefused, task)
+	}
+	defer one.Close()
 	l := r.lock(task, false)
 	if l == nil {
 		return nil, fmt.Errorf("%w: %s: another step of the task is running", ErrRefused, task)
@@ -162,6 +175,23 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 	refuse := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s: "+format, append([]any{ErrRefused, run.Task}, a...)...)
 	}
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	ref := heldRef(run) // of the hold as it is now, before the head moves
+	open, err := s.Asks("open")
+	if err != nil {
+		return err
+	}
+	// a message typed before the hold's question was filed cannot have approved that hold
+	if at, ok := r.latestOwnerSaidAt(); ok {
+		for _, a := range open {
+			if asked, perr := time.Parse(time.RFC3339, a.Asked); a.Ref == ref && perr == nil && asked.After(at) {
+				return refuse("the hold (question #%d) is newer than the owner's message; the owner must say it again", a.ID)
+			}
+		}
+	}
 	if in.PRState != "OPEN" {
 		return refuse("the PR is %s, not open", strings.ToLower(in.PRState))
 	}
@@ -207,6 +237,17 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 		}
 		run.Head, run.JudgeHead = head, head
 	}
+	// the hold's question is retired: AddAsk dedupes on its ref, so a later hold would show it or none at all
+	for _, a := range open {
+		if a.Ref == ref {
+			if err := s.CloseAsk(a.ID, "withdrawn", "replaced by the owner's merge command", "runner"); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE ref=?`, ref); err != nil {
+		return err
+	}
 	run.Refreshes = 0 // the owner asks again: a run held at the refresh limit gets new refreshes
 	hold := run.MergeHold
 	if verdict == "pass" && !tierHoldReason(run.MergeHold) && !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
@@ -228,29 +269,11 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 			}
 		}()
 	}
-	s, err := r.sq()
-	if err != nil {
-		return err
-	}
 	if err := r.Store.PutRun(run); err != nil { // the answer records the stored judged head
 		return err
 	}
 	// a fresh question that shows the hold whole, so the approval can carry over a refresh (sameHold)
-	ref := heldRef(run)
-	open, err := s.Asks("open")
-	if err != nil {
-		return err
-	}
-	for _, a := range open {
-		if a.Ref == ref {
-			if err := s.CloseAsk(a.ID, "withdrawn", "replaced by the owner's merge command", "runner"); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE ref=?`, ref); err != nil {
-		return err
-	}
+	ref = heldRef(run)
 	r.fileHeldAsk(s, run, hold)
 	if open, err = s.Asks("open"); err != nil {
 		return err
