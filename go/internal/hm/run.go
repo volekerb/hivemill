@@ -394,6 +394,13 @@ func (r *Runner) Start(id string) error {
 		run.PriorFail = priorFail(old)
 		if old.NotStarted != "" {
 			run.Unsent = old.Unsent
+			// Moving after an infrastructure failure is the same attempt, not a
+			// fresh allowance of gate, judge, CI, or guard rounds.
+			run.Round, run.GateBlocks, run.GateBlocksTotal = old.Round, old.GateBlocks, old.GateBlocksTotal
+			run.JudgeRounds, run.CIRounds, run.JudgeBlocks = old.JudgeRounds, old.CIRounds, old.JudgeBlocks
+			run.Refreshes, run.RerunFailures, run.BlockStops = old.Refreshes, old.RerunFailures, old.BlockStops
+			run.GuardBlocks, run.LastBlock = old.GuardBlocks, old.LastBlock
+			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
 		}
 	}
 	if err := r.saveStarted(run, t); err != nil {
