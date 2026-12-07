@@ -37,6 +37,7 @@ type GoalRow struct {
 	Last     string  `json:"last,omitempty"`
 	Done     bool    `json:"done"`
 	Href     string  `json:"-"`
+	CostText string  `json:"-"` // the index's cost cell: its table's template holds the rows, not the page
 }
 
 // goalStatuses are the DB's goal states, in the order open goals sort.
@@ -283,6 +284,7 @@ func (s *obsServer) goalsPage(o *Obs, p *obsPage, q url.Values) *GoalsPage {
 	var all []GoalRow
 	for _, g := range d.goalRows(p) {
 		if projectMatches(p.PFilter, g.Project) {
+			g.CostText = p.UsageRead.Cost(g.USD)
 			all = append(all, *g)
 		}
 	}

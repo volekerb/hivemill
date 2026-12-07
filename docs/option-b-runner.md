@@ -173,6 +173,22 @@ hivemill upstream status T-0042
 - ssh runs in batch mode, so the key and host key must already be set up. The factory runner needs a `hivemill` that has `upstream`.
 - A filing receipt must name exactly one new task under the configured goal. Ambiguous replies or a different goal are not recorded as success. If `add` fails without a clear refusal, the task may exist: check the factory runner before filing again. There is no automatic retry or exactly-once guarantee after a lost SSH response.
 
+### Limiting the key: `upstream serve`
+
+On the factory runner, give the filing runner's key a forced command in `authorized_keys`:
+
+```
+command="hivemill upstream serve",restrict ssh-ed25519 KEY
+```
+
+- `upstream serve` reads `SSH_ORIGINAL_COMMAND` and runs it only when it is byte for byte what `upstream add` or `upstream status` sends: `task add` with those flags alone (the spec on stdin) or `task show T-NNNN`. No shell reads the command. Anything else, an interactive login included, exits non-zero with one line on stderr.
+- The forced command limits what the key can call, not what a filed task can do: the factory runner runs the `cmd:` proofs and the spec of a filing. Give the key only to a runner you trust to run code there.
+- The key can file into any active goal and show any task (`upstream_goal` is the filer's own setting), and `data.from` is what the filer says it is. The spec on stdin has no size limit.
+- The FACTORY_HOME in the filer's `config upstream` must be spelled exactly as the serving one: `FACTORY_HOME` of the forced command, else `~/factory`. For another home, use `command="FACTORY_HOME=/path/to/factory-home hivemill upstream serve"`.
+- sshd starts the forced command with a short `PATH`, often without `~/.local/bin`. If `upstream add` is refused with exit 127, give the binary's absolute path: `command="/path/to/hivemill upstream serve"`.
+- The key must be on the machine that holds the factory database: a worker that forwards to a coordinator drops `SSH_ORIGINAL_COMMAND`, and every call is refused.
+- The two runners must agree on the form of the command, so update both when it changes.
+
 ## Running it
 
 ```

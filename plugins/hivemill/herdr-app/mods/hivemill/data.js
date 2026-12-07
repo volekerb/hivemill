@@ -9,6 +9,7 @@ const DATA = "hivemill.data";
 const LEASE = "hivemill.lease";
 const EVERY = { config: 60_000, now: 30_000, flow: 120_000, mach: 60_000, spend: 300_000, usage: 60_000, scan: 120_000, machines: 60_000 };
 const LEASE_MS = 40_000;
+let requestID = 0;
 export const OBS_URL = "http://127.0.0.1:7461";
 
 export const DEFAULTS = {
@@ -95,7 +96,7 @@ function collect(cx, due) {
     if (due("now")) loadNow(cx, f);
     if (due("flow")) loadFlow(cx, f);
     if (due("mach")) loadPart(cx, f, "machines", (r) => ({ mach: { cap: r.cap ?? null, rows: (r.machines ?? []).map(machRow) } }));
-    if (due("spend")) loadPart(cx, f, "spend?days=7&by=task", (r) => ({ spend: spendOf(r.spend ?? {}) }));
+    if (due("spend")) loadPart(cx, f, "spend?days=7&by=task", (r) => ({ spend: spendOf(r.spend ?? {}), spendRead: readOf(r) }), "spendRead");
   }
 }
 
@@ -299,11 +300,22 @@ async function factoryGet(f, path, maxS) {
   return JSON.parse(r.stdout);
 }
 
-export function webUrl(path = "", f = factoriesOf()[0]) {
-  const base = f?.web_url || (f?.machine ? null : f?.url) || null;
-  return base ? `${String(base).replace(/\/+$/, "")}${path}` : null;
+// Only the explicitly supported reading context is transferred. A fragment remains a fragment.
+export function scopedPath(path, context = {}) {
+  const [beforeHash, ...hash] = String(path).split("#");
+  const [pathname, ...query] = beforeHash.split("?");
+  const parts = query.join("?").split("&").filter(Boolean).filter((part) => {
+    try { return decodeURIComponent(part.split("=")[0]) !== "project"; } catch { return true; }
+  });
+  if (context.project) parts.push(`project=${encodeURIComponent(context.project)}`);
+  return `${pathname}${parts.length ? `?${parts.join("&")}` : ""}${hash.length ? `#${hash.join("#")}` : ""}`;
 }
-export const taskUrl = (f, key) => webUrl(`/task?k=${encodeURIComponent(key)}`, f);
+
+export function webUrl(path = "", f = factoriesOf()[0], context = null) {
+  const base = f?.web_url || (f?.machine ? null : f?.url) || null;
+  return base ? `${String(base).replace(/\/+$/, "")}${context ? scopedPath(path, context) : path}` : null;
+}
+export const taskUrl = (f, key, context = null) => webUrl(`/task?k=${encodeURIComponent(key)}`, f, context);
 
 // The Now page: what runs, what is held, the planner, the projects. One answer sets the factory's "last heard" time;
 // a failure keeps the last answer and starts the down clock.
@@ -311,7 +323,7 @@ function loadNow(cx, f) {
   cx.spawn(async (cx) => {
     try {
       const r = await factoryGet(f, "now", 8);
-      putFac(f.key, { now: nowOf(r.page ?? {}), at: Date.now(), error: null, downSince: null });
+      putFac(f.key, { now: nowOf(r.page ?? {}), nowRead: readOf(r), at: Date.now(), error: null, downSince: null });
       cx.notify();
       await loadHeld(f, r.page?.held ?? []);
     } catch (e) {
@@ -345,13 +357,17 @@ async function loadHeld(f, held) {
 function loadFlow(cx, f) {
   cx.spawn(async (cx) => {
     try {
-      const r = (await factoryGet(f, "flow?days=14", 20)).flow ?? {};
+      const raw = await factoryGet(f, "flow?days=14", 20);
+      const r = raw.flow ?? {};
       putFac(f.key, {
-        flow: { stuck: (r.stuck ?? []).map(runRow), stuckAfter: r.stuck_after ?? null, perDay: r.merged_per_day ?? [], merged: r.merged ?? 0, days: r.days ?? 14, at: Date.now() },
+        flowRead: readOf(raw),
+        flow: { stuck: (r.stuck ?? []).map(runRow), stuckAfter: r.stuck_after ?? null, stuckLimits: r.stuck_limits_min ?? null, perDay: r.merged_per_day ?? [], merged: r.merged ?? null, days: r.days ?? 14, at: Date.now() },
       });
       const day = (await factoryGet(f, "flow?days=1", 20)).flow ?? {};
-      putFac(f.key, { failed: failedOf(day.tasks ?? []), today: (day.tasks ?? []).slice(0, 200).map(runRow) });
-    } catch {}
+      putFac(f.key, { failed: failedOf(day.tasks ?? []), today: (day.tasks ?? []).slice(0, 200).map(runRow), todayAt: Date.now(), todayComplete: (day.tasks ?? []).length <= 200 });
+    } catch (e) {
+      putFac(f.key, { flowRead: { ...facState(data(), f.key).flowRead, failed: true, error: String(e?.message ?? e) } });
+    }
     cx.notify();
   });
 }
@@ -375,13 +391,17 @@ export function boardFrom(b, project = null) {
 // The board of one factory (project: null = all). A factory on a build before API v1 answers no JSON: board.old.
 // A failed ask keeps the last good board of the same project.
 export function loadBoard(cx, f, project = null) {
+  const request = ++requestID;
+  putFac(f.key, { boardRequest: request });
   cx.spawn(async (cx) => {
     let raw = null;
     try {
       raw = await factoryGet(f, `v1/board${project ? `?project=${encodeURIComponent(project)}` : ""}`, 15);
       if (!(raw?.api >= 1) || !Array.isArray(raw.columns)) throw new SyntaxError("no board");
-      putFac(f.key, { board: boardFrom(raw, project) });
+      if ((raw.project || null) !== project) throw new Error("The factory did not return this project's board.");
+      if (facState(data(), f.key).boardRequest === request) putFac(f.key, { board: boardFrom(raw, project) });
     } catch (e) {
+      if (facState(data(), f.key).boardRequest !== request) return;
       const last = facState(data(), f.key).board;
       const keep = last?.columns && (last.project ?? null) === project ? last : { project };
       putFac(f.key, { board: { ...keep, old: e instanceof SyntaxError, error: e instanceof SyntaxError ? null : String(e?.message ?? e), tried: Date.now() } });
@@ -393,9 +413,13 @@ export function loadBoard(cx, f, project = null) {
 const stepOf = (s) => ({ ts: s.ts, kind: s.kind, role: s.role ?? null, model: s.model ?? null, machine: s.machine ?? null, summary: String(s.summary ?? "").slice(0, 600), usd: s.cost_usd ?? null, pr: s.links?.pr ?? null });
 
 // One task's trace (its steps from dispatch to merge), asked when someone opens it. API v1 adds the title, the PR and
-// the start of each prompt's text; an older factory answers the plain trace.
-export function loadTrace(cx, f, key) {
-  putFac(f.key, { trace: { key, loading: true } });
+// the start of each prompt's text; an older factory answers the plain trace. A requested project owns
+// loading and error states too, and a successful response must confirm that project before it is shown.
+export function loadTrace(cx, f, key, project = null) {
+  project = project || null;
+  const request = ++requestID;
+  putFac(f.key, { traceRequest: request });
+  putFac(f.key, { trace: { key, project, loading: true } });
   cx.spawn(async (cx) => {
     try {
       let tr = null;
@@ -407,26 +431,30 @@ export function loadTrace(cx, f, key) {
       }
       const v1 = Boolean(tr);
       tr ??= await factoryGet(f, `task?k=${encodeURIComponent(key)}`, 12);
+      if (project && tr.project !== project) throw new Error("The factory did not return this project's task.");
       const from = Math.max(0, (tr.steps ?? []).length - 400);
       const steps = (tr.steps ?? []).slice(from).map(stepOf);
       for (const [i, p] of Object.entries(tr.prompts ?? {})) {
         const st = steps[Number(i) - from];
         if (st && p?.text) st.prompt = { text: String(p.text).slice(0, PROMPT_CHARS), chars: p.chars ?? String(p.text).length, lines: String(p.text).split("\n").length, cut: Boolean(p.truncated) || String(p.text).length > PROMPT_CHARS };
       }
+      if (facState(data(), f.key).traceRequest !== request) return;
       putFac(f.key, { trace: { key, v1, task: tr.task, title: tr.title || null, goal: tr.goal ?? null, project: tr.project ?? null, usd: tr.total_usd ?? null,
         pr: tr.pr || null, outcome: tr.outcome ?? null, stage: tr.stage ?? null, steps } });
     } catch (e) {
-      putFac(f.key, { trace: { key, error: String(e?.message ?? e) } });
+      if (facState(data(), f.key).traceRequest === request) putFac(f.key, { trace: { key, project, error: String(e?.message ?? e) } });
     }
     cx.notify();
   });
 }
 
-function loadPart(cx, f, path, pick) {
+function loadPart(cx, f, path, pick, readKey = null) {
   cx.spawn(async (cx) => {
     try {
       putFac(f.key, pick(await factoryGet(f, path, 20)));
-    } catch {}
+    } catch (e) {
+      if (readKey) putFac(f.key, { [readKey]: { ...facState(data(), f.key)[readKey], failed: true, error: String(e?.message ?? e) } });
+    }
     cx.notify();
   });
 }
@@ -457,10 +485,133 @@ const machRow = (m) => ({
 
 function spendOf(s) {
   return {
+    at: Date.now(), today: num(s.today_usd), pending: num(s.cost_pending),
+    perPR: s.merged_prs == null ? undefined : s.merged_prs > 0 ? num(s.per_merged_pr_usd) : null,
+    merged: num(s.merged_prs), pollingEstimated: true, pollingNote: s.polling_note ?? null,
     usd: s.usd ?? null, days: s.days ?? 7, pollingPct: s.polling_pct ?? null,
-    daily: (s.daily ?? []).map((x) => ({ day: x.day, usd: (x.task ?? 0) + (x.judge ?? 0) + (x.planner ?? 0) })),
-    top: (s.rows ?? []).filter((x) => x.task_key).sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0)).slice(0, 12).map((x) => ({ key: x.task_key, usd: x.usd, sessions: x.sessions ?? null })),
+    daily: (s.daily ?? []).map((x) => ({ day: x.day, usd: [x.task, x.judge, x.planner].every((v) => num(v) != null) ? Number(x.task) + Number(x.judge) + Number(x.planner) : null })),
+    top: (s.rows ?? []).filter((x) => x.task_key).sort((a, b) => (b.usd ?? 0) - (a.usd ?? 0)).slice(0, 12).map((x) => ({ key: x.task_key, title: x.title || null, usd: num(x.usd), sessions: x.sessions ?? null })),
     roles: (s.roles ?? []).map((x) => ({ role: x.role, usd: x.usd, pollingPct: x.polling_pct ?? null })), unattributed: s.unattributed_usd ?? null,
+  };
+}
+
+// Collection time is not necessarily the time of the underlying usage snapshot.
+// Older peers have no usage_read; retain their response time without inventing a pricing status.
+function readOf(raw) {
+  const receivedAt = Date.now();
+  const responseAt = Date.parse(raw.now) || receivedAt;
+  const u = raw.usage_read;
+  const usageAt = Date.parse(u?.at) || null;
+  return {
+    at: usageAt ? Math.min(responseAt, usageAt) : responseAt, receivedAt,
+    incomplete: Boolean(u?.incomplete), failed: Boolean(u?.failed), refreshing: Boolean(u?.refreshing),
+  };
+}
+
+// Project metrics are read from the same existing endpoints as the web console.
+// Keep only the selected project's cache. A late reply cannot replace a newer selection.
+export function loadScope(cx, f, project, force = false) {
+  if (!project) return;
+  const last = facState(data(), f.key).scoped;
+  if (last?.project === project && (last.loading || (!force && Date.now() - last.tried < 30_000))) return;
+  const request = ++requestID;
+  const same = last?.project === project ? last : {};
+  putFac(f.key, { scoped: { ...same, project, request, tried: Date.now(), loading: true, error: null } });
+  const q = `project=${encodeURIComponent(project)}`;
+  const publish = (patch) => {
+    const current = facState(data(), f.key).scoped;
+    if (current?.request === request) putFac(f.key, { scoped: { ...current, ...patch } });
+  };
+  cx.spawn(async (cx) => {
+    const errors = [];
+    await Promise.all([
+      (async () => {
+        try {
+          const r = await factoryGet(f, `spend?days=7&by=task&${q}`, 20);
+          if (!r.spend || r.project !== project) throw new Error("The factory did not return this project's spend.");
+          publish({ spend: spendOf(r.spend), spendRead: readOf(r) });
+        } catch (e) {
+          const error = String(e?.message ?? e);
+          errors.push(error);
+          publish({ spendRead: { ...same.spendRead, failed: true, error } });
+        }
+        cx.notify();
+      })(),
+      (async () => {
+        try {
+          const r = await factoryGet(f, `flow?days=14&${q}`, 20);
+          if (!r.flow || r.project !== project) throw new Error("The factory did not return this project's results.");
+          const flow = r.flow;
+          publish({ flow: { perDay: flow.merged_per_day ?? [], merged: num(flow.merged), days: flow.days ?? 14 }, flowRead: readOf(r) });
+        } catch (e) {
+          const error = String(e?.message ?? e);
+          errors.push(error);
+          publish({ flowRead: { ...same.flowRead, failed: true, error } });
+        }
+        cx.notify();
+      })(),
+    ]);
+    publish({ loading: false, error: errors.join(" ") || null });
+    cx.notify();
+  });
+}
+
+// A filtered view never borrows a different project's board, trace or aggregate.
+// Missing project summaries remain unknown, rather than inheriting the factory total.
+export function scopedView(view, project = null) {
+  if (!view) return view;
+  if (!project) return view.board?.project ? { ...view, board: null } : view;
+  if (!view.loaded) return { ...view, scope: { project } };
+  const own = (row) => row.project === project;
+  const running = view.running.filter(own);
+  const needs = view.needs.filter(own);
+  const today = view.today.filter(own);
+  const counts = { working: 0, ci: 0, merge: 0, held: needs.filter((n) => n.kind === "held").length };
+  for (const r of running) counts[r.stage === WAIT_CI ? "ci" : r.stage === WAIT_MERGE ? "merge" : "working"]++;
+  const total = view.projectTotals?.find((p) => p.project === project);
+  const cache = view.scoped?.project === project ? view.scoped : null;
+  const spend = cache?.spend;
+  const board = view.board?.project === project ? view.board : null;
+  const perDay = cache?.flow?.perDay ?? [];
+  return {
+    ...view, scope: { project }, counts, waiting: counts.ci + counts.merge + counts.held, running, needs,
+    needsCount: needs.reduce((n, row) => n + (row.kind === "question" ? row.count : 1), 0),
+    stuck: view.stuck.filter(own), today,
+    failed: view.todayComplete ? failedOf(today) : null,
+    board, trace: view.trace?.project === project ? view.trace : null,
+    merged: {
+      today: perDay.length ? perDay[perDay.length - 1].n : board?.done?.merged ?? null,
+      perDay, total: cache?.flow?.merged ?? null, days: cache?.flow?.days ?? null,
+    },
+    spend: {
+      today: spend?.today ?? total?.usd_today ?? null, week: spend?.usd ?? total?.usd_7d ?? null,
+      perPR: spend?.perPR ?? null, hours: null, pending: spend?.pending ?? total?.pending ?? null,
+      estimated: true, pollingEstimated: true, days: spend?.days ?? 7,
+      daily: spend?.daily ?? [], roles: spend?.roles ?? [], top: (spend?.top ?? []).map((r) => ({ ...r, task: String(r.key).split("/").pop() })),
+      pollingPct: spend?.pollingPct ?? null, unattributed: spend?.unattributed ?? null, read: cache?.spendRead ?? null,
+    },
+    reads: { ...view.reads, spend: cache?.spendRead ?? null, flow: cache?.flowRead ?? null },
+    scopeLoading: cache?.loading ?? false, scopeError: cache?.error ?? null,
+  };
+}
+
+// A known zero participates in a total. An absent, unreachable or incomplete reading does not masquerade as zero.
+export function spendSummary(views, field = "today") {
+  const known = views.filter((v) => v.loaded && num(v.spend?.[field]) != null);
+  const value = known.length ? known.reduce((n, v) => n + Number(v.spend[field]), 0) : null;
+  const partial = known.length !== views.length || known.some((v) => v.state !== "live" || v.spend.pending > 0 || v.spend.read?.incomplete || v.spend.read?.failed || v.reads?.now?.incomplete || v.reads?.now?.failed);
+  return { value, known: known.length, total: views.length, partial };
+}
+
+// One caption can describe all independent sources used by a view. No new request makes an older source fresh.
+export function readStatus(views, sources = ["now"]) {
+  const reads = views.flatMap((v) => sources.map((source) => v.reads?.[source] ?? null));
+  const times = reads.map((r) => r?.at).filter((at) => Number.isFinite(at));
+  return {
+    at: times.length ? Math.min(...times) : null,
+    missing: reads.some((r) => !r?.at),
+    incomplete: reads.some((r) => r?.incomplete), failed: reads.some((r) => r?.failed) || views.some((v) => v.error),
+    refreshing: reads.some((r) => r?.refreshing),
   };
 }
 
@@ -567,10 +718,11 @@ export function tabTitles(spaceList = spaces()) {
   return out;
 }
 
-// A task's title for one factory: a tab on one of the factory's machines, else the only tab with that id.
+// A task's title for one factory: a tab on one of its machines. A unique tab is a fallback only before
+// this factory's ownership is known; task ids are reused by independent factories.
 function titleFor(task, titles, machineSet) {
   const hits = titles[task] ?? [];
-  return (hits.find((h) => machineSet.has(h.machine)) ?? (hits.length === 1 ? hits[0] : null))?.title ?? null;
+  return (hits.find((h) => machineSet.has(h.machine)) ?? (!machineSet.size && hits.length === 1 ? hits[0] : null))?.title ?? null;
 }
 
 // ---- one view per factory ------------------------------------------------------------------------------------------
@@ -592,10 +744,12 @@ export function factoryViews(d = data(), spaceList = spaces()) {
     const n = st.now ?? null;
     const label = factoryLabel(f, d);
     const base = { key: f.key, factory: f, label, role: ROLE, error: st.error ?? null, at: st.at ?? null, downSince: st.downSince ?? null };
-    if (!n) return { ...base, state: st.error ? "down" : "loading", loaded: false, needsCount: 0, needs: [], stuck: [] };
+    if (!n) return { ...base, state: st.error ? "down" : "loading", loaded: false, needsCount: 0, needs: [], stuck: [], projects: [] };
     const state = st.error || now - st.at > A.stale_minutes * 60_000 ? "stale" : "live";
     const drift = Math.max(0, Math.round((now - st.at) / 1000)); // the answer's ages count on until the next one
     const own = new Set([f.machine, resolveSpace(f.space, spaceList)?.machine, ...(st.mach?.rows ?? []).map((m) => m.name)].filter((x) => x != null));
+    const assignedSpace = resolveSpace(f.space, spaceList);
+    if (assignedSpace) own.add(assignedSpace.machine ?? null);
     const named = (task, title) => title || titleFor(task, titles, own);
     const aged = (r, at = st.at) => ({ ...r, title: named(r.task, r.title), age_s: (r.age_sec ?? 0) + Math.max(0, Math.round((now - at) / 1000)) });
     const running = n.running.map((r) => aged(r));
@@ -615,16 +769,18 @@ export function factoryViews(d = data(), spaceList = spaces()) {
     const planner = [...n.planner].sort((a, b) => String(b.last_at ?? "").localeCompare(String(a.last_at ?? "")))[0] ?? null;
     const perDay = st.flow?.perDay ?? [];
     return {
-      ...base, state, loaded: true, drift, counts, waiting: counts.ci + counts.merge + counts.held, running,
+      ...base, state, loaded: true, drift, scope: { project: null }, projectTotals: n.projects, scoped: st.scoped ?? null,
+      reads: { now: st.nowRead ?? { at: st.at }, spend: st.spendRead ?? null, flow: st.flowRead ?? (st.flow ? { at: st.flow.at } : null) },
+      todayComplete: st.todayComplete ?? false, todayAt: st.todayAt ?? null, counts, waiting: counts.ci + counts.merge + counts.held, running,
       needs, needsCount: n.asks.reduce((s, a) => s + a.open, 0) + n.held.length,
-      stuck: (st.flow?.stuck ?? []).map((r) => aged(r, st.flow.at)), stuckAfter: st.flow?.stuckAfter ?? null,
+      stuck: (st.flow?.stuck ?? []).map((r) => aged(r, st.flow.at)), stuckAfter: st.flow?.stuckAfter ?? null, stuckLimits: st.flow?.stuckLimits ?? null,
       failed: st.failed ?? null, trace: st.trace ?? null, board: st.board ?? null,
       today: (st.today ?? []).map((r) => ({ ...r, title: named(r.task, r.title) })),
       planner: planner && { on: !/^session\.(ended|closed)$/.test(planner.last_event ?? ""), at: Date.parse(planner.last_at) || null },
-      projects: n.projects.map((p) => p.project).filter((p) => p !== "all" && !/^\(/.test(p)),
+      projects: [...new Set([...n.projects.map((p) => p.project), ...(st.board?.projects ?? [])])].filter((p) => p && p !== "all" && !/^\(/.test(p)),
       merged: { today: perDay.length ? perDay[perDay.length - 1].n : null, perDay, total: st.flow?.merged ?? null, days: st.flow?.days ?? null },
-      spend: { today: all?.usd_today ?? null, week: all?.usd_7d ?? null, perPR: all?.per_pr ?? null, hours: all?.hours ?? null, pending: all?.pending ?? 0,
-        daily: (st.spend?.daily ?? []).slice(-7), top: (st.spend?.top ?? []).map((x) => ({ ...x, task: String(x.key).split("/").pop(), title: named(String(x.key).split("/").pop(), null) })), pollingPct: st.spend?.pollingPct ?? null,
+      spend: { today: all?.usd_today ?? null, week: all?.usd_7d ?? null, perPR: st.spend?.perPR !== undefined ? st.spend.perPR : all?.per_pr ?? null, hours: all?.hours ?? null, pending: st.spend?.pending ?? all?.pending ?? 0, estimated: true, pollingEstimated: true, days: st.spend?.days ?? 7, read: st.spendRead ?? null,
+        daily: (st.spend?.daily ?? []).slice(-7), top: (st.spend?.top ?? []).map((x) => ({ ...x, task: String(x.key).split("/").pop(), title: named(String(x.key).split("/").pop(), x.title) })), pollingPct: st.spend?.pollingPct ?? null,
         roles: st.spend?.roles ?? [], unattributed: st.spend?.unattributed ?? null },
       machines: (st.mach?.rows ?? []).map((m) => ({ ...m, label: labelFor(m.name, d) })), cap: st.mach?.cap ?? null,
     };
@@ -726,7 +882,7 @@ export function barSegments(d = data()) {
   return factoryViews(d).map((v) => ({
     key: v.key, label: v.label, state: v.state, needs: v.state === "live" ? v.needsCount : 0,
     text: !v.loaded ? (v.state === "down" ? `${v.label} unreachable` : `${v.label}…`)
-      : `${v.label} ${v.counts.working} working · ${v.waiting} waiting${v.state === "stale" ? ` · ${ago(v.at)} old` : ""}`,
+      : `${v.label} ${v.counts.working} task runs · ${v.waiting} waiting${v.state === "stale" ? ` · ${ago(v.at)} old` : ""}`,
   }));
 }
 
@@ -737,10 +893,18 @@ export function spendToday(d = data()) {
 }
 
 // The open terminal of a task's session, when exactly one is named for it ("claude-task-t-2043").
-export function workerTerminal(task, termList = terminals()) {
+export function workerTerminal(task, termList = terminals(), view = null, runMachine = null) {
   const n = Number(String(task ?? "").replace(/^T-/i, ""));
   if (!Number.isFinite(n) || !String(task ?? "").trim()) return null;
+  const f = view?.factory ?? view;
+  const owned = new Set([f?.machine, ...(view?.machines ?? []).map((m) => m.name)].filter((x) => x != null));
+  const sp = f?.space ? resolveSpace(f.space) : null;
+  if (sp) owned.add(sp.machine ?? "local");
   const hits = termList.filter((t) => {
+    if (view) {
+      const machine = t.machine ?? (String(t.address ?? "").includes("/") ? String(t.address).split("/")[0] : "local");
+      if (!runMachine || machine !== runMachine || !owned.has(machine)) return false;
+    }
     const m = String(t.name ?? "").match(/^claude-(?:task|coder|judge)-t-0*(\d+)\b/);
     return m && Number(m[1]) === n && t.state !== "dead";
   });

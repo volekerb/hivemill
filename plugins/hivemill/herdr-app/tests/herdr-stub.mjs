@@ -59,3 +59,5 @@ export const window = () => ({ platform: "linux" });
 export const keys = () => [];
 export const nextCommand = () => new Promise(() => {});
 export const theme = () => ({ background: "#161514", foreground: "#eeeeee", muted: "#999999", dim: "#777777", border: "#333333", hover: "#222222", surface: "#1c1b1a", chrome: "#111111", blocked: "#e5484d" });
+
+export const checking = () => false;

@@ -3,6 +3,7 @@ package hm
 import (
 	"context"
 	"math"
+	"net/url"
 	"path/filepath"
 	"time"
 
@@ -83,10 +84,12 @@ func asLocal(t time.Time) time.Time { return time.Unix(0, t.UnixNano()) }
 
 // ReloadQ keeps the current view, including its grouping, search and sort.
 func (p *obsPage) ReloadQ() string {
-	if q := p.Sel.Encode(); q != "" {
-		return p.Path() + "?" + q
+	q := url.Values{}
+	for k, values := range p.Sel {
+		q[k] = append([]string(nil), values...)
 	}
-	return p.Path()
+	q.Set("refresh", "1")
+	return p.Path() + "?" + q.Encode()
 }
 
 // warmUsages starts pricing before the first visitor. Reading the small event
