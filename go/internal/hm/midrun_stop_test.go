@@ -245,6 +245,26 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 		t.Fatalf("an open PR's run past its deadline: %s %v", run.State, *calls)
 	}
 
+	// an unrecorded PR at the head, merged by hand: reconcile cannot settle it, so the run still times out, but its
+	// deleted branch is not pushed back; nor is the branch pushed when gh cannot list its PRs
+	run.PRURL, run.State, run.FailReason = "", Working, ""
+	*calls = nil
+	listRC, listOut := 0, "MERGED"
+	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "list" {
+			return listRC, listOut, ""
+		}
+		return 1, "", "no"
+	}
+	if !r.workingExpired(run, now) || run.State != Failed || len(*calls) == 0 || strings.HasPrefix((*calls)[0], "push") {
+		t.Fatalf("an unrecorded merged PR's run: %s %v", run.State, *calls)
+	}
+	listRC, listOut, *calls = 1, "", nil
+	r.pushRunBranch(run)
+	if len(*calls) != 0 {
+		t.Fatalf("pushed while gh could not list the branch's PRs: %v", *calls)
+	}
+
 	r2, s2, run2 := spentBeforeRetry(t)
 	if err := s2.SetCfg("task_budget_usd", "0.01"); err != nil {
 		t.Fatal(err)

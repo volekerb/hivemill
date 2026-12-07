@@ -42,10 +42,10 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
-	// a PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a time-out
-	// a PR merged or closed by hand is reconcile's to settle. An unreadable PR state does not hold the stop (a long gh
-	// outage would keep the run going, as T-2223 went on); only the push waits for a readable state.
-	if settled, _ := r.prSettled(run); settled {
+	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
+	// time-out. An unreadable PR state does not hold the stop (a long gh outage would keep the run going, as T-2223 went
+	// on); only the push waits for a readable state.
+	if settled, _ := r.prSettled(run, false); settled {
 		return false
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
@@ -110,28 +110,31 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 }
 
 // prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
-// recorded PR is read as reconcile reads it; without one, a PR of the branch at the clone's head counts (a first-round
-// PR merged by hand before the runner recorded it).
-func (r *Runner) prSettled(run *Run) (settled, known bool) {
-	var pr *PR
-	var err error
+// recorded PR is read as reconcile reads it. Without one, lookup finds the branch's PR at the clone's head (a first-round
+// PR merged by hand before the runner recorded it); without lookup an unrecorded PR counts as not settled, since
+// reconcile settles only a recorded one.
+func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 	if run.PRURL != "" {
-		pr, err = r.prView(run)
-	} else {
-		rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD")
-		url := ""
-		if rc == 0 {
-			url = r.headPR(run, strings.TrimSpace(head))
+		pr, err := r.prView(run)
+		if err != nil {
+			return false, false
 		}
-		if url == "" {
-			return false, true
-		}
-		pr, err = PRView(r.Tools, url)
+		return pr.State == "MERGED" || pr.State == "CLOSED", true
 	}
-	if err != nil {
+	if !lookup {
+		return false, true
+	}
+	rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD")
+	if rc != 0 {
 		return false, false
 	}
-	return pr.State == "MERGED" || pr.State == "CLOSED", true
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
+		"state,headRefOid", "-q", fmt.Sprintf(`[.[] | select(.headRefOid == %q)][0].state // empty`, strings.TrimSpace(head)))
+	if rc != 0 {
+		return false, false
+	}
+	state := strings.TrimSpace(out)
+	return state == "MERGED" || state == "CLOSED", true
 }
 
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
@@ -142,7 +145,7 @@ func (r *Runner) pushRunBranch(run *Run) {
 	if run.Worktree == "" || run.Branch == "" || run.Eval {
 		return
 	}
-	if settled, known := r.prSettled(run); settled || !known {
+	if settled, known := r.prSettled(run, true); settled || !known {
 		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
 		return
 	}
