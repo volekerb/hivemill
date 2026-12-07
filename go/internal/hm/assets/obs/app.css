@@ -649,7 +649,7 @@ h2.msec .n { margin-left:4px; color:var(--text-2); font-weight:400; font-variant
 }
 
 /* Spend & tokens: the usage meters with their stop ticks drawn over the bar (a server SVG in the bar's own grid cell,
-   so no inline position), the waste table and the polling disclosure inside the Waste panel. */
+   so no inline position), recorded cost patterns and a separate short-output estimate disclosure. */
 .sp-limits .meters { display:grid; gap:var(--sp3); margin:var(--sp1) 0 var(--sp3); }
 .sp-limits .meter { grid-template-columns:minmax(132px,max-content) minmax(120px,1fr) minmax(156px,max-content); }
 .sp-limits .meter .k { font-weight:500; }
@@ -662,12 +662,15 @@ svg.mticks .t-new, .tk { stroke:var(--warn); background:var(--warn); }
 svg.mticks .t-stop, .tk.stop { stroke:var(--bad); background:var(--bad); }
 .tk { display:inline-block; width:2px; height:10px; margin-right:5px; vertical-align:-1px; }
 .mv { display:inline-flex; align-items:center; gap:var(--sp2); justify-content:flex-end; font-weight:600; }
-.sp-limits .note, .sp-waste .note { margin:0; }
+.sp-limits .note, .sp-waste .note, .sp-estimates .note { margin:0; }
 .sp-waste .pb + .pb { padding-top:0; }
 .sp-waste table.waste td.hint { min-width:28ch; max-width:72ch; color:var(--text-2); }
 .sp-waste table.waste code { overflow-wrap:anywhere; }
-.sp-waste details.poll { padding:var(--sp2) var(--sp4) var(--sp3); border-top:1px solid var(--divider); }
-.sp-waste details.poll > summary { min-height:28px; font-size:var(--t-s); }
+.sp-estimates details.poll { padding:var(--sp2) var(--sp4) var(--sp3); border-top:1px solid var(--divider); }
+.sp-estimates details.poll > summary { min-height:44px; font-size:var(--t-m); }
+.sp-estimates .poll .pb { padding-inline:0; }
+.sp-estimates .poll code { overflow-wrap:anywhere; }
+.sp-estimates .poll a { display:inline-block; min-height:24px; }
 @media (max-width:900px) {
   .sp-limits .meter { grid-template-columns:1fr max-content; }
   .sp-limits .meter .mbar, .sp-limits .meter .nobar { grid-column:1 / -1; grid-row:2; }
