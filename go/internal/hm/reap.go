@@ -116,8 +116,15 @@ func (r *Runner) reapRun(run *Run, why string) {
 		return
 	}
 	file := r.procFile(run.Task)
-	if had, _ := filepath.Glob(file + "*"); len(had) == 0 {
-		return // nothing was ever recorded for the task
+	wt := ""
+	if run.Machine == "" { // a session machine's worktree is not on this machine
+		wt = run.Worktree
+	}
+	if had, _ := filepath.Glob(file + "*"); len(had) == 0 && wt == "" {
+		return // nothing was ever recorded for the task and no worktree here to scan
+	}
+	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
+		return
 	}
 	if _, busy := r.reaping.LoadOrStore(run.Task, true); busy {
 		return // this process reaps the task already; the next pass takes what it left
@@ -130,7 +137,7 @@ func (r *Runner) reapRun(run *Run, why string) {
 	release := func() { unlock(); r.reaping.Delete(run.Task) }
 	_ = os.Rename(file, fmt.Sprintf("%s.%d.reaping", file, time.Now().UnixNano()))
 	taken, _ := filepath.Glob(file + ".*.reaping")
-	if len(taken) == 0 {
+	if len(taken) == 0 && wt == "" {
 		release()
 		return
 	}
@@ -142,10 +149,6 @@ func (r *Runner) reapRun(run *Run, why string) {
 				groups[n] = true
 			}
 		}
-	}
-	wt := ""
-	if run.Machine == "" { // a session machine's worktree is not on this machine
-		wt = run.Worktree
 	}
 	done := func() {
 		for _, f := range taken {
@@ -169,8 +172,11 @@ func (r *Runner) reapRun(run *Run, why string) {
 	grace := time.Duration(max(0, cfgInt(r.Store, "proc_reap_grace_s"))) * time.Second
 	failed := signalTargets(found, syscall.SIGTERM)
 	finish := func() {
-		defer done()
-		r.reapFinish(run, why, groups, wt, found, failed, grace)
+		if r.reapFinish(run, why, groups, wt, found, failed, grace) {
+			release() // the last scan failed: keep the taken files, the next pass scans again
+			return
+		}
+		done()
 	}
 	if r.inDaemon {
 		r.reapWG.Add(1)
@@ -182,8 +188,9 @@ func (r *Runner) reapRun(run *Run, why string) {
 
 // reapFinish waits up to grace for the SIGTERMed targets to end, sends SIGTERM to a marked process that appeared
 // meanwhile in a recorded group (a child forked on the way out), SIGKILLs what is left and logs run.reaped. A new process
-// that matches by cwd alone is left alone: it may belong to a new attempt of the task in the same worktree.
-func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string, found map[int]string, failed []string, grace time.Duration) {
+// that matches by cwd alone is left alone: it may belong to a new attempt of the task in the same worktree. It reports
+// whether the last scan failed: nothing got SIGKILL then, so the caller keeps the groups for the next pass.
+func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string, found map[int]string, failed []string, grace time.Duration) (lastFailed bool) {
 	var left map[int]string
 	scanFailed := false
 	for end := time.Now().Add(grace); ; time.Sleep(reapPoll) {
@@ -204,6 +211,7 @@ func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string
 			}
 		}
 		failed = append(failed, signalTargets(fresh, syscall.SIGTERM)...)
+		lastFailed = err != nil
 		if (err == nil && len(left) == 0) || !time.Now().Before(end) {
 			break
 		}
@@ -228,6 +236,7 @@ func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string
 		data["errors"] = failed
 	}
 	_ = r.Log.Emit("run.reaped", run, Event{Data: data})
+	return lastFailed
 }
 
 // signalTargets sends sig to each pid; it returns the pids it could not signal (other than already gone).
@@ -302,7 +311,7 @@ func lockReap(dir, task string) (func(), bool) {
 		_ = f.Close()
 		return nil, false
 	}
-	return func() { _ = f.Close() }, true // closing the file releases the lock
+	return func() { _ = os.Remove(f.Name()); _ = f.Close() }, true // removed while held, then closing releases the lock
 }
 
 // markedEnv reports whether an environment (one entry per element) carries the marker of a run of task.

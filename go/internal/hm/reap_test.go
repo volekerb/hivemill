@@ -299,3 +299,17 @@ func TestReapLockedByOtherProcessKeepsGroups(t *testing.T) {
 		t.Fatalf("groups files kept after the lock was released: %v", files)
 	}
 }
+
+// A relaunched session records no group: the end of a run with a local worktree still scans its cwd.
+func TestReapLocalWorktreeWithoutGroupsFile(t *testing.T) {
+	r, _ := reapRunner(t)
+	wt := t.TempDir()
+	p := startFake(t, wt, &syscall.SysProcAttr{Setsid: true}, marked("T-0001"))
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Worktree: wt}, "failed")
+	if !p.ended(5 * time.Second) {
+		t.Fatal("a marked process in the worktree survived a run without a groups file")
+	}
+	if files, _ := filepath.Glob(r.procFile("T-0001") + "*"); len(files) != 0 {
+		t.Fatalf("files kept: %v", files)
+	}
+}
