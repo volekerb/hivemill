@@ -1086,8 +1086,10 @@ func (r *Runner) gateHoldAt(run *Run, limit int) int {
 // so the held state is saved before the sessions are ended and closed.
 func (r *Runner) gateHold(run *Run, why string) {
 	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
-	// closed, so it is kept only when the list cannot be read.
-	if rc, out, _ := r.listOpenPR(run.Repo, run.Branch); rc == 0 {
+	// closed, and checkHeld would finish or fail the run on it, so it is dropped even when the list cannot be read.
+	rc, out, _ := r.listOpenPR(run.Repo, run.Branch)
+	run.PRURL = ""
+	if rc == 0 {
 		run.PRURL = strings.TrimSpace(out)
 		_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier) // "" too: the gate defers a stop while the task has no PR
 	}
