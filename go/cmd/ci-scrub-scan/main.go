@@ -1,4 +1,4 @@
-// Command ci-scrub-scan is the Go port of ci/scrub_scan.py; the logic lives in factory/go/internal/guard.
+// Command ci-scrub-scan is the scrub scanner (it replaced the retired Python scanner); the logic lives in factory/go/internal/guard.
 package main
 
 import (

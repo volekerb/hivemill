@@ -282,7 +282,7 @@ func (s *obsServer) postReview(w http.ResponseWriter, req *http.Request, sess st
 	back := "/settings/review#rv-" + group
 	if len(changes) == 0 {
 		setFlash(w, req, "nochange")
-		http.Redirect(w, req, back, http.StatusSeeOther)
+		settingsRedirect(w, req, back)
 		return
 	}
 	if group == "merge" && f.Get("confirm") != "yes" {
@@ -304,7 +304,7 @@ func (s *obsServer) postReview(w http.ResponseWriter, req *http.Request, sess st
 		saved++
 	}
 	setFlash(w, req, "saved."+strconv.Itoa(saved))
-	http.Redirect(w, req, back, http.StatusSeeOther)
+	settingsRedirect(w, req, back)
 }
 
 type errString string

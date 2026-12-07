@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -134,6 +135,7 @@ type Summary struct {
 	Machines   []SummaryMachine `json:"machines"`
 	open       map[string]int   // open runs per project, for the page's rail; not part of the API
 	scopes     map[string]*summaryScope
+	usageGen   uint64 // the transcript scan the spend figures come from (obsServer.usageGen)
 }
 
 // summaryScope is one project's part of the summary's factory-wide figures, for a page narrowed to that project (Home
@@ -231,15 +233,31 @@ func taskHref(key string) string { return "/task?k=" + url.QueryEscape(key) }
 
 // refiled is the tasks that already have a re-file: the planner handled their failure.
 func (r *Runner) refiled() map[string]bool {
-	out := map[string]bool{}
 	sq, err := r.sq()
 	if err != nil {
-		return out
+		return map[string]bool{}
 	}
-	rows, err := sq.refileRows()
+	return sq.refiled()
+}
+
+// refiled is Runner.refiled, read again at most once per summaryTTL while the tasks and re-files look unchanged (a
+// cheap count of each), so a summary build does not join every task every time. The answer is shared: read only.
+func (s *SQLite) refiled() map[string]bool {
+	var fp [4]int64
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM tasks), (SELECT COALESCE(sum(status='cancelled'),0) FROM tasks),
+		(SELECT count(*) FROM hm_refile), (SELECT COALESCE(max(rowid),0) FROM hm_refile)`).Scan(&fp[0], &fp[1], &fp[2], &fp[3]); err != nil {
+		return map[string]bool{}
+	}
+	s.refileMu.Lock()
+	defer s.refileMu.Unlock()
+	if s.refileSet != nil && s.refileFP == fp && time.Since(s.refileAt) < summaryTTL {
+		return s.refileSet
+	}
+	rows, err := s.refileRows()
 	if err != nil {
-		return out
+		return map[string]bool{}
 	}
+	out := map[string]bool{}
 	for _, x := range rows {
 		of := x.of
 		if of == "" {
@@ -251,28 +269,65 @@ func (r *Runner) refiled() map[string]bool {
 			out[of] = true
 		}
 	}
+	s.refileSet, s.refileFP, s.refileAt = out, fp, time.Now()
 	return out
 }
 
-// summary is the cached answer: one build serves every client for summaryTTL.
+// summary is the cached answer: one build serves every client for summaryTTL. A summary built while the transcript
+// scan is pending carries that pending read (pages show Calculating…) and is replaced by the first request after the
+// scan publishes, failed or not (usageGen). It never waits for the scan.
 func (s *obsServer) summary() (*Summary, error) {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.sum != nil && !s.sum.Spend.UsageRead.Pending() && s.now().Sub(s.sumAt) < summaryTTL {
+	if s.summaryFresh() {
 		return s.sum, nil
 	}
 	o, srcs, err := s.load(ObsFilter{})
 	if err != nil {
 		return nil, err
 	}
-	sum := s.buildSummary(o, srcs)
-	s.sum, s.sumAt = sum, s.now()
-	return sum, nil
+	return s.keepSummary(o, srcs), nil
 }
 
+// summaryFrom is summary, built from a page's own unfiltered load when the cache is stale, so the page and its rail
+// read the events once. o and srcs must come from s.load(ObsFilter{}); o is only read.
+func (s *obsServer) summaryFrom(o *Obs, srcs []ObsSource) *Summary {
+	s.sumMu.Lock()
+	defer s.sumMu.Unlock()
+	if s.summaryFresh() {
+		return s.sum
+	}
+	return s.keepSummary(o, srcs)
+}
+
+// summaryFresh says the cached summary may be served: younger than summaryTTL and built from the transcript scan that
+// is still the last one published. sumMu is held.
+func (s *obsServer) summaryFresh() bool {
+	if s.sum == nil || s.now().Sub(s.sumAt) >= summaryTTL {
+		return false
+	}
+	s.mu.Lock()
+	gen := s.usageGen
+	s.mu.Unlock()
+	return s.sum.usageGen == gen
+}
+
+// keepSummary builds the summary and caches it. o.UsageRead names the scan its costs come from: if a newer one was
+// published since o was read, the next request rebuilds. sumMu is held.
+func (s *obsServer) keepSummary(o *Obs, srcs []ObsSource) *Summary {
+	sum := s.buildSummary(o, srcs)
+	s.sum, s.sumAt = sum, s.now()
+	return sum
+}
+
+// summaryBuilds counts buildSummary calls, for the tests.
+var summaryBuilds atomic.Int64
+
 func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
+	summaryBuilds.Add(1)
 	r, me := s.r, s.r.Machine()
-	out := &Summary{API: ObsAPI, Now: o.Now, NeedsYou: []Need{}, NeedKinds: map[string]int{}, Cap: cfgInt(r.Store, "max_concurrent")}
+	out := &Summary{API: ObsAPI, Now: o.Now, NeedsYou: []Need{}, NeedKinds: map[string]int{}, Cap: cfgInt(r.Store, "max_concurrent"),
+		usageGen: o.UsageRead.gen}
 	out.Spend.UsageRead = o.UsageRead
 	out.Runner = RunnerInfo{ID: r.RunnerID(), Label: strings.TrimSpace(r.Store.Cfg("obs_label")), Version: buildVersion(),
 		Projects: []string{}, Hub: strings.TrimSpace(r.Store.Cfg("obs_hub_url"))}

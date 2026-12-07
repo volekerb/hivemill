@@ -183,7 +183,7 @@ func TestSpendPollingJSON(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"tool":"Bash gh"`) && !strings.Contains(body, `"tool": "Bash gh"`) {
 		t.Errorf("/api/obs/spend = %d %s", code, body)
 	}
-	if code, body = obsGet(t, h, "/spend"); code != 200 || !strings.Contains(body, "Polling by tool call") || !strings.Contains(body, "<td>Bash gh</td>") {
+	if code, body = obsGet(t, h, "/spend"); code != 200 || !strings.Contains(body, "Inspect ended-run sessions by tool") || !strings.Contains(body, "<td>Bash gh</td>") {
 		t.Errorf("/spend = %d, no polling table: %s", code, body)
 	}
 	if code, body = obsGet(t, h, "/spend?harness=codex"); code != 200 || !strings.Contains(body, "not shown for this filter") {

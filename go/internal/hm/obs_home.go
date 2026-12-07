@@ -42,6 +42,7 @@ type InboxRow struct {
 	NeedRow
 	Anchor    string
 	Text      string     // the question's whole text from the factory DB, or the summary's
+	Preview   string     // a verbatim excerpt for long ordinary questions; empty keeps material approval context visible
 	Open      bool       // the question is open in this factory's DB, so it can be answered here
 	Options   []InboxOpt // one-click answers the question lists
 	Held      bool       // a held run of this factory
@@ -279,10 +280,28 @@ func (s *obsServer) inbox(p *obsPage, top *NowTop) []InboxRow {
 				row.Options = askOptions(row.Text)
 			}
 			row.Release = releaseOf(row.Text)
+			if !heldText && row.Release == "" && !row.T3 {
+				row.Preview = homeQuestionPreview(row.Text)
+			}
 			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// homeQuestionPreview is an exact prefix, never a generated summary or consequence.
+// Approval and release questions do not call it: their material context stays visible.
+func homeQuestionPreview(question string) string {
+	const previewRunes = 180
+	runes := []rune(strings.TrimSpace(question))
+	if len(runes) <= previewRunes {
+		return ""
+	}
+	preview := string(runes[:previewRunes])
+	if last := strings.LastIndex(preview, " "); last > len(preview)/2 {
+		preview = preview[:last]
+	}
+	return strings.TrimSpace(preview) + "…"
 }
 
 // homeAgents is the strip: the boss and the planner, then the live working and judging sessions.
@@ -528,12 +547,7 @@ func (s *obsServer) actDone(w http.ResponseWriter, req *http.Request, flash stri
 	s.sumMu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Value: flash, Path: "/", MaxAge: 300, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
-	back := safeBack(req.PostForm.Get("back"))
-	if back == "/" || strings.HasPrefix(back, "/?") || strings.HasPrefix(back, "/now") {
-		http.Redirect(w, req, back, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, req, "/", http.StatusSeeOther)
+	http.Redirect(w, req, s.actionBack(req), http.StatusSeeOther)
 }
 
 // act answers POST /act/answer, /act/approve and /act/hold. The console has checked the origin, the session and the
@@ -719,6 +733,7 @@ func (s *obsServer) confirmCode(w http.ResponseWriter, req *http.Request, c *Hom
 	}
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	p.Rail = s.rail(p)
-	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: safeBack(req.PostForm.Get("back")), Confirm: c}
+	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: s.actionBack(req), Confirm: c}
+	s.taskConfirmContext(p, req, c)
 	renderObs(w, req, s.tmpl, p, code)
 }

@@ -24,7 +24,7 @@ import (
 )
 
 // The commands a standalone home needs instead of the repo's scripts: `guard` (the worker guard hook), `check
-// public-text` (the git pre-push hook, ci/pre_push_public_text.py) and `affected` (ci/affected.py). They run before the
+// public-text` (the git pre-push hook, ci-pre-push-public-text) and `affected` (ci/affected.py). They run before the
 // runner opens the DB and before the FACTORY_AGENT gate: a session's hooks and pushes call them.
 
 // cmdGuard is `hivemill guard --home DIR (--role ROLE | --hq) ...`: the PreToolUse hook of a standalone home's
@@ -112,7 +112,7 @@ func answeredAsks(home string) ([]hm.Ask, error) {
 }
 
 // cmdCheck is `hivemill check public-text --home DIR REMOTE URL`: the git pre-push hook of a task clone (the Go port
-// of ci/pre_push_public_text.py, same arguments, stdin and exit codes).
+// of ci-pre-push-public-text, same arguments, stdin and exit codes).
 func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "public-text" {
 		fmt.Fprintln(stderr, "usage: hivemill check public-text --home DIR REMOTE URL (git pre-push hook: pushed refs on stdin)")

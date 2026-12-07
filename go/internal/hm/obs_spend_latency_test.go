@@ -68,7 +68,7 @@ func TestObsSpendDoesNotWaitForPolling(t *testing.T) {
 				if tc.rep != nil && !strings.Contains(body, "7.25") {
 					t.Fatalf("%s discarded the previous estimate", path)
 				}
-				if tc.rep == nil && (strings.Contains(body, "No tiny-output requests") || strings.Contains(body, `"polling":{`)) {
+				if tc.rep == nil && (strings.Contains(body, "No short-output requests") || strings.Contains(body, `"polling":{`)) {
 					t.Fatalf("%s presented pending analysis as a completed zero estimate", path)
 				}
 			}

@@ -161,7 +161,7 @@ func TestDocsOnlySmall(t *testing.T) {
 
 func TestRiskyPathsAreLarge(t *testing.T) {
 	paths := []string{
-		"ci/public_text_guard.py", "ci/publish_repo.py", "ci/scrub_x.py", "ci/guard_x.py", "ci/ci_tier.py",
+		"ci/scrub_allowlist.txt", "ci/publish_repo.py", "ci/scrub_x.py", "ci/guard_x.py", "ci/ci_tier.py",
 		"ci/affected.py", "ci/shard.py", "ci/test_count_gate.py", "roles/hooks/h.sh", "roles/x_settings.json",
 		"scout/nsbox.py", "scout/gatebox.py", "scout/ghcred.py", "scout/egress.py", "scout/sandbox.py",
 		"scout/workerbox.py", "systemd/a.service", ".github/workflows/t.yml",

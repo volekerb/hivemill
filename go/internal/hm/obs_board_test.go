@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -179,7 +180,7 @@ func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
 	if strings.Contains(body, "last 30 days") {
 		t.Error("the board is about now: its header names no range")
 	}
-	if strings.Contains(body, "tpanel") || strings.Contains(body, `aria-current="true"`) {
+	if strings.Contains(body, "tpanel") || regexp.MustCompile(`<a class="t"[^>]*aria-current="true"`).MatchString(body) {
 		t.Error("without ?t= the board shows no panel and marks no card")
 	}
 }
@@ -201,7 +202,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 			t.Errorf("board with a task open lacks %q", want)
 		}
 	}
-	if n := strings.Count(body, `aria-current="true"`); n != 1 {
+	if n := len(regexp.MustCompile(`<a class="t"[^>]*aria-current="true"`).FindAllString(body, -1)); n != 1 {
 		t.Errorf("one card is marked as open, got %d", n)
 	}
 	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
