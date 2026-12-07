@@ -78,27 +78,42 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 const ownerWordsOnlyRe = `(?i)^\W*(?:approve[sd]?|merge|ship)\s+#?%d\W*$`
 
 // ownerWordsNotRe finds what keeps an approval from settling a hold now: a negation ("don't", "can’t", "no"), a hold,
-// a wait or a condition ("first", "after the fix", "but").
-var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless|first|after|before|once|when|if|but|later|stop|pause)\b)`)
+// a wait or a condition ("first", "after the fix", "but", "only").
+var ownerWordsNotRe = regexp.MustCompile(`(?i)(\w+n['’]t\b|\b(dont|cant|wont|not|never|no|wait|hold|until|unless|first|after|before|once|when|if|but|or|only|except|yet|later|tomorrow|stop|pause)\b)`)
 
-// ownerWordsClause is the sentence of prompt that holds words (the whole prompt when words is not found in it).
-func ownerWordsClause(prompt, words string) string {
-	i := strings.Index(strings.ToLower(prompt), strings.ToLower(words))
-	if i < 0 {
+// ownerSentenceRe splits an owner prompt into sentences.
+var ownerSentenceRe = regexp.MustCompile(`[^.;!?\n]+`)
+
+// ownerWordsContext is the part of prompt that bears on the quoted words for question id: the sentence that holds
+// them, the one after it, and every sentence that names the question's number. It is the whole prompt when words is
+// not found in it. Matching ignores case and runs of whitespace, as AcceptOwnerWords does.
+func ownerWordsContext(prompt, words string, id int64) string {
+	f := strings.Fields(words)
+	for i := range f {
+		f[i] = regexp.QuoteMeta(f[i])
+	}
+	loc := regexp.MustCompile(`(?i)` + strings.Join(f, `\s+`)).FindStringIndex(prompt)
+	if len(f) == 0 || loc == nil {
 		return prompt
 	}
-	start := strings.LastIndexAny(prompt[:i], ".;!?\n") + 1
-	end := len(prompt)
-	if j := strings.IndexAny(prompt[i+len(words):], ".;!?\n"); j >= 0 {
-		end = i + len(words) + j
+	num := regexp.MustCompile(fmt.Sprintf(`(^|\D)%d(\D|$)`, id))
+	var out []string
+	next := false
+	for _, s := range ownerSentenceRe.FindAllStringIndex(prompt, -1) {
+		text := prompt[s[0]:s[1]]
+		in := s[0] < loc[1] && loc[0] < s[1]
+		if in || next || num.MatchString(text) {
+			out = append(out, text)
+		}
+		next = in
 	}
-	return prompt[start:end]
+	return strings.Join(out, ". ")
 }
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
 // of a run on an owner-only hold, a T3 hard limit). The run lookup fails closed: an error refuses the answer.
 // ownerWordsApprove keeps its meaning; this only adds refusals for words that would settle a hold wrongly or never:
-// the quote must be exactly an approval of this question, and the sentence of the owner's message it came from must
+// the quote must be exactly an approval of this question, and the owner's message around it (ownerWordsContext) must
 // not hold, negate or put a condition on it.
 func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	s, err := r.sq()
@@ -134,11 +149,11 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	clause := words
 	for _, x := range r.ownerSaid() {
 		if r.OwnerWordsSHA != "" && x.SHA256 == r.OwnerWordsSHA {
-			clause = ownerWordsClause(x.Text, words)
+			clause = ownerWordsContext(x.Text, words, id)
 		}
 	}
 	if m := ownerWordsNotRe.FindString(clause); m != "" {
-		return fmt.Sprintf("come from a sentence that says %q", m), nil
+		return fmt.Sprintf("come from a message that says %q about it", m), nil
 	}
 	return "", nil
 }

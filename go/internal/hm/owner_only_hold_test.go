@@ -74,13 +74,23 @@ func TestOwnerWordsRefusesNonApproving(t *testing.T) {
 		t.Errorf("fragment of %q: %v, want refused", said, err)
 	}
 	// an approval in its own sentence of a message that settles other questions too is accepted below; one that
-	// shares its sentence with a condition is refused
-	said = fmt.Sprintf("approve %d after the guard fix lands", a.ID)
-	setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
-	if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
-		t.Errorf("fragment of %q: %v, want refused", said, err)
+	// shares its sentence with a condition, or is withdrawn or limited next to it or in any sentence naming the
+	// question, is refused
+	for _, said := range []string{fmt.Sprintf("approve %d after the guard fix lands", a.ID), fmt.Sprintf("approve %d for staging only", a.ID),
+		fmt.Sprintf("Approve %d. But only after the guard fix lands.", a.ID), fmt.Sprintf("Approve %d. Thanks. Actually no, hold %d until CI is green.", a.ID, a.ID)} {
+		setOwnerSaid(t, s, ownerSaid{Text: said, SHA256: "frag"})
+		if err := r.AskClose(a.ID, true, "approved"); !errors.Is(err, ErrRefused) {
+			t.Errorf("fragment of %q: %v, want refused", said, err)
+		}
 	}
-	setOwnerSaid(t, s, ownerSaid{Text: fmt.Sprintf("Approve %d. Hold 999 until CI is green; T-2290 isn't ready", a.ID), SHA256: "frag"})
+	// runes whose lower case changes length, and extra spaces inside the quote, find the right sentence
+	if got := ownerWordsContext("Ⱥ approve 7", "approve 7", 7); got != "Ⱥ approve 7" {
+		t.Errorf("context %q", got)
+	}
+	if got := ownerWordsContext("approve  7. Thanks. Hold 999 until CI is green", "approve 7", 7); got != "approve  7.  Thanks" {
+		t.Errorf("context %q", got)
+	}
+	setOwnerSaid(t, s, ownerSaid{Text: fmt.Sprintf("Approve %d. Thanks. Hold 999 until CI is green; T-2290 isn't ready", a.ID), SHA256: "frag"})
 	// a non-approving answer with the same words is recorded as before
 	r2, s2, _, a2 := t3Held(t)
 	r2.Env.Actor, r2.OwnerWords = BossName, "b"

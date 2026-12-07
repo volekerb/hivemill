@@ -1261,7 +1261,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 	if ownerOnlyHold(x) {
 		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
 		// options, which the boss would record as owner words that cannot settle the hold
-		q = fmt.Sprintf("%s is held for you: %s. PR %s. Only you can settle a T3 hard limit. Tell the boss \"approve %s\" to approve the judged head as it is (answering here yourself, start with \"approved\"), or \"hold %s <what to fix>\". You can also merge or close the PR by hand.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot)
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. Only you can settle a T3 hard limit. To approve the judged head as it is, tell the boss \"approve %s\" (answering here yourself, start with \"approved\"); to send it back, \"hold %s <what to fix>\". You can also merge or close the PR by hand.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot)
 	}
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
