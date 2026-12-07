@@ -65,7 +65,8 @@ func TestRetiredUnitCleanupPreservesForeignLinks(t *testing.T) {
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				cmd := exec.Command("bash", args...)
-				cmd.Env = append(os.Environ(), "HOME="+root, "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_CALLS="+calls)
+				// install.sh reads USER under set -u; a gate or task shell may not have it
+				cmd.Env = append(os.Environ(), "USER=tester", "HOME="+root,"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin+":"+os.Getenv("PATH"), "UNIT_CALLS="+calls)
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("install: %v\n%s", err, out)
