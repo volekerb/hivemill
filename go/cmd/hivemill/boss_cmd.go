@@ -153,13 +153,13 @@ func ownerWordsFit(args []string, words string) string {
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 			if args[1] == "checks" {
+				// --clear=VALUE is refused: the verb is chosen from the bare flag, so its value cannot turn a clear into a set
 				verbRe := checksSetRe
-				if slices.ContainsFunc(args, func(a string) bool {
-					return strings.HasPrefix(a, "-") && strings.HasPrefix(strings.TrimLeft(a, "-"), "clear")
-				}) {
+				if slices.Contains(args, "--clear") || slices.Contains(args, "-clear") {
 					verbRe = checksClearRe
 				}
-				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
+				valued := slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "clear=") })
+				ok = !valued && idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
 			}
 		}
 	case "config":
