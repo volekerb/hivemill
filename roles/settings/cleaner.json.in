@@ -70,7 +70,7 @@
     ],
     "allow": [
       "$defaults",
-      "Factory housekeeping: the cleaner running `hivemill clean` and deleting /tmp/qa-* directories and /tmp/claude-<uid>/ scratchpads of sessions that `hivemill run status` no longer shows as running is routine and allowed. Anything under ~/factory other than through `hivemill clean` is NOT covered."
+      "Factory housekeeping: the cleaner running `hivemill clean` and deleting /tmp/qa-* directories is routine and allowed. Deleting /tmp/claude-<uid>/ scratchpads is NOT covered: no command the cleaner may run lists every live session. Anything under ~/factory other than through `hivemill clean` is NOT covered."
     ]
   },
   "enabledPlugins": {

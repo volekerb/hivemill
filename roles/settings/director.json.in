@@ -80,7 +80,16 @@
       "Bash(hivemill project * --path*)",
       "Bash(hivemill project add *)",
       "Bash(hivemill project profile *)",
-      "Bash(hivemill config * *)"
+      "Bash(hivemill config * *)",
+      "Bash(hivemill resume*)",
+      "Bash(hivemill drain*)",
+      "Bash(hivemill merge *)",
+      "Bash(hivemill restore *)",
+      "Bash(hivemill release *)",
+      "Bash(hivemill daemon *)",
+      "Bash(hivemill redmain *)",
+      "Bash(hivemill --owner-words*)",
+      "Bash(hivemill -owner-words*)"
     ]
   },
   "autoMode": {
