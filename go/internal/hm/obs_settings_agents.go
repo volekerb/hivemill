@@ -102,9 +102,10 @@ type setRow struct {
 // agentRole is one role on /settings/agents.
 type agentRole struct {
 	ID, Name, Purpose string
-	Session           bool   // boss and planner: one session the owner starts and stops
-	On                bool   // meta boss / planner is on
-	Term              string // the terminal as hc lists it: live, not running, unknown
+	Session           bool       // boss and planner: one session the owner starts and stops
+	On                bool       // the boss or planner is on
+	Term              string     // the planner's terminal as hc lists it: live, not running, unknown
+	Boss              *bossState // the boss only: the same state Home shows
 	Rows              []setRow
 	Edit              bool // the form has at least one control
 	Conc, ConcHelp    string
@@ -249,7 +250,11 @@ func (s *obsServer) agentSettings(signed bool, entered, errs map[string]string) 
 	}
 	for i := range roles {
 		ro := &roles[i]
-		if ro.Session {
+		switch {
+		case ro.ID == BossName:
+			st := s.bossState()
+			ro.On, ro.Boss = s.r.bossOn(), &st
+		case ro.Session:
 			ro.On = strings.TrimSpace(s.r.Store.Meta(ro.ID)) == "on"
 			ro.Term = s.agentTerm(ro.ID)
 		}
