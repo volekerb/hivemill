@@ -515,9 +515,10 @@ func (w *prSweep) prKeys(task string) []string {
 
 func branchKey(repo, branch string) string { return "branch:" + repo + ":" + branch }
 
-// heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records.
+// heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records, or
+// one that closed within the grace.
 func (w *prSweep) heldPR(task, url string) bool {
-	return w.status[task] != "cancelled" && w.prAsk[url].id != 0
+	return w.status[task] != "cancelled" && (w.prAsk[url].id != 0 || time.Since(w.prClosed[url]) < prDropGrace)
 }
 
 // prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.

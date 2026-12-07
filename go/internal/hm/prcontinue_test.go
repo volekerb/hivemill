@@ -1244,3 +1244,44 @@ func TestSweepPRsUnrecordedRefileAskHoldsBranchPR(t *testing.T) {
 		t.Fatalf("log %q", out.String())
 	}
 }
+
+// A PR closePR finds by branch keeps the grace of an ask on its own task that closed a minute ago.
+func TestSweepPRsBranchPRFoundKeepsAskGrace(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		ago    time.Duration
+		closed bool
+	}{
+		{"answered a minute ago", time.Minute, false},
+		{"answered over 30 minutes ago", prDropGrace + 5*time.Minute, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s := testRunner(t, "")
+			stale := openPRof(1, "factory/elsewhere")
+			live := openPRof(2, "factory/t-0001")
+			f := newFakePRs(r, stale, live)
+			origin := endedRun("T-0001", Failed, stale.URL, 3*time.Hour)
+			putRuns(t, s, origin)
+			setStatus(t, s, "T-0001", "blocked")
+			owner := endedRun("T-0003", Failed, live.URL, 3*time.Hour)
+			owner.Branch = "factory/t-0003"
+			putRuns(t, s, owner)
+			setStatus(t, s, "T-0003", "blocked")
+			id := addTaskAsk(t, s, "T-0003")
+			at := time.Now().Add(-c.ago).Format(time.RFC3339)
+			if _, err := s.db.Exec(`UPDATE hm_asks SET status='answered', answer='ok', answered=? WHERE id=?`, at, id); err != nil {
+				t.Fatal(err)
+			}
+			r.sweepPRs()
+			closedLive := false
+			for _, call := range f.did("close") {
+				if strings.Contains(call, live.URL) {
+					closedLive = true
+				}
+			}
+			if closedLive != c.closed {
+				t.Fatalf("closed %s %v, want %v: %v", live.URL, closedLive, c.closed, f.calls)
+			}
+		})
+	}
+}
