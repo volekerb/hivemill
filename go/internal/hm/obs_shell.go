@@ -19,13 +19,14 @@ type railProject struct {
 
 // railPeer is another factory: a link to its own dashboard, its open runs and how old that answer is.
 type railPeer struct {
-	Label string
-	Href  template.URL
-	Known bool // it has answered at least once
-	Open  int
-	Waits bool
-	Age   string // "answered 12s ago", "stale: answered 3m ago", "failed: unreachable; answered 3m ago", "asking now"
-	Tone  string // "" fresh, "warn" stale, "bad" failed
+	Label    string
+	Projects []string // projects reported by this factory; used only to preserve a valid scope
+	Href     template.URL
+	Known    bool // it has answered at least once
+	Open     int
+	Waits    bool
+	Age      string // "answered 12s ago", "stale: answered 3m ago", "failed: unreachable; answered 3m ago", "asking now"
+	Tone     string // "" fresh, "warn" stale, "bad" failed
 }
 
 type obsRail struct {
@@ -73,6 +74,7 @@ func railPeers(rows []HubRow) []railPeer {
 		}
 		p := railPeer{Label: row.Label, Href: peerHref(row.URL, "/"), Known: row.Summary != nil}
 		if s := row.Summary; s != nil {
+			p.Projects = s.Runner.Projects
 			p.Open = s.Counts.Working + s.Counts.CI + s.Counts.Merge + s.Counts.Held
 			p.Waits = row.State == "" && s.NeedsCount > 0
 		}
@@ -163,10 +165,7 @@ func (p *obsPage) ProjectQ(project string) string {
 	if !p.Scoped() {
 		return q.Q("/board")
 	}
-	if by := p.Sel.Get("by"); by != "" {
-		return q.Q(p.path, "by", by)
-	}
-	return q.Q(p.path)
+	return q.Q(p.path, p.scopeView()...)
 }
 
 // Home is the first screen with no filter, keeping only the theme: the count in the top bar is the whole factory's.

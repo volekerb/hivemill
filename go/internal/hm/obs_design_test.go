@@ -224,7 +224,7 @@ func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
 func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	h := obsFixtureHandler(t)
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
-	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
+	freshness := regexp.MustCompile(`As of \d\d:\d\d:\d\d \(local\)`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
 	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Settings"}
 	for _, path := range obsShellPages {
@@ -239,8 +239,12 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 				if code != 200 || len(got) != 1 || got[0][1] != want || strings.Count(body, `aria-current="page"`) != 1 {
 					t.Errorf("%s: %d, aria-current on %v, want only %s", path, code, got, want)
 				}
+			} else if strings.HasPrefix(path, "/project?") {
+				if !strings.Contains(body, `class="on" aria-current="true">Work</a>`) || strings.Contains(body, `aria-current="page"`) {
+					t.Errorf("%s: a project drill-down belongs to Work without claiming a top-level page", path)
+				}
 			} else if strings.Contains(body, "aria-current") {
-				t.Errorf("%s: a drill-down or not-found page has no current entry", path)
+				t.Errorf("%s: a not-found page has no current entry", path)
 			}
 			if !strings.Contains(body, `<a class="skip" href="#main">`) || !strings.Contains(body, `<main id="main"`) {
 				t.Errorf("%s: no skip link to main", path)
@@ -248,8 +252,8 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 			if !crumb.MatchString(body) || strings.Count(body, "<main") != 1 {
 				t.Errorf("%s: the top bar has the breadcrumb from the factory to the page's h1, in the one main", path)
 			}
-			if !rendered.MatchString(body) {
-				t.Errorf("%s: no render time in the header", path)
+			if !freshness.MatchString(body) {
+				t.Errorf("%s: no timestamp beside the reload action", path)
 			}
 			if strings.Contains(body, "loopback") {
 				t.Errorf("%s: the footer still says loopback", path)

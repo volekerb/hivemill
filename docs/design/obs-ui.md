@@ -129,30 +129,28 @@ Each one has a class contract in `app.css`. A page combines these and adds nothi
 The sidebar holds, from the top:
 
 1. **The brand row**: the logo, `hivemill`, and the factory label.
-2. **Screens** (`nav.screens`, label "Screens"): entries in named groups (`p.grp`).
-3. **The scope tree** (`nav[aria-label="Factories and projects"]`): this factory with its open runs, its projects, and the hub's other factories. A honey dot means something waits.
-4. **The machines block** (`section.mach`): sessions against the cap as a bar, then each machine with memory, swap, disk and load.
+2. **Scope** (`details.scope-choice`): an initially closed native disclosure names the current factory and, on filtered pages, the project. Its tree lists this factory, its projects and the hub's other factories; a honey dot means something waits. Scope remains above the primary navigation on phones.
+3. **Primary navigation** (`nav.screens`, label "Primary"): exactly Home, Work, Insights and Settings on a factory. Home opens the attention queue. Work opens Tasks; Insights opens Flow; Settings opens the guarded Limits editor.
+4. **Machine status** (`details.machine-status`): an initially closed disclosure contains sessions against the cap, then each machine's available readings.
 
-States:
+Work and Insights have contextual tabs immediately below the page header:
 
-- An entry is a 32px row with a 16px icon and its name at 14px.
-- Hover is `--selected`.
-- The current entry has `aria-current="page"`, the `--selected` fill and weight 500; its icon takes the text colour. There is no outline and no side bar.
-- A count on an entry (for example "Needs you 3") is a sibling `.n` pill, honey when it waits for the reader.
-
-Groups and entries, in order. Only routes that exist are rendered: a group with no built page is left out, never shown as "soon".
-
-| Group | Entries |
+| Primary destination | Contextual pages |
 |---|---|
-| Work | Home (agents), Board, Tasks, Goals |
-| Insights | Spend & tokens, Flow, Quality, Changelog |
-| System | Machines, All factories |
-| Settings | General & limits, Projects, Machines, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit |
-| Admin | later (organisation, members, roles, billing) |
+| Home | Attention queue, agents and recent outcomes |
+| Work | Tasks, Board, Goals, Machines |
+| Insights | Flow, Quality, Spend & tokens, Changelog |
+| Settings | Categories in the existing native chooser, with search and account details |
 
-Today's labels stay until their page is rebuilt: Overview becomes Home, Spend becomes Spend & tokens, and Limits becomes General & limits. Once Settings has more than four entries, it folds into one "Settings" entry that opens a second-level list on the settings pages (the reference's settings layout), so the sidebar stays under about 14 rows.
+Only built routes appear. On All factories, primary navigation contains Home only, followed by "Choose a factory for Work, Insights and Settings." The fleet overview does not create cross-factory editors or share sign-in.
 
-Below 900px the sidebar opens up. The brand and the screens become a strip above the page, with screens as a row that scrolls sideways (the group names are hidden). The scope tree and the machines move under the content, and the top bar stops sticking. This is CSS only, with one `nav`, so `aria-current` is never duplicated.
+A selected primary group has `aria-current="true"`; its selected contextual page has `aria-current="page"`. Home and Settings carry page-current in primary navigation. A project detail belongs to Work without claiming a contextual page; errors have no current destination. Selection uses the existing neutral fill and weight, and hover uses `--selected`.
+
+Scope changes preserve the applicable page, date range and theme. A peer keeps a project only when its last summary names that project. Unknown peers clear the project; all peer changes clear machine/harness filters, task/session/goal identifiers and pagination. Task and session details land on Tasks; goal details land on Goals. Spend grouping and other transferable view choices remain intact. Clearing the local project retains the applicable page and view. All factories carries project/range as return context without applying them to its aggregate figures.
+
+Settings categories, search and search-result links retain project/range/theme for the return to Work or Insights. A visible sentence explains that settings apply to the factory; a project in the URL never changes a setting's ownership or write scope.
+
+Below 900px, the brand, scope disclosure and four primary destinations precede the page. Contextual tabs wrap within the available width. Machine status remains after the content. The same native controls and landmarks serve desktop and phone, without duplicated navigation or script.
 
 ### Top bar and page header
 
@@ -160,8 +158,8 @@ The top bar (`header.top`) is 64px and sticky. From the left, it holds:
 
 - The breadcrumb (`div.crumb`): the factory, then the project or "all projects", then the trail, at 13px.
 - The page's `h1` at 20px.
-- The "N things wait for you" pill (`.you`, honey tint).
-- The live line with the render time.
+- The "N things wait for you" pill (`.you`, honey tint) on secondary factory pages. Home and All factories show attention in their content once.
+- The data timestamp appears once beside the reload action below the header.
 - The filters popover (`details.filters`).
 - The theme switch.
 
@@ -497,7 +495,7 @@ The per-day charts of Spend and Flow use one builder, `barChart` in `go/internal
   - A 2px `--honey-fg` `:focus-visible` outline on every link, input and button.
 - **Structure.**
   - A skip link and one `main`.
-  - Named `nav` landmarks: Screens, Factories and projects, Breadcrumb.
+  - Named `nav` landmarks: Primary, Work or Insights, Factories and projects, Breadcrumb.
   - Headings in order and `th` with `scope`.
   - Sortable heads with `aria-sort` and filter chips with `aria-current`.
   - Labelled controls (a visible `<label>`, never a placeholder alone).
@@ -542,7 +540,7 @@ Reviewers mark each line met or not met for the page under review. Sources: ui-u
 | 15 | No eyebrow labels, gradient text, glass, side-stripe borders, emoji or glyph icons, or shadows | impeccable craft floor, taste-skill |
 | 16 | Stat tiles, sparklines, meters and gauges carry data the page also states as a number and a word | impeccable craft floor (override, see below) |
 | 17 | Sort, filter, tab and range live in the URL; the back button and a shared link restore the view | ui-ux-pro-max §9 |
-| 18 | Nav entries for unbuilt pages are absent, not "soon"; `aria-current` appears exactly once | ui-ux-pro-max §9 |
+| 18 | Nav entries for unbuilt pages are absent, not "soon"; `aria-current="page"` appears once; group/scope selection uses `aria-current="true"` | ui-ux-pro-max §9 |
 | 19 | No script, no inline style, nothing from another origin; the CSP header is unchanged | constraints |
 | 20 | Light and dark screenshots at 1440 and 390 of demo data are attached to the PR | impeccable verify |
 

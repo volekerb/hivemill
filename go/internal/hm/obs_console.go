@@ -331,6 +331,8 @@ func (s *obsServer) consoleShell(w http.ResponseWriter, req *http.Request, title
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
 	}
 	p.Theme = pageTheme(w, req)
+	// Reading context only: settings editors remain factory-wide.
+	p.setNavigationContext(req.URL.Query())
 	if ids, err := s.r.Store.ProjectIDs(); err == nil {
 		p.Projects = ids
 	}

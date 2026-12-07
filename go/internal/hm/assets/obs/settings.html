@@ -1,8 +1,9 @@
 {{define "settings"}}{{with .Console}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{$tab := .Tab}}
 {{if ne .Tab "login"}}<div class="phead set-context">
+{{if $.PFilter}}<p class="note">Settings apply to this factory. Your {{$.PFilter}} selection is kept when you return to Work or Insights.</p>{{end}}
 <div class="set-tools">
 <details class="set-categories"><summary>{{if eq $tab "search"}}Settings{{else}}{{range .Tabs}}{{if eq (index . 0) $tab}}{{index . 1}}{{end}}{{end}}{{end}} · Categories</summary>
-<nav class="set-category-links" aria-label="Settings categories">{{range .Tabs}}<a href="/settings/{{index . 0}}"{{if eq (index . 0) $tab}} aria-current="true"{{end}}>{{index . 1}}</a>{{end}}</nav>
+<nav class="set-category-links" aria-label="Settings categories">{{range .Tabs}}<a href="{{$.Q (printf "/settings/%s" (index . 0))}}"{{if eq (index . 0) $tab}} aria-current="true"{{end}}>{{index . 1}}</a>{{end}}</nav>
 </details>
 <details class="set-account"><summary>{{if $signed}}Signed in · Account{{else}}Read only · Sign in{{end}}</summary>
 {{if $signed}}<p>Signed in on this browser for up to 12 hours. Every change is logged.</p>
@@ -10,8 +11,8 @@
 {{else}}<p class="session">Read-only without sign-in. To change settings, run <code>hivemill console login</code> on the factory's machine and open the link it prints.</p>
 {{end}}</details>
 </div>
-<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings"><label for="set-q">Search settings</label><input type="search" id="set-q" name="q" value="{{with .Search}}{{.Query}}{{end}}" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="set-q-help"><button type="submit" class="btn">Search</button><span id="set-q-help" class="vh">Finds settings on every settings page by key, name or description.</span></form>
-{{if eq .Tab "models"}}<p class="session">Read-only model catalog. Change model and effort settings on <a href="/settings/agents">Agents</a>.</p>{{end}}
+<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings">{{range $.SettingsContext}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}<label for="set-q">Search settings</label><input type="search" id="set-q" name="q" value="{{with .Search}}{{.Query}}{{end}}" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="set-q-help"><button type="submit" class="btn">Search</button><span id="set-q-help" class="vh">Finds settings on every settings page by key, name or description.</span></form>
+{{if eq .Tab "models"}}<p class="session">Read-only model catalog. Change model and effort settings on <a href="{{$.Q "/settings/agents"}}">Agents</a>.</p>{{end}}
 </div>{{end}}
 {{with .Saved}}<p class="flash ok" role="status"><i class="dot"></i>{{.}}</p>{{end}}
 {{if .Errs}}<div class="flash bad errsum" role="alert"><p>{{if not .Saved}}Nothing was saved. {{end}}Fix {{if eq (len .Errs) 1}}this value{{else}}these {{len .Errs}} values{{end}}:</p><ul>{{range .Errs}}<li><a href="#f-{{.Key}}">{{.Name}}: {{.Err}}</a></li>{{end}}</ul></div>{{end}}
@@ -19,14 +20,14 @@
 {{if eq .Tab "login"}}<div class="flash bad" role="alert"><p>{{.LoginErr}}. Run <code>hivemill console login</code> on the factory's machine for a new link. Each link works once, for 10 minutes. <a href="/">Back to Home</a></p></div>{{end}}
 
 {{if eq .Tab "limits"}}
-<p class="note"><a href="/limits">Usage and defaults</a> shows current readings and command-line equivalents.</p>
+<p class="note"><a href="{{$.Q "/limits"}}">Usage and defaults</a> shows current readings and command-line equivalents.</p>
 <nav class="toc" aria-label="Groups of settings"><span>Jump to</span>{{range .Groups}}<a href="#lim-{{.ID}}">{{.Name}}</a>{{end}}</nav>
 {{range .Groups}}{{$edit := and $signed (not .Reserved)}}<section aria-labelledby="lim-{{.ID}}">
 <h2 id="lim-{{.ID}}">{{.Name}}{{if .Reserved}} <span class="src locked">owner</span>{{end}}</h2>
 {{if .Reserved}}<p class="note">Read-only on this page. Follow an editor link where available; other changes stay in the boss chat.</p>{{end}}
 {{if $edit}}<form method="post" action="/settings/limits" class="rows limit-settings"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="{{.ID}}">{{else}}<div class="rows">{{end}}
 {{range .Rows}}<div class="frow" id="set-{{.Key}}">
-<div>{{if and $edit (not .Reserved)}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{if .Help}}<span class="help" id="h-{{.Key}}">{{.Help}}</span>{{end}}{{if .EditorLink}}<span class="setting-editor"><a href="{{.EditorLink}}">{{.EditorLabel}}</a></span>{{end}}</div>
+<div>{{if and $edit (not .Reserved)}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{if .Help}}<span class="help" id="h-{{.Key}}">{{.Help}}</span>{{end}}{{if .EditorLink}}<span class="setting-editor"><a href="{{$.SettingsQ .EditorLink}}">{{.EditorLabel}}</a></span>{{end}}</div>
 <div class="ctl">{{if and $edit (not .Reserved)}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}{{if .Help}} h-{{.Key}}{{end}}"{{else if .Help}} aria-describedby="h-{{.Key}}"{{end}}>{{with .Unit}}<span class="unit">{{if eq . "$"}}USD{{else}}{{.}}{{end}}</span>{{end}}{{else}}<span class="val">{{.Shown}}</span>{{end}}
 {{if .Reserved}}<span class="src locked" title="Owner-reserved: change it in the boss chat">{{if and .Secret (eq .Shown "set")}}value hidden{{else}}owner{{end}}</span>{{else if .Changed}}<span class="src set" title="Default {{.Default}}">set</span>{{else}}<span class="src">default</span>{{end}}</div>
 {{with .Why}}<p class="help why">{{.}}</p>{{end}}{{if .Err}}<p class="err" id="e-{{.Key}}">{{.Err}}</p>{{end}}
@@ -39,9 +40,9 @@
 <h2 id="srch-h">{{if .Query}}Settings matching “{{.Query}}”{{else}}Search settings{{end}}</h2>
 {{if .TooLong}}<p class="flash bad" role="alert"><i class="dot"></i>Use at most 100 characters.</p>
 {{else if not .Query}}<p class="note">Type a key such as <code>max_concurrent</code>, a name such as stuck, or a word from a description. {{.Total}} settings and sections are searched, on every settings page.</p>
-{{else if not .Hits}}<div class="empty-box" role="status"><b>No setting matches “{{.Query}}”</b><p>Try one word, part of a key, or a shorter name.</p><a class="btn" href="/settings/limits">Back to Limits</a></div>
+{{else if not .Hits}}<div class="empty-box" role="status"><b>No setting matches “{{.Query}}”</b><p>Try one word, part of a key, or a shorter name.</p><a class="btn" href="{{$.Q "/settings/limits"}}">Back to Limits</a></div>
 {{else}}<p class="note" role="status">{{len .Hits}} of {{.Total}} settings and sections match. Values are shown on each page, not here.</p>
-<ol class="rows set-hits">{{range .Hits}}<li class="frow"><div><a href="{{.Href}}">{{.Label}}</a>{{if and .Key (ne .Key .Label)}} <code>{{.Key}}</code>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div><div class="ctl"><span class="src">{{.Page}}{{if ne .Section .Label}} · {{.Section}}{{end}}</span></div></li>
+<ol class="rows set-hits">{{range .Hits}}<li class="frow"><div><a href="{{$.SettingsQ .Href}}">{{.Label}}</a>{{if and .Key (ne .Key .Label)}} <code>{{.Key}}</code>{{end}}{{with .Help}}<span class="help">{{.}}</span>{{end}}</div><div class="ctl"><span class="src">{{.Page}}{{if ne .Section .Label}} · {{.Section}}{{end}}</span></div></li>
 {{end -}}
 </ol>{{end}}
 </section>{{end}}{{end}}

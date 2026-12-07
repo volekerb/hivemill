@@ -165,6 +165,11 @@ func TestObsAllFactoriesLabelsScope(t *testing.T) {
 		t.Errorf("the rail's machines do not say their scope, want %s:\n%s", want, mach)
 	}
 	top := shellSection(t, body, `<header class="top">`, "</header>")
+	if strings.Contains(top, `class="you"`) || strings.Contains(top, "waiting in this factory") {
+		t.Error("fleet attention must appear once in the overview, not repeat in the header")
+	}
+	_, board := obsGet(t, h, "/board")
+	top = shellSection(t, board, `<header class="top">`, "</header>")
 	needs := regexp.MustCompile(`waiting in this factory: (\d+) · in all factories: (\d+)`).FindStringSubmatch(top)
 	if needs == nil || needs[1] != fmt.Sprint(localNeeds) || needs[2] != fmt.Sprint(localNeeds+4) {
 		t.Errorf("the top bar does not say its scope (%d here, %d in all):\n%s", localNeeds, localNeeds+4, top)
