@@ -19,17 +19,18 @@ import (
 //	{"version":1, "generated_at":"<RFC 3339>", "config":{"public_text_repos":..,"frozen_repos":..,
 //	 "scrub_terms_file":..,"test_sandbox":..,"factory_remote_url":..}, "agent_goals":{"<agent>":"<goal id>"}, "task_worktrees":{"T-0001":"<path>"}}
 //
-// It lives in run/ (git-ignored), not state/: state/ is committed and pushed, and a timestamp that changes every tick
-// would add a commit per tick.
+// It lives in run/ (git-ignored), not state/: state/ is committed and pushed, and a timestamp that changes every minute
+// would add a commit per minute.
 //
 // Where the DB file does not exist the hook's "no DB" branch is taken without the export (as before). Where the DB
 // exists, a decision that needs these values fails closed (exit 2) when the file is missing, unreadable, unparsable,
 // of an unknown version, or older than GuardExportMaxAge.
 
 // GuardExportMaxAge is how old generated_at may be. The runner daemon (`hivemill daemon`) rewrites the file every
-// minute; fifteen minutes tolerates a slow or restarting daemon and still fails closed when the daemon is dead (a coder
-// cannot push, a worker cannot read its goal, until the daemon rewrites it or the runner operator runs
-// `hivemill guard export` to write it now; a worker asks its planner or owner).
+// minute, and pushes it to a clone machine while a clone run is active there; fifteen minutes tolerates a slow or
+// restarting daemon and still fails closed when the daemon is dead (a coder cannot push, a worker cannot read its goal,
+// until the daemon rewrites it or the runner operator runs `hivemill guard export` to write the runner's copy now; a
+// worker asks its planner or owner).
 const GuardExportMaxAge = 15 * time.Minute
 
 // guardExportVersion is the only layout this reader understands.
@@ -117,7 +118,7 @@ func readExport(path string) (*guardExport, error) {
 	return e, nil
 }
 
-const exportFix = "the runner daemon (`hivemill daemon`; the coordinator's, for a clone machine) rewrites it every minute; the runner operator can run `hivemill guard export` to write it now (a worker asks its planner or owner)"
+const exportFix = "the runner daemon (`hivemill daemon`) rewrites it every minute, and pushes it to a clone machine while a clone run is active there; the runner operator can run `hivemill guard export` to write the runner's copy now (a worker asks its planner or owner)"
 
 // readExportBytes reads the export file; a missing or unreadable file is the fail-closed error.
 func readExportBytes(path string) ([]byte, error) {
@@ -176,8 +177,8 @@ func ownGoal() (string, error) {
 	if e == nil {
 		return "", err
 	}
-	// agent_goals is rewritten by the tick (about once a minute), not by `factory spawn`: an agent spawned since
-	// the last tick is absent from the map for up to one tick and reads as "no goal" (own-goal decisions deny, which
+	// agent_goals is rewritten by the runner daemon (once a minute), not by `factory spawn`: an agent spawned since
+	// the last rewrite is absent from the map for up to one minute and reads as "no goal" (own-goal decisions deny, which
 	// is the safe side). A stale or missing export fails closed (exit 2, see GuardExportMaxAge).
 	return e.AgentGoals[agent], nil
 }

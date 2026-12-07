@@ -77,11 +77,17 @@ func TestGuardExportFailsClosed(t *testing.T) {
 // the fail-closed message names the native recovery step: the daemon rewrite and `hivemill guard export`.
 func TestGuardExportErrorNamesRecoveryStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "guard-export.json")
-	stale := setStamp(`{"version":1,"generated_at":"","config":{},"agent_goals":{},"task_worktrees":{}}`, "2001-01-01T00:00:00Z")
+	good := `{"version":1,"generated_at":"","config":{},"agent_goals":{},"task_worktrees":{}}`
 	for _, c := range []struct {
 		name string
 		raw  *string // nil: no file
-	}{{"missing", nil}, {"stale", ptr(stale)}} {
+	}{
+		{"missing", nil},
+		{"unparsable", ptr("{not json")},
+		{"wrong version", ptr(strings.Replace(good, `"version":1`, `"version":2`, 1))},
+		{"no generated_at", ptr(strings.Replace(good, "generated_at", "generated", 1))},
+		{"stale", ptr(setStamp(good, "2001-01-01T00:00:00Z"))},
+	} {
 		os.Remove(path)
 		if c.raw != nil {
 			if err := os.WriteFile(path, []byte(*c.raw), 0o600); err != nil {
@@ -92,7 +98,7 @@ func TestGuardExportErrorNamesRecoveryStep(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: readExport returned no error", c.name)
 		}
-		for _, want := range []string{"hivemill daemon", "every minute", "hivemill guard export", "planner or owner"} {
+		for _, want := range []string{"hivemill daemon", "every minute", "clone machine", "hivemill guard export", "planner or owner"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: %q does not name %q", c.name, err, want)
 			}
