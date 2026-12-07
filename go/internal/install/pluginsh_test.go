@@ -107,6 +107,14 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 		}
 	})
 
+	t.Run("blank HIVEMILL_GO is unset", func(t *testing.T) {
+		hostGo(t)
+		rc, _, errs := run(t, t.TempDir(), t.TempDir(), nil, "HIVEMILL_GO= ")
+		if rc != 1 || !strings.Contains(errs, "go not found") {
+			t.Fatalf("rc=%d stderr=%q", rc, errs)
+		}
+	})
+
 	t.Run("relative HIVEMILL_GO", func(t *testing.T) {
 		home := t.TempDir()
 		log := filepath.Join(home, "go-log")
@@ -153,7 +161,7 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 		old := filepath.Join(home, ".local", "bin", "go")
 		fakeGo(t, old, "go1.22.5", filepath.Join(home, "go-log"))
 		rc, out, errs := run(t, home, home, nil)
-		if rc != 1 || out != "" || !strings.Contains(errs, old) || !strings.Contains(errs, "Go 1.27 or newer") {
+		if rc != 1 || out != "" || !strings.Contains(errs, old) || !strings.Contains(errs, "go1.22.5") || !strings.Contains(errs, "Go 1.27 or newer") {
 			t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, errs)
 		}
 	})

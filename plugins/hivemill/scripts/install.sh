@@ -25,7 +25,8 @@ if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; t
     # Pick go as the installer does: HIVEMILL_GO alone when set; else ~/.local/bin, PATH, Homebrew on Apple
     # silicon, the go.dev tarball, Homebrew on Intel, ~/.local/go; the first that runs and is new enough.
     gobin=
-    if [ -n "${HIVEMILL_GO:-}" ]; then
+    case ${HIVEMILL_GO:-} in *[![:space:]]*) ;; *) HIVEMILL_GO= ;; esac # only blanks: unset, as FindGoAll trims it
+    if [ -n "$HIVEMILL_GO" ]; then
         c=$HIVEMILL_GO
         case $c in /*) ;; *) c=$PWD/$c ;; esac
         [ -f "$c" ] && [ -x "$c" ] || { echo "install: HIVEMILL_GO=$HIVEMILL_GO is not an executable file; point it at a go binary or unset it" >&2; exit 1; }
@@ -37,12 +38,13 @@ if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; t
         oldifs=$IFS
         IFS=:
         set -f
-        for d in ${PATH:-}; do
+        for d in ${PATH-:/bin:/usr/bin}; do
             case $d in /*) cands="$cands:$d" ;; esac
         done
         set +f
         IFS=$oldifs
         found=
+        foundv=
         IFS=:
         set -f
         for d in $cands; do
@@ -50,6 +52,7 @@ if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; t
             c=$d/go
             [ -n "$found" ] || { [ -f "$c" ] && [ -x "$c" ] && found=$c; }
             if go_ok "$c"; then gobin=$c; break; fi
+            [ "$c" != "$found" ] || [ -n "$foundv" ] || foundv=${v:-no version output}
         done
         set +f
         IFS=$oldifs
@@ -57,11 +60,13 @@ if [ -f "$root/go/cmd/hivemill-install/main.go" ] && [ -f "$root/go/go.mod" ]; t
             for c in /opt/homebrew/bin/go /usr/local/go/bin/go /usr/local/bin/go "$home/.local/go/bin/go"; do
                 [ -n "$found" ] || { [ -f "$c" ] && [ -x "$c" ] && found=$c; }
                 if go_ok "$c"; then gobin=$c; break; fi
+                [ "$c" != "$found" ] || [ -n "$foundv" ] || foundv=${v:-no version output}
             done
         fi
         if [ -z "$gobin" ]; then
             if [ -n "$found" ]; then
-                echo "install: $found is not a working Go 1.27 or newer: install Go 1.27 or newer (brew upgrade go) or set HIVEMILL_GO=/path/to/go" >&2
+                echo "install: $found is not a working Go 1.27 or newer (${foundv##*
+}): install Go 1.27 or newer (brew upgrade go) or set HIVEMILL_GO=/path/to/go" >&2
             else
                 echo "install: go not found: install Go 1.27 or newer (brew install go, or https://go.dev/dl) or set HIVEMILL_GO=/path/to/go" >&2
             fi
