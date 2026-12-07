@@ -34,13 +34,14 @@ func versionText(info *debug.BuildInfo) string {
 			}
 		}
 	}
-	text := "hivemill " + version
-	if revision != "" {
-		if len(revision) > 12 {
-			revision = revision[:12]
-		}
-		text += " (git " + revision + ")"
+	// The revision comes only from the executable's build info, never from git in
+	// the working directory or the installed checkout.
+	if revision == "" {
+		revision = "unknown"
+	} else if len(revision) > 12 {
+		revision = revision[:12]
 	}
+	text := "hivemill " + version + " (git " + revision + ")"
 	if modified {
 		text += " modified"
 	}
