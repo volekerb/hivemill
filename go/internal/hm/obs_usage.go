@@ -73,6 +73,13 @@ func obsUsageIDs(evs []Event, me string) []string {
 	return uniq(ids)
 }
 
+// AsOfText is the time the pages data was read, on the servers local clock: "14:03:22". The shell shows it on every
+// page as "As of 14:03:22 (local) · Reload to update", so a live label or count is never read as newer than it is.
+func (p *obsPage) AsOfText() string { return asLocal(p.AsOf).Format("15:04:05") }
+
+// asLocal is t in the server's own time zone (time.Unix answers in it).
+func asLocal(t time.Time) time.Time { return time.Unix(0, t.UnixNano()) }
+
 // ReloadQ keeps the current view, including its grouping, search and sort.
 func (p *obsPage) ReloadQ() string {
 	if q := p.Sel.Encode(); q != "" {

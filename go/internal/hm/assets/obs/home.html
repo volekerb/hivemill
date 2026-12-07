@@ -28,8 +28,8 @@
 {{end}}</section>{{end}}{{end}}
 
 {{define "homeagents"}}{{with .HomePg}}{{with .Agents}}<section class="panel hagents" aria-labelledby="agents-h">
-<div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
-<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl></div>
+<div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging{{with .Project}} in {{.}}{{end}}</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
+<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
 {{if .Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Working and judging sessions"><table>
 <thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Machine</th><th scope="col" class="num">Time</th><th scope="col">Doing now</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><span class="chip">{{.Role}}</span></td><td>{{.Machine}}</td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}{{if .Href}}<span class="trace-link"><a href="{{.Href}}#steps">Prompts &amp; actions</a></span>{{end}}</td></tr>
@@ -39,14 +39,15 @@
 
 {{define "homeusage"}}{{with .HomePg}}<div class="hgrid">
 <section class="panel" aria-labelledby="usage-h">
-<div class="ph"><h2 id="usage-h">Usage</h2><a href="{{$.Q "/spend"}}">Spend and tokens</a></div>
+<div class="ph"><h2 id="usage-h">Usage</h2>{{if .Project}}<span class="n">plan usage: all projects</span>{{end}}<a href="{{$.Q "/spend"}}">Spend and tokens</a></div>
 <div class="pb hmeters">
 {{range .Usage}}<div class="meter"><span class="k">{{.Label}}</span>{{if .Has}}<span class="mbar"><meter min="0" max="100" value="{{.Value}}" low="{{.Low}}" high="{{.High}}" optimum="0" aria-label="{{.Aria}}"></meter><svg class="tick" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line x1="{{.Stop}}" x2="{{.Stop}}" y1="0" y2="8"/></svg></span>{{else}}<span class="nobar"></span>{{end}}<span class="val">{{.Text}}{{if .Word}} · <b class="{{.Tone}}">{{.Word}}</b>{{end}}</span><span class="sub">{{.Sub}}</span></div>
 {{else}}<p class="empty">No usage reading: the summary did not load. <a href="{{$.Q "/limits"}}">See the limits</a>.</p>
-{{end}}<p class="spent"><span class="k">Spent today</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} of {{usd .WeekCap}}{{end}}</span></p>
+{{end}}{{if .Project}}<p class="spent"><span class="k">Spent today in {{.Project}}</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} · all projects: {{$.UsageRead.Cost .AllWeek}} of {{usd .WeekCap}} this week{{end}}</span></p>
+{{else}}<p class="spent"><span class="k">Spent today</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} of {{usd .WeekCap}}{{end}}</span></p>{{end}}
 </div></section>
 <section class="hship" aria-labelledby="shipped-h">
-<div class="shh"><h2 id="shipped-h">Shipped</h2><a href="{{$.TabQ "results"}}">Results by project</a></div>
+<div class="shh"><h2 id="shipped-h">Shipped{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.TabQ "results"}}">Results by project</a></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged, last 7 days</span><span class="v">{{.Shipped.Week}}</span><span class="sub">{{.Shipped.Today}} today</span>{{with .Shipped.Spark}}<svg class="spark" viewBox="0 0 160 24" preserveAspectRatio="none" role="img" aria-label="{{$.HomePg.Shipped.SparkLabel}}"><polyline points="{{.}}" vector-effect="non-scaling-stroke"/></svg>{{end}}</div>
 <div class="stat"><span class="k">First-try merges</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
