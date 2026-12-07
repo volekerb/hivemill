@@ -442,11 +442,16 @@ func (s *SQLite) sweepAsks(w *prSweep) error {
 // gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace and no open ask
 // on the task holds it.
 func (w *prSweep) gone(task string) bool {
+	return w.ended(task) && (w.status[task] == "cancelled" || w.openAsk[task] == 0)
+}
+
+// ended is gone without the ask hold: an open ask keeps its own task's PR, not the PR of the task it re-files.
+func (w *prSweep) ended(task string) bool {
 	run := w.runs[task]
 	if w.status[task] == "cancelled" {
 		return run == nil || !Active(run.State)
 	}
-	return w.dropDue(task) && w.openAsk[task] == 0
+	return w.dropDue(task)
 }
 
 // dropDue: the task's failed run has waited out its grace, counted from when it ended or when the task's last ask
@@ -468,7 +473,7 @@ func (w *prSweep) dropDue(task string) bool {
 
 // carried: a re-file of the task, or a re-file of that one, may still finish the work.
 func (w *prSweep) carried(task string) bool {
-	return slices.ContainsFunc(w.refiledBy[task], func(id string) bool { return !w.gone(id) || w.carried(id) })
+	return slices.ContainsFunc(w.refiledBy[task], func(id string) bool { return !w.ended(id) || w.carried(id) })
 }
 
 // landed is the merged run of a re-file of the task; nil = none.

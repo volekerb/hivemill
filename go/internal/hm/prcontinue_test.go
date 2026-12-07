@@ -1033,7 +1033,19 @@ func TestSweepPRsKeepsPRWithOpenAsk(t *testing.T) {
 	if out.String() != want {
 		t.Fatalf("log %q, want %q", out.String(), want)
 	}
-	// an ask on another task holds nothing
+	// an ask on another task holds nothing, nor does an ask on a failed re-file of the task
+	r3, s3, f3, _ := draftBlocked(t, 3*time.Hour)
+	refile := endedRun("T-0002", Failed, "", 3*time.Hour)
+	putRuns(t, s3, refile)
+	setStatus(t, s3, "T-0002", "blocked")
+	if _, err := s3.db.Exec(`INSERT INTO hm_refile(task, refile_of) VALUES('T-0002','T-0001')`); err != nil {
+		t.Fatal(err)
+	}
+	addTaskAsk(t, s3, "T-0002")
+	r3.sweepPRs()
+	if len(f3.did("close")) != 1 {
+		t.Fatalf("a re-file's ask kept the origin's PR: %v", f3.calls)
+	}
 	r2, s2, f2, _ := draftBlocked(t, 3*time.Hour)
 	addTaskAsk(t, s2, "T-0002")
 	r2.sweepPRs()
