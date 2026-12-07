@@ -343,7 +343,10 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			}
 			if argv == nil {
 				f := false
-				x.OK, x.Note = &f, "no Python tests/ dir: write the proof as the project's test command (test:pnpm test) or as cmd:"
+				x.OK, x.Note = &f, TestProofProblem(c.Proof, false)
+				if x.Note == "" {
+					x.Note = "no Python tests/ dir: write the proof as the project's test command (test:pnpm test) or as cmd:"
+				}
 				out = append(out, x)
 				continue
 			}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -162,10 +163,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
+		"project gate ID --gate CMD [--gate CMD]... | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -184,6 +186,28 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case len(args) >= 1 && args[0] == "profile":
 		return cmdProfile(r, args[1:], stdout, stderr)
+	case len(args) >= 2 && args[0] == "gate":
+		fs := newFlags("project gate", stderr)
+		var gates multi
+		fs.Var(&gates, "gate", "local gate command (repeat for more; they run in order, joined with &&)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		// one blank part would leave a dangling && in the command
+		cmd := gates.String()
+		if slices.ContainsFunc(gates, func(g string) bool { return strings.TrimSpace(g) == "" }) {
+			cmd = ""
+		}
+		prGate, err := r.SetProjectGate(args[1], cmd)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "project %s: gate %q\n", args[1], cmd)
+		if prGate {
+			fmt.Fprintln(stdout, "note: this project sets pr_gate_cmd: PR heads still run that; the new gate runs on main")
+		}
+		return 0
 	case len(args) >= 2 && args[0] == "add":
 	default:
 		fmt.Fprintln(stderr, usage)
@@ -528,6 +552,7 @@ func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
 	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
+	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
 	} else {
@@ -554,6 +579,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 			}
 			checked++
 			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			if len(probs) > 0 {
 				failed++
 			}
