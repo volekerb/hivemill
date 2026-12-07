@@ -69,6 +69,27 @@ func TestScriptPositionalAsCommandStillBlocks(t *testing.T) {
 		{"timeout 5 uitest test \"$FLOW\"", "dynamic command word"},
 		{"watch -n 1 cat \"$1\"", "dynamic command word"},
 		{"timeout 600 uitest test \"$1\" claude", "direct claude invocation"},
+		// options outside the wrapper's model fail closed: the every-position check stays
+		{"timeout --kill 5 600 \"$1\"", "dynamic command word"},
+		{"timeout --sig KILL 600 \"$1\"", "dynamic command word"},
+		{"timeout $T \"$1\"", "dynamic command word"},
+		{"nice --adj 10 \"$1\"", "dynamic command word"},
+		{"env -a foo \"$1\"", "dynamic command word"},
+		{"env --argv0 foo \"$1\"", "dynamic command word"},
+		{"env -iC /tmp \"$1\"", "dynamic command word"},
+		{"env -iu HOME \"$1\"", "dynamic command word"},
+		{"exec -ca foo \"$1\"", "dynamic command word"},
+		{"timeout -vs KILL 600 \"$1\"", "dynamic command word"},
+		{"stdbuf --output L \"$1\"", "dynamic command word"},
+		{"xargs --max-a 1 \"$1\"", "dynamic command word"},
+		// command runners and interpreters after a wrapper keep the every-position check
+		{"nohup sg grp \"$1\"", "dynamic command word"},
+		{"nohup npx \"$1\"", "dynamic command word"},
+		{"nohup python3 \"$1\"", "dynamic command word"},
+		// a positional word with a command line in it is still re-parsed
+		{"timeout 60 uitest \"$1; claude\"", "dynamic command word"},
+		{"timeout 60 uitest \"x; claude $1\"", "direct claude invocation"},
+		{"nohup uitest X=\"$1;claude\"", "claude"},
 	}
 	for i, c := range cases {
 		name := "s" + strings.Repeat("x", i) + ".sh"

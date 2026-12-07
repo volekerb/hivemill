@@ -1121,12 +1121,10 @@ func (a *Analyzer) claudeLaunchers(name string, rest []string) error {
 //
 // argsFrom (T-2280) is the index of the first word that is an argument of the command the wrapper runs, -1 when that
 // command is not known (wrapperArgsFrom). From there on, a word built only from script positionals ($1, "$1", ${1})
-// is data, as it is after a command named directly; every other word is still checked as a possible command.
+// is not checked as a possible command word, as after a command named directly; its re-parse as an assignment value
+// or a whole command line still runs, and every other word is checked as before.
 func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *stdinChannel, argsFrom int) error {
 	for k := range rest {
-		if argsFrom >= 0 && k >= argsFrom && positionalOnly(rest[k]) {
-			continue
-		}
 		whole := true
 		if IsAssign(rest[k]) {
 			v := strings.TrimLeft(rest[k][strings.IndexByte(rest[k], '=')+1:], "\\")
@@ -1149,6 +1147,9 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 			if err := a.script(rest[k], depth+1); err != nil {
 				return err
 			}
+		}
+		if argsFrom >= 0 && k >= argsFrom && positionalOnly(rest[k]) {
+			continue
 		}
 		env := append([]string(nil), envAssigns...)
 		for _, x := range rest[:k] {
@@ -1177,14 +1178,38 @@ func positionalOnly(w string) bool {
 	return !strings.ContainsAny(rem, "$`")
 }
 
+// wrapOptModel is the full option model wrapperArgsFrom reads a wrapper with (T-2280): the options that take a value
+// as the next word (a short one also attached, -sKILL; a long one also as --opt=value) and the options that take
+// none. Any other option, including an abbreviated long option or a cluster of short options, makes the command
+// unknown, so the every-position check stays.
+type wrapOptModel struct{ value, flag map[string]struct{} }
+
+var wrapOptModels = map[string]wrapOptModel{
+	"env":     {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
+	"exec":    {value: set("-a"), flag: set("-c", "-l")},
+	"nohup":   {value: set(), flag: set()},
+	"command": {value: set(), flag: set()},
+	"builtin": {value: set(), flag: set()},
+	"timeout": {value: set("-s", "-k", "--signal", "--kill-after"),
+		flag: set("-v", "--foreground", "--preserve-status", "--verbose")},
+	"nice":   {value: set("-n", "--adjustment"), flag: set()},
+	"stdbuf": {value: set("-i", "-o", "-e", "--input", "--output", "--error"), flag: set()},
+}
+
+// wrapCmdRunners are command words that can run a later word as a command although they are not in Wrappers or
+// Shells. After a wrapper, the words that follow them keep the every-position check (T-2280).
+var wrapCmdRunners = set("sg", "newgrp", "chpst", "npx", "bunx", "pnpx", "pnpm", "npm", "yarn", "uv", "uvx", "pipx",
+	"poetry", "nix-shell", "direnv", "dotenv", "find", "make", "just", "time")
+
+var reTimeoutDuration = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
+
 // wrapperArgsFrom (T-2280) is the index in rest of the first argument of the command that the wrapper name runs, or
-// -1 when it is not known. Only wrappers with a full option table (WrapValueOpts) are read, the options and
-// their values, env assignments and the timeout duration skipped as the PRIV pass does. watch (which hands its words
-// to a shell) and busybox (whose applet may be a wrapper) are left out, and the command word must be a plain literal
-// name: not dynamic, an option, an assignment, a wrapper, a shell, eval, source or a reserved word.
+// -1 when it is not known. Only the wrappers in wrapOptModels are read, and an option outside the model fails closed
+// (-1). The command word must be a plain literal name: not dynamic, an option, an assignment, a wrapper, a shell,
+// an interpreter, eval, source, a reserved word or one of wrapCmdRunners.
 func wrapperArgsFrom(name string, rest []string) int {
-	vopts, ok := WrapValueOpts[name]
-	if !ok || name == "watch" || name == "busybox" {
+	m, ok := wrapOptModels[name]
+	if !ok {
 		return -1
 	}
 	i := 0
@@ -1197,20 +1222,31 @@ opts:
 			break opts
 		case name == "env" && IsAssign(x):
 			i++
-		case name == "env" && (x == "-S" || x == "--split-string" || strings.HasPrefix(x, "--split-string=")):
-			return -1
-		case strings.HasPrefix(x, "-") && len(x) > 1:
-			if in(vopts, x) {
-				i += 2
-			} else {
-				i++
-			}
-		default:
+		case !strings.HasPrefix(x, "-") || x == "-":
 			break opts
+		case in(m.value, x):
+			i += 2
+		case in(m.flag, x):
+			i++
+		case strings.HasPrefix(x, "--"):
+			k := strings.IndexByte(x, '=')
+			if k < 0 || !in(m.value, x[:k]) {
+				return -1
+			}
+			i++
+		case len(x) > 2 && in(m.value, x[:2]): // -sKILL, -n10, -oL
+			i++
+		case name == "nice" && allDigits(x[1:]): // nice -10
+			i++
+		default:
+			return -1
 		}
 	}
 	if name == "timeout" {
-		i++ // the duration
+		if i >= len(rest) || !reTimeoutDuration.MatchString(rest[i]) {
+			return -1
+		}
+		i++
 	}
 	if i >= len(rest) {
 		return -1
@@ -1218,7 +1254,8 @@ opts:
 	w := rest[i]
 	base := pyBasename(w)
 	if w == "" || IsDynamic(w, true) || strings.HasPrefix(w, "-") || IsAssign(w) || in(Wrappers, base) ||
-		in(Shells, base) || in(Reserved, base) || base == "eval" || base == "source" || base == "." {
+		in(Shells, base) || in(Reserved, base) || in(wrapCmdRunners, base) || interpreterFull(base) ||
+		base == "eval" || base == "source" || base == "." {
 		return -1
 	}
 	return i + 1
