@@ -459,6 +459,13 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			down[j.Machine] = err
 		}
 	}
+	ended := func(j *ciJob, rc int) { // gate_cmd ended: a first timeout waits again, anything else holds no slot
+		if !r.requeueTimedOut(j, rc) {
+			r.noteCIJob(j, j.Reason, jobDone)
+		} else if j.Started.IsZero() {
+			queued = append(queued, j)
+		}
+	}
 	for _, j := range r.ciJobs() {
 		if err := down[j.Machine]; err != nil {
 			if j.Started.IsZero() && !j.Dropped {
@@ -481,11 +488,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 		switch st {
 		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
-			if !r.requeueTimedOut(j, rc) {
-				r.noteCIJob(j, j.Reason, jobDone)
-			} else if j.Started.IsZero() {
-				queued = append(queued, j)
-			}
+			ended(j, rc)
 		case jobRunning:
 			limit := time.Duration(j.LimitS) * time.Second
 			if time.Since(j.Started) < limit {
@@ -504,8 +507,8 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			}
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
-			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
-				queued = append(queued, j)
+			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone {
+				ended(j, rc)
 			}
 		case jobGone:
 			if j.TimedOut { // a lost kill reply may have left children behind
@@ -515,8 +518,8 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				}
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
-				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone && r.requeueTimedOut(j, rc) && j.Started.IsZero() {
-					queued = append(queued, j)
+				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone {
+					ended(j, rc)
 				}
 				continue
 			}
@@ -544,7 +547,9 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 	for _, j := range queued {
 		if err := down[j.Machine]; err != nil {
 			errs[j.key()] = err
-			r.noteCIJob(j, "machine down: "+err.Error(), "")
+			if !j.StartFailed { // its own reason stays until a request reads it
+				r.noteCIJob(j, "machine down: "+err.Error(), "")
+			}
 			continue
 		}
 		limit := r.localCIJobs(j.Machine)
@@ -623,7 +628,10 @@ func (r *Runner) CIQueue(now time.Time) []string {
 		case j.Seen == jobDone:
 			continue
 		case j.Machine == "": // this machine's files are cheap to read, and newer than the last look
-			if st, _, err := r.ciJobState(j); err != nil || st != jobRunning {
+			switch st, _, err := r.ciJobState(j); {
+			case err == nil && st == jobGone:
+				state, since, reason = jobQueued, j.Queued, ": gone without a result; waiting for the next look"
+			case err != nil || st != jobRunning:
 				continue
 			}
 		}
