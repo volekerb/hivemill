@@ -162,3 +162,27 @@ func TestLintPinnedText(t *testing.T) {
 		}
 	}
 }
+
+const docIndexWant = "FILES adds a doc under docs/ but not docs/README.md: TestDocumentationIndexContracts needs its index entry; add docs/README.md to FILES"
+
+func TestDocsOnlySpecNeedsIndex(t *testing.T) {
+	const spec = "Write the canary release notes.\nFILES: docs/releases/v0.6.0-canary.md. Change no other file."
+	for _, repo := range []string{"", "testdata/pinned"} {
+		if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", repo); len(p) != 1 || p[0] != docIndexWant {
+			t.Errorf("repo %q: got %v", repo, p)
+		}
+	}
+}
+
+func TestDocsSpecWithIndexPasses(t *testing.T) {
+	const spec = "FILES: docs/releases/v0.6.0-canary.md, docs/README.md"
+	if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", ""); len(p) != 0 {
+		t.Errorf("got %v", p)
+	}
+}
+
+func TestNonDocsSpecUnaffected(t *testing.T) {
+	if p := PinnedTextProblems("FILES: go/internal/hm/spec.go", "1. x - cmd:true => exit 0", ""); len(p) != 0 {
+		t.Errorf("got %v", p)
+	}
+}

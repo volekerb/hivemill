@@ -183,14 +183,13 @@ func ExpectOK(expect string, rc int, out string) (bool, string) {
 }
 
 // PinnedTextProblems reports each path the spec forbids to edit whose _test.go files assert a string that a cmd:
-// criterion greps for: the task could then never pass its gate. repo is the project checkout ("" = no check).
+// criterion greps for: the task could then never pass its gate. repo is the project checkout ("" = no such check).
+// It also reports a FILES list that leaves out a doc's index entry (docIndexProblems), which needs no checkout.
 func PinnedTextProblems(spec, acceptance, repo string) []string {
-	if repo == "" {
-		return nil
-	}
 	excluded, allowed := specPaths(spec)
-	if len(excluded) == 0 {
-		return nil
+	probs := docIndexProblems(allowed)
+	if repo == "" || len(excluded) == 0 {
+		return probs
 	}
 	var greps []grepProof
 	for _, c := range Criteria(acceptance) {
@@ -199,9 +198,8 @@ func PinnedTextProblems(spec, acceptance, repo string) []string {
 		}
 	}
 	if len(greps) == 0 {
-		return nil
+		return probs
 	}
-	var probs []string
 	seen := map[string]bool{}
 	for _, name := range excluded {
 		dir := resolveSpecPath(repo, name)
@@ -214,6 +212,21 @@ func PinnedTextProblems(spec, acceptance, repo string) []string {
 		}
 	}
 	return probs
+}
+
+// docIndexProblems reports FILES entries that name a doc under docs/ without allowing docs/README.md:
+// TestDocumentationIndexContracts requires every doc to be linked from that index.
+func docIndexProblems(files []string) []string {
+	const index = "docs/README.md"
+	if anyEntry(files, index) {
+		return nil
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f, "docs/") && strings.HasSuffix(f, ".md") {
+			return []string{"FILES adds a doc under docs/ but not docs/README.md: TestDocumentationIndexContracts needs its index entry; add docs/README.md to FILES"}
+		}
+	}
+	return nil
 }
 
 var (
