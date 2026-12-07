@@ -544,34 +544,15 @@ func TestTaskDependsCycleThroughGoalOnTaskDep(t *testing.T) {
 	}
 }
 
-func TestTaskDependsDoneTaskHoldsNothing(t *testing.T) {
+func TestTaskDependsCancelledGoal(t *testing.T) {
 	c, _ := standalone(t)
 	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
 	c.ok("goal", "new", "--project", "www", "--title", "a")
-	c.ok("goal", "new", "--project", "www", "--title", "b")
-	acc := "1. a - cmd:true => exit 0"
-	c.ok("task", "add", "--goal", "G-002", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-001")
-	c.ok("task", "update", "T-0001", "--status", "done")
-	// T-0001 is done, so its old wait on G-001 no longer holds a task of G-001
-	c.ok("task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "T-0001")
-}
-
-func TestTaskReopenChecksGoalCycle(t *testing.T) {
-	c, _ := standalone(t)
-	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
-	c.ok("goal", "new", "--project", "www", "--title", "a")
-	c.ok("goal", "new", "--project", "www", "--title", "b")
-	acc := "1. a - cmd:true => exit 0"
-	c.ok("task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-002")
-	c.ok("task", "update", "T-0001", "--status", "cancelled")
-	// the cancelled T-0001 holds nothing, so T-0002 may wait on G-001
-	c.ok("task", "add", "--goal", "G-002", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-001")
-	if code, _, errs := c.run("", "task", "update", "T-0001", "--status", "todo"); code != 3 || !strings.Contains(errs, "could never start") {
-		t.Errorf("reopen T-0001: exit %d %q", code, errs)
-	}
 	c.ok("goal", "new", "--project", "www", "--title", "c")
-	c.ok("goal", "status", "G-003", "cancelled")
-	if code, _, errs := c.run("", "task", "update", "T-0002", "--depends", "G-003"); code != 3 || !strings.Contains(errs, "cancelled") {
+	c.ok("goal", "status", "G-002", "cancelled")
+	acc := "1. a - cmd:true => exit 0"
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-002"); code != 3 ||
+		!strings.Contains(errs, "cancelled") {
 		t.Errorf("--depends a cancelled goal: exit %d %q", code, errs)
 	}
 }

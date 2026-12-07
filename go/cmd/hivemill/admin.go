@@ -942,14 +942,6 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 			set["depends_on"] = d
 		}
-		if closed := map[string]bool{"done": true, "cancelled": true}; closed[t.Status] && *status != "" && !closed[*status] && *depends == "\x00" {
-			// a done or cancelled task holds nothing, so a cycle check may have passed through it: reopening it checks again
-			var deps []string
-			_ = json.Unmarshal([]byte(t.DependsOn), &deps)
-			if err := depsCycle(s, deps, t.Goal, id); err != nil {
-				return fail(stderr, err)
-			}
-		}
 		if len(set) == 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
@@ -1067,8 +1059,8 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other open tasks and
-// goals. A goal that is not done waits on its open tasks; a done or cancelled task waits on nothing.
+// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
+// goal that is not done waits on its open tasks.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1092,7 +1084,7 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 					queue = append(queue, t.ID)
 				}
 			}
-		} else if t, err := s.Task(id); err == nil && t.Status != "done" && t.Status != "cancelled" { // its deps no longer hold anything
+		} else if t, err := s.Task(id); err == nil { // a done or cancelled task can be reopened, so its deps still count
 			var next []string
 			_ = json.Unmarshal([]byte(t.DependsOn), &next)
 			queue = append(queue, next...)
