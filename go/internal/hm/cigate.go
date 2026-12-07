@@ -175,11 +175,14 @@ func (r *Runner) logDir(run *Run) string {
 	return filepath.Join(r.Env.StateDir(), "runs", run.Task, fmt.Sprintf("round-%d", run.Round))
 }
 
+// localCITailLines bounds the gate log tail that goes on the PR, and so the line-by-line guard pass over it.
+const localCITailLines = 20
+
 // commentTail is the end of the gate log as it may appear on the PR: bounded, and without the local home paths.
 func (r *Runner) commentTail(text string) string {
 	// a bare CR also ends a markdown line, and only LF-ended lines get indented into the code block
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	tail := lastLines(r.redactHomes(text), 20)
+	tail := lastLines(r.redactHomes(text), localCITailLines)
 	if len(tail) > 4000 {
 		// cut at a line start: half a line could hide a blocked term from the public-text guard
 		var whole bool
@@ -204,13 +207,8 @@ func (r *Runner) postLocalCI(run *Run) {
 	}
 	body := fmt.Sprintf("Project gate (no PR checks, ci_gate none): exit %d on head %s.\n", c.RC, c.Head)
 	if strings.TrimSpace(c.Tail) != "" {
-		args, why := r.guardArgs()
-		rc := 1
-		if why == "" {
-			rc, _ = r.guardText(args, c.Tail)
-		}
-		if rc == 0 && !c.Private {
-			body += "\nLog tail:\n\n    " + strings.ReplaceAll(c.Tail, "\n", "\n    ") + "\n"
+		if tail, ok := r.publicTail(c); ok {
+			body += "\nLog tail:\n\n    " + strings.ReplaceAll(tail, "\n", "\n    ") + "\n"
 		} else {
 			body += "\nLog tail left out: the public-text guard did not pass it.\n"
 		}
@@ -220,6 +218,50 @@ func (r *Runner) postLocalCI(run *Run) {
 		return
 	}
 	run.CIPosted = key
+}
+
+// withheldLine stands in for each tail line that the public-text guard refuses.
+const withheldLine = "[line withheld by the public-text guard]"
+
+// tailGuard is the public-text guard as postLocalCI calls it; tests replace it.
+var tailGuard = (*Runner).guardText
+
+// publicTail is the part of the gate log tail that may go on the PR. A tail the guard passes goes as it is. A tail it
+// refuses is checked line by line (it is at most localCITailLines lines), each refused line is replaced by withheldLine,
+// and the result goes only if the guard passes it as a whole. A Private tail or a guard that cannot run gives nothing.
+func (r *Runner) publicTail(c *LocalCI) (string, bool) {
+	if c.Private {
+		return "", false
+	}
+	args, why := r.guardArgs()
+	if why != "" {
+		return "", false
+	}
+	if rc, _ := tailGuard(r, args, c.Tail); rc == 0 {
+		return c.Tail, true
+	}
+	lines := strings.Split(c.Tail, "\n")
+	if len(lines) > localCITailLines {
+		return "", false
+	}
+	withheld := 0
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if rc, _ := tailGuard(r, args, l); rc != 0 {
+			lines[i] = withheldLine
+			withheld++
+		}
+	}
+	if withheld == 0 { // no single line is refused: the guard refuses only the lines together
+		return "", false
+	}
+	tail := strings.Join(lines, "\n")
+	if rc, _ := tailGuard(r, args, tail); rc != 0 {
+		return "", false
+	}
+	return tail, true
 }
 
 // pushAndStop is how a task session ends a round: it never waits for the checks. A literal, so that no resume text can
