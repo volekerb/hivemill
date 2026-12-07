@@ -142,6 +142,7 @@ func TestObsShellRailListsTheHubsOtherFactories(t *testing.T) {
 
 // The theme a reader picks is kept in a cookie, so it holds on the next visit without ?theme=; auto clears it.
 func TestObsShellThemeCookie(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	get := func(path string, cookie *http.Cookie) (*httptest.ResponseRecorder, string) {
 		req := httptest.NewRequest("GET", path, nil)
