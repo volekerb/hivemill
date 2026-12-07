@@ -329,3 +329,34 @@ func TestGateHoldFallsBackToFail(t *testing.T) {
 		t.Errorf("saved run %s pr %q agent %q judged %q", got.State, got.PRURL, got.Agent, got.JudgeHead)
 	}
 }
+
+// T-2341: a cmd: proof the shell cannot run (a quote a mangled dollar sign leaves, a command that does not exist) fails
+// the gate, even when its error message holds the expected text; one that ran still passes, and `=> exit N` is kept.
+func TestCmdProofDollarNotSilentPass(t *testing.T) {
+	r, _ := testRunner(t, "claude-task-t-0001")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	run := &Run{Task: "T-0001", Worktree: t.TempDir()}
+	crit := []Criterion{
+		{ID: 1, Kind: "cmd", Proof: `go test ./x/ -run (^TestX$) -count=1`, Expect: "TestX"},
+		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-cmd -run TestX`, Expect: "not found"},
+		{ID: 3, Kind: "cmd", Proof: `go test ./x/ -run '^TestX$'' -count=1`, Expect: "exit 0"},
+		{ID: 4, Kind: "cmd", Proof: `zz-no-such-proof-cmd`, Expect: "empty"},
+		{ID: 5, Kind: "cmd", Proof: `echo '--- PASS: TestX'`, Expect: "--- PASS: TestX"},
+		{ID: 6, Kind: "cmd", Proof: `zz-no-such-proof-cmd`, Expect: "exit 127"},
+	}
+	got := r.rerunProofs(r.at(run), run, crit, t.TempDir())
+	if len(got) != len(crit) {
+		t.Fatalf("%+v", got)
+	}
+	for i, x := range got {
+		want := crit[i].ID >= 5
+		if x.OK == nil || *x.OK != want {
+			t.Errorf("criterion %d: ok %v, want %v (%s)", x.ID, x.OK != nil && *x.OK, want, x.Note)
+		}
+	}
+	for _, i := range []int{0, 1} {
+		if !strings.Contains(got[i].Note, "did not run") {
+			t.Errorf("criterion %d: %q", got[i].ID, got[i].Note)
+		}
+	}
+}

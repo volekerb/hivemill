@@ -251,8 +251,8 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 }
 
 func TestLintSuggestsCmdForm(t *testing.T) {
-	want := "cmd: set -o pipefail; cd go && go test ./PKG/ -run 'TestHeavyWrapperAllowsBuilds$' -count=1 -v | " +
-		"grep -c -- '--- PASS: TestHeavyWrapperAllowsBuilds ' | grep -vx 0 => exit 0"
+	want := `cmd: set -o pipefail; cd go && go test ./PKG/ -run TestHeavyWrapperAllowsBuilds -count=1 -v 2>&1 | ` +
+		`grep -F -- "--- PASS: TestHeavyWrapperAllowsBuilds" => exit 0`
 	p := RunnableTestProblems("1. a - cmd:true => 0\n2. b - cmd:true => 0\n3. c - test:TestHeavyWrapperAllowsBuilds", goRepo(t))
 	if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 3: ") || !strings.HasSuffix(p[0], "use "+want) {
 		t.Fatalf("%v", p)
@@ -263,7 +263,7 @@ func TestLintSuggestsCmdForm(t *testing.T) {
 	}
 	// Parenthesised text after a Go name gets the same form; other prose the generic cmd: form.
 	p = RunnableTestProblems("1. x - test:TestBossMerge (subtests): boss merge refused", goRepo(t))
-	if len(p) != 1 || !strings.Contains(p[0], "-run 'TestBossMerge$'") {
+	if len(p) != 1 || !strings.Contains(p[0], "-run TestBossMerge -count=1") {
 		t.Errorf("%v", p)
 	}
 	p = RunnableTestProblems("1. x - test:Merge refused, review needed", goRepo(t))
@@ -302,5 +302,52 @@ func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
 				t.Fatalf("pass=%v want %v: %v\n%s", err == nil, tc.pass, err, out)
 			}
 		})
+	}
+}
+
+// T-2341: a literal dollar sign in a cmd: proof (the anchored -run '^Name$' of T-2328) is refused at filing, naming the
+// criterion and the grep -F form; expansions pass, and the suggested form is itself a proof that files.
+func TestCmdProofDollarAnchor(t *testing.T) {
+	form := `go test ./PKG/ -run TestX -count=1 -v 2>&1 | grep -F -- "--- PASS: TestX"`
+	for _, proof := range []string{
+		`cmd: cd go && go test ./internal/hm/ -run '^TestX$' -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run "^TestX$" -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run ^TestX$ -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run=TestX\$ -count=1 -v => exit 0`,
+		`test:go test ./internal/hm/ -run 'TestX$' -count=1`,
+	} {
+		p := LiteralDollarProblems("1. a - cmd:true => exit 0\n2. b - " + proof)
+		if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 2: ") || !strings.Contains(p[0], form) ||
+			!strings.Contains(p[0], "literal dollar sign") {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], "-run Name -count=1") {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	for _, proof := range []string{
+		`cmd: test -d "$HOME" => exit 0`,
+		`cmd: sh -c 'exit 3'; echo "$?" => 3`,
+		`cmd: test "$(git rev-parse HEAD)" = "${REF:-x}" => exit 0`,
+		`cmd: echo $((1+1)) $1 $@ => 2`,
+		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,
+		`test:tests.test_x.T.test_dollar`,
+		"manual: the owner reads '$5' on the page",
+		GoTestCmdForm("TestX"),
+	} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 0 {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	// The suggestion files: it passes the dispatch gate and the filing rules (it runs: TestSuggestedGoProofRequires...).
+	want := "1. a - " + GoTestCmdForm("TestX")
+	if p := append(FilingProblems(want), LiteralDollarProblems(want)...); len(p) != 0 || !strings.Contains(want, form) {
+		t.Errorf("the suggestion: %v", p)
+	}
+	// A filing rule: dispatch (LintProblems) still runs a task filed before it.
+	if p := LintProblems(`1. a - cmd: go test ./x/ -run '^TestX$' => exit 0`); len(p) != 0 {
+		t.Errorf("dispatch: %v", p)
 	}
 }

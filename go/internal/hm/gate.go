@@ -374,6 +374,10 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
+			if ok && proofDidNotRun(c.Expect, rc, text) {
+				ok, x.Note = false, fmt.Sprintf("exit %d: the proof did not run (a command not found or not executable, "+
+					"or a shell syntax error), so its output proves nothing", rc)
+			}
 		}
 		if rc == 124 {
 			ok, x.Note = false, timeoutNote(limit)
@@ -382,6 +386,19 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		out = append(out, x)
 	}
 	return out
+}
+
+// bashSyntaxRe is the message of bash -c when it cannot parse the proof (bash exits 2 and runs nothing).
+var bashSyntaxRe = regexp.MustCompile(`(?m)^(?:\S*/)?bash: -c: line \d+: (?:syntax error|unexpected EOF)`)
+
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or bash's own syntax error. Its output
+// is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an explicit
+// `=> exit N` expectation may accept it.
+func proofDidNotRun(expect string, rc int, text string) bool {
+	if exitRe.MatchString(strings.TrimSpace(expect)) {
+		return false
+	}
+	return rc == 126 || rc == 127 || rc == 2 && bashSyntaxRe.MatchString(text)
 }
 
 func baseCheckout(wt string) string { return wt + ".hivemill-base" }
