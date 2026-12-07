@@ -50,7 +50,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## 5. Resources: never freeze the box
 - Never open or close herdr panes, tabs or workspaces, or run `herdr server stop`.
-- Check resources (not supported in hivemill; see `hivemill health`) before heavy work (full builds, test suites, Ghidra, browsers). Do not run heavy jobs in parallel inside your pane.
+- Check resources (`hivemill health`) before heavy work (full builds, test suites, Ghidra, browsers). Do not run heavy jobs in parallel inside your pane.
 - Fan out to at most 3 parallel subagents, only when it clearly improves quality (e.g. multi-angle review).
 - Models: Opus 5.5 for judgement, Sonnet 5.5 for building. Never use Fable for anything.
 - Tokens: every turn re-reads your context. Wait with one blocking command, not repeated turns; logs go to a file, show exit code and failures (docs/token-discipline.md).
@@ -61,11 +61,11 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## 7. Finishing
 - Persistent roles (boss, director, lead) stay up and wait for the next 📬.
-- Workers finish with a summary (what you did, evidence, open issues; done is not supported in hivemill: push, open the PR) and stop. Your pane is closed automatically. Start no new work after that.
+- Workers finish with a summary (what you did, evidence, open issues; done: not supported in hivemill; coders push and open the PR) and stop. Your pane is closed automatically. Start no new work after that.
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- If `$FACTORY_ROLE` is not your role, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- If `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
