@@ -12,6 +12,7 @@ import (
 // Hook mode: a PreToolUse payload on stdin, the role as arguments.
 func TestHookMainBlockedExitHookMode(t *testing.T) {
 	factoryFix(t, "")
+	t.Cleanup(func() { SetHookPath("") }) // the --py-hook case sets it
 	for _, args := range [][]string{{"--role", "coder"}, {"--hq"}, {"--py-hook", "/nonexistent/worker-guard", "--role", "coder"}} {
 		for _, c := range []struct {
 			payload string

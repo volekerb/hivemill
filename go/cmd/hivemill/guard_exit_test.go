@@ -20,7 +20,9 @@ func guardExitEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("FACTORY_ROLE", "") // never the evaluator home check
 	t.Setenv("HIVEMILL_COORDINATOR", "off")
-	t.Cleanup(func() { guard.SetLiveHome("") }) // runGuard sets the guard's live home to this temp dir
+	t.Setenv("FACTORY_HOME", t.TempDir()) // never the developer's live home
+	t.Setenv("FACTORY_AGENT", "")
+	t.Cleanup(func() { guard.SetLiveHome(""); guard.SetHookPath("") }) // runGuard sets both to this temp home
 	return t.TempDir()
 }
 
@@ -80,13 +82,7 @@ func TestGuardBlockedExitCursorAnswer(t *testing.T) {
 			t.Errorf("%s deny: exit %d, stdout %q, stderr %q; want 2 and the deny answer", event, code, out, errs)
 		}
 	}
-	// --cursor-adapter after --role: it was read as Claude hook mode, and the Cursor payload was allowed with exit 0.
-	code, out, errs := guardRun(t, `{"command":"sudo id","cwd":"/tmp"}`,
-		"--home", home, "--role", "coder", "--cursor-adapter", "--event", "beforeShellExecution")
-	if code != 2 || !strings.HasPrefix(out, `{"permission": "deny"`) || !strings.Contains(out+errs, "blocked") {
-		t.Errorf("late --cursor-adapter deny: exit %d, stdout %q, stderr %q; want 2 and the deny answer", code, out, errs)
-	}
-	code, out, errs = guardRun(t, `{"command":"echo ok","cwd":"/tmp"}`,
+	code, out, errs := guardRun(t, `{"command":"echo ok","cwd":"/tmp"}`,
 		"--home", home, "--cursor-adapter", "--role", "coder", "--event", "beforeShellExecution")
 	if code != 0 || strings.TrimSpace(out) != `{"permission": "allow"}` {
 		t.Errorf("allow: exit %d, stdout %q, stderr %q; want 0 and the allow answer", code, out, errs)
@@ -108,15 +104,49 @@ func TestGuardBlockedExitCursorDenyParse(t *testing.T) {
 	}
 }
 
-func TestGuardBlockedExitModeFirst(t *testing.T) {
-	for _, c := range []struct{ in, want []string }{
-		{[]string{"--role", "coder", "--cursor-adapter", "--event", "x"}, []string{"--cursor-adapter", "--role", "coder", "--event", "x"}},
-		{[]string{"--cursor-adapter", "--role", "coder"}, []string{"--cursor-adapter", "--role", "coder"}},
-		{[]string{"--hq", "--boss-inbox"}, []string{"--boss-inbox", "--hq"}},
-		{[]string{"--role", "coder"}, []string{"--role", "coder"}},
+// A mode flag HookMain would not read (not first, not right after a leading --py-hook PATH) fell back to Claude hook
+// mode, where a Cursor payload without tool_name was allowed with exit 0. Such a call now blocks with exit 2.
+func TestGuardBlockedExitMisplacedMode(t *testing.T) {
+	home := guardExitEnv(t)
+	py := home + "/roles/hooks/worker-guard"
+	cursorBlocked := `{"command":"sudo id","cwd":"/tmp"}`
+	for _, c := range []struct {
+		stdin string
+		args  []string
+	}{
+		{cursorBlocked, []string{"--role", "coder", "--cursor-adapter", "--event", "beforeShellExecution"}},
+		{cursorBlocked, []string{"--py-hook", py, "--role", "coder", "--cursor-adapter", "--event", "beforeShellExecution"}},
+		{cursorBlocked, []string{"--role", "coder", "--py-hook", py, "--cursor-adapter", "--event", "beforeShellExecution"}},
+		{blockedBash, []string{"--role", "coder", "--boss-inbox"}},
+		{blockedBash, []string{"--hq", "--boss-inbox"}},
 	} {
-		if got := guardModeFirst(append([]string(nil), c.in...)); strings.Join(got, " ") != strings.Join(c.want, " ") {
-			t.Errorf("guardModeFirst(%v) = %v, want %v", c.in, got, c.want)
+		code, out, errs := guardRun(t, c.stdin, append([]string{"--home", home}, c.args...)...)
+		if code != 2 || !strings.Contains(errs, "blocked") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2 and blocked", c.args, code, out, errs)
+		}
+	}
+	// A mode flag after `--` is command text, not a mode: the Bash payload is still judged and blocked.
+	if code, _, errs := guardRun(t, blockedBash, "--home", home, "--role", "coder", "--", "x", "--boss-inbox"); code != 2 || !strings.Contains(errs, "blocked") {
+		t.Errorf("-- --boss-inbox: exit %d, stderr %q; want 2 and blocked", code, errs)
+	}
+}
+
+func TestGuardBlockedExitMisplacedModeParse(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--cursor-adapter", "--role", "coder"}, false},
+		{[]string{"--py-hook", "/p", "--cursor-adapter", "--role", "coder"}, false},
+		{[]string{"--py-hook", "/p", "--boss-inbox"}, false},
+		{[]string{"--py-hook", "/p", "--role", "coder"}, false},
+		{[]string{"--role", "coder", "--", "x", "--boss-inbox"}, false},
+		{[]string{"--py-hook", "/p", "--role", "coder", "--cursor-adapter"}, true},
+		{[]string{"--role", "coder", "--boss-inbox"}, true},
+		{[]string{"--cursor-adapter", "--boss-inbox"}, true},
+	} {
+		if got := misplacedMode(c.args); got != c.want {
+			t.Errorf("misplacedMode(%v) = %v, want %v", c.args, got, c.want)
 		}
 	}
 }
