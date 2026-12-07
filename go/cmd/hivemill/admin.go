@@ -254,10 +254,11 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdGoal is `hivemill goal new|list|show|close`.
+// cmdGoal is `hivemill goal new|list|show|tokens|edit|close|status|approve`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
-		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
+		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled | " +
+		"goal approve G-001 --tasks T-1,T-2 --words 'OWNER WORDS' (the owner's standing approval of a T3 chain)"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -374,6 +375,29 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		for _, t := range ts {
 			fmt.Fprintf(stdout, "  %s %-11s %s\n", t.ID, t.Status, t.Title)
 		}
+		sas, err := s.StandingApprovals(g.ID)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if len(sas) > 0 {
+			fmt.Fprintf(stdout, "\nStanding approvals (%d):\n", len(sas))
+			for _, sa := range sas {
+				fmt.Fprintf(stdout, "  #%d %s by %s at %s: %q\n", sa.ID, strings.Join(sa.Tasks, ","), sa.By, sa.At, sa.OwnerWords)
+			}
+		}
+	case "approve":
+		fs := newFlags("goal approve", stderr)
+		tasks := fs.String("tasks", "", "the exact task ids, comma separated")
+		words := fs.String("words", "", "the owner's words verbatim")
+		if len(args) < 2 || !goalRe.MatchString(args[1]) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *tasks == "" || *words == "" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		sa, err := r.RecordStandingApproval(args[1], strings.Split(*tasks, ","), *words)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "standing approval #%d recorded for %s: %s (by %s)\n", sa.ID, sa.Goal, strings.Join(sa.Tasks, ","), sa.By)
 	case "close":
 		fs := newFlags("goal close", stderr)
 		cancel := fs.Bool("cancel", false, "mark it cancelled instead of done")

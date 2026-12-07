@@ -25,6 +25,8 @@ Every command here was run on this branch under a temporary `HOME` and `FACTORY_
 
 **Legacy Python tools.** Retained legacy scripts may require Python 3.11 or newer. The native installer checks git and Go and builds `hivemill` and `worker-guard`; it does not require or install Python.
 
+**Go is for building only.** A built `hivemill` binary (the daemon) and the launchd or systemd jobs need no Go. To build, the installer uses `$HIVEMILL_GO` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin/go` (Homebrew on Apple silicon), `/usr/local/go/bin/go`, `/usr/local/bin/go` or `~/.local/go/bin/go`, takes the first that is Go 1.27 or newer and runs it with `GOTOOLCHAIN=local`. If none is found it stops with one fix line: install Go 1.27 or newer (`brew install go`) or set `HIVEMILL_GO`. By hand: `GOTOOLCHAIN=local /opt/homebrew/bin/go build ...`.
+
 ### Install herdr
 
 The official source is <https://github.com/herdrdev/herdr> (Apache-2.0, homepage <https://herdr.dev>); releases are at <https://github.com/herdrdev/herdr/releases>. Other GitHub repositories named herdr are forks or mirrors: do not use them. The release assets are plain binaries, no archive. Download one, verify it, then install it. This is the version the [fresh-install test](#test-a-fresh-install) pins:
