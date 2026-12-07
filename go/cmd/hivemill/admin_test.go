@@ -571,3 +571,16 @@ func TestTaskDependsCycleThroughCancelledTaskInGoal(t *testing.T) {
 		t.Errorf("--depends a goal whose cancelled task waits on this one: exit %d %q", code, errs)
 	}
 }
+
+// A re-file may wait on the goal that holds the cancelled task it replaces: the goal does not wait on it through a dep.
+func TestTaskRefileDependsOnGoalOfCancelled(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tc", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "cancel", "T-0001")
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0001", "--depends", "G-002")
+}
