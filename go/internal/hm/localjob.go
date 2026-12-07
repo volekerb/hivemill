@@ -507,7 +507,9 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			}
 			if err := r.timeOutCIJob(j, limit); err != nil {
 				unknown(j, err)
-			} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone {
+			} else if st, rc, err := r.ciJobState(j); err != nil {
+				r.noteCIJob(j, j.Reason, jobUnknown)
+			} else if st == jobDone {
 				ended(j, rc)
 			}
 		case jobGone:
@@ -518,7 +520,9 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				}
 				if err := r.timeOutCIJob(j, time.Duration(j.LimitS)*time.Second); err != nil {
 					unknown(j, err)
-				} else if st, rc, err := r.ciJobState(j); err == nil && st == jobDone {
+				} else if st, rc, err := r.ciJobState(j); err != nil {
+					r.noteCIJob(j, j.Reason, jobUnknown)
+				} else if st == jobDone {
 					ended(j, rc)
 				}
 				continue
@@ -585,6 +589,8 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			holds(j, jobUnknown)
 		} else if st == jobRunning {
 			holds(j, "")
+		} else if st == jobDone {
+			r.noteCIJob(j, "", jobDone)
 		}
 	}
 	return errs
@@ -607,8 +613,8 @@ func ciReason(s string) string { return strings.Join(strings.Fields(ScrubSecrets
 
 func machineName(machine string) string { return or(machine, "this machine") }
 
-// CIQueue is one line for each local CI job that is queued or running, as of the last scheduling look. It asks no other
-// machine, so it answers at once when one is down.
+// CIQueue is one line for each local CI job that is queued or running, as of the last scheduling look. It reads only the
+// records: it answers at once when a machine is down, and its probe of a job's lock cannot mislead the scheduler.
 func (r *Runner) CIQueue(now time.Time) []string {
 	var out []string
 	for _, j := range r.ciJobs() {
@@ -627,13 +633,6 @@ func (r *Runner) CIQueue(now time.Time) []string {
 			state = jobUnknown
 		case j.Seen == jobDone:
 			continue
-		case j.Machine == "": // this machine's files are cheap to read, and newer than the last look
-			switch st, _, err := r.ciJobState(j); {
-			case err == nil && st == jobGone:
-				state, since, reason = jobQueued, j.Queued, ": gone without a result; waiting for the next look"
-			case err != nil || st != jobRunning:
-				continue
-			}
 		}
 		out = append(out, fmt.Sprintf("local CI: %s on %s %s %s%s", j.Task, machineName(j.Machine), state,
 			now.Sub(since).Round(time.Second), reason))
@@ -835,7 +834,8 @@ func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
 	}
 	was := *j
 	j.Timeouts, j.TimedOut, j.Started, j.PID = 1, false, time.Time{}, 0
-	r.scrubJobLog(j) // the job may wait a long time with this log
+	j.Reason, j.Seen = ciRequeued, "" // until a look says why it still waits
+	r.scrubJobLog(j)                  // the job may wait a long time with this log
 	if err := r.saveCIJob(j); err != nil {
 		r.printf("%s: %v\n", j.Task, err)
 		*j = was
