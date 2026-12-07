@@ -16,6 +16,7 @@ type Trace struct {
 	Goal      string       `json:"goal,omitempty"`
 	Project   string       `json:"project,omitempty"`
 	Steps     []TraceStep  `json:"steps"`
+	Questions []TraceStep  `json:"questions"`
 	TotalUSD  float64      `json:"total_usd"`
 }
 
@@ -40,6 +41,11 @@ type TraceLinks struct {
 // buildTrace folds the task's events (in time order) into its timeline; events of other kinds are left out.
 func buildTrace(t *ObsTask) Trace {
 	out := Trace{Task: t.Task, Goal: t.Goal, Project: t.Project, Steps: []TraceStep{}, TotalUSD: t.Row.USD}
+	for _, e := range t.AskEvents {
+		if summary, ok := traceSummary(e); ok {
+			out.Questions = append(out.Questions, TraceStep{TS: e.TS, Kind: e.Event, Summary: summary})
+		}
+	}
 	// session.ended is cumulative and can repeat: only a session's last line with a cost is its step, so costs add up.
 	ended := map[string]int{}
 	for i, e := range t.Events {
@@ -129,6 +135,25 @@ func traceSummary(e Event) (string, bool) {
 			num(e.Data["pct"]), num(e.Data["limit"])), true
 	case "task.failed":
 		return with("failed", str("reason"))
+	case "task.cancelled":
+		return "task cancelled", true
+	case "task.retried":
+		if n := num(e.Data["attempt"]); n > 0 {
+			return fmt.Sprintf("retry queued for attempt %d", n), true
+		}
+		return "retry queued", true
+	case "run.approved":
+		if n := num(e.Data["ask"]); n > 0 {
+			return fmt.Sprintf("merge approved after question #%d", n), true
+		}
+		return "merge approved", true
+	case "ask.added", "ask.answered", "ask.withdrawn", "ask.superseded":
+		// Only event metadata: question text, answers and owner quotations stay
+		// in the existing inbox/owner surfaces, never copied into a pulled trace.
+		if n := num(e.Data["id"]); n > 0 {
+			return fmt.Sprintf("Question #%d %s", n, strings.TrimPrefix(e.Event, "ask.")), true
+		}
+		return "Question " + strings.TrimPrefix(e.Event, "ask."), true
 	case "prompt.sent": // kind and path only: the prompt's text never reaches the trace
 		return with("prompt sent", strings.TrimSpace(str("kind")+" "+str("path")))
 	}

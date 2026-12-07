@@ -48,7 +48,7 @@ func TestObsRedactOwnerTerms(t *testing.T) {
 		}
 		return file
 	})
-	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4", "/session?s=s-task-1"} {
+	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4", "/session?s=s-task-1", "/session?s=s-task-1&view=tools"} {
 		body := get(target)
 		if strings.Contains(strings.ToLower(body), "acme") {
 			t.Errorf("%s shows a term:\n%s", target, body)
@@ -73,7 +73,7 @@ func TestObsRedactOwnerTerms(t *testing.T) {
 
 func TestObsRedactUnreadableWithholds(t *testing.T) {
 	_, get := redactFixture(t, func(dir string) string { return filepath.Join(dir, "missing.txt") })
-	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4", "/session?s=s-task-1"} {
+	for _, target := range []string{"/task?k=box-a%2FT-4", "/api/obs/v1/task?k=box-a%2FT-4", "/session?s=s-task-1", "/session?s=s-task-1&view=tools"} {
 		body := get(target)
 		if strings.Contains(strings.ToLower(body), "acme") || strings.Contains(body, "Build it") || strings.Contains(body, "Writing to") {
 			t.Errorf("%s shows a text though the terms file is unreadable:\n%s", target, body)
@@ -86,7 +86,7 @@ func TestObsRedactUnreadableWithholds(t *testing.T) {
 
 func TestObsRedactNoTermsFileSaysSo(t *testing.T) {
 	_, get := redactFixture(t, func(string) string { return "" })
-	for _, target := range []string{"/task?k=box-a%2FT-4", "/session?s=s-task-1"} {
+	for _, target := range []string{"/task?k=box-a%2FT-4", "/session?s=s-task-1", "/session?s=s-task-1&view=tools"} {
 		body := get(target)
 		if !strings.Contains(body, "Owner terms are not redacted") {
 			t.Errorf("%s lacks the not-redacted line", target)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -20,6 +21,9 @@ const (
 
 // Turn is one entry of a session transcript: Kind "user" or "assistant" (Text), or "tool" (Tool, Clip, Input, Result).
 type Turn struct {
+	TS        string // recorded message time, empty when absent or invalid
+	ResultTS  string // tool result time
+	Error     bool   // the tool result explicitly reports is_error
 	Kind      string
 	Text      string
 	Cut       bool // Text was cut at the cap
@@ -32,11 +36,49 @@ type Turn struct {
 	HasResult bool
 }
 
+func (t Turn) Status() string {
+	if !t.HasResult {
+		return "No result recorded"
+	}
+	if t.Error {
+		return "Error"
+	}
+	return "Result recorded"
+}
+
+func (t Turn) Elapsed() string {
+	start, end := parseTS(t.TS), parseTS(t.ResultTS)
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return ""
+	}
+	if end.Sub(start) < time.Second {
+		return "under 1s"
+	}
+	return dur(int64(end.Sub(start).Seconds()))
+}
+
+func transcriptTime(s string) string {
+	if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return at.UTC().Format(time.RFC3339Nano)
+	}
+	return ""
+}
+
 // Transcript is what the session page shows: the newest turns, how many older ones were left out, or why there are none.
 type Transcript struct {
 	Turns   []Turn
 	Omitted int
 	Missing string // a sentence: there is no transcript to show
+}
+
+func (t *Transcript) ToolCount() int {
+	n := 0
+	for _, turn := range t.Turns {
+		if turn.Kind == "tool" {
+			n++
+		}
+	}
+	return n
 }
 
 // SessionTranscript reads the transcript of one session from this machine's ~/.claude/projects (plain or gzipped)
@@ -140,12 +182,14 @@ type tBlock struct {
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
 	Content   json.RawMessage `json:"content"`
 }
 
 func foldTranscriptLine(line []byte, turns *[]Turn, pending map[string]int, dropped int) {
 	var l struct {
 		Type        string `json:"type"`
+		Timestamp   string `json:"timestamp"`
 		IsSidechain bool   `json:"isSidechain"`
 		IsMeta      bool   `json:"isMeta"`
 		Message     struct {
@@ -169,10 +213,10 @@ func foldTranscriptLine(line []byte, turns *[]Turn, pending map[string]int, drop
 				continue
 			}
 			txt, cut := capText(b.Text)
-			*turns = append(*turns, Turn{Kind: l.Type, Text: txt, Cut: cut})
+			*turns = append(*turns, Turn{TS: transcriptTime(l.Timestamp), Kind: l.Type, Text: txt, Cut: cut})
 		case "tool_use":
 			in, cut := capText(prettyJSON(b.Input))
-			*turns = append(*turns, Turn{Kind: "tool", Tool: ScrubSecrets(b.Name), Clip: clipLine(in), Input: in, InputCut: cut})
+			*turns = append(*turns, Turn{TS: transcriptTime(l.Timestamp), Kind: "tool", Tool: ScrubSecrets(b.Name), Clip: clipLine(in), Input: in, InputCut: cut})
 			if b.ID != "" {
 				pending[b.ID] = dropped + len(*turns) - 1
 			}
@@ -185,6 +229,7 @@ func foldTranscriptLine(line []byte, turns *[]Turn, pending map[string]int, drop
 			i -= dropped
 			res, cut := capText(resultText(b.Content))
 			(*turns)[i].Result, (*turns)[i].ResultCut, (*turns)[i].HasResult = res, cut, true
+			(*turns)[i].ResultTS, (*turns)[i].Error = transcriptTime(l.Timestamp), b.IsError
 		}
 	}
 }
