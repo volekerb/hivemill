@@ -255,7 +255,9 @@ func TestOriginEvidenceAmbiguousSessionRefusesLocalTranscript(t *testing.T) {
 			if !localFirst {
 				localAt = time.Now().UTC()
 			}
-			writeEvents(t, r.Log.Path, ev(localAt.Format(time.RFC3339), "session.started", "T-8", "G-9", "api", "foreign-session", "task", nil))
+			local := ev(localAt.Format(time.RFC3339), "session.started", "T-8", "G-9", "api", "foreign-session", "task", nil)
+			local.Harness = "codex"
+			writeEvents(t, r.Log.Path, local)
 			dir := filepath.Join(r.Env.UserHome, ".claude", "projects", "collision")
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				t.Fatal(err)
@@ -265,6 +267,9 @@ func TestOriginEvidenceAmbiguousSessionRefusesLocalTranscript(t *testing.T) {
 				t.Fatal(err)
 			}
 			paths := []string{"/session?s=foreign-session", "/session?s=foreign-session&view=tools"}
+			for _, filter := range []string{"machine=box-a", "machine=worker-c", "harness=codex", "harness=" + Harness} {
+				paths = append(paths, "/session?s=foreign-session&"+filter)
+			}
 			_, taskBody := obsGet(t, s, "/task?k=box-b%2FT-7")
 			linked := false
 			for _, m := range regexp.MustCompile(`href="([^"]+)"`).FindAllStringSubmatch(taskBody, -1) {

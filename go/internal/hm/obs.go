@@ -341,7 +341,21 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 	openAsk := map[string][2]string{} // machine/id -> machine, project
 	placed, run := placements(evs)
 	inFilter := map[string]bool{} // writer/task with a line on the filter's machine
+	// Provenance must see every writer, including those hidden by view filters.
+	sessionOrigins := map[string]struct {
+		writer   string
+		conflict bool
+	}{}
 	for i, e := range evs {
+		if e.Session != "" && !strings.HasPrefix(e.Event, "ask.") {
+			origin, seen := sessionOrigins[e.Session]
+			if seen {
+				origin.conflict = origin.conflict || origin.writer != e.Machine
+			} else {
+				origin.writer = e.Machine
+			}
+			sessionOrigins[e.Session] = origin
+		}
 		if e.TaskID != "" && e.Event != upstreamFiledEvent && !strings.HasPrefix(e.Event, "ask.") && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
 			inFilter[TaskKey(e.Machine, e.TaskID)] = true
 		}
@@ -405,10 +419,9 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		s := o.Sessions[e.Session]
 		if s == nil {
 			s = &ObsSession{ID: e.Session, Role: e.Role, Harness: e.Harness, Machine: e.Machine, Origin: origin,
-				Start: e.TS}
+				Start: e.TS, OriginConflict: sessionOrigins[e.Session].conflict}
 			o.Sessions[e.Session] = s
 		}
-		s.OriginConflict = s.OriginConflict || s.Origin != origin
 		s.Events = append(s.Events, e)
 		s.Role, s.Model, s.Effort = or(s.Role, e.Role), or(e.Model, s.Model), or(e.Effort, s.Effort)
 		if t != nil {
