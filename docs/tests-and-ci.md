@@ -64,8 +64,7 @@ The `go` job in `tests.yml` (`actions/setup-go@v7`, `go-version-file: go/go.mod`
 cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... && go build ./...
 ```
 
-Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything. Measured hook latency: `docs/worker-guard-go.md` ("Latency").
-
+Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything.
 Cost and fork-safety policy for these workflows (free runners only, `go/internal/citools/cipolicy`): [ci-cost.md](ci-cost.md).
 
 ### Run budget: deep run (owner 2026-11-17, T-2255)
