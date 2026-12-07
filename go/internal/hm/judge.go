@@ -273,7 +273,13 @@ func (r *Runner) StartJudge(run *Run) error {
 		}
 		// a head the session never stopped on (a refresh or a push by someone else, rejudged) with no session to send it
 		// back to, or an approved held run, which gets no coding session here, is held for a decision: never judged
-		if run.Agent == "" || run.HeldApproval != nil {
+		if ha := run.HeldApproval; ha != nil {
+			if run.State != Held {
+				r.reholdApproved(run, run.Head, ha, fmt.Sprintf("no passing run of every required check on head %.12s", run.Head))
+			}
+			return nil
+		}
+		if run.Agent == "" {
 			if run.State != Held {
 				r.gateHold(run, "the judge did not start: "+firstLine(err.Error()))
 			}
@@ -281,7 +287,8 @@ func (r *Runner) StartJudge(run *Run) error {
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: back to the session before the judge: %s", run.Round, truncate(err.Error(), 300)))
 		r.resume(run, fmt.Sprintf("The factory has no passing run of every required check on head %.12s, so the judge did not start: %s. "+
-			"Make each required check pass on your head, %s.", run.Head, truncate(err.Error(), 1500), pushAndStop))
+			"Make each required check pass on your head. This is a new round: run /code-review and write .hivemill/findings.json "+
+			"for your head again, then %s.", run.Head, truncate(err.Error(), 1500), pushAndStop))
 		return nil
 	}
 	packet, err := r.Packet(run)

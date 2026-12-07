@@ -228,6 +228,20 @@ func TestGateRunsRequiredChecks(t *testing.T) {
 	if runs[0].OK != nil || runs[0].Note != "waits for the next stop: the tree has uncommitted changes" {
 		t.Errorf("a dirty tree: %+v", runs)
 	}
+	// a tree that cannot be put back to the head is not the head either: the check waits
+	r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if len(args) > 0 && args[0] == "reset" {
+			return 128, "", "fatal: Unable to create index.lock"
+		}
+		return realGit(dir, args...)
+	}
+	write("state", "rewritten\n")
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
+	r.Tools.Git = realGit
+	git("checkout", "--", "state")
+	if runs[0].OK != nil || !strings.Contains(runs[0].Note, "could not be reset to the head") {
+		t.Errorf("a tree that cannot be reset: %+v", runs)
+	}
 
 	write("built", "")
 	rec = r.Gate(run)

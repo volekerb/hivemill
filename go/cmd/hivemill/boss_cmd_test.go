@@ -96,9 +96,13 @@ func TestBossOwnerWordsBoundToCommand(t *testing.T) {
 		{[]string{"project", "checks", "app"}, "set the required checks of app", true},
 		{[]string{"project", "checks", "app"}, "the CI checks of app keep failing", false},
 		{[]string{"project", "checks", "app"}, "the required checks of app keep failing", false},
-		{[]string{"project", "checks", "app"}, "clear the required checks of app", true},
+		{[]string{"project", "checks", "app", "--clear"}, "clear the required checks of app", true},
+		{[]string{"project", "checks", "app", "--clear"}, "add make lint to the required checks of app", false},
+		{[]string{"project", "checks", "app", "--clear"}, "it's clear the required checks of app are slow", false},
+		{[]string{"project", "checks", "app"}, "what did the last update to the required checks of app do?", false},
+		{[]string{"project", "checks", "app"}, "OK, add make lint to the required checks of app", true},
 		{[]string{"project", "checks", "app"}, "the required checks of app make every build slow", false},
-		{[]string{"project", "checks", "app"}, "please don't remove the required checks of app", false},
+		{[]string{"project", "checks", "app", "--clear"}, "please don't remove the required checks of app", false},
 		{[]string{"project", "checks", "app"}, "the required checks of app don't add anything", false},
 	} {
 		if got := ownerWordsFit(c.args, c.words) == ""; got != c.ok {

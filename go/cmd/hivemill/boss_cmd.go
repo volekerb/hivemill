@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -120,8 +121,11 @@ var (
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
-	// the required checks are only changed on words that ask for a change, not a complaint about them
-	checksVerbsRe = regexp.MustCompile(`(?i)\b(set|change|clear|remove|drop|add|update|replace)\b`)
+	// the required checks are only changed on words that ask for this change, not a complaint about them: a verb that
+	// opens a clause ("clear the required checks of app", "OK, add ..."), never one used as a noun or an adjective
+	// ("it's clear the ...", "the last update to ..."); --clear needs a removing verb, a new list a setting one
+	checksClearRe = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s*|\bplease\s+)(?:clear|remove|drop)\b`)
+	checksSetRe   = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s*|\bplease\s+)(?:set|change|add|update|replace)\b`)
 	// a negation asks for no change ("don't remove the required checks of app")
 	negationRe = regexp.MustCompile(`(?i)\b(don['’]?t|do\s+not|never|not|no)\b`)
 )
@@ -149,7 +153,13 @@ func ownerWordsFit(args []string, words string) string {
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
 			if args[1] == "checks" {
-				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && checksVerbsRe.MatchString(rest) && !negationRe.MatchString(rest)
+				verbRe := checksSetRe
+				if slices.ContainsFunc(args, func(a string) bool {
+					return strings.HasPrefix(a, "-") && strings.HasPrefix(strings.TrimLeft(a, "-"), "clear")
+				}) {
+					verbRe = checksClearRe
+				}
+				ok = idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
 			}
 		}
 	case "config":
