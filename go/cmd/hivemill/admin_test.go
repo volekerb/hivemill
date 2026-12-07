@@ -36,7 +36,7 @@ func standalone(t *testing.T) (cli, string) {
 	home := filepath.Join(t.TempDir(), "hivemill")
 	t.Setenv("FACTORY_HOME", home)
 	t.Setenv("FACTORY_AGENT", "")
-	t.Setenv("CLAUDECODE", "") // the owner's terminal, also when the tests run inside an agent session
+	t.Setenv("CLAUDECODE", "") // the owner's shell, also when the tests run inside a Claude Code session
 	c := cli{t}
 	c.ok("init", "--home", home)
 	return c, home

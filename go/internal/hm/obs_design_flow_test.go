@@ -40,7 +40,7 @@ func TestObsFlowDesignSectionOrder(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<h2[^>]*>([^<(]*)`).FindAllStringSubmatch(body, -1) {
 		got = append(got, strings.TrimSpace(m[1]))
 	}
-	if want := "Stuck now|Time per stage|Merged per day"; strings.Join(got, "|") != want {
+	if want := "Stuck now|Stage time|Merged per day"; strings.Join(got, "|") != want {
 		t.Errorf("headings %q, want %q", got, want)
 	}
 }
@@ -72,7 +72,7 @@ func TestObsFlowDesignStuckLeadsWithTask(t *testing.T) {
 	if !strings.Contains(sec, "nothing is stuck") || !strings.Contains(sec, "<a href=") || strings.Contains(sec, "range") || strings.Contains(sec, "<table") {
 		t.Errorf("empty Stuck now:\n%s", sec)
 	}
-	for title, want := range map[string]string{"Time per stage": "no task in this range", "Merged per day": "no merged PR in this range"} {
+	for title, want := range map[string]string{"Stage time": "no task in this range", "Merged per day": "no merged PR in this range"} {
 		sec = obsFlowSection(t, empty, title)
 		if !strings.Contains(sec, want) || !strings.Contains(sec, "days=90") || strings.Contains(sec, "<table") || strings.Contains(sec, "<svg") {
 			t.Errorf("empty %s: want %q and a link to a wider range:\n%s", title, want, sec)
@@ -81,19 +81,20 @@ func TestObsFlowDesignStuckLeadsWithTask(t *testing.T) {
 }
 
 func TestObsFlowDesignStageMeanings(t *testing.T) {
-	_, body := obsFlowPage(t)
-	sec := obsFlowSection(t, body, "Time per stage")
-	meanings := regexp.MustCompile(`^[^<]*</h2>\s*<p class="muted">dispatched: [^<]*gate: [^<]*ci: [^<]*judge: [^<]*merge: [^<]*</p>`)
-	if !meanings.MatchString(sec) {
-		t.Errorf("the stage meanings sit directly under the heading:\n%s", sec)
+	h, body := obsFlowPage(t)
+	meanings := regexp.MustCompile(`<details id="flow-measured"><summary>How measured</summary>\s*<p class="muted">dispatched: [^<]*gate: [^<]*ci: [^<]*judge: [^<]*merge: [^<]*held: [^<]*</p>`)
+	if !meanings.MatchString(body) {
+		t.Errorf("the complete stage meanings need a named, closed disclosure:\n%s", body)
 	}
+	_, timing := obsGet(t, h, "/flow?view=timing")
+	sec := obsFlowSection(t, timing, "Task timing history")
 	// The rule is the left edge of the colgroup that holds the last two columns: held and total.
 	groups := regexp.MustCompile(`<table rules="groups"[^>]*>\s*<colgroup>((?:<col>)*)</colgroup><colgroup class="rule"><col><col></colgroup>`).FindStringSubmatch(sec)
 	if groups == nil {
 		t.Fatalf("no rule class on a two-column group:\n%s", sec)
 	}
 	var heads []string
-	for _, m := range regexp.MustCompile(`<th scope="col"[^>]*>([^<]*)</th>`).FindAllStringSubmatch(sec, -1) {
+	for _, m := range regexp.MustCompile(`<th scope="col"[^>]*><a[^>]*>([^<]*)</a></th>`).FindAllStringSubmatch(sec, -1) {
 		heads = append(heads, m[1])
 	}
 	before := strings.Count(groups[1], "<col>")
