@@ -785,7 +785,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	case "/flow", "/api/obs/flow":
 		p.Kind, p.Section, p.Title = "flow", "flow", "Flow"
-		p.FlowPg = o.BuildFlow(days, p.PFilter)
+		p.FlowPg = o.BuildFlowLimits(days, p.PFilter, StuckLimits(s.r.Store))
 		p.FlowPg.Banners = p.FlowPg.roundsBanners(cfgInt(s.r.Store, "obs_banner_rounds_pct"))
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {

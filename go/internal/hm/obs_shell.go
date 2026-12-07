@@ -35,6 +35,22 @@ type obsRail struct {
 	Machines []SummaryMachine
 	Cap      int // max_concurrent: one limit for all machines together
 	Running  int // the sessions that count against it, over all machines
+	// With a hub, the rail's numbers are this factory's while the hub's are over every factory: the shell says which is
+	// which, so "3 machines" here and "6" on All factories do not read as a contradiction.
+	Hub         bool
+	AllNeeds    int // what waits for the owner over all fresh factories (the hub's count)
+	AllMachines int // machines over all factories that answered, this one included
+}
+
+// MachinesScope labels the rail's machines and the hub's: "this factory: 3 machines · all factories: 6 machines".
+func (r *obsRail) MachinesScope() string {
+	return "this factory: " + plural(len(r.Machines), "machine", "machines") + " · all factories: " +
+		plural(r.AllMachines, "machine", "machines")
+}
+
+// NeedsScope labels the top bar's count against the hub's: "waiting in this factory: 3 · in all factories: 6".
+func (r *obsRail) NeedsScope() string {
+	return fmt.Sprintf("waiting in this factory: %d · in all factories: %d", r.Needs, r.AllNeeds)
 }
 
 // railPeers are the page's other factories, in the hub's order.
@@ -79,7 +95,16 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		rl.Projects = append(rl.Projects, pr)
 	}
 	if s.hub != nil {
-		rl.Peers = railPeers(BuildHubPage(s.hub.Last(sum)).Rows)
+		hp := p.HubPg // All factories: the same answers its table shows
+		if hp == nil {
+			hp = BuildHubPage(s.hub.Last(sum))
+		}
+		rl.Peers, rl.Hub, rl.AllNeeds = railPeers(hp.Rows), true, hp.NeedsCount
+		for _, row := range hp.Rows {
+			if row.Summary != nil {
+				rl.AllMachines += len(row.Summary.Machines)
+			}
+		}
 	}
 	for _, m := range rl.Machines {
 		rl.Running += m.Running

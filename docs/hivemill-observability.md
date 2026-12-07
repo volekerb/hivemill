@@ -193,7 +193,7 @@ Any OTLP/HTTP receiver works: an OpenTelemetry Collector (`otlphttp` receiver on
 | `obs_machine_labels` | empty | display names of machines, `name=Label,name2=Label 2`; task keys and links keep the names |
 | `obs_peers` | empty | other factories' obs URLs, comma-separated; turns on the All factories page at `/all` |
 | `obs_hub_url` | empty | the hub's URL, for the "All factories" link on a factory that is not the hub |
-| `obs_stuck_<stage>_min` | 120, 15, 45, 15, 120 | minutes a run may stay in `dispatched`, `gate`, `ci`, `judge`, `merge` before the summary lists it as stuck |
+| `obs_stuck_<stage>_min` | 120, 15, 45, 15, 120 | minutes a run may stay in `dispatched`, `gate`, `ci`, `judge`, `merge` before the summary, the Board and Flow's Stuck now list it as stuck |
 | `otel_endpoint` | empty | OTLP/HTTP base URL for the daemon tail; empty or `off` means no export |
 
 ## Limits
