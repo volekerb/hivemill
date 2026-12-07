@@ -28,7 +28,11 @@ func TestMain(m *testing.M) {
 	// The runner sets FACTORY_PUSH_TASK on a re-filed task's session, and a gate run from that session inherits it:
 	// the push pin then expects that task's branch and every own-push case fails. No test may depend on the caller's
 	// value; the tests of the variable set it themselves with t.Setenv.
-	os.Unsetenv(PushTaskVar)
+	if err := os.Unsetenv(PushTaskVar); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
 	// expandUser reads $HOME while the host (live homes) is built from the passwd entry; the tests assume they are
 	// equal. The worker sandbox sets a fake HOME, so align it here. Outside the sandbox this is a no-op.
 	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
