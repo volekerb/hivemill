@@ -573,6 +573,9 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 		}
 		own.Rows = append(own.Rows, row)
 	}
+	// Lead with the groups this editor can change. Keep the reference groups and
+	// their anchors available without making them the first editing experience.
+	sort.SliceStable(out, func(i, j int) bool { return !out[i].Reserved && out[j].Reserved })
 	return append(out, own)
 }
 

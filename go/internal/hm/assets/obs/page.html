@@ -55,20 +55,8 @@
     {{end}}{{if .HasHub}}<li><a href="{{.Q "/all"}}"{{if .Current "hub"}} class="on" aria-current="page"{{end}}>All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
     {{else if .HubURL}}<li><a href="{{.HubURL}}">All factories</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
     {{end}}</ul>
-    {{if not .HubOnly}}<p class="grp">Settings</p>
-    <ul>
-    <li><a href="{{.Q "/limits"}}"{{if or (.Current "limits") (.SettingsTab "limits")}} class="on" aria-current="page"{{end}}>Limits</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
-    <li><a href="/settings/projects"{{if .SettingsTab "projects"}} class="on" aria-current="page"{{end}}>Projects</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-projects"/></svg></li>
-    <li><a href="/settings/agents"{{if .SettingsTab "agents"}} class="on" aria-current="page"{{end}}>Agents</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-agents"/></svg></li>
-    <li><a href="/settings/models"{{if .SettingsTab "models"}} class="on" aria-current="page"{{end}}>Models</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-factories"/></svg></li>
-    <li><a href="/settings/review"{{if .SettingsTab "review"}} class="on" aria-current="page"{{end}}>Review bot</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-review"/></svg></li>
-    <li><a href="/settings/machines"{{if .SettingsTab "machines"}} class="on" aria-current="page"{{end}}>Machines &amp; environments</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-machines"/></svg></li>
-    <li><a href="/settings/skills"{{if .SettingsTab "skills"}} class="on" aria-current="page"{{end}}>Skills &amp; plugins</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-skills"/></svg></li>
-    <li><a href="/settings/mcp"{{if .SettingsTab "mcp"}} class="on" aria-current="page"{{end}}>Connectors / MCP</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-mcp"/></svg></li>
-    <li><a href="/settings/guardrails"{{if .SettingsTab "guardrails"}} class="on" aria-current="page"{{end}}>Guardrails</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-guard"/></svg></li>
-    <li><a href="/settings/keys"{{if .SettingsTab "keys"}} class="on" aria-current="page"{{end}}>API keys &amp; secrets</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-key"/></svg></li>
-    <li><a href="/settings/notifications"{{if .SettingsTab "notifications"}} class="on" aria-current="page"{{end}}>Notifications</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-bell"/></svg></li>
-    <li><a href="/settings/audit"{{if .SettingsTab "audit"}} class="on" aria-current="page"{{end}}>Audit</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-audit"/></svg></li>
+    {{if not .HubOnly}}<ul class="settings-entry">
+    <li><a href="/settings/limits"{{if or (.Current "limits") (.Current "settings")}} class="on" aria-current="page"{{end}}>Settings</a><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-limits"/></svg></li>
     </ul>{{end}}
   </nav>
   {{with .Rail}}{{if or (not $.HubOnly) .Peers}}<nav aria-label="Factories and projects">
