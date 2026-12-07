@@ -103,3 +103,173 @@ func TestStartSessionChecksCredentialsBeforeLaunch(t *testing.T) {
 		}
 	}
 }
+
+// failCredentialCheck makes the session-check fail on every placed machine and on the local core with output.
+func failCredentialCheck(t *testing.T, r *Runner, s *SQLite, output string) {
+	t.Helper()
+	for k, v := range map[string]string{"worker_gh_roles": "coder", "worker_gh_repos": "org/repo"} {
+		if _, err := s.db.Exec(`INSERT OR REPLACE INTO config(key,value) VALUES(?,?)`, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hc := r.Tools.HC
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if args[0] == "exec" && strings.Contains(strings.Join(args, " "), "session-check") {
+			return 2, "", output
+		}
+		return hc(args...)
+	}
+	r.Tools.Sh = func(string, time.Duration, []string, ...string) (int, string) { return 2, output }
+}
+
+func TestSessionCheckFailureNamesMachine(t *testing.T) {
+	for _, c := range []struct{ machine, output, want string }{
+		{"worker-box", "unknown command session-check\nusage: more", "worker credentials unavailable on worker-box: unknown command session-check: session not started"},
+		{"worker-box", "", "worker credentials unavailable on worker-box: exit 2 with no output: session not started"},
+		{"", "token file missing\n", "worker credentials unavailable on local: token file missing: session not started"},
+	} {
+		r, s, _ := herdrRunner(t)
+		failCredentialCheck(t, r, s, c.output)
+		_, err := r.StartSession(herdrTask(t, s), Launch{Role: "task", Name: "claude-coder-check", Cwd: t.TempDir(), Model: "test",
+			Effort: "medium", Machine: c.machine, PromptFile: r.Env.Home + "/roles/hivemill/task.md"})
+		if err == nil || err.Error() != c.want {
+			t.Errorf("err = %v, want %q", err, c.want)
+		}
+		if got := r.failedCredentialCheck(c.machine); (got != "") != (c.machine != "") {
+			t.Errorf("%q: recorded %q", c.machine, got)
+		}
+	}
+}
+
+func TestCredentialCheckFailureKeepsRetry(t *testing.T) {
+	t.Run("stopped during the check", func(t *testing.T) {
+		r, s, _ := herdrRunner(t)
+		run := herdrTask(t, s)
+		run.State, run.Dispatched = Cancelled, nowISO()
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		live := *run
+		live.State = Working
+		if !r.requeueUnchecked(&live, &credentialCheckError{"worker-box", "x"}, "") || r.retryMark(run.Task).Of != "" {
+			t.Fatal("a stopped run was requeued or failed")
+		}
+	})
+	t.Run("undelivered message", func(t *testing.T) {
+		old := &Run{State: Cancelled, NotStarted: "check failed", Unsent: "fix the red check"}
+		if brief := retryBrief(1, old, "factory/x", "", ""); !strings.Contains(brief, "did not receive this message") ||
+			!strings.Contains(brief, "fix the red check") {
+			t.Fatalf("brief %q", brief)
+		}
+	})
+	t.Run("no directory", func(t *testing.T) {
+		r, s, _ := herdrRunner(t)
+		failCredentialCheck(t, r, s, "")
+		hc := r.Tools.HC
+		r.Tools.HC = func(args ...string) (int, string, string) {
+			if args[0] == "exec" && strings.Contains(strings.Join(args, " "), "session-check") {
+				return noCwd, "", "cd: no such directory"
+			}
+			return hc(args...)
+		}
+		_, err := r.StartSession(herdrTask(t, s), Launch{Role: "task", Name: "claude-coder-check", Cwd: t.TempDir(), Model: "test",
+			Effort: "medium", Machine: "worker-box", PromptFile: r.Env.Home + "/roles/hivemill/task.md"})
+		if err == nil || !strings.HasPrefix(err.Error(), "cannot enter ") || r.failedCredentialCheck("worker-box") != "" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	for _, c := range []struct {
+		name, machine, priorFail string
+		retries                  int
+	}{
+		{name: "first attempt", machine: "worker-box"},
+		{name: "retried attempt", machine: "worker-box", priorFail: "gate blocked 3 times", retries: 2},
+		{name: "local core", machine: ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s, _ := herdrRunner(t)
+			failCredentialCheck(t, r, s, "unknown command session-check")
+			id := herdrTask(t, s).Task
+			if err := s.TaskStatus(id, "in_progress", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.saveRetry(id, retryMark{N: c.retries, Note: "keep me"}); err != nil {
+				t.Fatal(err)
+			}
+			run := &Run{Task: id, Goal: "G-001", Project: "www", Worktree: t.TempDir(), Branch: "factory/x", Agent: "claude-coder-x-a7",
+				State: Working, Machine: c.machine, Model: "test", Effort: "medium", Dispatched: nowISO(), PriorFail: c.priorFail}
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.Env.Home, "task.md"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.launchTask(run, "go"); err == nil {
+				t.Fatal("launch succeeded")
+			}
+			got, err := s.Run(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.Task(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := r.retryMark(id)
+			if m.N != c.retries || m.Note != "keep me" {
+				t.Fatalf("retry mark %+v", m)
+			}
+			if c.machine == "" { // the core is never passed over, so a requeue would only fail there again
+				if got.State != Failed || task.Status != "blocked" || r.retryPending(id, got) {
+					t.Fatalf("local: run %s, task %s", got.State, task.Status)
+				}
+				return
+			}
+			if !stoppedRun(got) || task.Status != "todo" || !r.retryPending(id, got) {
+				t.Fatalf("run %s %q, task %s, mark %+v", got.State, got.FailReason, task.Status, m)
+			}
+			brief := retryBrief(m.N+1, got, got.Branch, "", m.Note)
+			want := "unavailable on worker-box"
+			if c.priorFail != "" {
+				want = "The previous attempt failed: " + c.priorFail
+			}
+			if !strings.Contains(brief, want) || strings.Contains(brief, "run stop ended") {
+				t.Fatalf("brief %q", brief)
+			}
+		})
+	}
+}
+
+func TestCredentialRecoveryPreservesRunLimits(t *testing.T) {
+	r, s, _, _ := cloneRunner(t)
+	if err := s.SetCfg("session_machines", ""); err != nil {
+		t.Fatal(err)
+	}
+	newFakePRs(r)
+	if err := r.Start("T-0001"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.Run("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Round, old.JudgeRounds, old.CIRounds, old.Resumes = 4, 2, 3, 1
+	old.GateBlocks, old.GateBlocksTotal, old.BlockStops = 2, 7, 5
+	old.GuardBlocks, old.JudgeBlocks, old.Refreshes, old.RerunFailures = 2, 1, 3, 2
+	if err := s.PutRun(old); err != nil {
+		t.Fatal(err)
+	}
+	if !r.requeueUnchecked(old, &credentialCheckError{"w1", "check failed"}, "fix the red check") {
+		t.Fatal("not requeued")
+	}
+	if err := r.Start(old.Task); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(old.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Resumes != 1 || got.Round != 4 || got.JudgeRounds != 2 || got.CIRounds != 3 || got.GateBlocks != 2 || got.GateBlocksTotal != 7 || got.BlockStops != 5 || got.GuardBlocks != 2 || got.JudgeBlocks != 1 || got.Refreshes != 3 || got.RerunFailures != 2 {
+		t.Fatalf("recovery reset run limits: resumes=%d round=%d judge=%d ci=%d gate=%d total=%d stops=%d guard=%d judgeblocks=%d refreshes=%d reruns=%d", got.Resumes, got.Round, got.JudgeRounds, got.CIRounds, got.GateBlocks, got.GateBlocksTotal, got.BlockStops, got.GuardBlocks, got.JudgeBlocks, got.Refreshes, got.RerunFailures)
+	}
+}
