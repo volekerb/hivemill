@@ -986,7 +986,7 @@ func TestInstallSymlinks(t *testing.T) {
 		fh, bin := filepath.Join(f.HomeDir, "factory"), filepath.Join(f.HomeDir, ".local", "bin")
 		for _, name := range []string{"hivemill", "worker-guard"} {
 			for _, want := range []string{
-				"    $ /usr/bin/env GOTOOLCHAIN=local go build -o " + filepath.Join(fh, "bin", name) + " ./cmd/" + name + "\n",
+				"    $ /usr/bin/env -u GOROOT GOTOOLCHAIN=local GOWORK=off go build -o " + filepath.Join(fh, "bin", name) + " ./cmd/" + name + "\n",
 				"    $ ln -s " + filepath.Join(fh, "bin", name) + " " + filepath.Join(bin, name) + "\n",
 			} {
 				if !strings.Contains(out, want) {

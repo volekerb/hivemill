@@ -288,7 +288,7 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	}
 	if goBin, err := h.LookGo(); err != nil {
 		add("missing", "go", err.Error())
-	} else if rc, out = h.Run(goCmd(goBin, "version"), "", 0, false); rc != 0 {
+	} else if rc, out = h.Run(goCmd(goBin, "version"), "", 60*time.Second, false); rc != 0 {
 		add("missing", "go", fmt.Sprintf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", goBin, rc, lastLine(out)))
 	} else if err := checkGoVersion(goBin, out); err != nil {
 		add("missing", "go", err.Error())

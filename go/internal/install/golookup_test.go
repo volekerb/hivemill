@@ -87,7 +87,7 @@ func TestGoLookupRealFiles(t *testing.T) {
 
 func TestGoLookupRunsWithLocalToolchain(t *testing.T) {
 	got := strings.Join(goCmd("/opt/homebrew/bin/go", "build", "./cmd/x"), " ")
-	if got != "/usr/bin/env GOTOOLCHAIN=local /opt/homebrew/bin/go build ./cmd/x" {
+	if got != "/usr/bin/env -u GOROOT GOTOOLCHAIN=local GOWORK=off /opt/homebrew/bin/go build ./cmd/x" {
 		t.Fatalf("goCmd = %q", got)
 	}
 }
@@ -97,9 +97,9 @@ func TestFindGoRelativeHitIsAbsolute(t *testing.T) {
 	if err != nil || !filepath.IsAbs(got) || !strings.HasSuffix(got, "/sdk/go") {
 		t.Fatalf("HIVEMILL_GO: FindGo = %q, %v; want an absolute path", got, err)
 	}
-	got, err = FindGo(map[string]string{"PATH": ":/usr/bin"}, "/srv/u", fakeFS("go"))
-	if err != nil || !filepath.IsAbs(got) {
-		t.Fatalf("empty PATH entry: FindGo = %q, %v; want an absolute path", got, err)
+	got, err = FindGo(map[string]string{"PATH": ":bin:/usr/bin"}, "/srv/u", fakeFS("go", "bin/go", "/usr/bin/go"))
+	if err != nil || got != "/usr/bin/go" {
+		t.Fatalf("relative PATH entries: FindGo = %q, %v; want /usr/bin/go", got, err)
 	}
 }
 
@@ -138,7 +138,7 @@ func TestGoLookupOldGoStopsInstall(t *testing.T) {
 	f := newFake(t)
 	f.login(t)
 	f.rules = func(argv []string) (int, string, bool) {
-		if strings.Join(argv, " ") == "/usr/bin/env GOTOOLCHAIN=local go version" {
+		if strings.Join(argv, " ") == "/usr/bin/env -u GOROOT GOTOOLCHAIN=local GOWORK=off go version" {
 			return 0, "go version go1.26.4 darwin/arm64\n", true
 		}
 		return 0, "", false

@@ -131,10 +131,10 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 			return rc, out
 		}
 	}
-	if len(argv) > 2 && argv[0] == "/usr/bin/env" && argv[1] == "GOTOOLCHAIN=local" { // goCmd
-		argv = argv[2:]
+	if len(argv) > len(goEnv) && strings.Join(argv[:len(goEnv)], " ") == strings.Join(goEnv, " ") { // goCmd
+		argv = argv[len(goEnv):]
 	} else if filepath.Base(argv[0]) == "go" {
-		return 1, "go run without GOTOOLCHAIN=local"
+		return 1, "go run outside goEnv"
 	}
 	joined := strings.Join(argv, " ")
 	name := filepath.Base(argv[0])

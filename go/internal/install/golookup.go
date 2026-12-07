@@ -34,8 +34,8 @@ func FindGo(env map[string]string, home string, isExec func(string) bool) (strin
 	}
 	var cands []string
 	for _, dir := range strings.Split(filepath.Join(home, ".local", "bin")+":"+pathVar, ":") {
-		if dir == "" {
-			dir = "."
+		if !filepath.IsAbs(dir) { // like exec.LookPath's ErrDot: never run a go found relative to the current directory
+			continue
 		}
 		cands = append(cands, filepath.Join(dir, "go"))
 	}
@@ -88,8 +88,12 @@ func isExecFile(path string) bool {
 // LookGo finds go on the real machine.
 func (h *OSHost) LookGo() (string, error) { return FindGo(h.Env, h.HomeDir, isExecFile) }
 
-// goCmd is a go command run with GOTOOLCHAIN=local, so a build uses the installed go and never downloads another.
-// env is called by its absolute path, so a minimal PATH without /usr/bin still finds it.
+// goEnv runs go with GOTOOLCHAIN=local, so a build uses the installed go and never downloads another; with no stale
+// GOROOT of another install; and outside any go.work. env is called by its absolute path, so a minimal PATH without
+// /usr/bin still finds it.
+var goEnv = []string{"/usr/bin/env", "-u", "GOROOT", "GOTOOLCHAIN=local", "GOWORK=off"}
+
+// goCmd is goBin args run under goEnv.
 func goCmd(goBin string, args ...string) []string {
-	return append([]string{"/usr/bin/env", "GOTOOLCHAIN=local", goBin}, args...)
+	return append(append(append([]string{}, goEnv...), goBin), args...)
 }
