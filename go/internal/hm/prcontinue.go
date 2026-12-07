@@ -371,7 +371,7 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		return nil, err
 	}
 	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
-		specGrace: time.Duration(cfgInt(r.Store, "spec_defect_grace")) * time.Hour}
+		specGrace: specDefectGrace(r.Store)}
 	for i := range runs {
 		w.runs[runs[i].Task] = &runs[i]
 	}
@@ -390,6 +390,14 @@ func (r *Runner) readSweep() (*prSweep, error) {
 // trusted record; proof output alone can contain the words).
 func specDefectFail(run *Run) bool {
 	return run != nil && run.State == Failed && run.SpecDefect != "" && strings.Contains(run.FailReason, specDefect)
+}
+
+// specDefectGrace is spec_defect_grace in hours: off is 0, and more than a year is a year (no Duration overflow).
+func specDefectGrace(s Store) time.Duration {
+	if strings.EqualFold(strings.TrimSpace(s.Cfg("spec_defect_grace")), "off") {
+		return 0
+	}
+	return time.Duration(min(cfgInt(s, "spec_defect_grace"), 8760)) * time.Hour
 }
 
 // dropGrace is how long the failed run waits for a re-file or retry before its PR is closed: spec_defect_grace for a
@@ -467,7 +475,11 @@ func (r *Runner) sweepPRs() {
 				why = id + " was cancelled."
 			} else {
 				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes.\n\nReason: %s", id,
-					int(w.dropGrace(run).Minutes()), truncate(firstLine(run.FailReason), 300))
+					int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+				if g := w.dropGrace(run); g != prDropGrace {
+					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours.\n\nReason: %s",
+						id, int(g.Hours()), truncate(firstLine(run.FailReason), 300))
+				}
 			}
 		} else {
 			continue

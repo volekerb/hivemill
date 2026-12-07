@@ -888,6 +888,7 @@ func TestPRSweepSpecDefectGrace(t *testing.T) {
 		{"spec defect within the grace", defect, "", time.Hour, false},
 		{"spec defect past the grace", defect, "", 73 * time.Hour, true},
 		{"spec defect, grace 0", defect, "0", time.Hour, true},
+		{"spec defect, grace off", defect, "off", time.Hour, true},
 		{"spec defect, short grace", defect, "2", 3 * time.Hour, true},
 		{"budget", "budget: $5.20 spent", "", time.Hour, true},
 		{"judge", "judge REJECT 2 rounds", "", time.Hour, true},
@@ -947,5 +948,21 @@ func TestPlannerWakeNamesSpecDefect(t *testing.T) {
 		{Kind: "run.held", Ref: "T-0001"}, {Kind: "task.failed", Ref: "T-0001"}})
 	if !slices.Equal(got, []string{"T-0001"}) {
 		t.Fatalf("spec defect refs %v", got)
+	}
+}
+
+// A spec defect the gate saw on an older head is not the failure's kind: fail clears it, so the sweep and the planner
+// wake do not treat the run as a spec defect even when its gate-blocked reason quotes the words.
+func TestPRSweepSpecDefectStaleHeadIsNotKept(t *testing.T) {
+	r, s := testRunner(t, "")
+	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, strings.Repeat("b", 40), "" }
+	run := &Run{Task: "T-0001", Worktree: t.TempDir(), SpecDefect: "spec defect: criterion 2: exit 2",
+		SpecDefectHead: strings.Repeat("a", 40)}
+	r.fail(run, "gate blocked 3 times in round 1: spec defect: criterion 2: exit 2")
+	if specDefectFail(run) {
+		t.Fatalf("stale classification kept: %+v", run)
+	}
+	if got, _ := s.Run("T-0001"); got == nil || got.SpecDefect != "" {
+		t.Fatalf("saved run %+v", got)
 	}
 }

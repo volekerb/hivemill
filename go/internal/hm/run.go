@@ -652,6 +652,9 @@ func (r *Runner) fail(run *Run, reason string) {
 			}
 		}
 	}
+	if defect == "" { // an unconfirmed classification (the head moved) must not mark this failure as a spec defect later
+		run.SpecDefect, run.SpecDefectHead = "", ""
+	}
 	if defect != "" && !strings.Contains(reason, specDefect) {
 		reason += "; " + defect // a stall's reason does not quote the block
 	}
