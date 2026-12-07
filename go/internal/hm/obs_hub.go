@@ -79,6 +79,9 @@ func ParsePeers(cfg string) ([]string, error) {
 	return out, nil
 }
 
+// Age is a row's age as the pages write it.
+func Age(sec int64) string { return dur(sec) }
+
 // NewHub is a hub over peers.
 func NewHub(peers []string) *Hub {
 	return &Hub{Peers: peers, now: time.Now, state: map[string]*hubPeerState{}, timeout: hubTimeout,

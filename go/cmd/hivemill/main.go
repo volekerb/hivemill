@@ -3,6 +3,7 @@
 //
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
+//	hivemill run status --peers [--json]  what the obs_peers runners have open, read only
 //	hivemill run stop T-1234
 //	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
@@ -261,6 +262,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			}
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
+		case a == "status" && arg(2) == "--peers":
+			return cmdPeersStatus(r, args[3:], stdout, stderr)
 		case a == "status" && arg(2) == "":
 			err = r.Status()
 		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):

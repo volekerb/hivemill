@@ -180,6 +180,7 @@ hivemill task lint T-1234           # spec gate
 hivemill run T-1234                 # start one task (or advance it when it already runs)
 hivemill run                        # one pass: advance every run, revert check, start ready tasks (config projects)
 hivemill run status                 # one line per run
+hivemill run status --peers         # what other runners have open (below); --json for JSON
 hivemill run stop T-1234            # close its terminals, back to todo
 hivemill task retry T-1234          # start a failed or stopped run again, on its branch and PR
 hivemill gate T-1234                # run the gate checks now, print them
@@ -202,6 +203,12 @@ hivemill digest [--date D] [--send]     # morning digest
 An answer to an owner question given from inside a Claude Code session without `FACTORY_AGENT` is recorded as `director`, and only an `owner` answer (from a plain shell) approves a release or a held merge.
 
 Agents other than the director, the boss and the planner may only run `task lint`, `task list`, `task show`, `report` and `health` (the planner: see [hivemill-planner.md](hivemill-planner.md)), and a task session `pr create|ready` for its own task; hooks identify their session by `FACTORY_AGENT`. Each pass makes at most one gh read per active run.
+
+### Other runners
+
+`hivemill run status --peers [--json]` shows what the runners listed in `obs_peers` have open, so the planner and the boss can check there before asking the owner. For each peer it prints the label, reachable or the error, the run counts, the planner state with its pending wake reasons, and the open questions, held, failed and stuck rows with their text. It only reads the peer's `/api/obs/v1/summary` and changes nothing on either side.
+
+It needs the other runner's obs page reachable from this machine, with `obs_peers` set to its URL. Opening an obs port between machines, or a tunnel, is an owner decision. With no peer configured or reachable the command just says so.
 
 ## Standalone install (no old factory CLI)
 
