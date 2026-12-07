@@ -806,3 +806,23 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
 .range-note { color:var(--text-2); margin:0 0 var(--sp4); }
 .asof { color:var(--text-2); font-size:var(--t-s); font-variant-numeric:tabular-nums; margin:0 0 var(--sp3); }
 @media (max-width:640px) { .range-presets a, details.filters input[type="date"] { min-height:36px; } }
+
+/* Task decisions keep the complete question beside its action and durable result. */
+.task-decisions { margin-top:var(--sec); scroll-margin-top:calc(var(--bar) + var(--sp4)); }
+.decision-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--sp3); justify-content:space-between; }
+.decision-head h2 { margin:0; }
+.task-decision { padding:var(--sp4) 0; border-bottom:1px solid var(--divider); }
+.task-decision h3 { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2); margin:0 0 var(--sp3); }
+.decision-question { white-space:pre-wrap; overflow-wrap:anywhere; max-width:72ch; }
+.decision-controls { display:flex; flex-wrap:wrap; gap:var(--sp2); margin:var(--sp3) 0; }
+.decision-controls form { margin:0; }
+.decision-answer { display:grid; justify-items:start; gap:var(--sp2); max-width:72ch; margin:var(--sp3) 0; }
+.decision-answer textarea { width:100%; min-width:0; resize:vertical; }
+.decision-record { border-bottom:1px solid var(--divider); padding:var(--sp3) 0; }
+.decision-record summary { overflow-wrap:anywhere; }
+.decision-record time { color:var(--text-2); font-size:var(--t-s); }
+@media (max-width:600px) {
+  .task-decisions button, .task-decisions summary { min-height:44px; }
+  .decision-controls { align-items:stretch; }
+  .decision-controls form, .decision-controls button { width:100%; }
+}

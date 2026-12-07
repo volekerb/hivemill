@@ -293,10 +293,11 @@ type obsPage struct {
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
-	Head       *NowTop   // the Overview page's top, from the summary
-	HomePg     *HomePage // Home's inbox, agents, usage and shipped (obs_home.go)
-	Tab        string    // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail  // the shell's rail and the top bar's count (obs_shell.go)
+	Head       *NowTop      // the Overview page's top, from the summary
+	Decisions  *TaskActions // Task-local decisions and their recorded outcomes.
+	HomePg     *HomePage    // Home's inbox, agents, usage and shipped (obs_home.go)
+	Tab        string       // the Overview's open tab: needs, look, activity or results
+	Rail       *obsRail     // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
 	Transcript *Transcript // the session page's transcript
@@ -893,6 +894,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.TermsNote = rd.notice()
 		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
+		s.taskActions(w, req, p)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
