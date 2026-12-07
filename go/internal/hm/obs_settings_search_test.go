@@ -23,6 +23,13 @@ func TestSettingsSearchFormOnEveryPage(t *testing.T) {
 			if !form.MatchString(b) {
 				t.Errorf("/settings/%s (signed in %v) has no search form", tab[0], s != "")
 			}
+			// signed out, the search box is the only input: the read-only pages stay without editable controls
+			if s == "" && (tab[0] == "agents" || tab[0] == "review") {
+				if n := strings.Count(b, "<input"); n != 1 || !strings.Contains(b, `method="get" action="/settings/search"`) ||
+					!strings.Contains(b, `<input type="search" id="set-q" name="q"`) {
+					t.Errorf("/settings/%s signed out has %d inputs, want only the search box", tab[0], n)
+				}
+			}
 		}
 	}
 }

@@ -771,6 +771,16 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
   .skill-search input, .skill-search button.primary, .skill-author, .skill-more > summary { min-height:var(--row); }
 }
 
+/* Settings search: the GET form under the settings sub-nav and its result list. */
+.phead .set-search { flex-basis:100%; margin:0; }
+.set-search input { width:32ch; max-width:100%; min-width:0; }
+ol.set-hits { list-style:none; margin:var(--sp3) 0 0; padding:0; }
+ol.set-hits .src { white-space:normal; text-align:right; }
+@media (max-width:640px) {
+  .set-search input, .set-search button { min-height:var(--row); flex:1 1 auto; }
+  ol.set-hits .src { text-align:left; }
+}
+
 /* Run history links in Tasks, Goals, Home and the task session list. */
 .trace-link { display:block; margin-top:var(--sp2); }
 .trace-link a, .steps .go a { display:inline-flex; align-items:center; min-height:var(--sp5); }
@@ -791,13 +801,3 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
 .range-error { grid-column:1 / -1; margin:0; }
 .range-note { color:var(--text-2); margin:0 0 var(--sp4); }
 @media (max-width:640px) { .range-presets a, details.filters input[type="date"] { min-height:36px; } }
-
-/* Settings search: the GET form under the settings sub-nav and its result list. */
-.phead .set-search { flex-basis:100%; margin:0; }
-.set-search input { width:32ch; max-width:100%; min-width:0; }
-ol.set-hits { list-style:none; margin:var(--sp3) 0 0; padding:0; }
-ol.set-hits .src { white-space:normal; text-align:right; }
-@media (max-width:640px) {
-  .set-search input, .set-search button { min-height:var(--row); flex:1 1 auto; }
-  ol.set-hits .src { text-align:left; }
-}
