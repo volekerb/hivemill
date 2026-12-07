@@ -98,6 +98,33 @@ func TestBossMerge(t *testing.T) {
 		}
 		merged(t, c, run, c.approved)
 	})
+	t.Run("refresh limit hold of a passed T3 run merges at once", func(t *testing.T) {
+		c := newLimitHold(t)
+		c.run.MergeHold = "refresh limit reached (4 successful refreshes); the owner merges"
+		putRuns(t, c.s, c.run)
+		run, err := bossMerge(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.TierApproved != c.approved || strings.HasSuffix(run.MergeHold, "tier T3 is above "+MaxMechTier+"; the owner merges") {
+			t.Fatalf("state %s, hold %q, tier approved %q", run.State, run.MergeHold, run.TierApproved)
+		}
+	})
+	t.Run("merge confirmed by a later pass keeps the owner's words", func(t *testing.T) {
+		for name, car := range map[string]*trainCar{"runner": {}, "another hand": nil} {
+			c := newLimitHold(t)
+			c.run.State, c.run.OwnerMerge, c.run.Car = Merging, "approved, merge it", car
+			c.r.Tools.GH("", "pr", "merge") // the fake PR now reads MERGED
+			c.r.Merge(c.run)
+			want := 0
+			if car != nil {
+				want = 1
+			}
+			if ev := c.events(t, "run.merged"); c.run.State != Merged || len(ev) != want {
+				t.Fatalf("%s: state %s, hold %q, events %+v", name, c.run.State, c.run.MergeHold, ev)
+			}
+		}
+	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
 		c := newLimitHold(t)
 		c.mainCommit(t, "go/internal/guard/zz_test.go", "package guard\n\n// main changed the file the PR deletes\n")

@@ -14,9 +14,9 @@ const ownerViaBoss = "owner (via boss)"
 
 var (
 	// a "no", a condition or a question anywhere in the message: it is not a plain request to merge
-	mergeDoubtRe = regexp.MustCompile(`(?i)\?|n['’]t\b|\b(not|no|never|dont|cannot|cant|wont|wait|stop|before|until|unless|after|if|later|hold (off|on))\b`)
+	mergeDoubtRe = regexp.MustCompile(`(?i)\?|n['’]t\b|\b(not|no|never|dont|cannot|cant|wont|wait|stop|before|until|unless|after|if|later|once|when|except|skip|reject|keep)\b|\bhold\s+(?:off\b|on\b|back\b|it\b|that\b|this\b|them\b|#?\d|T-)`)
 	taskNameRe   = regexp.MustCompile(`(?i)\bT-\d+\b`)
-	numberRefRe  = regexp.MustCompile(`(?i)(?:#|\b(?:pr|question|merge|approved?|ship)\s+#?)(\d+)\b`)
+	numberRe     = regexp.MustCompile(`\b\d+\b`)
 )
 
 // OwnerMergeWords says why the owner's message does not ask to merge this task ("" = it does). It reads the whole
@@ -34,32 +34,36 @@ func (r *Runner) OwnerMergeWords(task string) string {
 	if m := mergeDoubtRe.FindString(text); m != "" {
 		return fmt.Sprintf("the message they come from has %q: a no, a condition or a question", m)
 	}
-	names := taskNameRe.FindAllString(text, -1)
-	if len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, task) }) {
-		return "the message names " + strings.Join(names, ", ") + ", not " + task
+	// one message, one target: every task and number it names must be this task's, or "merge A, hold B" would merge B
+	for _, n := range taskNameRe.FindAllString(text, -1) {
+		if !strings.EqualFold(n, task) {
+			return "the message names " + n + ", not only " + task
+		}
 	}
-	refs := numberRefRe.FindAllStringSubmatch(text, -1)
-	if len(refs) == 0 || len(names) > 0 {
+	numbers := numberRe.FindAllString(taskNameRe.ReplaceAllString(text, " "), -1)
+	if len(numbers) == 0 {
 		return ""
 	}
-	var own []string // the numbers that mean this task: its PR and its held questions
+	var own []string // the numbers that mean this task: its PR and its held questions, answered ones too
 	if run, err := r.Store.Run(task); err == nil && run != nil {
 		own = append(own, path.Base(run.PRURL))
 	}
 	if s, err := r.sq(); err == nil {
-		asks, _ := s.Asks("open")
-		for _, a := range asks {
-			if strings.HasPrefix(a.Ref, "held:"+task+":") {
-				own = append(own, strconv.FormatInt(int64(a.ID), 10))
+		for _, status := range []string{"open", "answered"} {
+			asks, _ := s.Asks(status)
+			for _, a := range asks {
+				if strings.Contains(a.Ref, "held:"+task+":") {
+					own = append(own, strconv.FormatInt(int64(a.ID), 10))
+				}
 			}
 		}
 	}
-	for _, m := range refs {
-		if slices.Contains(own, m[1]) {
-			return ""
+	for _, n := range numbers {
+		if !slices.Contains(own, n) {
+			return "the message names number " + n + ", which is neither the PR nor a held question of " + task
 		}
 	}
-	return "the message names number " + refs[0][1] + ", which is neither the PR nor an open question of " + task
+	return ""
 }
 
 // OwnerMergeTask is the boss's `hivemill merge T --owner-words`: the owner approves a held run and the runner merges it
@@ -170,17 +174,18 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
 		run.Head, run.JudgeHead = head, head
 	}
 	run.Refreshes = 0 // the owner asks again: a run held at the refresh limit gets new refreshes
-	if verdict == "fail" {
-		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
-	}
 	hold := run.MergeHold
 	if verdict == "pass" && !tierHoldReason(run.MergeHold) && !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		// the judge passed it and something passing held it: no question to answer
+		run.TierApproved = head // the command approves the merge: the tier does not ask a second time
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
 		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", "the hold was approved by the "+ownerViaBoss+": "+hold)
 		_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL}})
 		return r.Store.PutRun(run)
+	}
+	if verdict == "fail" {
+		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
 	}
 	s, err := r.sq()
 	if err != nil {
