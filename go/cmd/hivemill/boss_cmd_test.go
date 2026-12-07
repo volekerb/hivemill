@@ -81,6 +81,10 @@ func TestBossOwnerWordsBoundToCommand(t *testing.T) {
 		{[]string{"task", "requeue", "T-0001"}, "requeue T-0001", true},
 		{[]string{"config", "max_seven_day_pct", "90"}, "please resume the factory", false},
 		{[]string{"config", "max_seven_day_pct", "90"}, "set the weekly cap to 90", true},
+		{[]string{"project", "gate", "app"}, "investigate why the app is slow", false},
+		{[]string{"project", "gate", "app"}, "the gate makes me happy", false},
+		{[]string{"project", "gate", "app"}, "change the gate of app-web", false},
+		{[]string{"project", "gate", "app"}, "Change the gate of app.", true},
 	} {
 		if got := ownerWordsFit(c.args, c.words) == ""; got != c.ok {
 			t.Errorf("%v %q: fit %v, want %v", c.args, c.words, got, c.ok)

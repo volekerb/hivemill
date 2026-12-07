@@ -118,6 +118,7 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
+	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -132,8 +133,9 @@ func ownerWordsFit(args []string, words string) string {
 	case "task":
 		ok = requeueWordsRe.MatchString(words)
 	case "project":
-		low := strings.ToLower(words)
-		ok = len(args) >= 3 && strings.Contains(low, "gate") && strings.Contains(low, strings.ToLower(args[2]))
+		// whole words: "investigate" asks for no gate, and "app" is not in "happy"
+		ok = len(args) >= 3 && gateWordsRe.MatchString(words) &&
+			regexp.MustCompile(`(?i)(^|[^\w-])`+regexp.QuoteMeta(args[2])+`($|[^\w-])`).MatchString(words)
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
@@ -180,6 +182,9 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 		}
 	}
 	cmd := strings.Join(args[:min(2, len(args))], " ")
+	if need != "" && args[0] == "project" {
+		cmd = strings.Join(args, " ") // the owner must see which project and what its gate becomes
+	}
 	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
 	if need != "" { // ask answer alerts by itself
 		if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {

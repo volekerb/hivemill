@@ -70,7 +70,8 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 
 // SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with
 // the old and new value. The gate is a merge key: an agent needs the owner's words. An empty gate is refused, so a
-// ci_gate none project never loses its only CI. prGate reports that PR heads run pr_gate_cmd instead of the new value.
+// ci_gate none project never loses its only CI. prGate reports that PR heads of a ci_gate none
+// project run pr_gate_cmd instead of the new value.
 func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
 	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
 		return false, fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
@@ -87,6 +88,11 @@ func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
 		return false, err
 	}
 	defer tx.Rollback()
+	// Write first: a transaction that reads and then writes fails at once, without busy_timeout, when the daemon
+	// commits in between.
+	if _, err := tx.Exec(`UPDATE projects SET gate_cmd=gate_cmd WHERE id=?`, project); err != nil {
+		return false, err
+	}
 	var old string
 	if err := tx.QueryRow(`SELECT gate_cmd FROM projects WHERE id=?`, project).Scan(&old); errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("%w: no project %s (`hivemill project add`)", ErrRefused, project)
@@ -103,7 +109,7 @@ func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
 		return false, fmt.Errorf("the gate of %s changed, but its event was not written: %w", project, err)
 	}
 	pr, _, err := r.readPRGate(project)
-	return err == nil && pr != cmd, nil
+	return err == nil && pr != cmd && r.ciNone(project), nil
 }
 
 // runProjectGate runs the gate command with bash in the clone (the environment without Claude or GitHub tokens) and

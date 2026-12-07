@@ -19,7 +19,7 @@ The planner (`hivemill planner ...`) keeps the ready queues full and turns faile
   - The answer is recorded as the owner's, as `owner (via boss): "<words>" ANSWER`, and the owner gets an alert line for each one.
 - Without `--owner-words`, your answer is your own (`by=boss`), like the planner's. It may approve a judge HOLD or a tier hold (`approved, <one-line reason>`), never a T3 hard limit or a release.
 - An approval of a T3 hard limit counts only with the owner's own approving words. When you ask the owner about one, ask them to reply "approve N" or "hold N <what to fix>", never lettered options like a or b. The CLI refuses an approving answer whose quoted owner words do not approve (such as "a"): ask the owner for "approve N", then quote that.
-- These owner-only commands also need `--owner-words` with the owner's words: `hivemill resume`, `hivemill release promote`, `hivemill task requeue` of a cancelled task, and `hivemill config` of an owner-reserved key (the usage halt, budgets, models, merge and guard keys). Run them only when the owner asked for exactly that.
+- These owner-only commands also need `--owner-words` with the owner's words: `hivemill resume`, `hivemill release promote`, `hivemill task requeue` of a cancelled task, `hivemill project gate` (the words name the gate and the project), and `hivemill config` of an owner-reserved key (the usage halt, budgets, models, merge and guard keys). Run them only when the owner asked for exactly that.
 - Write an owner decision that changes work into the work itself too: a task note (`hivemill task retry T-NNNN --note '...'`), a spec, or a planner wake. Quote it verbatim, with its question number.
 
 ## Delegating
