@@ -262,12 +262,21 @@ func (r *Runner) startCIJob(j *ciJob) error {
 			return fail("%v", err)
 		}
 	default:
-		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(jobEnv(), time.Duration(j.LimitS)*time.Second),
+		env, run := jobEnv(), (*Run)(nil)
+		if j.Main == "" { // a run's job carries its marker; its session (its own group) is reaped when the run ends
+			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil {
+				run, env = stored, r.markEnv(stored, env)
+			}
+		}
+		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)
 		if err != nil {
 			return fail("%v", err)
 		}
 		j.PID = pid
+		if run != nil {
+			_ = recordGroup(r.procFile(run.Task), pid)
+		}
 	}
 	return nil
 }

@@ -633,4 +633,5 @@ func (r *Runner) endHeld(run *Run) {
 	if err := r.Store.PutRun(run); err != nil {
 		r.printf("%s: %v\n", run.Task, err)
 	}
+	r.reapRun(run, "cancelled")
 }

@@ -94,6 +94,8 @@ var Defaults = map[string]string{
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
 	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
+	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
+	"proc_reap_grace_s": "10",
 }
 
 // DefaultKeys returns the config keys, sorted.

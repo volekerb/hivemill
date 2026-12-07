@@ -448,7 +448,7 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 // taskEnv is the environment of a task session, started or relaunched: the noreply identity, the scrub terms and,
 // for a run that continues the branch of an older task, that task for the guard's push pin.
 func (r *Runner) taskEnv(run *Run) map[string]string {
-	env := map[string]string{}
+	env := map[string]string{runMarkerVar: runMarker(run)} // reap.go: what the session starts carries its run
 	if old := r.continuedTask(run); old != "" {
 		env[guard.PushTaskVar] = old
 	}
@@ -468,6 +468,9 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	env := r.taskEnv(run)
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
+	}
+	if run.Machine == "" && os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
+		_ = writeFile(r.procFile(run.Task), "", 0o600)
 	}
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
@@ -674,6 +677,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	_ = r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
 	r.repointRefiles()      // after the save: it reads the run state
 	r.closeSessions(run)
+	r.reapRun(run, "failed")
 }
 
 // resume sends text to the same task session and starts a new round. A session whose pane has closed is relaunched by
@@ -798,6 +802,7 @@ func (r *Runner) pass(only string, startNew bool) error {
 			r.printf("hivemill: %v\n", err)
 		}
 		r.pushGuardExports(time.Now())
+		r.reapEnded("ended")            // a run ended by a path that did not reap it
 		defer r.removeRemoteWorktrees() // after the runs advanced: an ended one gives its worktree back
 	}
 	list, ok := Terminals(r.Tools)
@@ -1138,7 +1143,9 @@ func (r *Runner) Stop(task string) error {
 	r.endSessions(run)
 	_ = r.Log.Emit("task.cancelled", run, Event{})
 	_ = r.Store.TaskStatus(task, "todo", "")
-	return r.Store.PutRun(run)
+	err = r.Store.PutRun(run)
+	r.reapRun(run, "cancelled")
+	return err
 }
 
 // Status prints one line per run.

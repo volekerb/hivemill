@@ -712,6 +712,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
+	r.reapRun(run, "merged")
 	r.closeSuperseded(run)
 	r.GoalCheck(run)
 }

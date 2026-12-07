@@ -282,6 +282,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
 	if err := r.WriteGuardExport(time.Now()); err != nil { // at start, even when another process holds the pass lock
 		r.printf("guard export: %v\n", err)
