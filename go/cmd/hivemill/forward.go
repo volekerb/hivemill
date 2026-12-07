@@ -8,7 +8,7 @@ package main
 // A clone-mode machine (`hivemill machine add --mode clone`) shares no home, so its file has two more lines, `clone` and
 // the coordinator's factory home: a forwarded call then runs in the coordinator's $HOME with that FACTORY_HOME.
 // `hivemill local ...` never forwards: it is what the coordinator asks of the worker itself; nor do the DB-free
-// subcommands of runsHere.
+// subcommands of runsHere, nor `--version`, which must name this executable's build.
 
 import (
 	"context"

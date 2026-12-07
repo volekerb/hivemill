@@ -66,6 +66,7 @@ func TestVersionDoesNotOpenFactory(t *testing.T) {
 // TestVersionIgnoresCheckoutHead builds the real binary and runs it inside a git
 // repository whose HEAD differs: --version must name the build revision only.
 func TestVersionIgnoresCheckoutHead(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
@@ -81,7 +82,16 @@ func TestVersionIgnoresCheckoutHead(t *testing.T) {
 	build := exec.Command(goBin, "build", "-o", bin, ".")
 	build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+		if !strings.Contains(string(out), "VCS") {
+			t.Fatalf("go build: %v\n%s", err, out)
+		}
+		// Git cannot read this checkout (ownership, missing common dir): build without
+		// VCS stamping; the binary must then say "(git unknown)".
+		build = exec.Command(goBin, "build", "-buildvcs=false", "-o", bin, ".")
+		build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("go build -buildvcs=false: %v\n%s", err, out)
+		}
 	}
 	meta, err := exec.Command(goBin, "version", "-m", bin).CombinedOutput()
 	if err != nil {
