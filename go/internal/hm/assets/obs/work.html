@@ -1,7 +1,7 @@
 {{/* Work: the Tasks page, the Goals page and a goal's page (obs_tasks.go, obs_goals.go). Design: docs/design/obs-ui.md. */}}
 {{define "work-tasks"}}{{with .TasksPg}}
 {{if or .Any .Filtered}}<div class="phead"><p>{{if eq .Sort "updated"}}{{if .Desc}}Latest{{else}}Oldest{{end}} activity first.{{else}}Tasks grouped by state, sorted by the selected column.{{end}} Open prompts and actions for any started task, or narrow the list with filters and search.</p></div>{{end}}
-{{if not .Any}}<div class="empty-box"><b>No task yet</b><span>Tasks are filed in the terminal or by the planner. Register a project, write its first goal and task, then check it before starting work.</span>{{template "setup-guide-link"}}</div>
+{{if not .Any}}<div class="empty-box"><b>No task yet</b><p>Tasks are filed in the terminal or by the planner. Register a project, write its first goal and task, then check it before starting work.</p>{{template "setup-guide-link"}}</div>
 {{else}}<div class="fbar">
 {{range .Chips}}<a class="chip{{if and .Tone (not .On)}} {{.Tone}}{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>
 {{end}}<form method="get" action="/tasks" role="search" aria-label="Search tasks">{{range .Search}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
@@ -46,7 +46,7 @@
 
 {{define "work-goals"}}{{with .GoalsPg}}
 <div class="phead">{{if or .Any .Show $.PFilter $.F.Machine $.F.Harness $.RangeOn}}<p>Each goal with how far it has got, what it cost, and whether it waits for you. Goals that wait for you come first.</p>{{end}}<div class="acts"><a class="btn" href="{{.TasksHref}}">All tasks</a></div></div>
-{{if not .Any}}<div class="empty-box"><b>No goal yet</b><span>Goals are filed in the terminal. The setup guide takes you from a registered project to a first goal and task with checked acceptance criteria.</span>{{template "setup-guide-link"}}</div>
+{{if not .Any}}<div class="empty-box"><b>No goal yet</b><p>Goals are filed in the terminal. The setup guide takes you from a registered project to a first goal and task with checked acceptance criteria.</p>{{template "setup-guide-link"}}</div>
 {{else}}<div class="fbar">{{range .Chips}}<a class="chip{{if and .Tone (not .On)}} {{.Tone}}{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>
 {{end}}</div>
 {{if .ShowOpen}}<section class="panel" aria-labelledby="goals-open"><div class="ph"><h2 id="goals-open">Open goals</h2><span class="n">{{len .Open}}</span></div>
