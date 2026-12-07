@@ -30,7 +30,31 @@ import (
 // cmdGuard is `hivemill guard --home DIR (--role ROLE | --hq) ...`: the PreToolUse hook of a standalone home's
 // sessions (guard.HookMain, the code of the Go worker-guard binary), with DIR added to the guard's live homes. Exit 0
 // allows, 2 blocks; a bad call blocks.
-func cmdGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+//
+// Every blocked verdict exits non-zero, also when the guard is run by hand (T-2332). The Cursor adapter mode answers a
+// beforeShellExecution deny with exit 0 (Cursor reads the JSON answer); `hivemill guard` is never Cursor's hook (that
+// is roles/hooks/cursor-guard-adapter and the worker-guard binary), so a deny answer here exits 2, the answer unchanged.
+func cmdGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var out bytes.Buffer
+	code := runGuard(args, stdin, &out, stderr)
+	if code == 0 && cursorDeny(out.Bytes()) {
+		fmt.Fprintln(stderr, "hivemill guard: blocked (the Cursor answer is a deny); exit 2")
+		code = 2
+	}
+	_, _ = stdout.Write(out.Bytes())
+	return code
+}
+
+// cursorDeny is true for a Cursor adapter answer that denies the call.
+func cursorDeny(out []byte) bool {
+	var answer struct {
+		Permission string `json:"permission"`
+	}
+	return json.Unmarshal(bytes.TrimSpace(out), &answer) == nil && answer.Permission == "deny"
+}
+
+// runGuard is the guard run of cmdGuard, its output written to stdout as it is.
+func runGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if p := recover(); p != nil {
 			fmt.Fprintf(stderr, "hivemill guard: internal error: %v; blocking\n", p)
