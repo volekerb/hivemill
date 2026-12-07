@@ -503,3 +503,24 @@ func TestTaskDependsOnGoal(t *testing.T) {
 		t.Errorf("blocked by a cancelled goal: %q", out)
 	}
 }
+
+func TestTaskDependsCycleThroughGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001", "--depends", "G-002")...)
+	for _, dep := range []string{"G-001", "T-0001"} {
+		if code, _, errs := c.run("", add("G-002", "--depends", dep)...); code != 3 || !strings.Contains(errs, "could never start") {
+			t.Errorf("add --depends %s: exit %d %q", dep, code, errs)
+		}
+	}
+	c.ok(add("G-002")...)
+	if code, _, errs := c.run("", "task", "update", "T-0002", "--depends", "G-001"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update: exit %d %q", code, errs)
+	}
+}
