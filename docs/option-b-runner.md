@@ -206,7 +206,7 @@ Agents other than the director, the boss and the planner may only run `task lint
 
 ### Other runners
 
-`hivemill run status --peers [--json]` shows what the runners listed in `obs_peers` have open, so the planner and the boss can check there before asking the owner. For each peer it prints the label, reachable or the error, the run counts, the planner state with its pending wake reasons, and the open questions, held, failed and stuck rows with their text. It only reads the peer's `/api/obs/v1/summary` and changes nothing on either side.
+`hivemill run status --peers [--json]` shows what the runners listed in `obs_peers` have open, so the planner can check there before asking the owner. A peer that never answered is `Factory N`, the Nth `obs_peers` entry. For each peer it prints the label, reachable or the error, the run counts, the planner state with its pending wake reasons, and the open questions, held, failed and stuck rows with their text. It only reads the peer's `/api/obs/v1/summary` and changes nothing on either side.
 
 It needs the other runner's obs page reachable from this machine, with `obs_peers` set to its URL. Opening an obs port between machines, or a tunnel, is an owner decision. With no peer configured or reachable the command just says so.
 

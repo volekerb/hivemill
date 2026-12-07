@@ -34,7 +34,7 @@ func summaryPeer(t *testing.T, other *atomic.Int32) string {
 		NeedsYou: []hm.Need{
 			{Kind: "question", Ask: 7, Project: "www", Task: "T-0001", Text: "merge or fix?\x1b[31m first", AgeSec: 7200},
 			{Kind: "held", Project: "www", Task: "T-0002", Text: "the judge says hold"},
-			{Kind: "failed", Task: "T-0003", Text: "tests failed"},
+			{Kind: "failed", Task: "T-0003", Text: "tests failed " + strings.Repeat("x", 387)},
 			{Kind: "system", Text: "the planner is off"},
 		}}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -67,6 +67,7 @@ func TestPeersStatusPrintsAGoodAndADownPeer(t *testing.T) {
 		"held [www T-0002]",
 		"the judge says hold",
 		"tests failed",
+		"x [cut by the peer]\n",
 		"2 more not listed by the peer",
 		"Factory 2: error: unreachable\n",
 	} {

@@ -91,7 +91,11 @@ func printPeer(w io.Writer, p peerStatus) {
 		if where := strings.TrimSpace(n.Project + " " + n.Task); where != "" {
 			head += " [" + oneLine(where, 80) + "]"
 		}
-		fmt.Fprintf(w, "    %s %s: %s\n", head, hm.Age(n.AgeSec), oneLine(n.Text, 600))
+		text := oneLine(n.Text, 600)
+		if hm.NeedCut(n.Text) {
+			text += " [cut by the peer]"
+		}
+		fmt.Fprintf(w, "    %s %s: %s\n", head, hm.Age(n.AgeSec), text)
 	}
 	if more := total - len(p.NeedsYou); more > 0 {
 		fmt.Fprintf(w, "    %d more not listed by the peer\n", more)
