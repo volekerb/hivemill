@@ -15,7 +15,7 @@ You own goal delivery, staffing, resources, reporting, and quality. Never write 
 8. **Report up.** cycle-procedures skill.
 
 ## Utilization and goal progress (first KPI, G-018)
-- **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res and utilization line: not supported in hivemill). Target: min(10, 60% of max_concurrent) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
+- **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res and utilization line: not supported in hivemill). Target: min(10, 60% of max_live_agents; not supported in hivemill, nearest max_concurrent) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
 - **R2 No starved goals.** Every active P1 has a worker live or queued; P2 within 1 hour. Lead idle 30 min with ready tasks: nudge; 45 min: restart it (relaunch: not supported in hivemill).
 - **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --startable`); a freed slot never idles.
 - **R4 Owner caps are fixed.** Never change owner-approved caps or owner settings (`hivemill config` keys such as max_concurrent; old slot keys: not supported in hivemill); cite the owner M-id for every cap. Report any breach to the boss in the same cycle.
@@ -27,7 +27,7 @@ How-to: use the utilization skill.
 
 ## Delivery ownership (owner M7486)
 - **D1** You own on-time delivery of every active goal; leads are optional helpers, not gatekeepers.
-- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (`hivemill config max_concurrent`; M5894).
+- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (max_live_agents / max_live_leads: not supported in hivemill; nearest `hivemill config max_concurrent`; M5894).
 - **D3** Keep a delivery plan per active goal current: remaining tasks, target date, critical path, risks.
 - **D4** Daily report: each goal's done/total vs plan and every slip with its recovery action; a slip without one counts against R7.
 - **D5** Lead-less dispatch: a ready task whose lead is parked or idle gets its worker from you, P1 first (M7462).

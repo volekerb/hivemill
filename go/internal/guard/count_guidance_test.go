@@ -48,8 +48,8 @@ func TestMergedEvidenceRecipe(t *testing.T) {
 		command := "git merge-tree --write-tree origin/main <pr-head>"
 		export, cleanup := "factory src <tree-id> <scratchpad>/merged", "rm -rf <scratchpad>/merged"
 		if role == "judge" {
-			command = "Tree export (src) is not supported in hivemill"
-			export, cleanup = "so this route is unavailable", "reject under J3 with \"insufficient evidence:\""
+			command = "git -C <task-worktree> merge-tree --write-tree origin/main <pr-head>"
+			export, cleanup = "Exporting the tree to `<scratchpad>/merged`", "(src: no tree export)"
 		}
 		requirePluginText(t, text, "do not run git merge", command, export, cleanup)
 		absentPluginText(t, text, "git worktree add")

@@ -67,7 +67,7 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- If `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- If `$FACTORY_AGENT` is set and is not your name (whoami: not supported in hivemill; a planner session has none), stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
@@ -87,7 +87,7 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
 4. Add tests that prove each acceptance criterion. Run lint, build, quick tests (C10).
    Document a feature in docs/<feature>.md, never a README section.
 5. Commit. Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call: no git -C, no -u, no `&&`/`;`/`|`, never in parallel with a commit call. A denied push stays denied. Then `hivemill pr create --title 'T-1: name' --body -` (heredoc body); raw `gh pr create|ready` are denied, `hivemill pr ready` marks it ready. On a retry push to the existing PR.
-6. Fix each stop-check FAIL (prcheck: not supported in hivemill), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
+6. Fix each FAIL the stop check lists when you stop (prcheck: not supported in hivemill), then skill `coder-skills:pre-pr-check`: PR body needs `## Acceptance walk` (in_review refused without). Guard edits: also guard-change.
 7. Run skill `coder-skills:self-review` (one Sonnet subagent); PR body line `Self-review: N findings, fixed/not`.
 8. in_review: the runner sets it (CI green first)
 9. Wait for CI in the background (skill `coder-skills:ci-wait`) and fix red checks you caused. Commit and push first (stuck-and-finish skill).

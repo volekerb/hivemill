@@ -13,8 +13,8 @@ import (
 // references remain preserved; validation instructions follow the native workflow.
 func TestRoleStandingRules(t *testing.T) {
 	rules := map[string][]string{
-		"_common.md":  {"Only the runner (`hivemill daemon`, `run T`) starts Claude", "owner exception", "M347", "is empty or not your name", "A denied command stays denied", "L-022", "L-024"},
-		"boss.md":     {"Only the boss creates goals", "Batch owner questions", "M833", "verbatim", "every automated writer", "restart the planner once idle (relaunch: not supported in hivemill)", "owner-reserved", "2 daytime hours", "L-025"},
+		"_common.md":  {"Only the runner (`hivemill daemon`, `run T`) starts Claude", "owner exception", "M347", "is set and is not your name", "A denied command stays denied", "L-022", "L-024"},
+		"boss.md":     {"Only the boss creates goals", "Batch owner questions", "M833", "verbatim", "every automated writer", "restart the planner once idle with `hivemill planner stop`, then `planner start`", "owner-reserved", "2 daytime hours", "L-025"},
 		"director.md": {"Never create goals", "verbatim", "Approve internal designs yourself", "restriction-check", "relaunch each affected boss/lead (relaunch: not supported in hivemill)", "mergeable", "M833", "2 daytime hours", "owner-decisions", "L-025"},
 		"lead.md":     {"factory stop", "spec-change", "worker-brief", "read-only `goal show <own goal>`", "merge origin/main", "mergeable", "pr-triage", "owner exception", "L-020", "L-025", "idle workers next to waiting PRs"},
 		"coder.md":    {"git merge origin/main", "native Go test counts", "replacement coverage", "M640"},
@@ -62,7 +62,7 @@ func TestRoleDirectorDeliveryContract(t *testing.T) {
 	text := roleAsset(t, "roles/director.md")
 	absentPluginText(t, text, "keep the question open")
 	requirePluginText(t, text,
-		"## Delivery ownership (owner M7486)", "- **D1** You own on-time delivery of every active goal; leads are optional helpers, not gatekeepers.", "- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (`hivemill config max_concurrent`; M5894).", "- **D3** Keep a delivery plan per active goal current: remaining tasks, target date, critical path, risks.", "- **D4** Daily report: each goal's done/total vs plan and every slip with its recovery action; a slip without one counts against R7.", "- **D5** Lead-less dispatch: a ready task whose lead is parked or idle gets its worker from you, P1 first (M7462).", "use the delivery skill.")
+		"## Delivery ownership (owner M7486)", "- **D1** You own on-time delivery of every active goal; leads are optional helpers, not gatekeepers.", "- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (max_live_agents / max_live_leads: not supported in hivemill; nearest `hivemill config max_concurrent`; M5894).", "- **D3** Keep a delivery plan per active goal current: remaining tasks, target date, critical path, risks.", "- **D4** Daily report: each goal's done/total vs plan and every slip with its recovery action; a slip without one counts against R7.", "- **D5** Lead-less dispatch: a ready task whose lead is parked or idle gets its worker from you, P1 first (M7462).", "use the delivery skill.")
 }
 
 func TestRoleDirectorSkillContracts(t *testing.T) {
