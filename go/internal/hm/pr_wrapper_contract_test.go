@@ -153,7 +153,11 @@ func TestPRWrapperIgnoresEnvironmentTargets(t *testing.T) {
 	t.Setenv("GH_HOST", "other.invalid")
 	t.Setenv("FACTORY_TASK", "T-9999")
 	called := false
+	deadlineGH := r.Tools.GH // fails once the contract deadline has passed
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if code, _, stderr := deadlineGH(""); code != 0 {
+			return code, "", stderr
+		}
 		called = true
 		if os.Getenv("GH_REPO") != "" || os.Getenv("GH_HOST") != "" || strings.Join(args, " ") != "pr ready factory/t-0001 --repo zz-test/www" {
 			t.Fatalf("target override survived: %v", args)
@@ -230,7 +234,12 @@ func TestPRWrapperDeadlineFailsBlockingSetup(t *testing.T) {
 		start := time.Now()
 		ctx, stop := watchDeadline(name, 50*time.Millisecond, time.Minute,
 			func(m string) { deadline <- m }, func(m string) { stuck <- m })
-		<-ctx.Done() // a fake setup that blocks until the deadline cancels it
+		select {
+		case <-ctx.Done(): // a fake setup that blocks until the deadline cancels it
+		case <-time.After(5 * time.Second):
+			stop()
+			t.Fatal("deadline never cancelled the setup context")
+		}
 		stop()
 		if took := time.Since(start); took > 5*time.Second {
 			t.Fatalf("blocking setup held the test for %s", took)
