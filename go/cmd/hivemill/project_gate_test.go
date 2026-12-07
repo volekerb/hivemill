@@ -189,3 +189,38 @@ func TestProjectGateAlertOmitsPayload(t *testing.T) {
 		t.Fatalf("gate payload changed: %q", got)
 	}
 }
+
+// `project checks` sets and clears a project's required checks from the owner's shell; an agent is refused.
+func TestProjectChecksSetsAndClears(t *testing.T) {
+	c, home, _ := gateHome(t)
+	c.ok("project", "checks", "www", "--check", "make build", "--check", "make bot-build")
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cmds := func() string {
+		var s string
+		if err := db.QueryRow(`SELECT required_cmds FROM projects WHERE id='www'`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := cmds(); got != "make build\nmake bot-build" {
+		t.Fatalf("checks %q", got)
+	}
+	for _, args := range [][]string{{"project", "checks", "www"}, {"project", "checks", "www", "--clear", "--check", "x"}, {"project", "checks", "nope", "--check", "x"}} {
+		if code, _, _ := c.run("", args...); code == 0 {
+			t.Errorf("%v: accepted", args)
+		}
+	}
+	t.Setenv("FACTORY_AGENT", "claude-task-t-0001")
+	if code, _, errs := c.run("", "project", "checks", "www", "--clear"); code == 0 || !strings.Contains(errs, "owner") {
+		t.Errorf("an agent clears the checks: %d %q", code, errs)
+	}
+	t.Setenv("FACTORY_AGENT", "")
+	c.ok("project", "checks", "www", "--clear")
+	if got := cmds(); got != "" {
+		t.Errorf("cleared checks %q", got)
+	}
+}

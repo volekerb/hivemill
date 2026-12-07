@@ -59,6 +59,8 @@ func testRunner(t *testing.T, actor string) (*Runner, *SQLite) {
 				return 0, " M index.html", ""
 			case "rev-parse":
 				return 0, strings.Repeat("a", 40), ""
+			case "show": // like git for a file the base branch lacks: no required-checks file
+				return 128, "", "fatal: path '" + requiredChecksFile + "' does not exist in '" + args[len(args)-1] + "'"
 			}
 			return 1, "", "no"
 		},

@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task, a project's gate command and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -104,8 +104,8 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 			}
 		}
 	case "project":
-		if len(args) > 2 && args[1] == "gate" {
-			return "project gate " + args[2]
+		if len(args) > 2 && (args[1] == "gate" || args[1] == "checks") {
+			return "project " + args[1] + " " + args[2]
 		}
 	case "config":
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
@@ -119,6 +119,7 @@ var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
+	checksWordsRe  = regexp.MustCompile(`(?i)\bchecks?\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -142,7 +143,11 @@ func ownerWordsFit(args []string, words string) string {
 			for cut := idRe.ReplaceAllString(rest, " "); cut != rest; cut = idRe.ReplaceAllString(rest, " ") {
 				rest = cut // a match eats the separator after it, so ids side by side need another pass
 			}
-			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
+			wordsRe := gateWordsRe
+			if args[1] == "checks" {
+				wordsRe = checksWordsRe
+			}
+			ok = idRe.MatchString(words) && wordsRe.MatchString(rest)
 		}
 	case "config":
 		low := strings.ToLower(words)
@@ -151,7 +156,7 @@ func ownerWordsFit(args []string, words string) string {
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs

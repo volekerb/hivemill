@@ -180,6 +180,7 @@ func (r *Runner) Packet(run *Run) (string, error) {
 		}
 		fmt.Fprintf(&b, "%d. %s\n   proof %s: %s%s\n   re-run: %s (%s)\n", c.ID, c.Text, c.Kind, c.Proof, exp, res, or(x.Note, "-"))
 	}
+	b.WriteString(r.requiredSection(run, g))
 	b.WriteString("\n## Review findings and resolutions\n")
 	if len(g.Findings) == 0 {
 		b.WriteString("- none reported\n")
@@ -244,10 +245,15 @@ func or(a, b string) string {
 	return a
 }
 
-// StartJudge launches a fresh, read-only judge session on the run's PR.
+// StartJudge launches a fresh, read-only judge session on the run's PR. It refuses a head that lacks a passing
+// record of a required check of the project.
 func (r *Runner) StartJudge(run *Run) error {
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
+	// a head without a passing record of every required check never reaches the judge
+	if err := r.judgeRequiredChecks(run); err != nil {
+		return err
+	}
 	packet, err := r.Packet(run)
 	if err != nil {
 		return err

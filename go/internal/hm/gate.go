@@ -65,6 +65,7 @@ type GateRecord struct {
 	Checks      map[string]string `json:"checks"`
 	Findings    []Finding         `json:"findings"`
 	Reruns      []Rerun           `json:"reruns"`
+	Required    []RequiredRun     `json:"required,omitempty"` // the project's required checks, run on Head (required_checks.go)
 	TestsBase   int               `json:"tests_base"`
 	TestsHead   int               `json:"tests_head"`
 	Problems    []string          `json:"problems"`
@@ -747,6 +748,17 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		}
 		ok, note = r.affectedAt(at, bin, wt, base)
 		add("affected", ok, note)
+	}
+	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes
+	if checks, src, err := r.RequiredChecks(run); err != nil {
+		add("required", false, err.Error())
+	} else if len(checks) > 0 {
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir)
+		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
+			add("required", false, strings.Join(probs, "; "))
+		} else {
+			rec.Checks["required"] = fmt.Sprintf("%d required checks (%s) passed on %.12s", len(checks), src, rec.Head)
+		}
 	}
 	probs, findings, fhead := parseFindings(at.read(filepath.Join(wt, ".hivemill", "findings.json")))
 	rec.Findings = findings

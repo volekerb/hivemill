@@ -1,0 +1,256 @@
+package hm
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// A project's required checks are commands that must pass on every head before it may merge (a root build, a second
+// build of a bot ...). The project config holds them in projects.required_cmds (`hivemill project checks`, owner-
+// reserved like `project gate`); without that, a committed .hivemill/required-checks on the project's base branch
+// does, one command per line. The config wins when both exist. The gate runs each one itself on the run head, like the
+// cmd: proof reruns, and records one RequiredRun per check; a head without a passing record for every check never
+// passes the gate and never reaches the judge. A project with neither has no required checks.
+//
+// projects.required_checks is another thing: the GitHub CI check names a PR needs (merge.go).
+
+// requiredChecksFile is the repo file of required checks, read from the base branch so a task cannot drop its own.
+const requiredChecksFile = ".hivemill/required-checks"
+
+// RequiredRun is the gate's own run of one required check on one head.
+type RequiredRun struct {
+	Cmd  string `json:"cmd"`
+	Head string `json:"head"`
+	OK   *bool  `json:"ok"` // nil = not run
+	RC   int    `json:"rc"`
+	Note string `json:"note"`
+	Log  string `json:"log,omitempty"`
+}
+
+// errRequiredChecks starts the refusal of a judge whose head lacks a passing required-check record.
+var errRequiredChecks = errors.New("required checks")
+
+// parseRequiredChecks reads one command per line; blank lines and lines starting with # are skipped.
+func parseRequiredChecks(text string) []string {
+	var out []string
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		out = append(out, ln)
+	}
+	return out
+}
+
+// hasRequiredCmds reports whether the projects table has the required_cmds column.
+func hasRequiredCmds(db *sql.DB) (bool, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name='required_cmds'`).Scan(&n)
+	return n > 0, err
+}
+
+// addRequiredCmds adds projects.required_cmds (newline-separated commands, empty = none) when it is missing.
+func addRequiredCmds(db *sql.DB) error {
+	if ok, err := hasRequiredCmds(db); err != nil || ok {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN required_cmds TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
+	}
+	return err
+}
+
+// configRequiredChecks is the project config's list (nil when it sets none, or the DB has no column for it yet).
+func (r *Runner) configRequiredChecks(project string) ([]string, error) {
+	s, ok := r.Store.(*SQLite)
+	if !ok || project == "" {
+		return nil, nil
+	}
+	if have, err := hasRequiredCmds(s.db); err != nil || !have {
+		return nil, err
+	}
+	var text string
+	if err := s.db.QueryRow(`SELECT required_cmds FROM projects WHERE id=?`, project).Scan(&text); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return parseRequiredChecks(text), nil
+}
+
+// RequiredChecks is the list of required checks of run's project and where it comes from ("config", "repo file" or
+// "" for none). An error means the list could not be read: the callers fail closed on it.
+func (r *Runner) RequiredChecks(run *Run) ([]string, string, error) {
+	checks, err := r.configRequiredChecks(run.Project)
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot read the project's required checks: %w", err)
+	}
+	if len(checks) > 0 {
+		return checks, "config", nil
+	}
+	if run.Worktree == "" || run.Base == "" {
+		return nil, "", nil
+	}
+	rc, text, errs := r.at(run).git(run.Worktree, "show", "origin/"+run.Base+":"+requiredChecksFile)
+	if rc != 0 {
+		low := strings.ToLower(errs)
+		if strings.Contains(low, "does not exist") || strings.Contains(low, "exists on disk, but not in") {
+			return nil, "", nil
+		}
+		return nil, "", fmt.Errorf("cannot read %s on origin/%s: %s", requiredChecksFile, run.Base, firstLine(errs))
+	}
+	if checks = parseRequiredChecks(text); len(checks) > 0 {
+		return checks, "repo file", nil
+	}
+	return nil, "", nil
+}
+
+// runRequiredChecks runs every check with bash in the run's worktree at head (the environment without Claude or
+// GitHub tokens), each with the proof time limit, and logs its output to required-N.log.
+func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, logdir string) []RequiredRun {
+	var out []RequiredRun
+	for i, cmd := range checks {
+		rc, text := at.sh(run.Worktree, proofTimeout, cleanEnv(), "bash", "-c", cmd)
+		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
+		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
+		_ = os.WriteFile(x.Log, []byte(text), 0o600)
+		ok := rc == 0
+		if rc == 124 {
+			x.Note = timeoutNote(proofTimeout)
+		} else if !ok {
+			x.Note = fmt.Sprintf("exit %d (log %s):\n%s", rc, x.Log, lastLines(text, 8))
+		}
+		x.OK = &ok
+		out = append(out, x)
+	}
+	return out
+}
+
+// requiredRecord is the passing record of cmd on head, else the last record of cmd on head, else nil.
+func requiredRecord(runs []RequiredRun, cmd, head string) *RequiredRun {
+	var found *RequiredRun
+	for i := range runs {
+		x := &runs[i]
+		if x.Cmd != cmd || head == "" || x.Head != head {
+			continue
+		}
+		if x.OK != nil && *x.OK {
+			return x
+		}
+		found = x
+	}
+	return found
+}
+
+// requiredProblems names each check without a passing record on head: failed, not run or missing.
+func requiredProblems(checks []string, runs []RequiredRun, head string) []string {
+	var out []string
+	for _, cmd := range checks {
+		x := requiredRecord(runs, cmd, head)
+		switch {
+		case x == nil || x.OK == nil:
+			out = append(out, fmt.Sprintf("required check `%s`: no passing record on head %.12s (missing: the factory did not run it there)", cmd, head))
+		case !*x.OK:
+			out = append(out, fmt.Sprintf("required check `%s`: the factory ran it on head %.12s and it failed: %s", cmd, head, x.Note))
+		}
+	}
+	return out
+}
+
+// judgeRequiredChecks refuses a judge for run unless its gate record holds a passing record of every required check on
+// the run head. Nothing is ever proven by construction: a check the gate did not run is missing.
+func (r *Runner) judgeRequiredChecks(run *Run) error {
+	checks, _, err := r.RequiredChecks(run)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errRequiredChecks, err)
+	}
+	var runs []RequiredRun
+	if run.LastGate != nil {
+		runs = run.LastGate.Required
+	}
+	if probs := requiredProblems(checks, runs, run.Head); len(probs) > 0 {
+		return fmt.Errorf("%w: %s", errRequiredChecks, strings.Join(probs, "; "))
+	}
+	return nil
+}
+
+// requiredSection is the judge packet's list of the required checks and the factory's run of each on the head.
+func (r *Runner) requiredSection(run *Run, g *GateRecord) string {
+	var b strings.Builder
+	b.WriteString("\n## Required checks (the factory's own run on the head)\n")
+	checks, src, err := r.RequiredChecks(run)
+	if err != nil {
+		fmt.Fprintf(&b, "- UNPROVEN: %s\n", err)
+		return b.String()
+	}
+	if len(checks) == 0 {
+		b.WriteString("- none: the project declares no required checks\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "- declared in the project's %s\n", src)
+	for _, cmd := range checks {
+		x := requiredRecord(g.Required, cmd, run.Head)
+		switch {
+		case x == nil || x.OK == nil:
+			fmt.Fprintf(&b, "- `%s`: UNPROVEN: no record of the factory's run on head %.12s\n", cmd, run.Head)
+		case *x.OK:
+			fmt.Fprintf(&b, "- `%s`: PASS (%s on head %.12s)\n", cmd, x.Note, x.Head)
+		default:
+			fmt.Fprintf(&b, "- `%s`: FAIL (%s on head %.12s)\n", cmd, firstLine(x.Note), x.Head)
+		}
+	}
+	return b.String()
+}
+
+// SetProjectChecks replaces the required checks of an existing project in its config (`hivemill project checks`) and
+// emits project.checks_changed with the old and new list. Like the gate it is a merge key: an agent needs the owner's
+// words. An empty list clears the config; the repo file, if any, then applies.
+func (r *Runner) SetProjectChecks(project string, checks []string) error {
+	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return fmt.Errorf("%w: project checks are the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
+	}
+	for _, c := range checks {
+		if strings.TrimSpace(c) == "" || strings.Contains(c, "\n") {
+			return fmt.Errorf("%w: a required check is one nonempty line", ErrRefused)
+		}
+	}
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	if err := addRequiredCmds(s.db); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// write first, as SetProjectGate does: a read-then-write transaction fails at once when the daemon commits between
+	if _, err := tx.Exec(`UPDATE projects SET required_cmds=required_cmds WHERE id=?`, project); err != nil {
+		return err
+	}
+	var old string
+	if err := tx.QueryRow(`SELECT required_cmds FROM projects WHERE id=?`, project).Scan(&old); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: no project %s (`hivemill project add`)", ErrRefused, project)
+	} else if err != nil {
+		return err
+	}
+	next := strings.Join(checks, "\n")
+	if _, err := tx.Exec(`UPDATE projects SET required_cmds=? WHERE id=?`, next, project); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := r.Log.Emit("project.checks_changed", nil, Event{Project: project, Data: map[string]any{"old": parseRequiredChecks(old), "new": checks}}); err != nil {
+		return fmt.Errorf("the required checks of %s changed, but their event was not written: %w", project, err)
+	}
+	return nil
+}
