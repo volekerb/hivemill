@@ -12,8 +12,8 @@ import (
 	"factory/go/internal/guard"
 )
 
-// The factory config keys (table config) the runner, the guard export and the pre-push hook read. In a factory
-// checkout `factory config` sets them; a standalone home sets them with `hivemill init --noreply-email/--scrub-terms`
+// The factory config keys (table config) the runner, the guard export and the pre-push hook read. They are set
+// with `hivemill init --noreply-email/--scrub-terms`
 // or `hivemill config KEY VALUE`, with the same checks. Nothing here reads ~/.config/factory.
 
 // NoreplySuffix is the GitHub noreply domain every runner commit must use.

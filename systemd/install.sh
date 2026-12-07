@@ -3,6 +3,8 @@
 # Links hivemill.service and the digest and health services and timers from this checkout into
 # $XDG_CONFIG_HOME/systemd/user and enables hivemill.service, hivemill-digest.timer and
 # hivemill-health.timer for the next boot. It never starts or restarts a unit, and never uses --now.
+# It also removes the .wants links and unit links of the retired factory-* and herdr-server units (T-2250) when they still
+# point into this checkout, whose unit files are gone.
 set -euo pipefail
 
 dry=0
@@ -19,6 +21,8 @@ src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 dest="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 units=(hivemill.service hivemill-digest.service hivemill-digest.timer hivemill-health.service hivemill-health.timer)
 enable=(hivemill.service hivemill-digest.timer hivemill-health.timer)
+retired=(factory-serve.service factory-tests.service factory-tests.slice factory-tick.service factory-tick.timer
+  factory-up.service herdr-server.service)
 
 run() {
   if ((dry)); then echo "[dry-run] $*"; else "$@"; fi
@@ -79,6 +83,15 @@ for u in "${units[@]}"; do
     run mv "$dest/$u" "$bak"  # keep a differing hand-edited unit
   fi
   run ln -sfn "$src/$u" "$dest/$u"
+done
+
+for u in "${retired[@]}"; do
+  if [[ -L "$dest/$u" && "$(readlink "$dest/$u")" == "$src/$u" ]]; then
+    for w in "$dest"/*.wants/"$u"; do  # disable by hand: systemctl cannot disable a unit whose file is gone
+      if [[ -L "$w" ]]; then run rm -f "$w"; fi
+    done
+    run rm -f "$dest/$u"
+  fi
 done
 
 run systemctl --user daemon-reload
