@@ -103,7 +103,7 @@ machine, the time zone or the live data.
 
 ## Scrub check
 
-After seeding, the seed dumps the DB as SQL text and runs `python3 ci/scrub_scan.py --path` over it (see
+After seeding, the seed dumps the DB as SQL text and runs the Go scrub scanner (`ci-scrub-scan --path`) over it (see
 [scrub-scan.md](scrub-scan.md)). Any hit fails the seed with exit 1. Set `SCRUB_TERMS_FILE` to include the owner-specific
 terms; they are never committed. The temporary dump is written inside `<dir>` and removed again.
 
