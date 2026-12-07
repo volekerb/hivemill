@@ -133,6 +133,28 @@ type Summary struct {
 	Cap        int              `json:"max_concurrent"`
 	Machines   []SummaryMachine `json:"machines"`
 	open       map[string]int   // open runs per project, for the page's rail; not part of the API
+	scopes     map[string]*summaryScope
+}
+
+// summaryScope is one project's part of the summary's factory-wide figures, for a page narrowed to that project (Home
+// with ?project=). It is keyed by the project's label (NoProject for none) and is not part of the API.
+type summaryScope struct {
+	Counts   SummaryCounts
+	TodayUSD float64
+	WeekUSD  float64
+	Merged   SummaryMerged
+}
+
+// scope is one project's figures ("" or a project with nothing recorded: zero, over the same days as Merged).
+func (s *Summary) scope(project string) summaryScope {
+	if sc := s.scopes[projectKeyLabel(projectKey(project))]; sc != nil {
+		return *sc
+	}
+	out := summaryScope{}
+	for _, d := range s.Merged.PerDay {
+		out.Merged.PerDay = append(out.Merged.PerDay, DayCount{Day: d.Day})
+	}
+	return out
 }
 
 const (
@@ -322,6 +344,33 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 		}
 	}
 	out.Counts.Held = len(now.Held)
+	out.scopes = map[string]*summaryScope{}
+	scopeOf := func(project string) *summaryScope {
+		k := or(project, NoProject)
+		if out.scopes[k] == nil {
+			out.scopes[k] = &summaryScope{}
+		}
+		return out.scopes[k]
+	}
+	for _, x := range now.Running { // the same stage split as Counts
+		c := &scopeOf(x.Project).Counts
+		switch x.Stage {
+		case "ci":
+			c.CI++
+		case "merge":
+			c.Merge++
+		default:
+			c.Working++
+		}
+	}
+	for _, x := range now.Held {
+		scopeOf(x.Project).Counts.Held++
+	}
+	for _, t := range o.Tasks {
+		if !t.Row.Eval {
+			scopeOf(t.Project)
+		}
+	}
 	for _, x := range now.Held {
 		n := Need{Kind: "held", Task: x.Task, Key: x.Key, Project: x.Project, Since: x.Since, AgeSec: x.AgeSec,
 			Text: strings.TrimPrefix(x.Outcome, "held: "), Href: taskHref(x.Key)}
@@ -377,6 +426,17 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 			out.Spend = SummarySpend{TodayUSD: l.USDToday, WeekUSD: l.USD7d, PerMergedPR: l.PerMergedPR, CostPending: l.CostPending, UsageRead: o.UsageRead}
 		case l.Project != NoProject:
 			out.Runner.Projects = append(out.Runner.Projects, l.Project)
+		}
+		if l.Project != "all" {
+			sc := scopeOf(l.Project)
+			sc.TodayUSD, sc.WeekUSD = l.USDToday, l.USD7d
+		}
+	}
+	for name, sc := range out.scopes { // merges per project, by Flow's own rule
+		pf := o.BuildFlow(7, name)
+		sc.Merged.PerDay = pf.MergedByDay
+		if n := len(pf.MergedByDay); n > 0 {
+			sc.Merged.Today = pf.MergedByDay[n-1].N
 		}
 	}
 
