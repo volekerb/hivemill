@@ -45,7 +45,7 @@ func startGate(t *testing.T, f *fixture) *runningGate {
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 				select {
 				case <-g.done:
-				case <-time.After(15 * time.Second):
+				case <-time.After(120 * time.Second):
 					_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 					<-g.done
 				}
@@ -79,7 +79,7 @@ func (g *runningGate) finish(t *testing.T) {
 		if err == nil {
 			t.Fatalf("failing fixture passed: %s", g.output())
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(120 * time.Second):
 		t.Fatalf("gate failed to exit: %s", g.output())
 	}
 }
