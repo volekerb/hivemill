@@ -3,6 +3,7 @@ package remotegate
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -39,18 +40,33 @@ func runtimeFixture(t *testing.T) *fixture {
 	return f
 }
 
+// goBuildCache is the caller's Go build cache. The driver builds the supervisor
+// with HOME set to the fixture's empty home; without a shared cache every run
+// compiles it and its standard library dependencies cold at -p 2, which under a
+// loaded gate outlasts the fixture's command timeout.
+func goBuildCache(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command(filepath.Join(runtime.GOROOT(), "bin/go"), "env", "GOCACHE").Output()
+	cache := strings.TrimSpace(string(out))
+	if err != nil || !filepath.IsAbs(cache) {
+		t.Fatalf("go env GOCACHE: %q %v", cache, err)
+	}
+	return cache
+}
+
 // Run the actual trusted driver and supervisor. Only SSH and the proposed
 // project's Go commands are stand-ins; the supervisor uses the real toolchain.
 func TestDriverRuntimeEnvironment(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux driver uses /proc and native supervisor")
 	}
+	cache := goBuildCache(t)
 	for _, host := range []string{"gate-host", "local"} {
 		t.Run(host, func(t *testing.T) {
 			f := runtimeFixture(t)
 			f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
 case "$*" in
- *gate-supervisor*) exec %q "$@" ;;
+ *gate-supervisor*) GOCACHE=%q exec %q "$@" ;;
 esac
 printf 'DRIVER_PROBE_BEGIN\n'
 env | sort
@@ -58,7 +74,7 @@ stat -c 'MODE %%a %%n' "$HOME/.." "$TMPDIR"
 find "$HOME/../head" -mindepth 1 -maxdepth 1 -printf 'SHIPPED %%f\n'
 printf 'DRIVER_PROBE_END\n'
 exit 7
-`, filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
+`, cache, filepath.Join(runtime.GOROOT(), "bin/go")), 0700)
 			for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "FACTORY_AGENT"} {
 				f.vars[key] = "driver-secret-fixture"
 			}
