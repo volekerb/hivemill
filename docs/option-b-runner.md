@@ -20,6 +20,7 @@ hivemill run T-1234
      MERGE → merge decision: tier ≤ T2, judge MERGE on this head, green and complete PR checks, main push run green,
              public text, noreply, then gh pr merge --squash --match-head-commit
   stale at merge time → clean merge of origin/main, the verdict is carried to the new head, CI re-runs
+                        (the default stale_policy=behind_ok skips this for some heads, see step 7)
   merged → terminals closed, session costs recorded, goal check when it was the goal's last task
   main red after a merge → merges freeze until a green head or the named fix task (see Main gate)
 ```
@@ -83,7 +84,7 @@ hivemill run T-1234
 | `local_ci_jobs_max` | `6` | `auto`: most slots per machine |
 | `ci_poll_s` | `60` | a gated run's PR checks are read at most this often (and once per pass) |
 | `ci_timeout_s` | `2700` | checks still pending after this: one owner alert; the run stays gated and is still polled |
-| `auto_revert` | `off` | `on` turns on the mechanical revert |
+| `auto_revert` | `off` | `on` turns on the mechanical revert, which does not act today (step 9) |
 | `t3_auto_merge` | `on` | a T3 PR with a judge MERGE merges unless a hard limit holds it (step 7); `off` holds every T3 PR for the owner, and so does a config read that fails |
 | `pass_interval_s` | `60` | daemon: seconds between passes |
 | `ci_queue_max_min` | `40` | minutes a PR's checks may wait for a runner before `ci.queue_slow`; while any PR is over it, no other PR is refreshed (see [pr-flow.md](pr-flow.md)) |
@@ -436,7 +437,6 @@ There is no test sandbox. Claude Code's own sandbox setting is not turned on yet
 ## Stopping
 
 - Stop starting new runs: stop the timer and run no `hivemill run`. Close running sessions with `hivemill run stop T-1234`.
-- Turn off the revert with `hivemill config auto_revert off`.
 
 `local_ci_timeout_s` defaults to `3600` seconds and supplies the local gate limit
 only when the project has no positive `gate_timeout_s`. Settings changes preserve

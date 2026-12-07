@@ -5,7 +5,7 @@ A change gets a risk tier T0 to T3. The classifier is Go (`go/internal/citools/r
 | tier | rule |
 |---|---|
 | T3 | any sensitive path or sensitive top-level def, or more than 600 changed lines |
-| T0 | docs only: `docs/**` or `*.md`, none under `roles/`, `ci/`, `.github/` |
+| T0 | docs only: `docs/**` or `*.md`, none under `roles/`, `ci/`, `.github/`, `bin/`, `go/`, `plugins/` |
 | T1 | tests only (`tests/test_*.py`, `tests/fixtures/**`), or at most 150 changed lines |
 | T2 | everything else |
 
