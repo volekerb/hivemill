@@ -110,7 +110,7 @@ hivemill config projects www
 hivemill planner start
 ```
 
-The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)), and the daemon runs them. To file a task by hand, see [Standalone install](option-b-runner.md#standalone-install), which also covers `hivemill init` for a home without a repository checkout.
+The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)), and the daemon runs them. The installer starts the daemon. After a source build, run `hivemill daemon` in a terminal of your own with the same `FACTORY_HOME`; after `systemd/install.sh`, start it with `systemctl --user start hivemill.service`. To file a task by hand, see [Standalone install](option-b-runner.md#standalone-install), which also covers `hivemill init` for a home without a repository checkout.
 
 ## Test a fresh install
 
