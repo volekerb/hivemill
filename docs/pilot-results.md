@@ -12,5 +12,6 @@ The standalone runner pilot on the pilot project, next to the team that worked o
 - Source: the pilot project's merged PRs on GitHub (creation and merge times, head branch, additions, deletions), read on 2026-12-07. Dates are UTC and the ranges include both ends.
 - hivemill pilot: head branch `factory/t-00NN` and created on or after 2026-11-26. The last merge counted is 2026-12-07 13:32.
 - old team: every PR merged in its range, whatever its branch name.
+- The two rows are selected differently (the pilot by branch name and creation date, the old team by merge date), which can skew the PR count, minutes and lines.
 - Minutes run from PR creation to merge, rounded to whole numbers. Lines changed are additions plus deletions. The 75th percentile uses linear interpolation.
 - The numbers do not adjust for differences in task size or kind between the two periods, which are also of different length.
