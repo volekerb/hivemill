@@ -31,12 +31,10 @@ func (p *obsPage) includeRead(times ...time.Time) {
 // pageSummary pins the page's summary so a published usage scan cannot cause a
 // second build midway through rendering. A later request observes that publication.
 func (s *obsServer) pageSummary(p *obsPage) (*Summary, error) {
-	if p.snapshot != nil {
+	if p.snapshot != nil || p.snapshotRead {
 		return p.snapshot, nil
 	}
 	sum, err := s.summaryReload(p.reload)
-	if err == nil {
-		p.snapshot = sum
-	}
+	p.snapshot, p.snapshotRead = sum, true
 	return sum, err
 }

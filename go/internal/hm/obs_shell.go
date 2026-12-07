@@ -136,6 +136,9 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		for _, row := range hp.Rows {
 			if row.Summary != nil {
 				p.includeRead(row.Summary.Now)
+				if p.HubPg != nil {
+					p.includeRead(parseTS(row.Summary.Spend.UsageRead.At))
+				}
 			}
 			if row.Current() { // a stale or failed factory's old numbers are not summed; Left says so
 				rl.AllMachines += len(row.Summary.Machines)

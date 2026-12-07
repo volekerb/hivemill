@@ -320,10 +320,12 @@ type obsPage struct {
 	AsksLocal  bool
 	NotFound   string
 	LoadErr    string // a failed load: the message the plain-text 500 used to carry
-	obs        *Obs
-	snapshot   *Summary // one immutable summary shared by this page and its shell
-	reload     bool     // GET-only request to refresh an eligible cached snapshot
-	path       string
+
+	obs          *Obs
+	snapshot     *Summary // one immutable summary shared by this page and its shell
+	snapshotRead bool     // true also pins a failed/missing read from a special Settings loader
+	reload       bool     // GET-only request to refresh an eligible cached snapshot
+	path         string
 }
 
 // ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the

@@ -419,7 +419,7 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now(), HubPg: BuildHubPage(s.hub.Current(nil))}
 		for _, row := range p.HubPg.Rows {
 			if row.Summary != nil {
-				p.includeRead(row.Summary.Now)
+				p.includeRead(row.Summary.Now, parseTS(row.Summary.Spend.UsageRead.At))
 			}
 		}
 		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0, Left: p.HubPg.LeftOut()}

@@ -58,7 +58,9 @@ type Board struct {
 	Projects []string      `json:"projects"`
 	Columns  []BoardColumn `json:"columns"`
 	Done     BoardDone     `json:"done"`
-	readAt   time.Time     // oldest additional cached reading included in the board
+
+	readAt      time.Time // oldest additional cached reading included in the board
+	publishedAt time.Time // forced-reload throttling starts after the build completes
 }
 
 const boardCards = 30
@@ -118,10 +120,15 @@ func (s *obsServer) board(o *Obs, project string) *Board { return s.boardReload(
 func (s *obsServer) boardReload(o *Obs, project string, reload bool) *Board {
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
-	if b := s.boards[project]; b != nil && s.now().Sub(b.Now) < summaryTTL && s.now().After(b.Now.Add(-time.Second)) && (!reload || s.now().Sub(b.Now) < obsReloadMin) {
-		return b
+	if b := s.boards[project]; b != nil && s.now().After(b.Now.Add(-time.Second)) {
+		// Ordinary/API reads retain their existing TTL. A queued explicit reload
+		// must wait its interval after publication, even when the build itself was slow.
+		if (!reload && s.now().Sub(b.Now) < summaryTTL) || (reload && s.now().Sub(b.publishedAt) < obsReloadMin) {
+			return b
+		}
 	}
 	b := s.buildBoard(o, project)
+	b.publishedAt = s.now()
 	if s.boards == nil || len(s.boards) > 32 {
 		s.boards = map[string]*Board{}
 	}

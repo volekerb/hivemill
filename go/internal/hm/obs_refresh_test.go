@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -191,4 +194,155 @@ func TestObsSnapshotNamesOldestIncludedRead(t *testing.T) {
 	hub.state[peer] = &hubPeerState{sum: peerSum("Other factory", 1, 0, peerAt), okAt: peerAt, triedAt: at}
 	srv.hub = hub
 	snapshotTime(t, rawColdGet(t, h, "/"), peerAt)
+}
+
+func TestObsReloadPinsSpecialSettingsLoaders(t *testing.T) {
+	t.Run("machines and invalid POST", func(t *testing.T) {
+		c := newConsoleRig(t)
+		srv := c.h.(*obsServer)
+		at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+		clock := at
+		srv.now = func() time.Time { return clock }
+		c.r.Log.Machine = c.r.Machine()
+		if err := c.sq.SetCfg("session_machines", "box-b"); err != nil {
+			t.Fatal(err)
+		}
+		sess := c.login()
+		srv.warmUsages()
+		waitUsageRefresh(t, srv)
+		first := rawColdGet(t, c.h, "/settings/machines")
+		table := shellSection(t, first, `<table class="smach">`, `</table>`)
+		if strings.Contains(table, `<td class="num">1</td>`) {
+			t.Fatal("fixture starts with a running session")
+		}
+		if err := c.sq.PutRun(&Run{Task: "T-1", Project: "www", State: Working}); err != nil {
+			t.Fatal(err)
+		}
+		clock = at.Add(3 * time.Second)
+		loads, builds := loadObsCalls.Load(), summaryBuilds.Load()
+		page := rawColdGet(t, c.h, "/settings/machines?refresh=1&project=www&theme=dark")
+		table = shellSection(t, page, `<table class="smach">`, `</table>`)
+		if !strings.Contains(table, `<td class="num">1</td>`) {
+			t.Fatal("Reload updated shell but left old machine readings")
+		}
+		if loadObsCalls.Load()-loads != 1 || summaryBuilds.Load()-builds != 1 {
+			t.Fatal("Machines must share one read/build with its shell")
+		}
+		clock = at.Add(6 * time.Second)
+		builds = summaryBuilds.Load()
+		bad := c.post("/settings/machines?refresh=1&project=www", url.Values{"csrf": {csrfToken(sess)}, "op": {"cap"}, "max_concurrent": {"two"}}, sess)
+		if bad.Code != http.StatusUnprocessableEntity || !strings.Contains(bad.Body.String(), `value="two"`) {
+			t.Fatal("invalid machine form lost validation/input")
+		}
+		if summaryBuilds.Load() != builds {
+			t.Fatal("POST trigger forced a snapshot rebuild")
+		}
+	})
+	t.Run("models", func(t *testing.T) {
+		c := newConsoleRig(t)
+		srv := c.h.(*obsServer)
+		at := time.Now().UTC().Truncate(time.Second)
+		clock := at
+		srv.now = func() time.Time { return clock }
+		srv.warmUsages()
+		waitUsageRefresh(t, srv)
+		rawColdGet(t, c.h, "/settings/models")
+		clock = at.Add(3 * time.Second)
+		loads, builds := loadObsCalls.Load(), summaryBuilds.Load()
+		rawColdGet(t, c.h, "/settings/models?refresh=1&project=www&theme=dark")
+		if loadObsCalls.Load()-loads != 1 || summaryBuilds.Load()-builds != 1 {
+			t.Fatalf("Models Reload: %d event reads, %d builds", loadObsCalls.Load()-loads, summaryBuilds.Load()-builds)
+		}
+	})
+}
+
+type reloadSlowRunStore struct {
+	Store
+	entered, release chan struct{}
+	once             sync.Once
+	calls            atomic.Int32
+}
+
+func (s *reloadSlowRunStore) Runs() ([]Run, error) {
+	s.calls.Add(1)
+	s.once.Do(func() { close(s.entered); <-s.release })
+	return s.Store.Runs()
+}
+
+func TestObsBoardReloadBurstStartsAtBuildPublication(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second)
+	r, _ := summaryRunnerAt(t, at)
+	h, err := r.ObsHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := h.(*obsServer)
+	var elapsed atomic.Int64
+	srv.now = func() time.Time { return at.Add(time.Duration(elapsed.Load()) * time.Second) }
+	o, _, err := srv.load(ObsFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := &reloadSlowRunStore{Store: r.Store, entered: make(chan struct{}), release: make(chan struct{})}
+	r.Store = slow
+	var free sync.Once
+	release := func() { free.Do(func() { close(slow.release) }) }
+	defer release()
+	done := make(chan *Board, 2)
+	go func() { done <- srv.boardReload(o, "www", true) }()
+	<-slow.entered
+	elapsed.Store(3) // the first real build is still blocked, beyond the reload interval
+	next := *o
+	next.Now = srv.now()
+	queued := make(chan struct{})
+	go func() { close(queued); done <- srv.boardReload(&next, "www", true) }()
+	<-queued
+	release()
+	receive := func() *Board {
+		select {
+		case b := <-done:
+			return b
+		case <-time.After(5 * time.Second):
+			t.Fatal("queued Board reload did not finish")
+			return nil
+		}
+	}
+	a, b := receive(), receive()
+	if a != b || slow.calls.Load() != 1 {
+		t.Fatal("queued reload rebuilt immediately after a slow build published")
+	}
+	if !a.Now.Equal(at) {
+		t.Fatal("publication time replaced the actual Board read time")
+	}
+}
+
+func TestObsFleetSnapshotIncludesDisplayedCostRead(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second)
+	costAt := at.Add(-5 * time.Minute)
+	const peer = "http://192.0.2.10:7461"
+	sum := peerSum("Other factory", 1, 0, at)
+	sum.Spend.TodayUSD, sum.Spend.WeekUSD = 12.5, 42
+	sum.Spend.UsageRead = ObsUsageRead{At: costAt.Format(time.RFC3339), Failed: true}
+	hub := NewHub([]string{peer})
+	hub.now = func() time.Time { return at }
+	hub.quiet = true
+	hub.state[peer] = &hubPeerState{sum: sum, okAt: at, triedAt: at}
+	standalone, err := HubHandler(hub, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := summaryRunnerAt(t, at)
+	local, err := r.ObsHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.(*obsServer).now = func() time.Time { return at }
+	local.(*obsServer).hub = hub
+	for _, h := range []http.Handler{standalone, local} {
+		_, page := obsGet(t, h, "/all")
+		if !strings.Contains(page, "$12.50") {
+			t.Fatal("fixture must display the previous priced amount")
+		}
+		snapshotTime(t, page, costAt)
+	}
 }
