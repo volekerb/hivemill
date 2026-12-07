@@ -142,7 +142,7 @@ func (f *flowFake) add(t *testing.T, n int, state, checks string) *Run {
 	t.Helper()
 	f.prs[n] = &flowPR{head: fmt.Sprintf("head%d", n), mergeable: "MERGEABLE", state: "OPEN", checks: checks, files: []string{fmt.Sprintf("f%d", n)}}
 	run := &Run{Task: fmt.Sprintf("T-%04d", n), Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Branch: "factory/x",
-		State: state, Round: 1, Head: f.prs[n].head, PRURL: prLink(n), Worktree: t.TempDir()}
+		State: state, Round: 1, Head: f.prs[n].head, LastGate: gatePassed(f.prs[n].head), PRURL: prLink(n), Worktree: t.TempDir()}
 	f.put(t, run)
 	if _, err := f.s.db.Exec(`INSERT OR IGNORE INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES(?,'G-001','zz-test','spec','','in_progress')`,
 		run.Task); err != nil {
@@ -165,6 +165,7 @@ func (f *flowFake) judged(t *testing.T, n int, ts string, files ...string) {
 	mustGit(t, f.repo, "checkout", "-q", "main")
 	f.prs[n].head = strings.TrimSpace(head)
 	run.Head, run.Worktree = f.prs[n].head, f.repo
+	run.LastGate = gatePassed(run.Head)
 	run.Verdicts = []Verdict{{Verdict: VerdictMerge, TS: ts}}
 	f.put(t, run)
 	if err := f.s.Verdict(run.Task, run.PRURL, run.Head, "pass", "ok", "task-judge"); err != nil {
@@ -358,7 +359,7 @@ func TestPRFlowT3FlakyRerunBeforeLimits(t *testing.T) {
 	mustGit(t, f.repo, "checkout", "-q", "main")
 	run := f.run(t, 1)
 	run.Head = strings.TrimSpace(head)
-	f.prs[1].head = run.Head
+	f.prs[1].head, run.LastGate = run.Head, gatePassed(run.Head)
 	f.put(t, run)
 	if err := f.s.Verdict(run.Task, run.PRURL, run.Head, "pass", "ok", "task-judge"); err != nil {
 		t.Fatal(err)

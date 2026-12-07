@@ -70,6 +70,8 @@ type GateRecord struct {
 	Problems    []string          `json:"problems"`
 	// Undecided: ssh to the run's clone-mode machine failed during the checks, so they say nothing about the work
 	Undecided bool `json:"undecided,omitempty"`
+	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
+	TaskDigest string `json:"task_digest,omitempty"`
 }
 
 var (
@@ -623,6 +625,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		return rec
 	}
 	crit := Criteria(t.Acceptance)
+	rec.TaskDigest = taskDigest(t)
 	logdir := r.logDir(run)
 	_ = os.MkdirAll(logdir, 0o700)
 	add := func(name string, ok bool, note string) {
@@ -921,6 +924,9 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.Tier, run.Proven, run.Manual = tier, 0, 0
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
+	if t, err := r.Store.Task(run.Task); err == nil {
+		run.LastGate.TaskDigest = taskDigest(t)
+	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")

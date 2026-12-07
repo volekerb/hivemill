@@ -956,6 +956,9 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	if r.poll != nil && (run.State == Gated || run.State == Merging) {
 		r.rerunPending(run)
 	}
+	if r.invalidateStaleGate(run) {
+		return run.State, nil
+	}
 	switch run.State {
 	case Working:
 		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
