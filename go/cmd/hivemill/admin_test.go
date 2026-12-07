@@ -458,3 +458,48 @@ func TestReleaseManualClosureRecordsTerminalEvent(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskDependsOnGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "release")
+	c.ok("goal", "new", "--project", "www", "--title", "follow-on")
+	c.ok("config", "projects", "www")
+	acc := "1. a - cmd:true => exit 0"
+	add := []string{"task", "add", "--goal", "G-002", "--title", "after", "--spec", "s", "--acceptance", acc, "--depends"}
+
+	for dep, want := range map[string]string{"G-999": "no goal G-999", "G-002": "own goal"} {
+		if code, _, errs := c.run("", append(add, dep)...); code != 3 || !strings.Contains(errs, want) {
+			t.Errorf("add --depends %s: exit %d %q, want 3 with %q", dep, code, errs, want)
+		}
+	}
+	c.ok(append(add, "g-001")...)
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-999"); code != 3 || !strings.Contains(errs, "no goal G-999") {
+		t.Errorf("update --depends G-999: exit %d %q", code, errs)
+	}
+
+	if out := c.ok("task", "list", "--startable"); out != "" {
+		t.Errorf("startable while the goal is active: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 (active)\n" {
+		t.Errorf("blocked: %q", out)
+	}
+	for _, cmd := range []string{"show", "lint"} {
+		if out := c.ok("task", cmd, "T-0001"); !strings.Contains(out, "depends on goal G-001 (active): release\n") {
+			t.Errorf("task %s: %q", cmd, out)
+		}
+	}
+
+	c.ok("goal", "status", "G-001", "done")
+	if out := c.ok("task", "list", "--startable"); out != "T-0001 G-002 after\n" {
+		t.Errorf("startable once the goal is done: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "" {
+		t.Errorf("blocked once the goal is done: %q", out)
+	}
+
+	c.ok("goal", "status", "G-001", "cancelled")
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 cancelled\n" {
+		t.Errorf("blocked by a cancelled goal: %q", out)
+	}
+}

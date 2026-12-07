@@ -262,7 +262,7 @@ A task of kind `release` has no coding session: the runner itself cuts the build
 
 ```
 hivemill project profile ID --release-cmd '~/path/to/release.sh'
-hivemill task add --kind release --project ID     # [--goal G] [--title T] [--priority N] [--depends T-1] [--draft]
+hivemill task add --kind release --project ID     # [--goal G] [--title T] [--priority N] [--depends T-1,G-002] [--draft]
 ```
 
 - **Where it runs.** A pass (or `hivemill run T-1234`) starts a detached job: `git fetch origin`, a fresh detached worktree of `origin/<base>` at `<home>/worktrees/release-<task>` (removed afterwards), then `release_cmd` with `--dry-run`, then without it, 2 h each. It runs without a shell (`~/` and variables are expanded, no operators). One release per project at a time. It takes no session slot, and the run caps and usage floors do not hold it; drain mode does.
