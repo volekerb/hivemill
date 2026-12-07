@@ -40,6 +40,8 @@ type MergeInput struct {
 	Files          []string `json:"files,omitempty"`         // the files the PR changes, for the merge train
 	TierApproved   bool     `json:"tier_approved,omitempty"` // the owner approved the tier hold of this head
 	T3Auto         bool     `json:"t3_auto,omitempty"`       // t3_auto_merge is on and the task has no manual: criterion
+	StaleGate      bool     `json:"stale_gate,omitempty"`    // the task text changed after the gate (staleGate)
+	Unrerun        []int    `json:"unrerun,omitempty"`       // cmd:/test: criteria with no passing gate rerun on Head
 	FactoryDraft   bool     `json:"factory_draft,omitempty"` // the draft PR was opened by the factory for this run (prOpenedByRun)
 }
 
@@ -54,7 +56,7 @@ type MergeDecision struct {
 const MaxMechTier = "T2"
 
 // Decide reproduces the safety checks of the old mechanical merger: open, not draft, not frozen, a judge MERGE on this
-// exact head, no conflict, fresh against main, green and complete checks, tier at most T2, main not red (unless this is
+// exact head on an unchanged task with a gate rerun of every cmd:/test: criterion, no conflict, fresh against main, green and complete checks, tier at most T2, main not red (unless this is
 // the fix task), main's own push run finished green (or the merge train allows a pending one), noreply identity and clean
 // public text. T3Auto lets T3 through.
 func Decide(in MergeInput) MergeDecision {
@@ -71,10 +73,14 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"block", "the judge rejected this head"}
 	case in.LaneVerdict != "pass":
 		return MergeDecision{"rejudge", fmt.Sprintf("no judge MERGE on head %.8s (the head moved after the verdict)", in.Head)}
+	case in.StaleGate:
+		return MergeDecision{"resume", staleGateWhy}
 	case in.Mergeable == "CONFLICTING" || (in.Behind && !in.MergeClean):
 		return MergeDecision{"resume", "the branch conflicts with the base branch"}
 	case in.CI == "red":
 		return MergeDecision{"resume", ciRed}
+	case len(in.Unrerun) > 0:
+		return MergeDecision{"resume", unrerunWhy(in.Unrerun)}
 	case in.CI != "green":
 		// before a refresh: a refresh restarts CI and cancels the run in flight, so a PR behind a fast-moving main never
 		// finished CI (2026-11-26). Refresh once the current head is green, then CI runs once on the combined tree.
@@ -182,6 +188,10 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	}
 	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
+		in.StaleGate = staleGate(run, t)
+		if in.Unrerun, err = r.unrerun(run, Criteria(t.Acceptance), pr.HeadRefOid); err != nil {
+			return in, nil, err
+		}
 		in.Tier = r.tierOf(t.Project, wt, base, pr.HeadRefOid)
 		auto, err := r.Store.CfgErr("t3_auto_merge")
 		in.T3Auto = err == nil && auto == "on" // an unreadable config holds the PR
@@ -321,6 +331,9 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	run.pr, run.prRead = pr, true
+	if in.StaleGate && r.invalidateStaleGate(run) { // `hivemill merge T` has no Advance around it
+		return
+	}
 	// the owner's merge command approved the tier hold: it follows a head that only merged the base in (T-2283)
 	if run.OwnerMerge != "" && pr.State == "OPEN" && run.TierApproved != "" && !in.TierApproved {
 		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
@@ -558,6 +571,10 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 			}
 		}
 		return len(limits) > 0, limits, ""
+	}
+	// only the session can produce a missing rerun: an owner's approval cannot, so asking for one would loop
+	if len(in.Unrerun) > 0 && d == (MergeDecision{"resume", unrerunWhy(in.Unrerun)}) {
+		return false, nil, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
 	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {

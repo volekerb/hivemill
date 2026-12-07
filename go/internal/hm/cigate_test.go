@@ -91,8 +91,9 @@ func newLocalCIFake(t *testing.T, ciGate, gateCmd string) *localCIFake {
 	wt := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(wt, ".hivemill"), 0o755)
 	f.run = &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: wt,
-		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Gated, Round: 1, Head: headA,
+		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Gated, Round: 1, Head: headA, LastGate: gatePassed(headA),
 		PRURL: "https://github.com/zz-test/www/pull/1"}
+	currentGateFixture(t, f.s, f.run)
 	return f
 }
 
@@ -135,7 +136,8 @@ func TestCIGateNoneRerunsOnNewHead(t *testing.T) {
 	f := newLocalCIFake(t, "none", "make test")
 	f.run.LocalCI = &LocalCI{Head: headA}
 	// before the judge: the PR head moved after the gate ran
-	f.prHead = headC
+	f.prHead, f.run.LastGate = headC, gatePassed(headC)
+	currentGateFixture(t, f.s, f.run)
 	f.r.gated(f.run)
 	if strings.Join(f.gateAt, ",") != headC || f.run.LocalCI.Head != headC || f.run.JudgeHead != headC {
 		t.Fatalf("gate runs %v, result %+v, judge head %q", f.gateAt, f.run.LocalCI, f.run.JudgeHead)
