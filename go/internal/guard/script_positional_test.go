@@ -99,6 +99,24 @@ func TestScriptPositionalAsCommandStillBlocks(t *testing.T) {
 		{"timeout 600 ./inner.sh \"$1\"", "dynamic command word"},
 		{"exec ./inner.sh \"$1\"", "dynamic command word"},
 		{"nohup inner*.sh \"$1\"", "dynamic command word"},
+		// a wrapper called by path may be any program
+		{"./nohup uitest \"$1\"", "dynamic command word"},
+		{"./timeout 5 uitest \"$1\"", "dynamic command word"},
+		// shells, versioned interpreters and runners of any name family, and sub-run words
+		{"nohup mksh -c \"$1\"", "dynamic command word"},
+		{"nohup ksh93 \"$1\"", "dynamic command word"},
+		{"nohup hyperfine \"$1\"", "dynamic command word"},
+		{"nohup tclsh8.6 \"$1\"", "dynamic command word"},
+		{"nohup luajit \"$1\"", "dynamic command word"},
+		{"nohup java -jar \"$1\"", "dynamic command word"},
+		{"nohup mise exec -- \"$1\"", "dynamic command word"},
+		{"nohup kubectl exec p -- \"$1\"", "dynamic command word"},
+		{"nohup watchexec \"$1\"", "dynamic command word"},
+		{"nohup run0 \"$1\"", "dynamic command word"},
+		{"nohup sometool run \"$1\"", "dynamic command word"},
+		// a separator in a positional word keeps it a possible command line
+		{"timeout 60 uitest \"$1;claude\"", "dynamic command word"},
+		{"timeout 60 uitest \"$1&&claude\"", "dynamic command word"},
 		// a positional word with a command line in it is still re-parsed
 		{"timeout 60 uitest \"$1; claude\"", "dynamic command word"},
 		{"timeout 60 uitest \"x; claude $1\"", "direct claude invocation"},
@@ -122,6 +140,7 @@ func TestPositionalOnlyWord(t *testing.T) {
 	for w, want := range map[string]bool{
 		"$1": true, "${1}": true, "$1.log": true, "out/$2.xml": true, "${12}": true,
 		"$FLOW": false, "$1$X": false, "${1:-x}": false, "$1`id`": false, "plain": false, "$@": false,
+		"$1;claude": false, "$1&&x": false, "$1|x": false, "$1 x": false, "$(x)$1": false,
 	} {
 		if got := positionalOnly(w); got != want {
 			t.Errorf("positionalOnly(%q) = %v, want %v", w, got, want)

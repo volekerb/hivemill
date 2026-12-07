@@ -970,7 +970,11 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 				return err
 			}
 		}
-		return a.loose(rest, depth, assigns, stdin, wrapperArgsFrom(name, rest))
+		argsFrom := -1
+		if w == name { // a wrapper called by path (./nohup) may be any program: no option model applies
+			argsFrom = wrapperArgsFrom(name, rest)
+		}
+		return a.loose(rest, depth, assigns, stdin, argsFrom)
 	}
 	return nil
 }
@@ -1175,7 +1179,8 @@ func positionalOnly(w string) bool {
 		return false
 	}
 	rem := rePositionalRef.ReplaceAllString(w, "")
-	return !strings.ContainsAny(rem, "$`")
+	// a separator, redirect or blank in the word ("$1;claude") makes it a possible command line, not a file name
+	return !strings.ContainsAny(rem, "$`;&|<>(){} \t\n\\")
 }
 
 // wrapOptModel is the full option model wrapperArgsFrom reads a wrapper with (T-2280): the options that take a value
@@ -1200,11 +1205,23 @@ var wrapCmdRunners = set("sg", "newgrp", "chpst", "gosu", "su-exec", "npx", "bun
 	"uv", "uvx", "pipx", "pipenv", "poetry", "conda", "mamba", "micromamba", "pixi", "bundle", "bundler", "rake",
 	"cargo", "go", "dotnet", "nix-shell", "nix", "direnv", "dotenv", "find", "make", "just", "time", "entr",
 	"ssh-agent", "dbus-launch", "xterm", "pwsh", "powershell", "osascript", "tclsh", "wish", "expect", "gawk",
-	"mapfile", "readarray", "let", "printf", "hash", "trap", "read", "test", "[", "[[")
+	"mapfile", "readarray", "let", "printf", "hash", "trap", "read", "test", "[", "[[", "hyperfine", "watchexec",
+	"cross-env", "env-cmd", "mise", "asdf", "pyenv", "rbenv", "nodenv", "goenv", "jenv", "kubectl", "docker",
+	"podman", "nerdctl", "flatpak", "flatpak-spawn", "run0", "prlimit", "systemd-run", "setpriv", "unshare",
+	"nsenter", "chroot", "firejail", "bwrap", "taskset", "ionice", "chrt", "numactl", "script", "parallel", "watch",
+	"strace", "ltrace", "gdb", "valgrind", "perf", "flock", "sem", "tmux", "screen", "su", "doas", "pkexec",
+	"runuser", "setsid", "busybox", "toybox", "faketime", "proxychains", "proxychains4", "torsocks", "xvfb-run",
+	"dbus-run-session", "systemd-inhibit", "ccache", "distcc", "eatmydata", "unbuffer", "rlwrap", "retry", "sed",
+	"java", "javaw", "kotlin", "kotlinc", "ts-node", "tsx", "swift", "dart", "R", "Rscript", "jq", "yq", "m4")
 
-// rePrefixRunner matches command names whose family runs code given as an argument: versioned interpreters
-// (perl5.36, pypy3, ruby3.2, Rscript), awk and the editors.
-var rePrefixRunner = regexp.MustCompile(`^(?:perl|pypy|python|ruby|node|php|lua|julia|R|Rscript|jshell|groovy|scala|guile|racket|ocaml|erl|elixir|deno|bun)[0-9.\-]*$`)
+// rePrefixRunner matches command names whose family runs code given as an argument: any name ending in sh (mksh,
+// ksh93, yash, tclsh8.6) and the interpreters with any suffix (perl5.36, pypy3, luajit, ruby3.2, nodejs).
+var rePrefixRunner = regexp.MustCompile(`^(?:[A-Za-z0-9_.+\-]*sh[0-9.\-]*|(?:perl|pypy|python|ruby|jruby|node|php|lua|julia|jshell|groovy|scala|guile|racket|ocaml|erl|elixir|deno|bun|wish|java|kotlin|ts-node|tsx|expect|tcl)[A-Za-z0-9.\-_]*)$`)
+
+// subRunWords after the command word hand a later word to a nested command or code runner (mise exec --,
+// kubectl exec p --, pipenv run, x -c, x -e), so the positional skip does not apply (T-2280).
+var subRunWords = set("--", "exec", "run", "-c", "-e", "--exec", "-x", "--command", "--eval", "-lc", "-ic", "x",
+	"shell", "do", "spawn", "start", "launch", "call", "invoke", "eval", "--run", "-exec", "-execdir", "-ok")
 
 var reTimeoutDuration = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 
@@ -1265,6 +1282,11 @@ opts:
 		interpreterFull(base) || rePrefixRunner.MatchString(base) || base == "eval" || base == "source" ||
 		base == "." || base == "builtin" {
 		return -1
+	}
+	for _, x := range rest[i+1:] {
+		if in(subRunWords, x) {
+			return -1
+		}
 	}
 	return i + 1
 }
