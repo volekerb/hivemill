@@ -417,9 +417,9 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 }
 
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
-	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
-	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,T-2] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
+	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
+	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002]"
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -563,19 +563,49 @@ func goalRepo(s *hm.SQLite, goal string) string {
 	return ""
 }
 
-func depsJSON(v string) (string, error) {
+// depsJSON is the stored form of --depends: task ids and ids of existing goals. own is the goal of the task itself and
+// task its id ("" = not yet known). A dependency that waits on either through a goal is refused.
+func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
 	deps := []string{}
 	for _, d := range strings.Split(v, ",") {
 		if d = strings.ToUpper(strings.TrimSpace(d)); d == "" {
 			continue
 		}
-		if !taskRe.MatchString(d) {
-			return "", fmt.Errorf("--depends: %q is not a task id", d)
+		switch {
+		case goalRe.MatchString(d):
+			if _, err := s.Goal(d); err != nil {
+				return "", fmt.Errorf("%w: --depends: %v", hm.ErrRefused, err)
+			}
+		case !taskRe.MatchString(d):
+			return "", fmt.Errorf("--depends: %q is not a task or goal id", d)
+		}
+		one, _ := json.Marshal([]string{d})
+		if own != "" && waitsOn(s, string(one), own) {
+			return "", fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
+		}
+		if task != "" && goalRe.MatchString(d) && waitsOn(s, string(one), task) {
+			return "", fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
 		}
 		deps = append(deps, d)
 	}
 	b, _ := json.Marshal(deps)
 	return string(b), nil
+}
+
+// printGoalDeps prints one line per goal in a depends list, with the goal's status.
+func printGoalDeps(w io.Writer, s *hm.SQLite, depends string) {
+	var deps []string
+	_ = json.Unmarshal([]byte(depends), &deps)
+	for _, d := range deps {
+		if !hm.IsGoalDep(d) {
+			continue
+		}
+		if g, err := s.Goal(d); err != nil {
+			fmt.Fprintf(w, "depends on goal %s (missing)\n", d)
+		} else {
+			fmt.Fprintf(w, "depends on goal %s (%s): %s\n", d, g.Status, g.Title)
+		}
+	}
 }
 
 // releaseGoal is the title of the goal a release task goes to when no --goal is named.
@@ -594,6 +624,15 @@ func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, p
 		title = "release build of " + project
 	}
 	if goal == "" {
+		gs, err := s.Goals("active")
+		if err != nil {
+			return "", "", err
+		}
+		for _, g := range gs {
+			if g.Project == project && g.Title == "Releases" && g.Intent == "release builds" && waitsOn(s, deps, g.ID) {
+				return "", "", fmt.Errorf("%w: --depends waits on %s, the goal this release task goes to: it could never start", hm.ErrRefused, g.ID)
+			}
+		}
 		return s.AddReleaseBucketTask(project, title, spec, status, deps, prio)
 	}
 	if goal != "" {
@@ -637,6 +676,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			fmt.Fprintln(stderr, "hivemill:", e)
 			return 2
 		}
+		if s, ok := r.Store.(*hm.SQLite); ok {
+			printGoalDeps(stdout, s, t.DependsOn)
+		}
 		if t.Kind == hm.KindRelease {
 			fmt.Fprintf(stdout, "%s: a release task has no spec gate\n", t.ID)
 			return 0
@@ -660,7 +702,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		acc := fs.String("acceptance", "", "numbered acceptance criteria, each naming its proof")
 		accFile := fs.String("acceptance-file", "", "read the acceptance criteria from a file (- = stdin)")
 		prio := fs.Int("priority", 1, "task priority (lower dispatches first)")
-		depends := fs.String("depends", "", "comma-separated task ids that must be done first")
+		depends := fs.String("depends", "", "comma-separated task and goal ids that must be done first")
 		refileOf := fs.String("refile-of", "", "the cancelled or failed task this one files again: its dependents move to the new id")
 		draft := fs.Bool("draft", false, "store it as status draft: never dispatched, criteria may still fail the spec gate")
 		from := fs.String("upstream-from", "", "the runner filing this task")
@@ -675,7 +717,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				fmt.Fprintln(stderr, "hivemill: a release task takes no --spec-file, --acceptance or --refile-of")
 				return 2
 			}
-			deps, err := depsJSON(*depends)
+			deps, err := depsJSON(s, *depends, strings.ToUpper(*goal), "")
 			if err != nil {
 				return fail(stderr, err)
 			}
@@ -706,7 +748,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if err != nil {
 			return fail(stderr, err)
 		}
-		deps, err := depsJSON(*depends)
+		deps, err := depsJSON(s, *depends, strings.ToUpper(*goal), "")
 		if err != nil {
 			return fail(stderr, err)
 		}
@@ -802,6 +844,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprintf(stdout, "%s %s (goal %s, project %s, priority %s, depends %s)\n%s\n", t.ID, t.Status, t.Goal, or(t.Project, "-"),
 			prio(t), t.DependsOn, t.Title)
+		printGoalDeps(stdout, s, t.DependsOn)
 		if t.PRURL != "" {
 			fmt.Fprintf(stdout, "PR %s tier %s\n", t.PRURL, or(t.Tier, "-"))
 		}
@@ -903,7 +946,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			set["priority"] = *pr
 		}
 		if *depends != "\x00" {
-			d, err := depsJSON(*depends)
+			d, err := depsJSON(s, *depends, t.Goal, id)
 			if err != nil {
 				return fail(stderr, err)
 			}
@@ -1026,7 +1069,8 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-// waitsOn reports whether the depends list leads to the task `on`, directly or through other tasks.
+// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
+// goal that is not done waits on its open tasks.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1040,7 +1084,17 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 			continue
 		}
 		seen[id] = true
-		if t, err := s.Task(id); err == nil {
+		if hm.IsGoalDep(id) {
+			if g, err := s.Goal(id); err != nil || g.Status == "done" {
+				continue
+			}
+			ts, _ := s.Tasks(id, "")
+			for _, t := range ts {
+				if t.Status != "done" && t.Status != "cancelled" {
+					queue = append(queue, t.ID)
+				}
+			}
+		} else if t, err := s.Task(id); err == nil {
 			var next []string
 			_ = json.Unmarshal([]byte(t.DependsOn), &next)
 			queue = append(queue, next...)

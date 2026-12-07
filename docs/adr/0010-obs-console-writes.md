@@ -141,6 +141,7 @@ before any writes. Unsupported, malformed or reserved values reject the form.
 | health_max_age_s | 30–86400 s | decrease only |
 | standby_check_days | 1–30 d | decrease only; stored 0 disables checks |
 | goal_token_tally_s | 60–86400 s, 0 | either; 0 disables local scans |
+| spec_defect_grace | 1–720 h, 0, off | either direction; 0/off restores the normal 30-minute failed-PR grace |
 | worktree_keep_h | 1–87600 h | increase only |
 | transcript_keep_d | 1–3650 d | increase only |
 | backup_keep | 1–1000 | increase only |
