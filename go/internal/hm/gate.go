@@ -931,6 +931,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 
 // GateHook is the Stop hook of a task session. It allows the stop when the gate passes and blocks with the problems
 // otherwise, at most gate_max_blocks times per round; then it allows the stop and marks the task FAIL for the owner.
+// At gate_hold_blocks repeated blocks (below gate_max_blocks) it allows the stop and holds the run for the boss instead.
 func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	h := readHook(in)
 	found := r.runFor(r.Env.Actor)
@@ -1043,15 +1044,97 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if run.GateBlocks >= limit {
-		why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(rec.Problems, "; "), 600))
-		if !onlyNoPR(rec.Problems) || !r.rescueOpenPR(run, why) {
-			r.fail(run, why)
-		}
+	if r.gateCapped(run, rec.Problems, limit) {
 		return nil
+	}
+	if hold := r.gateHoldAt(run, limit); hold > 0 {
+		limit = hold // the session is held there, so that is the count it is told
 	}
 	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
 	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
+}
+
+// gateCapped ends the round of a run whose gate blocked often enough and reports whether it did. At gate_max_blocks the
+// run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
+// An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
+// gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
+func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+	end := r.fail
+	if run.GateBlocks < limit {
+		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
+			return false
+		}
+		end = r.gateHold
+	}
+	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
+		end(run, why)
+	}
+	return true
+}
+
+// gateHoldAt is the block count at which the run is held, or 0 when it is not held but fails at limit.
+func (r *Runner) gateHoldAt(run *Run, limit int) int {
+	hold := cfgInt(r.Store, "gate_hold_blocks")
+	if hold <= 0 || hold >= limit || run.Eval || run.SpecDefect != "" {
+		return 0
+	}
+	return hold
+}
+
+// gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
+// so the held state is saved before the sessions are ended and closed.
+func (r *Runner) gateHold(run *Run, why string) {
+	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
+	// closed, and checkHeld would finish or fail the run on it, so it is dropped even when the list cannot be read.
+	rc, out, _ := r.listOpenPR(run.Repo, run.Branch)
+	run.PRURL = ""
+	if rc == 0 {
+		run.PRURL = strings.TrimSpace(out)
+		_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier) // "" too: the gate defers a stop while the task has no PR
+	}
+	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
+	// to merge or close the PR by hand), and a new round judges its own head.
+	run.JudgeHead = ""
+	agent, judges := run.Agent, run.Judges
+	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
+	r.hold(run, why)
+	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
+	if err := r.Store.PutRun(run); err != nil { // never close the session before its held state is durable
+		r.printf("%s: cannot save the gate hold: %v\n", run.Task, err)
+		return
+	}
+	if s, err := r.sq(); err == nil {
+		r.gateHeldAsk(s, run, why)
+	}
+	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	r.endSessions(run)
+	r.closeSessions(run)
+}
+
+// gateHeldAsk files the boss question of a gate hold. No head passed the gate, so there is nothing to approve: the
+// question asks for a merge or close by hand, or for what to change.
+func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
+	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
+		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
+		return
+	}
+	pr := "PR " + x.PRURL + ". Merge it by hand, close it, or answer with what to change"
+	if x.PRURL == "" {
+		pr = "It has no open PR. Answer with what to change"
+	}
+	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
+	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
+	switch {
+	case err != nil:
+		r.printf("%s: cannot file the gate hold question: %v\n", x.Task, err)
+	case created:
+		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
+	default: // a runner pass may have filed the usual held question, which offers an approval, since the run was saved
+		if _, err := s.db.Exec(`UPDATE hm_asks SET question=? WHERE id=? AND status='open' AND asked_by='runner'`, q, id); err != nil {
+			r.printf("%s: cannot reword the held question: %v\n", x.Task, err)
+		}
+	}
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

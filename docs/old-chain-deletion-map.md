@@ -1851,6 +1851,21 @@ not run, so its tests retire too.
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
 
+## Step 6 kept-set cut, ci/ and Go part (T-2249)
+
+The risk-tier and release-check tests under `go/internal/citools` use neutral
+fixture paths; the classifier's definition matching is tested with a fixture
+rules file. `ci/affected.py` drops its old-CLI rule (rule 3), and the three
+`tier_rules.json` copies drop the old-CLI `sensitive_defs` entries, so the
+shipped `sensitive_defs` is empty and a change to the paused old chain under
+`bin/` is tiered by size until `bin/` is deleted (a `bin/**` path rule would
+also hold every managed project's own `bin/` changes). `docs/risk-tiers.md`
+still describes the old entries; it goes with the step 6 doc pass. The `scout/` sandbox paths stay in
+`sensitive_paths` while those files ship and go with `scout/`. The web-only CI
+tools (`ci/screenshots.py` and the like) were already gone, and T-2274
+deleted `tests/`. The guard corpus, guard tests and the role
+prompt goldens keep their old-CLI strings (guard and `roles/` scope).
+
 ## Python in ci/ shell scripts (T-2288)
 
 `ci/local_go_gate.sh` no longer byte-compiles changed Python files. The two obs screenshot

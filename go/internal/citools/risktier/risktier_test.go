@@ -10,20 +10,20 @@ import (
 	"testing"
 )
 
-const binSrc = "def cmd_other():\n    return 1\n\n\ndef cmd_judge():\n    return 1\n\n\ndef judge_pick():\n    return 1\n\n\ndef helper():\n    return 1\n\n\nSCHEMA = 1\n"
+const defSrc = "def cmd_other():\n    return 1\n\n\ndef cmd_judge():\n    return 1\n\n\ndef judge_pick():\n    return 1\n\n\ndef helper():\n    return 1\n\n\nSCHEMA = 1\n"
 
 func baseFixture(t *testing.T) *fixture {
 	f := newFixture(t)
-	f.write("bin/factory_cli.py", binSrc)
+	f.write(defPath, defSrc)
 	f.write("tests/test_a.py", "x = 1\n")
 	f.write("tests/fixtures/f.txt", "f\n")
-	f.write("web/app.py", "x = 1\n")
+	f.write("src/app.py", "x = 1\n")
 	f.write("docs/a.md", "# a\n")
 	f.write("README.md", "hi\n")
 	f.write("roles/hooks/h.sh", "echo\n")
 	f.write("roles/role.md", "# r\n")
 	f.write("roles/plugins/x/y.md", "# y\n")
-	f.write("ci/tier_rules.json", readRules(t))
+	f.write("ci/tier_rules.json", defRulesJSON(t))
 	f.commit("base")
 	return f
 }
@@ -56,6 +56,42 @@ func TestRulesCopyMatchesRepo(t *testing.T) {
 	}
 }
 
+// defPath is a fixture Python file with sensitive top-level defs. The shipped rules name no such file, so the
+// sensitive-def tests add one to a copy of them.
+const defPath = "lib/merge_policy.py"
+
+var defPatterns = []string{
+	"cmd_judge", "cmd_verdict", "judge_*", "_judge_*", "train_*", "record_merged", "verify_merged_externally", "merge_freeze_refusal", "task_merge_lock", "ci_verdict", "clean_verdict", "mech_*", "cmd_mech_merge", "tick_mech_merge", "red_main_*", "_red_main_*", "verdict_carries", "head_has_main", "verified_main", "refresh_branch", "gate*",
+	"git_config_guard", "noreply_email", "_push_policy", "require_role", "OWNER_CAP_KEYS", "DEFAULT_CONFIG", "SCHEMA",
+	"<stmt>",
+}
+
+// defRules is the shipped rules with sensitive_defs set to {defPath: defPatterns}.
+func defRules(t *testing.T) Rules {
+	t.Helper()
+	rules, err := LoadRules(rulesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules.SensitiveDefs = map[string][]string{defPath: append([]string(nil), defPatterns...)}
+	return rules
+}
+
+// defRulesJSON is defRules as a rules file, for the git fixtures.
+func defRulesJSON(t *testing.T) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(readRules(t)), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["sensitive_defs"] = map[string][]string{defPath: defPatterns}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b) + "\n"
+}
+
 func lines(n int) string { return strings.Repeat("y = 1\n", n) }
 
 type scenario struct {
@@ -69,24 +105,24 @@ var scenarios = []scenario{
 	{"roles markdown is not docs", func(f *fixture) { f.write("roles/plugins/x/y.md", "# y2\n") }, "T1"},
 	{"tests only, large", func(f *fixture) { f.write("tests/test_a.py", lines(300)) }, "T1"},
 	{"tests fixtures only", func(f *fixture) { f.write("tests/fixtures/f.txt", lines(300)) }, "T1"},
-	{"small change", func(f *fixture) { f.write("web/app.py", "x = 2\n") }, "T1"},
-	{"medium change", func(f *fixture) { f.write("web/app.py", lines(200)) }, "T2"},
-	{"large change", func(f *fixture) { f.write("web/app.py", lines(650)) }, "T3"},
+	{"small change", func(f *fixture) { f.write("src/app.py", "x = 2\n") }, "T1"},
+	{"medium change", func(f *fixture) { f.write("src/app.py", lines(200)) }, "T2"},
+	{"large change", func(f *fixture) { f.write("src/app.py", lines(650)) }, "T3"},
 	{"sensitive path", func(f *fixture) { f.write("roles/hooks/h.sh", "echo 2\n") }, "T3"},
 	{"sensitive roles markdown", func(f *fixture) { f.write("roles/role.md", "# r2\n") }, "T3"},
 	{"sensitive def", func(f *fixture) {
-		f.write("bin/factory_cli.py", strings.Replace(binSrc, "def cmd_judge():\n    return 1", "def cmd_judge():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def cmd_judge():\n    return 1", "def cmd_judge():\n    return 2", 1))
 	}, "T3"},
 	{"sensitive def by glob", func(f *fixture) {
-		f.write("bin/factory_cli.py", strings.Replace(binSrc, "def judge_pick():\n    return 1", "def judge_pick():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def judge_pick():\n    return 1", "def judge_pick():\n    return 2", 1))
 	}, "T3"},
-	{"top-level statement in bin", func(f *fixture) { f.write("bin/factory_cli.py", binSrc+"import os\n") }, "T3"},
+	{"top-level statement in def file", func(f *fixture) { f.write(defPath, defSrc+"import os\n") }, "T3"},
 	{"harmless def", func(f *fixture) {
-		f.write("bin/factory_cli.py", strings.Replace(binSrc, "def helper():\n    return 1", "def helper():\n    return 2", 1))
+		f.write(defPath, strings.Replace(defSrc, "def helper():\n    return 1", "def helper():\n    return 2", 1))
 	}, "T1"},
-	{"unreadable sensitive file", func(f *fixture) { f.write("bin/factory_cli.py", "x = (1,\n") }, "T3"},
-	{"binary file counts as large", func(f *fixture) { f.write("web/blob.bin", "\x00\x01\x00bin\x00") }, "T3"},
-	{"deleted sensitive file", func(f *fixture) { f.remove("bin/factory_cli.py") }, "T3"},
+	{"unreadable sensitive file", func(f *fixture) { f.write(defPath, "x = (1,\n") }, "T3"},
+	{"binary file counts as large", func(f *fixture) { f.write("src/blob.bin", "\x00\x01\x00bin\x00") }, "T3"},
+	{"deleted sensitive file", func(f *fixture) { f.remove(defPath) }, "T3"},
 	{"empty diff", func(f *fixture) {}, "T1"},
 }
 
@@ -96,7 +132,8 @@ type result struct {
 }
 
 // Captured from the Python implementation at 790742bc after both parity suites
-// passed. The fixed oracle preserves tiers and explanations without a runtime dependency.
+// passed; T-2249 renamed its old-CLI fixture paths by hand (see testdata/README.md). The fixed oracle
+// preserves tiers and explanations without a runtime dependency.
 func riskExpectations(t *testing.T) (map[string]result, map[string]string) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "classifications.json"))
