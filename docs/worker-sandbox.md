@@ -246,6 +246,29 @@ A lead, director or the owner can set `sandbox_required=1` on a task (`factory t
 
 ## Worker GitHub credential (R-c)
 
+Native `hivemill` sessions also enforce this opt-in policy. `task` maps to the
+configured `coder` role and `task-judge` to `judge`; other native roles require
+their own explicit entry in `worker_gh_roles`. An absent `gh_rw_roles` retains
+the default `coder,judge,cleaner`; an explicitly empty value selects read-only
+credentials for every opted-in role. Policy read errors refuse the launch.
+
+Before recording an agent as live, the runner executes a database-free
+`worker-credential session-check` on the session's machine. The spawn script
+then calls `worker-credential session`, repeating the check before executing
+Claude. Both paths use the selected native binary, including stable-channel
+and placed sessions. An older binary without these commands refuses the
+launch; upgrade it before enabling this policy. No token contents cross the
+placement connection or enter generated files.
+
+The helper preserves global Git identity (including conditional includes),
+installs isolated Git/GitHub configuration under
+`~/.local/state/hivemill/ghcred/<agent>/`, and clears inherited GitHub tokens.
+It reads the worker token file on that machine; placed paths under the
+coordinator's user home map to the worker's user home. Token rotation is read
+at the next helper invocation. A preflight checks file safety and content,
+not GitHub expiry or permissions. This credential routing is not a sandbox
+against deliberate access to other files by an unsandboxed worker.
+
 Owner rule R-c: a worker's `git push` and `gh` calls use a worker token file, never the owner's `~/.config/gh/hosts.yml` or the owner's git credential helper. The sandbox (sections 1-2) already does this for sandboxed roles. This section covers the same credential for roles that run **unsandboxed**, and the config that selects the token for both. Code: `scout/ghcred.py` (the scoped git credential helper and the `gh` shim) and `bin/factory` (`gh_cred_*`, wired into the spawn). It is off by default.
 
 **Who needs GitHub (inventory, from the T-0648 plan).**

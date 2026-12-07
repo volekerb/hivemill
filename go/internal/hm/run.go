@@ -652,10 +652,17 @@ func (r *Runner) fail(run *Run, reason string) {
 			}
 		}
 	}
+	if defect == "" { // every failure that is not a confirmed spec defect drops the classification, so nothing reads it later
+		run.SpecDefect, run.SpecDefectHead = "", ""
+	}
 	if defect != "" && !strings.Contains(reason, specDefect) {
 		reason += "; " + defect // a stall's reason does not quote the block
 	}
 	run.State, run.Outcome, run.FailReason, run.Ended = Failed, "failed", reason, nowISO()
+	run.FailKind = ""
+	if defect != "" {
+		run.FailKind = reasonSpecDefect
+	}
 	run.HookStarted = ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-fail", truncate(reason, 900))
@@ -1084,7 +1091,9 @@ func (r *Runner) judged(run *Run) {
 	}
 	if v.Verdict == VerdictHold {
 		run.History = append(run.History, fmt.Sprintf("round %d: judge HOLD: %s", run.Round, truncate(strings.Join(v.Reasons, "; "), 300)))
+		ha := run.HeldApproval
 		r.hold(run, "judge HOLD: "+truncate(strings.Join(v.Reasons, "; "), 500))
+		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
 	run.JudgeRounds++
