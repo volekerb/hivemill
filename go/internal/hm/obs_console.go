@@ -324,7 +324,7 @@ func (s *obsServer) consoleAudit(req *http.Request, what, old, val string) {
 
 // consoleShell is the shell around a /settings page.
 func (s *obsServer) consoleShell(w http.ResponseWriter, req *http.Request, title string, cv *consoleView) *obsPage {
-	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), AsOf: s.now(), Me: s.r.Machine(), path: req.URL.Path,
 		Section: "settings", Kind: "settings", Title: title, Sel: req.URL.Query(), HasHub: s.hub != nil, Console: cv,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {

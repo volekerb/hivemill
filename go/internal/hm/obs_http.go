@@ -279,6 +279,7 @@ type obsPage struct {
 	Machines   []string
 	Harnesses  []string
 	Now        string
+	AsOf       time.Time // when the page's data was read: the shell's "As of" line
 	Me         string
 	Portfolio  []ProjectLine
 	Sources    []sourceLine
@@ -613,6 +614,9 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	if req.Method == http.MethodHead {
 		return
 	}
+	if p.AsOf.IsZero() {
+		p.AsOf = time.Now()
+	}
 	if err := t.Execute(w, p); err != nil {
 		fmt.Fprintf(w, "<p>render: %s</p>", template.HTMLEscapeString(err.Error()))
 	}
@@ -628,7 +632,7 @@ func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error
 		return
 	}
 	q := req.URL.Query()
-	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), AsOf: s.now(), Me: s.r.Machine(), path: req.URL.Path,
 		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	p.Theme = pageTheme(w, req)
@@ -736,7 +740,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if s.wide {
 		redactSources(srcs)
 	}
-	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"),
+	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"), AsOf: o.Now,
 		Me: s.r.Machine(), obs: o, UsageRead: o.UsageRead, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
 		HasHub: s.hub != nil, Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
@@ -784,7 +788,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
-		p.HubPg = BuildHubPage(s.hub.Factories(req.Context(), sum))
+		p.HubPg = BuildHubPage(s.hub.Current(sum)) // never waits for a peer: the last answers, with their age
 	case "/spend", "/api/obs/spend":
 		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))

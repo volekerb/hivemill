@@ -109,6 +109,9 @@ html { scrollbar-color:var(--line) transparent; }
 .side a.fac { font-weight:600; }
 .side a.prj { padding-left:var(--sp5); }
 .side a[aria-current] { background:var(--selected); font-weight:500; }
+.side .pa { display:block; padding:0 var(--sp2) var(--sp1) var(--sp5); font-size:var(--t-xs); color:var(--text-2); }
+.side .pa.warn { color:var(--warn); }
+.side .pa.bad { color:var(--bad); }
 .side .n { margin-left:auto; color:var(--text-2); font-size:var(--t-s); font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .legend { display:flex; align-items:center; gap:6px; margin:var(--sp1) 0 0; padding:0 var(--sp4); font-size:var(--t-xs); color:var(--text-2); }
 .side nav { padding-bottom:var(--sp3); }
@@ -801,4 +804,5 @@ ol.set-hits .src { white-space:normal; text-align:right; }
 details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--ctl); }
 .range-error { grid-column:1 / -1; margin:0; }
 .range-note { color:var(--text-2); margin:0 0 var(--sp4); }
+.asof { color:var(--text-2); font-size:var(--t-s); font-variant-numeric:tabular-nums; margin:0 0 var(--sp3); }
 @media (max-width:640px) { .range-presets a, details.filters input[type="date"] { min-height:36px; } }
