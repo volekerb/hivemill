@@ -110,3 +110,20 @@ How to read it:
 | `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
 
 `roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+
+### Permission rules in roles/settings/
+
+The rules in `roles/settings/*.json.in` now name hivemill. Each old rule became the rule for its row above, with the same scope: `Bash(factory:*)` became `Bash(hivemill:*)` (the whole CLI, which checks each role's commands itself), and an exact rule stays exact. Deny and ask rules were never dropped, only renamed or made stricter:
+
+- The deny rules of `researcher` and `staff-engineer` for `factory judge:*`, `factory spawn:*` and `factory config:*` became `Bash(hivemill judge:*)`, `Bash(hivemill merge:*)`, `Bash(hivemill run:*)`, `Bash(hivemill task retry:*)`, `Bash(hivemill planner start:*)`, `Bash(hivemill boss start:*)` and `Bash(hivemill config:*)`.
+- The `director` ask rules for `--gate-cmd`, `--gate-count-cmd` and `--gate-c` became one `Bash(hivemill project * --gate*)`, which matches all three. `--rep*` stays, and `Bash(hivemill project * --path*)` asks too, since `--path` now names the folder that `--repo` used to.
+
+These allow rules were removed, because their row says not supported in hivemill:
+
+| Role | Removed allow rules |
+|---|---|
+| `cleaner` | `factory clean --remote-branch factory/*`, `factory agents`, `factory agents *`, `factory done *` |
+| `judge` | `factory judge * --merge *`, `factory judge * --reject *`, `factory done *`, `factory gate show *` |
+| `director` | `factory spawn cleaner`, `factory spawn cleaner *`, `factory spawn pm\|qa\|reviewer\|judge *`, `factory project update * --gh *`, `factory config KEY *` for the 14 tuning keys (`nudge_cooldown_s` to `recycle_context_tokens`), `factory reap-agent *`, `factory task note *`, `factory task reopen *`, `factory relaunch *`, `factory dequeue *`, `factory unblock *`, `factory team *`, `factory eval *`, `factory goal signoff *`, `factory clean --remote-branch factory/*`, `factory judge * --record-merged *`, `factory res`, `factory agents`, `factory agents *`, `factory scorecard *` |
+
+The `director` rule `factory spawn coder *` became `Bash(hivemill run T-*)` and `Bash(hivemill task retry *)`, `factory msg *` became `Bash(hivemill ask add *)`, and `factory task ready *` became `Bash(hivemill task list --startable)`.
