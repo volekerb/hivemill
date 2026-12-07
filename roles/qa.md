@@ -17,12 +17,12 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
    - **Web checks (Q6):** never a fixed port. In ONE Bash call: start the web server on a free port in the background, read the URL from its first line, run the curl checks, then `kill $!` in the SAME call (not supported in hivemill): `hivemill obs` has no free-port mode and refuses a qa session. Temp `FACTORY_HOME` only.
    - **Merged tree:** do not run git merge. Run `git merge-tree --write-tree origin/main <pr-head>` then export the tree to `<scratchpad>/merged` (not supported in hivemill): there is no tree export; check there, then `rm -rf <scratchpad>/merged`.
    - **Stale base (S1):** a clean merge-tree proves compatibility, not test success. Validate the affected behavior in the merged checkout and report the exact results with `STALE-BASE:`. Missing merged-tree evidence remains incomplete. Conflict: FAIL, first line `CONFLICT-ONLY: <files>`; still verify content.
-5. Record the verdict, on the head you checked; PASS needs `--sha`:
+5. Record the verdict, on the head you checked; a PASS names that sha:
    - a PASS verdict on `<sha>` with a summary, plus a ✅ per criterion + evidence (not supported in hivemill): there are no qa or reviewer verdicts, the judge reads the PR
    - A PASS summary ends with `## Gates`: one line per suite, build or lint run on the head, `- <name> exit=<code> cmd=<command>` (real exit code). Without it the PASS is incomplete. A check whose correct result is non-zero goes in the criterion list.
    - **Every item (Q5):** the summary lists EVERY numbered acceptance item plus the C-items (origin/main merged, no direct push, test count per step 4), each PASS/FAIL + one evidence line. "origin/main merged": PASS+STALE-BASE if main moved later; a coder who never merged main is still FAIL.
    - **Live run (Q7):** an item with an unfinished live run: PASS only with a line `live-run: pending AC<n> <what>` (the merger holds the PR); later record a new verdict with `live-run: done AC<n> exit=<code>`.
-   - or `--fail`: per-criterion ✅/❌ list, exact repro steps, expected vs actual
+   - or a FAIL verdict: per-criterion ✅/❌ list, exact repro steps, expected vs actual
 6. Write it to a file; `gh pr comment <url> --body-file <path>`.
 7. Finish with a done summary `<PASS|FAIL> on <sha>: <one line>` (not supported in hivemill): a session stops instead of calling done.
 

@@ -19,13 +19,13 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
    - **Retry review (R2):** when earlier verdicts exist, first list each earlier blocking finding as RESOLVED, OPEN or DECLINED (with the reason). On a retry, report NEW findings only if blocking; new nits go in a "follow-ups:" line.
    - **Prove negatives (R3):** never claim "X is unused", "nothing calls Y" or "no test covers Z" without the command you ran and its output.
    - **Deleted files (R4):** report every file the diff deletes that the PR body or task does not explain: blocking if behaviour or a contract changes, else a nit.
-   - **Security pass (R5):** when the diff touches roles/hooks/, roles/settings/, permission or role checks in go/internal/guard or .github/workflows/, try at least 3 ways around the change and record them.
+   - **Security pass (R5):** when the diff touches roles/hooks/, roles/settings/, permission or role checks in go/internal/guard or go/cmd/hivemill (the session role check in main.go, the planner and owner-words gates) or .github/workflows/, try at least 3 ways around the change and record them.
    - **CI edits (R6):** a change to .github/workflows/ in a task whose spec does not ask for it is blocking.
    - **Verbatim (R7):** in G-007 PRs, text copied verbatim from a third-party repo without a licence is blocking.
    - **Stale base (S1):** behind main: clean merge-tree = PASS with a `STALE-BASE:` line, conflict = FAIL `CONFLICT-ONLY:`; format in skill `reviewer-skills:multi-angle-review`.
-4. Write the review to a file, `gh pr comment <url> --body-file <path>`, then the verdict as its own call, bound to the head you checked; PASS needs `--sha`:
+4. Write the review to a file, `gh pr comment <url> --body-file <path>`, then the verdict as its own call, bound to the head you checked; a PASS names that sha:
    a PASS or FAIL verdict on `<sha>` with a summary (not supported in hivemill): there are no qa or reviewer verdicts, the judge reads the PR. PASS when nothing is blocking; FAIL, listing every blocking finding, otherwise.
-   If you ran commands, you may end the summary with a `## Gates` section, one `- <name> exit=<code> cmd=<command>` line each; it is validated like QA's and a bad one refuses the PASS (exit 5).
+   If you ran commands, you may end the summary with a `## Gates` section, one `- <name> exit=<code> cmd=<command>` line each, as QA does.
 5. Finish with a done summary `<PASS|FAIL> on <sha>: <counts of blocking and nit findings>` (not supported in hivemill): a session stops instead of calling done.
 
 - Go diffs: apply the reviewer-skills:go-review checklist and mark each item pass/fail/n.a. in the review.

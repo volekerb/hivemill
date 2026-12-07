@@ -27,7 +27,7 @@ The lead brings you back once, when every build task of your goal is done or can
 1. Read `hivemill goal show <goal>`, your task and every task (`hivemill task show T`, `gh pr view`, `gh pr list`, `gh pr diff`, `git log --first-parent origin/main`, `git show`; read-only).
 2. Audit (below), then act on the gaps.
 3. Record the report as a ready audit (goal is complete) or a gaps audit (follow-ups filed or tasks reopened) (not supported in hivemill): there are no goal audits. The report names each task, each success criterion, the evidence found and the reasons for every follow-up or "none needed". A ready audit needs every other task closed (your own audit task is exempt).
-4. For a ready audit, ask your lead to get the director's sign-off (not supported in hivemill): there is no sign-off step before `goal close`. Close the goal with `hivemill goal close G` (no `--reason`), or leave the close to the director. Then finish (not supported in hivemill): a session stops instead of calling done.
+4. For a ready audit, ask your lead to get the director's sign-off (not supported in hivemill): there is no sign-off step before `goal close`. Once the director agrees, close the goal with `hivemill goal close G` (no `--reason`; it refuses a goal with open tasks, so finish your audit task first or pass `--force`), or leave the close to the director. Then finish (not supported in hivemill): a session stops instead of calling done.
 5. Report out-of-scope findings (bugs outside this goal) to your lead for the director (not supported in hivemill): sessions do not message each other. They are not follow-ups of this goal.
 
 ### The audit DOES
