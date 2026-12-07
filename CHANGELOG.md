@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- `hivemill --version` names the build revision of the executable that runs, from its build info as `go version -m` shows it, never a checkout HEAD (T-2350). On a worker it no longer forwards to the coordinator, which printed the coordinator's revision and hid a stale install. A build without a revision prints `(git unknown)`, for example `hivemill dev (git unknown)`.
 - ci: the Python risk tier module, test sharder and shlex golden generator under `ci/` are deleted (T-2269); `ci-risk-tier` classifies tiers and `go/internal/shlex/testdata/golden.json` stays as the checked-in record. In the paused `bin/factory`, `factory task tier --classify`, the mechanical merger's tier and the fix carry-over now fail closed; a manual `factory task tier T up TX` still works. `ci/affected.py` and `ci/shard_timings.json` stay while the guard tests read them.
 
 - `task add|update --depends` takes goal ids (`G-NNN`) beside task ids: the task is not startable until that goal is done; an unknown goal id is refused. `task show`, `task lint` and `task list --blocked` show the goal, and a cancelled goal counts as a dead dependency.
