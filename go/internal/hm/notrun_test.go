@@ -1,0 +1,145 @@
+package hm
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// notRunFixture is a working run with findings written and an open PR whose body is body.
+func notRunFixture(t *testing.T, body string) (*Runner, *SQLite, *Run) {
+	t.Helper()
+	r, s := testRunner(t, "claude-task-t-0001")
+	pr, _ := json.Marshal(map[string]any{"state": "OPEN", "headRefOid": strings.Repeat("a", 40), "body": body,
+		"url": "https://github.com/zz-test/www/pull/1", "number": 1})
+	gh := r.Tools.GH
+	r.Tools.GH = func(repo string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "view" {
+			return 0, string(pr), ""
+		}
+		return gh(repo, args...)
+	}
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: t.TempDir(),
+		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Working, Round: 1}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
+	_ = os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "findings.json"), []byte(`{"findings": []}`), 0o600)
+	return r, s, run
+}
+
+const notRunBody = "## Summary\nAdds the thing.\n\n## Test evidence\n`go test ./x` ok, 0 skipped.\n\n<details><summary>Acceptance walk</summary>\n\n" +
+	"1. cmd: `true` => 0: exit 0\n2. cmd: `make lint` => 0: not run: guard refused `make lint` (command denied by policy)\n</details>\n"
+
+func TestGateFailsNotRunAdmission(t *testing.T) {
+	r, s, _ := notRunFixture(t, notRunBody)
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a not-run admission is held, not nudged: %q", out.String())
+	}
+	got, _ := s.Run("T-0001")
+	want := `required check not run: criterion 2: "2. cmd: ` + "`make lint`" + ` => 0: not run: guard refused ` + "`make lint`" + ` (command denied by policy)"`
+	if got.State != Held || got.MergeHold != want {
+		t.Fatalf("run %s hold %q\nwant hold %q", got.State, got.MergeHold, want)
+	}
+	if got.LastGate == nil || notRunGate(got.LastGate) == "" || got.LastGate.Checks["not-run"] != want {
+		t.Errorf("gate record does not fail on the admission: %+v", got.LastGate)
+	}
+	var status, waits string
+	_ = s.db.QueryRow(`SELECT status, waits FROM tasks WHERE id='T-0001'`).Scan(&status, &waits)
+	if status != "blocked" {
+		t.Errorf("task %s/%s, want blocked", status, waits)
+	}
+
+	// the session summary is scanned too, and an admission there names the check it quotes
+	r, s, _ = notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	out.Reset()
+	summary := `{"session_id":"s-2","last_assistant_message":"Done. Criterion 3 could not run: go: command not found"}`
+	if err := r.GateHook(strings.NewReader(summary), &out); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 3: ") ||
+		!strings.Contains(got.MergeHold, "go: command not found") {
+		t.Errorf("summary admission: run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+func TestGateNotRunNoFalsePositive(t *testing.T) {
+	crit := []Criterion{{ID: 1, Kind: "test", Proof: "TestGateFailsNotRunAdmission"}}
+	clean := []string{
+		// passing evidence inside <details> that mentions "run" or "skipped"
+		"<details>\n1. cmd: `go test -run 'TestX' ./...` => exit 0: ran it, exit 0\n2. test: TestY re-run on the merged head: PASS (nothing skipped)\n" +
+			"3. cmd: `true` => 0: ok; skipped the cache warm-up, exit 0\n</details>",
+		// a count of skips and a full gate the runner owns
+		"## Test evidence\n`go test ./internal/hm/` ok: 312 tests, 0 skipped.\nThe full project gate is not run here: the runner owns it.",
+		"Ran `go test -run TestGateFailsNotRunAdmission` and it passed.",
+		"No tests skipped; no criterion was left out.",
+		"",
+	}
+	for _, text := range clean {
+		if c, q := notRunAdmission(crit, text); c != "" {
+			t.Errorf("false positive %q on %q", c+": "+q, text)
+		}
+	}
+	admits := map[string]string{
+		"4. cmd: `make lint` => 0: not run (tool missing)":                          "criterion 4",
+		"<details>\n2. test: TestGateFailsNotRunAdmission => 0: unable to run it\n": "criterion 2",
+		"Criterion 5 accepted by construction.":                                     "criterion 5",
+		"The required check `lint` was skipped: guard refusal":                      "required check",
+		"TestGateFailsNotRunAdmission was not executed":                             "criterion 1",
+	}
+	for text, want := range admits {
+		if c, _ := notRunAdmission(crit, text); c != want {
+			t.Errorf("%q: got %q, want %q", text, c, want)
+		}
+	}
+
+	// a clean gate attempt is not held for a not-run admission
+	r, s, _ := notRunFixture(t, "## Summary\n<details>\n1. cmd: `true` => 0: ran, exit 0\n</details>\n")
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1","last_assistant_message":"Pushed; every criterion ran and passed."}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Run("T-0001")
+	if got.State == Held || strings.Contains(out.String(), "not-run") {
+		t.Errorf("held or blocked on a clean body: %s %q %q", got.State, got.MergeHold, out.String())
+	}
+}
+
+func TestNotRunHoldNotJudged(t *testing.T) {
+	r, s, _ := notRunFixture(t, notRunBody)
+	var started []string
+	hc := r.Tools.HC
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		started = append(started, strings.Join(args, " "))
+		return hc(args...)
+	}
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || len(got.Judges) != 0 || got.JudgeHead != "" {
+		t.Fatalf("run %s judges %v head %q", got.State, got.Judges, got.JudgeHead)
+	}
+	// the judge refuses a run whose gate admits a check was not run, before it starts a session
+	started = nil
+	if err := r.StartJudge(got); err == nil || !strings.Contains(err.Error(), "not judged") {
+		t.Errorf("StartJudge: %v", err)
+	}
+	for _, c := range started {
+		if strings.Contains(c, "judge") {
+			t.Errorf("a judge session was started: %s", c)
+		}
+	}
+	if len(got.Judges) != 0 || got.State != Held {
+		t.Errorf("run moved to %s with judges %v", got.State, got.Judges)
+	}
+}

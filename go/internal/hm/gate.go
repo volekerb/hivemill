@@ -991,6 +991,11 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
 		return nil
 	}
+	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
+	// held for the planner with the admitted text, never judged, nudged again or failed (notrun.go).
+	if r.holdNotRun(run, rec, h.SessionID, h.LastAssistantMessage) {
+		return nil
+	}
 	if len(rec.Problems) == 0 {
 		run.State, run.Head, run.PRURL, run.Tier, run.Gated, run.LastGate = Gated, rec.Head, rec.PRURL, rec.Tier, nowISO(), rec
 		run.LastBlock = "" // a later failure is not about an earlier block
