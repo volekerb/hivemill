@@ -133,9 +133,10 @@ func ownerWordsFit(args []string, words string) string {
 	case "task":
 		ok = requeueWordsRe.MatchString(words)
 	case "project":
-		// whole words: "investigate" asks for no gate, and "app" is not in "happy"
+		// whole words: "investigate" asks for no gate, "app" is not in "happy", and since ids may hold '.', "app" is
+		// not in "app.web" (a sentence's closing period still ends the id)
 		ok = len(args) >= 3 && gateWordsRe.MatchString(words) &&
-			regexp.MustCompile(`(?i)(^|[^\w-])`+regexp.QuoteMeta(args[2])+`($|[^\w-])`).MatchString(words)
+			regexp.MustCompile(`(?i)(^|[^\w.-])`+regexp.QuoteMeta(args[2])+`($|[^\w.-]|\.($|[^\w-]))`).MatchString(words)
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))

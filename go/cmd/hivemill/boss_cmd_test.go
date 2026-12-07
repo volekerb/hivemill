@@ -85,6 +85,10 @@ func TestBossOwnerWordsBoundToCommand(t *testing.T) {
 		{[]string{"project", "gate", "app"}, "the gate makes me happy", false},
 		{[]string{"project", "gate", "app"}, "change the gate of app-web", false},
 		{[]string{"project", "gate", "app"}, "Change the gate of app.", true},
+		{[]string{"project", "gate", "app"}, "change the gate of app.web", false},
+		{[]string{"project", "gate", "app"}, "change the gate of web.app", false},
+		{[]string{"project", "gate", "app"}, "change the gate of app. Thanks", true},
+		{[]string{"project", "gate", "app.web"}, "change the gate of app.web", true},
 	} {
 		if got := ownerWordsFit(c.args, c.words) == ""; got != c.ok {
 			t.Errorf("%v %q: fit %v, want %v", c.args, c.words, got, c.ok)
