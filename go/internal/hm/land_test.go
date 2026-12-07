@@ -479,6 +479,7 @@ func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
 }
 
 func TestApproveTierHoldRefreshDoesNotTransferApproval(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	// newT3 clones only a bare repository created inside t.TempDir.
 	wantRemote := filepath.Join(filepath.Dir(f.run.Worktree), "origin.git")

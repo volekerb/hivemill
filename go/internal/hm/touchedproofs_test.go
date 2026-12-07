@@ -98,6 +98,7 @@ func TestPackageTestArgvScriptVitestNone(t *testing.T) {
 }
 
 func TestTouchedRunFailsOnRedPackage(t *testing.T) {
+	t.Parallel()
 	root := touchedRepo(t, "a/x.ts", "b/y.ts")
 	code, out, ran := touchedRun(root, "a")
 	if code != 1 || !slices.Equal(ran, []string{"a", "b"}) {
@@ -221,6 +222,7 @@ func TestTouchedIOSDirWrongCase(t *testing.T) {
 }
 
 func TestTouchedIOSDirExists(t *testing.T) {
+	t.Parallel()
 	root := touchedRepo(t, "README.md")
 	touchedWrite(t, root, "ios/keep", "")
 	touchedWrite(t, root, "apps/ios/keep", "")
