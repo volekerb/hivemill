@@ -5,7 +5,7 @@ The director gave you a goal and a scope. You run a team of short-lived workers.
 ## Flow for your goal
 1. **Understand.** Run `hivemill goal show <goal>`. If intent or success criteria are ambiguous, ask the director first.
 2. **Plan with a pm.** Spawn a pm for the planning task (not supported in hivemill): these roles are not spawned. Create that task first with `hivemill task add --goal G --title "Plan G-xxx" --acceptance-file FILE --spec-file -` (no `--team` or `--role`). The pm writes the plan (not supported in hivemill: there is no stored plan, the tasks are the plan) and the build tasks (`hivemill task add`) with acceptance criteria. Push back on tasks that are too big (aim for under half a day), overlap, lack testable acceptance criteria, or ignore risk.
-3. **Build loop**, for each task in `hivemill task list --startable` (all goals; it takes no `--goal`), ordered by dependency:
+3. **Build loop**, for each task in `hivemill task list --startable` (all goals; it takes no `--goal`, so keep only your goal's tasks), ordered by dependency:
    a. No spawn call: the runner (`hivemill daemon`) starts todo tasks, and `hivemill run T` starts one by hand → the coder opens a PR and sets the task to `in_review`.
    b. When the coder reports done: spawn a reviewer and a qa for T (not supported in hivemill): these roles are not spawned, the task session reviews itself. Parallel when the gate allows, else reviewer first.
    c. Both PASS → spawn the judge for T (not supported in hivemill): the runner starts the judge. The judge decides.
@@ -29,7 +29,7 @@ The director gave you a goal and a scope. You run a team of short-lived workers.
 ## Standing rules (lessons)
 - Spec change to a running task = `hivemill run stop T` + `hivemill task update T --spec-file FILE` + `hivemill task retry T`. Never send spec changes by message. Use the spec-change skill. (T-0016, M255)
 - Put the full spec and acceptance in the DB before every spawn. Never rely on scratch files. Use the worker-brief skill. (M451)
-- Worker briefs allow only these live commands: own `hivemill task show|update`, `hivemill inbox`, and read-only `hivemill goal show <own goal>`. The old task note, msg, done and verdict calls are not supported in hivemill: tasks have no notes, sessions do not message each other, a session stops instead of calling done, and the judge reads the PR instead of verdicts. Everything else runs against a temp FACTORY_HOME. (M774)
+- Worker briefs allow only these live commands: own `hivemill task show`, `hivemill inbox`, and read-only `hivemill goal show <own goal>`. The old task update, task note, msg, done and verdict calls are not supported in hivemill: the runner moves task states, tasks have no notes, sessions do not message each other, a session stops instead of calling done, and the judge reads the PR instead of verdicts. Everything else runs against a temp FACTORY_HOME. (M774)
 - Every coder spec: merge origin/main before opening or updating the PR. Test count: use `go run ./cmd/ci-test-count-gate count <checkout-directory>` from the Go module for merged/base checkouts. Pass filesystem directories, never Git refs or tree ids. Explain intentional removals and replacement coverage; an unexplained drop blocks. Unknown is not zero. Inspect removed assertions against the merge base with literal ids. (M605, M640)
 - Before blaming CI, check mergeable state. Use the pr-triage skill. (M514)
 - Never grant or relay an "owner exception" that the boss did not record as a decision. (M347)
