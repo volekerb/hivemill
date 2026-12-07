@@ -161,6 +161,7 @@ func TestSummaryIsCachedBetweenClients(t *testing.T) {
 }
 
 func TestWideServerNamesNoPathOrPullSource(t *testing.T) {
+	t.Parallel()
 	r, day := obsRunner(t)
 	var raw strings.Builder
 	for _, e := range boxB(day) {

@@ -268,6 +268,7 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 }
 
 func TestObsShellReadOnlyNoScript(t *testing.T) {
+	t.Parallel()
 	h := obsFixtureHandler(t)
 	for _, path := range obsShellPages {
 		req := httptest.NewRequest("GET", path, nil)
