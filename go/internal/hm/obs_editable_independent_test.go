@@ -7,6 +7,7 @@ import (
 )
 
 func TestIndependentEditableLooseningAndStaleForms(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct{ path, key, old, next, op string }{
 		{"/settings/guardrails", "max_day_pct", "10", "12", "lower"},
 		{"/settings/guardrails", "usage_max_age_s", "600", "900", "lower"},
@@ -76,6 +77,7 @@ func TestIndependentEditableDollarException(t *testing.T) {
 	}
 }
 func TestIndependentEditableZeroCapacityCannotIncrease(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"max_concurrent", "max_waiting"} {
 		t.Run(key, func(t *testing.T) {
 			c := newConsoleRig(t)
