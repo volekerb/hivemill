@@ -182,6 +182,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 
 - [worker-guard.md](worker-guard.md): the hook that blocks bypasses of prefix-matched deny rules.
 - [public-text-guard.md](public-text-guard.md): refuses private data in text that becomes public (commit/PR text, refs, pushed diffs).
+- [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial study of 24h of factory runs: cost, long and stuck runs, spend with no merge and holds.
 
 ### Legacy pipeline (paused)
 
