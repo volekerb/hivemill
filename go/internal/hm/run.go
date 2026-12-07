@@ -652,7 +652,7 @@ func (r *Runner) fail(run *Run, reason string) {
 			}
 		}
 	}
-	if defect == "" { // an unconfirmed classification (the head moved) must not mark this failure as a spec defect later
+	if defect == "" { // every failure that is not a confirmed spec defect drops the classification, so nothing reads it later
 		run.SpecDefect, run.SpecDefectHead = "", ""
 	}
 	if defect != "" && !strings.Contains(reason, specDefect) {
