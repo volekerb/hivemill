@@ -107,8 +107,8 @@ host. Do not retain the old Python compile/shard command as a prerequisite.
 
 The native remote driver reports individual Go step results and their exit
 status. It does not produce the retired Python module-count or slowest-module
-summary. `ci/shard.py` remains temporarily for other legacy test-tool consumers;
-it is not used by the native remote driver.
+summary. The Python sharder was deleted in T-2269; it is not a prerequisite
+for the native remote driver.
 
 ## Config
 

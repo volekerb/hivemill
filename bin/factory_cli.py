@@ -4799,23 +4799,27 @@ def warn_file_overlap(con, tid, goal_id, spec):
 
 
 RISK_TIER_RAISERS = ("reviewer", "qa", "lead", "director", "boss", "judge")
-RISK_TIER_FILE = "ci/risk_tier.py"
+RISK_TIER_RETIRED = "the Python risk tier module is retired (T-2269): the tier comes from the Go ci-risk-tier"
 
 
 def _risk_tier_mod():
-    """ci/risk_tier.py of the MAIN checkout (HOME), never of the PR tree: a PR must not be able to edit its own tier."""
-    path = HOME / RISK_TIER_FILE
-    spec = importlib.util.spec_from_file_location("risk_tier_main", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """The Python risk tier module was deleted (T-2269). Callers catch ImportError and fail closed: no tier is computed
+    or verified here; hivemill and ci-risk-tier own the tier."""
+    raise ImportError(RISK_TIER_RETIRED)
+
+
+RISK_TIERS = ("T0", "T1", "T2", "T3")  # the tier order the retired Python module defined; a manual raise needs only this
+
+
+def max_risk_tier(a, b):
+    """The higher of two tiers; a missing one counts as lowest."""
+    return max((x for x in (a, b) if x), key=RISK_TIERS.index, default=None)
 
 
 def raise_task_tier(con, tid, new, why):
     """Store max(old, new) on the task and record an event when it went up. Returns the stored tier."""
-    rt = _risk_tier_mod()
     old = con.execute("SELECT tier FROM tasks WHERE id=?", (tid,)).fetchone()["tier"]
-    top = rt.max_tier(old, new)
+    top = max_risk_tier(old, new)
     if top != old:
         con.execute("UPDATE tasks SET tier=?, updated=? WHERE id=?", (top, now(), tid))
         event(con, "task", tid, "tier", f"{old or '-'} -> {top}: {why}")
@@ -4835,13 +4839,13 @@ def task_tier_cmd(con, a):
         print(t["tier"] or "-")
         return
     require_role(con, *RISK_TIER_RAISERS)
-    try:
-        rt = _risk_tier_mod()
-    except (OSError, ImportError, SyntaxError, AttributeError) as e:
-        die(f"cannot load {RISK_TIER_FILE} from {HOME}: {e}", 2)
     if a.classify:
         if cfg(con, "risk_tiers") != "on":
             die("risk_tiers is off: the director enables it with `factory config risk_tiers on`", 2)
+        try:
+            rt = _risk_tier_mod()
+        except (OSError, ImportError, SyntaxError, AttributeError) as e:
+            die(f"cannot load the risk tier classifier: {e}", 2)
         head = a.head or (f"origin/{t['branch']}" if t["branch"] else None) or die(f"{a.id} has no branch: give --head REF", 2)
         try:
             new, why = rt.classify_range(str(HOME), a.base, head, rt.load_rules(str(HOME / "ci" / rt.RULES_FILE)))
@@ -4850,9 +4854,9 @@ def task_tier_cmd(con, a):
         why = "; ".join(why) or "no sensitive path or def"
     else:
         new, why = words[0].upper(), f"raised by {actor()}"
-        if new not in rt.TIERS:
-            die(f"tier must be one of {', '.join(rt.TIERS)}; got {words[0]!r}", 2)
-        if t["tier"] and rt.TIERS.index(new) < rt.TIERS.index(t["tier"]):
+        if new not in RISK_TIERS:
+            die(f"tier must be one of {', '.join(RISK_TIERS)}; got {words[0]!r}", 2)
+        if t["tier"] and RISK_TIERS.index(new) < RISK_TIERS.index(t["tier"]):
             die(f"{a.id} is {t['tier']}: a tier is only ever raised, never lowered", 2)
     top = raise_task_tier(con, a.id, new, why)
     print(f"{a.id} tier {top}" + (f" (computed {new}, kept the higher)" if a.classify and top != new else ""))
@@ -6393,7 +6397,7 @@ def judge_fix_carry_walk(con, git_repo, x, y, pr_number, repo_url, owner_repo, b
     try:
         rt = _risk_tier_mod()
     except (OSError, ImportError, SyntaxError, AttributeError) as e:
-        return False, f"cannot verify, ci/risk_tier.py unreadable: {e}", None
+        return False, f"cannot verify, risk tier classifier unavailable: {e}", None
     try:
         rules = rt.load_rules()
     except rt.TierError as e:
