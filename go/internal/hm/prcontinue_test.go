@@ -1135,3 +1135,40 @@ func TestSweepPRsClosesWithoutAsk(t *testing.T) {
 		t.Fatalf("did not close the failed run's PR: %v", f.calls)
 	}
 }
+
+// A re-file that shares its origin's PR, recorded on its task row rather than its run, is held by the origin's open
+// ask, and once that ask is answered the grace counts from the answer for the re-file too.
+func TestSweepPRsSharedPRAskGrace(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status string
+		ago    time.Duration
+		closed bool
+	}{
+		{"open", "open", 0, false},
+		{"answered 5 minutes ago", "answered", 5 * time.Minute, false},
+		{"answered over 30 minutes ago", "answered", prDropGrace + 5*time.Minute, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, s, f, _ := draftBlocked(t, 3*time.Hour)
+			refile := endedRun("T-0002", Failed, "", 3*time.Hour)
+			refile.Branch = "factory/t-0001"
+			putRuns(t, s, refile)
+			addRefile(t, s, "T-0002", "T-0001")
+			if _, err := s.db.Exec(`UPDATE tasks SET pr_url=? WHERE id='T-0002'`, "https://github.com/zz-test/www/pull/1"); err != nil {
+				t.Fatal(err)
+			}
+			id := addTaskAsk(t, s, "T-0001")
+			if c.status != "open" {
+				at := time.Now().Add(-c.ago).Format(time.RFC3339)
+				if _, err := s.db.Exec(`UPDATE hm_asks SET status=?, answer='ok', answered=? WHERE id=?`, c.status, at, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.sweepPRs()
+			if got := len(f.did("close")) > 0; got != c.closed {
+				t.Fatalf("closed %v, want %v: %v", got, c.closed, f.calls)
+			}
+		})
+	}
+}

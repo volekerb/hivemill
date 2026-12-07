@@ -358,6 +358,8 @@ type prSweep struct {
 	openAsk   map[string]int64     // task: its oldest open ask, which keeps the PR of its failed run open (a deliberate hold)
 	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
 	prAsk     map[string]askHold   // PR url: the open ask of a task whose run has that PR; a re-file shares its origin's PR
+	prClosed  map[string]time.Time // PR url: when the last ask of a task with that PR closed
+	taskPR    map[string]string    // task: its recorded PR url, for a run that has none (as closePR finds it)
 }
 
 // askHold is an open ask that keeps a PR from the failed-run sweep.
@@ -380,18 +382,26 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		return nil, err
 	}
 	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
-		specGrace: specDefectGrace(r.Store), openAsk: map[string]int64{}, askClosed: map[string]time.Time{}}
+		specGrace: specDefectGrace(r.Store), openAsk: map[string]int64{}, askClosed: map[string]time.Time{},
+		prAsk: map[string]askHold{}, prClosed: map[string]time.Time{}, taskPR: map[string]string{}}
 	if err := s.sweepAsks(w); err != nil {
 		return nil, err
 	}
-	w.prAsk = map[string]askHold{}
 	for i := range runs {
-		x := &runs[i]
-		w.runs[x.Task] = x
-		if id := w.openAsk[x.Task]; id != 0 && x.PRURL != "" {
-			if h, ok := w.prAsk[x.PRURL]; !ok || id < h.id {
-				w.prAsk[x.PRURL] = askHold{x.Task, id}
+		w.runs[runs[i].Task] = &runs[i]
+	}
+	for task := range w.runs {
+		url := w.prOf(task)
+		if url == "" {
+			continue
+		}
+		if id := w.openAsk[task]; id != 0 {
+			if h, ok := w.prAsk[url]; !ok || id < h.id {
+				w.prAsk[url] = askHold{task, id}
 			}
+		}
+		if at := w.askClosed[task]; at.After(w.prClosed[url]) {
+			w.prClosed[url] = at
 		}
 	}
 	origin := refileOrigins(rows)
@@ -429,8 +439,24 @@ func (w *prSweep) dropGrace(run *Run) time.Duration {
 }
 
 // sweepAsks reads, in one query, each task's oldest open ask and when its last closed ask closed. The close times
-// carry the local offset of when they were written, so they are compared as instants, not as text.
+// carry the local offset of when they were written, so they are compared as instants, not as text. It also reads
+// the PR url recorded on each task, which a run without one shares.
 func (s *SQLite) sweepAsks(w *prSweep) error {
+	prs, err := s.db.Query(`SELECT id, pr_url FROM tasks WHERE COALESCE(pr_url,'')!=''`)
+	if err != nil {
+		return err
+	}
+	defer prs.Close()
+	for prs.Next() {
+		var task, url string
+		if err := prs.Scan(&task, &url); err != nil {
+			return err
+		}
+		w.taskPR[task] = url
+	}
+	if err := prs.Err(); err != nil {
+		return err
+	}
 	rows, err := s.db.Query(`SELECT task, id, status, answered FROM hm_asks WHERE task!='' AND (status='open' OR answered!='')`)
 	if err != nil {
 		return err
@@ -465,10 +491,27 @@ func (w *prSweep) hold(task string) askHold {
 	if id := w.openAsk[task]; id != 0 {
 		return askHold{task, id}
 	}
-	if run := w.runs[task]; run != nil && run.PRURL != "" {
-		return w.prAsk[run.PRURL]
+	if url := w.prOf(task); url != "" {
+		return w.prAsk[url]
 	}
 	return askHold{}
+}
+
+// prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.
+func (w *prSweep) prOf(task string) string {
+	if run := w.runs[task]; run != nil && run.PRURL != "" {
+		return run.PRURL
+	}
+	return w.taskPR[task]
+}
+
+// askClosedAt is when the last ask holding the task's PR closed: one on the task, or one on a task sharing its PR.
+func (w *prSweep) askClosedAt(task string) time.Time {
+	at := w.askClosed[task]
+	if url := w.prOf(task); url != "" && w.prClosed[url].After(at) {
+		at = w.prClosed[url]
+	}
+	return at
 }
 
 // ended is gone without the ask hold: an open ask keeps its own PR, not a separate PR of the task it re-files.
@@ -481,7 +524,8 @@ func (w *prSweep) ended(task string) bool {
 }
 
 // dropDue: the task's failed run has waited out its grace, counted from when it ended or when the task's last ask
-// closed, whichever is later, so a long hold does not close the PR the moment its ask is answered.
+// closed (or one on a task sharing its PR), whichever is later, so a long hold does not close the PR the moment its ask
+// is answered.
 func (w *prSweep) dropDue(task string) bool {
 	run := w.runs[task]
 	if run == nil || run.State != Failed || heldForOwner(run) || w.status[task] != "blocked" {
@@ -491,7 +535,7 @@ func (w *prSweep) dropDue(task string) bool {
 	if err != nil {
 		return false
 	}
-	if closed := w.askClosed[task]; closed.After(ended) {
+	if closed := w.askClosedAt(task); closed.After(ended) {
 		ended = closed
 	}
 	return time.Since(ended) >= w.dropGrace(run)
@@ -550,7 +594,7 @@ func (r *Runner) sweepPRs() {
 				why = id + " was cancelled."
 			} else {
 				since := ""
-				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosed[id].After(ended) {
+				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosedAt(id).After(ended) {
 					since = " of its last ask closing"
 				}
 				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes%s.\n\nReason: %s", id,
