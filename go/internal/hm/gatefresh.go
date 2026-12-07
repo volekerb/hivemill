@@ -12,27 +12,18 @@ import (
 
 // A gate result speaks for one task text and one head. This file says when it no longer does.
 
-const staleGateWhy = "the spec or acceptance criteria changed after the gate"
+const staleGateWhy = "the gate does not verify the current spec or acceptance criteria"
 
 // taskDigest identifies the task text a gate checked.
 func taskDigest(t *Task) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(t.Spec)+"\x00"+strings.TrimSpace(t.Acceptance))))
 }
 
-// staleGate reports that the task text changed since the run's gate record. A record without a digest (written by an
-// older binary) cannot say until adoptDigest; unrerun still covers its criteria. An eval run is never merged and keeps its record.
+// staleGate rejects evidence for a different task text, including legacy records
+// that never recorded which task text they checked. Eval records are not merged.
 func staleGate(run *Run, t *Task) bool {
 	g := run.LastGate
-	return !run.Eval && t != nil && g != nil && g.TaskDigest != "" && g.TaskDigest != taskDigest(t)
-}
-
-// adoptDigest gives a gate record of an older binary the task text of now, so a later change of it is seen.
-func (r *Runner) adoptDigest(run *Run) {
-	if g := run.LastGate; g != nil && g.TaskDigest == "" {
-		if t, err := r.Store.Task(run.Task); err == nil {
-			g.TaskDigest = taskDigest(t)
-		}
-	}
+	return !run.Eval && t != nil && g != nil && g.TaskDigest != taskDigest(t)
 }
 
 // invalidateStaleGate sends a gated, judging, judged or merging run back to its task session when the task text changed
@@ -81,7 +72,7 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, staleGateWhy))
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-gate-invalidated", staleGateWhy)
 	_ = r.Log.Emit("gate.invalidated", run, Event{Data: map[string]any{"why": staleGateWhy, "pr": run.PRURL, "head": run.Head}})
-	r.resumeAs(run, "resume", "The task changed after your gate pass, so that pass and any verdict on it no longer count. Meet the "+
+	r.resumeAs(run, "resume", "The gate record does not verify the current task text, so that pass and any verdict on it no longer count. Meet the "+
 		"current text below, add an entry to .hivemill/evidence.json for every criterion, run /code-review, rewrite "+
 		".hivemill/findings.json, "+pushAndStop+".\n\nSpec:\n"+strings.TrimSpace(t.Spec)+"\n\nAcceptance criteria:\n"+
 		strings.TrimSpace(t.Acceptance))
@@ -125,8 +116,8 @@ func (r *Runner) regateMovedHead(run *Run, head string, now time.Time) bool {
 // not say whether the record covers head: every one of them is listed, and a caller that can wait does.
 func (r *Runner) unrerun(run *Run, crit []Criterion, head string) ([]int, error) {
 	passed := map[int]string{}
-	var err error
-	if g := run.LastGate; g != nil {
+	task, err := r.Store.Task(run.Task)
+	if g := run.LastGate; g != nil && err == nil && g.TaskDigest == taskDigest(task) {
 		var covers bool
 		if covers, err = r.gateCovers(run, g.Head, head); covers {
 			for _, x := range g.Reruns {

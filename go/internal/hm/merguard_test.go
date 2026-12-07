@@ -113,6 +113,7 @@ func newT3(t *testing.T, change map[string]string) *t3Fixture {
 	}
 	f.run = &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Branch: "factory/t-0001",
 		Worktree: wt, Head: head, LastGate: gatePassed(head), State: Merging, Round: 1, PRURL: "https://github.com/zz-test/www/pull/1"}
+	currentGateFixture(t, s, f.run)
 	if err := s.PutRun(f.run); err != nil {
 		t.Fatal(err)
 	}

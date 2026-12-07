@@ -973,7 +973,6 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	if r.poll != nil && (run.State == Gated || run.State == Merging) {
 		r.rerunPending(run)
 	}
-	r.adoptDigest(run)
 	if r.invalidateStaleGate(run) {
 		return run.State, nil
 	}

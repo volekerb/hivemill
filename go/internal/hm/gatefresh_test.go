@@ -102,11 +102,12 @@ func TestAcceptanceChangeInvalidatesGate(t *testing.T) {
 }
 
 func TestJudgeBlocksUnrerunCriterion(t *testing.T) {
-	// a record without a task digest, as an older binary wrote it: only criterion 1 was rerun
+	// A current task record is still insufficient when only criterion 1 was rerun.
 	f := newT3(t, t3Clean)
 	if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
 		t.Fatal(err)
 	}
+	currentGateFixture(t, f.s, f.run)
 	f.run.State, f.run.JudgeHead = Judging, f.run.Head
 	packet, err := f.r.Packet(f.run)
 	if err != nil {
@@ -166,15 +167,15 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 		t.Errorf("gated head: state %s", f.run.State)
 	}
 
-	// a record without a digest takes the task text of the first pass, so a later change is seen
+	// A legacy record cannot establish which task text was checked.
 	f = newT3(t, t3Clean)
-	f.r.adoptDigest(f.run)
+	f.run.LastGate.TaskDigest = ""
 	task, err := f.s.Task(f.run.Task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if staleGate(f.run, task) {
-		t.Error("stale at once")
+	if !staleGate(f.run, task) {
+		t.Error("legacy record accepted without a task digest")
 	}
 	task.Acceptance = twoCriteria
 	if !staleGate(f.run, task) {
@@ -251,5 +252,47 @@ func TestRescueDefersMissingProofsBeforeJudge(t *testing.T) {
 	}
 	if !r.regateMovedHead(run, run.Head, time.Now()) || run.State != Working {
 		t.Fatalf("missing proof reached judge path: %s", run.State)
+	}
+}
+
+func TestLegacyGateCannotAdoptChangedAcceptance(t *testing.T) {
+	f := newT3(t, t3Clean)
+	f.run.LastGate.TaskDigest = ""
+	if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": "1. changed check - cmd:false => exit 0"}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.s.Task(f.run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := f.r.unrerun(f.run, Criteria(task.Acceptance), f.run.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !staleGate(f.run, task) || len(missing) == 0 {
+		t.Fatal("legacy passing proof was adopted for a different acceptance command")
+	}
+}
+
+// currentGateFixture binds synthetic passing evidence to the fixture's actual task text.
+func currentGateFixture(t *testing.T, s *SQLite, run *Run) {
+	t.Helper()
+	task, err := s.Task(run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.LastGate.TaskDigest = taskDigest(task)
+}
+
+func TestLegacyGateInvalidatesEveryEvaluatedState(t *testing.T) {
+	for _, state := range []string{Gated, Judging, Judged, Merging} {
+		t.Run(state, func(t *testing.T) {
+			f := gatedOn(t, state)
+			f.run.LastGate.TaskDigest = ""
+			f.run.TierApproved = f.run.Head
+			if !f.r.invalidateStaleGate(f.run) || f.run.State != Working || f.run.LastGate != nil || f.run.TierApproved != "" || len(f.merges) != 0 {
+				t.Fatalf("legacy evidence retained: state=%s gate=%+v approval=%q merges=%v", f.run.State, f.run.LastGate, f.run.TierApproved, f.merges)
+			}
+		})
 	}
 }

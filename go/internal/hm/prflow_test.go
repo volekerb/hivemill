@@ -143,11 +143,11 @@ func (f *flowFake) add(t *testing.T, n int, state, checks string) *Run {
 	f.prs[n] = &flowPR{head: fmt.Sprintf("head%d", n), mergeable: "MERGEABLE", state: "OPEN", checks: checks, files: []string{fmt.Sprintf("f%d", n)}}
 	run := &Run{Task: fmt.Sprintf("T-%04d", n), Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Branch: "factory/x",
 		State: state, Round: 1, Head: f.prs[n].head, LastGate: gatePassed(f.prs[n].head), PRURL: prLink(n), Worktree: t.TempDir()}
-	f.put(t, run)
 	if _, err := f.s.db.Exec(`INSERT OR IGNORE INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES(?,'G-001','zz-test','spec','','in_progress')`,
 		run.Task); err != nil {
 		t.Fatal(err)
 	}
+	f.put(t, run)
 	return run
 }
 
@@ -175,6 +175,9 @@ func (f *flowFake) judged(t *testing.T, n int, ts string, files ...string) {
 
 func (f *flowFake) put(t *testing.T, run *Run) {
 	t.Helper()
+	if run.LastGate != nil && run.LastGate.TaskDigest == "" {
+		currentGateFixture(t, f.s, run)
+	}
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
