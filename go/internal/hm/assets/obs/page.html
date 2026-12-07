@@ -114,7 +114,7 @@
 <div class="view">
 <p class="asof">As of {{.AsOfText}} (local) · <a href="{{.ReloadQ}}">Reload to update</a></p>
 {{with .UsageRead.Note}}<p class="note{{if $.UsageRead.Failed}} warn{{end}}">{{.}}{{if $.UsageRead.Pending}} <a href="{{$.ReloadQ}}">Reload</a>{{end}}</p>{{end}}
-{{if and .DateFilters (not .RangeErr)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
+{{if and .DateFilters (not .RangeErr) (or (ne .Kind "tasks") (not .TasksPg) .TasksPg.Any .TasksPg.Filtered)}}<p class="range-note">{{.RangeText}}.{{if eq .Kind "tasks"}} Matches each task’s latest recorded activity. Tasks without a recorded date appear under All activity.{{else}} Live status, usage limits and waste reports keep their own time windows.{{end}}</p>{{end}}
 {{if .RangeErr}}<p class="bad" role="alert">No results loaded. {{.RangeErr}} Correct the dates in Filters or choose a preset.</p>{{end}}
 {{if .NotFound}}<p class="bad notfound">{{.NotFound}}. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p>{{end}}
 {{if .LoadErr}}<section class="loaderr" role="alert"><p class="bad">{{.LoadErr}}</p><p>The page did not load; reload to retry. {{if .HubOnly}}<a href="{{.Q "/all"}}">Back to All factories</a>{{else}}<a href="{{.Q "/"}}">Back to Home</a>{{end}}</p></section>{{end}}
