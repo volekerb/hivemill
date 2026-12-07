@@ -103,7 +103,7 @@ On Linux the installer copies `hivemill.service`, `hivemill-obs.service` and the
 ## First project
 
 ```
-export FACTORY_HOME=~/factory
+export FACTORY_HOME=~/factory   # the installer's home; after a source build, use the home you initialized
 hivemill project add www --repo OWNER/NAME --path ~/src/www --gate 'make test'
 hivemill goal new --project www --title '...'
 hivemill config projects www
