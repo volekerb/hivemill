@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -239,12 +240,17 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	if t == nil || verdict != "pass" || len(files) == 0 {
 		return nil
 	}
-	if releaseOf(t.Title) != "" || releaseOf(t.Spec) != "" {
+	if t.Kind == KindRelease || releaseOf(t.Title) != "" || releaseOf(t.Spec) != "" || releaseOf(t.Acceptance) != "" {
 		return nil
 	}
 	sc := DeclaredScope(t)
 	if len(sc.Files) == 0 || len(sc.Bad) > 0 || len(sc.OutOfScope(files)) > 0 {
 		return nil
+	}
+	for _, f := range files {
+		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) {
+			return nil
+		}
 	}
 	s, err := r.sq()
 	if err != nil {
@@ -257,8 +263,19 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	return sa
 }
 
+// standingFileMatch is the strict FILES: match a standing approval needs: the entry is the path, or a glob whose `*`, `?`
+// and `[...]` never cross a `/` (path.Match). A bare directory entry covers nothing, so the owner's approval never
+// reaches further than the files and single-level globs the spec names.
+func standingFileMatch(file, entry string) bool {
+	if file == entry {
+		return true
+	}
+	ok, err := path.Match(entry, file)
+	return ok && err == nil
+}
+
 // standingApproved records that a standing approval lets the T3 run merge at head: the task event and run.approved
-// name the record and quote the owner's words, and the owner is told, like other approvals. Once per head.
+// name the record and quote the owner's words. Once per head. The owner is told by standingMerged once it merged.
 func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
 	detail := fmt.Sprintf("T3 tier hold approved by standing approval #%d (%s, %s) at %.12s: %q", sa.ID, sa.Goal, sa.By, head, sa.OwnerWords)
 	if r.Store.LastEvent(run.Task, "run-approved") == detail {
@@ -267,6 +284,10 @@ func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", detail)
 	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "standing_approval": sa.ID,
 		"goal": sa.Goal, "by": sa.By, "owner_words": sa.OwnerWords, "why": "standing approval: judge MERGE, diff inside FILES"}})
-	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s merges under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES. PR %s",
+}
+
+// standingMerged tells the owner that a run merged under their standing approval, after the merge landed.
+func (r *Runner) standingMerged(run *Run, head string, sa *StandingApproval) {
+	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s merged under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES. PR %s",
 		run.Task, sa.ID, sa.Goal, sa.OwnerWords, head, run.PRURL))
 }

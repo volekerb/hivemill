@@ -453,11 +453,15 @@ func (r *Runner) Merge(run *Run) {
 	case "merge":
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
-		if in.standing != nil && guarded && len(limits) == 0 {
+		standing := in.standing != nil && guarded && len(limits) == 0
+		if standing {
 			r.standingApproved(run, in.Head, in.standing)
 			approved = true // the owner approved it beforehand: not a T3 merge without them
 		}
 		r.mergeNow(run, in.Head, guarded && !approved) // an approved hold is merged with the owner
+		if standing && run.State == Merged {
+			r.standingMerged(run, in.Head, in.standing) // told only once it landed
+		}
 		if run.State == Merged {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
 		}

@@ -105,10 +105,30 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 	t.Run("release never covered", func(t *testing.T) {
 		f := newStandingT3(t, t3Clean, standingSpec+"Then release build 12.\n", "T-0001")
 		heldForOwner(t, f)
-		asks, _ := f.s.Asks("")
-		if ReleaseAllowed(asks, "12") {
-			t.Error("a standing approval never allows a release")
+		files := []string{"go/internal/shlex/zz.go"}
+		task, _ := f.s.Task("T-0001")
+		if f.r.standingCovers(task, "pass", files) != nil {
+			t.Error("a release in the spec is never covered")
 		}
+		task.Spec, task.Acceptance = standingSpec, "1. ship - cmd: hivemill release build 12 => 0"
+		if f.r.standingCovers(task, "pass", files) != nil {
+			t.Error("a release in the acceptance is never covered")
+		}
+		task.Acceptance, task.Kind = "1. x - cmd:true => 0", KindRelease
+		if f.r.standingCovers(task, "pass", files) != nil {
+			t.Error("a release task is never covered")
+		}
+		task.Kind = ""
+		if f.r.standingCovers(task, "pass", files) == nil {
+			t.Error("the same task without a release is covered")
+		}
+	})
+	t.Run("glob crosses a directory", func(t *testing.T) {
+		change := map[string]string{"go/internal/shlex/sub/zz.go": "package sub\n\n// zz\n"}
+		heldForOwner(t, newStandingT3(t, change, standingSpec, "T-0001"))
+	})
+	t.Run("directory entry", func(t *testing.T) {
+		heldForOwner(t, newStandingT3(t, t3Clean, "FILES: go/internal/shlex/\n", "T-0001"))
 	})
 	t.Run("hard limit", func(t *testing.T) {
 		change := map[string]string{"roles/settings/zz.json.in": `{"permissions":{"allow":["Read","Bash(gh pr:*)"],"deny":["Bash(rm:*)"]}}`}
