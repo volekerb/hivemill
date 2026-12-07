@@ -496,7 +496,9 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return len(limits) > 0, limits, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
-	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved || in.Standing != 0) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
+	// a standing approval covers a merge only: a red CI or a conflict goes back to the coder as it would without it
+	standing := in.Standing != 0 && d.Action == "merge"
+	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved || standing) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
 		return false, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}
