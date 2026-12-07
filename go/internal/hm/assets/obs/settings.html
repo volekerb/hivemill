@@ -47,9 +47,9 @@
 </section>{{end}}{{end}}
 
 {{if eq .Tab "projects"}}<section class="panel" aria-labelledby="prj-h">
-<div class="ph"><h2 id="prj-h">Projects a plain run picks from</h2></div>
-<div class="pb"><p class="note">A plain <code>hivemill run</code> picks ready tasks only from the projects that are on (config <code>projects</code>). Registering a new project, with its repo, checkout and gate command, stays a command: <code>hivemill project add</code>.</p>{{if not .Projects}}
-<p class="empty">No project is registered yet. Register one with <code>hivemill project add</code>.</p>{{end}}</div>
+<div class="ph"><h2 id="prj-h">Project selection</h2>{{template "setup-guide-link"}}</div>
+<div class="pb"><p class="note">Turn registered projects on or off for automatic task starts. A plain <code>hivemill run</code> starts ready tasks only from projects that are on; existing runs continue. Register repositories and file new goals or tasks in the terminal.</p>{{if not .Projects}}
+<p class="empty">No project is registered yet. Open the setup guide to verify a checkout and its checks, then register it with <code>hivemill project add</code>.</p>{{end}}</div>
 {{if .Projects}}<div class="scroll" tabindex="0" role="region" aria-label="Projects"><table class="cprj">
 <tr><th scope="col">Project</th><th scope="col">Picked by run</th>{{if $signed}}<th scope="col"><span class="vh">Change</span></th>{{end}}</tr>
 {{range .Projects}}<tr><th scope="row"><code>{{.ID}}</code>{{if not .Registered}} <span class="chip warn">not registered</span>{{end}}</th>
