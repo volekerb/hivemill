@@ -35,7 +35,7 @@ func (r *Runner) workDeadline(run *Run) (start time.Time, limit int, deadline ti
 // workingExpired fails a run in working whose workDeadline has passed: it pushes the run branch first, so the work stays
 // on the branch and its PR, then fails the run "timed out" (failUnlessRescued, which stops the session). A session on a
 // disconnected worker is kept: it may be finishing, and its outage moves the deadline. It returns true when it failed
-// the run. The runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
+// the run, or holds it while its recorded PR cannot be read. The runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
 func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	start, _, deadline, ok := r.workDeadline(run)
 	if !ok || run.State != Working || now.Before(deadline) {
@@ -48,9 +48,14 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
 	// time-out. An unreadable PR state (a PR missing from this pass's poll, a gh error) holds the stop for prReadWait,
 	// so a PR merged by hand just before the deadline is still read; not longer, or a gh outage would keep the run going
-	// as T-2223 went on. The push waits for a readable state.
-	if settled, known := r.prSettled(run, false); settled || (!known && now.Before(deadline.Add(prReadWait))) {
+	// as T-2223 went on. A held run is not resumed nor messaged (true: the pass stops here); the next pass reads the PR
+	// again. Past prReadWait the run fails without the push, which needs a readable state.
+	settled, known := r.prSettled(run, false)
+	if settled {
 		return false
+	}
+	if !known && now.Before(deadline.Add(prReadWait)) {
+		return true
 	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
 	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like
@@ -165,8 +170,12 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 		return false, false
 	}
 	for _, oid := range older {
-		if rc, _, _ := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc == 0 {
+		switch rc, _, _ := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc {
+		case 0:
 			return true, true
+		case 1:
+		default: // the PR's head is not in the clone (a commit made on GitHub): cannot tell
+			return false, false
 		}
 	}
 	return false, true
@@ -195,12 +204,13 @@ func (r *Runner) pushRunBranch(run *Run) {
 		r.printf("%s: %s not pushed before the stop: worker %s is disconnected\n", run.Task, run.Branch, run.Machine)
 		return
 	}
-	if settled, known := r.prSettled(run, true); settled || !known {
-		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
-		return
-	}
+	// the guard first: it refuses a worker's clone before any git or gh call goes to the worker
 	if ok, note := stopPushCheck(r, run); !ok {
 		r.printf("%s: %s not pushed before the stop: %s\n", run.Task, run.Branch, note)
+		return
+	}
+	if settled, known := r.prSettled(run, true); settled || !known {
+		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
 		return
 	}
 	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {

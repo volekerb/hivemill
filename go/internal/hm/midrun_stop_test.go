@@ -250,8 +250,8 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	// an unreadable recorded PR holds the time-out for prReadWait past the deadline (a PR merged by hand just before it
 	// is read by the next pass), then the run fails as timed out all the same
 	_, _, deadline, _ := r.workDeadline(run)
-	if r.workingExpired(run, deadline.Add(prReadWait-time.Minute)) || run.State != Working {
-		t.Fatalf("timed out inside the PR read wait: %s", run.State)
+	if !r.workingExpired(run, deadline.Add(prReadWait-time.Minute)) || run.State != Working {
+		t.Fatalf("not held, or timed out, inside the PR read wait: %s", run.State)
 	}
 	if !r.workingExpired(run, deadline.Add(prReadWait)) || run.State != Failed || len(*calls) == 0 ||
 		strings.HasPrefix((*calls)[0], "push") {
@@ -362,9 +362,10 @@ func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 		{"CLOSED " + head, 0, 0, true, true},
 		{"CLOSED " + old + "\nOPEN " + head, 2, 0, false, true},
 		{"", 2, 0, false, true},
-		{"MERGED " + old, 2, 0, true, true},  // branch deleted, head continues the merged PR
-		{"MERGED " + old, 2, 1, false, true}, // branch deleted, an unrelated head
-		{"CLOSED " + old, 0, 0, false, true}, // branch on origin: a retry in place
+		{"MERGED " + old, 2, 0, true, true},     // branch deleted, head continues the merged PR
+		{"MERGED " + old, 2, 1, false, true},    // branch deleted, an unrelated head
+		{"MERGED " + old, 2, 128, false, false}, // the old head is not in the clone
+		{"CLOSED " + old, 0, 0, false, true},    // branch on origin: a retry in place
 		{"CLOSED " + old, 128, 0, false, false},
 	} {
 		lsRemote, ancestor = c.ls, c.anc
