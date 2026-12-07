@@ -173,6 +173,19 @@ hivemill upstream status T-0042
 - ssh runs in batch mode, so the key and host key must already be set up. The factory runner needs a `hivemill` that has `upstream`.
 - A filing receipt must name exactly one new task under the configured goal. Ambiguous replies or a different goal are not recorded as success. If `add` fails without a clear refusal, the task may exist: check the factory runner before filing again. There is no automatic retry or exactly-once guarantee after a lost SSH response.
 
+### Limiting the key: `upstream serve`
+
+On the factory runner, give the filing runner's key a forced command in `authorized_keys`:
+
+```
+command="hivemill upstream serve",restrict ssh-ed25519 KEY
+```
+
+- `upstream serve` reads `SSH_ORIGINAL_COMMAND` and runs it only when it is byte for byte what `upstream add` or `upstream status` sends: `task add` with those flags alone (the spec on stdin) or `task show T-NNNN`. No shell reads the command. Anything else, an interactive login included, exits non-zero with one line on stderr.
+- The FACTORY_HOME in the filer's `config upstream` must be spelled exactly as the serving one: `FACTORY_HOME` of the forced command, else `~/factory`. For another home, use `command="FACTORY_HOME=/path/to/factory-home hivemill upstream serve"`.
+- A forced command may get a short `PATH`: if `hivemill` is not found, give its absolute path in `command=`.
+- The two runners must agree on the form of the command, so update both when it changes.
+
 ## Running it
 
 ```

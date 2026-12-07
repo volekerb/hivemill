@@ -56,14 +56,34 @@ func (r *Runner) warnf(f string, a ...any) {
 	}
 }
 
+// upstreamHead is what comes before the hivemill arguments in the script upstreamCommand wraps.
+func upstreamHead(home string) string {
+	return "FACTORY_HOME=" + shlex.Quote(home) + "; export FACTORY_HOME; hivemill "
+}
+
+// upstreamCommand is the one form of an upstream call: upstreamRun sends it and `upstream serve` accepts nothing else.
+func upstreamCommand(home string, args []string) string {
+	return sshCommand(upstreamHead(home) + quoteAll(args))
+}
+
+// upstreamAddArgs are the arguments of an upstream filing, under 0 meaning no priority. The spec comes over stdin: it
+// is the long text, and one argument is limited.
+func upstreamAddArgs(goal, title, acceptance, from string, priority int) []string {
+	args := []string{"task", "add", "--goal=" + goal, "--title=" + title, "--spec-file=-", "--acceptance=" + acceptance,
+		"--upstream-from=" + from}
+	if priority >= 0 {
+		args = append(args, "--priority="+strconv.Itoa(priority))
+	}
+	return args
+}
+
 // upstreamRun runs one hivemill command on the factory runner. A refusal there is a refusal here, and so is a usage
 // error (2) or a missing hivemill (127): in both nothing ran.
 func (r *Runner) upstreamRun(target, home, stdin string, args ...string) (string, error) {
 	if r.SSH == nil {
 		return "", fmt.Errorf("no ssh transport")
 	}
-	script := "FACTORY_HOME=" + shlex.Quote(home) + "; export FACTORY_HOME; hivemill " + quoteAll(args)
-	rc, out, errs := r.SSH(target, stdin, upstreamTimeout, sshCommand(script))
+	rc, out, errs := r.SSH(target, stdin, upstreamTimeout, upstreamCommand(home, args))
 	if rc == 0 {
 		if w := strings.TrimSpace(errs); w != "" {
 			r.warnf("hivemill: ssh %s: %s\n", target, w)
@@ -96,12 +116,7 @@ func (r *Runner) UpstreamAdd(t UpstreamTask) (string, error) {
 	if probs := FilingProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: the criteria fail the spec gate:\n  - %s", ErrRefused, strings.Join(probs, "\n  - "))
 	}
-	// the spec goes over stdin: it is the long text, and one argument is limited
-	args := []string{"task", "add", "--goal=" + goal, "--title=" + title, "--spec-file=-", "--acceptance=" + t.Acceptance,
-		"--upstream-from=" + MachineName(r.Store.Cfg("machine_name"))}
-	if t.Priority >= 0 {
-		args = append(args, "--priority="+strconv.Itoa(t.Priority))
-	}
+	args := upstreamAddArgs(goal, title, t.Acceptance, MachineName(r.Store.Cfg("machine_name")), t.Priority)
 	out, err := r.upstreamRun(target, home, t.Spec, args...)
 	m := upstreamFiledRe.FindAllStringSubmatch(out, -1)
 	if len(m) == 0 {
