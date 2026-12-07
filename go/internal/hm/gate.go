@@ -1044,7 +1044,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if r.gateCapped(run, rec.Problems, rec.PRURL, limit) {
+	if r.gateCapped(run, rec.Problems, limit) {
 		return nil
 	}
 	if hold := r.gateHoldAt(run, limit); hold > 0 {
@@ -1058,13 +1058,13 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
 // An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
 // gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
-func (r *Runner) gateCapped(run *Run, problems []string, prURL string, limit int) bool {
+func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
 			return false
 		}
-		end = func(run *Run, why string) { r.gateHold(run, why, prURL) }
+		end = r.gateHold
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
 	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
@@ -1083,12 +1083,15 @@ func (r *Runner) gateHoldAt(run *Run, limit int) int {
 }
 
 // gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
-// so the held state is saved before the sessions are ended and closed. prURL is the open PR the gate just checked.
-func (r *Runner) gateHold(run *Run, why, prURL string) {
-	// checkHeld follows the PR: the open one the gate checked, else the branch's open one. A stored PR may be closed.
-	if p := or(prURL, r.openPR(run)); p != "" {
-		run.PRURL = p
-		_ = r.Store.TaskPR(run.Task, p, run.Tier)
+// so the held state is saved before the sessions are ended and closed.
+func (r *Runner) gateHold(run *Run, why string) {
+	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
+	// closed, so it is kept only when the list cannot be read.
+	if rc, out, _ := r.listOpenPR(run.Repo, run.Branch); rc == 0 {
+		run.PRURL = strings.TrimSpace(out)
+		if run.PRURL != "" {
+			_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier)
+		}
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
@@ -1121,10 +1124,13 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
 	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
 	switch {
 	case err != nil:
+		r.printf("%s: cannot file the gate hold question: %v\n", x.Task, err)
 	case created:
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	default: // a runner pass may have filed the usual held question, which offers an approval, since the run was saved
-		_, _ = s.db.Exec(`UPDATE hm_asks SET question=? WHERE id=? AND status='open' AND asked_by='runner'`, q, id)
+		if _, err := s.db.Exec(`UPDATE hm_asks SET question=? WHERE id=? AND status='open' AND asked_by='runner'`, q, id); err != nil {
+			r.printf("%s: cannot reword the held question: %v\n", x.Task, err)
+		}
 	}
 }
 

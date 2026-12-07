@@ -266,19 +266,19 @@ func TestGateHoldAboveCapFailsAtCap(t *testing.T) {
 func TestGateHoldRescuesNoPROnly(t *testing.T) {
 	r, _, run := landRunner(t, "OPEN", landHead)
 	run.GateBlocks = 2
-	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, "", 3) {
+	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, 3) {
 		t.Fatal("not capped at gate_hold_blocks")
 	}
 	if run.State != Gated || run.PRURL != landPR || run.MergeHold != "" || events(t, r, "run.rescued") != 1 || events(t, r, "run.held") != 0 {
 		t.Errorf("run %s %q hold %q", run.State, run.PRURL, run.MergeHold)
 	}
-	// without an open PR to rescue, the run is held
+	// without an open PR to rescue, the run is held, and a stored PR of an earlier round (closed by now) is dropped
 	r, _, run = landRunner(t, "OPEN", landHead)
 	noOpenPR(r)
-	run.GateBlocks = 2
-	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, "", 3) || run.State != Held ||
+	run.GateBlocks, run.PRURL = 2, landPR
+	if !r.gateCapped(run, []string{noPRProblem + "factory/t-0001: push"}, 3) || run.State != Held || run.PRURL != "" ||
 		!strings.HasPrefix(run.MergeHold, "gate blocked 2 times in round 1: "+noPRProblem) {
-		t.Errorf("run %s hold %q", run.State, run.MergeHold)
+		t.Errorf("run %s pr %q hold %q", run.State, run.PRURL, run.MergeHold)
 	}
 }
 
@@ -292,7 +292,7 @@ func TestGateHoldRewordsAnEarlierHeldQuestion(t *testing.T) {
 	run.State = Held
 	r.fileHeldAsk(sq, run, "gate blocked 2 times in round 1: x")
 	run.State, run.GateBlocks = Working, 2
-	if !r.gateCapped(run, []string{"affected: tests failed"}, "", 3) || run.State != Held {
+	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held {
 		t.Fatalf("run %s", run.State)
 	}
 	asks, err := s.Asks("open")
@@ -312,17 +312,17 @@ func TestGateHoldFallsBackToFail(t *testing.T) {
 		r, _, run := landRunner(t, "OPEN", landHead)
 		set(run)
 		run.GateBlocks = 2
-		if r.gateCapped(run, []string{"affected: tests failed"}, "", 3) || run.State != Working {
+		if r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Working {
 			t.Errorf("%s: at the hold count: run %s hold %q", name, run.State, run.MergeHold)
 		}
 		run.GateBlocks = 3
-		if !r.gateCapped(run, []string{"affected: tests failed"}, "", 3) || run.State != Failed || run.MergeHold != "" {
+		if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Failed || run.MergeHold != "" {
 			t.Errorf("%s: at the cap: run %s hold %q", name, run.State, run.MergeHold)
 		}
 	}
 	r, s, run := landRunner(t, "OPEN", landHead)
 	run.GateBlocks, run.JudgeHead = 2, landHead
-	if !r.gateCapped(run, []string{"affected: tests failed"}, "", 3) || run.State != Held || run.PRURL != landPR {
+	if !r.gateCapped(run, []string{"affected: tests failed"}, 3) || run.State != Held || run.PRURL != landPR {
 		t.Errorf("run %s pr %q", run.State, run.PRURL)
 	}
 	if got, _ := s.Run(run.Task); got.State != Held || got.PRURL != landPR || got.Agent != run.Agent || got.JudgeHead != "" {
