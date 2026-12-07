@@ -13,6 +13,8 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [run-repair.md](run-repair.md): offline recovery of damaged saved runs, private evidence, explicit owner retry and startup backups.
 - [hivemill-planner.md](hivemill-planner.md): the `hivemill` planner session (keeps ready queues full), the owner queue (`hivemill ask`), wakes, starvation alerts and the morning digest.
 - [hivemill-observability.md](hivemill-observability.md): `hivemill obs` (read-only local page: portfolio, project, goal, task, session), `obs pull` from other machines, and the OpenTelemetry export of tasks as traces.
+- [design/PRODUCT.md](design/PRODUCT.md): Hivemill console product context and supported operator journeys.
+- [design/obs-ux-simplification.md](design/obs-ux-simplification.md): approved console simplification direction and acceptance criteria.
 - [design/obs-ui.md](design/obs-ui.md): the design direction for the `hivemill obs` pages: tokens, per-page rules, states and accessibility.
 - [design/obs-task-decisions.md](design/obs-task-decisions.md): task-local owner questions, guarded answers and approvals, and recorded decision outcomes.
 - [design/obs-ui-audit.md](design/obs-ui-audit.md): the December 2026 design audit of the `hivemill obs` pages that the v2 design system answers.

@@ -51,8 +51,8 @@ func TestObsQualityFixture(t *testing.T) {
 	h := obsFixtureHandler(t)
 	body := insightPage(t, h, "/quality", "Quality")
 	for _, want := range []string{
-		`<span class="k">First-try merge rate</span><svg class="gauge is-warn"`, `aria-label="First-try merge rate 67%"`, "4 of 6 merged PRs",
-		"Rejections per merged PR", "Dispatch to merge, median", "CI rounds per PR",
+		`<span class="k">Merged without judge rejection</span><svg class="gauge"`, `aria-label="Merged without judge rejection 67%"`, "4 of 6 merged PRs",
+		"Gate + judge activity per merge", "Dispatch to merge, median", "Red CI rounds per merged PR",
 		`<h2 id="q-bouncing">Bouncing now</h2><span class="n">1</span>`, `<a href="/task?k=box-a%2FT-107">T-107</a>`,
 		`<h2 id="q-weeks">Rejections per week`, `<svg class="chart"`, "Rejections per week as a table",
 		`<th scope="row">Gate</th>`, `<th scope="row">CI</th>`, `<th scope="row">Judge</th>`, `<th scope="row">Review</th>`,
@@ -85,7 +85,7 @@ func TestObsQualityEmptyStatesSayWhatNext(t *testing.T) {
 		`Nothing is bouncing: no open run was sent back twice by the same check. <a href="/board">`,
 		`No rejection in the last 12 weeks, so there is no chart. <a href="/quality?days=90">Show the last 90 days</a>`,
 		`No project merged or was sent back in the last 30 days. <a href="/quality?days=90">`,
-		"No waste report yet", "no merged PR in this range", "so there is no change to show yet",
+		"No waste report yet", "no merged PR in this range", "comparison unavailable.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("empty /quality lacks %q", want)
@@ -276,21 +276,21 @@ func TestObsQualityDeltasAgainstThePreviousRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	tl := v.Quality.Tiles
-	if tl[0].Delta != "up 100 pts vs the previous 30 days, better" || tl[1].Delta != "down 1.00 vs the previous 30 days, better" ||
-		tl[3].Delta != "same as the previous 30 days" {
+	if tl[0].Delta != "up 100 pts vs the previous 30 days (1 merged PR)" || tl[1].Delta != "down 1.00 vs the previous 30 days (1 merged PR)" ||
+		tl[3].Delta != "same as the previous 30 days (1 merged PR)" {
 		t.Errorf("deltas: %+v", tl)
 	}
 	body := insightPage(t, h, "/quality", "Quality")
-	if !strings.Contains(body, `<span class="sub ok">up 100 pts vs the previous 30 days, better</span>`) || strings.Contains(body, "so there is no change to show yet") {
-		t.Errorf("a better change is green and in words:\n%s", body)
+	if !strings.Contains(body, `<span class="sub">up 100 pts vs the previous 30 days (1 merged PR)</span>`) || strings.Contains(body, "comparison unavailable.") {
+		t.Errorf("a measured change is neutral and states the previous sample:\n%s", body)
 	}
-	if !strings.Contains(body, "1 of 1 merged PRs · 75% or more") {
-		t.Error("the gauge's state is also a word")
+	if !strings.Contains(body, "1 of 1 merged PRs · no recorded judge REJECT") {
+		t.Error("the gauge states its sample and definition")
 	}
 	// Nothing merged in the previous range: one sentence says so, no tile repeats it.
 	_, _, h = insightHandler(t, qualityTask(now.Format("2006-01-02"), "T-3", "alpha", true)...)
 	body = insightPage(t, h, "/quality", "Quality")
-	if strings.Count(body, "no change to show yet") != 1 || strings.Contains(body, "previous 30 days") {
+	if strings.Count(body, "No merges in the previous 30 days; comparison unavailable.") != 1 || strings.Contains(body, "pts vs") {
 		t.Errorf("the missing comparison is said once:\n%s", body)
 	}
 }

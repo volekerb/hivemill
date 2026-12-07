@@ -117,7 +117,7 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 			if w.Code != 200 || w.Header().Get("Content-Security-Policy") != obsCSP {
 				t.Fatalf("page status/CSP: %d %q", w.Code, w.Header().Get("Content-Security-Policy"))
 			}
-			for _, want := range []string{`<h1>Models</h1>`, `<a href="/settings/models" class="on" aria-current="page">Models</a>`, `aria-label="Model roles and weekly usage"`, `aria-label="Model prices per million tokens"`, `class="num"`, `tabindex="0"`, "No model activity this week", "Open Tasks", "Not priced", "Reference prices"} {
+			for _, want := range []string{`<h1>Models</h1>`, `<a href="/settings/models" aria-current="true">Models</a>`, `aria-label="Model roles and weekly usage"`, `aria-label="Model prices per million tokens"`, `class="num"`, `tabindex="0"`, "No model activity this week", "Open Tasks", "Not priced", "Reference prices"} {
 				if want == "Not priced" {
 					continue
 				} // defaults all have reference prices
@@ -125,9 +125,9 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 					t.Errorf("missing %q", want)
 				}
 			}
-			wantForms := 0
+			wantForms := 1 // the read-only settings search
 			if session != "" {
-				wantForms = 1
+				wantForms++ // sign out; never a model mutation
 				if !strings.Contains(body, `action="/settings/logout"`) || !strings.Contains(body, "Sign out") {
 					t.Error("signed-in Models lost its sign-out control")
 				}
@@ -136,6 +136,9 @@ func TestObsModelsReadOnlyNavigationAndEmptyState(t *testing.T) {
 			}
 			if strings.Count(body, "<form") != wantForms || !strings.Contains(body, "Read-only model catalog") {
 				t.Error("Models has an editing form or lost its read-only notice")
+			}
+			if !strings.Contains(body, `method="get" action="/settings/search" role="search"`) || strings.Contains(body, `method="post" action="/settings/models"`) {
+				t.Error("Models must allow settings search without offering a model write")
 			}
 			for _, bad := range []string{"<script", `style=`, `http-equiv="refresh"`} {
 				if strings.Contains(body, bad) {
