@@ -263,6 +263,7 @@ details.confirm[open] > div p { margin:0 0 var(--sp2); color:var(--text); }
 .frow .help { display:block; margin-top:2px; color:var(--text-2); font-size:var(--t-s); font-weight:400; }
 .frow .ctl { display:flex; align-items:center; justify-content:flex-end; gap:var(--sp2); }
 .frow .err { grid-column:1 / -1; margin:0; color:var(--bad); font-size:var(--t-s); }
+.frow .why { grid-column:1 / -1; margin:0; }
 .rows .foot { display:flex; justify-content:flex-end; gap:var(--sp2); padding:var(--sp3) var(--sp4); border-top:1px solid var(--divider); background:var(--surface-2); border-radius:0 0 var(--r3) var(--r3); }
 /* Empty state: what is empty, why, and the next step as a link or a button. */
 .empty { margin:var(--sp4) 0 0; color:var(--text-2); }
@@ -790,3 +791,13 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
 .range-error { grid-column:1 / -1; margin:0; }
 .range-note { color:var(--text-2); margin:0 0 var(--sp4); }
 @media (max-width:640px) { .range-presets a, details.filters input[type="date"] { min-height:36px; } }
+
+/* Settings search: the GET form under the settings sub-nav and its result list. */
+.phead .set-search { flex-basis:100%; margin:0; }
+.set-search input { width:32ch; max-width:100%; min-width:0; }
+ol.set-hits { list-style:none; margin:var(--sp3) 0 0; padding:0; }
+ol.set-hits .src { white-space:normal; text-align:right; }
+@media (max-width:640px) {
+  .set-search input, .set-search button { min-height:var(--row); flex:1 1 auto; }
+  ol.set-hits .src { text-align:left; }
+}

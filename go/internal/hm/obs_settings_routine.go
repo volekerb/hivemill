@@ -34,6 +34,12 @@ var routineRules = map[string]routineRule{
 	"disk_trim_pct":          {consoleNumberRule{1, 100, "up"}, false, false, false},
 	"go_cache_max_gb":        {consoleNumberRule{1, 1024, "up"}, true, true, true},
 	"clean_every_min":        {consoleNumberRule{1, 1440, "either"}, true, true, false},
+	// when the board and the lists call a stage stuck: display only, no runner acts on it
+	"obs_stuck_dispatched_min": {consoleNumberRule{1, 10080, "either"}, false, false, false},
+	"obs_stuck_gate_min":       {consoleNumberRule{1, 10080, "either"}, false, false, false},
+	"obs_stuck_ci_min":         {consoleNumberRule{1, 10080, "either"}, false, false, false},
+	"obs_stuck_judge_min":      {consoleNumberRule{1, 10080, "either"}, false, false, false},
+	"obs_stuck_merge_min":      {consoleNumberRule{1, 10080, "either"}, false, false, false},
 	// display and reports (the reports group): banner thresholds and the waste report
 	"obs_banner_polling_pct": {consoleNumberRule{1, 100, "either"}, false, false, false},
 	"obs_banner_rounds_pct":  {consoleNumberRule{1, 100, "either"}, false, false, false},
