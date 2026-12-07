@@ -510,6 +510,11 @@ func (r *Runner) hold(run *Run, why string) {
 }
 
 // heldForOwner: a held run, or a run failed by the older binary on an owner-only merge block.
+// ownerOnlyHold reports a hold only the owner settles: a T3 hard limit.
+func ownerOnlyHold(x *Run) bool {
+	return strings.HasPrefix(x.MergeHold, "T3 hard limits")
+}
+
 func heldForOwner(x *Run) bool {
 	return x.State == Held || (x.State == Failed && strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))
 }
@@ -546,7 +551,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 	// the planner's and the boss's approval covers a judge HOLD and a tier hold (owner 2026-12-02: the planner acts like
 	// the old boss); a T3 hard limit is the owner's alone (an owner decision the boss recorded with the owner's words is
 	// answered_by owner)
-	ownerOnly := strings.HasPrefix(run.MergeHold, "T3 hard limits")
+	ownerOnly := ownerOnlyHold(run)
 	var drifted []Ask // approvals recorded at another judged head (or none): they do not count here
 	for _, a := range asks {
 		// the ref repeats when a task is dispatched again: an answer to an earlier run's question is not for this one

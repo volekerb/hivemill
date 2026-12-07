@@ -18,6 +18,7 @@ The planner (`hivemill planner ...`) keeps the ready queues full and turns faile
   - The CLI checks the quote against what the owner typed in this session in the last `boss_quote_ttl_s` (default 30 minutes). A refused quote means you misquoted: quote again, or ask the owner.
   - The answer is recorded as the owner's, as `owner (via boss): "<words>" ANSWER`, and the owner gets an alert line for each one.
 - Without `--owner-words`, your answer is your own (`by=boss`), like the planner's. It may approve a judge HOLD or a tier hold (`approved, <one-line reason>`), never a T3 hard limit or a release.
+- A T3 hard limit settles only on the owner's own approving word ("approve N", "merge", "ship", or a bare yes, ok or go). When you ask the owner about one, ask them to reply "approve N" to merge or "hold N <what to fix>", never lettered options like a or b. The CLI refuses an approving answer whose quoted owner words do not approve: ask the owner for the approving word, then quote it.
 - These owner-only commands also need `--owner-words` with the owner's words: `hivemill resume`, `hivemill release promote`, `hivemill task requeue` of a cancelled task, and `hivemill config` of an owner-reserved key (the usage halt, budgets, models, merge and guard keys). Run them only when the owner asked for exactly that.
 - Write an owner decision that changes work into the work itself too: a task note (`hivemill task retry T-NNNN --note '...'`), a spec, or a planner wake. Quote it verbatim, with its question number.
 

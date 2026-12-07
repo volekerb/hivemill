@@ -58,9 +58,33 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
+		if approves(text) && !ownerWordsApprove(r.OwnerWords) && r.ownerOnlyAsk(id) {
+			// recorded, it would never settle the hold (viaBossUnapproved): refuse it instead of storing a dead answer
+			return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q do not approve: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that",
+				ErrRefused, id, r.OwnerWords, id, id)
+		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
 	return r.closeAsk(id, answered, text, by, via)
+}
+
+// ownerOnlyAsk reports whether question id is the held question of a run on an owner-only hold (a T3 hard limit).
+func (r *Runner) ownerOnlyAsk(id int64) bool {
+	s, err := r.sq()
+	if err != nil {
+		return false
+	}
+	a, err := s.Ask(id)
+	if err != nil || a == nil || !strings.HasPrefix(a.Ref, "held:") {
+		return false
+	}
+	runs, _ := r.Store.Runs()
+	for i := range runs {
+		if x := &runs[i]; heldRef(x) == a.Ref && ownerOnlyHold(x) {
+			return true
+		}
+	}
+	return false
 }
 
 // AskAnswerConsole records an answer from the signed-in obs console (docs/adr/0010-obs-console-writes.md): the session

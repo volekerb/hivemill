@@ -1258,6 +1258,11 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		return
 	}
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	if ownerOnlyHold(x) {
+		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
+		// options, which the boss would record as owner words that cannot settle the hold
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. Only you can settle a T3 hard limit. Reply \"approve\" with this question's number (for example \"approve 12\") to merge the judged head as it is, or \"hold\" with the number and what to fix. You can also merge or close the PR by hand.", x.Task, why, or(x.PRURL, "-"))
+	}
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
 		if len(tail) > 1500 {
