@@ -199,3 +199,44 @@ func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
 		t.Fatalf("pushed to a disconnected worker or an eval branch: %v", calls)
 	}
 }
+
+// A run whose PR was merged or closed by hand is left to reconcile: no time-out and no push that would bring back a
+// deleted branch. A budget stop past working fails the run without pushing onto the PR the gate and the judge read.
+func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
+	r, _ := testRunner(t, "")
+	now := time.Now()
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
+		Worktree: t.TempDir(), Branch: "factory/t-0001", PRURL: "https://github.com/o/r/pull/1",
+		RoundStart: now.Add(-200 * time.Minute).Format(time.RFC3339)}
+	alive := true
+	calls := stopCalls(r, run.Agent, &alive)
+	prState := "MERGED"
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, `{"state":"` + prState + `"}`, "" }
+	if r.workingExpired(run, now) || run.State != Working || len(*calls) != 0 {
+		t.Fatalf("timed out a merged PR's run: %s %v", run.State, *calls)
+	}
+	prState = "CLOSED"
+	r.pushRunBranch(run)
+	if len(*calls) != 0 {
+		t.Fatalf("pushed the branch of a closed PR: %v", *calls)
+	}
+	prState = "OPEN"
+	if !r.workingExpired(run, now) || run.State != Failed || len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "push") {
+		t.Fatalf("an open PR's run past its deadline: %s %v", run.State, *calls)
+	}
+
+	r2, s2, run2 := spentBeforeRetry(t)
+	if err := s2.SetCfg("task_budget_usd", "0.01"); err != nil {
+		t.Fatal(err)
+	}
+	run2.Agent, run2.Worktree, run2.Branch, run2.State = "zz-test-agent", t.TempDir(), "factory/t-0001", Judged
+	calls2 := stopCalls(r2, run2.Agent, &alive)
+	if !r2.overBudget(run2) || run2.State != Failed {
+		t.Fatalf("budget past working: %s", run2.State)
+	}
+	for _, c := range *calls2 {
+		if strings.HasPrefix(c, "push") {
+			t.Fatalf("pushed a run past working: %v", *calls2)
+		}
+	}
+}

@@ -42,6 +42,10 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		run.LongOutage = now.Format(time.RFC3339)
 		return false
 	}
+	// a PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a time-out
+	if r.prSettled(run) {
+		return false
+	}
 	reason := fmt.Sprintf("timed out: %d minutes in working", int(now.Sub(start)/time.Minute))
 	// the rescue decides on the PR as the session left it: a push first would make unpushed, ungated commits look like
 	// a finished PR
@@ -103,11 +107,21 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 	return true
 }
 
+// prSettled says whether the run's recorded PR is merged or closed. A PR that cannot be read counts as not settled.
+func (r *Runner) prSettled(run *Run) bool {
+	if run.PRURL == "" {
+		return false
+	}
+	pr, err := PRView(r.Tools, run.PRURL)
+	return err == nil && (pr.State == "MERGED" || pr.State == "CLOSED")
+}
+
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
 // the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
-// run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass).
+// run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
+// nor one whose PR is merged or closed (the push would bring back a deleted branch).
 func (r *Runner) pushRunBranch(run *Run) {
-	if run.Worktree == "" || run.Branch == "" || run.Eval {
+	if run.Worktree == "" || run.Branch == "" || run.Eval || r.prSettled(run) {
 		return
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
