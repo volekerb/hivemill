@@ -293,10 +293,11 @@ type obsPage struct {
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
 	Run        *RunView
-	Head       *NowTop   // the Overview page's top, from the summary
-	HomePg     *HomePage // Home's inbox, agents, usage and shipped (obs_home.go)
-	Tab        string    // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail  // the shell's rail and the top bar's count (obs_shell.go)
+	Head       *NowTop      // the Overview page's top, from the summary
+	Decisions  *TaskActions // Task-local decisions and their recorded outcomes.
+	HomePg     *HomePage    // Home's inbox, agents, usage and shipped (obs_home.go)
+	Tab        string       // the Overview's open tab: needs, look, activity or results
+	Rail       *obsRail     // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
 	Transcript *Transcript // the session page's transcript
@@ -312,7 +313,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show"}, insightKeys...) {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show", "view", "stage"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -363,7 +364,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view"}, insightKeys...) {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view", "stage"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -917,6 +918,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.TermsNote = rd.notice()
 		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
+		s.taskActions(w, req, p)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":

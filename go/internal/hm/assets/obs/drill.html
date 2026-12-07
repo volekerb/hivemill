@@ -62,9 +62,10 @@
 {{if $run.Facts}}<dl class="kv facts">
 {{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
-<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}{{if $run.Questions}}<a href="#questions">Questions &amp; decisions</a>{{end}}<a href="#sessions">Transcripts &amp; tool calls</a><a href="#reference">All events</a></nav>
+<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}{{if $.Decisions}}<a href="#decisions">Decide &amp; verify</a>{{end}}{{if $run.Questions}}<a href="#questions">Decision activity</a>{{end}}<a href="#sessions">Transcripts &amp; tool calls</a><a href="#reference">All events</a></nav>
 </section>
 {{end}}
+{{template "taskdecisions" .}}
 {{if $run.Attempts}}
 <h2 id="phases">Phases</h2>
 <p class="summary">{{$run.Lede}}</p>
@@ -113,3 +114,29 @@
 {{template "events" .}}
 </details>
 {{end}}
+
+{{define "taskdecisions"}}{{with .Decisions}}
+<section class="task-decisions" id="decisions" aria-labelledby="decisions-h">
+<div class="decision-head"><h2 id="decisions-h">Decide &amp; verify</h2><a href="{{.Inbox}}">Return to inbox</a></div>
+{{with .Flash}}<p class="flash {{if $.Decisions.FlashBad}}bad{{else}}ok{{end}}" role="{{if $.Decisions.FlashBad}}alert{{else}}status{{end}}">{{.}}</p>{{end}}
+{{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{else}}
+{{if .Open}}{{if not .Signed}}<p class="muted">Sign in on this factory to answer or approve: run <code>hivemill console login</code> on its machine and open its link. These decisions are read-only until then.</p>{{end}}
+{{range $r := .Open}}<article class="task-decision" aria-labelledby="decision-{{$r.Ask}}">
+<h3 id="decision-{{$r.Ask}}">Question #{{$r.Ask}} <span class="chip warn">{{$r.Status}}</span>{{if $r.T3}} <span class="chip bad">T3 hard limit</span>{{end}}</h3>
+<p class="decision-question">{{$r.Text}}</p>
+{{if $r.Held}}<p class="muted">{{if $r.Approve}}Approval applies to judged head <code>{{short $r.Head}}</code>, round {{$r.Round}}. The runner rechecks the PR before merging.{{else}}{{$r.NoApprove}}{{end}}</p>{{end}}
+{{if $.Decisions.Signed}}
+{{if $r.Held}}<div class="decision-controls">{{if $r.Approve}}<form method="post" action="/act/approve"><input type="hidden" name="csrf" value="{{$.Decisions.CSRF}}"><input type="hidden" name="back" value="{{$.Decisions.Back}}"><input type="hidden" name="task" value="{{$r.Run}}">{{template "holdbind" $r}}<button type="submit"{{if $r.Primary}} class="primary"{{end}}>{{if $r.T3}}Review merge approval…{{else}}Approve merge{{end}}</button></form>{{end}}
+<form method="post" action="/act/hold"><input type="hidden" name="csrf" value="{{$.Decisions.CSRF}}"><input type="hidden" name="back" value="{{$.Decisions.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit">Keep holding</button></form></div>{{end}}
+{{if $r.Open}}{{if $r.Held}}<details><summary>Answer with what to change</summary>{{end}}
+<form method="post" action="/act/answer" class="decision-answer"><input type="hidden" name="csrf" value="{{$.Decisions.CSRF}}"><input type="hidden" name="back" value="{{$.Decisions.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}">{{if $r.Held}}{{template "holdbind" $r}}{{end}}
+<label for="decision-answer-{{$r.Ask}}">Your answer to question #{{$r.Ask}}</label>
+<textarea id="decision-answer-{{$r.Ask}}" name="answer" rows="3" required></textarea>
+<button type="submit"{{if and $r.Primary (not $r.Approve)}} class="primary"{{end}}>Send answer{{if $r.Release}} for review…{{end}}</button></form>{{if $r.Held}}</details>{{end}}{{end}}
+{{end}}</article>{{end}}
+{{else}}<p class="muted">No open decision for this task.</p>{{end}}
+{{if .Recent}}<h3>Recent decisions</h3>
+{{range .Recent}}<details class="decision-record"><summary><span>Question #{{.Ask}} · {{.Status}}</span>{{if .Answered}} <time datetime="{{.Answered}}">{{when .Answered}}</time>{{end}}</summary>
+<p>{{.Outcome}}</p><p class="decision-question">{{.Text}}</p>{{if .Answer}}<p><b>Recorded answer</b></p><p class="decision-question">{{.Answer}}</p>{{end}}</details>{{end}}
+<p class="muted">The latest five records are shown. <a href="{{.Back}}">Reload decision status</a> to check for progress.</p>{{end}}
+{{end}}</section>{{end}}{{end}}
