@@ -1169,7 +1169,7 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 }
 
 // rePositionalRef is one script positional reference: $1 or ${1}.
-var rePositionalRef = regexp.MustCompile(`\$(?:[0-9]|\{[0-9]+\})`)
+var rePositionalRef = regexp.MustCompile(`\$(?:[1-9]|\{[1-9][0-9]*\})`)
 
 // positionalOnly reports whether every expansion in w is a script positional ($1, ${1}, "$1" once unquoted), as in
 // a file name like "$1" or "$1.log" (T-2280). A word with any other expansion, a default (${1:-x}) or a backtick is

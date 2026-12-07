@@ -140,7 +140,7 @@ func TestPositionalOnlyWord(t *testing.T) {
 	for w, want := range map[string]bool{
 		"$1": true, "${1}": true, "$1.log": true, "out/$2.xml": true, "${12}": true,
 		"$FLOW": false, "$1$X": false, "${1:-x}": false, "$1`id`": false, "plain": false, "$@": false,
-		"$1;claude": false, "$1&&x": false, "$1|x": false, "$1 x": false, "$(x)$1": false,
+		"$0": false, "${0}": false, "$1;claude": false, "$1&&x": false, "$1|x": false, "$1 x": false, "$(x)$1": false,
 	} {
 		if got := positionalOnly(w); got != want {
 			t.Errorf("positionalOnly(%q) = %v, want %v", w, got, want)
