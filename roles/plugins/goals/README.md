@@ -1,6 +1,6 @@
 # Goal plugins
 
-`roles/plugins/goals/<goal-id>/` holds plugins that only the **coders of that goal** load. `bin/factory spawn` passes `--plugin-dir roles/plugins/goals/<goal-id>` to a coder started with `--goal <goal-id>` when the directory exists (T-0079, `tests/test_goal_plugins.py`). No other role gets it, and nothing is installed into the shared `~/.claude`. Claude loads each child folder as a plugin.
+`roles/plugins/goals/<goal-id>/` holds plugins that only the **coders of that goal** load. The old spawn call passed `--plugin-dir roles/plugins/goals/<goal-id>` to a coder started with `--goal <goal-id>` when the directory existed (T-0079; not supported in hivemill: there is no spawn call, the runner starts each task session). No other role gets it, and nothing is installed into the shared `~/.claude`. Claude loads each child folder as a plugin.
 
 Everything vendored here follows the rules of `roles/plugins/staff-engineer/README.md`: text and data only, no hooks, no MCP servers, no scripts, no executables. `TestGoalPluginContent` in `go/internal/guard/goal_plugin_content_test.go` enforces this for every goal directory.
 

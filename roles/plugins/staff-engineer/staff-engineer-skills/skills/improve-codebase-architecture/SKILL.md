@@ -1,10 +1,10 @@
 ---
 name: improve-codebase-architecture
-description: Scan a codebase for deepening opportunities, present them as a factory report, then discuss whichever one you pick.
+description: Scan a codebase for deepening opportunities, present them as a report in the reply, then discuss whichever one you pick.
 disable-model-invocation: true
 ---
 
-<!-- Source: mattpocock/skills skills/engineering/improve-codebase-architecture @ 5beb35b040e3de97e54fa9e386d7e42d15c295c2, MIT (see ../../LICENSE-mattpocock). Modified: HTML report and CDN steps removed, output goes to factory report; grilling skill call and GLOSSARY.md/ADR file writes replaced by factory msg discussion and text proposals in the report. -->
+<!-- Source: mattpocock/skills skills/engineering/improve-codebase-architecture @ 5beb35b040e3de97e54fa9e386d7e42d15c295c2, MIT (see ../../LICENSE-mattpocock). Modified: HTML report and CDN steps removed, output goes to the reply; grilling skill call and GLOSSARY.md/ADR file writes replaced by discussion in the reply and text proposals in the report. -->
 
 # Improve Codebase Architecture
 
@@ -36,15 +36,9 @@ Then spawn a sub-agent to walk the codebase. Don't follow rigid heuristics; expl
 
 Apply the **deletion test** to anything you suspect is shallow: would deleting it concentrate complexity, or just move it? A "yes, concentrates" is the signal you want.
 
-### 2. Present candidates as a factory report
+### 2. Present candidates as a report
 
-Do not write any file and do not use HTML, CDN assets or diagrams that need a renderer. Deliver the report with the factory CLI, the body in plain markdown on stdin (pass the goal id of your task):
-
-```
-factory report "<headline: N deepening candidates in <area>>" - --goal G-NNN <<'EOF'
-<markdown body>
-EOF
-```
+Do not write any file and do not use HTML, CDN assets or diagrams that need a renderer. Deliver the report in the reply, in plain markdown, headed by a one-line headline (N deepening candidates in <area>). The old CLI status report is not supported in hivemill: there are no status messages.
 
 Where a picture helps, use small ASCII or markdown before/after sketches.
 
@@ -63,13 +57,13 @@ End the report with a **Top recommendation** section: which candidate you'd tack
 
 **ADR conflicts**: if a candidate contradicts an existing ADR, only surface it when the friction is real enough to warrant revisiting the ADR. Mark it clearly in the candidate (e.g. a warning callout: _"contradicts ADR-0007, but worth reopening because…"_). Don't list every theoretical refactor an ADR forbids.
 
-Do NOT propose interfaces yet. After `factory report` has run, ask: "Which of these would you like to explore?"
+Do NOT propose interfaces yet. After the report, ask: "Which of these would you like to explore?"
 
 ### 3. Discussion loop
 
-Once the requester picks a candidate, discuss the open questions with them via `factory msg` to walk the decision tree: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive. Do not write or edit any file.
+Once the requester picks a candidate, discuss the open questions with them in the session (not supported in hivemill: sessions do not message each other) to walk the decision tree: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive. Do not write or edit any file.
 
-Return domain-model changes as text proposals in the `factory report` body:
+Return domain-model changes as text proposals in the report body:
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Propose the new term and its definition as a glossary proposal.
 - **Sharpening a fuzzy term during the conversation?** Propose the sharper wording as a glossary proposal.

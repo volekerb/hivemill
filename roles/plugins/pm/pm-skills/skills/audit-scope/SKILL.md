@@ -12,7 +12,7 @@ The audit reads records (DB, `gh pr view`, `git log`, `git show`). If you feel t
 3. Check out a PR head, or check a head-SHA binding.
 4. Review a diff for correctness, security or style (the reviewer's job).
 5. Check CI status, mergeability or required checks (the judge gate does this).
-6. Record any verdict (`factory verdict`/`factory judge` stay qa/reviewer/judge only) or merge or reject a PR.
+6. Record any verdict (verdicts and judge calls are not supported in hivemill: the judge reads the PR and the runner merges) or merge or reject a PR.
 7. Reopen a merged task to send it back to a coder. Merged work only gets a follow-up task.
 8. Touch code, git (beyond read-only log, diff and show), worktrees or branches.
 

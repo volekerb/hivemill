@@ -5,7 +5,7 @@ Factory-authored guide. Follow it when you add or change a skill under `roles/pl
 ## 1. Where skills live
 
 - Layout: `roles/plugins/<role>/<plugin>/.claude-plugin/plugin.json` and `roles/plugins/<role>/<plugin>/skills/<skill>/SKILL.md`.
-- `factory spawn` passes `--plugin-dir roles/plugins/<role>` for that role only, so a skill loads only for its role.
+- The old spawn call passed `--plugin-dir roles/plugins/<role>` for that role only, so a skill loaded only for its role (not supported in hivemill: there is no spawn call; the runner starts each task session, and native task sessions do not load these plugins).
 - Plugins are text only: no hooks, MCP config, scripts, executables or HTML (`go/internal/guard/role_plugins_test.go` enforces this).
 - A directory directly under `roles/plugins/` that is not a role name (for example a future `goals/` tree) is not a role and is never loaded by spawn.
 
@@ -31,13 +31,13 @@ Values may be bare, quoted on one line, or a `>` / `|` block scalar.
 
 1. Write a one-line purpose.
 2. Write "Follow these steps in order."
-3. Write flat numbered steps. One action per step, with the exact `factory`, `gh` or `git` command.
+3. Write flat numbered steps. One action per step, with the exact `hivemill`, `gh` or `git` command.
 4. End with the stop and escalate conditions, and the lesson or message ids the skill comes from.
 5. Keep SKILL.md under about 60 lines. Put long reference material in a sibling `.md` file that the skill names.
 
 ## 4. Script delegation
 
-- Work with exactly one right answer (parsing, counting, validating, comparing, changing DB state) belongs in a `factory` subcommand in `bin/factory` with unittests. It does not belong in skill prose.
+- Work with exactly one right answer (parsing, counting, validating, comparing, changing DB state) belongs in a `hivemill` subcommand in Go (`go/cmd/hivemill`, `go/internal/hm`) with tests. It does not belong in skill prose.
 - Never put a script under `roles/plugins/` (banned there).
 - The skill calls the command and interprets its output. Judgement stays in the skill.
 - If the command does not exist yet, ask your lead for a coder task. Do not write the logic out as prose steps.
@@ -65,4 +65,4 @@ Values may be bare, quoted on one line, or a `>` / `|` block scalar.
 4. Run `cd go && go test ./internal/guard -run 'TestRolePlugin|TestSkillAuthoring'`.
 5. If it is a new role tree, add the expected child list in `go/internal/guard/role_plugins_test.go`.
 6. Open the PR. It goes through reviewer, QA and judge.
-7. Link the lesson it applies with `factory lesson link` when that command exists.
+7. Link the lesson it applies with `hivemill lesson link ID --pr URL`.

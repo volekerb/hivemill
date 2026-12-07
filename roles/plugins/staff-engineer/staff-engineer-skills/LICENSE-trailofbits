@@ -8,10 +8,10 @@ the Trail of Bits skills repository:
   Commit:  196a9073ab10d35bacf111f945e02c00b2c6883a
   Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC-BY-SA-4.0)
   Author:  Trail of Bits
-  Changes: modified: output rewired to factory report; Write removed;
+  Changes: modified: output rewired to the reply; Write removed;
            agent prompt kept as a reference file; assets and openai.yaml dropped;
            methodology.md: git checkout replaced by git show <rev>:<path>;
-           SKILL.md: report-file tips reworded to factory report.
+           SKILL.md: report-file tips reworded to the reply.
 
 Modified copies are distributed under CC-BY-SA-4.0. The full licence text follows.
 

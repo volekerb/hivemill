@@ -1,13 +1,13 @@
 ---
 name: differential-review
-description: "Performs security-focused differential review of code changes. Adapts analysis depth to codebase size, uses git blame for context, calculates blast radius by counting callers, checks test coverage of modified code, and delivers a markdown report through `factory report`. Use when reviewing a PR, commit, or diff for security vulnerabilities, checking whether a change re-introduces a previously fixed bug, asking what else a change could break, or finding which modified code has no test covering it."
+description: "Performs security-focused differential review of code changes. Adapts analysis depth to codebase size, uses git blame for context, calculates blast radius by counting callers, checks test coverage of modified code, and delivers a markdown report in the reply. Use when reviewing a PR, commit, or diff for security vulnerabilities, checking whether a change re-introduces a previously fixed bug, asking what else a change could break, or finding which modified code has no test covering it."
 allowed-tools: Read Grep Glob Bash
 ---
 
 <!--
 Source: https://github.com/trailofbits/skills (plugins/differential-review) at commit 196a9073ab10d35bacf111f945e02c00b2c6883a
 Licence: CC-BY-SA-4.0, copyright Trail of Bits (see ../../LICENSE-trailofbits)
-Modified: output rewired to factory report; Write removed; report-file tips reworded; methodology.md git checkout replaced by git show (this modified copy stays CC-BY-SA-4.0)
+Modified: output rewired to the reply; Write removed; report-file tips reworded; methodology.md git checkout replaced by git show (this modified copy stays CC-BY-SA-4.0)
 -->
 
 
@@ -21,7 +21,7 @@ Security-focused code review for PRs, commits, and diffs.
 2. **Evidence-Based**: Every finding backed by git history, line numbers, attack scenarios
 3. **Adaptive**: Scale to codebase size (SMALL/MEDIUM/LARGE)
 4. **Honest**: Explicitly state coverage limits and confidence level
-5. **Output-Driven**: Always deliver the comprehensive markdown report with `factory report "<headline>" - --goal G` (no file writes)
+5. **Output-Driven**: Always deliver the comprehensive markdown report in the reply (no file writes; the old CLI status report is not supported in hivemill: there are no status messages)
 
 ---
 
@@ -113,7 +113,7 @@ Before delivering:
 - [ ] Blast radius calculated for HIGH risk
 - [ ] Attack scenarios are concrete (not generic)
 - [ ] Findings reference specific line numbers + commits
-- [ ] Report delivered with `factory report`
+- [ ] Report delivered in the reply
 - [ ] User notified with summary
 
 ---
@@ -196,7 +196,7 @@ These patterns require adversarial analysis even in quick triage.
 - Generate concrete attack scenarios
 - Reference specific line numbers and commits
 - Be honest about coverage limitations
-- Always deliver the report with `factory report` (no file)
+- Always deliver the report in the reply (no file)
 
 **Don't:**
 - Skip git history analysis
@@ -204,7 +204,7 @@ These patterns require adversarial analysis even in quick triage.
 - Claim full analysis when time-limited
 - Forget to check test coverage
 - Miss high blast radius changes
-- Write the report to a file or only to chat (deliver it with `factory report`)
+- Write the report to a file or only to chat (deliver it in the reply)
 
 ---
 

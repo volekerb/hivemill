@@ -307,23 +307,12 @@ new code
 
 ## Delivery
 
-Do not write the report to a file. Deliver it with the factory CLI, the markdown body on stdin and the goal id of your task:
-
-```
-factory report "<headline: recommendation and top risk>" - --goal G-NNN <<'EOF'
-<markdown report>
-EOF
-```
-
-Then reply to the requester with a short summary:
+Do not write the report to a file. The old CLI status report is not supported in hivemill: there are no status messages. Deliver the full markdown report in the reply, headed by a one-line headline (recommendation and top risk), and end it with a short summary:
 
 ```markdown
-Report delivered with factory report.
-
 Summary:
 - X findings (Y critical, Z high)
 - Final recommendation: APPROVE/REJECT/CONDITIONAL
 - Confidence: HIGH/MEDIUM/LOW
 ```
 
-If `factory report` fails, output the full report in the reply instead.

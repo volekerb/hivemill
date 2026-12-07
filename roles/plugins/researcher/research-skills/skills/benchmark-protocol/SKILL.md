@@ -9,9 +9,9 @@ Follow these steps in order.
 
 1. State the hypothesis in one sentence and the metric (time, memory, tokens, cost, size).
 2. Fix the inputs: the same data, flags and machine for every candidate. Write them down.
-3. Check the box before heavy work: `factory res`. Run one heavy job at a time, never two in parallel.
+3. Check the box before heavy work: `hivemill health` (the old resource report is not supported in hivemill; `health` is the nearest). Run one heavy job at a time, never two in parallel.
 4. Clone into a directory in your cwd: `git clone --depth 1 <https url> <dir>`. Pin it with `git -C <dir> rev-parse HEAD` and record the SHA and tool versions.
-5. If the third-party code needs no network, run it through `factory test <cmd>`. If it needs network or an install, stop and ask your lead.
+5. If the third-party code needs no network, run it through the old test sandbox (not supported in hivemill: there is no test sandbox command, so stop and ask instead). If it needs network or an install, stop and ask your lead.
 6. Do one warm-up run and discard it.
 7. Run at least N = 5 measured runs per candidate, interleaved or in the same order each time. Record every run, not only the best.
 8. Report the median and the spread (min and max, or stdev). Never report a single run or the mean alone.

@@ -9,7 +9,7 @@ Eight rules (P1-P8) to apply before you file or approve a build task.
 
 Follow these steps in order.
 
-1. Shared contracts (P1). If the task changes something other code or roles depend on (CLI output or exit codes, a DB column, a settings or deny-list entry, a role prompt step, a message format), the spec must list every consumer: files, roles, and open tasks of other goals. For each consumer it says how it keeps working and the command that checks it. Find consumers with `grep -rn` over the repo and `factory task list` for open tasks.
+1. Shared contracts (P1). If the task changes something other code or roles depend on (CLI output or exit codes, a DB column, a settings or deny-list entry, a role prompt step, a message format), the spec must list every consumer: files, roles, and open tasks of other goals. For each consumer it says how it keeps working and the command that checks it. Find consumers with `grep -rn` over the repo and `hivemill task list` for open tasks.
 2. Guards in acceptance (P2). Every hook, deny rule, CLI refusal or CI check gets acceptance criteria covering both outcomes: a case that gets blocked and a case that is let through. Each case runs through the real entry point (the actual hook, command or workflow), not only a helper function.
 3. Shared files (P3). Tasks that edit the same file run in sequence: add them with `--after <earlier task>`. `--after` only works inside one goal. When another goal has an open task on the same file, name that task and file in the spec so your lead can agree an order with the other lead.
 4. Merge conditions are acceptance (P4). Anything the lead or pm will hold the merge to is a numbered acceptance item, never only a note, a message or a reviewer nit.
