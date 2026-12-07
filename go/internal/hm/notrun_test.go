@@ -105,6 +105,8 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		// a fenced block quotes code, and a manual: criterion is the reviewer's
 		"```\n// a criterion that was not run holds the run\n```",
 		"8. manual: owner opens the console => not run here, reviewer checks",
+		"Acceptance criterion 8 not run: the reviewer opens the console",
+		"<details>\n3. cmd: make e2e => 0: skipped 0 steps; passed\n</details>",
 		"",
 	}
 	for _, text := range clean {
@@ -126,6 +128,15 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"<details>\n3. Not run: guard refused the command":                          "criterion 3",
 		"<details>\n3. Skipped (guard refusal)":                                     "criterion 3",
 		"Criterion 3 failed to run":                                                 "criterion 3",
+		"Criterion 8 (manual) and criterion 3 not run":                              "criterion 3",
+		"Criteria 2, 3 skipped: no network":                                         "criterion 2",
+		"Criterion 3 had to be skipped (no network)":                                "criterion 3",
+		"Criterion 3 was marked as skipped":                                         "criterion 3",
+		"Criterion 3 skipped 2 steps: no network":                                   "criterion 3",
+		"Criterion 3 wasn't able to run":                                            "criterion 3",
+		"The required check lint is skipped: guard refusal":                         "required check",
+		"<details>\n3. cmd: make e2e => 0: skipped, the green path never passed":    "criterion 3",
+		"## Notes\n2. The required check lint was skipped":                          "required check",
 		"Criterion 3 hasn't been run":                                               "criterion 3",
 		"<details>\n3. cmd: make e2e => 0: skipped, ok to retry later":              "criterion 3",
 		"When the guard refused, criterion 3 could not be run.":                     "criterion 3",

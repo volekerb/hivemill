@@ -21,28 +21,31 @@ var (
 		`(?:has|have)(?:\s*n['’]?t|\s+not|\s+never)\s+been\s+(?:run|executed)|failed\s+to\s+(?:run|execute)|` +
 		`never\s+(?:been\s+)?(?:run|executed)|could\s*n(?:o|['’])?t\s+(?:be\s+)?(?:run|executed?)|` +
 		`can(?:\s*no|['’])t\s+(?:be\s+)?(?:run|executed?)|unable\s+to\s+(?:be\s+)?(?:run|executed?)|` +
-		`did\s*n(?:o|['’])t\s+(?:run|execute)|(skipped)|accepted\s+by\s+construction)\b`)
+		`did\s*n(?:o|['’])t\s+(?:run|execute)|(?:was|were)(?:\s*n['’]?t|\s+not)\s+able\s+to\s+(?:run|execute)|(skipped)|` +
+		`accepted\s+by\s+construction)\b`)
 	// notRunDescribeRe ends a prefix that makes a bare "not run" or "skipped" a description of behaviour, in the present
 	// or future tense ("does not run", "is not executed on CI", "are skipped for docs-only PRs"), not an admission.
-	notRunDescribeRe = regexp.MustCompile(`(?i)\b(?:do|does|will|would|should|must|may|might|shall|need|to|is|are|get|gets|be|as)\s+$`)
+	notRunDescribeRe = regexp.MustCompile(`(?i)\b(?:do|does|will|would|should|must|may|might|shall|need|to|is|are|get|gets)\s+$`)
 	// pendingRe follows a phrase that is still to be done ("criterion 3 not run yet"): mid-work, not an admission.
 	pendingRe = regexp.MustCompile(`(?i)^\s*yet\b`)
 	// reportedRe in the clause before the phrase makes it reported speech ("admits a check was not run"); condRe opens a
 	// conditional clause ("if go is missing, ..."; "when a check was not run, the gate holds").
-	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether)\b`)
+	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether|reported|reports?)\b`)
 	condRe     = regexp.MustCompile(`(?i)^\s*(?:if|when|unless|once)\b`)
 	// skipCountRe ends a prefix that makes "skipped" a count or a denial ("0 skipped", "312 tests, 0 skipped", "nothing
-	// skipped"). A bare number counts only at the clause start or after punctuation: "criterion 3 skipped", "criteria 2
-	// and 3 skipped" and "proof 3 skipped" name what was skipped.
-	skipCountRe = regexp.MustCompile(`(?i)(?:\b(?:no|none|nothing|zero)\s+(?:` + countWords + `\s+)?|(?:^|[,(:;/|]\s*)\d+\s+(?:` +
+	// skipped"). A bare number counts only when it is 0: "criterion 3 skipped", "criteria 2, 3 skipped" and "proof 3
+	// skipped" name what was skipped.
+	skipCountRe = regexp.MustCompile(`(?i)(?:\b(?:no|none|nothing|zero)\s+(?:` + countWords + `\s+)?|(?:^|[,(:;/|]\s*)0\s+(?:` +
 		countWords + `\s+)?|\b\d+\s+` + countWords + `\s+)(?:were\s+)?$`)
-	// skipCountAfterRe follows "skipped" with its count ("skipped: 0", "skipped=0").
-	skipCountAfterRe = regexp.MustCompile(`^\s*[:=]?\s*\d+\b`)
+	// skipCountAfterRe follows "skipped" with its count ("skipped: 0", "skipped=0", "skipped 0").
+	skipCountAfterRe = regexp.MustCompile(`^\s*(?:[:=]\s*\d+|0)\b`)
+	// skipReasonRe follows "skipped" with why it was: a past event ("is skipped: guard refusal"), not a description.
+	skipReasonRe = regexp.MustCompile(`(?i)^\s*(?:[:(—-]|because\b|due\b)`)
 	// notRunSubjectRe names a criterion, a proof or a required check.
-	notRunSubjectRe = regexp.MustCompile(`(?i)\bcriteri(?:on|a)\s*#?(\d*)|\b(?:cmd|test|flow):|\bproofs?\b|\brequired\s+checks?\b|` +
-		`\bacceptance\s+(?:criteri(?:on|a)|checks?|tests?)\b`)
+	notRunSubjectRe = regexp.MustCompile(`(?i)\b(?:acceptance\s+)?criteri(?:on|a)\s*#?(\d*)|\b(?:cmd|test|flow):|\bproofs?\b|` +
+		`\brequired\s+checks?\b|\bacceptance\s+(?:checks?|tests?)\b`)
 	// passRe shows a check passing: inside <details> evidence a "skipped" in the same clause is not an admission.
-	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|\bgreen\b|✅`)
+	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
 	// negatedRe ends a prefix that negates a pass word ("could not pass", "never green").
 	negatedRe = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno)\s+(?:\w+\s+)?$`)
 	fenceRe   = regexp.MustCompile("^\\s*(?:```|~~~)")
@@ -120,12 +123,13 @@ func admitsNotRun(prose string, inDetails bool) bool {
 		switch {
 		case reportedRe.MatchString(before), condRe.MatchString(before), pendingRe.MatchString(prose[m[1]:]):
 			continue
-		case (m[2] >= 0 || m[4] >= 0) && notRunDescribeRe.MatchString(before): // "does not run", "are skipped", ...
+		// "does not run", "are skipped for docs", ...; but "is skipped: guard refusal" gives why, so it happened
+		case (m[2] >= 0 || m[4] >= 0 && !skipReasonRe.MatchString(prose[m[1]:])) && notRunDescribeRe.MatchString(before):
 			continue
 		case m[4] >= 0 && (skipCountRe.MatchString(before) || skipCountAfterRe.MatchString(prose[m[1]:])):
 			continue
-		case m[4] >= 0 && inDetails && passes(expectRe.ReplaceAllString(prose, " ")):
-			continue // passing evidence: "3. cmd: ... => 0: exit 0; skipped the cache warm-up, ok"
+		case m[4] >= 0 && inDetails && passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
+			continue // passing evidence after the skip: "3. cmd: ... => 0: skipped the cache warm-up, passed"
 		}
 		return true
 	}
@@ -146,15 +150,19 @@ func passes(prose string) bool {
 // orig the clause as written; walk is the number of the acceptance-walk line, which names the line's first clause and
 // any clause that names a check. A manual: criterion is left to the reviewer: saying it was not run is no admission.
 func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, orig string) string {
-	m := notRunSubjectRe.FindStringSubmatch(prose)
-	if m != nil && m[1] != "" {
-		if manual(crit, m[1]) {
-			return ""
+	var named []string // the first subject that is not a numbered criterion
+	for _, m := range notRunSubjectRe.FindAllStringSubmatch(prose, -1) {
+		switch {
+		case m[1] == "":
+			if named == nil {
+				named = m
+			}
+		case !manual(crit, m[1]):
+			return "criterion " + m[1] // named outright, even when the task's criteria cannot be matched
 		}
-		return "criterion " + m[1] // named outright, even when the task's criteria cannot be matched
 	}
 	// the acceptance walk sits in <details>; a numbered list elsewhere names a criterion only next to its cmd:/test:
-	if walk != "" && m != nil && !manual(crit, walk) {
+	if walk != "" && named != nil && !manual(crit, walk) && (inDetails || strings.HasSuffix(named[0], ":")) {
 		return "criterion " + walk
 	}
 	if walk != "" && first && inDetails {
@@ -165,8 +173,8 @@ func notRunSubject(crit []Criterion, walk string, first, inDetails bool, prose, 
 	if c := proofNamed(crit, orig); c != "" {
 		return c
 	}
-	if m != nil {
-		return strings.ToLower(strings.Join(strings.Fields(m[0]), " "))
+	if named != nil {
+		return strings.ToLower(strings.Join(strings.Fields(named[0]), " "))
 	}
 	return ""
 }
@@ -214,10 +222,11 @@ func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
 	if pr != nil {
 		body = pr.Body
 	}
-	var crit []Criterion
-	if t, err := r.Store.Task(run.Task); err == nil {
-		crit = Criteria(t.Acceptance)
+	t, err := r.Store.Task(run.Task)
+	if err != nil {
+		return "" // without the criteria a manual: one cannot be told apart: no hold on a guess
 	}
+	crit := Criteria(t.Acceptance)
 	check, quote := notRunAdmission(crit, body, summary)
 	if check == "" {
 		return ""
