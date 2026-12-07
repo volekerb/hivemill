@@ -973,10 +973,22 @@ func (r *Runner) checkHeld(run *Run) {
 	}
 }
 
-// refreshConflicts reports whether origin/<base> conflicts with the branch in the run's clone.
+// refreshConflicts reports whether origin/<base> conflicts with the branch in the run's clone; a check that cannot run
+// counts as a conflict, so the owner is asked at once.
 func (r *Runner) refreshConflicts(run *Run) bool {
 	rc, _, _ := r.Tools.Git(run.coordWT(), "merge-tree", "--write-tree", "HEAD", "origin/"+run.Base)
-	return rc == 1
+	return rc != 0
+}
+
+// pushLanded reports whether a push that reported a failure still moved the origin branch to the clone's HEAD.
+func (r *Runner) pushLanded(wt, branch string) bool {
+	rc, local, _ := r.Tools.Git(wt, "rev-parse", "HEAD")
+	if rc != 0 {
+		return false
+	}
+	rc, out, _ := r.Tools.Git(wt, "ls-remote", "origin", "refs/heads/"+branch)
+	f := strings.Fields(out)
+	return rc == 0 && len(f) > 0 && f[0] == strings.TrimSpace(local)
 }
 
 // refresh merges origin/<base> into the branch (a merge commit, never a force-push), pushes it and carries the judge's
@@ -990,14 +1002,15 @@ func (r *Runner) refresh(run *Run) {
 		return
 	}
 	old := run.Head
-	if rc, _, errs := r.Tools.Git(wt, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {
+	if rc, _, errs := r.Tools.Git(wt, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 && !r.pushLanded(wt, run.Branch) {
 		run.MergeHold = "refresh push failed: " + firstLine(errs)
 		return
 	}
 	_, run.Head, _ = r.Tools.Git(wt, "rev-parse", "HEAD")
 	run.JudgeHead = run.Head
 	// An approval authorizes only its exact head here: TierApproved stays on the old head. (A held-question approval
-	// carries over only in approveHeld, to a head that only merged origin/<base> in and is held for the same reason.)
+	// carries over only in approveHeld and, for an approved T3 hard-limit hold, in limitsApproved, to a head that only
+	// merged origin/<base> in and is held for the same reason.)
 	run.Refreshes++
 	if run.cloned() { // a resumed session must start from the refreshed head, and the worktree's removal looks for it
 		at := r.at(run)
