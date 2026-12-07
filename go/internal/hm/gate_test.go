@@ -207,7 +207,7 @@ func TestGateHoldsAfterTwoBlocks(t *testing.T) {
 		t.Fatalf("defaults hold %d max %d", cfgInt(s, "gate_hold_blocks"), cfgInt(s, "gate_max_blocks"))
 	}
 	outs := gateStops(t, r, s, 3)
-	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "(1/3)") {
+	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "(1/2)") {
 		t.Errorf("stop 1 is nudged: %q", outs[0])
 	}
 	if outs[1] != "" || outs[2] != "" {
@@ -237,7 +237,7 @@ func TestGateHoldsAfterTwoBlocks(t *testing.T) {
 func TestGateOneBlockNudges(t *testing.T) {
 	r, s := testRunner(t, "claude-task-t-0001")
 	outs := gateStops(t, r, s, 1)
-	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "Factory gate (1/3)") {
+	if !strings.Contains(outs[0], `"decision":"block"`) || !strings.Contains(outs[0], "Factory gate (1/2)") {
 		t.Errorf("stop 1: %q", outs[0])
 	}
 	if got, _ := s.Run("T-0001"); got.State != Working || got.MergeHold != "" {

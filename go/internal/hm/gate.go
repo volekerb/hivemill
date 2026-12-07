@@ -1047,6 +1047,9 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if r.gateCapped(run, rec.Problems, rec.PRURL, limit) {
 		return nil
 	}
+	if hold := r.gateHoldAt(run, limit); hold > 0 {
+		limit = hold // the session is held there, so that is the count it is told
+	}
 	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
 	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
 }
@@ -1058,8 +1061,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 func (r *Runner) gateCapped(run *Run, problems []string, prURL string, limit int) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
-		hold := cfgInt(r.Store, "gate_hold_blocks")
-		if hold <= 0 || hold >= limit || run.GateBlocks < hold || run.Eval || run.SpecDefect != "" {
+		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
 			return false
 		}
 		end = func(run *Run, why string) { r.gateHold(run, why, prURL) }
@@ -1071,11 +1073,21 @@ func (r *Runner) gateCapped(run *Run, problems []string, prURL string, limit int
 	return true
 }
 
+// gateHoldAt is the block count at which the run is held, or 0 when it is not held but fails at limit.
+func (r *Runner) gateHoldAt(run *Run, limit int) int {
+	hold := cfgInt(r.Store, "gate_hold_blocks")
+	if hold <= 0 || hold >= limit || run.Eval || run.SpecDefect != "" {
+		return 0
+	}
+	return hold
+}
+
 // gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
 // so the held state is saved before the sessions are ended and closed. prURL is the open PR the gate just checked.
 func (r *Runner) gateHold(run *Run, why, prURL string) {
-	if run.PRURL == "" { // checkHeld follows the PR; a stored PR of an earlier attempt may be closed, so only an open one
-		run.PRURL = or(prURL, r.openPR(run))
+	// checkHeld follows the PR: the open one the gate checked, else the branch's open one. A stored PR may be closed.
+	if p := or(prURL, r.openPR(run)); p != "" {
+		run.PRURL = p
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
@@ -1084,10 +1096,10 @@ func (r *Runner) gateHold(run *Run, why, prURL string) {
 	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)
 	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
-	_ = r.Store.PutRun(run)
-	if s, err := r.sq(); err == nil {
+	if s, err := r.sq(); err == nil { // before the Held run is saved, so a runner pass files no approval question first
 		r.gateHeldAsk(s, run, why)
 	}
+	_ = r.Store.PutRun(run)
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
 	r.closeSessions(run)
