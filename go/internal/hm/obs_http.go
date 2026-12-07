@@ -80,6 +80,7 @@ type obsServer struct {
 	readUsage    func([]string) (map[string]SessUsage, error) // nil uses local transcripts
 	priceAttempt time.Time                                    // last attempt, including failures, for retry backoff
 	priceFailed  bool
+	usageGen     uint64 // bumped by every published scan, success or failure; a summary built before it is stale
 	now          func() time.Time
 	wide         bool // bound beyond loopback: an IP literal Host is answered too
 
@@ -197,6 +198,7 @@ func serveObs(ctx context.Context, addr string, h http.Handler) error {
 	}
 	if s, ok := h.(*obsServer); ok {
 		s.warmUsages()
+		go func() { _, _ = s.summary() }() // the first visitor usually finds it built
 	}
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -833,9 +835,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if (req.URL.Path == "/" || req.URL.Path == "/now") && f == (ObsFilter{}) {
-			if sum, err := s.summary(); err == nil { // without it the page still shows its tables
-				p.Head = nowTop(sum, p.PFilter)
-			}
+			p.Head = nowTop(s.summaryFrom(o, srcs), p.PFilter) // the page's own load: home and the rail then find it cached
 		}
 		for _, src := range srcs {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})
