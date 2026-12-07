@@ -26,6 +26,7 @@ func consoleEvents(t *testing.T, r *Runner) []Event {
 }
 
 func TestSettingsSysPagesRenderSignedInAndOut(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	for _, p := range []string{"/settings/machines", "/settings/skills", "/settings/mcp"} {
@@ -71,6 +72,7 @@ func TestSettingsSysPagesRenderSignedInAndOut(t *testing.T) {
 }
 
 func TestSettingsMachineCapAuditedAndValidated(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	tok := csrfToken(sess)

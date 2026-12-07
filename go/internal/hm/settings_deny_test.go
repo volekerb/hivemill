@@ -17,6 +17,7 @@ var noOpDeny = regexp.MustCompile(`^(Write|MultiEdit|NotebookEdit)\(|^(MultiEdit
 // that no deny entry is a no-op and that every path listed in
 // testdata/settings_deny_paths.txt is still denied, with Edit(path).
 func TestSettingsDenyRulesEffective(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)

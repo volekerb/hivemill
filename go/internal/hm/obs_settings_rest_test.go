@@ -134,6 +134,7 @@ func TestConsoleStuckThresholds(t *testing.T) {
 
 // Machine display names are display only: editable both ways, with each entry checked, and empty clears them.
 func TestConsoleObsMachineLabels(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	b := c.do("GET", "/settings/limits", nil, sess, nil).Body.String()

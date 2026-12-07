@@ -55,6 +55,7 @@ func TestRedMainFixPermissionsAndAtomicAudit(t *testing.T) {
 }
 
 func TestRedMainFixInvalidTargetsPreserveFreeze(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, slug, task, record, change string }{
 		{"unknown task", "zz-test/www", "T-9999", `{"sha":"a"}`, ""},
 		{"wrong repo", "zz-test/other", "T-0001", `{"sha":"a"}`, ""},
