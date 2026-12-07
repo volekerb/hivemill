@@ -229,3 +229,44 @@ func (s *SQLite) StandingApprovalFor(taskID string) (*StandingApproval, error) {
 	}
 	return &sa, nil
 }
+
+// standingCovers returns the standing approval that lets a T3 tier hold of task t merge, or nil when none does. It
+// covers the tier hold only, never a T3 hard limit (Check still runs) and never a release: the task is on the owner's
+// list, the judge said MERGE on head (verdict "pass"), the task's spec has a FILES: line, every file of the PR's own
+// diff against its merge base (files, non-empty) is named on it and inside the spec's whole declared scope, and the
+// task does not ask for a release ("release build N" stays the owner's own words).
+func (r *Runner) standingCovers(t *Task, verdict string, files []string) *StandingApproval {
+	if t == nil || verdict != "pass" || len(files) == 0 {
+		return nil
+	}
+	if releaseOf(t.Title) != "" || releaseOf(t.Spec) != "" {
+		return nil
+	}
+	sc := DeclaredScope(t)
+	if len(sc.Files) == 0 || len(sc.Bad) > 0 || len(sc.OutOfScope(files)) > 0 {
+		return nil
+	}
+	s, err := r.sq()
+	if err != nil {
+		return nil
+	}
+	sa, err := s.StandingApprovalFor(t.ID)
+	if err != nil {
+		return nil // an unreadable record holds the run for the owner
+	}
+	return sa
+}
+
+// standingApproved records that a standing approval lets the T3 run merge at head: the task event and run.approved
+// name the record and quote the owner's words, and the owner is told, like other approvals. Once per head.
+func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
+	detail := fmt.Sprintf("T3 tier hold approved by standing approval #%d (%s, %s) at %.12s: %q", sa.ID, sa.Goal, sa.By, head, sa.OwnerWords)
+	if r.Store.LastEvent(run.Task, "run-approved") == detail {
+		return
+	}
+	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", detail)
+	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "standing_approval": sa.ID,
+		"goal": sa.Goal, "by": sa.By, "owner_words": sa.OwnerWords, "why": "standing approval: judge MERGE, diff inside FILES"}})
+	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s merges under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES. PR %s",
+		run.Task, sa.ID, sa.Goal, sa.OwnerWords, head, run.PRURL))
+}
