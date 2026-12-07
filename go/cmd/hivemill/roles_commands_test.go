@@ -52,15 +52,23 @@ var rolesHidden = []string{
 // rolesProse is English that reads like a command.
 var rolesProse = []string{"three hivemill tasks as plain text"}
 
-// A word, or alternatives written a|b|c.
-var rolesMention = regexp.MustCompile(`\bhivemill\s+([a-z][a-z|-]*)(?:\s+([a-z][a-z|-]*))?`)
+// A word, or alternatives written a|b|c. The subcommand is on the same line.
+var (
+	rolesName    = regexp.MustCompile(`\bhivemill\b`)
+	rolesMention = regexp.MustCompile(`^hivemill\s+([a-z][a-z|-]*)(?:[ \t]+([a-z][a-z|-]*))?`)
+)
 
 func unknownHivemillCommands(text string) (unknown []string, mentions int) {
 	text = strings.ReplaceAll(text, `\|`, "|") // a pipe inside a Markdown table
 	for _, p := range rolesProse {
 		text = strings.ReplaceAll(text, p, "")
 	}
-	for _, m := range rolesMention.FindAllStringSubmatch(text, -1) {
+	// Match from every "hivemill", so one mention never hides the next.
+	for _, at := range rolesName.FindAllStringIndex(text, -1) {
+		m := rolesMention.FindStringSubmatch(text[at[0]:])
+		if m == nil {
+			continue
+		}
 		mentions++
 		for _, cmd := range strings.Split(strings.Trim(m[1], "|"), "|") {
 			subs, ok := rolesCommandTree[cmd]
@@ -120,7 +128,7 @@ func TestRolesNameOnlyExistingHivemillCommands(t *testing.T) {
 	}
 
 	// The scan must reject what hivemill does not have.
-	if bad, _ := unknownHivemillCommands("`hivemill nope`, hivemill task\nnope, hivemill ask add\\|nope"); len(bad) != 3 {
+	if bad, _ := unknownHivemillCommands("`hivemill nope`, hivemill task nope, hivemill ask add\\|nope, hivemill report\nhivemill nope"); len(bad) != 4 {
 		t.Fatalf("scan missed unknown commands: %q", bad)
 	}
 

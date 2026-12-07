@@ -19,7 +19,7 @@ How to read it:
 | `factory --help`, `factory <cmd> --help` | `hivemill --help` (one usage text for all commands) |
 | `factory whoami` | not supported in hivemill: there are no named agents; the runner starts each session for one task or role |
 | `factory inbox`, `inbox --show M####` | `hivemill inbox [--all] [--peek] [--full] [--show M123] [--limit N] [--agent NAME]` (`--agent` is for privileged readers). It only reads the mailbox kept from the old runner: nothing in hivemill sends to it, so for new information use `ask list`, `brief` or `task show` |
-| `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT` (only a boss session passes `--owner-words`), `ask withdraw N [WHY]` |
+| `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT` (only a boss session passes `--owner-words`), `ask withdraw N [WHY]`. Only the owner, a director, a boss and a planner may `ask`; a task session that is blocked writes `.hivemill/blocked.md`, and for other sessions it is not supported in hivemill |
 | `factory msg boss ... --kind report [--goal G]` | not supported in hivemill: reports are not sent; the owner reads `hivemill digest` and `hivemill goal show G`. A report that needs a decision is a `hivemill ask add` |
 | `factory msg director ...` from the boss | `hivemill planner wake 'REASON'` (wakes the planner, which takes the director's place, with that reason; the owner may run it too) |
 | `factory msg <agent\|role\|lead:team\|staff-engineer> ...` (other than the rows above, including `msg director` from any other session) | not supported in hivemill: sessions do not message each other |
@@ -101,7 +101,7 @@ How to read it:
 
 | Old call | hivemill |
 |---|---|
-| `factory project add` | `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME]` (`--repo` is now the GitHub name and `--path` the folder) |
+| `factory project add` | `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME]` (`--repo` is now the GitHub name and `--path` the folder); then add `ID` to the `projects` list with `hivemill config projects`, keeping the entries already there |
 | `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | not supported in hivemill: there is no `project update` (`project profile` sets only sensitive paths, tier rules and the release command) |
 | `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` (limited for a planner session, see above) |
 | `factory config` with `max_live_agents`, `max_live_leads`, `reserved_worker_slots`, `lead_parking`, `nudge_cooldown_s`, `director_cycle_s`, `blocked_alert_s`, `hq_unblock_s`, `stop_timeout_s`, `judge_ci_wait_s`, `judge_max_refreshes`, `dispatch_max_per_tick`, `dispatch_max_team_workers`, `test_slots`, `gate_max_parallel`, `scout_triage_per_run`, `scout_max_minutes`, `recycle_context_tokens` | not supported in hivemill: these are not hivemill settings (the nearest are `max_concurrent`, `merge_refresh_max`, `ci_timeout_s` and `local_ci_jobs`) |
