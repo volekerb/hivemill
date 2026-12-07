@@ -100,7 +100,7 @@ test("task titles: the API's own, else the worker tab's name on one of the facto
   const title = (task) => w.running.find((r) => r.task === task)?.title;
   assert.equal(title("T-0101"), "From the API");
   assert.equal(w.needs.find((n) => n.task === "T-0110").title, "Held task title", "the tab on the factory's own machine wins");
-  assert.equal(title("T-0107"), "only here", "a single tab anywhere is taken");
+  assert.equal(title("T-0107"), null, "a sole foreign factory tab is not this factory's task title");
   assert.equal(title("T-0106"), null, "a judge tab names no task");
   assert.equal(w.spend.top.find((x) => x.task === "T-0110").title, "Held task title");
   assert.deepEqual(Object.keys(D.tabTitles(S.spaces)).sort(), ["T-0101", "T-0107", "T-0110"]);
@@ -263,7 +263,7 @@ test("a factory that stops answering goes stale: last known counts, no need-you 
   let texts = D.alerts(D.data()).map((a) => a.text);
   assert.ok(!texts.some((x) => x.includes("held") || x.includes("question") || x.includes("unreachable")), texts.join("|"));
   assert.equal(D.barSegments(D.data())[0].needs, 0);
-  assert.match(D.barSegments(D.data())[0].text, /^Workshop 3 working · 6 waiting · 1m old$/);
+  assert.match(D.barSegments(D.data())[0].text, /^Workshop 3 task runs · 6 waiting · 1m old$/);
   mock.timers.tick(5 * 60_000);
   texts = D.alerts(D.data()).map((a) => a.text);
   assert.deepEqual(texts.filter((x) => x.includes("Workshop")), ["Workshop unreachable · 5m"]);
@@ -298,7 +298,7 @@ test("bar: '<label> N working · N waiting', the need-you count, and spend today
   standardSetup();
   await collect(fx("dashboard.json"));
   const segs = D.barSegments(D.data());
-  assert.deepEqual(segs.map((s) => s.text), ["Workshop 3 working · 6 waiting", "Pilot 1 working · 0 waiting"]);
+  assert.deepEqual(segs.map((s) => s.text), ["Workshop 3 task runs · 6 waiting", "Pilot 1 task runs · 0 waiting"]);
   assert.deepEqual(segs.map((s) => s.needs), [4, 0]);
   assert.equal(D.spendToday(D.data()), 42.4);
 });
@@ -573,7 +573,7 @@ const serveMachineOnly = () => {
 };
 
 // A tab on this factory, after its first poll. cx records what the buttons ask of the app.
-async function openTab(cfg = MACHINE_ONLY, props = {}) {
+async function openTab(cfg = MACHINE_ONLY, props = {}, beforePoll = null) {
   globalThis.localStorage ??= { getItem: () => null, setItem() {} };
   S.props = props;
   S.spaces = fx("spaces.json");
@@ -585,6 +585,7 @@ async function openTab(cfg = MACHINE_ONLY, props = {}) {
   const cx = { spawn: (fn) => pending.push(Promise.resolve().then(() => fn(cx))), notify() { cx.notes++; }, timer: { every() {} }, notes: 0 };
   const dash = new M.default();
   dash.init({}, cx);
+  if (beforePoll) beforePoll(dash);
   while (pending.length) await pending.shift();
   const settle = async () => { while (pending.length) await pending.shift(); };
   const press = async (id) => {
@@ -640,7 +641,7 @@ test("button: Open on a question selects the planner space when the factory name
 test("button: Open on a question opens the web page when web_url is set and no space is named", async () => {
   const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
   await t.press(`ask-${FK()}-app-go`);
-  assert.deepEqual(opened(), ["https://obs.example.test/"]);
+  assert.deepEqual(opened(), ["https://obs.example.test/?project=app"]);
 });
 
 test("button: Open on a question with no planner space and no web address is disabled and says why on the button", async () => {
@@ -672,33 +673,37 @@ test("button: Show them on failed runs opens the failed list; a down machine has
 test("button: Refresh asks every factory again and shows 'refreshing' until the next answer", async () => {
   const t = await openTab();
   const before = S.execCalls.length;
-  assert.match(t.shown("fresh"), /updated/);
+  assert.match(t.shown("fresh"), /Read/);
   await t.press("refresh");
-  assert.match(t.shown("fresh"), /refreshing/);
+  assert.match(t.shown("fresh"), /Refreshing/);
   assert.ok(S.execCalls.length > before, "it asked the factory again");
   assert.ok(t.cx.notes > 0, "it asked for a redraw");
 });
 
-test("button: the Overview, Board, Traces and Spend tab buttons each switch the view", async () => {
+test("button: Home, Work, Insights and Settings retain contextual task navigation", async () => {
   const t = await openTab();
-  for (const [id, tab] of [["tab-board", "board"], ["tab-traces", "traces"], ["tab-spend", "spend"], ["tab-overview", "overview"]]) {
+  for (const [id, tab] of [["nav-work", "board"], ["tab-traces", "traces"], ["nav-insights", "spend"], ["nav-settings", "settings"], ["nav-home", "overview"]]) {
     await t.press(id);
     assert.equal(t.dash.tab, tab);
   }
   assert.deepEqual(opened(), []);
 });
 
-test("button: the factory name opens its Board in the tab when there is no web address", async () => {
+test("scope: selecting a factory stays in the native view without a browser address", async () => {
   const t = await openTab();
-  await t.press(`fac-${FK()}-name`);
-  assert.equal(t.dash.tab, "board");
+  await t.press("scope-toggle");
+  await t.press(`scope-factory-${FK()}`);
+  assert.equal(t.dash.fac, FK());
+  assert.equal(t.dash.tab, "overview");
   assert.deepEqual(opened(), []);
 });
 
-test("button: the factory name opens its page in the browser when web_url is set", async () => {
+test("scope: selecting a factory also stays native when it has a browser address", async () => {
   const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
-  await t.press(`fac-${FK()}-name`);
-  assert.deepEqual(opened(), ["https://obs.example.test/"]);
+  await t.press("scope-toggle");
+  await t.press(`scope-factory-${FK()}`);
+  assert.equal(t.dash.fac, FK());
+  assert.deepEqual(opened(), []);
 });
 
 test("button: All runs shows the Running list, Spend by day and task shows the Spend tab, a run row shows its trace", async () => {
@@ -706,7 +711,7 @@ test("button: All runs shows the Running list, Spend by day and task shows the S
   await t.press(`run-${FK()}-all`);
   assert.deepEqual([t.dash.tab, t.dash.list], ["traces", "running"]);
   t.dash.tab = "overview";
-  await t.press("spend-open");
+  await t.press("nav-insights");
   assert.equal(t.dash.tab, "spend");
   t.dash.tab = "overview";
   await t.press(`run-${FK()}-box-a/T-0106`);
@@ -731,4 +736,136 @@ test("button: with a web_url the page links open in the browser, and without one
   t.dash.tab = "spend";
   await t.press(`sp-${FK()}`);
   assert.deepEqual(opened(), ["https://obs.example.test/spend"]);
+});
+
+
+test("scope: project selection persists through Home, Work, Insights and the settings handoff", async () => {
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
+  await t.press("scope-toggle");
+  await t.press("scope-project-app");
+  for (const id of ["nav-work", "nav-insights", "nav-settings", "nav-home"]) {
+    await t.press(id);
+    assert.equal(t.dash.project, "app");
+    assert.match(t.shown("scope-toggle"), /app/);
+  }
+  await t.press("nav-settings");
+  await t.press(`setting-${FK()}-agents`);
+  assert.deepEqual(opened(), ["https://obs.example.test/settings/agents?project=app"]);
+  assert.match(G.text(t.tree()), /Settings belong to each factory/);
+});
+
+test("settings: missing browser address explains how to reach editors and offers no dead buttons", async () => {
+  const t = await openTab();
+  await t.press("nav-settings");
+  assert.equal(G.find(t.tree(), `setting-${FK()}-agents`), null);
+  assert.match(G.text(t.tree()), /browser address is not configured/);
+});
+
+test("home: task runs and available supervisors are distinguished from global Herdr sessions", async () => {
+  const t = await openTab();
+  const text = G.text(t.tree());
+  assert.match(text, /task runs working or checking/);
+  assert.match(text, /Herdr’s Agents sidebar includes sessions across all machines/);
+  assert.match(text, /open session does not mean it is working/);
+});
+
+test("home: stale needs do not produce an actionable count with an empty list", async () => {
+  const t = await openTab();
+  set({ fac: { ...D.data().fac, [FK()]: { ...D.data().fac[FK()], error: "offline" } } });
+  const text = G.text(t.tree());
+  assert.match(text, /have not answered/);
+  assert.doesNotMatch(text, /4 items need your attention/);
+});
+
+test("spend: known zero and unavailable readings remain different", async () => {
+  const t = await openTab();
+  const key = FK(), st = D.data().fac[key];
+  st.spend.roles = [{ role: "task", usd: 0, pollingPct: 0 }];
+  st.now.projects.find((p) => p.project === "all").usd_today = 0;
+  st.now.projects.find((p) => p.project === "all").usd_7d = null;
+  set({ fac: { ...D.data().fac, [key]: st } });
+  await t.press("nav-insights");
+  const text = G.text(t.tree());
+  assert.match(text, /Today\$0\.00/);
+  assert.match(text, /Last 7 daysNot available/);
+  assert.match(text, /heuristic estimate/);
+});
+
+test("scope: unknown multi-factory Work requires a choice instead of silently picking the busiest", async () => {
+  standardSetup();
+  const t = await openTab(fx("dashboard.json"));
+  await t.press("nav-work");
+  assert.equal(t.dash.fac, null);
+  assert.match(G.text(t.tree()), /Choose a factory/);
+});
+
+test("scope: a factory switch drops an unsupported project and preserves the current destination", async () => {
+  standardSetup();
+  const t = await openTab(fx("dashboard.json"));
+  await t.press("scope-toggle");
+  await t.press(`scope-factory-${BUSY}`);
+  await t.press("scope-toggle");
+  await t.press("scope-project-app");
+  await t.press("nav-settings");
+  await t.press("scope-toggle");
+  await t.press(`scope-factory-${KEY_PILOT}`);
+  assert.equal(t.dash.project, null);
+  assert.equal(t.dash.tab, "settings");
+});
+
+
+test("scope: initial factory and project props survive the first render before async config loads", async () => {
+  const target = `buildbox ${BUSY}`;
+  const t = await openTab(MACHINE_ONLY, { factory: target, project: "app", view: "traces" }, (dash) => {
+    dash.render();
+    assert.equal(dash.fac, target);
+    assert.equal(dash.project, "app");
+  });
+  t.tree();
+  assert.equal(t.dash.fac, target);
+  assert.equal(t.dash.project, "app");
+});
+
+test("refresh: an opened task is requested again while prompt disclosure state is retained", async () => {
+  const t = await openTab();
+  await t.press(`run-${FK()}-box-a/T-0106`);
+  const requests = () => S.execCalls.filter((c) => /\/api\/obs\/(v1\/)?task\?/.test(c.args?.at(-1) ?? "")).length;
+  const before = requests();
+  t.dash.shown["0-0"] = true;
+  await t.press("refresh");
+  assert.ok(requests() > before);
+  assert.equal(t.dash.shown["0-0"], true);
+});
+
+
+test("tasks: total badges use board counts and explicitly name a bounded sample", async () => {
+  const t = await openTab();
+  const f = D.factoriesOf()[0];
+  S.http[`buildbox ${BUSY}/api/obs/v1/board`] = fx("board-busy.json");
+  await t.press("nav-work");
+  await t.press("tab-traces");
+  assert.equal(t.shown("tl-merged"), "Merged today 15");
+  await t.press("tl-merged");
+  assert.match(G.text(t.tree()), /Showing 2 of 15 tasks/);
+});
+
+test("results: an unavailable factory is named with a retry instead of an empty page", async () => {
+  const t = await openTab();
+  set({ fac: { [FK()]: { error: "offline" } } });
+  await t.press("tab-results");
+  assert.match(G.text(t.tree()), /buildbox: unreachable. Refresh to try again/);
+});
+
+
+test("tasks: the 40-row fallback cap discloses omitted tasks and offers the full list", async () => {
+  const t = await openTab({ factories: [{ url: BUSY, machine: "buildbox", web_url: "https://obs.example.test" }] });
+  const key = FK(), st = D.data().fac[key];
+  st.board = null;
+  st.now.running = Array.from({ length: 50 }, (_, i) => ({ key: `box-a/T-${i + 1}`, task: `T-${i + 1}`, machine: "box-a", project: "app", stage: "dispatched", age_sec: i }));
+  set({ fac: { ...D.data().fac, [key]: st } });
+  t.dash.tab = "traces";
+  t.dash.list = "running";
+  assert.match(G.text(t.tree()), /Showing 40 of 50 tasks/);
+  await t.press("tasks-all");
+  assert.deepEqual(opened(), ["https://obs.example.test/tasks"]);
 });

@@ -50,3 +50,5 @@ export const find = (n, id) => {
   return null;
 };
 export const text = (n) => (n == null ? "" : typeof n !== "object" ? String(n) : n.kids.map(text).join(""));
+
+export const Button = { new: (id) => node().id(id) };
