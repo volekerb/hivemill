@@ -223,6 +223,8 @@ hivemill task add --goal G-001 --title '...' --spec-file spec.md --acceptance-fi
 hivemill config projects www         # only now does a plain pass dispatch from it
 ```
 
+Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
+
 - `init` creates `db/factory.db` with the tables the runner reads and writes (`projects`, `goals`, `tasks`, `config`, `agents`, `verdicts`, `events`, `owner_alert_feed`, with the factory schema's columns) and the `hm_*` tables, plus `state/hivemill/*`, `worktrees` and `logs`. Every statement is `CREATE ... IF NOT EXISTS`: on a factory home it changes nothing, and it never sets `user_version`. Run it again at any time.
 - The role prompts, settings templates, the launchd plists and the obs unit are built into the binary (`go/internal/hm/assets`, a copy of `roles/hivemill/*`, `launchd/hivemill.*.plist.in` and `systemd/hivemill-obs.service`). A home that has its own `roles/hivemill/<file>` (a repo checkout) uses that file. After changing one of the repo files, run `cd go && go generate ./internal/hm`; `TestAssetsMatchTheRepo` fails until the copy matches.
 - `task add` runs the spec gate and refuses criteria that fail it, printing why. `--draft` stores the task as status `draft` instead: it is never dispatched, and its criteria may still fail. `task update` re-runs the spec gate whenever it changes the criteria or the status of a task that can be dispatched, so promoting a draft (`--status todo`) needs passing criteria. `task cancel` and `task update --status` refuse a task with an active run (`hivemill run stop` first).
