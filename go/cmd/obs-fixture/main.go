@@ -55,12 +55,15 @@ func run(args []string, now time.Time, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	state := filepath.Join(*home, "state", "hivemill")
-	err := copyLogs(*src, state, now)
+	root, err := filepath.Abs(*home) // a file: URL needs an absolute path
+	state := filepath.Join(root, "state", "hivemill")
+	if err == nil {
+		err = copyLogs(*src, state, now)
+	}
 	if err == nil && *work {
 		err = appendEvents(filepath.Join(state, "events.jsonl"), now)
 		if err == nil {
-			err = seedDB(filepath.Join(*home, "db", "factory.db"), now)
+			err = seedDB(filepath.Join(root, "db", "factory.db"), now)
 		}
 	}
 	if err != nil {
