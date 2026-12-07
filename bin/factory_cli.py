@@ -165,7 +165,7 @@ DEFAULT_CONFIG = {
     # that have no process yet). The gate closes at this many; an unreadable /proc skips the check.
     "max_total_claude": "10",
     "gate_max_load_ratio": "1.25",  # the gate closes while load1 > this x nproc (persistent HQ relaunches are exempt)
-    "affected_smoke": "test_db_layout.py test_inbox.py test_judge.py",  # always-run smoke modules of the retired Python affected selector (T-0519)
+    "affected_smoke": "test_db_layout.py test_inbox.py test_judge.py",  # ci/affected.py always-run smoke modules (T-0519)
     "test_slots": "2",           # host-wide full-suite slots (tests/_slot.py); `factory res` shows how many are held
     "min_mem_available_mb": "1024",
     "ci_wake_workers": "4",      # tick_ci_wake runs its gh pr view probes in this many threads (1 = serial)
@@ -235,7 +235,7 @@ DEFAULT_CONFIG = {
     "required_checks": "",       # comma-separated check names the judge needs green before merging
     "gate_max_parallel": "1",    # local merge gate (T-0515): `factory gate run` processes at once; one test slot stays for workers
     "gate_shards": "4",          # parallel jobs requested by legacy project gates (capped by free CPU, see gate_shard_count)
-    "gate_fast_projects": "factory",  # space-separated project ids whose `gate run` is fast mode (lint + hivemill affected --quick), CI is the full gate (T-0642); '' = off
+    "gate_fast_projects": "factory",  # space-separated project ids whose `gate run` is fast mode (lint + ci/affected.py --quick), CI is the full gate (T-0642); '' = off
     "gate_sandbox": "0",         # 1 = gate_cmd and gate_count_cmd run under scout/gatebox.py (ro tree, no net, no $HOME); no user namespaces = status error, never unsandboxed (T-0652)
     "test_sandbox": "0",         # 1 = `factory test <cmd>` runs under scout/testbox.py (rw cwd tree, ro git dir, no net, no $HOME); sandbox cannot be built = exit 3, never unsandboxed (T-0674)
     "test_cgroup": "0",         # 1 = each `factory test` run gets a child cgroup with the caps below; parent = the delegated factory-tests unit, missing = exit 3, never uncapped (T-0681, docs/test-cgroups.md)
@@ -11027,7 +11027,7 @@ def idle_watchdog(con, agents):
 
 
 def _is_test_runner(argv):
-    """True only for a local test run: python3 -m unittest, -m pytest, `factory test`, pytest/py.test."""
+    """True only for a local test run: python3 ci/affected.py, -m unittest, -m pytest, `factory test`, pytest/py.test."""
     if not argv:
         return False
     b = os.path.basename(argv[0])
@@ -11035,7 +11035,7 @@ def _is_test_runner(argv):
         return True
     if re.fullmatch(r"python3(\.\d+)?", b) is None or len(argv) < 2:
         return False
-    return (argv[1:3] in (["-m", "unittest"], ["-m", "pytest"])
+    return (argv[1].endswith("ci/affected.py") or argv[1:3] in (["-m", "unittest"], ["-m", "pytest"])
             or (os.path.basename(argv[1]) in ("factory", "factory_cli.py") and argv[2:3] == ["test"]))
 
 
@@ -14035,7 +14035,7 @@ def load_slot_cap(con):
     tests_dir = str(Path(__file__).resolve().parent.parent / "tests")
     if tests_dir not in sys.path:  # once, not per call (prcheck polls in a loop)
         sys.path.insert(0, tests_dir)
-    import _slot  # the formula is shared with tests/_slot.acquire and ci/guard_diff.py
+    import _slot  # the formula is shared with tests/_slot.acquire, ci/affected.py and ci/guard_diff.py
     try:
         ratio = float(cfg(con, "gate_max_load_ratio"))
     except (TypeError, ValueError):
@@ -14090,9 +14090,59 @@ def prcheck_is_factory_project(con, project_id):
 
 
 def prcheck_affected(wt, base, con=None, pr_url=None, project_id=None):
-    """Check 5: the Python affected-test run. The Python selector was deleted (T-2269) and CI runs no Python tests, so
-    the check reports n/a for every project; the Go `hivemill affected` replaces it. (ok, note)."""
-    return True, "n/a: the Python affected-test selector is retired (T-2269); CI runs the gate"
+    """Check 5: ci/affected.py --run is green and ran at least one test. (ok, note). The run holds a test slot (T-0876).
+    Only the factory repo has ci/affected.py; any other project reports n/a (T-1203)."""
+    con = con or db()
+    if not prcheck_is_factory_project(con, project_id):
+        return True, "n/a (not the factory repo)"
+    script = Path(wt) / "ci" / "affected.py"
+    # applicability is decided by the project's origin/<base>, not the worktree state (T-1409)
+    rc, _ = _git_out(wt, "rev-parse", "--verify", "-q", f"origin/{base}^{{commit}}")
+    if rc != 0:
+        return False, (f"cannot read origin/{base} to decide if ci/affected.py applies (git rev-parse rc={rc}): "
+                       "git fetch origin, then rerun prcheck")
+    rc, _ = _git_out(wt, "cat-file", "-e", f"origin/{base}:ci/affected.py")
+    if rc != 0:
+        return True, (f"n/a: project {project_id or '?'} has no ci/affected.py on origin/{base}; "
+                      "affected-test check not applicable")
+    if not script.is_file():
+        return False, "ci/affected.py is missing in the worktree: git fetch origin && git merge origin/main"
+    con = con or db()
+    if project_id and project_id in cfg(con, "gate_fast_projects").split():  # never run locally, no slot (M16816, T-0924)
+        rc, head = _git_out(wt, "rev-parse", "HEAD")
+        ok, why = ci_green_on_head(con, head, pr_url) if rc == 0 and pr_url else (False, "no PR url or HEAD")
+        pre = "not run locally (gate_fast_projects, M16816)"
+        if ok:
+            return True, f"{pre}; CI is green on the PR head ({why})"
+        return False, f"{pre}; CI is not green on the head yet ({why}): push, wait for CI, rerun prcheck"
+    got = prcheck_take_slot(con)
+    if isinstance(got, str):  # refused for load (M16816): green CI on the head stands in for the run (T-0873)
+        rc, head = _git_out(wt, "rev-parse", "HEAD")
+        ok, why = ci_green_on_head(con, head, pr_url) if rc == 0 and pr_url else (False, "no PR url or HEAD")
+        if ok:
+            return True, f"not run: {got}; CI is green on the PR head ({why})"
+        return False, f"not run: {got}; CI is not green on the head yet ({why}): push, wait for CI, rerun prcheck"
+    if not got:
+        return False, ("no test slot free: not run, so this is NOT a pass; CI will verify. Rerun prcheck later, "
+                       "or `factory done` is accepted once CI on the PR head is green")
+    import _slot
+    try:
+        p = subprocess.run([sys.executable, str(script), "--base", f"origin/{base}", "--run"], cwd=wt, capture_output=True,
+                           text=True, timeout=PRCHECK_AFFECTED_TIMEOUT_S, env={**os.environ, "FACTORY_TEST_SLOT_HELD": "1"})
+    except subprocess.TimeoutExpired:
+        return False, f"ci/affected.py --run timed out after {PRCHECK_AFFECTED_TIMEOUT_S}s"
+    except OSError as e:
+        return False, f"cannot run ci/affected.py: {e}"
+    finally:
+        _slot.release()
+    out = (p.stdout + p.stderr).strip()
+    tail = "\n".join("      " + ln for ln in out.splitlines()[-8:])
+    if p.returncode != 0:
+        return False, f"ci/affected.py --run exited {p.returncode}; fix and rerun:\n{tail}"
+    ran = _RAN_RE.findall(out)
+    if not ran or not any(int(x) for x in ran):
+        return False, f"ci/affected.py --run exited 0 but reported no tests run:\n{tail}"
+    return True, f"ci/affected.py --run ok, ran {sum(int(x) for x in ran)} tests"
 
 
 def prcheck_tier(wt, base):
@@ -16536,8 +16586,8 @@ def gate_dir():
     return Path.home() / ".cache" / "factory-gate"
 
 
-GATE_FAST_CMD = ("python3 -m py_compile bin/factory bin/factory_cli.py && "
-                 "hivemill affected --base {main_sha} --quick --run")
+GATE_FAST_CMD = ("python3 -m py_compile bin/factory bin/factory_cli.py ci/affected.py && "
+                 "python3 ci/affected.py --base {main_sha} --quick --budget 600 --run")
 
 
 def gate_fast(con, proj):
@@ -20764,7 +20814,7 @@ def dispatch_tick(con):
 
 
 REVIEW_BRIEF = ("Started by the tick when the PR opened (review_autospawn=on); {boss} gets an FYI, you report to it as usual. "
-                "Run only `hivemill affected --base origin/main --quick --run` locally, never the full suite (CI runs it). "
+                "Run only `python3 ci/affected.py --base origin/main --quick --run` locally, never the full suite (CI runs it). "
                 "Never call the advisor tool.")
 COMBINED_BRIEF = ("You are the combined reviewer+QA for this low-risk (tier {tier}) PR: do both jobs on one head. First the "
                   "reviewer steps, record `factory verdict {task} --pass|--fail --sha <sha> --summary -` "

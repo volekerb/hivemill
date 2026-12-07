@@ -7,11 +7,11 @@ import (
 	"unicode"
 )
 
-// This file is a small Python source reader, enough for what the retired Python affected selector got from ast: the top-level statements of
+// This file is a small Python source reader, enough for what ci/affected.py gets from ast: the top-level statements of
 // a module (name, first line, last line, text) and the number of calls f(...) by bare name. It lexes strings, f-string
 // expressions, comments, brackets and line continuations; it does not check the grammar, so it reports a parse error
 // only for what a lexer can see (unterminated string, unbalanced bracket). The Python ast also rejects bad indentation
-// and other grammar errors; the judge's full gate is the backstop, as it was for the Python selector.
+// and other grammar errors; the judge's full gate is the backstop, as for ci/affected.py itself.
 
 // ParseError is a lexing failure; the caller treats the file as "does not parse" (FULL / risky).
 type ParseError struct{ Msg string }
@@ -335,7 +335,7 @@ type Unit struct {
 }
 
 // PySplitLines is Python's str.splitlines(): it also splits on \v, \f, \x1c-\x1e, U+0085, U+2028 and U+2029, not
-// only on \n, \r and \r\n. The Python selector sliced unit text with it while ast counts lines by \n, \r and \r\n only,
+// only on \n, \r and \r\n. ci/affected.py slices unit text with it while ast counts lines by \n, \r and \r\n only,
 // so a file holding such a character in a string yields shifted unit text; the port reproduces that.
 func PySplitLines(src string) []string {
 	var out []string
@@ -455,7 +455,7 @@ type rawUnit struct {
 }
 
 // TopUnits returns {unit name: Unit} for each top-level statement; unnamed ones are keyed "<stmt@N>" and a name
-// defined twice gets a "'" appended for the later one, like the Python selector's top_units.
+// defined twice gets a "'" appended for the later one, like ci/affected.py top_units.
 func TopUnits(src string) (map[string]Unit, error) {
 	toks, err := lexSource(src)
 	if err != nil {

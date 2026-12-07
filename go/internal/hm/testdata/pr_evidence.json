@@ -51,7 +51,7 @@
  },
  {
   "name": "test_evidence_real_sections_pass",
-  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_judge_hold_flag -v` → Ran 13 tests, OK (three consecutive runs).\n\n`hivemill affected --base origin/main --quick --run` → FULL needed: rely on CI (main changed bin/factory_cli.py).\n\nRegressions fail on 96b1939f: swapped `bin/factory_cli.py` to that rev, `test_historical_fails_latest_pass_spawns_when_hold_clear` and `test_exited_judge_row_does_not_block_autospawn` → FAIL.\n\nTest count: origin/main 5666 `def test_`, branch 5679 (+13 in new file).\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`python3 -m unittest tests.test_judge_hold_flag -v` → Ran 13 tests, OK (three consecutive runs).\n\n`python3 ci/affected.py --base origin/main --quick --run` → FULL needed: rely on CI (main changed bin/factory_cli.py).\n\nRegressions fail on 96b1939f: swapped `bin/factory_cli.py` to that rev, `test_historical_fails_latest_pass_spawns_when_hold_clear` and `test_exited_judge_row_does_not_block_autospawn` → FAIL.\n\nTest count: origin/main 5666 `def test_`, branch 5679 (+13 in new file).\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
   "valid": true,
   "required": [],
   "forbidden": []
@@ -102,7 +102,7 @@
  },
  {
   "name": "test_evidence_chained_command_and_var_prefix_pass",
-  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`FOO=1 hivemill affected --quick` -> rc=0\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
+  "body": "## Summary\nWhat changed. \n\n## Why\nT-0001 motivation.\n\n## Changes\n- one change\n\n## Test evidence\n`FOO=1 ci/affected.py --quick` -> rc=0\n\n## Risk / rollback\nRevert this PR.\n\n<details><summary>Acceptance walk</summary>\n\n## Acceptance walk\n1. met - cmd -> out\n</details>\n",
   "valid": true,
   "required": [],
   "forbidden": []
