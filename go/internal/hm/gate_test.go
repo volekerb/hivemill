@@ -359,4 +359,12 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 			t.Errorf("criterion %d: %q", got[i].ID, got[i].Note)
 		}
 	}
+	// A bash that speaks another language: the syntax error is found by parsing the proof, not by its message.
+	localized := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol (^TestX)"
+	if !proofDidNotRun("TestX", `go test ./x/ -run (^TestX$) -count=1`, 2, localized) {
+		t.Error("a localized syntax error passed")
+	}
+	if proofDidNotRun("TestX", `grep -r TestX . ; exit 2`, 2, "TestX") {
+		t.Error("a proof that ran and exited 2 counted as not run")
+	}
 }

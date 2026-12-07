@@ -571,7 +571,7 @@ func TestLiteralDollarProofAtTaskFilingBoundaries(t *testing.T) {
 	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
 	c.ok("goal", "new", "--project", "www", "--title", "g")
 	bad := `1. works - cmd: cd go && go test ./internal/hm/ -run '^TestProof$' -count=1 -v => exit 0`
-	form := `go test ./PKG/ -run TestProof -count=1 -v 2>&1 | grep -F -- "--- PASS: TestProof"`
+	form := `go test ./PKG/ -run TestProof -count=1 -v 2>&1 | grep -F -- "--- PASS: TestProof ("`
 	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
 	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, form) {
 		t.Fatalf("add: %d %s", code, errs)

@@ -250,9 +250,10 @@ func proseWords(words []string) bool {
 }
 
 // GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in. It holds
-// no dollar sign (LiteralDollarProblems), and pipefail keeps a failing test process failed after its PASS line.
+// no dollar sign (LiteralDollarProblems): the " (" after the name, which go test -v prints before the time, keeps a
+// prefix-named test (NameOther) from matching, and pipefail keeps a failing test process failed after its PASS line.
 func GoTestCmdForm(name string) string {
-	return fmt.Sprintf(`cmd: set -o pipefail; cd go && go test ./PKG/ -run %s -count=1 -v 2>&1 | grep -F -- "--- PASS: %s" => exit 0`,
+	return fmt.Sprintf(`cmd: set -o pipefail; cd go && go test ./PKG/ -run %s -count=1 -v 2>&1 | grep -F -- "--- PASS: %s (" => exit 0`,
 		name, name)
 }
 
@@ -260,7 +261,7 @@ func GoTestCmdForm(name string) string {
 // dollar sign: inside single quotes, a `$` in double quotes that starts no expansion ("^Name$"), an escaped `\$`, or a
 // bash-only `$'...'` / `$"..."` quote. Such a proof did not reach the gate shell as written on the worker transport
 // (T-2328 failed with no proof run), so it is a filing rule (task add, update and lint) and the refusal names the
-// grep -F form. Expansions ($HOME, "$1", $(cmd)) pass. Dispatch keeps to LintProblems, so a task filed before it runs.
+// grep -F form (GoTestCmdForm for a go test -run proof, a plain hint for others). Expansions ($HOME, "$1", $(cmd)) pass. Dispatch keeps to LintProblems, so a task filed before it runs.
 func LiteralDollarProblems(acceptance string) []string {
 	var probs []string
 	for _, c := range Criteria(acceptance) {
@@ -272,9 +273,12 @@ func LiteralDollarProblems(acceptance string) []string {
 		if word == "" {
 			continue
 		}
+		fix := "match fixed text with grep -F, or write the check with no literal dollar sign"
+		if name := dollarRunName(c.Proof); name != "" {
+			fix = "use " + GoTestCmdForm(name)
+		}
 		probs = append(probs, fmt.Sprintf("criterion %d: %s:%s has a literal dollar sign (%s), which does not reach the gate "+
-			"shell as written: anchor with grep -F instead: use %s", c.ID, c.Kind, truncate(c.Proof, 80), word,
-			GoTestCmdForm(dollarRunName(c.Proof))))
+			"shell as written: anchor with grep -F instead: %s", c.ID, c.Kind, truncate(c.Proof, 80), word, fix))
 	}
 	return probs
 }
@@ -326,9 +330,14 @@ func expansionStart(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_{(@*#?!$-", c) >= 0
 }
 
-// dollarRunName is the Go test name a `-run` pattern of command anchors, or "Name" for the author to fill in.
+// dollarRunName is the Go test name a `-run` pattern of a go test command anchors, "Name" for the author to fill in
+// when the pattern is no plain name, or "" when command runs no go test -run.
 func dollarRunName(command string) string {
+	if !strings.Contains(command, "go test") {
+		return ""
+	}
 	f := strings.Fields(command)
+	run := false
 	for i, w := range f {
 		pat := ""
 		switch {
@@ -339,10 +348,14 @@ func dollarRunName(command string) string {
 		default:
 			continue
 		}
+		run = true
 		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(strings.Trim(pat, `'"`), "^"), "$"), `\`)
 		if goTestNameRe.MatchString(name) {
 			return name
 		}
+	}
+	if !run {
+		return ""
 	}
 	return "Name"
 }

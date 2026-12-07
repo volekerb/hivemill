@@ -252,7 +252,7 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 
 func TestLintSuggestsCmdForm(t *testing.T) {
 	want := `cmd: set -o pipefail; cd go && go test ./PKG/ -run TestHeavyWrapperAllowsBuilds -count=1 -v 2>&1 | ` +
-		`grep -F -- "--- PASS: TestHeavyWrapperAllowsBuilds" => exit 0`
+		`grep -F -- "--- PASS: TestHeavyWrapperAllowsBuilds (" => exit 0`
 	p := RunnableTestProblems("1. a - cmd:true => 0\n2. b - cmd:true => 0\n3. c - test:TestHeavyWrapperAllowsBuilds", goRepo(t))
 	if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 3: ") || !strings.HasSuffix(p[0], "use "+want) {
 		t.Fatalf("%v", p)
@@ -290,6 +290,7 @@ func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
 		{"passes", "package proof\nimport \"testing\"\nfunc TestProof(t *testing.T) {}\n", true},
 		{"fails after pass line", "package proof\nimport (\"testing\"; \"os\")\nfunc TestProof(t *testing.T) {}\nfunc TestMain(m *testing.M) {m.Run(); os.Exit(1)}\n", false},
 		{"no matching test", "package proof\nimport \"testing\"\nfunc TestOther(t *testing.T) {}\n", false},
+		{"prefix-named test only", "package proof\nimport \"testing\"\nfunc TestProofOther(t *testing.T) {}\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(pkg, "proof_test.go"), []byte(tc.source), 0o600); err != nil {
@@ -308,7 +309,7 @@ func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
 // T-2341: a literal dollar sign in a cmd: proof (the anchored -run '^Name$' of T-2328) is refused at filing, naming the
 // criterion and the grep -F form; expansions pass, and the suggested form is itself a proof that files.
 func TestCmdProofDollarAnchor(t *testing.T) {
-	form := `go test ./PKG/ -run TestX -count=1 -v 2>&1 | grep -F -- "--- PASS: TestX"`
+	form := `go test ./PKG/ -run TestX -count=1 -v 2>&1 | grep -F -- "--- PASS: TestX ("`
 	for _, proof := range []string{
 		`cmd: cd go && go test ./internal/hm/ -run '^TestX$' -count=1 -v => exit 0`,
 		`cmd: cd go && go test ./internal/hm/ -run "^TestX$" -count=1 -v => exit 0`,
@@ -322,8 +323,16 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 			t.Errorf("%s: %v", proof, p)
 		}
 	}
-	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`} {
-		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], "-run Name -count=1") {
+	// A go test whose -run pattern is no plain name gets the form with Name to fill in; a proof that runs no go test
+	// gets the grep -F hint, not a Go form.
+	if p := LiteralDollarProblems(`1. a - cmd: go test ./x/ -run 'Test(A|B)$' => exit 0`); len(p) != 1 ||
+		!strings.Contains(p[0], "-run Name -count=1") {
+		t.Errorf("regex -run: %v", p)
+	}
+	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`,
+		`cmd: awk '{print $1}' f => x`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || strings.Contains(p[0], "go test") ||
+			!strings.Contains(p[0], "match fixed text with grep -F") {
 			t.Errorf("%s: %v", proof, p)
 		}
 	}
