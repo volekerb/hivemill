@@ -152,7 +152,7 @@ func TestApprovedHeldRunRefreshConflictAsksAgain(t *testing.T) {
 		t.Fatalf("old approval still stands: %+v", a)
 	}
 	fresh := openAsk(t, c.s)
-	if fresh.Ref != heldRef(c.run) || !strings.Contains(fresh.Question, c.run.MergeHold) {
+	if fresh.Ref != heldRef(c.run) || !strings.Contains(fresh.Question, c.run.MergeHold) || !strings.Contains(fresh.Question, "Held again after your approval: ") {
 		t.Fatalf("fresh question %+v for hold %q", fresh, c.run.MergeHold)
 	}
 	// the old answer does not approve the run again

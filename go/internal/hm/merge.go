@@ -338,10 +338,20 @@ func (r *Runner) Merge(run *Run) {
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
 		if len(limits) > 0 {
-			if approved = d.Action == "merge" && r.limitsApproved(run, in.Head, limits); !approved {
+			var retry error
+			if d.Action == "merge" {
+				approved, retry = r.limitsApproved(run, in.Head, limits)
+			}
+			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it again
+				run.MergeHold = "hold: cannot check the owner's approval yet: " + retry.Error()
+				return
+			}
+			if !approved {
 				ha := run.HeldApproval
 				r.holdLimits(run, limits)
-				r.reaskApproval(run, in.Head, ha)
+				if r.reaskApproval(run, in.Head, ha) && d.Action != "merge" {
+					r.noteReask(run, "the merge decision is "+d.Action+": "+d.Why)
+				}
 				return
 			}
 		}
@@ -383,7 +393,9 @@ func (r *Runner) Merge(run *Run) {
 		if run.Refreshes >= limit {
 			ha := run.HeldApproval
 			r.hold(run, fmt.Sprintf("refresh limit reached (%d successful refreshes); the owner merges", run.Refreshes))
-			r.reaskApproval(run, in.Head, ha)
+			if r.reaskApproval(run, in.Head, ha) {
+				r.noteReask(run, "main moved past the refresh limit")
+			}
 			return
 		}
 		// before the slot: a run that cannot refresh must not take it
@@ -506,7 +518,11 @@ func (r *Runner) holdLimits(run *Run, limits []Limit) {
 type HeldApproval struct {
 	Head, Hold string
 	Ask        int64
+	Ref        string `json:",omitempty"` // the question's ref when it was answered: a later hold of the round changes heldRef
 }
+
+// ref is the ref the approving question was answered under.
+func (ha *HeldApproval) ref(run *Run) string { return or(ha.Ref, heldRef(run)) }
 
 // approvedHold reports whether the owner's approval covers these limits at head without a carry-over (the dry run).
 func approvedHold(run *Run, head string, limits []Limit) bool {
@@ -516,57 +532,75 @@ func approvedHold(run *Run, head string, limits []Limit) bool {
 
 // limitsApproved reports whether the owner approved these T3 limits for head. An approval given at an earlier head
 // carries over, as in approveHeld, when head only merged origin/<base> in with the same own diff, the limits are the
-// ones the owner approved and the question showed them whole; the answer then moves to head. Every no is logged.
-func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) bool {
+// ones the owner approved and the question showed them whole; the answer then moves to head. Every no is logged. An
+// error is a check that could not run (git, the store): the approval stands and the next pass checks again.
+func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) (bool, error) {
 	ha := run.HeldApproval
 	if ha == nil {
-		return false
+		return false, nil
 	}
 	hold := "T3 hard limits: " + strings.Join(limitList(limits), "; ")
 	if hold != ha.Hold {
 		r.printf("%s: the limits changed since the owner approved them at %.12s, asking again: %s\n", run.Task, ha.Head, hold)
-		return false
+		return false, nil
 	}
 	if ha.Head == head {
-		return true
+		return true, nil
 	}
 	s, err := r.sq()
 	if err != nil {
-		r.printf("%s: cannot read the approval: %v\n", run.Task, err)
-		return false
+		return false, err
 	}
 	a, err := s.Ask(ha.Ask)
-	if err != nil || a.Status != "answered" || a.Ref != heldRef(run) || a.ApprovedHead != ha.Head || !sameHold(*a, ha.Hold, run.PRURL) {
+	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) || a.ApprovedHead != ha.Head || !sameHold(*a, ha.Hold, run.PRURL) {
 		r.printf("%s: the approval (question #%d) no longer stands as given at %.12s, asking again\n", run.Task, ha.Ask, ha.Head)
-		return false
+		return false, nil
 	}
 	ok, err := r.mainMergeOnly(run, ha.Head, head)
+	if err != nil {
+		return false, err
+	}
 	if !ok {
 		r.printf("%s: head %.12s is not shown to be only a main merge of the approved %.12s with the same own diff, asking again (%v)\n", run.Task, head, ha.Head, err)
-		return false
+		return false, nil
 	}
 	if err := s.CarryApproval(a.ID, ha.Head, head); err != nil {
-		r.printf("%s: %v\n", run.Task, err)
-		return false
+		return false, err
 	}
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", fmt.Sprintf("the hold was approved (question #%d, by %s) at %.12s, carried over: main merge only", a.ID, a.AnsweredBy, ha.Head))
 	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "ask": a.ID, "approved_head": ha.Head, "why": "carried over: main merge only"}})
 	ha.Head = head
-	return true
+	return true, nil
 }
 
 // reaskApproval retires the approval a held run carried, when the run is held again, and files a fresh question for
 // head: an answered question would otherwise keep the hold out of the owner's inbox.
-func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) {
+func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
 	if ha == nil || run.State != Held {
-		return
+		return false
 	}
+	s, err := r.sq()
+	if err != nil {
+		return false
+	}
+	a, err := s.Ask(ha.Ask)
+	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) {
+		return false
+	}
+	r.reaskDrifted(s, run, head, []Ask{*a})
+	return true
+}
+
+// noteReask adds to the fresh question of a run held again after the owner's approval what held it, so the owner sees
+// that the question is not the one they answered and that approving again may not help until that is fixed.
+func (r *Runner) noteReask(run *Run, why string) {
 	s, err := r.sq()
 	if err != nil {
 		return
 	}
-	if a, err := s.Ask(ha.Ask); err == nil && a.Status == "answered" && a.Ref == heldRef(run) {
-		r.reaskDrifted(s, run, head, []Ask{*a})
+	note := " Held again after your approval: " + truncate(why, 500) + ". Approving again does not merge it until that is fixed: answer with what to change, or merge or close it by hand."
+	if _, err := s.db.Exec(`UPDATE hm_asks SET question=question || ? WHERE ref=? AND status='open'`, note, heldRef(run)); err != nil {
+		r.printf("%s: cannot add the reason to the question: %v\n", run.Task, err)
 	}
 }
 
@@ -576,7 +610,9 @@ func (r *Runner) reholdApproved(run *Run, head string, ha *HeldApproval, why str
 	r.printf("%s: the approved held run is held again (%s), asking again\n", run.Task, why)
 	r.hold(run, ha.Hold)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-reasked", "held again after the owner's approval: "+why)
-	r.reaskApproval(run, head, ha)
+	if r.reaskApproval(run, head, ha) {
+		r.noteReask(run, why)
+	}
 	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you again after your approval: %s. PR %s", run.Task, truncate(why, 500), run.PRURL))
 }
 
@@ -588,8 +624,12 @@ func (r *Runner) retireApproval(run *Run, head string, ha *HeldApproval) {
 	if err != nil {
 		return
 	}
-	if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, ha.Ask, heldRef(run)); err != nil {
+	res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, ha.Ask, ha.ref(run))
+	if err != nil {
 		r.printf("%s: cannot retire question #%d: %v\n", run.Task, ha.Ask, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return
 	}
 	r.printf("%s: the PR head moved to %.12s after the owner's approval at %.12s: judged again, the approval is retired\n", run.Task, head, ha.Head)
@@ -731,7 +771,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		}
 		if ownerOnly {
 			// Merge lets exactly these limits pass at this head, or at a later head the approval carries over to
-			run.HeldApproval = &HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID}
+			run.HeldApproval = &HeldApproval{Head: head, Hold: run.MergeHold, Ask: a.ID, Ref: a.Ref}
 		}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
