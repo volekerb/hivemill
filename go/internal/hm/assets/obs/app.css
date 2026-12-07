@@ -850,3 +850,7 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
   .decision-controls { align-items:stretch; }
   .decision-controls form, .decision-controls button { width:100%; }
 }
+
+/* A verified origin action keeps its factory label separate and wraps on phones. */
+.origin-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp2); }
+@media (max-width:600px) { .origin-actions .btn { min-height:44px; } }
