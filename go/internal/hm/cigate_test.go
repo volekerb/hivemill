@@ -337,3 +337,30 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalCIUsesUpdatedGate(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	var ran []string // "<head> <command>" of each gate run
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, limit time.Duration, env []string, a ...string) (int, string) {
+		if len(a) == 3 && a[0] == "bash" && dir == f.gateDir {
+			ran = append(ran, f.gateHead+" "+a[2])
+		}
+		return sh(dir, limit, env, a...)
+	}
+	f.r.Env.Actor, f.r.Env.AgentSession = "", false
+	// a result of the old gate on this head
+	f.run.LocalCI = &LocalCI{Head: headA, Cmd: "make test", LimitS: 3600}
+	if err := f.r.localCI(f.run, headA); err != nil || len(ran) != 0 {
+		t.Fatalf("%v %v", ran, err)
+	}
+	if _, err := f.r.SetProjectGate("www", "make test && make build"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); err != nil {
+		t.Fatal(err)
+	}
+	if want := headA + " make test && make build"; len(ran) != 1 || ran[0] != want || f.run.LocalCI.Cmd != "make test && make build" {
+		t.Fatalf("gate runs %q, want %q; result %+v", ran, want, f.run.LocalCI)
+	}
+}

@@ -42,11 +42,12 @@ type MergeInput struct {
 	T3Auto         bool     `json:"t3_auto,omitempty"`       // t3_auto_merge is on and the task has no manual: criterion
 	StaleGate      bool     `json:"stale_gate,omitempty"`    // the task text changed after the gate (staleGate)
 	Unrerun        []int    `json:"unrerun,omitempty"`       // cmd:/test: criteria with no passing gate rerun on Head
+	FactoryDraft   bool     `json:"factory_draft,omitempty"` // the draft PR was opened by the factory for this run (prOpenedByRun)
 }
 
 // MergeDecision is what to do now.
 type MergeDecision struct {
-	Action string `json:"action"` // merge | done | hold | refresh | resume | rejudge | block
+	Action string `json:"action"` // merge | done | hold | refresh | resume | rejudge | ready | block
 	Why    string `json:"why"`
 }
 
@@ -65,7 +66,7 @@ func Decide(in MergeInput) MergeDecision {
 	case in.PRState != "OPEN":
 		return MergeDecision{"block", "the PR is " + strings.ToLower(in.PRState)}
 	case in.Draft:
-		return MergeDecision{"block", "the PR is a draft"}
+		return decideDraft(in)
 	case in.Frozen:
 		return MergeDecision{"block", "the repo is frozen (frozen_repos)"}
 	case in.LaneVerdict == "fail":
@@ -109,6 +110,25 @@ func Decide(in MergeInput) MergeDecision {
 	return MergeDecision{"merge", "all checks pass"}
 }
 
+// draftHold starts the why of a draft PR's hold; Merge holds the run with an owner question on it.
+const draftHold = "the PR is a draft"
+
+// decideDraft is the decision on a draft PR: never a merge and never a failure. A draft the factory opened for this run
+// that passes every other merge check is marked ready (gh pr ready), and the next pass decides again from fresh PR
+// data. Any other draft (not the factory's, or a gate or judge that did not pass) holds for the owner.
+func decideDraft(in MergeInput) MergeDecision {
+	ready := in
+	ready.Draft = false
+	d := Decide(ready)
+	switch {
+	case in.FactoryDraft && d.Action == "merge":
+		return MergeDecision{"ready", "the PR is a draft the factory opened and every merge check passes: mark it ready"}
+	case !in.FactoryDraft:
+		return MergeDecision{"hold", draftHold + " the factory did not open; mark it ready or merge it by hand"}
+	}
+	return MergeDecision{"hold", draftHold + " and not ready to merge: " + d.Why}
+}
+
 func tierAbove(t, max string) bool { return t > max } // T0 < T1 < T2 < T3 sorts as text
 
 // gatherMerge reads the PR, git and GitHub state for Decide.
@@ -122,6 +142,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	if pr.State != "OPEN" {
 		return in, pr, nil
 	}
+	in.FactoryDraft = pr.IsDraft && r.prOpenedByRun(run, pr)
 	in.LaneVerdict, _, _ = r.Store.LaneVerdict(run.Task, pr.HeadRefOid)
 	none, err := r.ciMode(run.Project)
 	if err != nil {
@@ -347,7 +368,14 @@ func (r *Runner) Merge(run *Run) {
 	if d.Why == ciPending && !r.ciNone(run.Project) {
 		r.rerunCancelled(run, pr.Checks)
 	}
-	guarded, limits, wait := r.t3Guard(run, in, d)
+	// Readiness is permitted only when draft is the sole remaining obstacle,
+	// including the diff-based hard limits checked outside Decide.
+	guardDecision := d
+	if guardDecision.Action == "ready" {
+		guardDecision.Action = "merge"
+	}
+	mergeAllowed := guardDecision.Action == "merge"
+	guarded, limits, wait := r.t3Guard(run, in, guardDecision)
 	if wait != "" {
 		run.MergeHold = "hold: " + wait
 		return
@@ -358,7 +386,7 @@ func (r *Runner) Merge(run *Run) {
 		if len(limits) > 0 {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
-			if d.Action == "merge" {
+			if mergeAllowed {
 				approved, why, retry = r.limitsApproved(run, in.Head, limits)
 			}
 			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
@@ -372,7 +400,7 @@ func (r *Runner) Merge(run *Run) {
 				ha := run.HeldApproval
 				r.holdLimits(run, limits) // alerts the owner
 				// a new approval of this head merges it when only the approval stood in the way
-				r.afterApproval(run, in.Head, ha, why, false, d.Action == "merge")
+				r.afterApproval(run, in.Head, ha, why, false, mergeAllowed)
 				return
 			}
 		}
@@ -381,6 +409,11 @@ func (r *Runner) Merge(run *Run) {
 	case "done":
 		r.finish(run, pr)
 	case "hold":
+		if strings.HasPrefix(d.Why, draftHold) {
+			r.holdDraft(run, d.Why)
+		}
+	case "ready":
+		r.markReady(run, in.Head, prev)
 	case "block":
 		if OwnerMerges(d.Why) {
 			ha := run.HeldApproval
@@ -461,6 +494,35 @@ func (r *Runner) Merge(run *Run) {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
 		}
 	}
+}
+
+// readyFailed starts the merge hold of a `gh pr ready` that failed; a second failure in a row holds the run.
+const readyFailed = "ready: gh pr ready failed: "
+
+// markReady marks the factory's own draft PR ready for review. The merge itself waits for the next pass, which reads
+// the PR again and runs Decide on it. A failure is retried once on the next pass, then the run is held for the owner.
+func (r *Runner) markReady(run *Run, head, prev string) {
+	if err := prReady(r.Tools, run.PRURL); err != nil {
+		if strings.HasPrefix(prev, readyFailed) {
+			r.holdDraft(run, draftHold+" the factory opened, and gh pr ready failed twice: "+err.Error())
+			return
+		}
+		run.MergeHold = readyFailed + err.Error()
+		return
+	}
+	run.MergeHold = "ready: marked the factory's draft PR ready; the next pass decides the merge"
+	_ = r.Store.Event(r.actor(), "task", run.Task, "pr-ready", run.Repo+" "+run.Branch)
+	_ = r.Log.Emit("run.pr_ready", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL}})
+}
+
+// holdDraft holds a run on a draft PR for the owner, with one owner question that names the PR and why, and one alert.
+// A draft never fails the task: its dependents wait on the owner instead of being stranded.
+func (r *Runner) holdDraft(run *Run, why string) {
+	r.hold(run, why)
+	if s, err := r.sq(); err == nil {
+		r.fileHeldAsk(s, run, truncate(why, 1500))
+	}
+	r.ownerAlert("hivemill-draft-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), or(run.PRURL, "-")))
 }
 
 // mergeStageOf is the flow state a merge decision leaves the run in.
