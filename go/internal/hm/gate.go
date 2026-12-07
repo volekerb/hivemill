@@ -998,7 +998,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	}
 	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
 	// held for the planner with the admitted text, never judged, nudged again or failed (notrun.go).
-	if r.holdNotRun(run, rec, h.SessionID, h.LastAssistantMessage) {
+	if r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)) {
 		return nil
 	}
 	if len(rec.Problems) == 0 {

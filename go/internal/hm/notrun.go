@@ -50,7 +50,9 @@ var (
 	// reportedRe in the clause before the phrase makes it reported speech ("admits a check was not run"); condRe opens a
 	// conditional clause ("if go is missing, ..."; "when a check was not run, the gate holds").
 	reportedRe = regexp.MustCompile(`(?i)\b(?:admits?|admission|whether|reported)\b`)
-	condRe     = regexp.MustCompile(`(?i)^\s*(?:if|when|unless|once)\b`)
+	condRe     = regexp.MustCompile(`(?i)^\s*once\b|\b(?:if|when|unless)\b`)
+	// skipAdjRe follows a "skipped" used as an adjective ("lists skipped criteria"), which names no skip.
+	skipAdjRe = regexp.MustCompile(`(?i)^\s+(?:(?:required|acceptance)\s+)?(?:criteri|checks?\b|tests?\b|proofs?\b)`)
 	// skipCountRe ends a prefix that makes "skipped" a count or a denial ("0 skipped", "312 tests, 0 skipped", "nothing
 	// skipped", "nothing was skipped"). Only a zero counts: "criterion 3 skipped", "criteria 2, 3 skipped", "proof 3
 	// skipped" and "2 tests skipped" name what was skipped.
@@ -146,8 +148,9 @@ func admitsNotRun(prose string, inDetails bool) bool {
 			before = strings.TrimLeft(before[i+1:], " \t")
 		}
 		switch {
-		case reportedRe.MatchString(before), condRe.MatchString(before), pendingRe.MatchString(prose[m[1]:]),
-			fixedRe.MatchString(prose[:m[0]]), nowRe.MatchString(prose[m[1]:]), bugRe.MatchString(prose[:m[0]]):
+		case reportedRe.MatchString(before), condRe.MatchString(before),
+			pendingRe.MatchString(prose[m[1]:]) && !notRunReasonRe.MatchString(pendingRe.ReplaceAllString(prose[m[1]:], "")),
+			fixedRe.MatchString(before), m[4] >= 0 && skipAdjRe.MatchString(prose[m[1]:]), nowRe.MatchString(prose[m[1]:]), bugRe.MatchString(prose[:m[0]]):
 			continue
 		// "does not run", "are skipped for docs", ...; but "is skipped: guard refusal" gives why, so it happened
 		case (m[2] >= 0 || m[4] >= 0) && !notRunReasonRe.MatchString(prose[m[1]:]) && notRunDescribeRe.MatchString(before):
@@ -269,7 +272,7 @@ func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
 	if check == "" {
 		return ""
 	}
-	return fmt.Sprintf("required check not run: %s: %q", check, truncate(quote, 300))
+	return fmt.Sprintf("required check not run: %s: %q", check, strings.ToValidUTF8(truncate(quote, 300), ""))
 }
 
 // holdNotRun fails the gate of a run that admits a required check was not run and holds the run for the planner
