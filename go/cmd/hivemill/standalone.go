@@ -24,7 +24,7 @@ import (
 )
 
 // The commands a standalone home needs instead of the repo's scripts: `guard` (the worker guard hook), `check
-// public-text` (the git pre-push hook, ci-pre-push-public-text) and `affected` (ci/affected.py). They run before the
+// public-text` (the git pre-push hook, ci-pre-push-public-text) and `affected` (the retired Python affected selector, ported). They run before the
 // runner opens the DB and before the FACTORY_AGENT gate: a session's hooks and pushes call them.
 
 // cmdGuard is `hivemill guard --home DIR (--role ROLE | --hq) ...`: the PreToolUse hook of a standalone home's

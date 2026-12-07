@@ -325,7 +325,7 @@ func TestPrePushHookRemoteAndConfigContracts(t *testing.T) {
 	invoke("acme/pub", refs, 1, "factory config unreadable")
 }
 
-// `hivemill affected` is ci/affected.py in Go: the cases of tests/test_affected.py that need no Python test run.
+// `hivemill affected` is the Go port of the retired Python affected selector: the cases of its old tests that need no Python test run.
 func TestAffectedSubcommand(t *testing.T) {
 	repo := t.TempDir()
 	write := func(rel, text string) {

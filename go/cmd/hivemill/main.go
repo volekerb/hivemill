@@ -29,7 +29,7 @@
 //	hivemill guard --home DIR --role ROLE   the worker guard hook of a standalone home's sessions (exit 2 blocks)
 //	hivemill guard export          write run/guard-export.json now (the daemon writes it every minute)
 //	hivemill check public-text --home DIR REMOTE URL   the pre-push hook of a task clone (ci-pre-push-public-text in hivemill)
-//	hivemill affected --base REF [--run] [--quick]     ci/affected.py in Go
+//	hivemill affected --base REF [--run] [--quick]     the affected-module selector (Go port of the retired Python one)
 //	hivemill proofs touched --base REF [--root DIR]    test the JS packages changed since REF (a project's gate proof)
 //	    [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME]   and xcodebuild on an iOS change
 //	hivemill daemon [--take-over]  the pass loop in-process (systemd Type=notify, launchd KeepAlive)

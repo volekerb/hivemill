@@ -4,7 +4,7 @@
    "key": "affected_smoke",
    "kind": "setting",
    "default": "test_db_layout.py test_inbox.py test_judge.py",
-   "summary": "ci/affected.py always-run smoke modules",
+   "summary": "always-run smoke modules of the retired Python affected selector",
    "goal": "",
    "doc": ""
   },

@@ -1885,3 +1885,27 @@ the old `bin/` chain, which still names the Python tools, and the
 `tier_rules.json` copies, `ci/affected.py` and `ci/shard.py` (T-2249). The
 history allowlist keeps its entries for `tests/test_scrub_scan.py`, because
 history scans still read those old blobs.
+
+## Retired Python affected, risk tier, sharder and shlex golden tools (T-2269)
+
+T-2269 deleted `ci/affected.py`, `ci/risk_tier.py`, `ci/shard.py` and
+`ci/shlex_golden.py`. Their tests under `tests/` were already gone (T-2274). The
+Go commands `ci-affected` (and `hivemill affected`), `ci-risk-tier` and
+`ci-shard` replace them. No kept `ci/*.sh`, `.githooks`, workflow, `go/internal/hm`
+or `go/internal/citools` file ran them; the edits are text and rules:
+
+- The three `tier_rules.json` copies and the merge guard's T3 "tier
+  classification" list drop the deleted paths; the merge guard test uses
+  `ci/tier_rules.json` instead.
+- `go/internal/shlex/testdata/golden.json` stays as the checked-in CPython 3.13
+  record; only its generator is gone.
+- The `go/internal/citools` testdata READMEs keep the provenance commits and
+  name the deleted Python modules in words.
+- The paused `bin/factory_cli.py` loads no Python tier module (its tier commands
+  fail closed), its prcheck affected step reports n/a, and its fast gate and
+  review brief run `hivemill affected`.
+
+Left: `ci/shard_timings.json` stays because `go/internal/guard`
+(`TestLegacyShardTimingMetadata`) reads it, and
+`TestG2UvWrapperRealFilesExist` in `go/internal/guard/g2b_test.go` still stats
+`ci/affected.py`. Both are guard scope, an owner edit.

@@ -1,6 +1,6 @@
 # Source-reader contracts
 
-`pysrc.json` records `top_units` and `call_sites` from `ci/affected.py` at
+`pysrc.json` records `top_units` and `call_sites` from the Python affected selector at
 commit a59f9b58f681a29dfb62c88c831befbad8516a0d, using Python's AST. Inputs are
 small, synthetic syntax cases, not copies of retired application sources.
 The 36 cases cover decorators, async definitions and loops, classes, assignments,
@@ -17,4 +17,4 @@ This replaces the dynamic Python-oracle sweep over whatever legacy source files
 happened to remain in the checkout. It is not a claim of exhaustive Python grammar
 compatibility: the production reader is a lexer, and the previous sweep also
 ignored inputs rejected by Python's parser. The corpus now stays stable as old
-sources are deleted. The Python selector itself remains until its callers retire.
+sources are deleted. The Python selector itself was deleted in T-2269; this data stays.
