@@ -9,7 +9,7 @@ How to read it:
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, except that a boss session may not run `boss start|stop` (those are the owner's). Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the one exception, `obs --hub --peers URL`, is not checked by role).
+- Not every session may run every command. A task session (or a `coder`) may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, with these exceptions: `launchd`, `init` and `machine` are the owner's alone, a boss session may not run any `hivemill boss` command, and it sets an owner-reserved `config` key only with `--owner-words`. Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the one exception, `obs --hub --peers URL`, is not checked by role).
 - `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
@@ -75,7 +75,7 @@ How to read it:
 | `factory scorecard` | not supported in hivemill: there is no per-team table (`hivemill report` shows cost per merged task) |
 | `factory agents` | not supported in hivemill: there is no agent list (`hivemill run status [T]` shows runs) |
 | `factory res` | not supported in hivemill: there is no resource or spawn gate report (`hivemill health` is the nearest) |
-| `factory up --no-boss` | not supported in hivemill: there is no rebuild command; the daemon runs as a service (`hivemill launchd daemon` only prints the macOS service file and starts nothing) |
+| `factory up --no-boss` | not supported in hivemill: there is no rebuild command; the daemon runs as a service (`hivemill launchd daemon`, which only the owner may run, prints the macOS service file and starts nothing) |
 
 ### Review, merge and repository work
 
@@ -85,7 +85,7 @@ How to read it:
 | `factory pr ready` | `hivemill pr ready` |
 | `factory prcheck` | not supported in hivemill: the checks run when a task session stops, and again in the project gate |
 | `factory verdict T --pass\|--fail --sha SHA --summary -` | not supported in hivemill: there are no qa or reviewer verdicts; the judge reads the PR |
-| `factory judge T --merge\|--reject [--no-code-change] --reason TEXT` | not supported in hivemill: the runner starts the judge and merges (`hivemill merge T [--dry-run]` is the owner's merge, not a verdict) |
+| `factory judge T --merge\|--reject [--no-code-change] --reason TEXT` | not supported in hivemill: the runner starts the judge and merges (`hivemill merge T [--dry-run]` is a merge attempt by hand, not a verdict) |
 | `factory judge T --record-merged` | not supported in hivemill: there is no command to record a merge |
 | `factory gate show` | not supported in hivemill: no `gate show` (`hivemill task show T` prints the last gate block) |
 | `factory refresh T` | not supported in hivemill: the runner brings a stale branch up to date itself |
