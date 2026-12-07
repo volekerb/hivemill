@@ -1088,6 +1088,7 @@ func (r *Runner) gateHold(run *Run, why, prURL string) {
 	// checkHeld follows the PR: the open one the gate checked, else the branch's open one. A stored PR may be closed.
 	if p := or(prURL, r.openPR(run)); p != "" {
 		run.PRURL = p
+		_ = r.Store.TaskPR(run.Task, p, run.Tier)
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
@@ -1096,10 +1097,10 @@ func (r *Runner) gateHold(run *Run, why, prURL string) {
 	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)
 	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
-	if s, err := r.sq(); err == nil { // before the Held run is saved, so a runner pass files no approval question first
+	_ = r.Store.PutRun(run) // first: a runner pass withdraws a held question whose run it does not see held
+	if s, err := r.sq(); err == nil {
 		r.gateHeldAsk(s, run, why)
 	}
-	_ = r.Store.PutRun(run)
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
 	r.closeSessions(run)
@@ -1117,8 +1118,13 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
 		pr = "It has no open PR. Answer with what to change"
 	}
 	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
-	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
+	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
+	switch {
+	case err != nil:
+	case created:
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
+	default: // a runner pass may have filed the usual held question, which offers an approval, since the run was saved
+		_, _ = s.db.Exec(`UPDATE hm_asks SET question=? WHERE id=? AND status='open' AND asked_by='runner'`, q, id)
 	}
 }
 

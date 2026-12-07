@@ -282,6 +282,26 @@ func TestGateHoldRescuesNoPROnly(t *testing.T) {
 	}
 }
 
+// A runner pass that filed the usual held question first (it offers an approval) gets the gate hold's wording.
+func TestGateHoldRewordsAnEarlierHeldQuestion(t *testing.T) {
+	r, s, run := landRunner(t, "OPEN", landHead)
+	sq, err := r.sq()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.State = Held
+	r.fileHeldAsk(sq, run, "gate blocked 2 times in round 1: x")
+	run.State, run.GateBlocks = Working, 2
+	if !r.gateCapped(run, []string{"affected: tests failed"}, "", 3) || run.State != Held {
+		t.Fatalf("run %s", run.State)
+	}
+	asks, err := s.Asks("open")
+	if err != nil || len(asks) != 1 || strings.Contains(asks[0].Question, "approved") ||
+		!strings.Contains(asks[0].Question, "answer with what to change") {
+		t.Errorf("held question %v: %+v", err, asks)
+	}
+}
+
 // At gate_hold_blocks an eval run and a run with a spec defect are nudged on and fail at the cap; a held run keeps its
 // open PR, and its earlier judged head is not the boss's to approve.
 func TestGateHoldFallsBackToFail(t *testing.T) {
