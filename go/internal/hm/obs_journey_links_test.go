@@ -85,6 +85,7 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 }
 
 func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	if err := c.sq.SetCfg("obs_hub_url", " http://192.0.2.9:7461/ "); err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
 }
 
 func TestObsJourneyHubReturnRejectsNonWebSchemes(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	for _, value := range []string{"javascript:alert(1)", "data:text/html,hidden", "//hub-a.example"} {
 		if err := c.sq.SetCfg("obs_hub_url", value); err != nil {

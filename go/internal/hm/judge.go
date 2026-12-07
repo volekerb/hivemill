@@ -246,6 +246,15 @@ func or(a, b string) string {
 
 // StartJudge launches a fresh, read-only judge session on the run's PR.
 func (r *Runner) StartJudge(run *Run) error {
+	if p := notRunGate(run.LastGate); p != "" { // a run that admits a required check was not run is held, never judged
+		if run.Eval {
+			return fmt.Errorf("not judged: %s", p)
+		}
+		if run.State != Held { // held, not failed: the caller fails a run whose judge does not start
+			r.gateHold(run, strings.TrimPrefix(p, notRunProblem))
+		}
+		return nil
+	}
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
 	packet, err := r.Packet(run)

@@ -8,12 +8,14 @@
 <h3 align="center">Every merged PR proven against its spec, at a known cost.<br>A self-hosted runner for Claude Code: one session per task, a gate that re-runs the proofs, and a fresh judge.</h3>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/written%20in-Go-00ADD8.svg" alt="written in Go">
   <a href="https://github.com/volekerb/hivemill/actions/workflows/tests.yml"><img src="https://github.com/volekerb/hivemill/actions/workflows/tests.yml/badge.svg?branch=main&event=push" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="docs/go-toolchain.md"><img src="https://img.shields.io/badge/go-runner-00ADD8.svg" alt="Go (the runner)"></a>
-  <a href="docs/SETUP.md"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+"></a>
   <a href="https://github.com/volekerb/hivemill/releases"><img src="https://img.shields.io/github/v/release/volekerb/hivemill?include_prereleases&sort=semver" alt="Release"></a>
 </p>
+
+<p align="center">Go accounts for 100.0% of Go/Python nonblank lines (lang-share, 2026-12-07); other languages are not included.</p>
 
 <p align="center">
   <a href="#quickstart"><b>Quickstart</b></a> ·
@@ -73,9 +75,11 @@ The runner does the rest, with no model in the loop: the spec gate, the Stop-hoo
 
 Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions. The home is any empty directory; it needs no checkout of this repository. Python 3 is needed only for Python unittest proofs.
 
+Go is needed only to build from source: a built `hivemill` binary, its daemon and the launchd or systemd jobs that run it need no Go. On macOS, Homebrew puts go in `/opt/homebrew/bin` (Apple silicon), which may not be on PATH; build with `GOTOOLCHAIN=local` so go never downloads another toolchain. The installer uses `HIVEMILL_GO=/path/to/go` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin`, `/usr/local/go/bin`, `/usr/local/bin` or `~/.local/go/bin`, and takes the first that is Go 1.27 or newer.
+
 ```
 git clone https://github.com/volekerb/hivemill && cd hivemill/go
-go build -o ~/.local/bin/hivemill ./cmd/hivemill
+GOTOOLCHAIN=local go build -o ~/.local/bin/hivemill ./cmd/hivemill   # macOS Homebrew: /opt/homebrew/bin/go
 hivemill init --home ~/hivemill-home --noreply-email YOU@users.noreply.github.com
 export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'

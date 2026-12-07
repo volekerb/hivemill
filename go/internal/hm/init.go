@@ -75,7 +75,7 @@ func InitHome(home string, o InitOptions) ([]string, error) {
 		}
 		notes = append(notes, "set obs_listen")
 	}
-	if s.FactoryCfg("noreply_email") == "" { // as bin/factory: the git identity, when it is a noreply address
+	if s.FactoryCfg("noreply_email") == "" { // as the old factory CLI did: the git identity, when it is a noreply address
 		if g := GitGlobalEmail(); g != "" && CheckFactoryKey("noreply_email", g) == nil {
 			if err := s.SetFactoryCfg("noreply_email", g); err != nil {
 				return notes, err

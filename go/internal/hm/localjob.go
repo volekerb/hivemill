@@ -39,7 +39,8 @@ type ciJob struct {
 	Dir, RDir string
 	Cmd       string
 	LimitS    int
-	// the queue: judged runs first, in the order they were judged, then the others in the order their gate passed
+	// the queue (see sortQueuedCIJobs): judged runs first, in the order they were judged, then the others in the order
+	// their gate passed; aging overrides rank and dependent counts, but merging runs remain first
 	Rank            int
 	Order           time.Time
 	Queued, Started time.Time
@@ -523,7 +524,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				j.Failed = "the local gate job ended twice without a result"
 			} else {
 				j.Restarts, j.Started, j.PID = 1, time.Time{}, 0
-				if j.Main == "" { // a main job stays behind the judged runs
+				if j.Main == "" { // a main job stays behind the judged runs until it ages
 					j.Rank = -1
 				}
 				queued = append(queued, j)
@@ -658,7 +659,11 @@ func (r *Runner) localCIJobs(machine string) int {
 	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
 }
 
-// sortQueuedCIJobs orders queued jobs: merging runs, then by rank (judged before gated), then the job that unblocks more
+// ciAgedAfter is the age of a job's Order past which it goes ahead of the younger ones, so they cannot starve it.
+const ciAgedAfter = 20 * time.Minute
+
+// sortQueuedCIJobs orders queued jobs: merging runs, then aged jobs (Order, the time its gate passed or it was judged,
+// else queued, more than ciAgedAfter ago), oldest first, whatever their rank and dependents; then by rank (judged before gated), then the job that unblocks more
 // todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
 // todo tasks per pass; nothing else is asked.
 func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
@@ -672,12 +677,21 @@ func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
 		}
 	}
 	unblocks := r.todoDependents()
+	cutoff := time.Now().Add(-ciAgedAfter) // one reading, so a job cannot age in the middle of the sort
 	slices.SortStableFunc(queued, func(a, b *ciJob) int {
 		if merging[a] != merging[b] {
 			if merging[a] {
 				return -1
 			}
 			return 1
+		}
+		if aged := a.Order.Before(cutoff); aged != b.Order.Before(cutoff) {
+			if aged {
+				return -1
+			}
+			return 1
+		} else if aged {
+			return a.Order.Compare(b.Order)
 		}
 		if a.Rank != b.Rank {
 			return a.Rank - b.Rank

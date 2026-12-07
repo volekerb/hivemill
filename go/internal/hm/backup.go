@@ -146,7 +146,7 @@ func CheckSnapshot(path string) (string, error) {
 }
 
 // Restore replaces the factory DB with a snapshot after checking it. The current DB is kept as <db>.pre-restore-<ts>.
-// It refuses while a hivemill daemon runs; stop the daemon (and the factory tick) first.
+// It refuses while a hivemill daemon runs; stop the daemon first.
 func Restore(e Env, snapshot string, dryRun bool, daemonRunning bool) (string, error) {
 	sum, err := CheckSnapshot(snapshot)
 	if err != nil {
@@ -157,7 +157,7 @@ func Restore(e Env, snapshot string, dryRun bool, daemonRunning bool) (string, e
 		return fmt.Sprintf("dry run: %s; would replace %s (kept as %s.pre-restore-<ts>)", sum, dbp, dbp), nil
 	}
 	if daemonRunning {
-		return "", fmt.Errorf("%w: a hivemill daemon is running; stop it (systemctl --user stop hivemill.service) and the factory tick first", ErrRefused)
+		return "", fmt.Errorf("%w: a hivemill daemon is running; stop it (systemctl --user stop hivemill.service) first", ErrRefused)
 	}
 	keep := dbp + ".pre-restore-" + time.Now().UTC().Format("20060102T150405Z")
 	if err := copyFile(dbp, keep); err != nil {

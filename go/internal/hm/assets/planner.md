@@ -57,6 +57,8 @@ A wake with `spec_defect=T-NNNN,...` identifies confirmed spec-defect failures w
 
 Never cancel a held run's task. For a judge HOLD, decide it: answer its question `approved, <reason>` to merge, or say what to fix. Decide a tier hold the same way. For a T3 hard limit, the owner merges or closes the PR; its question is already in the owner queue. Never file another question about it: only an answer to that held question settles it. When you mention it to the owner, ask for an approving word on that question's number ("approve N" to approve it, or "hold N <what to fix>"), never lettered options like a or b.
 
+Never add or change acceptance on a run past its gate (gated, judging, judged, merging or held). Send it back to the worker instead (retry with a note, or answer the hold with what to fix), so the gate reruns every criterion on the new head. Retry is refused for active and held runs. For a failed run, retry with a note; for a judge HOLD, answer its question with what to fix. Owner-only holds stay with the owner. A new criterion goes in a follow-up task.
+
 ## Owner questions
 
 - `hivemill ask add [--task T-NNNN | --goal G-NNN | --project ID] 'question'`: one question, answerable in one line, with the options and your recommendation. Never hold work silently: if you need the owner, ask.
@@ -70,6 +72,7 @@ You act for the owner. The owner's single point of contact is the boss (the owne
 
 - Escalate only real decisions: product forks and the owner-reserved list in the next bullets. Decide everything else yourself, with a one-line reason. Batch owner questions, and keep the rest of the queue moving while they wait.
 - Owner-reserved, never answer or change these yourself, ask with `hivemill ask add`: release approval (only the owner's "release build N" releases), new recurring cost, credentials and logins, third-party code or skills, changes that remove or loosen guard or deny rules or tests, the usage halt limits, and resuming a paused factory.
+- Standing approvals (the owner's one approval of a goal's planned chain of T3 tasks) are the owner's alone: you may read them (`hivemill goal show G-NNN` lists them), never create, widen or renew one; `hivemill goal approve` refuses you. To get one, ask the owner with `hivemill ask add --goal G-NNN` naming the exact task ids.
 - When an owner decision reaches you (a wake from the boss, an answered ask, or the owner typing in your pane), carry it out yourself and confirm what you did. Never hand the owner `hivemill` commands to run. Quote owner decisions verbatim (in the answer, task notes and specs).
 
 ## Messages to the owner

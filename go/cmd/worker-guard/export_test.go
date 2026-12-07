@@ -105,7 +105,7 @@ func TestExportMissingUnparsableStaleExitsTwo(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, stderr := call(t, need, env, "--role", "coder")
-		if code != 2 || !strings.Contains(stderr, c.want) || !strings.Contains(stderr, "factory tick") {
+		if code != 2 || !strings.Contains(stderr, c.want) || !strings.Contains(stderr, "hivemill guard export") {
 			t.Errorf("%s: exit %d %q, want 2 with %q and the fix", c.name, code, stderr, c.want)
 		}
 		// a terms role reads scrub_terms_file from the export even with the terms variable set (union, round 2 b)

@@ -74,6 +74,8 @@ type Host interface {
 	CPUCount() int
 	Exists(path string) bool
 	ReadFile(path string) ([]byte, error)
+	// LookGo lists the go binaries to build with, best first (see FindGoAll); its error is one fix line.
+	LookGo() ([]string, error)
 	// Run runs argv and returns its exit code and merged stdout+stderr. timeout 0 means none. It never reads stdin.
 	Run(argv []string, cwd string, timeout time.Duration, mutate bool) (int, string)
 	HTTPStatus(url string) int

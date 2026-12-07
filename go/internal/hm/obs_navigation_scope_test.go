@@ -112,6 +112,7 @@ func TestFactoryScopeKeepsTransferableContext(t *testing.T) {
 }
 
 func TestSettingsNavigationRetainsReadingContext(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	spendWrite(t, filepath.Join(c.r.Env.Home, "kit", "skills.json"), map[string]any{"schemaVersion": 1, "skills": []map[string]string{{"name": "demo", "repo": "https://example.com/demo", "commit": strings.Repeat("a", 40), "path": "skills/demo", "license": "MIT"}}})
 	for _, query := range []string{"project=www&days=30&theme=dark", "project=www&from=2026-11-01&to=2026-11-07&theme=light"} {
