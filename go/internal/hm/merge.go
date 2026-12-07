@@ -664,7 +664,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 			return "", fmt.Errorf("git merge-base: %s", firstLine(errs))
 		}
 		out := filepath.Join(tmp, x)
-		if rc, _, errs := g(wt, "diff", "--no-ext-diff", "--no-color", "--no-renames", "--full-index", "--binary", "--output="+out, mb+".."+x); rc != 0 {
+		if rc, _, errs := g(wt, "diff", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-color", "--no-renames", "--full-index", "--binary", "--output="+out, mb+".."+x); rc != 0 {
 			return "", fmt.Errorf("git diff: %s", firstLine(errs))
 		}
 		d, err := os.ReadFile(out)
@@ -683,17 +683,13 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 
 // sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
 // same T3 limits, or the same judge reasons (a judge that words its HOLD otherwise is asked again; the planner may answer
-// a judge HOLD, so that does not reach the owner).
+// a judge HOLD, so that does not reach the owner). A hold the question shows cut asks again.
 func sameHold(a Ask, hold string) bool {
 	if hold == "" {
 		return false
 	}
-	for _, n := range []int{len(hold), 1500, 300} { // the question holds the why whole or cut, see holdLimits and syncHeldAsks
-		if strings.Contains(a.Question, " is held for you: "+truncate(hold, n)+". PR ") {
-			return true
-		}
-	}
-	return false
+	// only a question that shows the hold whole: a cut one (holdLimits, syncHeldAsks) hides what changed past the cut
+	return strings.Contains(a.Question, " is held for you: "+hold+". PR ")
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
