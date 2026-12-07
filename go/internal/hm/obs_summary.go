@@ -278,7 +278,7 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 			for _, a := range open {
 				localAsks[a.Project]++
 				n := Need{Kind: "question", Task: or(a.Task, askTask(a.Question)), Project: a.Project, Text: truncate(a.Question, needTextMax), Since: a.Asked,
-					Href: "/#questions", Ask: a.ID}
+					Href: "/#ask-" + strconv.FormatInt(a.ID, 10), Ask: a.ID}
 				n.PR, _ = askPR(a.Question)
 				if n.Task != "" {
 					if t := o.Tasks[TaskKey(me, n.Task)]; t != nil {
