@@ -127,6 +127,16 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		change := map[string]string{"go/internal/shlex/sub/zz.go": "package sub\n\n// zz\n"}
 		heldForOwner(t, newStandingT3(t, change, standingSpec, "T-0001"))
 	})
+	t.Run("manual criterion", func(t *testing.T) {
+		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
+		if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. works - cmd:true => 0\n2. owner checks the page - manual: look at it"); err != nil {
+			t.Fatal(err)
+		}
+		heldForOwner(t, f)
+	})
+	t.Run("file the spec forbids", func(t *testing.T) {
+		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec+"Do not edit go/internal/shlex/zz.go.\n", "T-0001"))
+	})
 	t.Run("directory entry", func(t *testing.T) {
 		heldForOwner(t, newStandingT3(t, t3Clean, "FILES: go/internal/shlex/\n", "T-0001"))
 	})

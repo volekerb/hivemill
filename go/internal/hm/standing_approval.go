@@ -247,8 +247,15 @@ func (r *Runner) standingCovers(t *Task, verdict string, files []string) *Standi
 	if len(sc.Files) == 0 || len(sc.Bad) > 0 || len(sc.OutOfScope(files)) > 0 {
 		return nil
 	}
+	for _, c := range Criteria(t.Acceptance) {
+		if c.Kind == "manual" {
+			return nil // a manual: criterion is the owner's to check on the work, which a prior approval cannot do
+		}
+	}
+	excluded, _ := specPaths(t.Spec) // "Do not edit X", "FILES: a.go, not b.go": a forbidden file is never covered
 	for _, f := range files {
-		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) {
+		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) ||
+			slices.ContainsFunc(excluded, func(e string) bool { return fileEntryMatch(f, e) }) {
 			return nil
 		}
 	}
@@ -275,7 +282,8 @@ func standingFileMatch(file, entry string) bool {
 }
 
 // standingApproved records that a standing approval lets the T3 run merge at head: the task event and run.approved
-// name the record and quote the owner's words. Once per head. The owner is told by standingMerged once it merged.
+// name the record and quote the owner's words, and the owner is told it is cleared to merge, like other approvals.
+// Once per head. The alert says "cleared", not "merged": the merge itself may fail or be confirmed on a later pass.
 func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
 	detail := fmt.Sprintf("T3 tier hold approved by standing approval #%d (%s, %s) at %.12s: %q", sa.ID, sa.Goal, sa.By, head, sa.OwnerWords)
 	if r.Store.LastEvent(run.Task, "run-approved") == detail {
@@ -284,10 +292,6 @@ func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", detail)
 	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "standing_approval": sa.ID,
 		"goal": sa.Goal, "by": sa.By, "owner_words": sa.OwnerWords, "why": "standing approval: judge MERGE, diff inside FILES"}})
-}
-
-// standingMerged tells the owner that a run merged under their standing approval, after the merge landed.
-func (r *Runner) standingMerged(run *Run, head string, sa *StandingApproval) {
-	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s merged under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES. PR %s",
+	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s is cleared to merge under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES; merging now. PR %s",
 		run.Task, sa.ID, sa.Goal, sa.OwnerWords, head, run.PRURL))
 }
