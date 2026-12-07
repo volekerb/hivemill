@@ -519,6 +519,30 @@ func eventSummary(e Event) string {
 	return truncate(strings.Join(parts, " "), 400)
 }
 
+// obsRoutes is every path obs answers, whatever the method. A new route goes here too: TestObsEveryRouteServes GETs
+// each entry, and TestObsRouteListComplete holds against this list the paths the handlers switch on or compare with
+// (req.URL.Path, path, p.path); it does not see a path matched some other way.
+func obsRoutes() []string {
+	out := []string{
+		"/", "/now", "/all", "/board", "/tasks", "/task", "/goals", "/goal", "/project", "/session", "/spend", "/flow",
+		"/quality", "/changelog", "/limits", "/machines",
+		"/api/portfolio", "/api/obs/now", "/api/obs/spend", "/api/obs/flow", "/api/obs/quality", "/api/obs/changelog",
+		"/api/obs/machines", "/api/obs/task", "/api/obs/v1/summary", "/api/obs/v1/limits", "/api/obs/v1/board",
+		"/api/obs/v1/task", "/api/obs/v1/factories",
+		"/settings", "/settings/", "/settings/login", "/settings/limits", "/settings/projects", "/settings/agents",
+		"/settings/agents/session", "/settings/models", "/settings/review", "/settings/machines", "/settings/skills",
+		"/settings/mcp", "/settings/search", "/settings/audit", "/settings/guardrails", "/settings/keys",
+		"/settings/notifications", "/settings/theme", "/settings/logout",
+		"/act/answer", "/act/approve", "/act/hold",
+		"/assets/obs/app.css",
+	}
+	for name := range obsFonts {
+		out = append(out, "/assets/obs/fonts/"+name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // obsGuard sets the headers of every answer and refuses what obs never serves: a method that is not GET or HEAD (a
 // POST only on the console's /settings/* and /act/*), and a Host that is not loopback (or, bound wide, an IP literal).
 // false: the answer is written.
