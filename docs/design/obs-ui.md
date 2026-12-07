@@ -147,7 +147,7 @@ Groups and entries, in order. Only routes that exist are rendered: a group with 
 | Work | Home (agents), Board, Tasks, Goals |
 | Insights | Spend & tokens, Flow, Quality, Changelog |
 | System | Machines, All factories |
-| Settings | General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit |
+| Settings | General & limits, Projects, Machines, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit |
 | Admin | later (organisation, members, roles, billing) |
 
 Today's labels stay until their page is rebuilt: Overview becomes Home, Spend becomes Spend & tokens, and Limits becomes General & limits. Once Settings has more than four entries, it folds into one "Settings" entry that opens a second-level list on the settings pages (the reference's settings layout), so the sidebar stays under about 14 rows.
@@ -356,7 +356,7 @@ The trace page (built; see "The task trace page" below). v2 adds Approve, Answer
 
 Question: where did the money and the tokens go, and how close are the limits?
 
-1. **Limits now**: two meters, 5-hour usage and weekly usage, each with its stop threshold as a tick, the reset time and the age of the reading. "No reading" says why and links to Limits. Data: *summary* (usage readings).
+1. **Limits now**: two meters, 5-hour usage and weekly usage, each with its stop threshold as a tick, the reset time and the age of the reading. A missing reading uses a neutral dashed track without a meter or threshold tick; it names the missing state and links to Limits with refresh guidance. An observed 0% remains a real meter reading. Data: *summary* (usage readings).
 2. **Totals**: stat tiles for cost in range with a sparkline, tokens in range, cost per merged PR, cache read share, and requests.
 3. **Cost per day, by role**: the built chart (see Charts).
 4. **Breakdown**: a segmented control (By goal · task · agent · model · machine) over one table. Its columns are tokens, share, in/out, cache read and write, requests, cost, and a total row (built for goal, task, model and machine; agent is *new*).
@@ -373,12 +373,12 @@ v2 adds:
 
 #### Quality, `/quality`
 
-Question: is the work getting better?
+Question: what delivery and rework activity was recorded?
 
-- Four stat tiles with deltas against the previous period: rejections per merged PR, first-try merge rate (as the page's one gauge), CI-blocked merges, and median attempts.
-- Then "Bouncing now": tasks on their second or later attempt, as a list with the rejection count.
-- Then two tables: by team or goal (merged, rejections, rejections per merged PR), and rejections by source (reviewer, QA, judge, CI, gate) with a progress bar for each.
-- Then merged per week as a bar chart.
+- Four stat tiles show the share merged without a judge rejection (a neutral gauge without quality thresholds), gate + judge activity per merge, median dispatch-to-merge time, and red CI rounds per merged PR. Each states its sample and definition. Changes against the previous period are neutral and carry that period's sample size; no previous merges means comparison unavailable.
+- Gate + judge activity per merge divides events in the selected range by merges in that range. Events can come from unmerged work, so it is explicitly an activity ratio, not a rejection rate for the merged cohort. Judge and CI shares describe merged PRs only. None of these measures asserts product quality.
+- "Bouncing now" lists open runs sent back at least twice by the same source.
+- Rejections by source (gate, CI, judge and review) and per week show event activity. The project table states merged-cohort and activity-ratio definitions next to its columns.
 - Data: *events*.
 
 #### Changelog, `/changelog`
@@ -406,12 +406,12 @@ Question: across factories, what needs me? Built: the Needs you table, then the 
 
 ### Settings
 
-Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects`, `/settings/agents`, `/settings/review` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects, Agents, Review bot and Audit. On Agents and Review bot, a model or effort key, turning `t3_auto_merge` off and starting the boss or planner go through a confirm page (ADR 0010 amendment). A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`. Also built: `/settings/machines` (session cap and memory floors, a label per machine, placement through a confirm step, the `hivemill machine add` checklist), `/settings/skills` (kit/skills.json against the installed pin, the plugins, install commands as text) and `/settings/mcp` (read-only, names only). `/settings/search` (a GET form on every settings page but Models) finds a setting by key, name or description on any settings page and links to its row or section, never showing a value.
+Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects`, `/settings/agents`, `/settings/review` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects, Agents, Review bot and Audit. On Agents and Review bot, a model or effort key, turning `t3_auto_merge` off and starting the boss or planner go through a confirm page (ADR 0010 amendment). A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`. Also built: `/settings/machines` (session cap and memory floors, a label per machine, placement through a confirm step, the `hivemill machine add` checklist), `/settings/skills` (kit/skills.json against the installed pin, the plugins, install commands as text) and `/settings/mcp` (read-only, names only). Machines describes its supported capacity and placement controls; environment variables are not recorded or editable. Connectors / MCP leads with effective session state, and inactive server declarations sit under an Advanced disclosure; enabling them requires a reviewed role-settings and launch-flags change. `/settings/search` (a GET form on every settings page but Models) finds a setting by key, name or description on any settings page and links to its row or section, never showing a value.
 
 
 Every settings page has the same layout:
 
-- The settings sub-nav (General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
+- The settings sub-nav (General & limits, Projects, Machines, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
 - A page header with one line of purpose.
 - Then one or more form-row groups, each with its own Save.
 - Every row carries a policy-source badge.
@@ -422,11 +422,11 @@ Every settings page has the same layout:
 |---|---|---|
 | General & limits | factory label, money caps (per task, per project per day, weekly), usage stops (5-hour, weekly), capacity (sessions, waiting runs, CI jobs), patience timers, housekeeping | *config* (built read-only as `/limits`) |
 | Projects | a table of projects (name, repo, default branch, open runs, cost 7d, state); a project page with its overrides of the factory limits, each badged `project` | *DB*, *config* |
-| Machines & environments | a table of machines (role, slots, harnesses, last seen) with Add and Remove (confirm); per machine: slots, memory floor, environment variables (names only) | *config*, *summary* |
+| Machines | factory session cap and memory floors; per-machine label, mode, readings and placement (confirm); terminal checklist to add a machine; environment variables are not recorded or editable | *config*, *summary* |
 | Agents | the roles (boss, planner, worker, judge): model, harness, effort, concurrency, prompt files, each with its source badge | *config* |
 | Review bot | on/off, which PRs, the rubric file, the auto-merge tier | *config* |
 | Guardrails | the guard rules (blocked commands, paths, privilege words) as a table with on/off, the scrub terms file, the redaction status | *config* |
-| Connectors / MCP | MCP servers as a table (name, transport, scope, state chip), Add (form) and Remove (confirm) | *new* |
+| Connectors / MCP | effective session configuration and role connector settings; declared, inactive servers under Advanced; read-only, with sensitive values omitted | *config*, project files |
 | Skills & plugins | installed skills (name, version, source, pinned commit), Update and Remove | *config* (`kit/skills.json`) |
 | API keys & secrets | names, scope, created, last used, and a masked value. Create shows the value once in a flash; Revoke has a confirm step. Values are never rendered after creation. | *new* |
 | Integrations | GitHub, chat and issue tracker connections, with a state chip and Connect/Disconnect | *new* |

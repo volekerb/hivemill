@@ -295,7 +295,7 @@ type consoleView struct {
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
 	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"models", "Models"}, {"review", "Review bot"},
-		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
+		{"machines", "Machines"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
 		{"keys", "API keys & secrets"}, {"notifications", "Notifications"}, {"audit", "Audit"}}
 }
 
@@ -573,6 +573,9 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 		}
 		own.Rows = append(own.Rows, row)
 	}
+	// Lead with the groups this editor can change. Keep the reference groups and
+	// their anchors available without making them the first editing experience.
+	sort.SliceStable(out, func(i, j int) bool { return !out[i].Reserved && out[j].Reserved })
 	return append(out, own)
 }
 

@@ -1,8 +1,9 @@
 {{define "spend-meter"}}{{$m := .}}<div class="meter">
 <span class="k">{{.Name}}</span>
-<span class="mbar">{{if .Has}}<meter min="0" max="{{.Max}}" low="{{.Low}}" high="{{.High}}" optimum="0" value="{{.Value}}" aria-label="{{.Name}}">{{.Text}}</meter>{{else}}<meter min="0" max="100" value="0" aria-label="{{.Name}}: no reading">no reading</meter>{{end}}{{if .Ticks}}<svg class="mticks" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .Ticks}}<line class="{{if .Stop}}t-stop{{else}}t-new{{end}}" x1="{{.TickX $m}}" y1="0" x2="{{.TickX $m}}" y2="14" vector-effect="non-scaling-stroke"/>{{end}}</svg>{{end}}</span>
+{{if .Has}}<span class="mbar"><meter min="0" max="{{.Max}}" low="{{.Low}}" high="{{.High}}" optimum="0" value="{{.Value}}" aria-label="{{.Name}}">{{.Text}}</meter>{{if .Ticks}}<svg class="mticks" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .Ticks}}<line class="{{if .Stop}}t-stop{{else}}t-new{{end}}" x1="{{.TickX $m}}" y1="0" x2="{{.TickX $m}}" y2="14" vector-effect="non-scaling-stroke"/>{{end}}</svg>{{end}}</span>{{else}}<span class="nobar" aria-hidden="true"></span>{{end}}
 <span class="mv">{{if .Has}}{{.Text}} {{end}}<span class="chip {{.State}}">{{.Word}}</span></span>
 <span class="sub">{{range $i, $t := .Ticks}}{{if $i}} · {{end}}<i class="tk{{if $t.Stop}} stop{{end}}"></i>{{$t.Pct}}% {{$t.Label}}{{end}}{{if .Reset}}{{if .Ticks}} · {{end}}resets {{.Reset}}{{end}}</span>
+{{if not .Has}}<span class="sub">No reading for this window. <a href="/limits">Check usage settings</a> and reload after a Claude session updates usage.</span>{{end}}
 </div>{{end}}
 
 {{define "spend"}}{{with .SpendPg}}

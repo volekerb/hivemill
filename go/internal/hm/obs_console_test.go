@@ -304,11 +304,10 @@ func TestConsoleGetPagesWithoutLogin(t *testing.T) {
 			t.Errorf("%s: a script tag or a style attribute", path)
 		}
 	}
-	for path, entry := range map[string]string{"/settings/limits": `<a href="/limits" class="on" aria-current="page">Limits</a>`,
-		"/settings/projects": `<a href="/settings/projects" class="on" aria-current="page">Projects</a>`,
-		"/settings/audit":    `<a href="/settings/audit" class="on" aria-current="page">Audit</a>`} {
+	for _, path := range []string{"/settings/limits", "/settings/projects", "/settings/audit"} {
+		entry := `<a href="/settings/limits" class="on" aria-current="page">Settings</a>`
 		if code, body := obsGet(t, h, path); code != 200 || !strings.Contains(body, entry) || strings.Count(body, `aria-current="page"`) != 1 {
-			t.Errorf("%s: the sidebar's Settings group marks %s as current", path, entry)
+			t.Errorf("%s: the global Settings entry must be current", path)
 		}
 	}
 }
