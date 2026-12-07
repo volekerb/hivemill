@@ -144,6 +144,10 @@ func (r *Runner) reapRun(run *Run, why string) {
 		}
 		r.reaping.Delete(run.Task)
 	}
+	if len(groups) == 0 && wt == "" { // nothing recorded and no worktree here: no process table scan, no grace
+		done()
+		return
+	}
 	found := reapTargets(run.Task, groups, wt)
 	if len(found) == 0 {
 		done()

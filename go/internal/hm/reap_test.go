@@ -252,3 +252,27 @@ func TestReapTouchGroupsKeepsRecorded(t *testing.T) {
 		t.Fatalf("groups file: %q", b)
 	}
 }
+
+// A run that recorded no group and has no worktree on this machine costs nothing at its end: no process table scan,
+// no grace wait, no event; its empty groups file goes. A runner with no groups files reaps nothing at start.
+func TestReapNothingRecordedReturnsAtOnce(t *testing.T) {
+	r, _ := reapRunner(t)
+	start := time.Now()
+	r.reapEnded("daemon start") // no procs directory yet
+	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := touchGroups(r.procFile("T-0001")); err != nil {
+		t.Fatal(err)
+	}
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("an empty reap took %v", d)
+	}
+	if ev := reapEvents(t, r); len(ev) != 0 {
+		t.Fatalf("events: %v", ev)
+	}
+	if files, _ := filepath.Glob(r.procFile("T-0001") + "*"); len(files) != 0 {
+		t.Fatalf("groups files kept: %v", files)
+	}
+}
