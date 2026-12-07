@@ -37,7 +37,7 @@ func TestRemoteGatesExportRecordedTimeout(t *testing.T) {
 	r, _ := testRunner(t, "")
 	m := newFakeRemote(t, r)
 	m.env = []string{"GATE_TIMEOUT_S=1"}
-	rc, out, _ := r.execProjectGateAt(place{r: r, machine: "w1"}, m.home, `printf '%s' "$GATE_TIMEOUT_S"`, 2*time.Hour, t.TempDir())
+	rc, out, _ := r.execProjectGateAt(place{r: r, machine: "w1"}, nil, m.home, `printf '%s' "$GATE_TIMEOUT_S"`, 2*time.Hour, t.TempDir())
 	if rc != 0 || out != "7200" {
 		t.Fatalf("foreground: %d %q", rc, out)
 	}

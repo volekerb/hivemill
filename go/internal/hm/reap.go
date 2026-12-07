@@ -171,6 +171,8 @@ func (r *Runner) reapRun(run *Run, why string) {
 	}
 	grace := time.Duration(max(0, cfgInt(r.Store, "proc_reap_grace_s"))) * time.Second
 	failed := signalTargets(found, syscall.SIGTERM)
+	cp := *run // the background grace must not read a Run the pass goes on changing
+	run = &cp
 	finish := func() {
 		if r.reapFinish(run, why, groups, wt, found, failed, grace) {
 			release() // the last scan failed: keep the taken files, the next pass scans again
@@ -311,7 +313,7 @@ func lockReap(dir, task string) (func(), bool) {
 		_ = f.Close()
 		return nil, false
 	}
-	return func() { _ = os.Remove(f.Name()); _ = f.Close() }, true // removed while held, then closing releases the lock
+	return func() { _ = f.Close() }, true // closing releases the lock; the file stays, so every process locks one inode
 }
 
 // markedEnv reports whether an environment (one entry per element) carries the marker of a run of task.

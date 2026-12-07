@@ -738,7 +738,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	} else if rec.Tier == "T0" {
 		rec.Checks["affected"] = "n/a: docs only (T0)"
 	} else if cmd != "" {
-		ok, note = r.runProjectGateAt(at, wt, cmd, limit, logdir)
+		ok, note = r.runProjectGateAt(at, run, wt, cmd, limit, logdir)
 		add("affected", ok, note)
 	} else {
 		bin := ""
