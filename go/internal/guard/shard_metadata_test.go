@@ -1,19 +1,18 @@
 package guard
 
 import (
-	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
-// Keep legacy-suite metadata readable until the last consumer (ci/shard.py) is retired.
-// The Python tests/ tree is gone (T-2274), so the file must stay an empty object: any entry would name a deleted module.
-// This also catches a malformed file (for example a trailing comma).
+// The legacy shard metadata had no consumer left once the Python tests/ tree and ci/shard.py were retired (T-2274),
+// so the file is deleted: it must not come back, since any entry would name a deleted module.
 func TestLegacyShardTimingMetadata(t *testing.T) {
-	var timings map[string]float64
-	if err := json.Unmarshal([]byte(roleAsset(t, "ci/shard_timings.json")), &timings); err != nil {
-		t.Fatal(err)
-	}
-	if timings == nil || len(timings) != 0 {
-		t.Fatalf("ci/shard_timings.json must be {} now that tests/ is deleted, got %v", timings)
+	_, err := os.Stat(filepath.Join(g2RepoRoot(t), "ci/shard_timings.json"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ci/shard_timings.json must not exist now that tests/ is deleted, stat err: %v", err)
 	}
 }

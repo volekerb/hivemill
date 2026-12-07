@@ -1915,3 +1915,23 @@ stop pinning them: `TestG2UvWrapperRealFilesExist` in
 `go/internal/guard/g2b_test.go` stats `ci/affected.py`, and
 `TestLegacyShardTimingMetadata` reads `ci/shard_timings.json`. Changing those
 tests is guard scope, an owner edit.
+
+## Retired `ci/affected.py` and `ci/shard_timings.json` (T-2327)
+
+T-2327 deleted both files. `hivemill affected` (`go/cmd/hivemill/standalone.go`,
+`go/internal/citools/affected`) replaces `ci/affected.py`. With the owner's
+consent, the guard tests that pinned them were swapped one for one:
+
+- `TestG2UvWrapperRealFilesExist` stats `go/cmd/hivemill/standalone.go` in
+  place of `ci/affected.py`.
+- `TestG2UvWrapperCoderRealFileArgumentsAllowed` runs the same `uv run python3
+  <file> --help` case on a `.py` file the test writes into a temporary directory.
+- `TestLegacyShardTimingMetadata` now requires that `ci/shard_timings.json` does
+  not exist, where it used to require `{}`.
+
+Command strings that name `ci/affected.py` in guard tests, the guard corpus and
+`go/internal/citools` tests are classifier input, not file reads, and stay. The
+paused `bin/factory_cli.py` still names `ci/affected.py`: its pre-check reports
+n/a when `origin/main` has no such file, and its fast gate command
+(`gate_fast_projects`) compiles the file by path, so that mode fails until
+`bin/` is deleted.

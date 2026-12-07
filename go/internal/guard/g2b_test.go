@@ -1029,7 +1029,7 @@ func TestG2UvWrapperAllowedForNoPushRoles(t *testing.T) {
 
 func TestG2UvWrapperRealFilesExist(t *testing.T) {
 	root := g2RepoRoot(t)
-	for _, rel := range []string{"ci/affected.py", "go/internal/guard/uvcheck.go", "roles/hooks/worker-guard", "go/cmd/worker-guard/main.go"} {
+	for _, rel := range []string{"go/cmd/hivemill/standalone.go", "go/internal/guard/uvcheck.go", "roles/hooks/worker-guard", "go/cmd/worker-guard/main.go"} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Errorf("%s: %v", rel, err)
 		}
@@ -1141,7 +1141,11 @@ func TestG2UvWrapperCoderDataWordsMatchBareCommand(t *testing.T) {
 func TestG2UvWrapperCoderRealFileArgumentsAllowed(t *testing.T) {
 	c := g2bNewUvCoder(t)
 	root := g2RepoRoot(t)
-	for _, cmd := range []string{"uv run python3 " + root + "/ci/affected.py --help",
+	script := filepath.Join(t.TempDir(), "affected.py")
+	if err := os.WriteFile(script, []byte("print('ok')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"uv run python3 " + script + " --help",
 		"uv run pytest " + root + "/tests/test_worker_guard_uv_wrapper.py -q",
 		"uvx ruff check " + root + "/roles/hooks/worker-guard.py", "uv run mypy " + root + "/bin/factory"} {
 		g2WantExit(t, cmd, c.run(cmd), 0)
