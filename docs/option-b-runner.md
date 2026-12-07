@@ -180,6 +180,7 @@ hivemill task lint T-1234           # spec gate
 hivemill run T-1234                 # start one task (or advance it when it already runs)
 hivemill run                        # one pass: advance every run, revert check, start ready tasks (config projects)
 hivemill run status                 # one line per run
+hivemill run status --peers         # what other runners have open (below); --json for JSON
 hivemill run stop T-1234            # close its terminals, back to todo
 hivemill task retry T-1234          # start a failed or stopped run again, on its branch and PR
 hivemill gate T-1234                # run the gate checks now, print them
@@ -203,6 +204,12 @@ An answer to an owner question given from inside a Claude Code session without `
 
 Agents other than the director, the boss and the planner may only run `task lint`, `task list`, `task show`, `report` and `health` (the planner: see [hivemill-planner.md](hivemill-planner.md)), and a task session `pr create|ready` for its own task; hooks identify their session by `FACTORY_AGENT`. Each pass makes at most one gh read per active run.
 
+### Other runners
+
+`hivemill run status --peers [--json]` shows what the runners listed in `obs_peers` have open, so the planner can check there before asking the owner. A peer that never answered is `Factory N`, the Nth `obs_peers` entry. For each peer it prints the label, reachable or the error, the run counts, the planner state with its pending wake reasons, and the open questions, held, failed and stuck rows with their text. It only reads the peer's `/api/obs/v1/summary` and changes nothing on either side.
+
+It needs the other runner's obs page reachable from this machine, with `obs_peers` set to its URL. Opening an obs port between machines, or a tunnel, is an owner decision. With no peer configured or reachable the command just says so.
+
 ## Standalone install (no old factory CLI)
 
 The runner needs neither the Python `factory` CLI nor a repo checkout:
@@ -215,6 +222,8 @@ hivemill goal new --project www --title '...' [--criteria-file F]
 hivemill task add --goal G-001 --title '...' --spec-file spec.md --acceptance-file acc.md [--draft]
 hivemill config projects www         # only now does a plain pass dispatch from it
 ```
+
+Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
 
 - `init` creates `db/factory.db` with the tables the runner reads and writes (`projects`, `goals`, `tasks`, `config`, `agents`, `verdicts`, `events`, `owner_alert_feed`, with the factory schema's columns) and the `hm_*` tables, plus `state/hivemill/*`, `worktrees` and `logs`. Every statement is `CREATE ... IF NOT EXISTS`: on a factory home it changes nothing, and it never sets `user_version`. Run it again at any time.
 - The role prompts, settings templates, the launchd plists and the obs unit are built into the binary (`go/internal/hm/assets`, a copy of `roles/hivemill/*`, `launchd/hivemill.*.plist.in` and `systemd/hivemill-obs.service`). A home that has its own `roles/hivemill/<file>` (a repo checkout) uses that file. After changing one of the repo files, run `cd go && go generate ./internal/hm`; `TestAssetsMatchTheRepo` fails until the copy matches.

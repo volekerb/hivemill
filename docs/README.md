@@ -14,6 +14,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [hivemill-planner.md](hivemill-planner.md): the `hivemill` planner session (keeps ready queues full), the owner queue (`hivemill ask`), wakes, starvation alerts and the morning digest.
 - [hivemill-observability.md](hivemill-observability.md): `hivemill obs` (read-only local page: portfolio, project, goal, task, session), `obs pull` from other machines, and the OpenTelemetry export of tasks as traces.
 - [design/obs-ui.md](design/obs-ui.md): the design direction for the `hivemill obs` pages: tokens, per-page rules, states and accessibility.
+- [design/obs-task-decisions.md](design/obs-task-decisions.md): task-local owner questions, guarded answers and approvals, and recorded decision outcomes.
 - [design/obs-ui-audit.md](design/obs-ui-audit.md): the December 2026 design audit of the `hivemill obs` pages that the v2 design system answers.
 - [design/obs-gap-list.md](design/obs-gap-list.md): what a reference team dashboard for coding agents has that the `hivemill obs` console lacks, by audience and wave.
 - [design/multi-factory.md](design/multi-factory.md): the UX and tech design for several factories: each factory's own UI, the hub over all of them, and the overview in the Herdr app.
@@ -21,6 +22,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
 - [mac-mini-deploy.md](mac-mini-deploy.md): runbook to deploy `hivemill` on the mac mini (darwin/arm64) and add the iOS app project (T-2054).
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
+- [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 

@@ -157,3 +157,37 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 	}
 	return pn
 }
+
+// The compact board spends lane width on work; all stages remain available as a
+// comparison view and empty stages retain their status in one disclosure.
+func (p *obsPage) BoardAll() bool { return p.Sel.Get("view") == "all" }
+
+func (p *obsPage) BoardColumns() []BoardColumn {
+	var out []BoardColumn
+	for _, col := range p.BoardPg.Columns {
+		if p.BoardAll() || col.Count > 0 {
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+func (p *obsPage) BoardEmpty() []BoardColumn {
+	if p.BoardAll() {
+		return nil
+	}
+	var out []BoardColumn
+	for _, col := range p.BoardPg.Columns {
+		if col.Count == 0 {
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+func (p *obsPage) BoardQ(kv ...string) string {
+	if p.BoardAll() {
+		kv = append([]string{"view", "all"}, kv...)
+	}
+	return p.Q("/board", kv...)
+}

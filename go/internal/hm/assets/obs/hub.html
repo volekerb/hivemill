@@ -1,5 +1,5 @@
 {{define "hub"}}{{with .HubPg}}
-<p class="summary">{{.NeedsCount}} need{{if eq .NeedsCount 1}}s{{end}} you, over {{len .Rows}} factor{{if eq (len .Rows) 1}}y{{else}}ies{{end}}. <a href="#factories">Factories</a></p>
+<p class="summary">{{.NeedsCount}} need{{if eq .NeedsCount 1}}s{{end}} you, over {{len .Rows}} factor{{if eq (len .Rows) 1}}y{{else}}ies{{end}}.{{with .LeftOut}} <span class="warn">{{.}}: the count leaves out their old numbers.</span>{{end}} <a href="#factories">Factories</a></p>
 <h2 id="needs">Needs you</h2>
 {{if .Needs}}<div class="scroll" tabindex="0" role="region" aria-label="Needs you"><table>
 <tr><th scope="col">kind</th><th scope="col">factory</th><th scope="col">task</th><th scope="col">what</th><th scope="col" class="num">for</th><th scope="col">go to</th></tr>
@@ -23,9 +23,9 @@
   <td class="num"><a href="{{peerHref $b "/spend"}}">{{.Spend.UsageRead.Cost .Spend.TodayUSD}}</a></td><td class="num">{{.Spend.UsageRead.Cost .Spend.WeekUSD}}</td>
   <td>{{if .Budget.WeeklyCapUSD}}{{.Spend.UsageRead.Cost .Spend.WeekUSD}} of ${{fp .Budget.WeeklyCapUSD}} a week{{else}}<span class="muted">no $ cap</span>{{end}}{{if .Budget.Usage7dPct}}, 7-day usage {{fp .Budget.Usage7dPct}}% of {{.Budget.Usage7dCapPct}}%{{end}}</td>
   <td><a href="{{peerHref $b "/machines"}}">{{len .Machines}}</a>{{end}}{{if .Down}}, <span class="bad">{{.Down}} down</span>{{end}}</td>
-  <td>{{if .Note}}<span class="{{if eq .State "stale"}}warn{{else}}bad{{end}}">{{.Note}}</span>{{else}}fresh{{end}}</td>
+  <td>{{if eq .State ""}}{{.Note}}{{else}}<span class="{{if eq .State "stale"}}warn{{else}}bad{{end}}">{{.Note}}</span>{{end}}</td>
 </tr>{{else}}<tr><td>{{.Label}}</td><td colspan="12" class="bad">{{.Note}}</td></tr>{{end}}
 {{else}}<tr><td colspan="13" class="muted">no factory listed: set <code>obs_peers</code></td></tr>{{end}}
 </table></div>
-<p class="muted">Each factory computes its own numbers; this page lays them side by side and links into each factory's own pages. Working is building, in the gate or with the judge. A stale row keeps its last numbers.</p>
+<p class="muted">Each factory computes its own numbers; this page lays them side by side and links into each factory's own pages. Working is building, in the gate or with the judge. The data column says how old each answer is. This page shows the last answers and never waits for a factory: one that is being asked again says refreshing, and reloading shows its new answer. A stale or failed row keeps its last numbers, and they are not counted in the totals.</p>
 {{end}}{{end}}
