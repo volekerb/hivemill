@@ -89,7 +89,7 @@ func TestReapRunEndKillsGroupAndSetsidLeavesForeign(t *testing.T) {
 	run := &Run{Task: "T-0001", Round: 1, Worktree: wt, State: Failed}
 	_ = os.MkdirAll(r.procDir(), 0o700)
 	for _, pid := range []int{group.cmd.Process.Pid, foreign.cmd.Process.Pid} {
-		if err := recordGroup(r.procFile(run.Task), pid); err != nil {
+		if err := recordGroup(r.procFile(run.Task), pid, runMarker(run)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -119,7 +119,7 @@ func TestReapHeldRunKeepsProcesses(t *testing.T) {
 	wt := t.TempDir()
 	p := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, marked("T-0001"))
 	_ = os.MkdirAll(r.procDir(), 0o700)
-	_ = recordGroup(r.procFile("T-0001"), p.cmd.Process.Pid)
+	_ = recordGroup(r.procFile("T-0001"), p.cmd.Process.Pid, "T-0001/1")
 	for _, st := range []string{Held, Working, Judged} {
 		r.reapRun(&Run{Task: "T-0001", Round: 1, Worktree: wt, State: st}, "ended")
 	}
@@ -143,8 +143,8 @@ func TestReapDaemonStartReapsFinishedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.MkdirAll(r.procDir(), 0o700)
-	_ = recordGroup(r.procFile("T-0001"), done.cmd.Process.Pid)
-	_ = recordGroup(r.procFile("T-0002"), live.cmd.Process.Pid)
+	_ = recordGroup(r.procFile("T-0001"), done.cmd.Process.Pid, "T-0001/1")
+	_ = recordGroup(r.procFile("T-0002"), live.cmd.Process.Pid, "T-0002/1")
 	r.reapEnded("daemon start")
 	if !done.ended(5 * time.Second) {
 		t.Fatal("the finished run's group still runs")
@@ -194,7 +194,7 @@ func TestReapMarkEnvReplacesInherited(t *testing.T) {
 	if strings.Contains(got, "T-9") || !strings.Contains(got, runMarkerVar+"=T-0003/4") || !strings.Contains(got, r.procFile("T-0003")) {
 		t.Fatalf("env: %v", env)
 	}
-	if markedEnv([]string{runMarkerVar + "=T-00031/1"}, "T-0003") || !markedEnv(env, "T-0003") {
+	if markedEnv([]string{runMarkerVar + "=T-00031/4"}, "T-0003/4") || markedEnv(env, "T-0003/1") || !markedEnv(env, "T-0003/4") {
 		t.Fatal("markedEnv")
 	}
 }
@@ -217,7 +217,7 @@ func TestReapDaemonGraceInBackground(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); <-stubborn.done })
 	time.Sleep(100 * time.Millisecond) // the trap is set before sleep runs
 	_ = os.MkdirAll(r.procDir(), 0o700)
-	_ = recordGroup(r.procFile("T-0001"), cmd.Process.Pid)
+	_ = recordGroup(r.procFile("T-0001"), cmd.Process.Pid, "T-0001/1")
 	start := time.Now()
 	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
 	if d := time.Since(start); d > 700*time.Millisecond {
@@ -242,13 +242,13 @@ func TestReapDaemonGraceInBackground(t *testing.T) {
 func TestReapTouchGroupsKeepsRecorded(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "procs", "T-0001.groups")
 	_ = os.MkdirAll(filepath.Dir(file), 0o700)
-	if err := recordGroup(file, 4242); err != nil {
+	if err := recordGroup(file, 99999999, "T-0001/1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := touchGroups(file); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(file); string(b) != "4242\n" {
+	if b, _ := os.ReadFile(file); string(b) != "99999999 - T-0001/1\n" {
 		t.Fatalf("groups file: %q", b)
 	}
 }
@@ -282,7 +282,7 @@ func TestReapLockedByOtherProcessKeepsGroups(t *testing.T) {
 	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := recordGroup(r.procFile("T-0001"), 999999); err != nil {
+	if err := recordGroup(r.procFile("T-0001"), 999999, "T-0001/1"); err != nil {
 		t.Fatal(err)
 	}
 	unlock, ok := lockReap(r.procDir(), "T-0001") // another process reaping the task holds its lock
@@ -323,5 +323,102 @@ func TestReapOwnerMergeHoldKeepsProcesses(t *testing.T) {
 		FailReason: "merge blocked: tier T3 is above T2; the owner merges"}, "failed")
 	if p.ended(300 * time.Millisecond) {
 		t.Fatal("a run held for the owner's merge lost its process")
+	}
+}
+
+func markedAs(marker string) []string { return append(os.Environ(), runMarkerVar+"="+marker) }
+
+// The reap of T-23 round 1 signals only the processes of exactly that run: not T-230 (a task id with T-23 as prefix),
+// not round 2 of T-23, even in the same worktree and even when their group is recorded in T-23's groups file. The group
+// of round 2 is put back for that round's own reap.
+func TestReapExactTaskRound(t *testing.T) {
+	r, _ := reapRunner(t)
+	wt := t.TempDir()
+	own := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-23/1"))
+	prefix := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-230/1"))
+	later := startFake(t, wt, &syscall.SysProcAttr{Setpgid: true}, markedAs("T-23/2"))
+	other := startFake(t, wt, &syscall.SysProcAttr{Setsid: true}, markedAs("T-230/1"))
+	_ = os.MkdirAll(r.procDir(), 0o700)
+	for _, g := range []struct {
+		pid    int
+		marker string
+	}{{own.cmd.Process.Pid, "T-23/1"}, {prefix.cmd.Process.Pid, "T-23/1"}, {later.cmd.Process.Pid, "T-23/2"}} {
+		if err := recordGroup(r.procFile("T-23"), g.pid, g.marker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = recordGroup(r.procFile("T-230"), other.cmd.Process.Pid, "T-230/1")
+	r.reapRun(&Run{Task: "T-23", Round: 1, Worktree: wt, State: Failed}, "failed")
+	if !own.ended(5 * time.Second) {
+		t.Fatal("the process of T-23 round 1 still runs")
+	}
+	if prefix.ended(300*time.Millisecond) || later.ended(0) || other.ended(0) {
+		t.Fatal("the reap of T-23 round 1 signalled T-230 or T-23 round 2")
+	}
+	ev := reapEvents(t, r)
+	if len(ev) != 1 || !strings.Contains(ev[0], `"pids":[`+strconv.Itoa(own.cmd.Process.Pid)+`]`) {
+		t.Fatalf("run.reaped events: %v", ev)
+	}
+	b, _ := os.ReadFile(r.procFile("T-23"))
+	if f := strings.Fields(string(b)); len(f) != 3 || f[0] != strconv.Itoa(later.cmd.Process.Pid) || f[2] != "T-23/2" {
+		t.Fatalf("round 2's group not put back: %q", b)
+	}
+	if b, _ := os.ReadFile(r.procFile("T-230")); !strings.Contains(string(b), "T-230/1") {
+		t.Fatalf("T-230's groups file touched: %q", b)
+	}
+	for _, c := range []struct {
+		env, marker string
+		want        bool
+	}{{"T-23/1", "T-23/1", true}, {"T-230/1", "T-23/1", false}, {"T-23/12", "T-23/1", false}, {"T-23/2", "T-23/1", false},
+		{"T-23/1x", "T-23/1", false}, {"T-23", "T-23", false}} {
+		if got := markedEnv([]string{runMarkerVar + "=" + c.env}, c.marker); got != c.want {
+			t.Errorf("markedEnv(%s, %s) = %v", c.env, c.marker, got)
+		}
+	}
+}
+
+// Right before a signal the target's start time and marker are read again: a pid that names another process than the
+// one found (reused between scan and signal), or a process whose marker is not the run's, is skipped and named; a
+// recorded group whose leader has another start time is skipped by the reap and named in run.reaped.
+func TestReapRechecksIdentity(t *testing.T) {
+	p := startFake(t, t.TempDir(), &syscall.SysProcAttr{Setpgid: true}, markedAs("T-0001/1"))
+	pid := p.cmd.Process.Pid
+	start, err := procStart(pid)
+	if err != nil || start == "" {
+		t.Fatalf("procStart: %q %v", start, err)
+	}
+	for _, tg := range []target{
+		{how: "group", marker: "T-0001/1", start: start + "0"}, // the found process had another start time
+		{how: "group", marker: "T-0001/1", start: ""},          // unknown start: fail closed
+		{how: "group", marker: "T-0002/1", start: start},       // another run's process
+	} {
+		failed, skipped := signalTargets(map[int]target{pid: tg}, syscall.SIGTERM)
+		if len(failed) != 0 || len(skipped) != 1 || !strings.HasPrefix(skipped[0], strconv.Itoa(pid)+": ") {
+			t.Fatalf("%+v: failed %v skipped %v", tg, failed, skipped)
+		}
+	}
+	if p.ended(300 * time.Millisecond) {
+		t.Fatal("a process whose identity changed was signalled")
+	}
+	if _, err := procStart(99999999); err != errProcGone {
+		t.Fatalf("procStart of no process: %v", err)
+	}
+
+	r, _ := reapRunner(t)
+	_ = os.MkdirAll(r.procDir(), 0o700)
+	if err := os.WriteFile(r.procFile("T-0001"), []byte(strconv.Itoa(pid)+" "+start+"0 T-0001/1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.reapRun(&Run{Task: "T-0001", Round: 1, State: Failed, Machine: "-"}, "failed")
+	if p.ended(300 * time.Millisecond) {
+		t.Fatal("a recorded group whose leader start changed was signalled")
+	}
+	if ev := reapEvents(t, r); len(ev) != 1 || !strings.Contains(ev[0], "id reused") || !strings.Contains(ev[0], `"pids":[]`) {
+		t.Fatalf("run.reaped events: %v", ev)
+	}
+
+	failed, skipped := signalTargets(map[int]target{pid: {how: "group", marker: "T-0001/1", start: start}}, syscall.SIGTERM)
+	if len(failed) != 0 || len(skipped) != 0 || !p.ended(5*time.Second) {
+		t.Fatalf("the unchanged process was not signalled: failed %v skipped %v", failed, skipped)
 	}
 }

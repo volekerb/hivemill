@@ -5,6 +5,8 @@ package hm
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +22,7 @@ func listProcs() ([]procInfo, error) {
 	if runtime.GOOS == "linux" {
 		return listProcfs()
 	}
-	out, err := psOut("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=")
+	out, err := psOut("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=")
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +36,60 @@ func listProcs() ([]procInfo, error) {
 		ppid, e2 := strconv.Atoi(f[1])
 		pgid, e3 := strconv.Atoi(f[2])
 		if e1 == nil && e2 == nil && e3 == nil {
-			procs = append(procs, procInfo{pid: pid, ppid: ppid, pgid: pgid, zombie: strings.HasPrefix(f[3], "Z")})
+			procs = append(procs, procInfo{pid: pid, ppid: ppid, pgid: pgid, zombie: strings.HasPrefix(f[3], "Z"), start: lstart(f[4:])})
 		}
 	}
 	return procs, nil
+}
+
+// lstart joins the fields of ps's lstart column into one token ("" when there are none).
+func lstart(f []string) string { return strings.Join(f, "_") }
+
+// procStart reads the start time of pid: /proc/<pid>/stat starttime (clock ticks since boot) on linux, ps lstart
+// elsewhere. It returns errProcGone when no such process exists.
+func procStart(pid int) (string, error) {
+	if pid <= 0 {
+		return "", errProcGone
+	}
+	if runtime.GOOS == "linux" {
+		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		if os.IsNotExist(err) {
+			return "", errProcGone
+		}
+		if err != nil {
+			return "", err
+		}
+		if st := statStart(b); st != "" {
+			return st, nil
+		}
+		return "", fmt.Errorf("/proc/%d/stat: no start time", pid)
+	}
+	out, err := psOut("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
+	st := lstart(strings.Fields(out))
+	if st == "" {
+		var ee *exec.ExitError
+		if err == nil || errors.As(err, &ee) { // ps exits 1 and prints nothing for a pid it does not find
+			return "", errProcGone
+		}
+		return "", err
+	}
+	return st, nil
+}
+
+// statStart is field 22 (starttime) of a /proc/<pid>/stat line, "" when it cannot be parsed.
+func statStart(b []byte) string {
+	i := bytes.LastIndexByte(b, ')') // comm may hold spaces and parentheses
+	if i < 0 {
+		return ""
+	}
+	f := strings.Fields(string(b[i+1:])) // f[0] is field 3 (state)
+	if len(f) < 20 {
+		return ""
+	}
+	if _, err := strconv.ParseUint(f[19], 10, 64); err != nil {
+		return ""
+	}
+	return f[19]
 }
 
 func listProcfs() ([]procInfo, error) {
@@ -67,7 +119,7 @@ func listProcfs() ([]procInfo, error) {
 		ppid, e1 := strconv.Atoi(f[1])
 		pgid, e2 := strconv.Atoi(f[2])
 		if e1 == nil && e2 == nil {
-			procs = append(procs, procInfo{pid: pid, ppid: ppid, pgid: pgid, zombie: f[0] == "Z" || f[0] == "X"})
+			procs = append(procs, procInfo{pid: pid, ppid: ppid, pgid: pgid, zombie: f[0] == "Z" || f[0] == "X", start: statStart(b)})
 		}
 	}
 	return procs, nil
@@ -98,11 +150,12 @@ func procCwds(procs []procInfo) map[int]string {
 	return out
 }
 
-// procMarked reports whether pid carries the marker of a run of task in its environment.
-func procMarked(pid int, task string) bool {
+// procMarked reports whether pid carries exactly the run marker <task>/<round> in its environment; false when it
+// cannot be read.
+func procMarked(pid int, marker string) bool {
 	if runtime.GOOS == "linux" {
 		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
-		return err == nil && markedEnv(strings.Split(string(b), "\x00"), task)
+		return err == nil && markedEnv(strings.Split(string(b), "\x00"), marker)
 	}
 	// ps -E appends the environment to the command line: read both and keep what follows the command
 	cmdline, err := psOut("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid))
@@ -112,7 +165,7 @@ func procMarked(pid int, task string) bool {
 	withEnv, err := psOut("ps", "-ww", "-E", "-o", "command=", "-p", strconv.Itoa(pid))
 	cmdline, withEnv = strings.TrimRight(cmdline, "\n"), strings.TrimRight(withEnv, "\n")
 	envText, ok := strings.CutPrefix(withEnv, cmdline)
-	return err == nil && ok && markedEnv(strings.Fields(envText), task)
+	return err == nil && ok && markedEnv(strings.Fields(envText), marker)
 }
 
 func psOut(argv ...string) (string, error) {

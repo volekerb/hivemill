@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,8 +16,10 @@ import (
 // carries HIVEMILL_RUN=<task>/<round>; where the runner execs it, it has its own process group, and that group id is
 // appended to state/hivemill/procs/<task>.groups. When the run ends (merged, failed, cancelled; held keeps them until
 // the run ends), the runner signals the recorded groups and the processes whose cwd is inside the run's worktree: SIGTERM,
-// proc_reap_grace_s, then SIGKILL. A process is signalled only when it carries the run's marker, so a reused pid or a
-// foreign process with the same name, cwd or group is left alone, and never the runner itself or its ancestors.
+// proc_reap_grace_s, then SIGKILL. A process is signalled only when it carries the exact marker of the run (a recorded
+// group: of the run that recorded it), and right before each signal its start time and marker are read again, so a
+// reused pid or a foreign process with the same name, cwd or group is left alone, and never the runner itself or its
+// ancestors.
 
 const (
 	runMarkerVar = "HIVEMILL_RUN"        // <task>/<round> of the run that started the process
@@ -25,6 +28,19 @@ const (
 )
 
 func runMarker(run *Run) string { return fmt.Sprintf("%s/%d", run.Task, run.Round) }
+
+// parseMarker splits a HIVEMILL_RUN value into its task and round.
+func parseMarker(v string) (task string, round int, ok bool) {
+	i := strings.LastIndexByte(v, '/')
+	if i <= 0 || strings.ContainsAny(v, " \t\n") {
+		return "", 0, false
+	}
+	round, err := strconv.Atoi(v[i+1:])
+	if err != nil || round < 0 || strconv.Itoa(round) != v[i+1:] {
+		return "", 0, false
+	}
+	return v[:i], round, true
+}
 
 func (r *Runner) procDir() string { return filepath.Join(r.Env.StateDir(), "procs") }
 
@@ -44,19 +60,50 @@ func (r *Runner) markEnv(run *Run, env []string) []string {
 	return append(out, runMarkerVar+"="+runMarker(run), runGroupsVar+"="+r.procFile(run.Task))
 }
 
-// recordGroup appends a started process group id to a run's groups file. Each line is one short write, so processes
-// that record at the same time (the daemon and a gate hook) do not mix their lines.
-func recordGroup(file string, pgid int) error {
-	if pgid <= 1 {
+// recordGroup appends a started process group to a run's groups file: "<pgid> <leader start> <task>/<round>", the start
+// "-" when it could not be read. Each line is one short write, so processes that record at the same time (the daemon and
+// a gate hook) do not mix their lines.
+func recordGroup(file string, pgid int, marker string) error {
+	if _, _, ok := parseMarker(marker); pgid <= 1 || !ok {
 		return nil
 	}
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
+	start, err := procStart(pgid)
+	if err != nil || start == "" {
+		start = "-"
 	}
-	defer f.Close()
-	_, err = f.WriteString(strconv.Itoa(pgid) + "\n")
-	return err
+	return putBackGroup(file, pgid, groupRec{start: start, marker: marker})
+}
+
+// groupRec is one recorded group: its leader's start time ("" = unknown) and the marker of the run that recorded it.
+type groupRec struct{ start, marker string }
+
+// readGroups parses groups files. A line from an older binary (the pgid alone) belongs to legacy, the run being reaped.
+func readGroups(files []string, legacy string) map[int]groupRec {
+	groups := map[int]groupRec{}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, line := range strings.Split(string(b), "\n") {
+			fs := strings.Fields(line)
+			if len(fs) == 0 {
+				continue
+			}
+			n, err := strconv.Atoi(fs[0])
+			if err != nil || n <= 1 {
+				continue
+			}
+			switch len(fs) {
+			case 1:
+				groups[n] = groupRec{marker: legacy}
+			case 3:
+				g := groupRec{start: fs[1], marker: fs[2]}
+				if g.start == "-" {
+					g.start = ""
+				}
+				groups[n] = g
+			}
+		}
+	}
+	return groups
 }
 
 // touchGroups creates an empty groups file, or leaves an existing one as it is.
@@ -68,14 +115,20 @@ func touchGroups(file string) error {
 	return f.Close()
 }
 
-// recordGroupFromEnv records pgid when env names a groups file (markEnv). Only a file named <task>.groups in a procs
-// directory is written to.
+// recordGroupFromEnv records pgid when env names a groups file and a run marker (markEnv). Only a file named
+// <task>.groups in a procs directory, for the task of the marker, is written to.
 func recordGroupFromEnv(env []string, pgid int) {
+	marker, file := "", ""
 	for _, kv := range env {
-		file, ok := strings.CutPrefix(kv, runGroupsVar+"=")
-		if ok && filepath.IsAbs(file) && strings.HasSuffix(file, groupsExt) && filepath.Base(filepath.Dir(file)) == "procs" {
-			_ = recordGroup(file, pgid)
+		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok {
+			marker = v
+		} else if v, ok := strings.CutPrefix(kv, runGroupsVar+"="); ok {
+			file = v
 		}
+	}
+	task, _, ok := parseMarker(marker)
+	if ok && filepath.IsAbs(file) && filepath.Base(file) == task+groupsExt && filepath.Base(filepath.Dir(file)) == "procs" {
+		_ = recordGroup(file, pgid, marker)
 	}
 }
 
@@ -98,8 +151,8 @@ func (r *Runner) reapEnded(why string) {
 		if err != nil {
 			continue // unknown: never reap on a failed read
 		}
-		if run == nil { // the run row is gone: only the recorded groups, still checked for the marker
-			run = &Run{Task: task, State: Cancelled, Machine: "-"}
+		if run == nil { // the run row is gone: only the recorded groups, each for the marker it was recorded with
+			run = &Run{Task: task, Round: -1, State: Cancelled, Machine: "-"} // round -1: every recorded round is over
 		}
 		r.reapRun(run, why)
 	}
@@ -110,8 +163,10 @@ func (r *Runner) reapEnded(why string) {
 //
 // The groups file is first renamed to <task>.groups.<n>.reaping: a group recorded while the reap runs (a gate hook, a
 // CI job starting) lands in a new <task>.groups, which the next pass reaps; a taken file left by a crash is reaped
-// with it. In the daemon the grace runs in the background, so a process that ignores SIGTERM never holds up a pass;
-// a command run by hand waits it out.
+// with it. Each recorded group is reaped only for the marker it was recorded with: a group of an earlier round of the
+// task (that round is over) with that round's marker, a group of a later round is put back, and a line of another task
+// is dropped. The worktree scan matches only the run's own marker. In the daemon the grace runs in the background, so a
+// process that ignores SIGTERM never holds up a pass; a command run by hand waits it out.
 func (r *Runner) reapRun(run *Run, why string) {
 	if run == nil || run.Task == "" || !reapable(run) {
 		return
@@ -142,16 +197,23 @@ func (r *Runner) reapRun(run *Run, why string) {
 		release()
 		return
 	}
-	groups := map[int]bool{}
-	for _, f := range taken {
-		b, _ := os.ReadFile(f)
-		for _, line := range strings.Fields(string(b)) {
-			if n, err := strconv.Atoi(line); err == nil && n > 1 {
-				groups[n] = true
-			}
+	marker := runMarker(run)
+	groups, skipped, later := map[int]groupRec{}, []string{}, map[int]groupRec{}
+	for pgid, g := range readGroups(taken, marker) {
+		task, round, ok := parseMarker(g.marker)
+		switch {
+		case !ok || task != run.Task:
+			skipped = append(skipped, fmt.Sprintf("group %d: marker %q is not of %s", pgid, g.marker, run.Task))
+		case run.Round >= 0 && round > run.Round: // a round after this one: its own end reaps it
+			later[pgid] = g
+		default:
+			groups[pgid] = g
 		}
 	}
 	done := func() {
+		for pgid, g := range later {
+			_ = putBackGroup(file, pgid, g)
+		}
 		for _, f := range taken {
 			_ = os.Remove(f)
 		}
@@ -161,27 +223,29 @@ func (r *Runner) reapRun(run *Run, why string) {
 		done()
 		return
 	}
-	found, err := reapTargets(run.Task, groups, wt)
+	found, scanSkipped, err := reapTargets(groups, marker, wt)
 	if err != nil { // the process table could not be read: keep the taken files, the next pass scans again
 		release()
 		return
 	}
-	if len(found) == 0 {
+	skipped = append(skipped, scanSkipped...)
+	if len(found) == 0 && len(skipped) == 0 {
 		done()
 		return
 	}
 	grace := time.Duration(max(0, cfgInt(r.Store, "proc_reap_grace_s"))) * time.Second
-	failed := signalTargets(found, syscall.SIGTERM)
+	failed, sigSkipped := signalTargets(found, syscall.SIGTERM)
+	skipped = append(skipped, sigSkipped...)
 	cp := *run // the background grace must not read a Run the pass goes on changing
 	run = &cp
 	finish := func() {
-		if r.reapFinish(run, why, groups, wt, found, failed, grace) {
+		if r.reapFinish(run, why, groups, wt, found, failed, skipped, grace) {
 			release() // the last scan failed: keep the taken files, the next pass scans again
 			return
 		}
 		done()
 	}
-	if r.inDaemon {
+	if r.inDaemon && len(found) > 0 {
 		r.reapWG.Add(1)
 		go func() { defer r.reapWG.Done(); finish() }()
 		return
@@ -189,31 +253,61 @@ func (r *Runner) reapRun(run *Run, why string) {
 	finish()
 }
 
+// putBackGroup records a taken group again, as it was recorded.
+func putBackGroup(file string, pgid int, g groupRec) error {
+	start := g.start
+	if start == "" {
+		start = "-"
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "%d %s %s\n", pgid, start, g.marker)
+	return err
+}
+
 // reapFinish waits up to grace for the SIGTERMed targets to end, sends SIGTERM to a marked process that appeared
 // meanwhile in a recorded group (a child forked on the way out), SIGKILLs what is left and logs run.reaped. A new process
 // that matches by cwd alone is left alone: it may belong to a new attempt of the task in the same worktree. It reports
 // whether the last scan failed: nothing got SIGKILL then, so the caller keeps the groups for the next pass.
-func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string, found map[int]string, failed []string, grace time.Duration) (lastFailed bool) {
-	var left map[int]string
+func (r *Runner) reapFinish(run *Run, why string, groups map[int]groupRec, wt string, found map[int]target, failed, skipped []string, grace time.Duration) (lastFailed bool) {
+	var left map[int]target
 	scanFailed := false
-	for end := time.Now().Add(grace); ; time.Sleep(reapPoll) {
-		now, err := reapTargets(run.Task, groups, wt)
-		left = map[int]string{}
-		fresh := map[int]string{}
+	seen := map[string]bool{}
+	for _, s := range skipped {
+		seen[s] = true
+	}
+	note := func(more []string) {
+		for _, s := range more {
+			if !seen[s] {
+				seen[s] = true
+				skipped = append(skipped, s)
+			}
+		}
+	}
+	for end := time.Now().Add(grace); len(found) > 0; time.Sleep(reapPoll) {
+		now, more, err := reapTargets(groups, runMarker(run), wt)
+		note(more)
+		left = map[int]target{}
+		fresh := map[int]target{}
 		if err != nil { // nothing is signalled on a failed scan: a listed pid may have been reused
 			if !scanFailed {
 				failed = append(failed, "scan: "+err.Error())
 			}
 			scanFailed = true
 		}
-		for pid, how := range now {
-			if _, ok := found[pid]; ok {
-				left[pid] = how
-			} else if how == "group" {
-				left[pid], fresh[pid], found[pid] = how, how, how
+		for pid, t := range now {
+			if f, ok := found[pid]; ok && f.start == t.start && f.marker == t.marker {
+				left[pid] = t
+			} else if t.how == "group" { // new, or the pid now names another process of the run
+				left[pid], fresh[pid], found[pid] = t, t, t
 			}
 		}
-		failed = append(failed, signalTargets(fresh, syscall.SIGTERM)...)
+		more, sk := signalTargets(fresh, syscall.SIGTERM)
+		failed = append(failed, more...)
+		note(sk)
 		lastFailed = err != nil
 		if (err == nil && len(left) == 0) || !time.Now().Before(end) {
 			break
@@ -224,11 +318,13 @@ func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string
 		killed = append(killed, pid)
 	}
 	slices.Sort(killed)
-	failed = append(failed, signalTargets(left, syscall.SIGKILL)...)
+	more, sk := signalTargets(left, syscall.SIGKILL)
+	failed = append(failed, more...)
+	note(sk)
 	pids, matched := make([]int, 0, len(found)), map[string]string{}
-	for pid, how := range found {
+	for pid, t := range found {
 		pids = append(pids, pid)
-		matched[strconv.Itoa(pid)] = how
+		matched[strconv.Itoa(pid)] = t.how
 	}
 	slices.Sort(pids)
 	data := map[string]any{"pids": pids, "matched": matched, "why": why, "grace_s": int(grace / time.Second)}
@@ -238,29 +334,62 @@ func (r *Runner) reapFinish(run *Run, why string, groups map[int]bool, wt string
 	if len(failed) > 0 {
 		data["errors"] = failed
 	}
+	if len(skipped) > 0 {
+		slices.Sort(skipped)
+		data["skipped"] = skipped
+	}
 	_ = r.Log.Emit("run.reaped", run, Event{Data: data})
 	return lastFailed
 }
 
-// signalTargets sends sig to each pid; it returns the pids it could not signal (other than already gone).
-func signalTargets(targets map[int]string, sig syscall.Signal) []string {
-	var failed []string
-	for pid := range targets {
+// target is a process a reap signals: what matched (group or cwd), the run marker it carries and its start time when it
+// was found.
+type target struct{ how, marker, start string }
+
+// signalTargets sends sig to each target whose identity is unchanged: right before the signal, its start time and run
+// marker are read again, and a target whose start time or marker differs, or cannot be read, is skipped (fail closed).
+// It returns the targets it could not signal (other than already gone) and the ones it skipped, with why.
+func signalTargets(targets map[int]target, sig syscall.Signal) (failed, skipped []string) {
+	for pid, t := range targets {
+		if why := recheck(pid, t); why != "" {
+			if why != "gone" {
+				skipped = append(skipped, fmt.Sprintf("%d: %s", pid, why))
+			}
+			continue
+		}
 		if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
 			failed = append(failed, fmt.Sprintf("%d: %v", pid, err))
 		}
 	}
 	slices.Sort(failed)
-	return failed
+	slices.Sort(skipped)
+	return failed, skipped
 }
 
-// reapTargets lists the live processes of task's run: in a recorded group, or with a cwd inside wt (wt "" = no cwd
-// scan), and carrying HIVEMILL_RUN=<task>/. The value says what matched (group or cwd). This process, its ancestors and
-// its process group are never listed.
-func reapTargets(task string, groups map[int]bool, wt string) (map[int]string, error) {
+// recheck reads a target's identity again: "" when it is the same process, else why not ("gone" when it has ended).
+func recheck(pid int, t target) string {
+	start, err := procStart(pid)
+	switch {
+	case errors.Is(err, errProcGone):
+		return "gone"
+	case err != nil:
+		return "start time unreadable: " + err.Error()
+	case t.start == "" || start != t.start:
+		return "start time changed (pid reused)"
+	case !procMarked(pid, t.marker):
+		return "run marker changed or unreadable"
+	}
+	return ""
+}
+
+// reapTargets lists the live processes of a run: in a recorded group and carrying the exact marker that group was
+// recorded with, or with a cwd inside wt (wt "" = no cwd scan) and carrying marker. A recorded group whose leader is
+// alive with another start time than recorded is a reused id: it is skipped and named in the second result. This
+// process, its ancestors and its process group are never listed.
+func reapTargets(groups map[int]groupRec, marker, wt string) (map[int]target, []string, error) {
 	procs, err := listProcs()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byPID := map[int]procInfo{}
 	for _, p := range procs {
@@ -271,6 +400,14 @@ func reapTargets(task string, groups map[int]bool, wt string) (map[int]string, e
 		skip[pid] = true
 	}
 	own := syscall.Getpgrp()
+	var skipped []string
+	reused := map[int]bool{}
+	for pgid, g := range groups {
+		if leader, ok := byPID[pgid]; ok && g.start != "" && leader.start != g.start {
+			reused[pgid] = true
+			skipped = append(skipped, fmt.Sprintf("group %d: leader start time changed (id reused)", pgid))
+		}
+	}
 	var roots []string
 	if wt != "" {
 		roots = append(roots, filepath.Clean(wt))
@@ -282,22 +419,22 @@ func reapTargets(task string, groups map[int]bool, wt string) (map[int]string, e
 	if len(roots) > 0 {
 		cwds = procCwds(procs)
 	}
-	out := map[int]string{}
+	out := map[int]target{}
 	for _, p := range procs {
-		if p.pid <= 1 || skip[p.pid] || p.zombie || p.pgid == own {
+		if p.pid <= 1 || skip[p.pid] || p.zombie || p.pgid == own || p.start == "" {
 			continue
 		}
-		how := ""
-		if groups[p.pgid] {
-			how = "group"
-		} else if c := strings.TrimSuffix(cwds[p.pid], " (deleted)"); c != "" && slices.ContainsFunc(roots, func(root string) bool { return inside([]string{c}, root) }) {
-			how = "cwd"
+		if g, ok := groups[p.pgid]; ok && !reused[p.pgid] && procMarked(p.pid, g.marker) {
+			out[p.pid] = target{how: "group", marker: g.marker, start: p.start}
+			continue
 		}
-		if how != "" && procMarked(p.pid, task) {
-			out[p.pid] = how
+		c := strings.TrimSuffix(cwds[p.pid], " (deleted)")
+		if c != "" && slices.ContainsFunc(roots, func(root string) bool { return inside([]string{c}, root) }) && procMarked(p.pid, marker) {
+			out[p.pid] = target{how: "cwd", marker: marker, start: p.start}
 		}
 	}
-	return out, nil
+	slices.Sort(skipped)
+	return out, skipped, nil
 }
 
 // reapPoll is how often a reap in its grace checks whether its targets have ended.
@@ -317,18 +454,26 @@ func lockReap(dir, task string) (func(), bool) {
 	return func() { _ = f.Close() }, true // closing releases the lock; the file stays, so every process locks one inode
 }
 
-// markedEnv reports whether an environment (one entry per element) carries the marker of a run of task.
-func markedEnv(env []string, task string) bool {
+// markedEnv reports whether an environment (one entry per element) carries exactly the run marker <task>/<round>: no
+// prefix match, so T-23/1 is neither T-230/1 nor T-23/2.
+func markedEnv(env []string, marker string) bool {
+	if _, _, ok := parseMarker(marker); !ok {
+		return false
+	}
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok && strings.HasPrefix(v, task+"/") {
+		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok && v == marker {
 			return true
 		}
 	}
 	return false
 }
 
-// procInfo is one row of the process table.
+// errProcGone: the process does not exist (any more).
+var errProcGone = errors.New("process gone")
+
+// procInfo is one row of the process table; start is its start time as procStart reads it ("" = unknown).
 type procInfo struct {
 	pid, ppid, pgid int
 	zombie          bool
+	start           string
 }

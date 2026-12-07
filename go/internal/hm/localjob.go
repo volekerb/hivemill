@@ -276,7 +276,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 		}
 		j.PID = pid
 		if run != nil {
-			_ = recordGroup(r.procFile(run.Task), pid)
+			_ = recordGroup(r.procFile(run.Task), pid, runMarker(run))
 		}
 	}
 	return nil
