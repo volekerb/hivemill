@@ -35,8 +35,8 @@ func flashOf(w *http.Response) *http.Cookie {
 func TestSettingsAgentsReviewSignedOutReadOnly(t *testing.T) {
 	c := newConsoleRig(t)
 	for path, nav := range map[string]string{
-		"/settings/agents": `<a href="/settings/agents" class="on" aria-current="page">Agents</a>`,
-		"/settings/review": `<a href="/settings/review" class="on" aria-current="page">Review bot</a>`,
+		"/settings/agents": `<a href="/settings/agents" aria-current="true">Agents</a>`,
+		"/settings/review": `<a href="/settings/review" aria-current="true">Review bot</a>`,
 	} {
 		w := c.do("GET", path, nil, "", nil)
 		body := w.Body.String()
