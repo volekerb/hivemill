@@ -182,7 +182,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if need != "" && args[0] == "merge" {
 		if why := r.OwnerMergeWords(strings.ToUpper(args[1])); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"merge T-1234\"), then quote that\n", need, why)
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"merge T-1234\"), then quote all of it\n", need, why)
 			return 3, nil
 		}
 	}

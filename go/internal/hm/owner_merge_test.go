@@ -86,6 +86,10 @@ func TestBossMerge(t *testing.T) {
 		c := newLimitHold(t) // as an older runner left it: failed on the tier, the limits never asked
 		c.run.State, c.run.FailReason, c.run.MergeHold = Failed, "merge blocked: tier T3 is above "+MaxMechTier+"; the owner merges", ""
 		putRuns(t, c.s, c.run)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(-time.Minute))
 		run, err := bossMerge(c)
 		if err != nil {
 			t.Fatal(err)
@@ -93,6 +97,10 @@ func TestBossMerge(t *testing.T) {
 		if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") || run.OwnerMerge != "" || len(c.merges) != 0 {
 			t.Fatalf("first: state %s, hold %q, merges %d", run.State, run.MergeHold, len(c.merges))
 		}
+		if _, err := bossMerge(c); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "already used") || len(c.merges) != 0 {
+			t.Fatalf("the spent message approved the new hold: %v", err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now())
 		if run, err = bossMerge(c); err != nil {
 			t.Fatal(err)
 		}

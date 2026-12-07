@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -13,26 +14,51 @@ import (
 const ownerViaBoss = "owner (via boss)"
 
 var (
-	// a "no", a condition or a question anywhere in the message: it is not a plain request to merge
-	mergeDoubtRe = regexp.MustCompile(`(?i)\?|n['’]t\b|\b(not|no|never|dont|cannot|cant|wont|wait|stop|before|until|unless|after|if|later|once|when|except|skip|reject|keep)\b|\bhold\s+(?:off\b|on\b|back\b|it\b|that\b|this\b|them\b|#?\d|T-)`)
-	taskNameRe   = regexp.MustCompile(`(?i)\bT-\d+\b`)
-	numberRe     = regexp.MustCompile(`\b\d+\b`)
+	// mergeMessageRe is the whole owner message a boss merge accepts: merge, approve or ship, after at most a "yes" or
+	// "ok", then only words that point at the PR. It is an allow-list like standingApproveRe, so no refusal, condition,
+	// question or report about a merge ("abort the merge", "the merge failed") ever reads as a request.
+	mergeMessageRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|ok|okay)[,.!]?\s+)?(?:please\s+)?(?:merge|approved?|ship)` +
+		`(?:[\s,.!]+(?:and\s+)?(?:merge|approved?|ship|it|this|that|the|pr|task|question|ask|please|T-\d+|#?\d+))*\s*[.!]?\s*$`)
+	taskNameRe = regexp.MustCompile(`(?i)\bT-\d+\b`)
+	numberRe   = regexp.MustCompile(`\b\d+\b`)
 )
 
-// OwnerMergeWords says why the owner's message does not ask to merge this task ("" = it does). It reads the whole
-// prompt the accepted quote came from: "merge it" cut out of "do not merge it" asks for the opposite.
-func (r *Runner) OwnerMergeWords(task string) string {
-	text := r.OwnerWords
-	for _, x := range r.ownerSaid() {
-		if x.SHA256 == r.OwnerWordsSHA {
-			text = x.Text
+// ownerMergeUsed is the meta key of the owner message a boss merge has already acted on.
+const ownerMergeUsed = "boss_merge_used"
+
+// latestOwnerSaidID identifies the owner's latest message in the boss's current session ("" = none).
+func (r *Runner) latestOwnerSaidID() string {
+	sid := r.Store.Meta("boss_sid")
+	said := r.ownerSaid()
+	for i := len(said) - 1; i >= 0; i-- {
+		if sid != "" && said[i].SID == sid {
+			return said[i].TS + " " + said[i].SHA256
 		}
 	}
+	return ""
+}
+
+// useOwnerMessage spends the owner's latest message: one "merge it" merges one PR, and never approves a hold that
+// appears after it.
+func (r *Runner) useOwnerMessage() error {
+	if id := r.latestOwnerSaidID(); id != "" {
+		return r.Store.SetMeta(ownerMergeUsed, id)
+	}
+	return nil
+}
+
+// OwnerMergeWords says why the owner's latest message does not ask to merge this task ("" = it does). The quote must be
+// that whole message: "merge it" cut out of "do not merge it", or said before "wait", asks for something else.
+func (r *Runner) OwnerMergeWords(task string) string {
+	text := r.latestOwnerPrompt()
 	if utf8.RuneCountInString(text) >= ownerSaidMax {
 		return "the message is too long to be read whole"
 	}
-	if m := mergeDoubtRe.FindString(text); m != "" {
-		return fmt.Sprintf("the message they come from has %q: a no, a condition or a question", m)
+	if text == "" || normWords(text) != normWords(ScrubSecrets(r.OwnerWords)) {
+		return "the quote is not the owner's whole latest message"
+	}
+	if !mergeMessageRe.MatchString(text) {
+		return "the owner's latest message is not just a request to merge"
 	}
 	// one message, one target: every task and number it names must be this task's, or "merge A, hold B" would merge B
 	for _, n := range taskNameRe.FindAllString(text, -1) {
@@ -94,6 +120,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if run.State != Held && run.State != Merging {
 		return refuse("is %s, not held or merging", run.State)
 	}
+	if id := r.latestOwnerSaidID(); id != "" && id == r.Store.Meta(ownerMergeUsed) {
+		return refuse("that owner message was already used for a merge; the owner must say it again")
+	}
 	in, _, err := r.gatherMerge(run)
 	if err != nil {
 		return nil, err
@@ -110,6 +139,8 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 		if err := r.ownerApproves(run, in); err != nil {
 			return nil, err
 		}
+	} else if err := r.useOwnerMessage(); err != nil {
+		return nil, err
 	}
 	run.OwnerMerge = ScrubSecrets(r.OwnerWords)
 	r.Merge(run)
@@ -127,7 +158,7 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 
 // ownerApproves checks a held run against every merge rule an approval cannot lift, then moves it to merging: a judge
 // HOLD, a tier hold and a T3 hard limit are approved through the run's held question (approveHeld), like an answer.
-func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
+func (r *Runner) ownerApproves(run *Run, in MergeInput) (err error) {
 	refuse := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s: "+format, append([]any{ErrRefused, run.Task}, a...)...)
 	}
@@ -166,6 +197,9 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
 	if d := Decide(c); d.Action != "merge" {
 		return refuse("not merged: %s", d.Why)
 	}
+	if err := r.useOwnerMessage(); err != nil {
+		return err
+	}
 	if head != run.JudgeHead {
 		why := fmt.Sprintf("carried from %.12s: main merge only", run.JudgeHead)
 		if err := r.Store.Verdict(run.Task, run.PRURL, head, verdict, why, "hivemill"); err != nil {
@@ -185,7 +219,14 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
 		return r.Store.PutRun(run)
 	}
 	if verdict == "fail" {
+		prev := run.TierApproved
 		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
+		defer func() {          // an approval that did not go through leaves no tier approval behind
+			if err != nil {
+				run.TierApproved = prev
+				err = errors.Join(err, r.Store.PutRun(run))
+			}
+		}()
 	}
 	s, err := r.sq()
 	if err != nil {
