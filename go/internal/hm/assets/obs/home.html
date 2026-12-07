@@ -7,7 +7,9 @@
   <p class="h">{{if $r.TaskHref}}<a href="{{$r.TaskHref}}"><code>{{$r.Task}}</code> {{$r.Name}}</a>{{else}}{{if $r.Task}}<code>{{$r.Task}}</code> {{end}}<span>{{$r.Name}}</span>{{end}}{{if $r.Held}}<span class="chip warn">Held</span>{{else if eq $r.Kind "held"}}<span class="chip warn">Held</span>{{else}}<span class="chip you">Question</span>{{end}}{{if $r.T3}}<span class="chip bad">T3 hard limit</span>{{end}}{{if $r.Release}}<span class="chip bad">Release build {{$r.Release}}</span>{{end}}</p>
   <div class="m">{{if $r.AgeSec}}<span class="age">{{needWord $r.Kind}} {{dur $r.AgeSec}}</span>{{end}}{{if $r.Ask}}<span>question <code>#{{$r.Ask}}</code></span>{{end}}{{if $r.Project}}<span>{{$r.Project}}</span>{{end}}</div>
   {{if and (eq $r.Kind "held") $r.Why}}<p class="why">Held: {{$r.Why}}</p>{{end}}
-  {{if or (ne $r.Kind "held") (ne $r.Text $r.Why)}}<p class="qtext">{{$r.Text}}</p>{{end}}
+  {{if $r.Preview}}<p class="qtext qpreview">{{$r.Preview}}</p>
+  <details class="question-context"><summary>Full question</summary><p class="qtext">{{$r.Text}}</p></details>
+  {{else if or (ne $r.Kind "held") (ne $r.Text $r.Why)}}<p class="qtext">{{$r.Text}}</p>{{end}}
   <div class="iact">
   {{if $r.TaskHref}}<a class="btn" href="{{$r.TaskHref}}#steps">Prompts &amp; actions</a>{{end}}
   {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}">{{template "holdbind" $r}}<button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
@@ -15,7 +17,7 @@
   {{end}}<form method="post" action="/act/hold" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit">Keep holding</button></form>
   {{end}}{{if $r.Open}}{{range $r.Options}}<form method="post" action="/act/answer" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}"><input type="hidden" name="answer" value="{{.Answer}}"><button type="submit">Answer {{.Label}}</button></form>
   {{end}}{{end}}{{end}}{{with safeURL $r.PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR{{with $r.PRN}} {{.}}{{end}}</a>{{end}}
-  {{if and $.HomePg.Signed $r.Open}}<details class="answer"><summary>{{if $r.Held}}Answer with what to change{{else}}Write an answer{{end}}</summary>
+  {{if and $.HomePg.Signed $r.Open}}<details class="answer"><summary{{if not $r.Held}} class="btn primary"{{end}}>{{if $r.Held}}Answer with what to change{{else}}Write an answer{{end}}</summary>
     <form method="post" action="/act/answer"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="id" value="{{$r.Ask}}">{{if $r.Held}}{{template "holdbind" $r}}{{end}}
       <label for="a-{{$r.Ask}}">Your answer to question #{{$r.Ask}}</label>
       <textarea id="a-{{$r.Ask}}" name="answer" rows="3" required></textarea>
@@ -27,9 +29,16 @@
 {{else if not .InboxUnset}}<p class="empty">Nothing needs you. A question or a held run shows here.</p>
 {{end}}</section>{{end}}{{end}}
 
+{{define "homework"}}{{with .Head}}
+<section class="home-work" aria-labelledby="current-work-h">
+<div class="shh"><h2 id="current-work-h">Current work{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.TabQ "activity"}}#home-sections">Agent details</a></div>
+<dl class="work-counts"><div><dt>Working</dt><dd>{{.Counts.Working}}</dd></div><div><dt>In CI</dt><dd>{{.Counts.CI}}</dd></div><div><dt>To merge</dt><dd>{{.Counts.Merge}}</dd></div></dl>
+{{with $.HomePg}}{{with .Agents}}<dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}{{end}}{{end}}
+</section>{{end}}{{end}}
+
 {{define "homeagents"}}{{with .HomePg}}{{with .Agents}}<section class="panel hagents" aria-labelledby="agents-h">
-<div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
-<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl></div>
+<div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging{{with .Project}} in {{.}}{{end}}</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
+<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
 {{if .Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Working and judging sessions"><table>
 <thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Machine</th><th scope="col" class="num">Time</th><th scope="col">Doing now</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><span class="chip">{{.Role}}</span></td><td>{{.Machine}}</td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}{{if .Href}}<span class="trace-link"><a href="{{.Href}}#steps">Prompts &amp; actions</a></span>{{end}}</td></tr>
@@ -37,22 +46,23 @@
 {{else}}<p class="empty">No session is working or judging. A task's session shows here from its start.{{with .Unread}} {{.}}{{end}}</p>
 {{end}}</section>{{end}}{{end}}{{end}}
 
-{{define "homeusage"}}{{with .HomePg}}<div class="hgrid">
+{{define "homeusage"}}{{with .HomePg}}
 <section class="panel" aria-labelledby="usage-h">
-<div class="ph"><h2 id="usage-h">Usage</h2><a href="{{$.Q "/spend"}}">Spend and tokens</a></div>
+<div class="ph"><h2 id="usage-h">Usage</h2>{{if .Project}}<span class="n">plan usage: all projects</span>{{end}}<a href="{{$.Q "/spend"}}">Spend and tokens</a></div>
 <div class="pb hmeters">
 {{range .Usage}}<div class="meter"><span class="k">{{.Label}}</span>{{if .Has}}<span class="mbar"><meter min="0" max="100" value="{{.Value}}" low="{{.Low}}" high="{{.High}}" optimum="0" aria-label="{{.Aria}}"></meter><svg class="tick" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line x1="{{.Stop}}" x2="{{.Stop}}" y1="0" y2="8"/></svg></span>{{else}}<span class="nobar"></span>{{end}}<span class="val">{{.Text}}{{if .Word}} · <b class="{{.Tone}}">{{.Word}}</b>{{end}}</span><span class="sub">{{.Sub}}</span></div>
 {{else}}<p class="empty">No usage reading: the summary did not load. <a href="{{$.Q "/limits"}}">See the limits</a>.</p>
-{{end}}<p class="spent"><span class="k">Spent today</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} of {{usd .WeekCap}}{{end}}</span></p>
-</div></section>
-<section class="hship" aria-labelledby="shipped-h">
-<div class="shh"><h2 id="shipped-h">Shipped</h2><a href="{{$.TabQ "results"}}">Results by project</a></div>
+{{end}}{{if .Project}}<p class="spent"><span class="k">Spent today in {{.Project}}</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} · all projects: {{$.UsageRead.Cost .AllWeek}} of {{usd .WeekCap}} this week{{end}}</span></p>
+{{else}}<p class="spent"><span class="k">Spent today</span> <b>{{$.UsageRead.Cost .SpentToday}}</b> <span class="muted">{{$.UsageRead.Cost .SpentWeek}} this week{{if .WeekCap}} of {{usd .WeekCap}}{{end}}</span></p>{{end}}
+</div></section>{{end}}{{end}}
+
+{{define "homeshipped"}}{{with .HomePg}}<section class="hship" aria-labelledby="shipped-h">
+<div class="shh"><h2 id="shipped-h">Shipped{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.Q "/changelog"}}">Changelog</a></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged, last 7 days</span><span class="v">{{.Shipped.Week}}</span><span class="sub">{{.Shipped.Today}} today</span>{{with .Shipped.Spark}}<svg class="spark" viewBox="0 0 160 24" preserveAspectRatio="none" role="img" aria-label="{{$.HomePg.Shipped.SparkLabel}}"><polyline points="{{.}}" vector-effect="non-scaling-stroke"/></svg>{{end}}</div>
-<div class="stat"><span class="k">First-try merges</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
+<div class="stat"><span class="k">Merged without judge rejection</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstCohort.First}} of {{.Shipped.FirstCohort.Merged}} merged PRs · {{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
 <div class="stat"><span class="k">Median time to merge</span><span class="v">{{.Shipped.Median}}</span><span class="sub">dispatch to merge, {{.Shipped.Days}} days</span></div>
-</div></section>
-</div>{{end}}{{end}}
+</div></section>{{end}}{{end}}
 
 {{define "holdbind"}}{{if .Head}}<input type="hidden" name="hold_ask" value="{{.HoldAsk}}"><input type="hidden" name="head" value="{{.Head}}"><input type="hidden" name="round" value="{{.Round}}">{{end}}{{end}}
 {{define "homeconfirm"}}{{with .HomePg}}{{with .Confirm}}<section class="panel hconfirm" aria-labelledby="confirm-h">

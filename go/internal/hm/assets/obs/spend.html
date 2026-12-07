@@ -1,8 +1,9 @@
 {{define "spend-meter"}}{{$m := .}}<div class="meter">
 <span class="k">{{.Name}}</span>
-<span class="mbar">{{if .Has}}<meter min="0" max="{{.Max}}" low="{{.Low}}" high="{{.High}}" optimum="0" value="{{.Value}}" aria-label="{{.Name}}">{{.Text}}</meter>{{else}}<meter min="0" max="100" value="0" aria-label="{{.Name}}: no reading">no reading</meter>{{end}}{{if .Ticks}}<svg class="mticks" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .Ticks}}<line class="{{if .Stop}}t-stop{{else}}t-new{{end}}" x1="{{.TickX $m}}" y1="0" x2="{{.TickX $m}}" y2="14" vector-effect="non-scaling-stroke"/>{{end}}</svg>{{end}}</span>
+{{if .Has}}<span class="mbar"><meter min="0" max="{{.Max}}" low="{{.Low}}" high="{{.High}}" optimum="0" value="{{.Value}}" aria-label="{{.Name}}">{{.Text}}</meter>{{if .Ticks}}<svg class="mticks" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .Ticks}}<line class="{{if .Stop}}t-stop{{else}}t-new{{end}}" x1="{{.TickX $m}}" y1="0" x2="{{.TickX $m}}" y2="14" vector-effect="non-scaling-stroke"/>{{end}}</svg>{{end}}</span>{{else}}<span class="nobar" aria-hidden="true"></span>{{end}}
 <span class="mv">{{if .Has}}{{.Text}} {{end}}<span class="chip {{.State}}">{{.Word}}</span></span>
 <span class="sub">{{range $i, $t := .Ticks}}{{if $i}} · {{end}}<i class="tk{{if $t.Stop}} stop{{end}}"></i>{{$t.Pct}}% {{$t.Label}}{{end}}{{if .Reset}}{{if .Ticks}} · {{end}}resets {{.Reset}}{{end}}</span>
+{{if not .Has}}<span class="sub">No reading for this window. <a href="/limits">Check usage settings</a> and reload after a Claude session updates usage.</span>{{end}}
 </div>{{end}}
 
 {{define "spend"}}{{with .SpendPg}}
@@ -25,27 +26,38 @@
 </section>{{end}}
 
 {{with .Waste}}<section class="panel sp-waste" aria-labelledby="sp-waste">
-<div class="ph"><h2 id="sp-waste">Waste</h2>{{if .Found}}<span class="n">{{usd .WasteUSD}} of {{usd .SpendUSD}} in the last {{.Hours}}{{if .SpendUSD}} ({{printf "%.0f" .WastePct}}%){{end}}</span>{{end}}</div>
-{{range $.SpendPg.Banners}}<div class="pb"><p class="banner{{if $.SpendPg.PollingTrouble}} is-trouble{{end}}">{{.}}</p></div>
-{{end}}{{if not .Found}}<div class="pb"><p class="empty">No waste report yet. The runner writes one on its daily pass; run <code>hivemill waste --since 24h</code> to see one now.</p></div>
+<div class="ph"><h2 id="sp-waste">Recorded cost patterns</h2>{{if .Found}}<span class="n">{{usd .WasteUSD}} of {{usd .SpendUSD}} in the {{.Hours}} report window{{if .SpendUSD}} ({{printf "%.0f" .WastePct}}%){{end}}</span>{{end}}</div>
+{{if .Found}}<div class="pb"><p class="note">Factory-wide rule-based report; these findings do not follow the page filters. {{if .WindowEnd}}Window ended {{.WindowEnd}}.{{else}}Report time unavailable.{{end}} Review the patterns before deciding whether their cost was avoidable.</p></div>{{end}}
+{{if not .Found}}<div class="pb"><p class="empty">No cost-pattern report yet. The runner writes one on its daily pass; run <code>hivemill waste --since 24h</code> to see one now.</p></div>
 {{else}}{{if .Old}}<div class="pb"><p class="warn">This report is {{.Age}} old: the runner has not written a newer one.</p></div>
-{{end}}{{if not .WasteUSD}}<div class="pb"><p class="empty">No waste detected in the last {{.Hours}}.{{if .Context}} The rows below are context, not waste.{{end}}</p></div>
-{{end}}{{if .Findings}}<div class="scroll" tabindex="0" role="region" aria-label="Waste findings"><table class="waste">
+{{end}}{{if not .WasteUSD}}<div class="pb"><p class="empty">No cost patterns flagged in the {{.Hours}} report window.{{if .Context}} The rows below are context, not counted in the flagged cost.{{end}}</p></div>
+{{end}}{{if .Findings}}<div class="scroll" tabindex="0" role="region" aria-label="Recorded cost patterns"><table class="waste">
 <tr><th scope="col">Kind</th><th scope="col" class="num">$ in {{.Hours}}</th><th scope="col">Item</th><th scope="col">Suggested action</th></tr>
 {{range .Findings}}<tr><td>{{.KindText}}{{if .Soft}} <span class="chip">context</span>{{end}}</td><td class="num">{{if .Soft}}<span class="muted">not counted</span>{{else}}{{usd .USD}}{{end}}</td><td><code>{{.Subject}}</code>{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}</td><td class="hint">{{.Hint}}</td></tr>
 {{end -}}
 </table></div>
-{{end}}{{end}}<details class="poll"><summary>Polling by tool call{{with $.SpendPg.Polling}}: {{usd .USD}} estimated{{end}}</summary>
-{{with $.SpendPg.Polling}}<p class="note">Estimated {{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read). Model-priced estimates, not actual billing; short output alone does not prove wasted work.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{if $.SpendPg.PollingNote}}
-<p class="note">{{$.SpendPg.PollingNote}}</p>{{end}}
-<div class="scroll" tabindex="0" role="region" aria-label="Polling by tool call"><table class="poll">
-<tr><th scope="col">Tool call</th><th scope="col" class="num">Requests</th><th scope="col" class="num">$</th><th scope="col" class="num">Share</th><th scope="col">Most expensive sessions</th></tr>
-{{range .Tools}}<tr><td>{{.Tool}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td class="num">{{printf "%.1f" .Share}}%</td><td>{{range $i, $s := .Top}}{{if $i}}, {{end}}{{$s.Task}} {{$s.Role}} <code>{{printf "%.8s" $s.Session}}</code> {{usd $s.USD}}{{end}}</td></tr>
-{{else}}<tr><td colspan="5" class="muted">No tiny-output requests in this range.</td></tr>{{end}}
-</table></div>
-{{else}}<p class="note">{{$.SpendPg.PollingNote}}</p>
-{{end}}</details>
+{{end}}{{end}}
 </section>{{end}}
+
+<section class="panel sp-estimates" aria-labelledby="sp-estimates">
+<div class="ph"><h2 id="sp-estimates">Short-output requests</h2></div>
+<div class="pb">
+{{range .Banners}}<p class="banner">{{.}} Covers sessions started in {{$.RangePeriod}} · {{$.SpendEstimateScope}}.</p>{{end}}
+{{if .Banners}}<p class="note">A matching request breakdown is not available for the session-start total. The sessions below cover a different cohort.</p>{{end}}
+<p class="note">Short output can be useful, including a Read or git command. These model-priced estimates do not establish wasted work or actual billing. {{.PollingHowText}}</p>
+</div>
+<details class="poll" id="sp-estimate-sessions"><summary>Inspect ended-run sessions by tool</summary>
+<div class="pb">
+{{with .Polling}}<p class="note">Ended-run estimate: {{usd .USD}} in {{.Requests}} short-output request{{if ne .Requests 1}}s{{end}}. Covers {{.Runs}} run{{if ne .Runs 1}}s{{end}} ended in {{$.RangePeriod}} · {{if $.PFilter}}project {{$.PFilter}}{{else}}all projects{{end}} · {{.Sessions}} session{{if ne .Sessions 1}}s{{end}} · local transcripts only. This cohort differs from the session-start estimate above; the totals are not additive.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{end}}
+{{with .PollingNote}}<p class="note">{{.}}</p>{{end}}
+</div>
+{{with .Polling}}<div class="scroll" tabindex="0" role="region" aria-label="Short-output estimates by tool"><table class="poll">
+<tr><th scope="col">Tool call</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Estimated $</th><th scope="col" class="num">Share</th><th scope="col">Sessions to inspect</th></tr>
+{{range .Tools}}<tr><td>{{.Tool}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td class="num">{{printf "%.1f" .Share}}%</td><td>{{range $i, $s := .Top}}{{if $i}}; {{end}}{{$s.Task}} {{$s.Role}} {{with $.SpendSessionQ $s.Session}}<a href="{{.}}">Inspect <code>{{$s.Session}}</code></a>{{else}}<code>{{$s.Session}}</code> <span class="muted">(session evidence unavailable here)</span>{{end}} {{usd $s.USD}}{{end}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No short-output requests in this range.</td></tr>{{end}}
+</table></div>{{end}}
+</details>
+</section>
 
 {{if $.UsageRead.Pending}}<h2>Costs and tokens</h2><p class="note">Cost and token totals are {{if $.UsageRead.Failed}}unavailable{{else}}still calculating{{end}}. Charts and group ordering are incomplete. Reload for the completed read.</p>{{else}}
 <div class="stats">

@@ -57,18 +57,18 @@ func agentRowText(body, name string) string {
 	return ""
 }
 
-// A persisted live row whose run has ended is not a working session: Home leaves it out of "working or judging" and
+// A persisted live row whose run has ended is not a working session: Home Activity leaves it out of "working or judging" and
 // Machines neither counts it live nor shows it as Live; it shows as Stale, with why.
 func TestObsStaleLiveAgentRowIsNotLive(t *testing.T) {
 	srv, _ := staleAgentsFixture(t)
 
-	home := machinesGet(t, srv, "/")
-	if !strings.Contains(home, `<span class="n">2 working or judging</span>`) {
-		t.Errorf("home counts the sessions of the working and judging runs only (T-0001's task, T-0002's judge): %s",
-			regexp.MustCompile(`<span class="n">\d+ working or judging</span>`).FindString(home))
+	activity := machinesGet(t, srv, "/?tab=activity")
+	if !strings.Contains(activity, `<span class="n">2 working or judging</span>`) {
+		t.Errorf("Home Activity counts the sessions of the working and judging runs only (T-0001's task, T-0002's judge): %s",
+			regexp.MustCompile(`<span class="n">\d+ working or judging</span>`).FindString(activity))
 	}
-	if strings.Contains(home, ">T-0007<") {
-		t.Error("home lists the session of a run that failed 278h ago as working")
+	if strings.Contains(activity, ">T-0007<") {
+		t.Error("Home Activity lists the session of a run that failed 278h ago as working")
 	}
 
 	mach := machinesGet(t, srv, "/machines")
@@ -158,7 +158,7 @@ func TestHomeUsageAbsentIsUnknown(t *testing.T) {
 	}
 }
 
-// Reviewer probes, kept as written: an ended run leaves Home's working list; usage freshness decides OK.
+// Reviewer probes: an ended run leaves Home Activity's working list; usage freshness decides OK.
 
 func TestCodexReviewEndedRunIsNotWorking(t *testing.T) {
 	srv, sq := machinesV2Fixture(t)
@@ -172,10 +172,10 @@ func TestCodexReviewEndedRunIsNotWorking(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	body := machinesGet(t, srv, "/")
+	body := machinesGet(t, srv, "/?tab=activity")
 	section := regexp.MustCompile(`(?s)<section[^>]*aria-labelledby="agents-h"[^>]*>.*?</section>`).FindString(body)
 	if section == "" {
-		t.Fatal("Home agents section missing")
+		t.Fatal("Home Activity agents section missing")
 	}
 	for _, id := range []string{"T-0001", "T-0002"} {
 		if strings.Contains(section, id) {

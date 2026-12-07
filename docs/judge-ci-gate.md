@@ -75,8 +75,8 @@ failure, never a successful gate.
 
 For Linux factories, install the detector as `hivemill-go-baseline` and copy
 `ci/local_go_gate.sh` outside the repository as the project gate command. It
-retains gofmt, vet, the existing Go package exclusions and changed-Python syntax
-checks while removing shell slot queues and the old Python suite. This wrapper
+retains gofmt, vet and the existing Go package exclusions while removing shell
+slot queues and the old Python suite. It does not check Python syntax. This wrapper
 requires Bash with readarray. The runner must include the exit 75/76 recovery
 contract before this wrapper is activated. Existing pilot-project gates are not
 changed by installing the detector.

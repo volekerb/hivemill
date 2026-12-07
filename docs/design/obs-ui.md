@@ -5,7 +5,7 @@ The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2
 What is built and what is spec:
 
 - **Built** (PR "obs: v2 design system and sidebar shell"): the tokens, the components in `go/internal/hm/assets/obs/app.css`, the grouped sidebar and top bar in `page.html`, the theme cookie (`pageTheme` in `obs_shell.go`), and the existing pages moved onto them.
-- **Spec**: every page in "Pages" that does not exist yet, the write paths (answer, approve, settings forms) and the live refresh. Other tasks build those from this document.
+- **Spec**: every page in "Pages" that does not exist yet, the write paths (answer, approve, settings forms). Other tasks build the remaining pages and write paths from this document. Refresh follows the implemented manual snapshot contract below.
 
 The audit that led here is `docs/design/obs-ui-audit.md`.
 
@@ -117,8 +117,8 @@ One authored set of 16px line icons, with a 1.5px stroke, round caps and `curren
 ### Theme and refresh
 
 - The theme switch is a segmented control: Auto, Light, Dark. The current choice is marked by `data-current` on the group and by its `aria-label` ("Theme: dark").
-- Live refresh (spec, to match the old UI): pages that show live state (Home, Board, Tasks, Spend, Flow, Machines, All factories) carry `<meta http-equiv="refresh" content="60">`. The top bar shows "Live, every 60 s · Pause". Pause is a link to the same URL with `live=off`, which drops the meta tag on that view.
-- A page with a form, a settings page, a task or goal detail and an error page never refreshes, because a refresh would discard typed input and a flash message (WCAG 2.2.1 needs the pause).
+- Pages are manual snapshots. Show "As of" using the oldest included snapshot/read time, with an explicit "Reload to update" link. Reload preserves reading context and may rebuild the summary and requested Board at most once every two seconds; immediate repeats keep the published snapshot and its timestamp. Keep normal cache TTLs and show the compact two-second minimum beside Reload. Transcript pricing and peer refresh stay asynchronous, with their own pending, age and failure states.
+- No page automatically reloads. Forms, confirmations, settings errors and task/goal/transcript reading stay stable while time passes; only the reader explicitly follows Reload. There is no automatic-refresh timer or Pause control.
 
 ## Components
 
@@ -129,30 +129,28 @@ Each one has a class contract in `app.css`. A page combines these and adds nothi
 The sidebar holds, from the top:
 
 1. **The brand row**: the logo, `hivemill`, and the factory label.
-2. **Screens** (`nav.screens`, label "Screens"): entries in named groups (`p.grp`).
-3. **The scope tree** (`nav[aria-label="Factories and projects"]`): this factory with its open runs, its projects, and the hub's other factories. A honey dot means something waits.
-4. **The machines block** (`section.mach`): sessions against the cap as a bar, then each machine with memory, swap, disk and load.
+2. **Scope** (`details.scope-choice`): an initially closed native disclosure names the current factory and, on filtered pages, the project. Its tree lists this factory, its projects and the hub's other factories; a honey dot means something waits. Scope remains above the primary navigation on phones.
+3. **Primary navigation** (`nav.screens`, label "Primary"): exactly Home, Work, Insights and Settings on a factory. Home opens the attention queue. Work opens Tasks; Insights opens Flow; Settings opens the guarded Limits editor.
+4. **Machine status** (`details.machine-status`): an initially closed disclosure contains sessions against the cap, then each machine's available readings.
 
-States:
+Work and Insights have contextual tabs immediately below the page header:
 
-- An entry is a 32px row with a 16px icon and its name at 14px.
-- Hover is `--selected`.
-- The current entry has `aria-current="page"`, the `--selected` fill and weight 500; its icon takes the text colour. There is no outline and no side bar.
-- A count on an entry (for example "Needs you 3") is a sibling `.n` pill, honey when it waits for the reader.
-
-Groups and entries, in order. Only routes that exist are rendered: a group with no built page is left out, never shown as "soon".
-
-| Group | Entries |
+| Primary destination | Contextual pages |
 |---|---|
-| Work | Home (agents), Board, Tasks, Goals |
-| Insights | Spend & tokens, Flow, Quality, Changelog |
-| System | Machines, All factories |
-| Settings | General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit |
-| Admin | later (organisation, members, roles, billing) |
+| Home | Attention queue, agents and recent outcomes |
+| Work | Tasks, Board, Goals, Machines |
+| Insights | Flow, Quality, Spend & tokens, Changelog |
+| Settings | Categories in the existing native chooser, with search and account details |
 
-Today's labels stay until their page is rebuilt: Overview becomes Home, Spend becomes Spend & tokens, and Limits becomes General & limits. Once Settings has more than four entries, it folds into one "Settings" entry that opens a second-level list on the settings pages (the reference's settings layout), so the sidebar stays under about 14 rows.
+Only built routes appear. On All factories, primary navigation contains Home only, followed by "Choose a factory for Work, Insights and Settings." The fleet overview does not create cross-factory editors or share sign-in.
 
-Below 900px the sidebar opens up. The brand and the screens become a strip above the page, with screens as a row that scrolls sideways (the group names are hidden). The scope tree and the machines move under the content, and the top bar stops sticking. This is CSS only, with one `nav`, so `aria-current` is never duplicated.
+A selected primary group has `aria-current="true"`; its selected contextual page has `aria-current="page"`. Home and Settings carry page-current in primary navigation. A project detail belongs to Work without claiming a contextual page; errors have no current destination. Selection uses the existing neutral fill and weight, and hover uses `--selected`.
+
+Scope changes preserve the applicable page, date range and theme. A peer keeps a project only when its last summary names that project. Unknown peers clear the project; all peer changes clear machine/harness filters, task/session/goal identifiers and pagination. Task and session details land on Tasks; goal details land on Goals. Spend grouping and other transferable view choices remain intact. Clearing the local project retains the applicable page and view. Returning from the fleet to its local factory keeps a project only when the cached summary names it. All factories carries project/range as return context without applying them to its aggregate figures.
+
+Settings categories, global and registered-skills searches, search-result links and model-role editor links retain project/range/theme for the return to Work or Insights. Supported edits carry that reading context in their action URL through validation, confirmation, cancel and successful redirects; only the navigation allowlist is copied, while server-selected destinations, result flags and anchors remain authoritative. A visible sentence explains that settings apply to the factory; a project in the URL never changes a setting's ownership or write scope.
+
+Below 900px, the brand, scope disclosure and four primary destinations precede the page. Contextual tabs wrap within the available width. Machine status remains after the content. The same native controls and landmarks serve desktop and phone, without duplicated navigation or script.
 
 ### Top bar and page header
 
@@ -160,8 +158,8 @@ The top bar (`header.top`) is 64px and sticky. From the left, it holds:
 
 - The breadcrumb (`div.crumb`): the factory, then the project or "all projects", then the trail, at 13px.
 - The page's `h1` at 20px.
-- The "N things wait for you" pill (`.you`, honey tint).
-- The live line with the render time.
+- One "N things wait for you" link (`.you`, honey tint) on secondary factory pages, qualified as "in all projects" when the page is project-filtered. It never repeats a factory/fleet comparison. Home and All factories show attention in their content once.
+- The data timestamp appears once beside the reload action below the header.
 - The filters popover (`details.filters`).
 - The theme switch.
 
@@ -299,20 +297,13 @@ Each page states its question, its route, its layout and the data it shows.
 
 Question: what needs me, and what are my agents doing?
 
-1. **Needs you** (a panel, first, always). The inbox of questions and held runs, oldest first. Each row has:
-   - The task id and title, the reason clamped to two lines, and the age in honey.
-   - The project and the full question behind a disclosure.
-   - The actions on the right: **Answer** (an inline `<details>` with a textarea and a primary "Send answer"), **Approve merge** for a held run (primary), Open PR (secondary) and Dismiss (quiet).
+1. **Needs you** is the first panel and the one attention queue. It owns the attention count. Each row keeps the task id/title, age, project, exact task evidence and available action together. Long ordinary questions show a bounded verbatim excerpt and the complete original text under **Full question**. Release, T3 and held-approval context stays fully visible; it is never summarized into a preview. Signed-in answer, approval and keep-holding forms preserve the existing CSRF, same-origin, head/round binding and confirmation rules. Signed-out pages remain read-only and explain sign-in.
+2. **Home sections** follows the queue, before any repeated status. Its URL-backed Worth a look, Activity and Results tabs link to the tab region, preserving scope and filters.
+3. **Worth a look** has a compact Current work summary: Working, In CI and To merge for the selected project, plus boss/planner state labelled as factory-wide when scoped. One Usage block shows the plan readings and scoped spend. It does not repeat the inbox's held/attention counts or shipping history.
+4. **Activity** retains the detailed agent sessions, running-task, planner and machine tables. **Results** retains scoped shipping figures and the project results table. Accounting definitions are unchanged; these views are reached from the same contextual tabs.
+5. Empty: "Nothing needs you. A question or a held run shows here." Missing summaries and readings retain their explicit unavailable states and recovery guidance.
 
-   Data: *summary* and *DB* (asks). Writes: *new*.
-2. **Agents by state**: three groups as panels, in this order:
-   - **Waiting on you**: agents blocked on the inbox above, with a count.
-   - **Working**: each agent as a row with its role chip (boss, planner, worker, judge), name, task, machine, time in state, cost so far, and a sparkline of its tokens over the session.
-   - **Idle**: agents with no work, folded behind "N idle".
-
-   A filter bar of role chips (All · Boss · Planner · Workers · Judges) sits on top. Data: *summary*, *events*, and the session's tokens (*new*: per-session token series).
-3. **Today**: six stat tiles: Working, In CI, Held, Needs you, Spent today with a 7-day sparkline, and Planner (on/off, or lost). Data: *summary*.
-4. Empty: "Nothing needs you. A question or a held run shows here." On a fresh install: "No agent has run yet. Start one with `hivemill run`" in an empty box.
+Data: *summary*, *events* and *DB*. No new telemetry or write capability is added. Acceptance: at desktop and 390px, the first ordinary question and its primary action are reachable before repeated metrics; each count has one primary display; complete question context stays one native disclosure away.
 
 #### Board, `/board`
 
@@ -356,7 +347,7 @@ The trace page (built; see "The task trace page" below). v2 adds Approve, Answer
 
 Question: where did the money and the tokens go, and how close are the limits?
 
-1. **Limits now**: two meters, 5-hour usage and weekly usage, each with its stop threshold as a tick, the reset time and the age of the reading. "No reading" says why and links to Limits. Data: *summary* (usage readings).
+1. **Limits now**: two meters, 5-hour usage and weekly usage, each with its stop threshold as a tick, the reset time and the age of the reading. A missing reading uses a neutral dashed track without a meter or threshold tick; it names the missing state and links to Limits with refresh guidance. An observed 0% remains a real meter reading. Data: *summary* (usage readings).
 2. **Totals**: stat tiles for cost in range with a sparkline, tokens in range, cost per merged PR, cache read share, and requests.
 3. **Cost per day, by role**: the built chart (see Charts).
 4. **Breakdown**: a segmented control (By goal · task · agent · model · machine) over one table. Its columns are tokens, share, in/out, cache read and write, requests, cost, and a total row (built for goal, task, model and machine; agent is *new*).
@@ -373,12 +364,12 @@ v2 adds:
 
 #### Quality, `/quality`
 
-Question: is the work getting better?
+Question: what delivery and rework activity was recorded?
 
-- Four stat tiles with deltas against the previous period: rejections per merged PR, first-try merge rate (as the page's one gauge), CI-blocked merges, and median attempts.
-- Then "Bouncing now": tasks on their second or later attempt, as a list with the rejection count.
-- Then two tables: by team or goal (merged, rejections, rejections per merged PR), and rejections by source (reviewer, QA, judge, CI, gate) with a progress bar for each.
-- Then merged per week as a bar chart.
+- Four stat tiles show the share merged without a judge rejection (a neutral gauge without quality thresholds), gate + judge activity per merge, median dispatch-to-merge time, and red CI rounds per merged PR. Each states its sample and definition. Changes against the previous period are neutral and carry that period's sample size; no previous merges means comparison unavailable.
+- Gate + judge activity per merge divides events in the selected range by merges in that range. Events can come from unmerged work, so it is explicitly an activity ratio, not a rejection rate for the merged cohort. Judge and CI shares describe merged PRs only. None of these measures asserts product quality.
+- "Bouncing now" lists open runs sent back at least twice by the same source.
+- Rejections by source (gate, CI, judge and review) and per week show event activity. The project table states merged-cohort and activity-ratio definitions next to its columns.
 - Data: *events*.
 
 #### Changelog, `/changelog`
@@ -406,12 +397,12 @@ Question: across factories, what needs me? Built: the Needs you table, then the 
 
 ### Settings
 
-Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects`, `/settings/agents`, `/settings/review` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects, Agents, Review bot and Audit. On Agents and Review bot, a model or effort key, turning `t3_auto_merge` off and starting the boss or planner go through a confirm page (ADR 0010 amendment). A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`. Also built: `/settings/machines` (session cap and memory floors, a label per machine, placement through a confirm step, the `hivemill machine add` checklist), `/settings/skills` (kit/skills.json against the installed pin, the plugins, install commands as text) and `/settings/mcp` (read-only, names only). `/settings/search` (a GET form on every settings page but Models) finds a setting by key, name or description on any settings page and links to its row or section, never showing a value.
+Built so far (docs/adr/0010-obs-console-writes.md): `/settings/limits`, `/settings/projects`, `/settings/agents`, `/settings/review` and `/settings/audit`, linked in the sidebar's Settings group as Limits, Projects, Agents, Review bot and Audit. On Agents and Review bot, a model or effort key, turning `t3_auto_merge` off and starting the boss or planner go through a confirm page (ADR 0010 amendment). A POST there needs a session from `hivemill console login`, the session's form token and a same-origin request, and is logged as `console.change`. Without a session each page is read-only and says how to sign in; the audit needs a session. Money caps, the usage halt, every model and effort key and the owner keys show a `locked` "owner" badge and are changed in the boss chat; a secret-like key shows only "set" or "not set". `POST /settings/theme` sets the same `obs_theme` cookie as `?theme=`. Also built: `/settings/machines` (session cap and memory floors, a label per machine, placement through a confirm step, the `hivemill machine add` checklist), `/settings/skills` (kit/skills.json against the installed pin, the plugins, install commands as text) and `/settings/mcp` (read-only, names only). Machines describes its supported capacity and placement controls; environment variables are not recorded or editable. Connectors / MCP leads with effective session state, and inactive server declarations sit under an Advanced disclosure; enabling them requires a reviewed role-settings and launch-flags change. `/settings/search` (a GET form on every settings page but Models) finds a setting by key, name or description on any settings page and links to its row or section, never showing a value.
 
 
 Every settings page has the same layout:
 
-- The settings sub-nav (General & limits, Projects, Machines & environments, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
+- The settings sub-nav (General & limits, Projects, Machines, Agents, Review bot, Guardrails, Connectors / MCP, Skills & plugins, API keys & secrets, Integrations, Notifications, Audit) as the second level of the sidebar.
 - A page header with one line of purpose.
 - Then one or more form-row groups, each with its own Save.
 - Every row carries a policy-source badge.
@@ -422,11 +413,11 @@ Every settings page has the same layout:
 |---|---|---|
 | General & limits | factory label, money caps (per task, per project per day, weekly), usage stops (5-hour, weekly), capacity (sessions, waiting runs, CI jobs), patience timers, housekeeping | *config* (built read-only as `/limits`) |
 | Projects | a table of projects (name, repo, default branch, open runs, cost 7d, state); a project page with its overrides of the factory limits, each badged `project` | *DB*, *config* |
-| Machines & environments | a table of machines (role, slots, harnesses, last seen) with Add and Remove (confirm); per machine: slots, memory floor, environment variables (names only) | *config*, *summary* |
+| Machines | factory session cap and memory floors; per-machine label, mode, readings and placement (confirm); terminal checklist to add a machine; environment variables are not recorded or editable | *config*, *summary* |
 | Agents | the roles (boss, planner, worker, judge): model, harness, effort, concurrency, prompt files, each with its source badge | *config* |
 | Review bot | on/off, which PRs, the rubric file, the auto-merge tier | *config* |
 | Guardrails | the guard rules (blocked commands, paths, privilege words) as a table with on/off, the scrub terms file, the redaction status | *config* |
-| Connectors / MCP | MCP servers as a table (name, transport, scope, state chip), Add (form) and Remove (confirm) | *new* |
+| Connectors / MCP | effective session configuration and role connector settings; declared, inactive servers under Advanced; read-only, with sensitive values omitted | *config*, project files |
 | Skills & plugins | installed skills (name, version, source, pinned commit), Update and Remove | *config* (`kit/skills.json`) |
 | API keys & secrets | names, scope, created, last used, and a masked value. Create shows the value once in a flash; Revoke has a confirm step. Values are never rendered after creation. | *new* |
 | Integrations | GitHub, chat and issue tracker connections, with a state chip and Connect/Disconnect | *new* |
@@ -504,13 +495,13 @@ The per-day charts of Spend and Flow use one builder, `barChart` in `go/internal
   - A 2px `--honey-fg` `:focus-visible` outline on every link, input and button.
 - **Structure.**
   - A skip link and one `main`.
-  - Named `nav` landmarks: Screens, Factories and projects, Breadcrumb.
+  - Named `nav` landmarks: Primary, Work or Insights, Factories and projects, Breadcrumb.
   - Headings in order and `th` with `scope`.
   - Sortable heads with `aria-sort` and filter chips with `aria-current`.
   - Labelled controls (a visible `<label>`, never a placeholder alone).
   - Errors next to their field, and the flash in a live role.
 - **Targets.** At least 24px everywhere, and 36 to 44px for nav and buttons on a phone. Zoom to 200% keeps content usable. Wide tables scroll in their own named, focusable box.
-- **Motion.** Every transition and the view transition are declared inside `prefers-reduced-motion: no-preference`. The 60 s refresh has a pause.
+- **Motion.** Every transition and the view transition are declared inside `prefers-reduced-motion: no-preference`. Snapshot updates are explicit; no automatic refresh or refresh animation is added.
 
 ## Constraints
 
@@ -549,7 +540,7 @@ Reviewers mark each line met or not met for the page under review. Sources: ui-u
 | 15 | No eyebrow labels, gradient text, glass, side-stripe borders, emoji or glyph icons, or shadows | impeccable craft floor, taste-skill |
 | 16 | Stat tiles, sparklines, meters and gauges carry data the page also states as a number and a word | impeccable craft floor (override, see below) |
 | 17 | Sort, filter, tab and range live in the URL; the back button and a shared link restore the view | ui-ux-pro-max §9 |
-| 18 | Nav entries for unbuilt pages are absent, not "soon"; `aria-current` appears exactly once | ui-ux-pro-max §9 |
+| 18 | Nav entries for unbuilt pages are absent, not "soon"; `aria-current="page"` appears once; group/scope selection uses `aria-current="true"` | ui-ux-pro-max §9 |
 | 19 | No script, no inline style, nothing from another origin; the CSP header is unchanged | constraints |
 | 20 | Light and dark screenshots at 1440 and 390 of demo data are attached to the PR | impeccable verify |
 

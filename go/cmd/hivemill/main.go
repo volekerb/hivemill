@@ -3,6 +3,7 @@
 //
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
+//	hivemill run status --peers [--json]  what the obs_peers runners have open, read only
 //	hivemill run stop T-1234
 //	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
@@ -17,6 +18,7 @@
 //	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module (--all: todo and draft tasks)
 //	hivemill task add|list|show|update|cancel   file and change tasks (add and update refuse criteria that fail the spec gate; --draft)
 //	hivemill upstream add|status      file and follow a factory task on the factory runner over ssh (config upstream, upstream_goal)
+//	hivemill upstream serve           the command= of an upstream ssh key: runs only what upstream add|status sends
 //	hivemill goal new|list|show|close           goals
 //	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project profile ID [--sensitive GLOB]...
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
@@ -26,7 +28,7 @@
 //	hivemill pr create --title T --body - | pr ready   a task session opens the PR of its own task (repo and branch from the DB)
 //	hivemill guard --home DIR --role ROLE   the worker guard hook of a standalone home's sessions (exit 2 blocks)
 //	hivemill guard export          write run/guard-export.json now (the daemon writes it every minute)
-//	hivemill check public-text --home DIR REMOTE URL   the pre-push hook of a task clone (ci/pre_push_public_text.py in Go)
+//	hivemill check public-text --home DIR REMOTE URL   the pre-push hook of a task clone (ci-pre-push-public-text in hivemill)
 //	hivemill affected --base REF [--run] [--quick]     ci/affected.py in Go
 //	hivemill proofs touched --base REF [--root DIR]    test the JS packages changed since REF (a project's gate proof)
 //	    [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME]   and xcodebuild on an iOS change
@@ -92,8 +94,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
-	usage := "usage: hivemill --version | run [T-1234|status [T-1234]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status | goal new|list|show|tokens|edit|close|status | " +
+	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status|serve | goal new|list|show|tokens|edit|close|status | " +
 		"project add|list | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
@@ -124,6 +126,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdBossGuard(stdin, stderr) // fails closed, needs no DB
 	}
 	switch args[0] {
+	case "upstream":
+		if len(args) > 1 && args[1] == "serve" { // opens the DB only for a command it accepts
+			return cmdUpstreamServe(args[2:], stdin, stdout, stderr)
+		}
 	case "inbox":
 		return inbox.Run(context.Background(), hm.LoadEnv().Home, os.Getenv, args[1:], stdout, stderr)
 	case "init": // before the DB exists
@@ -261,6 +267,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			}
 		case a == "hook-session":
 			err = r.SessionHook(stdin)
+		case a == "status" && arg(2) == "--peers":
+			return cmdPeersStatus(r, args[3:], stdout, stderr)
 		case a == "status" && arg(2) == "":
 			err = r.Status()
 		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
@@ -626,4 +634,22 @@ func cmdPlannerDone(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "closed %d planner work row(s)\n", len(ids))
 	return 0
+}
+
+// cmdUpstreamServe is `hivemill upstream serve`, the forced command of an upstream ssh key: it runs the hivemill call
+// in SSH_ORIGINAL_COMMAND in this process, so no shell reads it, or refuses with one line.
+func cmdUpstreamServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: hivemill upstream serve (reads SSH_ORIGINAL_COMMAND)")
+		return 2
+	}
+	env := hm.LoadEnv()
+	call, err := hm.UpstreamServeArgs(os.Getenv("SSH_ORIGINAL_COMMAND"), env.Home)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	// what the script of the command would have exported: sshd's PATH is short
+	os.Setenv("FACTORY_HOME", env.Home)
+	os.Setenv("PATH", hm.UpstreamServePATH())
+	return Main(call, stdin, stdout, stderr)
 }

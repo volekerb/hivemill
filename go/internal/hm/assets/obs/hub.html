@@ -1,31 +1,32 @@
 {{define "hub"}}{{with .HubPg}}
-<p class="summary">{{.NeedsCount}} need{{if eq .NeedsCount 1}}s{{end}} you, over {{len .Rows}} factor{{if eq (len .Rows) 1}}y{{else}}ies{{end}}. <a href="#factories">Factories</a></p>
+<p class="summary">{{.NeedsCount}} need{{if eq .NeedsCount 1}}s{{end}} you, over {{.FactoryCount}} factor{{if eq .FactoryCount 1}}y{{else}}ies{{end}}.{{if .Unidentified}} {{plural .Unidentified "connection has" "connections have"}} no verified factory identity.{{end}}{{with .LeftOut}} <span class="warn">{{.}}: the count leaves out their old numbers.</span>{{end}} <a href="#factories">Factories</a></p>
 <h2 id="needs">Needs you</h2>
-{{if .Needs}}<div class="scroll" tabindex="0" role="region" aria-label="Needs you"><table>
-<tr><th scope="col">kind</th><th scope="col">factory</th><th scope="col">task</th><th scope="col">what</th><th scope="col" class="num">for</th><th scope="col">go to</th></tr>
-{{range .Needs}}<tr><td{{if needClass .Kind}} class="{{needClass .Kind}}"{{end}}>{{.Kind}}</td><td>{{.Factory}}</td>
-  <td>{{if .Key}}<a href="{{peerHref .Base (taskHref .Key)}}">{{.Task}}</a>{{else if .Task}}{{.Task}}{{else}}-{{end}}</td>
-  <td class="wrap">{{.Text}}{{if .Title}} <span class="muted">{{.Title}}</span>{{end}}</td>
-  <td class="num">{{if .AgeSec}}{{dur .AgeSec}}{{else}}-{{end}}</td>
-  <td><a href="{{peerHref .Base .Href}}">{{if and .PR (eq .Href .PR)}}PR{{else if eq .Kind "question"}}question{{else if .Key}}trace{{else}}factory{{end}}</a>{{if and .PR (ne .Href .PR)}}{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">PR</a>{{end}}{{end}}</td></tr>
-{{end}}</table></div>
-<p class="muted">Questions and held runs wait for you and are counted. Failed and stuck runs and system lines are listed for a look. A factory that does not answer lists nothing but that.</p>
-{{else}}<p class="muted">Nothing needs you.</p>{{end}}
+{{if .Needs}}<ul class="hub-needs" aria-label="Fleet attention">
+{{range .Needs}}<li>
+  <div class="hub-need-context"><b>{{.Factory}}</b><span{{if needClass .Kind}} class="{{needClass .Kind}}"{{end}}>{{.Kind}}{{if .AgeSec}} · {{dur .AgeSec}}{{end}}</span>{{if .DataNote}}<span>Data {{.DataNote}}</span>{{end}}</div>
+  <div class="hub-need-copy">{{if or .Task .Title}}<p class="hub-need-task">{{if .Key}}<a href="{{peerHref .Base (taskHref .Key)}}">{{.Task}}</a>{{else if .Task}}{{.Task}}{{end}}{{if .Title}} {{.Title}}{{end}}</p>{{end}}
+  <p>{{.Text}}</p>{{if .Cut}}<p class="note">The factory may have shortened this preview. Open the {{if eq .Kind "question"}}question{{else}}task{{end}} for the full wording.</p>{{end}}</div>
+  <div class="hub-need-actions"><a class="btn" href="{{peerHref .Base .Href}}">Open {{if and .PR (eq .Href .PR)}}PR{{else if eq .Kind "question"}}question{{else if .Key}}task{{else}}factory{{end}}</a>{{if and .PR (ne .Href .PR)}}{{with safeURL .PR}}<a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}{{end}}</div>
+</li>{{end}}
+</ul>
+<p class="muted">Questions and held runs wait for you and are counted. Failed and stuck runs and system lines are listed for a look. A factory with no current, verified answer contributes only its status.</p>
+{{else}}<p class="muted">Nothing needs you. <a href="#factories">Check each factory's current status</a>.</p>{{end}}
 <h2 id="factories">Factories</h2>
-<div class="scroll" tabindex="0" role="region" aria-label="Factories"><table>
-<tr><th scope="col">factory</th><th scope="col" class="num">working</th><th scope="col" class="num">in CI</th><th scope="col" class="num">to merge</th><th scope="col" class="num">held</th><th scope="col" class="num">needs you</th><th scope="col">planner</th><th scope="col" class="num">merged today</th><th scope="col" class="num">$ today</th><th scope="col" class="num">$ 7d</th><th scope="col">budget</th><th scope="col">machines</th><th scope="col">data</th></tr>
+<div class="scroll fleet-factories" tabindex="0" role="region" aria-label="Factories"><table class="hub-factories">
+<thead><tr><th scope="col">factory</th><th scope="col">data</th><th scope="col" class="num">working</th><th scope="col" class="num">in CI</th><th scope="col" class="num">to merge</th><th scope="col" class="num">held</th><th scope="col" class="num">needs you</th><th scope="col">planner</th><th scope="col" class="num">merged today</th><th scope="col" class="num">$ today</th><th scope="col" class="num">$ 7d</th><th scope="col">budget</th><th scope="col">machines</th></tr></thead><tbody>
 {{range .Rows}}{{if .Summary}}{{$b := .URL}}<tr{{if .State}} class="stale"{{end}}>
-  <td><a href="{{peerHref $b "/"}}">{{.Label}}</a>{{if .Self}} <span class="muted">this one</span>{{end}}</td>
-  {{with .Summary}}<td class="num">{{.Counts.Working}}</td><td class="num">{{.Counts.CI}}</td><td class="num">{{.Counts.Merge}}</td><td class="num">{{.Counts.Held}}</td>
-  <td class="num">{{if .NeedsCount}}<a href="{{peerHref $b "/"}}">{{.NeedsCount}}</a>{{else}}0{{end}}</td>
-  <td>{{if .Planner.LostSince}}<span class="bad">lost</span>{{else if .Planner.On}}on{{else}}<span class="warn">off</span>{{end}}{{if .Planner.LastWake}} <span class="muted">woke {{ago .Planner.LastWake}} ago</span>{{end}}</td>
-  <td class="num"><a href="{{peerHref $b "/flow"}}">{{.Merged.Today}}</a></td>
-  <td class="num"><a href="{{peerHref $b "/spend"}}">{{.Spend.UsageRead.Cost .Spend.TodayUSD}}</a></td><td class="num">{{.Spend.UsageRead.Cost .Spend.WeekUSD}}</td>
-  <td>{{if .Budget.WeeklyCapUSD}}{{.Spend.UsageRead.Cost .Spend.WeekUSD}} of ${{fp .Budget.WeeklyCapUSD}} a week{{else}}<span class="muted">no $ cap</span>{{end}}{{if .Budget.Usage7dPct}}, 7-day usage {{fp .Budget.Usage7dPct}}% of {{.Budget.Usage7dCapPct}}%{{end}}</td>
-  <td><a href="{{peerHref $b "/machines"}}">{{len .Machines}}</a>{{end}}{{if .Down}}, <span class="bad">{{.Down}} down</span>{{end}}</td>
-  <td>{{if .Note}}<span class="{{if eq .State "stale"}}warn{{else}}bad{{end}}">{{.Note}}</span>{{else}}fresh{{end}}</td>
-</tr>{{else}}<tr><td>{{.Label}}</td><td colspan="12" class="bad">{{.Note}}</td></tr>{{end}}
+  <td class="factory" data-label="Factory"><a href="{{peerHref $b "/"}}">{{.Label}}</a>{{if .Self}} <span class="muted">this one</span>{{end}}</td>
+  <td class="freshness" data-label="Data">{{if eq .State ""}}{{.Note}}{{else}}<span class="{{if eq .State "stale"}}warn{{else}}bad{{end}}">{{.Note}}</span>{{end}}
+  {{if .Aliases}}<details class="hub-connections"><summary>{{plural (len .Aliases) "configured address" "configured addresses"}}</summary><ul>{{range .Aliases}}<li><a href="{{peerHref .URL "/"}}">{{.URL}}</a><span>{{.Note}}</span></li>{{end}}</ul></details>{{end}}</td>
+  {{with .Summary}}<td class="num" data-label="Working">{{.Counts.Working}}</td><td class="num" data-label="In CI">{{.Counts.CI}}</td><td class="num" data-label="To merge">{{.Counts.Merge}}</td><td class="num" data-label="Held">{{.Counts.Held}}</td>
+  <td class="num" data-label="Needs you">{{if .NeedsCount}}<a href="{{peerHref $b "/"}}">{{.NeedsCount}}</a>{{else}}0{{end}}</td>
+  <td data-label="Planner">{{if .Planner.LostSince}}<span class="bad">lost</span>{{else if .Planner.On}}on{{else}}<span class="warn">off</span>{{end}}{{if .Planner.LastWake}} <span class="muted">woke {{ago .Planner.LastWake}} ago</span>{{end}}</td>
+  <td class="num" data-label="Merged today"><a href="{{peerHref $b "/flow"}}">{{.Merged.Today}}</a></td>
+  <td class="num" data-label="$ today"><a href="{{peerHref $b "/spend"}}">{{.Spend.UsageRead.Cost .Spend.TodayUSD}}</a></td><td class="num" data-label="$ 7d">{{.Spend.UsageRead.Cost .Spend.WeekUSD}}</td>
+  <td class="hub-budget" data-label="Budget">{{if .Budget.WeeklyCapUSD}}{{.Spend.UsageRead.Cost .Spend.WeekUSD}} of ${{fp .Budget.WeeklyCapUSD}} a week{{else}}<span class="muted">no $ cap</span>{{end}}{{if .Budget.Usage7dPct}}, 7-day usage {{fp .Budget.Usage7dPct}}% of {{.Budget.Usage7dCapPct}}%{{end}}</td>
+  <td data-label="Machines"><a href="{{peerHref $b "/machines"}}">{{len .Machines}}</a>{{end}}{{if .Down}}, <span class="bad">{{.Down}} down</span>{{end}}</td>
+</tr>{{else}}<tr><td class="factory" data-label="Factory">{{.Label}}</td><td colspan="12" class="freshness bad" data-label="Data">{{.Note}}</td></tr>{{end}}
 {{else}}<tr><td colspan="13" class="muted">no factory listed: set <code>obs_peers</code></td></tr>{{end}}
-</table></div>
-<p class="muted">Each factory computes its own numbers; this page lays them side by side and links into each factory's own pages. Working is building, in the gate or with the judge. A stale row keeps its last numbers.</p>
+</tbody></table></div>
+<p class="muted">Addresses with the same runner ID count as one factory; their individual connection states remain available. Conflicting or missing identities are not counted. Each factory computes its own numbers; this page lays them side by side and links into each factory's own pages. Working is building, in the gate or with the judge. The data column says how old each answer is. This page shows the last answers and never waits for a factory: one that is being asked again says refreshing, and reloading shows its new answer. A stale or failed row keeps its last numbers, and they are not counted in the totals.</p>
 {{end}}{{end}}

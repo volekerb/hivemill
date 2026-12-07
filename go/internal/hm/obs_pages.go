@@ -424,9 +424,6 @@ func (p *SpendPage) Takeaway() string {
 		strings.ToUpper(lead.Role[:1])+lead.Role[1:], 100*lead.USD/all, dayText(day, "2 Jan"), usd(top))
 }
 
-// PollingTrouble reports whether more than half of the money went to polling: the banner is then a warning, not a note.
-func (p *SpendPage) PollingTrouble() bool { return p.PollingPct > 50 }
-
 // SpendGroups are the groupings of the table.
 var SpendGroups = []string{"goal", "task", "role", "model", "machine", "project"}
 
@@ -439,8 +436,13 @@ func spendRole(s *ObsSession) string {
 	return "task"
 }
 
-// pollingBanners is the polling recommendation: at most one line, for the factory when its share is strictly above
-// pct, else for the role with the most polling $ among those above it.
+// PollingHow says in one plain sentence how the polling figure is estimated (spend.Bucket.PollingCost). Polling is an
+// estimate from transcripts, not measured waste, and the page says so wherever it shows the figure.
+const PollingHow = "It is estimated as the full model-priced cost of every request, after the first in each session, that wrote fewer than 300 output tokens."
+
+// pollingBanners flags a high short-output estimate: at most one line, for the factory when its share is strictly above
+// pct, else for the role with the most polling $ among those above it. It names the figure an estimate and says how it
+// is estimated; the numbers are unchanged.
 func (p *SpendPage) pollingBanners(pct int) []string {
 	over := func(polling, usd float64) bool { return usd > 0 && 100*polling-float64(pct)*usd > 1e-9 }
 	line := func(share float64, of string, polling float64) []string {
@@ -448,7 +450,7 @@ func (p *SpendPage) pollingBanners(pct int) []string {
 		if math.Round(share) <= float64(pct) {          // never print a share that reads as not above the threshold
 			shown = fmt.Sprintf("%.1f", math.Ceil(share*10)/10)
 		}
-		return []string{fmt.Sprintf("Polling is %s%% of %s ($%.2f). Action: replace wait turns with one blocking command.", shown, of, polling)}
+		return []string{fmt.Sprintf("Session-start estimate: $%.2f (%s%% of %s).", polling, shown, of)}
 	}
 	if over(p.PollingUSD, p.Total) {
 		return line(p.PollingPct, "spend", p.PollingUSD)
@@ -843,3 +845,6 @@ func dur(sec int64) string {
 	}
 	return fmt.Sprintf("%ds", sec)
 }
+
+// PollingHowText is PollingHow, for the page.
+func (p *SpendPage) PollingHowText() string { return PollingHow }
