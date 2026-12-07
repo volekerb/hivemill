@@ -110,9 +110,9 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 }
 
 // prSettled says whether the run's PR is merged or closed (settled), and whether its state could be read (known). The
-// recorded PR is read as reconcile reads it. Without one, lookup finds the branch's PR at the clone's head (a first-round
-// PR merged by hand before the runner recorded it); without lookup an unrecorded PR counts as not settled, since
-// reconcile settles only a recorded one.
+// recorded PR is read as reconcile reads it. Without one, lookup reads every PR of the branch (a first-round PR merged
+// by hand before the runner recorded it, perhaps with commits on top of it): settled when none is open and one is
+// merged or closed. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a recorded one.
 func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 	if run.PRURL != "" {
 		pr, err := r.prView(run)
@@ -124,33 +124,47 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled, known bool) {
 	if !lookup {
 		return false, true
 	}
-	rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD")
+	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json", "state",
+		"-q", `[.[].state] | join(",")`)
 	if rc != 0 {
 		return false, false
 	}
-	rc, out, _ := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
-		"state,headRefOid", "-q", fmt.Sprintf(`[.[] | select(.headRefOid == %q)][0].state // empty`, strings.TrimSpace(head)))
-	if rc != 0 {
-		return false, false
+	states := "," + strings.TrimSpace(out) + ","
+	if strings.Contains(states, ",OPEN,") {
+		return false, true
 	}
-	state := strings.TrimSpace(out)
-	return state == "MERGED" || state == "CLOSED", true
+	return strings.Contains(states, ",MERGED,") || strings.Contains(states, ",CLOSED,"), true
+}
+
+// stopPushCheck runs the public-text guard over the commits a stop would push: the runner's git runs with hooks off,
+// and these commits passed no gate. A clone on a worker is not checked here (its commits are not on the coordinator),
+// so it is not pushed.
+var stopPushCheck = func(r *Runner, run *Run) (bool, string) {
+	if run.cloned() {
+		return false, "its clone is on worker " + run.Machine + ", where the public-text guard does not run"
+	}
+	return r.publicText(run.Repo, run.Worktree, run.Base, nil)
 }
 
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
 // the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
 // run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
-// nor one whose PR is merged, closed or unreadable (the push could bring back a deleted branch).
+// nor one whose PR is merged, closed or unreadable (the push could bring back a deleted branch), nor commits the
+// public-text guard does not pass.
 func (r *Runner) pushRunBranch(run *Run) {
 	if run.Worktree == "" || run.Branch == "" || run.Eval {
+		return
+	}
+	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
+		r.printf("%s: %s not pushed before the stop: worker %s is disconnected\n", run.Task, run.Branch, run.Machine)
 		return
 	}
 	if settled, known := r.prSettled(run, true); settled || !known {
 		r.printf("%s: %s not pushed before the stop: its PR is merged, closed or unreadable\n", run.Task, run.Branch)
 		return
 	}
-	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		r.printf("%s: %s not pushed before the stop: worker %s is disconnected\n", run.Task, run.Branch, run.Machine)
+	if ok, note := stopPushCheck(r, run); !ok {
+		r.printf("%s: %s not pushed before the stop: %s\n", run.Task, run.Branch, note)
 		return
 	}
 	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {

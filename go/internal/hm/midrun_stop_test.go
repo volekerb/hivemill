@@ -10,8 +10,12 @@ import (
 )
 
 // stopCalls records the git pushes and hc kills of a runner in order, so a test can see the branch pushed before the
-// session is stopped. hc lists the agent as live while alive is true.
-func stopCalls(r *Runner, agent string, alive *bool) *[]string {
+// session is stopped. hc lists the agent as live while alive is true. The public-text check before the push passes
+// (TestStopPushRunsPublicTextGuard runs the real one).
+func stopCalls(t *testing.T, r *Runner, agent string, alive *bool) *[]string {
+	check := stopPushCheck
+	stopPushCheck = func(*Runner, *Run) (bool, string) { return true, "" }
+	t.Cleanup(func() { stopPushCheck = check })
 	var calls []string
 	git, hc, gh := r.Tools.Git, r.Tools.HC, r.Tools.GH
 	r.Tools.GH = func(dir string, args ...string) (int, string, string) {
@@ -57,7 +61,7 @@ func TestMidRunBudgetStop(t *testing.T) {
 	run.RoundStart = time.Now().Format(time.RFC3339)
 	putRuns(t, s, run)
 	alive := true
-	calls := stopCalls(r, run.Agent, &alive)
+	calls := stopCalls(t, r, run.Agent, &alive)
 
 	if st, err := r.Advance(run.Task, liveList(run.Agent), true); err != nil || st != Working || len(*calls) != 0 {
 		t.Fatalf("under the cap: %s %v %v", st, err, *calls)
@@ -98,7 +102,7 @@ func TestWorkingLimitT2223(t *testing.T) {
 		RoundStart: now.Add(-limit + 2*time.Minute).Format(time.RFC3339)}
 	putRuns(t, s, run)
 	alive := true
-	calls := stopCalls(r, run.Agent, &alive)
+	calls := stopCalls(t, r, run.Agent, &alive)
 
 	// just inside the deadline: the one message, no stop
 	if st, err := r.Advance(run.Task, liveList(run.Agent), true); err != nil || st != Working {
@@ -164,6 +168,9 @@ func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
 		LongResumed: now.Add(-20 * time.Minute).Format(time.RFC3339),
 		RoundStart:  now.Add(-140 * time.Minute).Format(time.RFC3339)}
 	putRuns(t, s, run)
+	check := stopPushCheck
+	stopPushCheck = func(*Runner, *Run) (bool, string) { return true, "" }
+	t.Cleanup(func() { stopPushCheck = check })
 	down := true
 	var calls []string
 	git, hc := r.Tools.Git, r.Tools.HC
@@ -216,7 +223,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 		Worktree: t.TempDir(), Branch: "factory/t-0001", PRURL: "https://github.com/o/r/pull/1",
 		RoundStart: now.Add(-200 * time.Minute).Format(time.RFC3339)}
 	alive := true
-	calls := stopCalls(r, run.Agent, &alive)
+	calls := stopCalls(t, r, run.Agent, &alive)
 	prState := "MERGED"
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, `{"state":"` + prState + `"}`, "" }
 	if r.workingExpired(run, now) || run.State != Working || len(*calls) != 0 {
@@ -270,13 +277,58 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	run2.Agent, run2.Worktree, run2.Branch, run2.State = "zz-test-agent", t.TempDir(), "factory/t-0001", Judged
-	calls2 := stopCalls(r2, run2.Agent, &alive)
+	calls2 := stopCalls(t, r2, run2.Agent, &alive)
 	if !r2.overBudget(run2) || run2.State != Failed {
 		t.Fatalf("budget past working: %s", run2.State)
 	}
 	for _, c := range *calls2 {
 		if strings.HasPrefix(c, "push") {
 			t.Fatalf("pushed a run past working: %v", *calls2)
+		}
+	}
+}
+
+// The stop's push runs with hooks off, over commits no gate passed: the public-text guard runs first, and a commit it
+// does not pass stays unpushed. A clone on a worker, where the guard does not run, is not pushed either.
+func TestStopPushRunsPublicTextGuard(t *testing.T) {
+	for _, c := range []struct {
+		content string
+		push    bool
+	}{{"id " + ptKey, false}, {"clean", true}} {
+		r, wt := publicTextCase(t, "", "cfg.txt", c.content)
+		var pushes []string
+		git := r.Tools.Git
+		r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+			if args[0] == "push" {
+				pushes = append(pushes, strings.Join(args, " "))
+				return 0, "", ""
+			}
+			return git(repo, args...)
+		}
+		r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" } // the branch has no PR yet
+		run := &Run{Task: "T-0001", Repo: "acme/app", Base: "main", Worktree: wt, Branch: "factory/t-0001"}
+		r.pushRunBranch(run)
+		if (len(pushes) == 1) != c.push {
+			t.Fatalf("%q: pushes %v, want push %v", c.content, pushes, c.push)
+		}
+	}
+	r, _ := testRunner(t, "")
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" }
+	r.Tools.HC = func(...string) (int, string, string) { return 0, `{"terminals": []}`, "" }
+	if ok, note := stopPushCheck(r, &Run{Machine: "m1", Mirror: t.TempDir(), Worktree: "/w", Branch: "b"}); ok ||
+		!strings.Contains(note, "worker m1") {
+		t.Fatalf("a worker's clone: %v %q", ok, note)
+	}
+}
+
+// A first-round PR merged by hand, with commits on top of it, is still read as settled; an open one is not.
+func TestPRSettledReadsEveryBranchPR(t *testing.T) {
+	r, _ := testRunner(t, "")
+	run := &Run{Task: "T-0001", Repo: "acme/app", Branch: "factory/t-0001"}
+	for out, want := range map[string]bool{"MERGED": true, "CLOSED": true, "CLOSED,OPEN": false, "": false, "MERGED,CLOSED": true} {
+		r.Tools.GH = func(string, ...string) (int, string, string) { return 0, out + "\n", "" }
+		if settled, known := r.prSettled(run, true); settled != want || !known {
+			t.Errorf("%q: settled %v known %v", out, settled, known)
 		}
 	}
 }
