@@ -8,6 +8,7 @@ import (
 )
 
 func TestSettingsRoutineControlsSaveAndAudit(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	changes := map[string]map[string]string{
@@ -59,6 +60,7 @@ func TestSettingsRoutineControlsSaveAndAudit(t *testing.T) {
 }
 
 func TestSettingsRoutineBoundsRejectWholeForm(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		k        string
 		min, max int
@@ -93,6 +95,7 @@ func TestSettingsRoutineBoundsRejectWholeForm(t *testing.T) {
 }
 
 func TestSettingsRoutineTighteningAndDisabledSemantics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		k, old, next string
 		code         int
@@ -133,6 +136,7 @@ func TestSettingsRoutineTighteningAndDisabledSemantics(t *testing.T) {
 }
 
 func TestSettingsRoutineUsesEffectiveLegacyPlannerGap(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	if _, err := c.sq.db.Exec(`INSERT INTO hm_config(key,value) VALUES(?,?)`, "planner_wake_gap_s", "3600"); err != nil {
@@ -159,6 +163,7 @@ func TestSettingsRoutineUsesEffectiveLegacyPlannerGap(t *testing.T) {
 }
 
 func TestSettingsRoutineKeepsOwnerAndSecretKeysReadOnly(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	b := c.do("GET", "/settings/limits", nil, sess, nil).Body.String()

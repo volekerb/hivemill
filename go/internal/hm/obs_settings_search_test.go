@@ -10,6 +10,7 @@ import (
 
 // Every settings page has the search form, a plain GET form with a label. A search does not edit the model catalog.
 func TestSettingsSearchFormOnEveryPage(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	form := regexp.MustCompile(`<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings"><label for="set-q">Search settings</label><input type="search" id="set-q" name="q"`)
@@ -33,6 +34,7 @@ func TestSettingsSearchFormOnEveryPage(t *testing.T) {
 // A search finds settings by key, name or description on every page and links to the row or section; it never shows a
 // value; and every link of the index lands on an id that exists.
 func TestSettingsSearch(t *testing.T) {
+	t.Parallel()
 	c := newConsoleRig(t)
 	sess := c.login()
 	if err := c.sq.SetCfg("obs_machine_labels", "box-a=Zebra-label"); err != nil {
