@@ -1222,6 +1222,19 @@ func (s *SQLite) CloseAskAt(id int64, status, answer, by, seen string) error {
 	return nil
 }
 
+// CarryApproval moves an answered approval from the head it was given for to a head it carried over to (approveHeld: a
+// main merge only). It changes nothing when the answer's head is no longer from.
+func (s *SQLite) CarryApproval(id int64, from, to string) error {
+	res, err := s.db.Exec(`UPDATE hm_asks SET approved_head=? WHERE id=? AND status='answered' AND approved_head=?`, to, id, from)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("question #%d is no longer an approval of %.12s", id, from)
+	}
+	return nil
+}
+
 // SessionsBetween lists every hm_sessions row started in [from, to) (planner sessions included).
 func (s *SQLite) SessionsBetween(from, to time.Time) ([]Session, error) {
 	rows, err := s.db.Query(`SELECT sid,task,role,COALESCE(agent,''),COALESCE(model,''),COALESCE(effort,''),started FROM hm_sessions ORDER BY started`)
