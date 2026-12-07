@@ -2,7 +2,7 @@
 
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written `factory ...` or `bin/factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps every call form they use to hivemill. It is the source for rewriting those files.
 
 How to read it:
 
@@ -109,14 +109,16 @@ How to read it:
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
 | `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. The permission patterns in `roles/settings/` are already converted (next section).
 
 ### Permission rules in roles/settings/
 
 The rules in `roles/settings/*.json.in` now name hivemill. Each old rule became the rule for its row above, with the same scope: `Bash(factory:*)` became `Bash(hivemill:*)` (the whole CLI, which checks each role's commands itself), and an exact rule stays exact. Deny and ask rules were never dropped, only renamed or made stricter:
 
-- The deny rules of `researcher` and `staff-engineer` for `factory judge:*`, `factory spawn:*` and `factory config:*` became `Bash(hivemill judge:*)`, `Bash(hivemill merge:*)`, `Bash(hivemill run:*)`, `Bash(hivemill task retry:*)`, `Bash(hivemill planner start:*)`, `Bash(hivemill boss start:*)` and `Bash(hivemill config:*)`.
-- The `director` ask rules for `--gate-cmd`, `--gate-count-cmd` and `--gate-c` became one `Bash(hivemill project * --gate*)`, which matches all three. `--rep*` stays, and `Bash(hivemill project * --path*)` asks too, since `--path` now names the folder that `--repo` used to.
+- The deny rules of `researcher` and `staff-engineer` for `factory judge:*`, `factory spawn:*` and `factory config:*` became `Bash(hivemill judge:*)`, `Bash(hivemill merge:*)`, `Bash(hivemill run:*)`, `Bash(hivemill task retry:*)`, `Bash(hivemill planner start:*)`, `Bash(hivemill boss start:*)` and `Bash(hivemill config:*)`. Because hivemill starts work in more ways than one spawn command, `Bash(hivemill daemon:*)`, `Bash(hivemill eval:*)`, `Bash(hivemill release:*)` and `Bash(hivemill redmain:*)` are denied too.
+- The `director` ask rules for `--gate-cmd`, `--gate-count-cmd` and `--gate-c` became one `Bash(hivemill project * --gate*)`, which matches all three. `--rep*` stays, and `Bash(hivemill project * --path*)` asks too, since `--path` now names the folder that `--repo` used to. hivemill's flags also take one dash (`-gate`), so `Bash(hivemill project add *)` and `Bash(hivemill project profile *)` ask as well (`profile` sets the release command and tier rules). `Bash(hivemill config * *)` asks before any setting changes, since the broad allow would otherwise let a director set owner limits such as `max_concurrent`; reading with `hivemill config` or `config KEY` is still allowed.
+
+`hivemill clean` and `hivemill run status` are refused for a `cleaner` session by the CLI's own role check, so the `cleaner` rules for them only matter if that role is given those commands.
 
 These allow rules were removed, because their row says not supported in hivemill:
 
