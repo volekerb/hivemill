@@ -2,20 +2,19 @@
 
 If you use the [Herdr app](https://herdr.dev) (the desktop client of herdr-core), Hivemill can live inside it. The dashboard shows every factory you run. A factory is one hivemill runner with its own `hivemill obs` server.
 
-- **A status bar** across the bottom of the window. One segment per factory (`Workshop 11 working · 14 waiting  2 need you`), then Claude weekly usage and today's spend, and on the right the most urgent alert. Clicking it opens the dashboard.
-- **A dashboard tab**, with four views:
-  - **Overview.** One headline says how many runs wait for you; each is listed with its title, the reason in a sentence and one button to its PR. Then the factories as one table: working, in CI, to merge, held, merged and spent today, with a thin bar that shows where the runs sit. Then Resources: every machine with its sessions, memory, load, disk, swap and uptime, a figure in red when it is past its limit. Then, per factory, what is worth a look (runs long in one stage, today's failures by reason) and the runs, longest in stage first. A narrow column holds Claude usage and spend.
-  - **Board.** One factory's tasks as cards in six columns: queued, working, in CI, to merge, held for you, done today. Inside a column the cards sit under the reason they wait there ("Main's checks still running", "CI red, repairing", "Waiting for another task"), trouble in red. A column shows a few cards per reason and counts the rest. A click on a card opens its trace. Pick the factory and the project above the columns; each factory's name carries its open runs, and the tab opens on the busiest one. A factory with nothing open and nothing finished today says so in a sentence.
-  - **Traces.** Lists of tasks (needs a look, running, merged today, failed today) and, for the picked task, its run as phases: build, gate, CI, judge, merge. Each phase has its time and cost; each step its time; steps that repeat are folded into one row. A prompt step shows the start of the prompt's text. A tab opened with props `{view: "traces", task: KEY}` starts on that task.
-  - **Spend.** Today's total, spend per day, by role with the share spent waiting, and the most expensive tasks of the last 7 days.
+- **A status bar** with one segment per factory. “Task runs” counts runs in dispatch, gate or judgment; CI, merge and owner holds are waiting. This is separate from Herdr’s global Agents sidebar, which counts sessions across machines. The spend figure is an API-price estimate and says when it is partial.
+- **Home** puts questions and held work first, followed by task activity. Attention is bounded to five groups with a disclosure for the rest. Results opens completed tasks and their evidence.
+- **Work** contains Board and Tasks. Board omits empty lanes and adapts from six columns to one as its pane narrows. Tasks retains the phases, prompt disclosures, action history, outcome, PR and full web evidence link. A task row opens its terminal only when exactly one matching terminal belongs to the factory; otherwise it opens the trace.
+- **Insights** contains Spend and Machines. Spend distinguishes known zero from unavailable or partial readings, labels API-price and polling estimates, and uses neutral colors for amounts. Hardware readings describe the whole machine, even when a project is selected.
+- **Settings** opens the selected factory’s existing web editors by category. The browser handles factory sign-in, validation and confirmation. A project is return context, not a settings ownership boundary. A factory with no browser-reachable `web_url` explains that requirement instead of showing buttons that do nothing.
 
-  Board and Traces read `/api/obs/v1/board` and `/api/obs/v1/task`. A factory on a build before these says so on the Board; Traces then shows the plain steps, without titles and prompt text.
+The persistent scope control chooses All factories, a factory, and one of its projects. Changing destination retains the selection. Changing factory clears a project it does not have. Work requires an explicit factory when several are available; it never silently opens the busiest factory. The collector filters task lists and reads the selected project’s Spend and Flow endpoints. Missing project readings stay unknown; old replies cannot replace a newer selection. An older peer that ignores a project filter reports an unavailable reading instead of presenting factory totals as project totals.
 
-The look follows [design/obs-ui.md](design/obs-ui.md): no cards and no number tiles, hairlines, one accent, red only for trouble. A task shows its title when the factory's API gives one, else the name of its worker tab in the app.
+The native look follows [design/obs-ui.md](design/obs-ui.md): warm graphite or light surfaces, 16px panels, compact controls, blue links, honey attention and red trouble. Herdr’s theme chooses the variant. The outer shell and native font remain Herdr’s; the mod uses native keyboard-focusable buttons rather than reproducing the web sidebar inside the app. Narrow panes stack rows and task details instead of squeezing fixed-width tables.
 
-The app's own agents list already shows every agent, so the dashboard does not repeat it. New alerts also appear as notifications; clicking one opens the dashboard.
+The dashboard shows the oldest relevant source reading, including failed, incomplete and pending data. Each factory is polled independently. Refresh asks for new readings without replacing the selected scope or task disclosure state.
 
-This is a Herdr app mod: JavaScript the app runs natively, not a web view. It only reads. Its source is each factory's obs API (`/api/obs/now`, `flow`, `machines`, `spend`, `task`, and `v1/board`, `v1/task`), described in [hivemill-observability.md](hivemill-observability.md). The design behind it is [design/multi-factory.md](design/multi-factory.md).
+This is a Herdr app mod: JavaScript rendered natively, not a web view. The mod reads each factory’s obs API and opens existing web actions; it does not introduce another write or authentication path. Board and Tasks use `/api/obs/v1/board` and `/api/obs/v1/task`, falling back to plain trace steps on older peers. Existing props `{view: "board"|"traces"|"spend", task: KEY}` remain supported; `factory` and `project` can specify scope. A task deep link across several factories requires a factory selection. API documentation: [hivemill-observability.md](hivemill-observability.md).
 
 ## Install
 
@@ -87,14 +86,14 @@ The dashboard rereads this file every minute. A file it cannot parse shows up as
 - `url`: where that factory's `hivemill obs` answers, as seen from `machine`, or from here when no machine is set.
 - `label`: the factory's name on this computer. Without it: the label of its `machine`, else "Factory N". No name is ever taken from a host name.
 - `machine`: an `hc machine ls` name. When set, the requests run there (`curl` on that machine).
-- `web_url`: the address the "Open" links and task links use. It defaults to `url` when no machine is set.
+- `web_url`: the address the page links use (the factory's page, Spend page, full trace page). It defaults to `url` when no machine is set. Without it a machine-only factory has no page links, and every button works inside the app instead.
 - `space`: the Herdr space of the factory's planner, `machine/space` for a space on an `hc` machine. The card's "Planner" button selects it.
 
 ### What the numbers mean
 
 | On the card | From the factory |
 |---|---|
-| working | runs in the stages `dispatched`, `gate` or `judge` |
+| task runs | runs in the stages `dispatched`, `gate` or `judge` |
 | in CI, to merge | runs waiting for CI (stage `ci`) and runs waiting to merge (stage `merge`). The bar adds these and held as "waiting". |
 | held | runs held for the owner. The reason and the PR come from the run's trace. |
 | needs you | open owner questions plus held runs |
@@ -104,11 +103,26 @@ The dashboard rereads this file every minute. A file it cannot parse shows up as
 | merged per day | merged PRs per UTC day, 14 days |
 | spend, per merged PR, time to merge | the factory's totals over all its projects |
 
-A click on a task opens its session's terminal when one is open in the app, else its trace page in the browser. A held run opens its PR.
+### What each button does
+
+No button needs a browser address to act, and none does nothing without saying so.
+
+| Button | What it does |
+|---|---|
+| Overview, Board, Traces, Spend | Switch the tab. |
+| Refresh | Asks every factory again; the header reads "refreshing…" until the next 15 s poll. |
+| Show them | Opens the Traces tab on that factory's list (needs a look, or failed today). A down machine has no button: it is named under Resources. |
+| All N runs | Opens the Traces tab on the Running list. |
+| Spend by day and task | Opens the Spend tab. |
+| A run, a Spend row, Open trace | Focuses the task's terminal when one is open, else shows its trace in the tab. |
+| The factory's name | Opens its page in the browser when the factory has an address, else its Board. |
+| Open PR | Opens the pull request in the browser. The PR address is absolute, so a factory with only `machine` set works. If the browser does not start, a notice names the address. |
+| Open (a planner question) | Selects the planner space (`space`); else opens the page when `web_url` is set. With neither, the button is disabled and reads "Open: set space or web_url". |
+| Open the Spend page, All of today, Open the full page | Page links in the browser, shown only when the factory has a `web_url` (or no `machine`). |
 
 ### No stale numbers
 
-Every factory is asked on its own, so one that is slow or down never blanks another. The card says how old its data is:
+Every factory is asked on its own, so one that is slow or down never blanks another. The view says how old its data is:
 
 - **live:** answered within `alerts.stale_minutes`.
 - **last known:** the factory stopped answering. The numbers stay, muted and marked with their age, and they raise no alerts. After `alerts.factory_down_minutes` there is one `<label> unreachable` alert.
@@ -143,7 +157,7 @@ Turn it off again after the pictures. The Herdr app draws only while its window 
 - One copy of the mod at a time does the polling, using a short lease in the app's shared state. Every copy reads the same data. The bar and the tab never poll twice.
 - The polling intervals: each factory's Now every 30 s, its machines every minute, its Flow every 2 minutes and its spend every 5 minutes; the usage file and the machine probes every minute; agent screens every 2 minutes.
 - Only a small part of each answer is kept. The task list of Flow is read for today's failures and dropped.
-- The mod's data layer has node tests: `node --test plugins/hivemill/herdr-app/tests/*.test.mjs` (with node 24 the files must be named; a directory does not work). `tests/test_herdr_app_dashboard.py` runs them when node is installed.
+- The mod's data layer has node tests: `node --test plugins/hivemill/herdr-app/tests/*.test.mjs` (with node 24 the files must be named; a directory does not work). `go/internal/install/herdrapp_shipped_test.go` runs them when node 22 or newer is on PATH (and skips otherwise), and checks the shipped mod and example config files.
 - `herdr-app check ~/.config/herdr-app/mods/hivemill` loads the mod once and reports errors.
 
 ## Limits

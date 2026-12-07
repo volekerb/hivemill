@@ -44,44 +44,48 @@ func TestNowTopSplitsWhatWaitsFromWhatIsWorthALook(t *testing.T) {
 	}
 }
 
+// Home has one attention queue, then the record tabs before compact current work.
+// The first tab is Worth a look; historical shipping and detailed sessions live in their own tabs.
 func TestOverviewTabs(t *testing.T) {
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-3','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
 		t.Fatal(err)
 	}
 	body := pageBody(t, r, "/?theme=dark&days=7")
-	lead, tabs := strings.Index(body, `<p class="lead">`), strings.Index(body, `<nav class="tabs"`)
-	if lead < 0 || tabs < lead || strings.Count(body, `aria-current="true"`) != 1 {
-		t.Fatalf("the status header comes before the tabs, and one tab is current: lead %d, tabs %d", lead, tabs)
+	inbox, tabs, work := strings.Index(body, `id="inbox"`), strings.Index(body, `<nav class="tabs"`), strings.Index(body, `id="current-work-h"`)
+	if inbox < 0 || tabs < inbox || work < tabs || strings.Count(body, `aria-current="true"`) != 1 {
+		t.Fatalf("want inbox, tabs, compact work and one current tab: %d %d %d", inbox, tabs, work)
 	}
-	for _, want := range []string{`<dt>Working</dt>`, `<dt>In CI</dt>`, `<dt>Held</dt>`, `<dt>Needs you</dt>`, `<dt>Spent today</dt>`,
-		`<a href="/?days=7&amp;theme=dark" aria-current="true">Needs you <span class="n you" title="held runs and open questions">`, `<a href="/?days=7&amp;tab=look&amp;theme=dark">Worth a look <span class="n`,
-		`<a href="/?days=7&amp;tab=activity&amp;theme=dark">Activity <span class="n" title="runs in progress">`, `<a href="/?days=7&amp;tab=results&amp;theme=dark">Results <span class="n" title="merged in the last 7 days">`} {
+	for _, want := range []string{`<dt>Working</dt>`, `<dt>In CI</dt>`, `<dt>To merge</dt>`, `<span class="k">Spent today</span>`,
+		`<a href="/?days=7&amp;theme=dark#home-sections" aria-current="true">Worth a look</a>`,
+		`<a href="/?days=7&amp;tab=activity&amp;theme=dark#home-sections">Activity</a>`, `<a href="/?days=7&amp;tab=results&amp;theme=dark#home-sections">Results</a>`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("overview lacks %q", want)
+			t.Errorf("home lacks %q", want)
 		}
 	}
-	for _, not := range []string{"<h2>Running</h2>", "<h2>Projects</h2>", "<h2>Held for the owner</h2>"} {
+	for _, not := range []string{"<h2>Running</h2>", "<h2>Projects</h2>", "<h2>Held for the owner</h2>", `tab=needs`} {
 		if strings.Contains(body, not) {
 			t.Errorf("the first tab shows %q", not)
 		}
 	}
 	act := pageBody(t, r, "/?tab=activity&theme=dark")
-	for _, want := range []string{`tab=activity&amp;theme=dark" aria-current="true">Activity`, "<h2>Running</h2>", `<th>title</th>`, `id="machines"`,
+	for _, want := range []string{`tab=activity&amp;theme=dark#home-sections" aria-current="true">Activity`, "<h2>Running</h2>", `<th>title</th>`, `id="machines"`,
 		`href="/?tab=activity&amp;theme=light"`, `<input type="hidden" name="tab" value="activity">`} {
 		if !strings.Contains(act, want) {
 			t.Errorf("activity tab lacks %q", want)
 		}
 	}
-	if res := pageBody(t, r, "/?tab=results"); !strings.Contains(res, "<h2>Projects</h2>") || !strings.Contains(res, "merged today") || strings.Contains(res, "<h2>Running</h2>") {
+	if res := pageBody(t, r, "/?tab=results"); !strings.Contains(res, "<h2>Projects</h2>") || !strings.Contains(res, "Merged, last 7 days") || strings.Contains(res, "<h2>Running</h2>") {
 		t.Error("the results tab has the projects and today's merges only")
 	}
-	if odd := pageBody(t, r, "/?tab=nope"); !strings.Contains(odd, `<a href="/" aria-current="true">Needs you`) {
-		t.Error("an unknown tab is the first tab")
+	for _, odd := range []string{"/?tab=nope", "/?tab=needs"} {
+		if b := pageBody(t, r, odd); !strings.Contains(b, `<a href="/#home-sections" aria-current="true">Worth a look`) {
+			t.Errorf("%s is the first tab", odd)
+		}
 	}
 	filtered := pageBody(t, r, "/?machine=box-a")
-	if strings.Contains(filtered, `<p class="lead">`) || !strings.Contains(filtered, "<h2>Held for the owner</h2>") || !strings.Contains(filtered, "factory summary is hidden") {
-		t.Error("with a machine filter the page keeps its own tables: the summary is the whole factory")
+	if strings.Contains(filtered, `<p class="lead`) || !strings.Contains(filtered, "factory summary is hidden") || !strings.Contains(filtered, `id="ask-`) {
+		t.Error("with a machine filter the page hides the summary's lead but keeps the inbox, which is the whole factory's")
 	}
 	if look := pageBody(t, r, "/?machine=box-a&tab=look"); !strings.Contains(look, "Clear the filter to see it.") {
 		t.Error("with a machine filter the look tab says why it is empty")
@@ -90,9 +94,9 @@ func TestOverviewTabs(t *testing.T) {
 
 func TestOverviewEmptyTabsSayWhatIsEmpty(t *testing.T) {
 	r, _ := testRunner(t, "")
-	for tab, want := range map[string]string{"": "Nothing waits for you. A held run", "activity": "Nothing is running.", "results": "<h2>Projects</h2>"} {
-		if body := pageBody(t, r, "/?tab="+tab); !strings.Contains(body, want) {
-			t.Errorf("empty %q tab lacks %q", tab, want)
+	for tab, want := range map[string]string{"": "aria-current=\"true\">Worth a look", "activity": "Nothing is running.", "results": "<h2>Projects</h2>"} {
+		if body := pageBody(t, r, "/?tab="+tab); !strings.Contains(body, want) || !strings.Contains(body, "Nothing needs you. A question or a held run shows here.") {
+			t.Errorf("empty %q tab lacks %q, or the empty inbox's sentence", tab, want)
 		}
 	}
 }

@@ -9,16 +9,25 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 ### Runner and shared
 
 - [option-b-runner.md](option-b-runner.md): the runner (`hivemill`, Go): one Claude Code session per task, the spec gate, the Stop-hook gate, a fresh judge, mechanical merge, budgets, daemon, backup and deployment profiles. Start here.
+- [first-project.md](first-project.md): register a project, verify its checkout and gate, file a first goal and draft task, review effective settings, and start work from the correct factory.
 - [standby.md](standby.md): the warm standby for `hivemill`: set up, the monthly `standby check`, fail over, hand back and the daemon lock.
+- [run-repair.md](run-repair.md): offline recovery of damaged saved runs, private evidence, explicit owner retry and startup backups.
 - [hivemill-planner.md](hivemill-planner.md): the `hivemill` planner session (keeps ready queues full), the owner queue (`hivemill ask`), wakes, starvation alerts and the morning digest.
 - [hivemill-observability.md](hivemill-observability.md): `hivemill obs` (read-only local page: portfolio, project, goal, task, session), `obs pull` from other machines, and the OpenTelemetry export of tasks as traces.
+- [design/PRODUCT.md](design/PRODUCT.md): Hivemill console product context and supported operator journeys.
+- [design/obs-ux-simplification.md](design/obs-ux-simplification.md): approved console simplification direction and acceptance criteria.
 - [design/obs-ui.md](design/obs-ui.md): the design direction for the `hivemill obs` pages: tokens, per-page rules, states and accessibility.
+- [design/obs-task-decisions.md](design/obs-task-decisions.md): task-local owner questions, guarded answers and approvals, and recorded decision outcomes.
+- [design/obs-ui-audit.md](design/obs-ui-audit.md): the December 2026 design audit of the `hivemill obs` pages that the v2 design system answers.
+- [design/obs-gap-list.md](design/obs-gap-list.md): what a reference team dashboard for coding agents has that the `hivemill obs` console lacks, by audience and wave.
 - [design/multi-factory.md](design/multi-factory.md): the UX and tech design for several factories: each factory's own UI, the hub over all of them, and the overview in the Herdr app.
 - [hivemill-machines.md](hivemill-machines.md): `hivemill` task sessions on other hc machines (`session_machines`), forwarding a worker's `hivemill` to the coordinator, and running on macOS.
 - [machines.md](machines.md): session machines without a shared home (clone mode) and `hivemill machine add`.
 - [mac-mini-deploy.md](mac-mini-deploy.md): runbook to deploy `hivemill` on the mac mini (darwin/arm64) and add the iOS app project (T-2054).
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): the recorded run of one planner-filed task on the hivemill-www sample web repo: steps, elapsed time, cost and the merged PR.
+- [pilot-results.md](pilot-results.md): the pilot project's PR counts, merge times and sizes under the runner, next to the old team's.
 - [pr-descriptions.md](pr-descriptions.md): the template every pull request body follows.
+- [releases/v0.6.0-readiness.md](releases/v0.6.0-readiness.md): v0.6.0 readiness checks, with the fresh-install test and the same steps by hand.
 - [token-discipline.md](token-discipline.md): what agents cost (context per turn, idle turns, spawns), the worker context limits and the boss exception, the rules, and `hm-spend`.
 
 ### Legacy pipeline (paused)
@@ -140,6 +149,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [adr/0007-hivemill-kit.md](adr/0007-hivemill-kit.md): Hivemill Kit design (standalone skills, three levels, evals and a catalog; proposed).
 - [adr/0008-resource-hygiene.md](adr/0008-resource-hygiene.md): deterministic resource hygiene (hm-clean; proposed, nothing installed).
 - [adr/0009-option-b-runner.md](adr/0009-option-b-runner.md): ADR 0009 (Accepted): why the runner replaced the chain of agents, with the pilot results and the judge fix.
+- [adr/0010-obs-console-writes.md](adr/0010-obs-console-writes.md): ADR 0010 (Proposed): the obs console, a writable settings area with one-time link sign-in, CSRF and origin checks, an audit trail, and guardrails that only tighten.
 
 ### Legacy pipeline (paused)
 
@@ -148,6 +158,7 @@ Each group lists the runner's pages first. The pages under "Legacy pipeline (pau
 - [testing.md](testing.md): local = fast checks, CI = full; the policy for coder, reviewer and QA.
 - [test-cgroups.md](test-cgroups.md): per-run cgroup caps for `factory test` and the user unit the owner installs.
 - [cli-layout.md](cli-layout.md): why `bin/factory` is a stub and the CLI code lives in `bin/factory_cli.py`.
+- [roles.md](roles.md): the old factory CLI calls under `roles/` and the `hivemill` command that replaces each, or why none does.
 - [coder-rules.md](coder-rules.md): the quality bar coders work to.
 - [review-rules.md](review-rules.md): rules that keep reviewer, QA and judge verdicts evidence-based.
 - [review-workflow.md](review-workflow.md): the multi-angle review used on risky PRs.

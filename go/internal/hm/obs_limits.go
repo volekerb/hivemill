@@ -59,11 +59,23 @@ var limitDefs = []struct {
 		{"usage_max_age_s", "Oldest usage reading trusted", "An older reading counts as unknown and holds new runs.", "s"},
 	}},
 	{"capacity", "Capacity", []limitDef{
-		{"max_concurrent", "Sessions at one time", "Working and judging runs, over all machines.", ""},
-		{"max_waiting", "Runs waiting at one time", "Runs in CI, waiting to merge or held. Reached: no new run.", ""},
+		{"max_concurrent", "Sessions at one time", "Working and judging runs, over all machines. Only decreases here; raising it adds cost, so raise it in the boss chat.", ""},
+		{"max_waiting", "Runs waiting at one time", "Runs in CI, waiting to merge or held. Reached: no new run. Only decreases here; raise it in the boss chat.", ""},
 		{"local_ci_jobs", "Local CI jobs per machine", "The rest queue.", ""},
 		{"mem_floor_mb", "Memory floor", "No new run while less memory than this is available.", "MB"},
-		{"disk_trim_pct", "Disk level that starts cleanup", "Above this, idle Go build caches are emptied.", "%"},
+		{"disk_trim_pct", "Disk level that starts cleanup", "Above this, idle Go build caches are emptied. Only increases here, so cleanup starts later.", "%"},
+	}},
+	{"local-ci", "Local CI resources", []limitDef{
+		{"local_ci_job_cpus", "CPUs reserved per CI job", "Used when Local CI jobs is auto. More reserved CPUs allow fewer jobs; only increases here.", ""},
+		{"local_ci_job_mem_gb", "Memory reserved per CI job", "Used when Local CI jobs is auto. More reserved memory allows fewer jobs; only increases here.", "GB"},
+		{"local_ci_jobs_max", "Automatic CI job cap", "Used when Local CI jobs is auto. Only decreases here.", ""},
+	}},
+	{"planner", "Planner queue and timing", []limitDef{
+		{"planner_queue_min", "Ready tasks wanted per project", "For each active goal. 0 disables this queue target; event-driven planning continues.", ""},
+		{"planner_min_gap_s", "Minimum time between planner wakes", "Owner answers and manual wakes bypass this delay. Only increases here; 0 means no delay. Uses the legacy wake gap until this key is saved.", "s"},
+		{"planner_ack_s", "Redeliver unanswered work after", "After three unacknowledged deliveries the planner may be restarted.", "s"},
+		{"planner_level_quiet_s", "Quiet period for repeated planner reasons", "Only increases here; 0 disables the quiet period. Disabling an active throttle stays in the boss chat.", "s"},
+		{"planner_busy_max_s", "Longest busy planner with work due", "Then restart it within the existing restart limit. Only decreases here. 0 means no timeout. You can set a timeout here when it is off; removing an active timeout stays in the boss chat.", "s"},
 	}},
 	{"patience", "Patience", []limitDef{
 		{"run_max_working_min", "Longest working time", "Per round. Then one resume; 30 minutes later the run fails as timed out.", "min"},
@@ -87,12 +99,47 @@ var limitDefs = []struct {
 	}},
 	{"housekeeping", "Housekeeping", []limitDef{
 		{"backup_interval", "Backup every", "Off: only when asked.", ""},
-		{"backup_keep", "Backups kept", "", ""},
-		{"worktree_keep_h", "Finished worktrees kept", "", "h"},
-		{"transcript_keep_d", "Transcripts kept before they are compressed", "", "d"},
+		{"backup_keep", "Backups kept", "Only increases here, to retain more backups.", ""},
+		{"worktree_keep_h", "Finished worktrees kept", "Only increases here, to keep worktrees longer.", "h"},
+		{"transcript_keep_d", "Transcripts kept before they are compressed", "Only increases here, to delay compression.", "d"},
 		{"clean_every_min", "Cleanup every", "", "min"},
-		{"go_cache_max_gb", "Go build cache cap", "", "GB"},
+		{"go_cache_max_gb", "Go build cache cap", "Only increases here; 0 or off disables cache trimming.", "GB"},
+		{"clean_attic_after_d", "Ended worktrees saved to attic after", "Dirty or unmerged worktrees are saved after this age. Only increases here; off leaves them in place indefinitely.", "d"},
+		{"clean_tmp_pressure_pct", "Temp disk level that starts cleanup", "Known build/test leftovers idle for two hours may be removed above this level. Only increases here; 0 or off disables this cleanup.", "%"},
 	}},
+	{"runtime", "Daemon and health", []limitDef{
+		{"pass_interval_s", "Time between daemon passes", "The running daemon reads this before its next wait.", "s"},
+		{"standby_check_days", "Check warm standby every", "Whole days, only decreases here. 0 disables checks; enabling is allowed, disabling stays in the boss chat. Requires a configured standby source.", "d"},
+		{"health_max_age_s", "Oldest healthy pass trusted", "Older successful passes make the health check fail. Only decreases here.", "s"},
+		{"goal_token_tally_s", "Refresh goal token totals every", "Scans local transcripts for cached token totals. 0 disables scans.", "s"},
+	}},
+	{"reports", "Display and reports", []limitDef{
+		{"obs_label", "Factory name", "Shown in the page header and the API. One line, at most 40 characters; empty shows no name. Never a host name.", ""},
+		{"obs_banner_polling_pct", "Warn when polling is above", "The Spend page warns when polling is above this share of spend.", "%"},
+		{"obs_banner_rounds_pct", "Warn when review rounds are above", "The Flow page warns when more than this share of PRs needed two or more review rounds.", "%"},
+		{"obs_banner_stage_pct", "Warn when one stage holds more than", "The Flow page warns when one stage holds more than this share of stage hours.", "%"},
+		{"waste_every_min", "Waste report every", "The daemon writes the waste report this often. 0 turns the report off.", "min"},
+		{"waste_window_h", "Waste report window", "The hours each waste report covers; also the rolling window with no outcome.", "h"},
+		{"waste_held_h", "Held run counts as waste after", "A run held longer than this is a held-waiting finding.", "h"},
+		{"waste_alert_usd", "Waste alert above", "One owner alert when waste in the window passes this many dollars (API prices) and nothing merged. Only decreases here.", "$"},
+		{"waste_alert_pct", "Waste alert above share", "Or when waste is more than this share of the window's spend. Only decreases here.", "%"},
+		{"obs_machine_labels", "Machine display names", "Names this page shows for machines, as name=Label pairs separated by commas: box-a=Studio,box-b=Build. Keys and links keep the machine names. Empty shows the names. Not the Herdr label of a machine, which is on Machines.", ""},
+		{"herdr_spaces", "Herdr app labels", "On: sessions start with the Herdr app's space labels. Off: without them. Enter on or off.", ""},
+	}},
+	{"workflow", "Workflow limits", []limitDef{
+		{"task_workflows", "Tasks using workflows", "Read-only: changes how task sessions delegate work; change it in the boss chat.", ""},
+		{"task_workflow_agents", "Agents per workflow", "Read-only: changes task delegation capacity; change it in the boss chat.", ""},
+		{"task_goal", "Start task sessions with a goal", "Read-only: changes session behavior; change it in the boss chat.", ""},
+		{"task_goal_turns", "Turns per task goal", "Read-only: changes the task execution limit; change it in the boss chat.", ""},
+	}},
+}
+
+// limitShowKey is limitShow, except that a text setting shows "not set" when empty, not "off".
+func limitShowKey(key, v, unit string) string {
+	if key == "obs_label" || key == "obs_machine_labels" {
+		return or(strings.TrimSpace(v), "not set")
+	}
+	return limitShow(v, unit)
 }
 
 // limitShow writes a raw config value in the form the page shows.
@@ -131,16 +178,22 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 		grp := LimitGroup{ID: g.id, Name: g.name, Limits: []Setting{}}
 		for _, d := range g.defs {
 			def, known := Defaults[d.key]
-			raw := strings.TrimSpace(r.Store.Cfg(d.key))
+			raw := s.limitValue(d.key)
 			if raw == "" {
 				raw = def
 			}
 			if !known && raw == "" {
 				continue // not a key of this build
 			}
-			l := Setting{Key: d.key, Name: d.name, Help: d.help, Value: limitShow(raw, d.unit), Default: limitShow(def, d.unit)}
+			l := Setting{Key: d.key, Name: d.name, Help: d.help, Value: limitShowKey(d.key, raw, d.unit), Default: limitShowKey(d.key, def, d.unit)}
 			l.Changed = l.Value != l.Default
 			l.Cmd = "hivemill config " + d.key + " " + or(raw, "off")
+			if d.key == "obs_label" {
+				l.Cmd = "hivemill config obs_label " + strconv.Quote(or(raw, "NAME"))
+			}
+			if d.key == "obs_machine_labels" {
+				l.Cmd = "hivemill config obs_machine_labels " + strconv.Quote(or(raw, "NAME=Label"))
+			}
 			if n, err := strconv.ParseFloat(raw, 64); err == nil && sum != nil {
 				l.Now, l.Pct = limitNow(d.key, n, sum)
 			} else if sum != nil {
@@ -158,6 +211,9 @@ func (s *obsServer) limits(sum *Summary) *Limits {
 
 // limitNow is what a limit is measured against right now, from the summary.
 func limitNow(key string, limit float64, sum *Summary) (string, *int) {
+	if (key == "project_daily_budget_usd" || key == "weekly_budget_usd") && sum.Spend.UsageRead.Pending() {
+		return sum.Spend.UsageRead.Waiting() + "; spend reading incomplete", nil
+	}
 	switch key {
 	case "project_daily_budget_usd":
 		return fmt.Sprintf("$%.2f spent today, all projects", sum.Spend.TodayUSD), nil

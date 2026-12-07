@@ -20,6 +20,10 @@ import (
 // good answer of each, and links into the peers' own pages. It has no database and no event log. A factory whose config
 // lists obs_peers serves it at /all, itself first; `hivemill obs --hub --peers ...` serves it on a machine with no
 // factory. Peer URLs come only from local config, never from a request. Design: docs/design/multi-factory.md.
+//
+// A page never waits for a peer: /all and every page's rail render the last answers with their age, and start a
+// refresh in the background. Each peer has at most one ask in flight (single flight), cut off after hubTimeout. Only
+// the JSON answer (/api/obs/v1/factories) waits, and it joins an ask already in flight instead of starting another.
 
 const (
 	hubTimeout  = 3 * time.Second  // one peer's answer
@@ -30,21 +34,25 @@ const (
 
 // HubPeer is one factory as the hub sees it: its last good summary, and how the last ask went.
 type HubPeer struct {
-	URL       string   `json:"url"` // "" for the factory that serves the hub
-	Self      bool     `json:"self,omitempty"`
-	FetchedAt string   `json:"fetched_at,omitempty"` // when the summary was fetched
-	AgeSec    int64    `json:"age_sec"`
-	Stale     bool     `json:"stale"`
-	Error     string   `json:"error,omitempty"`
-	Summary   *Summary `json:"summary"` // null: never answered
+	URL        string     `json:"url"` // "" for the factory that serves the hub
+	Self       bool       `json:"self,omitempty"`
+	FetchedAt  string     `json:"fetched_at,omitempty"` // when the summary was fetched
+	AgeSec     int64      `json:"age_sec"`              // the summary's age now (not when it was fetched)
+	Stale      bool       `json:"stale"`
+	Error      string     `json:"error,omitempty"`
+	Refreshing bool       `json:"refreshing,omitempty"` // an ask is in flight; the summary is the last one
+	Aliases    []HubAlias `json:"aliases,omitempty"`    // configured addresses for this runner, with individual health
+	Summary    *Summary   `json:"summary"`              // null: never answered
 }
 
+// hubPeerState is one peer's last answer and its ask in flight. Hub.mu guards every field; no lock is held while a
+// peer is asked.
 type hubPeerState struct {
-	mu      sync.Mutex // one ask at a time
 	sum     *Summary
 	okAt    time.Time
 	triedAt time.Time
 	err     string
+	flight  chan struct{} // non-nil while an ask runs; closed when it ends
 }
 
 // Hub asks the peers and caches their answers.
@@ -55,9 +63,7 @@ type Hub struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	state   map[string]*hubPeerState
-	last    []HubPeer // the peers as Factories last returned them
-	lastAt  time.Time
-	asking  bool // a background round started by Last is running
+	quiet   bool // the rail starts no ask (tests); /all and the JSON answer still do
 }
 
 // ParsePeers reads obs_peers: comma-separated http(s) URLs of other factories' obs servers, each a bare origin.
@@ -79,15 +85,20 @@ func ParsePeers(cfg string) ([]string, error) {
 	return out, nil
 }
 
+// Age is a row's age as the pages write it.
+func Age(sec int64) string { return dur(sec) }
+
+// NeedCut says a row's text fills the summary's limit, so the peer may have cut it.
+func NeedCut(text string) bool { return len(text) >= needTextMax }
+
 // NewHub is a hub over peers.
 func NewHub(peers []string) *Hub {
 	return &Hub{Peers: peers, now: time.Now, state: map[string]*hubPeerState{}, timeout: hubTimeout,
 		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-func (h *Hub) peer(u string) *hubPeerState {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+// peerLocked is u's state; h.mu is held.
+func (h *Hub) peerLocked(u string) *hubPeerState {
 	st := h.state[u]
 	if st == nil {
 		st = &hubPeerState{}
@@ -96,25 +107,72 @@ func (h *Hub) peer(u string) *hubPeerState {
 	return st
 }
 
-// ask fetches one peer's summary, at most once per hubTTL. A failure keeps the last good answer.
-func (h *Hub) ask(ctx context.Context, u string) HubPeer {
-	st := h.peer(u)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.triedAt.IsZero() || h.now().Sub(st.triedAt) >= hubTTL {
-		sum, err := h.fetch(ctx, u)
-		st.triedAt = h.now()
+// refresh starts one ask of u in the background, unless one is in flight (single flight) or the last one ended within
+// hubTTL. It returns the ask in flight, to wait on (nil: none). The ask ends after h.timeout at most and never takes
+// a request's context: a reader who leaves does not cut an ask other readers share. A failure keeps the last good
+// answer.
+func (h *Hub) refresh(u string) <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.peerLocked(u)
+	if st.flight != nil {
+		return st.flight
+	}
+	if !st.triedAt.IsZero() && h.now().Sub(st.triedAt) < hubTTL {
+		return nil
+	}
+	done := make(chan struct{})
+	st.flight = done
+	go func() {
+		defer close(done)
+		sum, err := h.fetch(context.Background(), u)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		st.triedAt, st.flight = h.now(), nil
 		if err != nil {
 			st.err = err.Error()
 		} else {
 			st.sum, st.okAt, st.err = sum, st.triedAt, ""
 		}
-	}
-	p := HubPeer{URL: u, Error: st.err, Summary: st.sum, Stale: st.err != ""}
+	}()
+	return done
+}
+
+// snapshot is u's last answer as of now: its age is counted at this moment, never when it was fetched.
+func (h *Hub) snapshot(u string) HubPeer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st, now := h.peerLocked(u), h.now()
+	p := HubPeer{URL: u, Error: st.err, Summary: st.sum, Stale: st.err != "", Refreshing: st.flight != nil}
 	if !st.okAt.IsZero() {
 		p.FetchedAt = st.okAt.UTC().Format(time.RFC3339)
-		p.AgeSec = int64(h.now().Sub(st.okAt).Seconds())
-		p.Stale = p.Stale || h.now().Sub(st.okAt) > hubStale
+		p.AgeSec = int64(max(0, now.Sub(st.okAt).Seconds()))
+		p.Stale = p.Stale || now.Sub(st.okAt) > hubStale
+	}
+	return p
+}
+
+// wait blocks until every ask in flight now has ended (tests, and nothing a page calls).
+func (h *Hub) wait() {
+	h.mu.Lock()
+	var flights []chan struct{}
+	for _, st := range h.state {
+		if st.flight != nil {
+			flights = append(flights, st.flight)
+		}
+	}
+	h.mu.Unlock()
+	for _, f := range flights {
+		<-f
+	}
+}
+
+// selfPeer is the serving factory's own summary, first in every list, with its age.
+func (h *Hub) selfPeer(self *Summary) HubPeer {
+	p := HubPeer{Self: true, Summary: self}
+	if !self.Now.IsZero() {
+		p.FetchedAt = self.Now.UTC().Format(time.RFC3339)
+		p.AgeSec = int64(max(0, h.now().Sub(self.Now).Seconds()))
 	}
 	return p
 }
@@ -152,51 +210,58 @@ func (h *Hub) fetch(ctx context.Context, u string) (*Summary, error) {
 	return &sum, nil
 }
 
-// Factories asks every peer at once. self, when given, is the serving factory's own summary and comes first.
+// Factories is the JSON answer: it asks every peer whose answer is older than hubTTL at once and waits for the asks
+// (each cut off after h.timeout), joining an ask already in flight. self, when given, is the serving factory's own
+// summary and comes first.
 func (h *Hub) Factories(ctx context.Context, self *Summary) []HubPeer {
-	out := make([]HubPeer, len(h.Peers))
-	var wg sync.WaitGroup
+	flights := make([]<-chan struct{}, len(h.Peers))
 	for i, u := range h.Peers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			out[i] = h.ask(ctx, u)
-		}()
+		flights[i] = h.refresh(u)
 	}
-	wg.Wait()
-	h.mu.Lock()
-	h.last, h.lastAt = append([]HubPeer(nil), out...), h.now()
-	h.mu.Unlock()
-	if self != nil {
-		out = append([]HubPeer{{Self: true, Summary: self, FetchedAt: self.Now.UTC().Format(time.RFC3339)}}, out...)
-	}
-	return out
-}
-
-// Last is the peers as they last answered, without asking them: a page's rail never waits for a peer. Answers older
-// than hubTTL start one round in the background. self comes first, as in Factories.
-func (h *Hub) Last(self *Summary) []HubPeer {
-	h.mu.Lock()
-	out := append([]HubPeer(nil), h.last...)
-	if h.now().Sub(h.lastAt) >= hubTTL && !h.asking {
-		h.asking = true
-		go func() {
-			h.Factories(context.Background(), nil)
-			h.mu.Lock()
-			h.asking = false
-			h.mu.Unlock()
-		}()
-	}
-	h.mu.Unlock()
-	if len(out) == 0 {
-		for _, u := range h.Peers {
-			out = append(out, HubPeer{URL: u})
+	for _, f := range flights {
+		if f == nil {
+			continue
+		}
+		select {
+		case <-f:
+		case <-ctx.Done():
 		}
 	}
-	if self != nil {
-		out = append([]HubPeer{{Self: true, Summary: self}}, out...)
+	return h.list(self)
+}
+
+// Current is /all: the peers' last answers with their age, without waiting for any peer. A peer whose answer is older
+// than hubTTL gets one ask in the background, and its row says it is refreshing.
+func (h *Hub) Current(self *Summary) []HubPeer {
+	for _, u := range h.Peers {
+		h.refresh(u)
 	}
-	return out
+	return h.list(self)
+}
+
+// Last is the rail's view: the same as Current, and the hub's quiet switch keeps it from asking (tests).
+func (h *Hub) Last(self *Summary) []HubPeer {
+	h.mu.Lock()
+	quiet := h.quiet
+	h.mu.Unlock()
+	if !quiet {
+		for _, u := range h.Peers {
+			h.refresh(u)
+		}
+	}
+	return h.list(self)
+}
+
+// list is every peer's snapshot, self first.
+func (h *Hub) list(self *Summary) []HubPeer {
+	var out []HubPeer
+	if self != nil {
+		out = append(out, h.selfPeer(self))
+	}
+	for _, u := range h.Peers {
+		out = append(out, h.snapshot(u))
+	}
+	return identifyHubPeers(out)
 }
 
 // ---- the page ---------------------------------------------------------------------------------------------------
@@ -206,22 +271,36 @@ type HubRow struct {
 	HubPeer
 	Label string
 	State string // "" (fresh) | stale | unreachable | never
-	Note  string // the state in words, with its age
+	Note  string // the state in words, with its age; a fresh row says its age too
 	Down  int    // machines down
 }
+
+// Current reports whether the row's numbers are counted in the page's totals: a fresh answer.
+func (r HubRow) Current() bool { return r.State == "" && r.Summary != nil }
 
 // HubNeed is one row of the page's Needs you, with the factory it came from.
 type HubNeed struct {
 	Need
-	Factory string
-	Base    string
+	Factory  string
+	Base     string
+	DataNote string // the selected factory snapshot’s freshness, separate from the decision age
 }
 
 // HubPage is the model of /all.
 type HubPage struct {
-	Rows       []HubRow
-	Needs      []HubNeed
-	NeedsCount int // act rows over all fresh factories
+	Rows         []HubRow
+	Needs        []HubNeed
+	NeedsCount   int // act rows over all fresh factories
+	Unidentified int // connections without a discovered runner identity
+	Left         int // factories whose numbers are not in the totals: stale, unreachable or never answered
+}
+
+// LeftOut says which factories the page's totals leave out, and why ("" when every factory is counted).
+func (p *HubPage) LeftOut() string {
+	if p == nil || p.Left == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s not counted: no current answer", plural(p.Left, "factory", "factories"))
 }
 
 // BuildHubPage lays the peers side by side. Rows of a stale or unreachable factory keep their last numbers; its needs
@@ -229,6 +308,9 @@ type HubPage struct {
 func BuildHubPage(peers []HubPeer) *HubPage {
 	p := &HubPage{}
 	for i, f := range peers {
+		if f.Summary == nil || strings.TrimSpace(f.Summary.Runner.ID) == "" {
+			p.Unidentified++
+		}
 		row := HubRow{HubPeer: f, Label: fmt.Sprintf("Factory %d", i+1)}
 		if f.Summary != nil && f.Summary.Runner.Label != "" {
 			row.Label = f.Summary.Runner.Label
@@ -236,12 +318,24 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 		switch {
 		case f.Summary == nil && f.Error != "":
 			row.State, row.Note = "never", "has not answered: "+f.Error
+		case f.Summary == nil && f.Refreshing:
+			row.State, row.Note = "never", "has not answered yet: asking now"
 		case f.Summary == nil:
 			row.State, row.Note = "never", "has not answered"
 		case f.Error != "":
-			row.State, row.Note = "unreachable", fmt.Sprintf("%s; last answer %s ago", f.Error, dur(f.AgeSec))
+			row.State, row.Note = "unreachable", fmt.Sprintf("failed: %s; last answer %s ago", f.Error, dur(f.AgeSec))
 		case f.Stale:
-			row.State, row.Note = "stale", "stale, "+dur(f.AgeSec)
+			row.State, row.Note = "stale", "stale: last answer "+dur(f.AgeSec)+" ago"
+		case f.Self:
+			row.Note = "this factory, read " + dur(f.AgeSec) + " ago"
+		default:
+			row.Note = "fresh: answered " + dur(f.AgeSec) + " ago"
+		}
+		if f.Refreshing && f.Summary != nil {
+			row.Note += "; refreshing"
+		}
+		if !row.Current() {
+			p.Left++
 		}
 		if f.Summary != nil {
 			for _, m := range f.Summary.Machines {
@@ -251,7 +345,7 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 			}
 			if row.State == "" {
 				for _, n := range f.Summary.NeedsYou {
-					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL})
+					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL, DataNote: row.Note})
 				}
 				p.NeedsCount += f.Summary.NeedsCount
 			}
@@ -309,6 +403,11 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !obsGuard(w, req, s.wide) {
 		return
 	}
+	if req.Method != http.MethodGet && req.Method != http.MethodHead { // a hub has no console: it never writes
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "read-only", http.StatusMethodNotAllowed)
+		return
+	}
 	if serveObsAsset(w, req) {
 		return
 	}
@@ -316,16 +415,20 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/obs/v1/factories":
 		writeFactories(w, s.hub.Factories(req.Context(), nil), s.hub.now())
 	case "/", "/all":
-		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: req.URL.Query(),
-			Now: s.hub.now().Format("2006-01-02 15:04 MST"), HubPg: BuildHubPage(s.hub.Factories(req.Context(), nil))}
-		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0}
-		if th := req.URL.Query().Get("theme"); th == "light" || th == "dark" {
-			p.Theme = th
+		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: obsReadingQuery(req),
+			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now(), HubPg: BuildHubPage(s.hub.Current(nil))}
+		for _, row := range p.HubPg.Rows {
+			if row.Summary != nil {
+				p.includeRead(row.Summary.Now, parseTS(row.Summary.Spend.UsageRead.At))
+			}
 		}
+		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0, Left: p.HubPg.LeftOut()}
+		p.Theme = pageTheme(w, req)
+		p.setNavigationContext(req.URL.Query())
 		renderObs(w, req, s.tmpl, p, http.StatusOK)
 	default:
 		p := &obsPage{Kind: "missing", HubOnly: true, HasHub: true, Days: 30, path: req.URL.Path, Sel: url.Values{}, NotFound: "no page " + req.URL.Path,
-			Now: s.hub.now().Format("2006-01-02 15:04 MST")}
+			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now()}
 		renderObs(w, req, s.tmpl, p, http.StatusNotFound)
 	}
 }

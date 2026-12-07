@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,8 @@ func pageBodyAt(t *testing.T, r *Runner, target string, now time.Time) string {
 	if !now.IsZero() {
 		h.(*obsServer).now = func() time.Time { return now }
 	}
+	h.(*obsServer).warmUsages()
+	waitUsageRefresh(t, h.(*obsServer))
 	req := httptest.NewRequest("GET", target, nil)
 	req.Host = "127.0.0.1:7461"
 	w := httptest.NewRecorder()
@@ -177,7 +180,7 @@ func TestBoardPageShowsColumnsCausesAndTraceLinks(t *testing.T) {
 	if strings.Contains(body, "last 30 days") {
 		t.Error("the board is about now: its header names no range")
 	}
-	if strings.Contains(body, "tpanel") || strings.Contains(body, `aria-current="true"`) {
+	if strings.Contains(body, "tpanel") || regexp.MustCompile(`<a class="t"[^>]*aria-current="true"`).MatchString(body) {
 		t.Error("without ?t= the board shows no panel and marks no card")
 	}
 }
@@ -199,7 +202,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 			t.Errorf("board with a task open lacks %q", want)
 		}
 	}
-	if n := strings.Count(body, `aria-current="true"`); n != 1 {
+	if n := len(regexp.MustCompile(`<a class="t"[^>]*aria-current="true"`).FindAllString(body, -1)); n != 1 {
 		t.Errorf("one card is marked as open, got %d", n)
 	}
 	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
@@ -292,7 +295,7 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 	writeEvents(t, r.Log.Path,
 		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
 	body := pageBody(t, r, "/task?k=box-a%2FT-4")
-	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Steps</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
+	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Prompts &amp; actions</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
 		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("task page lacks %q", want)

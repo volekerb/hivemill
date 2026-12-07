@@ -22,6 +22,7 @@ func summaryRunner(t *testing.T) (*Runner, *SQLite) {
 func summaryRunnerAt(t *testing.T, now time.Time) (*Runner, *SQLite) {
 	t.Helper()
 	r, s := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	at := func(minAgo int) string { return now.Add(-time.Duration(minAgo) * time.Minute).Format(time.RFC3339) }
 	pr := "https://github.com/zz-test/www/pull/7"
@@ -139,6 +140,8 @@ func TestSummaryLeavesOutARefiledFailureAndFlagsThePlanner(t *testing.T) {
 func TestSummaryIsCachedBetweenClients(t *testing.T) {
 	r, s := summaryRunner(t)
 	h, _ := r.ObsHandler()
+	h.(*obsServer).warmUsages()
+	waitUsageRefresh(t, h.(*obsServer))
 	get := func() string {
 		req := httptest.NewRequest("GET", "/api/obs/v1/summary", nil)
 		req.Host = "localhost:7461"
@@ -305,6 +308,8 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, _ = get(h, "GET", "/all", "127.0.0.1:7461") // the page never waits for a peer: it asks in the background
+	h.(*obsServer).hub.wait()
 	code, body, hdr := get(h, "GET", "/all", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") || strings.Contains(body, "<script") {
 		t.Fatalf("hub page %d\n%s", code, body)
@@ -313,11 +318,13 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 		`<a href="/">Workshop</a> <span class="muted">this one</span>`,
 		`<a href="` + peer.URL + `/">Pilot</a>`,
 		`<a href="` + peer.URL + `/task?k=m%2FT-9">T-9</a>`,
-		`<a href="https://example.com/pr/9">PR</a>`,
-		`<a href="https://github.com/zz-test/www/pull/7">PR</a>`,
+		`<a class="btn" href="https://example.com/pr/9">Open PR</a>`,
+		`<a class="btn" href="https://github.com/zz-test/www/pull/7">Open PR</a>`,
 		"Ship with the old colours?",
 		`<span class="bad">1 down</span>`,
-		`aria-current="page">All factories</a>`,
+		`href="/all?theme=auto" aria-current="true">All factories</a>`,
+		`href="/all?theme=auto" class="on" aria-current="page">Home</a>`,
+		"Choose a factory for Work, Insights and Settings.",
 		"3 need you, over 2 factories.",
 	} {
 		if !strings.Contains(body, want) {
@@ -335,7 +342,7 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &fac); err != nil || code != 200 || fac.API != 1 || len(fac.Factories) != 2 || !fac.Factories[0].Self || fac.Factories[1].URL != peer.URL {
 		t.Fatalf("factories API %d: %s", code, body)
 	}
-	if _, body, _ := get(h, "GET", "/", "127.0.0.1:7461"); !strings.Contains(body, `<a href="/all">All factories</a>`) {
+	if _, body, _ := get(h, "GET", "/", "127.0.0.1:7461"); !strings.Contains(body, `<a href="/all?theme=auto">All factories</a>`) {
 		t.Fatal("a factory with peers links its hub page")
 	}
 
@@ -343,15 +350,18 @@ func TestHubPageOnAFactoryAndAlone(t *testing.T) {
 	_ = s.SetCfg("obs_peers", "")
 	_ = s.SetCfg("obs_hub_url", "http://192.0.2.9:7461/")
 	h2, _ := r.ObsHandler()
-	if _, body, _ := get(h2, "GET", "/flow", "127.0.0.1:7461"); !strings.Contains(body, `<a href="http://192.0.2.9:7461/all">All factories</a>`) {
+	if _, body, _ := get(h2, "GET", "/flow", "127.0.0.1:7461"); !strings.Contains(body, `<a href="http://192.0.2.9:7461/all?theme=auto">All factories</a>`) {
 		t.Fatal("obs_hub_url gives the link back to the hub")
 	}
 
 	// a hub with no factory behind it
-	alone, err := HubHandler(NewHub([]string{peer.URL}), false)
+	aloneHub := NewHub([]string{peer.URL})
+	alone, err := HubHandler(aloneHub, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, _ = get(alone, "GET", "/", "127.0.0.1:7461")
+	aloneHub.wait()
 	code, body, _ = get(alone, "GET", "/", "127.0.0.1:7461")
 	if code != 200 || !strings.Contains(body, `<a href="`+peer.URL+`/">Pilot</a>`) || strings.Contains(body, `href="/spend"`) || !strings.Contains(body, "hivemill obs hub, read-only") {
 		t.Fatalf("hub alone %d\n%s", code, body)

@@ -9,7 +9,7 @@ Every git call goes through `git_run` / `git_argv` (`_git`, `_git_rc` and `_git_
 
 and sets `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_NOSYSTEM=1`. `gh pr merge`, which runs git itself, gets the same through `GIT_CONFIG_COUNT`. `protocol.allow=never` with only https allowed closes `git://`, `ssh`, `ext::` and remote helpers, so `core.gitProxy` (which only `git://` uses) can never run, including through `url.<x>.insteadOf` rewrites.
 
-`protocol.file.allow` is `never` under the live `FACTORY_HOME` and `always` under any other (temp) home, so tests with local bare remotes keep working. It depends only on `HOME` vs the live path; there is no env var or option to flip it. `tests/test_verdict_carry.py` fails if a literal `"git"` argv appears anywhere else in `bin/factory`.
+`protocol.file.allow` is `never` under the live `FACTORY_HOME` and `always` under any other (temp) home, so tests with local bare remotes keep working. It depends only on `HOME` vs the live path; there is no env var or option to flip it. The Python lint that refused a literal `"git"` argv elsewhere in `bin/factory` was retired with the legacy CLI tests.
 
 ## (b) Repo-scope allow-list guard
 Before every privileged git operation (tick sync and export, judge carry check and merge, `prepare_worktree`, `clean`'s fetch) `git_config_refusal(repo)` reads, **without includes**, `git config --file` on `<common-dir>/config`, every `<common-dir>/worktrees/*/config.worktree` and the target worktree's `config.worktree`. It refuses when:
@@ -56,7 +56,7 @@ This guard rule is accident prevention, not a security boundary: a text check ca
 
 Since T-0226 the hook also refuses a worker's repo-config writes (`git config <key> <value>`, `git remote add|set-url|...`, Edit/Write/redirects to `<gitdir>/config*` and `info/attributes`) except `--file` inside the scratchpad or a clone inside it; see "Repo git config writes" in `docs/worker-guard.md`. Known gaps (tracked in T-0337, not chased in T-0226): path globs and shell-built paths for redirects (`echo x > ~/factory/.git/conf*`), non-listed writers (`python -c`, `git init --template`, `git worktree add` with `-c` keys, `git update-index`, `curl -o`), an alias defined in config rather than `-c`, `GIT_CONFIG_COUNT` env injection beyond the `GIT_CONFIG*=` text check, and a `git clone` inside the scratchpad whose later `cd` is built at run time (refused, not allowed).
 
-Tests: `tests/test_task_clones.py` (clones), `tests/test_git_hardening.py` (tick, spawn, protocol/proxy, worktree add, retry switch) and `tests/test_verdict_carry.py` (judge).
+Tests: `go/internal/hm/git_hardening_test.go` (the runner's git: hooks, fsmonitor, protocol/proxy, signing, inherited `GIT_DIR`; the Python tick and spawn tests are retired, see `docs/old-chain-deletion-map.md`). The old Python clone and judge tests were retired with the legacy CLI.
 
 ## Public and frozen repos (G-021)
 
@@ -66,9 +66,9 @@ Three config keys, all empty by default (nothing changes while they are empty). 
 |---|---|
 | `public_text_repos` | comma list of `OWNER/NAME` whose text is public. `factory judge --merge` on a PR in such a repo (the PR URL's repo or the project's `gh_repo`) first runs the public text guard on the PR title, body, branch, comments, reviews and the commits since the verified `origin/main` (messages, identities, paths, added lines). Any hit, or no owner terms, refuses the merge with `judge: refused (public text: N hits: <pattern ids>)` and a `judge-blocked` event. The state branch is never pushed to such an `origin` (docs/state-branch.md). |
 | `frozen_repos` | comma list of `OWNER/NAME` that bin/factory never pushes to or merges into: the state push, the judge's refresh push, `factory clean --remote-branch` and `gh pr merge` refuse with `repo <slug> is frozen (G-021)`. |
-| `scrub_terms_file` | path of the owner terms file, local only. The environment variable `SCRUB_TERMS_FILE` wins. Without terms the judge check fails closed. `factory spawn` exports it as `SCRUB_TERMS_FILE` to coder, reviewer, qa and judge. worker-guard refuses every direct read of the file by those roles (cat, grep, redirection, python open, Read and Grep tools); only `ci/scrub_scan.py` and `ci/public_text_guard.py` may load it. `factory config <key>` prints just that key's value. |
+| `scrub_terms_file` | path of the owner terms file, local only. The environment variable `SCRUB_TERMS_FILE` wins. Without terms the judge check fails closed. `factory spawn` exports it as `SCRUB_TERMS_FILE` to coder, reviewer, qa and judge. worker-guard refuses every direct read of the file by those roles (cat, grep, redirection, python open, Read and Grep tools); only the scanners may load it (the worker guard still names the retired `ci/scrub_scan.py` and `ci/public_text_guard.py`; moving it to the Go commands is a follow-up). `factory config <key>` prints just that key's value. |
 
-The guard module is loaded from the main checkout (`$FACTORY_HOME/ci/public_text_guard.py`), never from the PR tree, so a PR cannot switch it off. See docs/public-text-guard.md.
+The guard (`go/cmd/ci-public-text-guard`) runs from the main checkout (`$FACTORY_HOME/go`), never from the PR tree, so a PR cannot switch it off. See docs/public-text-guard.md.
 
 ## Residual risk: owner-terms file (T-0600)
 

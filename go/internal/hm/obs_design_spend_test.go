@@ -56,8 +56,10 @@ func TestObsSpendDesignTotalAboveChart(t *testing.T) {
 	if math.Abs(api.Total-report) > 0.005 {
 		t.Fatalf("total %.4f, report %.4f", api.Total, report)
 	}
-	total := fmt.Sprintf(`<p class="lead spend-total">$%.2f in %d days</p>`, report, api.Days) // the page's one h1 is its name, in the top bar
-	at, svg := strings.Index(page, total), strings.Index(page, "<svg")
+	// v2 (docs/design/obs-ui.md, "Spend & tokens"): the total is the first stat tile, above the chart; the page's one
+	// h1 is its name, in the top bar.
+	total := fmt.Sprintf(`<span class="k">Cost in %d days</span><span class="v spend-total">$%.2f</span>`, api.Days, report)
+	at, svg := strings.Index(page, total), strings.Index(page, `<svg class="chart"`)
 	if at < 0 || svg < 0 || at > svg {
 		t.Fatalf("want %q before the svg (at %d, svg %d):\n%s", total, at, svg, page)
 	}
@@ -73,7 +75,7 @@ func TestObsSpendDesignChartAccessible(t *testing.T) {
 		t.Fatalf("no svg with role img and a name:\n%s", page)
 	}
 	// The legend is page text above the chart: a mark of the series colour beside the role and its cost in the range.
-	above := page[:strings.Index(page, "<svg")]
+	above := page[:strings.Index(page, `<svg class="chart"`)]
 	for i, name := range []string{"task", "judge", "planner"} {
 		legend := regexp.MustCompile(fmt.Sprintf(`<li><i class="s%d"></i>%s <span class="n">\$[0-9.,]+</span></li>`, i, name))
 		if !legend.MatchString(above) {
@@ -138,7 +140,7 @@ func TestObsSpendDesignGroupByActive(t *testing.T) {
 			strings.Count(row, "aria-current") != 1 {
 			t.Errorf("by %s: links %v, marked %v:\n%s", by, all, marked, row)
 		}
-		if at := strings.Index(page, `<p class="group">`); at < strings.Index(page, "<svg") || at > strings.Index(page, `<table class="groups">`) {
+		if at := strings.Index(page, `<p class="group">`); at < strings.Index(page, `<svg class="chart"`) || at > strings.Index(page, `<table class="groups">`) {
 			t.Errorf("by %s: the group row is not between the chart and the table", by)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // CGO-free driver, the same one the rest of go/ uses
@@ -87,6 +88,7 @@ type Run struct {
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
+	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -141,6 +143,11 @@ type Store interface {
 type SQLite struct {
 	db  *sql.DB
 	Now func() time.Time
+
+	refileMu  sync.Mutex // refiled's last answer (obs_summary.go)
+	refileSet map[string]bool
+	refileFP  [4]int64
+	refileAt  time.Time
 }
 
 const schema = `
@@ -154,7 +161,8 @@ CREATE TABLE IF NOT EXISTS hm_project (id TEXT PRIMARY KEY, sensitive_paths TEXT
   tier_rules TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS hm_asks (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
   goal TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, asked_by TEXT NOT NULL, asked TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered TEXT NOT NULL DEFAULT '');
+  status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered TEXT NOT NULL DEFAULT '',
+  approved_head TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS hm_asks_status ON hm_asks(status);
 CREATE TABLE IF NOT EXISTS planner_work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL,
   opened TEXT NOT NULL, delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, closed TEXT, close_reason TEXT);
@@ -189,6 +197,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addPRGateCmd(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add projects.pr_gate_cmd in %s: %w", path, err)
+	}
+	if err := addAskApprovedHead(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add hm_asks.approved_head in %s: %w", path, err)
 	}
 	if err := addGoalTokenLimit(db); err != nil {
 		db.Close()
@@ -243,6 +255,21 @@ func addCIGate(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE projects ADD COLUMN ci_gate TEXT NOT NULL DEFAULT ''`)
 	if err != nil && strings.Contains(err.Error(), "duplicate column") {
 		return nil // another process added it first
+	}
+	return err
+}
+
+// addAskApprovedHead adds hm_asks.approved_head to a DB that has the table without it. Answers recorded before have
+// none, so they approve no held run: the hold waits for the owner again.
+func addAskApprovedHead(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='approved_head'),0) FROM pragma_table_info('hm_asks')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE hm_asks ADD COLUMN approved_head TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
 	}
 	return err
 }
@@ -440,7 +467,7 @@ func (s *SQLite) SetCfg(key, value string) error {
 	} else if _, ok := Defaults[key]; !ok && !machineLabelCfg(key) {
 		return fmt.Errorf("unknown key %s; known: %s", key, strings.Join(DefaultKeys(), ", "))
 	}
-	if key == "model" || key == "risk_model" || key == "planner_model" {
+	if key == "model" || key == "risk_model" || key == "planner_model" || key == "boss_model" {
 		if err := CheckModel(value); err != nil {
 			return err
 		}
@@ -575,7 +602,29 @@ func (s *SQLite) PutRun(r *Run) error {
 }
 
 func (s *SQLite) Runs() ([]Run, error) {
-	rows, err := s.db.Query(`SELECT task,data FROM hm_runs ORDER BY task`)
+	return s.queryRuns(`SELECT task,data FROM hm_runs ORDER BY task`)
+}
+
+// OpenRuns is Runs without the finished ones: every run that is Active or heldForOwner (a held run, and a failed one
+// whose merge waits for the owner), in task order. Only those rows' JSON is decoded; the state column is the one PutRun
+// writes with the record.
+func (s *SQLite) OpenRuns() ([]Run, error) {
+	runs, err := s.queryRuns(`SELECT task,data FROM hm_runs WHERE state IN ('` + Working + `','` + Gated + `','` + Judging + `','` + Judged +
+		`','` + Merging + `','` + Held + `') OR (state='` + Failed + `' AND json_extract(data,'$.FailReason') LIKE 'merge blocked: %') ORDER BY task`)
+	if err != nil {
+		return nil, err
+	}
+	out := runs[:0]
+	for _, x := range runs {
+		if Active(x.State) || heldForOwner(&x) {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+func (s *SQLite) queryRuns(query string) ([]Run, error) {
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -1077,14 +1126,17 @@ type Ask struct {
 	Ref, Project, Goal, Task, Question string
 	AskedBy, Asked, Status             string // status: open | answered | withdrawn
 	Answer, AnsweredBy, Answered       string
+	// ApprovedHead is the held run's judged head when an answer approving its hold was recorded: approveHeld lifts the
+	// hold only at that head, so an approval never carries to a head nobody approved.
+	ApprovedHead string
 }
 
-const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered`
+const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head`
 
 func scanAsk(sc interface{ Scan(...any) error }) (*Ask, error) {
 	var a Ask
 	err := sc.Scan(&a.ID, &a.Ref, &a.Project, &a.Goal, &a.Task, &a.Question, &a.AskedBy, &a.Asked, &a.Status, &a.Answer, &a.AnsweredBy,
-		&a.Answered)
+		&a.Answered, &a.ApprovedHead)
 	return &a, err
 }
 
@@ -1139,8 +1191,25 @@ func (s *SQLite) Asks(status string) ([]Ask, error) {
 
 // CloseAsk answers (status answered) or withdraws (status withdrawn) an open question.
 func (s *SQLite) CloseAsk(id int64, status, answer, by string) error {
-	res, err := s.db.Exec(`UPDATE hm_asks SET status=?, answer=?, answered_by=?, answered=? WHERE id=? AND status='open'`,
-		status, answer, by, s.now(), id)
+	return s.CloseAskAt(id, status, answer, by, "")
+}
+
+// CloseAskAt is CloseAsk for an answerer who saw judged head seen. An answer that approves a held run's question
+// records the run's judged head at this moment with it; with seen set, it is refused when that head is another.
+func (s *SQLite) CloseAskAt(id int64, status, answer, by, seen string) error {
+	head := ""
+	if status == "answered" && approves(answer) {
+		if a, err := s.Ask(id); err == nil && strings.HasPrefix(a.Ref, "held:") && a.Task != "" {
+			if run, err := s.Run(a.Task); err == nil && run != nil {
+				head = run.JudgeHead
+			}
+		}
+		if seen != "" && head != seen {
+			return fmt.Errorf("%w: the judged head is %.12s now, not %.12s: review the hold again", ErrRefused, or(head, "-"), seen)
+		}
+	}
+	res, err := s.db.Exec(`UPDATE hm_asks SET status=?, answer=?, answered_by=?, answered=?, approved_head=? WHERE id=? AND status='open'`,
+		status, answer, by, s.now(), head, id)
 	if err != nil {
 		return err
 	}
@@ -1149,6 +1218,19 @@ func (s *SQLite) CloseAsk(id int64, status, answer, by string) error {
 			return err
 		}
 		return fmt.Errorf("%w: question #%d is not open", ErrRefused, id)
+	}
+	return nil
+}
+
+// CarryApproval moves an answered approval from the head it was given for to a head it carried over to (approveHeld: a
+// main merge only). It changes nothing when the answer's head is no longer from.
+func (s *SQLite) CarryApproval(id int64, from, to string) error {
+	res, err := s.db.Exec(`UPDATE hm_asks SET approved_head=? WHERE id=? AND status='answered' AND approved_head=?`, to, id, from)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("question #%d is no longer an approval of %.12s", id, from)
 	}
 	return nil
 }

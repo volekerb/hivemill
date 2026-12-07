@@ -1,8 +1,6 @@
 package hm
 
 import (
-	"bufio"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -97,13 +95,17 @@ func LoadObsEvents(srcs []ObsSource) ([]Event, error) {
 // loadObs is LoadObsEvents plus the machine each source is of: the one its stamped lines all name (counting lines
 // already read from another source, so a second copy of a log adds no machine), else its label. A pulled log whose
 // lines all name a machine, but not one and the same, has no line under its label: its source machine is "".
+//
+// The events are copies, but their Data maps (and CostUSD) are shared with every later read of the same log
+// (readObsLog): a caller must not modify them.
 func loadObs(srcs []ObsSource) ([]Event, []string, error) {
+	loadObsCalls.Add(1)
 	from := map[[32]byte]int{}
 	var out []Event
 	var machines []string
 	for i, s := range srcs {
 		machine := s.Label
-		f, err := os.Open(s.Path)
+		lines, err := readObsLog(s.Path)
 		if os.IsNotExist(err) {
 			machines = append(machines, machine)
 			continue
@@ -113,14 +115,8 @@ func loadObs(srcs []ObsSource) ([]Event, []string, error) {
 		}
 		var evs []Event
 		named, all := map[string]bool{}, map[string]bool{}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 16<<20)
-		for sc.Scan() {
-			h := sha256.Sum256(sc.Bytes())
-			var e Event
-			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Event == "" {
-				continue
-			}
+		for _, l := range lines {
+			h, e := l.h, l.e
 			all[e.Machine] = true
 			if j, ok := from[h]; ok && j != i {
 				continue
@@ -130,11 +126,6 @@ func loadObs(srcs []ObsSource) ([]Event, []string, error) {
 				named[e.Machine] = true
 			}
 			evs = append(evs, e)
-		}
-		err = sc.Err()
-		f.Close()
-		if err != nil {
-			return nil, nil, err
 		}
 		if ms := setKeys(all); !s.Own && len(ms) == 1 {
 			machine = ms[0]
@@ -263,44 +254,48 @@ func (f ObsFilter) onMachine(m string) bool { return f.Machine == "" || m == f.M
 
 // ObsSession is one agent session: its role, model, harness, machine, time span, $ and tokens.
 type ObsSession struct {
-	ID        string    `json:"id"`
-	TaskKey   string    `json:"task_key,omitempty"`
-	Project   string    `json:"project,omitempty"`
-	Role      string    `json:"role"`
-	Model     string    `json:"model,omitempty"`
-	Effort    string    `json:"effort,omitempty"`
-	Harness   string    `json:"harness"`
-	Machine   string    `json:"machine"` // where it ran: its task's placement, else Origin
-	Origin    string    `json:"-"`       // the machine whose log it is in
-	Start     string    `json:"start"`
-	End       string    `json:"end,omitempty"` // the last session.ended line
-	Usage     SessUsage `json:"usage"`
-	CostKnown bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
-	Events    []Event   `json:"-"`
+	ID             string    `json:"id"`
+	TaskKey        string    `json:"task_key,omitempty"`
+	Project        string    `json:"project,omitempty"`
+	Role           string    `json:"role"`
+	Model          string    `json:"model,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"` // where it ran: its task's placement, else Origin
+	Origin         string    `json:"-"`       // the machine whose log it is in
+	OriginConflict bool      `json:"-"`       // more than one factory log uses this session ID
+	Start          string    `json:"start"`
+	End            string    `json:"end,omitempty"` // the last session.ended line
+	Usage          SessUsage `json:"usage"`
+	CostKnown      bool      `json:"cost_known"` // false: no session.ended line and no local transcript (a remote run still active)
+	Events         []Event   `json:"-"`
 }
 
 // ObsTask is one task of one factory: its scoreboard row, sessions and events. Task ids are per factory DB, so the
 // key is origin/task, where Origin is the machine that wrote the log and Machine the one the run was placed on.
 type ObsTask struct {
-	Key      string   `json:"key"`
-	Task     string   `json:"task"`
-	Goal     string   `json:"goal,omitempty"`
-	Project  string   `json:"project,omitempty"`
-	Machine  string   `json:"machine"`
-	Origin   string   `json:"-"`
-	Harness  string   `json:"harness"`
-	Start    string   `json:"start"`
-	Last     string   `json:"last"`
-	Terminal string   `json:"terminal,omitempty"` // the ts of the last terminal event (merged, failed, cancelled, eval done)
-	PR       string   `json:"pr,omitempty"`
-	Rounds   int      `json:"rounds"` // judge verdicts + red CI rounds (the 2+ rounds rule of the report)
-	Row      Row      `json:"row"`
-	Sessions []string `json:"sessions"`
-	Events   []Event  `json:"-"`
+	Key       string   `json:"key"`
+	Task      string   `json:"task"`
+	Goal      string   `json:"goal,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Machine   string   `json:"machine"`
+	Origin    string   `json:"-"`
+	Harness   string   `json:"harness"`
+	Start     string   `json:"start"`
+	Last      string   `json:"last"`
+	Terminal  string   `json:"terminal,omitempty"` // the ts of the last terminal event (merged, failed, cancelled, eval done)
+	PR        string   `json:"pr,omitempty"`
+	Rounds    int      `json:"rounds"` // judge verdicts + red CI rounds (the 2+ rounds rule of the report)
+	Row       Row      `json:"row"`
+	Sessions  []string `json:"sessions"`
+	Events    []Event  `json:"-"`
+	AskEvents []Event  `json:"-"` // display-only questions; never folded into run accounting
 }
 
 // Obs is the whole model.
 type Obs struct {
+	UsageRead ObsUsageRead           `json:"usage_read"`
+	dateRange obsDateRange           // report window; Now remains the live clock
 	Now       time.Time              `json:"now"`
 	Filter    ObsFilter              `json:"filter"`
 	Tasks     map[string]*ObsTask    `json:"-"`
@@ -346,8 +341,22 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 	openAsk := map[string][2]string{} // machine/id -> machine, project
 	placed, run := placements(evs)
 	inFilter := map[string]bool{} // writer/task with a line on the filter's machine
+	// Provenance must see every writer, including those hidden by view filters.
+	sessionOrigins := map[string]struct {
+		writer   string
+		conflict bool
+	}{}
 	for i, e := range evs {
-		if e.TaskID != "" && e.Event != upstreamFiledEvent && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
+		if e.Session != "" && !strings.HasPrefix(e.Event, "ask.") {
+			origin, seen := sessionOrigins[e.Session]
+			if seen {
+				origin.conflict = origin.conflict || origin.writer != e.Machine
+			} else {
+				origin.writer = e.Machine
+			}
+			sessionOrigins[e.Session] = origin
+		}
+		if e.TaskID != "" && e.Event != upstreamFiledEvent && !strings.HasPrefix(e.Event, "ask.") && f.onMachine(placed[i]) && (f.Harness == "" || e.Harness == f.Harness) {
 			inFilter[TaskKey(e.Machine, e.TaskID)] = true
 		}
 	}
@@ -375,6 +384,9 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 					delete(openAsk, k)
 				}
 			}
+		}
+		if strings.HasPrefix(e.Event, "ask.") {
+			continue // questions are attached separately after the real task rows exist
 		}
 		if !f.onMachine(e.Machine) && !inFilter[TaskKey(origin, e.TaskID)] {
 			continue
@@ -407,7 +419,7 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 		s := o.Sessions[e.Session]
 		if s == nil {
 			s = &ObsSession{ID: e.Session, Role: e.Role, Harness: e.Harness, Machine: e.Machine, Origin: origin,
-				Start: e.TS}
+				Start: e.TS, OriginConflict: sessionOrigins[e.Session].conflict}
 			o.Sessions[e.Session] = s
 		}
 		s.Events = append(s.Events, e)
@@ -448,6 +460,18 @@ func BuildObs(evs []Event, f ObsFilter, me string, local map[string]SessUsage, n
 			}
 			return parseTS(a.Start).Before(parseTS(b.Start))
 		})
+	}
+	for _, e := range evs {
+		if !strings.HasPrefix(e.Event, "ask.") {
+			continue
+		}
+		id, _ := e.Data["task"].(string)
+		if e.TaskID != "" {
+			id = e.TaskID
+		}
+		if t := o.Tasks[TaskKey(e.Machine, id)]; t != nil {
+			t.AskEvents = append(t.AskEvents, e)
+		}
 	}
 	o.EventAsks = map[string]map[string]int{}
 	for _, v := range openAsk {

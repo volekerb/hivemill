@@ -46,6 +46,43 @@ func (r *Runner) AskAdd(a Ask) (int64, error) {
 
 // AskClose answers (answered=true) or withdraws a question. An answer is an ask.answered event, which wakes the planner.
 func (r *Runner) AskClose(id int64, answered bool, text string) error {
+	if answered && strings.TrimSpace(text) == "" {
+		return fmt.Errorf("%w: an empty answer", ErrRefused)
+	}
+	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
+	by := r.actor()
+	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
+		by = "director"
+	}
+	via := ""
+	if answered && by == BossName && r.OwnerWords != "" {
+		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
+		// pane (AcceptOwnerWords), go first in the answer
+		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
+	}
+	return r.closeAsk(id, answered, text, by, via)
+}
+
+// AskAnswerConsole records an answer from the signed-in obs console (docs/adr/0010-obs-console-writes.md): the session
+// is the owner's, whatever the server's own environment, so the answer is answered_by owner, and its event says
+// via console.
+func (r *Runner) AskAnswerConsole(id int64, text string) error {
+	return r.closeAsk(id, true, text, "owner", "console")
+}
+
+// AskAnswerConsoleAt is AskAnswerConsole for an answer given while the owner saw judged head seen: an approval of a held
+// run is refused when the run's judged head has moved since ("" checks nothing extra).
+func (r *Runner) AskAnswerConsoleAt(id int64, text, seen string) error {
+	return r.closeAskAt(id, true, text, "owner", "console", seen)
+}
+
+// closeAsk closes a question as by, recorded via a channel ("" directly, the boss or the console).
+func (r *Runner) closeAsk(id int64, answered bool, text, by, via string) error {
+	return r.closeAskAt(id, answered, text, by, via, "")
+}
+
+// closeAskAt is closeAsk with the judged head the answerer saw ("" for none: the head at answer time is recorded).
+func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string) error {
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -57,34 +94,38 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			return fmt.Errorf("%w: an empty answer", ErrRefused)
 		}
 	}
-	// the director session has no FACTORY_AGENT, but its answer is not the owner's: only "owner" approves a release
-	by := r.actor()
-	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
-		by = "director"
-	}
-	if answered && by == PlannerName {
-		// the planner answers what the runner or another role asked, never its own question: that would be self-approval
-		if a, err := s.Ask(id); err != nil || a == nil || a.AskedBy == PlannerName {
-			return fmt.Errorf("%w: the planner does not answer its own question; the owner does", ErrRefused)
+	if answered && actsForOwner(by) {
+		// the planner and the boss answer what another role asked, never their own question: that would be self-approval
+		if a, err := s.Ask(id); err != nil || a == nil || a.AskedBy == by {
+			return fmt.Errorf("%w: the %s does not answer its own question; the owner does", ErrRefused, by)
 		}
 	}
-	if err := s.CloseAsk(id, status, strings.TrimSpace(text), by); err != nil {
+	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
 		return err
 	}
 	a, _ := s.Ask(id)
 	e := Event{Data: map[string]any{"id": id, "by": by}}
+	if via != "" {
+		e.Data["via"] = via
+	}
+	if via == BossName {
+		e.Data["sha256"] = r.OwnerWordsSHA
+	}
 	if a != nil {
 		e.Project, e.Data["task"], e.Data["goal"] = a.Project, a.Task, a.Goal
 	}
 	_ = r.Log.Emit(kind, nil, e)
-	// the planner acts for the owner (it may approve held merges and judge HOLDs, never a release): each of its answers
-	// is told to the owner so it stays auditable.
-	if answered && by == PlannerName {
+	if via == BossName { // the owner sees every decision recorded in their name
+		r.ownerAlert("hivemill-boss-answer", fmt.Sprintf("boss recorded your answer to #%d: %s", id, strings.TrimSpace(text)))
+	}
+	// the planner and the boss act for the owner (they may approve held merges and judge HOLDs, never a T3 hard limit or
+	// a release): each of their answers is told to the owner so it stays auditable.
+	if answered && actsForOwner(by) {
 		what := "question"
 		if a != nil {
 			what = fmt.Sprintf("question #%d (%s)", a.ID, or(strings.TrimSpace(a.Task+" "+a.Goal+" "+a.Project), "-"))
 		}
-		r.ownerAlert("hivemill-planner-answer", fmt.Sprintf("the planner answered %s: %s", what, strings.TrimSpace(text)))
+		r.ownerAlert("hivemill-"+by+"-answer", fmt.Sprintf("the %s answered %s: %s", by, what, strings.TrimSpace(text)))
 	}
 	return nil
 }

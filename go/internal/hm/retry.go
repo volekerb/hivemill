@@ -104,12 +104,15 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	reopen := requeue && t.Status == "cancelled"
-	if reopen && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+	if reopen && r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
 		return "", fmt.Errorf("%w: only the owner may requeue a cancelled task", ErrRefused)
 	}
 	old, err := r.Store.Run(id)
 	if err != nil {
 		return "", err
+	}
+	if old != nil && old.RepairPending && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) && r.OwnerWords == "" {
+		return "", fmt.Errorf("%w: %s was repaired; an explicit owner retry is required", ErrRefused, id)
 	}
 	if reopen && old == nil {
 		if probs := LintProblems(t.Acceptance); len(probs) > 0 {
@@ -149,7 +152,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 			ErrRefused, id, id)
 	}
 	pr := ""
-	if requeue {
+	if requeue || old.RepairPending {
 		pr, err = r.requeuePR(t)
 		if err != nil {
 			return "", err
@@ -165,7 +168,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		}
 	}
 	m := r.retryMark(id)
-	if m.Of == old.Dispatched {
+	if m.Of == old.Dispatched && !old.RepairPending {
 		if reopen {
 			if err := r.saveRetryState(t, old, &m); err != nil {
 				return "", err

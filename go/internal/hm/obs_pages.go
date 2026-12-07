@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -12,8 +14,31 @@ import (
 // The dashboard pages of `hivemill obs`: Now, Spend and Flow. Each is a plain model built from the Obs (so the numbers
 // are the report's: the same SessionUsages, the same Row rules) that the template and /api/obs/* both render.
 
-// StuckAfter is how long a run may sit in one stage before the Flow page lists it.
-const StuckAfter = time.Hour
+// defaultStuckLimits are the per-stage limits of "stuck" from the defaults of obs_stuck_<stage>_min, for a caller
+// with no store (the summary's merge counts). The Flow page reads the configured ones (StuckLimits).
+func defaultStuckLimits() map[string]time.Duration {
+	out := map[string]time.Duration{}
+	for _, st := range FlowStages {
+		if n, err := strconv.Atoi(Defaults["obs_stuck_"+st+"_min"]); err == nil && n > 0 {
+			out[st] = time.Duration(n) * time.Minute
+		}
+	}
+	return out
+}
+
+// stuckLimitsText names each stage's limit in stage order: "dispatched 2h 00m, gate 15m, ...".
+func stuckLimitsText(limits map[string]time.Duration) string {
+	var parts []string
+	for _, st := range FlowStages {
+		if lim, ok := limits[st]; ok {
+			parts = append(parts, st+" "+dur(int64(lim.Seconds())))
+		}
+	}
+	if len(parts) == 0 {
+		return "no stage limit set"
+	}
+	return strings.Join(parts, ", ")
+}
 
 // FlowStages are the stages of a task, in order. A run sits in "held" while it waits for the owner.
 var FlowStages = []string{"dispatched", "gate", "ci", "judge", "merge"}
@@ -108,17 +133,18 @@ type DayCount struct {
 
 // FlowPage is the Flow page.
 type FlowPage struct {
-	Days        int        `json:"days"`
-	Stages      []string   `json:"stages"`
-	Tasks       []FlowTask `json:"tasks"`
-	Stuck       []FlowTask `json:"stuck"`
-	Long        []FlowTask `json:"long_working"` // runs past half of run_max_working_min, whatever the range
-	StuckAfter  string     `json:"stuck_after"`
-	MergedByDay []DayCount `json:"merged_per_day"`
-	Merged      int        `json:"merged"`
-	PRs         int        `json:"prs"`              // tasks in the window with a PR
-	Rounds2     int        `json:"prs_2plus_rounds"` // of PRs
-	Banners     []string   `json:"banners"`
+	Days        int            `json:"days"`
+	Stages      []string       `json:"stages"`
+	Tasks       []FlowTask     `json:"tasks"`
+	Stuck       []FlowTask     `json:"stuck"`
+	Long        []FlowTask     `json:"long_working"`     // runs past half of run_max_working_min, whatever the range
+	StuckAfter  string         `json:"stuck_after"`      // the per-stage limits in words (obs_stuck_<stage>_min)
+	StuckMin    map[string]int `json:"stuck_limits_min"` // the same limits in minutes, by stage
+	MergedByDay []DayCount     `json:"merged_per_day"`
+	Merged      int            `json:"merged"`
+	PRs         int            `json:"prs"`              // tasks in the window with a PR
+	Rounds2     int            `json:"prs_2plus_rounds"` // of PRs
+	Banners     []string       `json:"banners"`
 	// GuardBlocks counts the window's run.guard_block events by class.
 	GuardBlocks map[string]int `json:"guard_blocks"`
 	// Chart is the merged-per-day SVG; ChartNote says which leading days it left out.
@@ -160,10 +186,20 @@ func dayList(now time.Time, days int) []string {
 	return out
 }
 
-// BuildFlow is the Flow page over the last days days and one project (empty = all).
+// BuildFlow is the Flow page over the last days days and one project (empty = all), with the default stuck limits.
 func (o *Obs) BuildFlow(days int, project string) *FlowPage {
-	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: StuckAfter.String(), GuardBlocks: map[string]int{}, Wider: widerRange(days)}
-	wN := windowStart(o.Now, days)
+	return o.BuildFlowLimits(days, project, defaultStuckLimits())
+}
+
+// BuildFlowLimits is BuildFlow with the per-stage limits of "stuck" (StuckLimits): the same rule as the Board and the
+// summary, a run past its stage's limit is stuck; a stage with no limit, and a held run, never is.
+func (o *Obs) BuildFlowLimits(days int, project string, limits map[string]time.Duration) *FlowPage {
+	p := &FlowPage{Days: days, Stages: FlowStages, StuckAfter: stuckLimitsText(limits), StuckMin: map[string]int{},
+		GuardBlocks: map[string]int{}, Wider: widerRange(days)}
+	for st, lim := range limits {
+		p.StuckMin[st] = int(lim / time.Minute)
+	}
+
 	perDay := map[string]int{}
 	keys := make([]string, 0, len(o.Tasks))
 	for k := range o.Tasks {
@@ -176,23 +212,23 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 			continue
 		}
 		for _, e := range t.Events {
-			if e.Event == "run.guard_block" && evTime(e).After(wN) {
+			if e.Event == "run.guard_block" && o.inRange(evTime(e), days) {
 				class, _ := e.Data["class"].(string)
 				p.GuardBlocks[class]++
 			}
-			if e.Event == "pr.merged" && evTime(e).After(wN) {
+			if e.Event == "pr.merged" && o.inRange(evTime(e), days) {
 				perDay[evTime(e).UTC().Format("2006-01-02")]++
 				p.Merged++
 			}
 		}
 		f := flowOf(t, o.Now)
-		if f.Stage != "" && f.Stage != "held" && time.Duration(f.AgeSec)*time.Second > StuckAfter {
+		if lim, has := limits[f.Stage]; has && f.Stage != "held" && time.Duration(f.AgeSec)*time.Second > lim {
 			p.Stuck = append(p.Stuck, f) // stuck now, whatever the range
 		}
 		if f.LongPct > 0 {
 			p.Long = append(p.Long, f)
 		}
-		if parseTS(t.Last).After(wN) {
+		if o.inRange(parseTS(t.Last), days) {
 			p.Tasks = append(p.Tasks, f)
 			if t.PR != "" {
 				p.PRs++
@@ -206,7 +242,7 @@ func (o *Obs) BuildFlow(days int, project string) *FlowPage {
 	sort.SliceStable(p.Stuck, func(i, j int) bool { return p.Stuck[i].AgeSec > p.Stuck[j].AgeSec })
 	sort.SliceStable(p.Long, func(i, j int) bool { return p.Long[i].WorkingSec > p.Long[j].WorkingSec })
 	var bars []chartBar
-	list := dayList(o.Now, days)
+	list := dayList(o.rangeDay(), days)
 	for _, d := range list {
 		p.MergedByDay = append(p.MergedByDay, DayCount{d, perDay[d]})
 		if perDay[d] >= p.Peak.N {
@@ -264,6 +300,11 @@ type SpendDay struct {
 	Task    float64 `json:"task"`
 	Judge   float64 `json:"judge"`
 	Planner float64 `json:"planner"`
+	// The day's tokens, over every role.
+	Input      int64 `json:"input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	CacheRead  int64 `json:"cache_read_tokens"`
+	CacheWrite int64 `json:"cache_write_tokens"`
 }
 
 // SpendRow is one row of the grouped table.
@@ -276,9 +317,13 @@ type SpendRow struct {
 	CacheRead  int64   `json:"cache_read_tokens"`
 	CacheWrite int64   `json:"cache_write_tokens"`
 	Pending    int     `json:"cost_pending"`
-	TaskKey    string  `json:"task_key,omitempty"` // by=task: the drill-in target
-	GoalID     string  `json:"goal,omitempty"`     // by=goal
-	Project    string  `json:"project,omitempty"`  // by=goal
+	// Merged is the PRs merged in the range by the row's tasks (by goal, task, machine and project; a PR is not one
+	// role's or one model's, so those rows have none). PerMergedUSD is USD over Merged, 0 with none.
+	Merged       int     `json:"merged_prs"`
+	PerMergedUSD float64 `json:"per_merged_pr_usd"`
+	TaskKey      string  `json:"task_key,omitempty"` // by=task: the drill-in target
+	GoalID       string  `json:"goal,omitempty"`     // by=goal
+	Project      string  `json:"project,omitempty"`  // by=goal
 	// Title is the goal's or the task's title, for rows of this factory's own goals and tasks (the server fills it).
 	Title   string          `json:"title,omitempty"`
 	taskID  string          // by=task: the id in its own factory DB
@@ -310,7 +355,18 @@ type SpendPage struct {
 	Daily               []SpendDay    `json:"daily"`
 	Rows                []SpendRow    `json:"rows"`
 	Chart               template.HTML `json:"-"` // the cost-per-day SVG, empty with no cost
-	// TodayUSD is the last day of Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
+	// TokenChart is the tokens-per-day SVG (cache read, cache write, input and output), empty with no tokens;
+	// TokenNote says which leading days it left out. Tokens is every token of the range.
+	TokenChart template.HTML `json:"-"`
+	TokenNote  string        `json:"-"`
+	Tokens     SessUsage     `json:"tokens"`
+	// ProjectModel is the cost and tokens per project and model, most cost first.
+	ProjectModel []SpendPM `json:"project_model"`
+	// Limits is the usage meters, the halt and today's spend against the day cap (the server fills it).
+	Limits *SpendLimits `json:"limits"`
+	// Waste is the last `hivemill waste` report (the server fills it).
+	Waste *SpendWaste `json:"waste"`
+	// TodayUSD is the cost on the current UTC date, if that date is in Daily. MergedPRs counts the PRs merged in the range and PerMergedUSD is Total over
 	// it (0 with none merged). Sessions is the sum of the rows' sessions.
 	TodayUSD     float64 `json:"today_usd"`
 	MergedPRs    int     `json:"merged_prs"`
@@ -368,11 +424,8 @@ func (p *SpendPage) Takeaway() string {
 		strings.ToUpper(lead.Role[:1])+lead.Role[1:], 100*lead.USD/all, dayText(day, "2 Jan"), usd(top))
 }
 
-// PollingTrouble reports whether more than half of the money went to polling: the banner is then a warning, not a note.
-func (p *SpendPage) PollingTrouble() bool { return p.PollingPct > 50 }
-
 // SpendGroups are the groupings of the table.
-var SpendGroups = []string{"goal", "task", "model", "machine"}
+var SpendGroups = []string{"goal", "task", "role", "model", "machine", "project"}
 
 // spendRole is the chart series a session belongs to.
 func spendRole(s *ObsSession) string {
@@ -383,8 +436,13 @@ func spendRole(s *ObsSession) string {
 	return "task"
 }
 
-// pollingBanners is the polling recommendation: at most one line, for the factory when its share is strictly above
-// pct, else for the role with the most polling $ among those above it.
+// PollingHow says in one plain sentence how the polling figure is estimated (spend.Bucket.PollingCost). Polling is an
+// estimate from transcripts, not measured waste, and the page says so wherever it shows the figure.
+const PollingHow = "It is estimated as the full model-priced cost of every request, after the first in each session, that wrote fewer than 300 output tokens."
+
+// pollingBanners flags a high short-output estimate: at most one line, for the factory when its share is strictly above
+// pct, else for the role with the most polling $ among those above it. It names the figure an estimate and says how it
+// is estimated; the numbers are unchanged.
 func (p *SpendPage) pollingBanners(pct int) []string {
 	over := func(polling, usd float64) bool { return usd > 0 && 100*polling-float64(pct)*usd > 1e-9 }
 	line := func(share float64, of string, polling float64) []string {
@@ -392,7 +450,7 @@ func (p *SpendPage) pollingBanners(pct int) []string {
 		if math.Round(share) <= float64(pct) {          // never print a share that reads as not above the threshold
 			shown = fmt.Sprintf("%.1f", math.Ceil(share*10)/10)
 		}
-		return []string{fmt.Sprintf("Polling is %s%% of %s ($%.2f). Action: replace wait turns with one blocking command.", shown, of, polling)}
+		return []string{fmt.Sprintf("Session-start estimate: $%.2f (%s%% of %s).", polling, shown, of)}
 	}
 	if over(p.PollingUSD, p.Total) {
 		return line(p.PollingPct, "spend", p.PollingUSD)
@@ -412,23 +470,31 @@ func (p *SpendPage) pollingBanners(pct int) []string {
 // BuildSpend sums the sessions that started in the window. A session's whole cost counts on its start day, as in the
 // portfolio and the digest, so the total is the sum of the report's per-session costs.
 func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
-	if by != "task" && by != "model" && by != "machine" {
+	if by == "agent" { // no agent identity is recorded yet: the role is the closest grouping
+		by = "role"
+	}
+	if !slices.Contains(SpendGroups, by) {
 		by = "goal"
 	}
 	p := &SpendPage{Days: days, By: by, Wider: widerRange(days)}
-	wN := windowStart(o.Now, days)
+
+	merged := map[string]int{}  // row key -> PRs merged in the range by its tasks
 	for _, t := range o.Tasks { // merged PRs in the range, counted as the Flow page counts them
 		if t.Row.Eval || !projectMatches(project, t.Project) {
 			continue
 		}
 		for _, e := range t.Events {
-			if e.Event == "pr.merged" && evTime(e).After(wN) {
+			if e.Event == "pr.merged" && o.inRange(evTime(e), days) {
 				p.MergedPRs++
+				if k := spendTaskKey(by, t); k != "" {
+					merged[k]++
+				}
 			}
 		}
 	}
+	pm := map[[2]string]*SpendPM{}
 	byDay := map[string]*SpendDay{}
-	list := dayList(o.Now, days)
+	list := dayList(o.rangeDay(), days)
 	for _, d := range list {
 		byDay[d] = &SpendDay{Day: d}
 	}
@@ -442,10 +508,14 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 	for _, id := range ids {
 		s := o.Sessions[id]
 		at := parseTS(s.Start)
-		if !o.Filter.onMachine(s.Machine) || !at.After(wN) || !projectMatches(project, s.Project) {
+		if !o.Filter.onMachine(s.Machine) || !o.inRange(at, days) || !projectMatches(project, s.Project) {
 			continue
 		}
 		if d := byDay[at.UTC().Format("2006-01-02")]; d != nil {
+			d.Input += s.Usage.Input
+			d.Output += s.Usage.Output
+			d.CacheRead += s.Usage.CacheRead
+			d.CacheWrite += s.Usage.CacheWrite
 			switch spendRole(s) {
 			case "judge":
 				d.Judge += s.Usage.USD
@@ -484,6 +554,10 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			r = get(or(s.Model, "(unknown)"))
 		case "machine":
 			r = get(or(s.Machine, "(unknown)"))
+		case "role":
+			r = get(or(s.Role, "(unknown)"))
+		case "project":
+			r = get(or(s.Project, NoProject))
 		default:
 			g := ""
 			if t != nil {
@@ -513,7 +587,16 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			}
 		}
 		p.Total += s.Usage.USD
+		p.Tokens = spendAddUsage(p.Tokens, s.Usage)
+		k := [2]string{or(s.Project, NoProject), or(s.Model, "(unknown)")}
+		if pm[k] == nil {
+			pm[k] = &SpendPM{Project: k[0], Model: k[1]}
+		}
+		pm[k].Sessions++
+		pm[k].USD += s.Usage.USD
+		pm[k].Tokens += s.Usage.Tokens()
 	}
+	p.ProjectModel = spendPMList(pm)
 	if p.Total > 0 {
 		p.UnattributedPct = 100 * p.Unattributed / p.Total
 		p.PollingPct = 100 * p.PollingUSD / p.Total
@@ -527,17 +610,23 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 			p.Roles = append(p.Roles, *r)
 		}
 	}
-	var bars []chartBar
+	var bars, toks []chartBar
 	for _, d := range list {
 		x := byDay[d]
 		p.Daily = append(p.Daily, *x)
 		bars = append(bars, chartBar{Day: d, Vals: []float64{x.Task, x.Judge, x.Planner}})
-		p.TodayUSD = x.Task + x.Judge + x.Planner
+		toks = append(toks, chartBar{Day: d, Vals: []float64{float64(x.CacheRead), float64(x.CacheWrite), float64(x.Input + x.Output)}})
+		if d == o.Now.UTC().Format("2006-01-02") {
+			p.TodayUSD = x.Task + x.Judge + x.Planner
+		}
 	}
 	if p.MergedPRs > 0 {
 		p.PerMergedUSD = p.Total / float64(p.MergedPRs)
 	}
-	for _, r := range rows {
+	for k, r := range rows {
+		if r.Merged = merged[k]; r.Merged > 0 {
+			r.PerMergedUSD = r.USD / float64(r.Merged)
+		}
 		p.Rows = append(p.Rows, *r)
 	}
 	sort.Slice(p.Rows, func(i, j int) bool {
@@ -550,6 +639,8 @@ func (o *Obs) BuildSpend(days int, project, by string) *SpendPage {
 		return fmt.Sprintf("%s (task %s, judge %s, planner %s)", usd(b.Vals[0]+b.Vals[1]+b.Vals[2]), usd(b.Vals[0]), usd(b.Vals[1]), usd(b.Vals[2]))
 	}})
 	p.Chart, p.ChartNote = chart, chartNote(list, skip, "cost")
+	p.TokenChart, skip = barChart(toks, tokenChartSpec)
+	p.TokenNote = chartNote(list, skip, "tokens")
 	return p
 }
 
@@ -737,10 +828,12 @@ func (o *Obs) proofTime(rows []sourceLine, from time.Time) {
 func projectKeyLabel(p string) string { return or(p, NoProject) }
 
 // Top reports whether the page is a top section (now, spend, flow, machines) rather than a drill-down or a not-found page.
-func (p *obsPage) Top() bool { return p.Kind == p.Section }
+func (p *obsPage) Top() bool { return p.Kind == p.Section || p.Kind == "range-error" }
 
-// Current reports whether the sidebar entry for section s is the page being shown; only top sections have one.
-func (p *obsPage) Current(s string) bool { return p.Top() && p.Section == s }
+// Current reports whether the sidebar entry for section s is the page being shown; task and session details stay under Tasks.
+func (p *obsPage) Current(s string) bool {
+	return (p.Top() || p.Kind == "task" || p.Kind == "session") && p.Section == s
+}
 
 // dur is a seconds count as "1h 05m", "12m" or "40s".
 func dur(sec int64) string {
@@ -752,3 +845,6 @@ func dur(sec int64) string {
 	}
 	return fmt.Sprintf("%ds", sec)
 }
+
+// PollingHowText is PollingHow, for the page.
+func (p *SpendPage) PollingHowText() string { return PollingHow }

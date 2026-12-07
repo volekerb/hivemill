@@ -91,6 +91,7 @@ func boxB(day string) []Event {
 func obsRunner(t *testing.T) (*Runner, string) {
 	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	day := time.Now().UTC().Format("2006-01-02")
 	writeEvents(t, r.Log.Path, boxA(day)...)
@@ -400,7 +401,7 @@ func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
 		t.Fatalf("project:\n%s", body)
 	}
 	_, body, _ = get("GET", "/goal?g=G-1&p=www", "127.0.0.1")
-	if !strings.Contains(body, `href="/task?k=box-a%2FT-1"`) || !strings.Contains(body, "FAIL: gate") {
+	if !strings.Contains(body, `href="/task?k=box-a%2FT-1"`) || !strings.Contains(body, ">Failed</span>") || !strings.Contains(body, "· gate") {
 		t.Fatalf("goal:\n%s", body)
 	}
 	_, body, _ = get("GET", "/task?k=box-a%2FT-1", "127.0.0.1")
@@ -633,8 +634,23 @@ func stampedBoxA(t *testing.T, r *Runner, day string) {
 	}
 }
 
+// Event-only fixtures have a valid but empty transcript tree. Missing sessions
+// stay pending; a missing/unreadable tree is tested separately as a read failure.
+func emptyObsTranscripts(t *testing.T, r *Runner) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(r.Env.UserHome, ".claude", "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func obsGet(t *testing.T, h http.Handler, target string) (int, string) {
 	t.Helper()
+	// Data assertions use a completed fixture read. Cold-start tests call the
+	// HTTP handler directly while a channel deliberately holds the scanner open.
+	if s, ok := h.(*obsServer); ok {
+		s.warmUsages()
+		waitUsageRefresh(t, s)
+	}
 	req := httptest.NewRequest("GET", target, nil)
 	req.Host = "127.0.0.1:7461"
 	w := httptest.NewRecorder()
@@ -726,6 +742,7 @@ func TestObsSpendMatchesReport(t *testing.T) {
 
 func TestObsSpendUnattributed(t *testing.T) {
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	ts := time.Now().UTC().Format("2006-01-02") + "T00:00:00Z"
 	writeEvents(t, r.Log.Path,
@@ -825,7 +842,7 @@ func TestObsPagesRender(t *testing.T) {
 				target += "?theme=" + theme
 			}
 			code, body := obsGet(t, h, target)
-			if code != 200 || strings.Contains(body, "<svg") == (path == "/") || !strings.Contains(body, `class="on"`) {
+			if code != 200 || strings.Contains(body, `<svg class="chart"`) == (path == "/") || !strings.Contains(body, `class="on"`) {
 				t.Fatalf("%s: %d\n%s", target, code, body)
 			}
 			if theme != "" && !strings.Contains(body, `data-theme="`+theme+`"`) || theme == "" && strings.Contains(body, "data-theme") {
@@ -852,7 +869,7 @@ func TestObsPagesRender(t *testing.T) {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
-	_, body := obsGet(t, h, "/flow?project=www")
+	_, body := obsGet(t, h, "/flow?view=timing&project=www")
 	if !strings.Contains(body, "T-1") {
 		t.Errorf("project filter:\n%s", body)
 	}
@@ -862,6 +879,7 @@ func TestObsPagesRender(t *testing.T) {
 func pollingFixture(t *testing.T, taskUSD, taskPolling, judgeUSD, judgePolling float64) (*Runner, http.Handler) {
 	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	ts := time.Now().UTC().Format("2006-01-02") + "T00:00:00Z"
 	ended := func(sid, role string, usd, polling float64) Event {
@@ -907,7 +925,7 @@ func TestObsBannerPolling(t *testing.T) {
 	t.Run("above", func(t *testing.T) {
 		_, h := pollingFixture(t, 8, 3, 2, 0.6) // 36%
 		p, html := spendBanners(t, h)
-		want := "Polling is 36% of spend ($3.60). Action: replace wait turns with one blocking command."
+		want := "Session-start estimate: $3.60 (36% of spend)."
 		if len(p.Banners) != 1 || p.Banners[0] != want || len(html) != 1 || !strings.Contains(html[0], want) {
 			t.Fatalf("one banner: %q %q", p.Banners, html)
 		}
@@ -920,7 +938,7 @@ func TestObsBannerPolling(t *testing.T) {
 func TestObsBannerPollingRole(t *testing.T) {
 	_, h := pollingFixture(t, 9, 0.9, 1, 0.5) // factory 14%, judge 50%
 	p, html := spendBanners(t, h)
-	want := "Polling is 50% of judge spend ($0.50). Action: replace wait turns with one blocking command."
+	want := "Session-start estimate: $0.50 (50% of judge spend)."
 	if len(p.Banners) != 1 || p.Banners[0] != want || len(html) != 1 {
 		t.Fatalf("the role banner: %q %q", p.Banners, html)
 	}
@@ -932,11 +950,11 @@ func TestObsBannerPollingRole(t *testing.T) {
 
 func TestObsBannerPollingJustAbove(t *testing.T) {
 	_, h := pollingFixture(t, 8, 1.62, 2, 0.4) // 20.2%
-	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Polling is 20.2% of spend") {
+	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Session-start estimate: $2.02 (20.2% of spend).") {
 		t.Fatalf("the printed share reads above the threshold: %q", p.Banners)
 	}
 	_, h = pollingFixture(t, 160, 33, 40, 8) // 20.5% rounds up, never to the even 20
-	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Polling is 21% of spend") {
+	if p, _ := spendBanners(t, h); len(p.Banners) != 1 || !strings.HasPrefix(p.Banners[0], "Session-start estimate: $41.00 (21% of spend).") {
 		t.Fatalf("20.5%%: %q", p.Banners)
 	}
 }

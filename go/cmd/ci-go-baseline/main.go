@@ -73,11 +73,29 @@ func inherited(head, base result) bool {
 	return true
 }
 
+// cleanEnv keeps only what the Go toolchain needs, so session variables cannot
+// make the main baseline fail. It is never nil: a nil Cmd.Env inherits everything.
+func cleanEnv() []string {
+	env := []string{}
+	for _, k := range []string{"PATH", "HOME", "GOCACHE", "GOPATH", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "TMPDIR"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
 func command(dir string, timeout time.Duration, name string, args ...string) ([]byte, int) {
+	return commandEnv(dir, nil, timeout, name, args...)
+}
+
+// commandEnv runs with env as the whole environment; nil inherits the caller's.
+func commandEnv(dir string, env []string, timeout time.Duration, name string, args ...string) ([]byte, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = dir
+	c.Env = env
 	isolate(c)
 	c.WaitDelay = 5 * time.Second
 	b, err := c.CombinedOutput()
@@ -93,9 +111,9 @@ func command(dir string, timeout time.Duration, name string, args ...string) ([]
 	return b, 75
 }
 
-func tests(root string, packages []string, out io.Writer) result {
+func tests(root string, env, packages []string, out io.Writer) result {
 	args := append([]string{"test", "-json", "-count=1", "-timeout=5m", "-p=2"}, packages...)
-	data, code := command(filepath.Join(root, "go"), 10*time.Minute, "go", args...)
+	data, code := commandEnv(filepath.Join(root, "go"), env, 10*time.Minute, "go", args...)
 	r := parse(data, code)
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 4096), 4<<20)
@@ -125,7 +143,7 @@ func run(args []string, out io.Writer) int {
 		fmt.Fprintln(out, "gate: explicit package list required")
 		return 75
 	}
-	head := tests(root, packages, out)
+	head := tests(root, nil, packages, out)
 	if head.Code == 0 {
 		return 0
 	}
@@ -163,7 +181,8 @@ func run(args []string, out io.Writer) int {
 	path := filepath.Join(*cache, hex.EncodeToString(key[:])+".json")
 	var baseline result
 	b, readErr := os.ReadFile(path)
-	if readErr != nil || json.Unmarshal(b, &baseline) != nil {
+	// Only a passing baseline is reused; a failing one is always recomputed.
+	if readErr != nil || json.Unmarshal(b, &baseline) != nil || baseline.Code != 0 {
 		tmp, err := os.MkdirTemp("", "hm-baseline-")
 		if err != nil {
 			return 75
@@ -177,8 +196,8 @@ func run(args []string, out io.Writer) int {
 		}
 		defer command(root, time.Minute, "git", "worktree", "remove", "--force", tree)
 		fmt.Fprintf(out, "gate: checking failing packages on main %.12s\n", sha)
-		baseline = tests(tree, failing, out)
-		if baseline.Code == 0 || baseline.Code == 1 {
+		baseline = tests(tree, cleanEnv(), failing, out)
+		if baseline.Code == 0 {
 			data, _ := json.Marshal(baseline)
 			f, err := os.CreateTemp(*cache, "result-")
 			if err == nil {

@@ -109,6 +109,7 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, n)
 		}
 	}
+	fmt.Fprintln(stdout, hm.BossInitNote)
 	fmt.Fprintf(stdout, "factory home %s ready; use FACTORY_HOME=%s\n", h, h)
 	return 0
 }
@@ -491,7 +492,7 @@ func oneLine(s string, n int) string {
 }
 
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
-func lintReport(w io.Writer, id, acceptance string) []string {
+func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 	for _, c := range hm.Criteria(acceptance) {
 		p := c.Proof
 		if p == "" {
@@ -502,7 +503,7 @@ func lintReport(w io.Writer, id, acceptance string) []string {
 		}
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
-	probs := hm.FilingProblems(acceptance)
+	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
 	} else {
@@ -528,7 +529,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 				continue
 			}
 			checked++
-			probs := hm.FilingProblems(t.Acceptance)
+			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			if len(probs) > 0 {
 				failed++
 			}
@@ -542,6 +543,24 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// goalRepo is the checkout of the goal's project ("" = unknown, so the spec gate reads no test files).
+func goalRepo(s *hm.SQLite, goal string) string {
+	g, err := s.Goal(goal)
+	if err != nil {
+		return ""
+	}
+	ps, err := s.Projects()
+	if err != nil {
+		return ""
+	}
+	for _, p := range ps {
+		if p.ID == g.Project {
+			return p.RepoPath
+		}
+	}
+	return ""
 }
 
 func depsJSON(v string) (string, error) {
@@ -622,7 +641,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			fmt.Fprintf(stdout, "%s: a release task has no spec gate\n", t.ID)
 			return 0
 		}
-		if len(lintReport(stdout, t.ID, t.Acceptance)) > 0 {
+		if len(lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
 			return 1
 		}
 		return 0
@@ -698,7 +717,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, fmt.Errorf("%w: a task needs a spec (or --draft)", hm.ErrRefused))
 		}
 		var lint strings.Builder
-		if probs := lintReport(&lint, "new task", a); len(probs) > 0 && !*draft {
+		if probs := lintReport(&lint, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
 			fmt.Fprint(stderr, lint.String())
 			return fail(stderr, fmt.Errorf("%w: the criteria fail the spec gate; fix them, or file it with --draft", hm.ErrRefused))
 		}
@@ -801,7 +820,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return 0
 		}
 		fmt.Fprintf(stdout, "\nSpec:\n%s\n\nAcceptance:\n%s\n\n", strings.TrimSpace(t.Spec), strings.TrimSpace(t.Acceptance))
-		lintReport(stdout, t.ID, t.Acceptance)
+		lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
 			printFail(stdout, run)
@@ -904,13 +923,24 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		_, accChanged := set["acceptance"]
 		_, stChanged := set["status"]
-		if (accChanged || stChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
+		newSpec := t.Spec
+		v, specChanged := set["spec"]
+		if specChanged {
+			newSpec = v.(string)
+		}
+		if (accChanged || stChanged || specChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
 			t.Kind != hm.KindRelease { // a release task has no session, so no spec gate
 			var lint strings.Builder
-			probs := lintReport(&lint, id, newAcc)
+			probs := lintReport(&lint, id, newSpec, newAcc, t.RepoPath)
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
-			if !accChanged && filed { // a status change of a filed task: the dispatch gate
-				probs = hm.LintProblems(newAcc)
+			if !accChanged && filed { // a status or spec change of a filed task: the dispatch gate
+				probs = nil
+				if stChanged {
+					probs = hm.LintProblems(newAcc)
+				}
+				if specChanged {
+					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
+				}
 			}
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())

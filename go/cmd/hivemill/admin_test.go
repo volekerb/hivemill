@@ -36,6 +36,7 @@ func standalone(t *testing.T) (cli, string) {
 	home := filepath.Join(t.TempDir(), "hivemill")
 	t.Setenv("FACTORY_HOME", home)
 	t.Setenv("FACTORY_AGENT", "")
+	t.Setenv("CLAUDECODE", "") // the owner's shell, also when the tests run inside a Claude Code session
 	c := cli{t}
 	c.ok("init", "--home", home)
 	return c, home
@@ -45,6 +46,9 @@ func TestInitThenProjectGoalTask(t *testing.T) {
 	c, home := standalone(t)
 	if out := c.ok("init"); !strings.Contains(out, "checked "+filepath.Join(home, "db", "factory.db")) {
 		t.Errorf("second init: %q", out)
+	}
+	if out := c.ok("init"); !strings.Contains(out, "the boss chat opens in Herdr tab hivemill/boss") {
+		t.Errorf("init does not say where the boss chat opens: %q", out)
 	}
 	repo := t.TempDir()
 	if code, _, errs := c.run("", "project", "add", "www", "--repo", "not a repo", "--path", repo); code != 2 || !strings.Contains(errs, "OWNER/NAME") {

@@ -1,8 +1,72 @@
+{{define "spend-meter"}}{{$m := .}}<div class="meter">
+<span class="k">{{.Name}}</span>
+{{if .Has}}<span class="mbar"><meter min="0" max="{{.Max}}" low="{{.Low}}" high="{{.High}}" optimum="0" value="{{.Value}}" aria-label="{{.Name}}">{{.Text}}</meter>{{if .Ticks}}<svg class="mticks" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .Ticks}}<line class="{{if .Stop}}t-stop{{else}}t-new{{end}}" x1="{{.TickX $m}}" y1="0" x2="{{.TickX $m}}" y2="14" vector-effect="non-scaling-stroke"/>{{end}}</svg>{{end}}</span>{{else}}<span class="nobar" aria-hidden="true"></span>{{end}}
+<span class="mv">{{if .Has}}{{.Text}} {{end}}<span class="chip {{.State}}">{{.Word}}</span></span>
+<span class="sub">{{range $i, $t := .Ticks}}{{if $i}} · {{end}}<i class="tk{{if $t.Stop}} stop{{end}}"></i>{{$t.Pct}}% {{$t.Label}}{{end}}{{if .Reset}}{{if .Ticks}} · {{end}}resets {{.Reset}}{{end}}</span>
+{{if not .Has}}<span class="sub">No reading for this window. <a href="/limits">Check usage settings</a> and reload after a Claude session updates usage.</span>{{end}}
+</div>{{end}}
+
 {{define "spend"}}{{with .SpendPg}}
-<p class="lead spend-total">{{usd .Total}} in {{.Days}} days</p>
-<p class="health">{{if .MergedPRs}}{{usd .PerMergedUSD}} per merged PR ({{.MergedPRs}} merged). {{end}}{{usd .TodayUSD}} today (UTC).{{if .Pending}} <span class="warn">Sessions with no cost yet: {{.Pending}}.</span>{{end}}</p>
-{{range .Banners}}<p class="banner{{if $.SpendPg.PollingTrouble}} is-trouble{{end}}">{{.}}</p>
+<div class="phead"><p>Where the money and the tokens went, and how close the usage limits are.</p></div>
+
+{{with .Limits}}<section class="panel sp-limits" aria-labelledby="sp-lim">
+<div class="ph"><h2 id="sp-lim">Limits now</h2>{{if and .Read .Age}}<span class="n">read {{.Age}} ago</span>{{end}}<a href="{{$.Q "/limits"}}">Change the limits</a></div>
+<div class="pb">
+{{if .Halted}}<p class="banner is-trouble" role="status">Full stop: the usage halt fired{{if .HaltAt}} at {{printf "%.0f" .HaltAt}}% weekly usage{{end}}{{with .HaltSince}} on {{.}}{{end}}. Nothing runs until {{or .HaltUntil "the weekly reset"}}.</p>
+{{end}}{{if .Override}}<p class="banner">Today's override: the full stop is at {{.OverridePct}}% weekly usage until {{.OverrideUntil}}, then it is back at 95%.</p>
+{{end}}{{if not .Read}}<p class="empty">No usage reading yet. A running Claude session writes one through its status line; until then new tasks are held. See <a href="{{$.Q "/limits"}}">Limits</a>.</p>
+{{else if .Stale}}<p class="banner is-trouble">The usage reading is {{.Age}} old, older than usage_max_age_s: new tasks wait for a fresh one.</p>
+{{end}}<div class="meters">
+{{template "spend-meter" .FiveHour}}
+{{template "spend-meter" .Week}}
+{{if .HasCap}}{{template "spend-meter" .Cap}}{{end}}
+</div>
+<p class="note">Usage halt: {{if .Halted}}<span class="chip bad">fired</span>{{else}}<span class="chip ok">not fired</span>{{end}} at {{.HaltPct}}% weekly usage{{if .Override}} (override){{end}}. Today: {{$.UsageRead.Cost .TodayUSD}} {{if $.PFilter}}in {{$.PFilter}}{{else}}across all projects{{end}}, sessions started since local midnight.{{if .HasCap}} The daily cap is {{usd .CapUSD}} per project{{with .TopProject}}; the top project today is {{.}}{{end}}.{{else}} No daily cap per project is set (project_daily_budget_usd).{{end}}{{if .DayOn}} Daily usage cap: {{if .DayProblem}}<span class="warn">{{.DayProblem}}</span>{{else if .DayReady}}{{printf "%.1f" .DayPts}} of {{printf "%.1f" .DayLimit}} weekly-usage points used today{{else}}waiting for today's first reading{{end}}.{{end}} The full stop watches weekly usage only.</p>
+</div>
+</section>{{end}}
+
+{{with .Waste}}<section class="panel sp-waste" aria-labelledby="sp-waste">
+<div class="ph"><h2 id="sp-waste">Recorded cost patterns</h2>{{if .Found}}<span class="n">{{usd .WasteUSD}} of {{usd .SpendUSD}} in the {{.Hours}} report window{{if .SpendUSD}} ({{printf "%.0f" .WastePct}}%){{end}}</span>{{end}}</div>
+{{if .Found}}<div class="pb"><p class="note">Factory-wide rule-based report; these findings do not follow the page filters. {{if .WindowEnd}}Window ended {{.WindowEnd}}.{{else}}Report time unavailable.{{end}} Review the patterns before deciding whether their cost was avoidable.</p></div>{{end}}
+{{if not .Found}}<div class="pb"><p class="empty">No cost-pattern report yet. The runner writes one on its daily pass; run <code>hivemill waste --since 24h</code> to see one now.</p></div>
+{{else}}{{if .Old}}<div class="pb"><p class="warn">This report is {{.Age}} old: the runner has not written a newer one.</p></div>
+{{end}}{{if not .WasteUSD}}<div class="pb"><p class="empty">No cost patterns flagged in the {{.Hours}} report window.{{if .Context}} The rows below are context, not counted in the flagged cost.{{end}}</p></div>
+{{end}}{{if .Findings}}<div class="scroll" tabindex="0" role="region" aria-label="Recorded cost patterns"><table class="waste">
+<tr><th scope="col">Kind</th><th scope="col" class="num">$ in {{.Hours}}</th><th scope="col">Item</th><th scope="col">Suggested action</th></tr>
+{{range .Findings}}<tr><td>{{.KindText}}{{if .Soft}} <span class="chip">context</span>{{end}}</td><td class="num">{{if .Soft}}<span class="muted">not counted</span>{{else}}{{usd .USD}}{{end}}</td><td><code>{{.Subject}}</code>{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}</td><td class="hint">{{.Hint}}</td></tr>
 {{end -}}
+</table></div>
+{{end}}{{end}}
+</section>{{end}}
+
+<section class="panel sp-estimates" aria-labelledby="sp-estimates">
+<div class="ph"><h2 id="sp-estimates">Short-output requests</h2></div>
+<div class="pb">
+{{range .Banners}}<p class="banner">{{.}} Covers sessions started in {{$.RangePeriod}} · {{$.SpendEstimateScope}}.</p>{{end}}
+{{if .Banners}}<p class="note">A matching request breakdown is not available for the session-start total. The sessions below cover a different cohort.</p>{{end}}
+<p class="note">Short output can be useful, including a Read or git command. These model-priced estimates do not establish wasted work or actual billing. {{.PollingHowText}}</p>
+</div>
+<details class="poll" id="sp-estimate-sessions"><summary>Inspect ended-run sessions by tool</summary>
+<div class="pb">
+{{with .Polling}}<p class="note">Ended-run estimate: {{usd .USD}} in {{.Requests}} short-output request{{if ne .Requests 1}}s{{end}}. Covers {{.Runs}} run{{if ne .Runs 1}}s{{end}} ended in {{$.RangePeriod}} · {{if $.PFilter}}project {{$.PFilter}}{{else}}all projects{{end}} · {{.Sessions}} session{{if ne .Sessions 1}}s{{end}} · local transcripts only. This cohort differs from the session-start estimate above; the totals are not additive.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{end}}
+{{with .PollingNote}}<p class="note">{{.}}</p>{{end}}
+</div>
+{{with .Polling}}<div class="scroll" tabindex="0" role="region" aria-label="Short-output estimates by tool"><table class="poll">
+<tr><th scope="col">Tool call</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Estimated $</th><th scope="col" class="num">Share</th><th scope="col">Sessions to inspect</th></tr>
+{{range .Tools}}<tr><td>{{.Tool}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td class="num">{{printf "%.1f" .Share}}%</td><td>{{range $i, $s := .Top}}{{if $i}}; {{end}}{{$s.Task}} {{$s.Role}} {{with $.SpendSessionQ $s.Session}}<a href="{{.}}">Inspect <code>{{$s.Session}}</code></a>{{else}}<code>{{$s.Session}}</code> <span class="muted">(session evidence unavailable here)</span>{{end}} {{usd $s.USD}}{{end}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No short-output requests in this range.</td></tr>{{end}}
+</table></div>{{end}}
+</details>
+</section>
+
+{{if $.UsageRead.Pending}}<h2>Costs and tokens</h2><p class="note">Cost and token totals are {{if $.UsageRead.Failed}}unavailable{{else}}still calculating{{end}}. Charts and group ordering are incomplete. Reload for the completed read.</p>{{else}}
+<div class="stats">
+<div class="stat"><span class="k">Cost in {{.Days}} days</span><span class="v spend-total">{{usd .Total}}</span><span class="sub">{{if .Pending}}<span class="warn">Sessions with no cost yet: {{.Pending}}.</span>{{else}}{{if $.Range.Custom}}Sessions starting in the selected dates{{else}}{{usd .TodayUSD}} today (UTC){{end}}{{end}}</span></div>
+<div class="stat"><span class="k">Tokens in {{.Days}} days</span><span class="v">{{tokens .Tokens.Tokens}}</span><span class="sub">{{.Sessions}} session{{if ne .Sessions 1}}s{{end}}</span></div>
+<div class="stat"><span class="k">Cost per merged PR</span><span class="v">{{if .MergedPRs}}{{usd .PerMergedUSD}}{{else}}none merged{{end}}</span><span class="sub">{{.MergedPRs}} merged</span></div>
+<div class="stat"><span class="k">Cache read share</span><span class="v">{{.CacheShare}}</span><span class="sub">of all tokens</span></div>
+</div>
+
 <h2>Cost per day, by role</h2>
 {{if .Chart -}}
 <p class="takeaway">{{.Takeaway}}</p>
@@ -18,27 +82,48 @@
 </table></div>
 </details>
 {{- else -}}
-<p class="muted">no cost in this range, so there is no chart{{if .Wider}}. <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
+<p class="empty">No cost in this range, so there is no chart{{if .Wider}}. <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
 {{- end}}
-<h2>Cost by {{.By}}</h2>
-<p class="group"><span id="spend-by">Group by</span> <span class="seg" role="group" aria-labelledby="spend-by">{{range spendGroups}}<a href="{{$.Q $.Path "by" .}}"{{if eq . $.SpendPg.By}} aria-current="true"{{end}}>{{.}}</a>{{end}}</span></p>
-{{$named := or (eq .By "goal") (eq .By "task") -}}
-<div class="scroll" tabindex="0" role="region" aria-label="Spend by {{.By}}"><table class="groups">
-<tr><th scope="col">{{.By}}</th>{{if $named}}<th scope="col">title</th>{{end}}{{if eq .By "goal"}}<th scope="col">project</th>{{end}}<th scope="col" class="num">sessions</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens in</th><th scope="col" class="num">out</th><th scope="col" class="num">cache read</th><th scope="col" class="num">cache write</th></tr>
-{{range .Rows}}<tr><td>{{if .TaskKey}}<a href="{{$.Q "/task" "k" .TaskKey}}">{{.Key}}</a>{{else if .GoalID}}<a href="{{$.Q "/goal" "g" .GoalID "p" .Project}}">{{.Key}}</a>{{else}}{{.Key}}{{end}}</td>{{if $named}}<td class="title">{{.Title}}</td>{{end}}{{if eq $.SpendPg.By "goal"}}<td>{{.Project}}</td>{{end}}
-<td class="num">{{.Sessions}}</td><td class="num">{{usd .USD}}{{if .Pending}} <span class="warn">+{{.Pending}} pending</span>{{end}}</td><td class="num">{{tokens .Input}}</td><td class="num">{{tokens .Output}}</td><td class="num">{{tokens .CacheRead}}</td><td class="num">{{tokens .CacheWrite}}</td></tr>
-{{else}}<tr><td colspan="9" class="muted">no sessions in this range</td></tr>{{end}}
-<tr class="total"><td>total</td>{{if $named}}<td></td>{{end}}{{if eq .By "goal"}}<td></td>{{end}}<td class="num">{{.Sessions}}</td><td class="num">{{usd .Total}}</td><td colspan="4"></td></tr>
-</table></div>
-<p class="note unattributed">Sessions that belong to no task cost {{usd .Unattributed}}, {{printf "%.1f" .UnattributedPct}}% of the total{{if .UnattributedPending}} <span class="warn">({{.UnattributedPending}} with no cost yet)</span>{{end}}. These are the same session costs as <code>hivemill report</code>: transcripts on this machine and the session.ended lines of pulled machines.</p>
-<h2>Polling by tool call</h2>
-{{with .Polling}}<p class="summary muted">Estimated {{usd .USD}} in {{.Requests}} tiny-output requests of {{.Runs}} runs ended in this range ({{.Sessions}} sessions; only transcripts on this machine are read). Model-priced estimates, not actual billing; short output alone does not prove wasted work.</p>{{if .UnpricedRequests}}<p class="warn">{{.UnpricedRequests}} requests have unknown model prices and are excluded from the dollar estimate.</p>{{end}}{{if $.SpendPg.PollingNote}}
-<p class="muted">{{$.SpendPg.PollingNote}}</p>{{end}}
-<div class="scroll" tabindex="0" role="region" aria-label="Polling by tool call"><table class="groups">
-<tr><th scope="col">tool call</th><th scope="col" class="num">requests</th><th scope="col" class="num">$</th><th scope="col" class="num">share</th><th scope="col">most expensive sessions</th></tr>
-{{range .Tools}}<tr><td>{{.Tool}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td class="num">{{printf "%.1f" .Share}}%</td><td>{{range $i, $s := .Top}}{{if $i}}, {{end}}{{$s.Task}} {{$s.Role}} <code>{{printf "%.8s" $s.Session}}</code> {{usd $s.USD}}{{end}}</td></tr>
-{{else}}<tr><td colspan="5" class="muted">no tiny-output requests in this range</td></tr>{{end}}
-</table></div>
-{{else}}<p class="muted">{{.PollingNote}}</p>
+
+<h2>Tokens per day</h2>
+{{if .TokenChart -}}
+<p class="takeaway">{{.TokenTakeaway}}</p>
+<ul class="key" aria-label="Tokens by kind">{{range .TokenKey}}<li><i class="s{{.N}}"></i>{{.Name}} <span class="n">{{tokens .Tok}}</span></li>{{end}}</ul>
+{{.TokenChart}}
+{{if .TokenNote}}<p class="note">{{.TokenNote}}</p>
 {{end -}}
-{{end}}{{end}}
+<details class="tokdays"><summary>Tokens and cost per day</summary>
+<div class="scroll" tabindex="0" role="region" aria-label="Tokens and cost per day values"><table class="days tok">
+<tr><th scope="col">day (UTC)</th><th scope="col" class="num">input</th><th scope="col" class="num">output</th><th scope="col" class="num">cache read</th><th scope="col" class="num">cache write</th><th scope="col" class="num">tokens</th><th scope="col" class="num">cost</th></tr>
+{{range .Daily}}<tr><th scope="row">{{.Day}}</th><td class="num">{{tokens .Input}}</td><td class="num">{{tokens .Output}}</td><td class="num">{{tokens .CacheRead}}</td><td class="num">{{tokens .CacheWrite}}</td><td class="num">{{tokens .DayTokens}}</td><td class="num">{{usd .DayUSD}}</td></tr>
+{{end -}}
+</table></div>
+</details>
+{{- else -}}
+<p class="empty">No tokens in this range, so there is no chart{{if .Wider}}. <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
+{{- end}}
+
+<h2>Cost and tokens by {{.GroupLabel .By}}</h2>
+<p class="group"><span id="spend-by">Group by</span> <span class="seg" role="group" aria-labelledby="spend-by">{{range spendGroups}}<a href="{{$.Q $.Path "by" .}}"{{if eq . $.SpendPg.By}} aria-current="true"{{end}}>{{$.SpendPg.GroupLabel .}}</a>{{end}}</span></p>
+{{$named := or (eq .By "goal") (eq .By "task") -}}
+{{$pm := .PerMergedApplies -}}
+<div class="scroll" tabindex="0" role="region" aria-label="Cost and tokens by {{.GroupLabel .By}}"><table class="groups">
+<tr><th scope="col">{{.By}}</th>{{if $named}}<th scope="col">title</th>{{end}}{{if eq .By "goal"}}<th scope="col">project</th>{{end}}<th scope="col" class="num">sessions</th><th scope="col" class="num">tokens</th><th scope="col" class="num">share</th><th scope="col" class="num">in</th><th scope="col" class="num">out</th><th scope="col" class="num">cache read</th><th scope="col" class="num">cache write</th><th scope="col" class="num">cost</th>{{if $pm}}<th scope="col" class="num">$ per merged PR</th>{{end}}</tr>
+{{range .Rows}}<tr><td>{{if .TaskKey}}<a href="{{$.Q "/task" "k" .TaskKey}}">{{.Key}}</a>{{else if .GoalID}}<a href="{{$.Q "/goal" "g" .GoalID "p" .Project}}">{{.Key}}</a>{{else}}{{.Key}}{{end}}</td>{{if $named}}<td class="title">{{.Title}}</td>{{end}}{{if eq $.SpendPg.By "goal"}}<td>{{.Project}}</td>{{end}}
+<td class="num">{{.Sessions}}</td><td class="num">{{tokens .RowTokens}}</td><td class="num">{{$.SpendPg.Share .}}</td><td class="num">{{tokens .Input}}</td><td class="num">{{tokens .Output}}</td><td class="num">{{tokens .CacheRead}}</td><td class="num">{{tokens .CacheWrite}}</td><td class="num">{{usd .USD}}{{if .Pending}} <span class="warn">+{{.Pending}} pending</span>{{end}}</td>{{if $pm}}<td class="num">{{if .Merged}}{{usd .PerMergedUSD}} <span class="muted">({{.Merged}})</span>{{else}}<span class="muted">none merged</span>{{end}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="13" class="muted">No sessions in this range.{{if .Wider}} <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</td></tr>{{end}}
+<tr class="total"><td>total</td>{{if $named}}<td></td>{{end}}{{if eq .By "goal"}}<td></td>{{end}}<td class="num">{{.Sessions}}</td><td class="num">{{tokens .Tokens.Tokens}}</td><td class="num">{{if .Tokens.Tokens}}100%{{end}}</td><td class="num">{{tokens .Tokens.Input}}</td><td class="num">{{tokens .Tokens.Output}}</td><td class="num">{{tokens .Tokens.CacheRead}}</td><td class="num">{{tokens .Tokens.CacheWrite}}</td><td class="num">{{usd .Total}}</td>{{if $pm}}<td class="num">{{if .MergedPRs}}{{usd .PerMergedUSD}} <span class="muted">({{.MergedPRs}})</span>{{end}}</td>{{end}}</tr>
+</table></div>
+<p class="note unattributed">Sessions that belong to no task cost {{usd .Unattributed}}, {{printf "%.1f" .UnattributedPct}}% of the total{{if .UnattributedPending}} <span class="warn">({{.UnattributedPending}} with no cost yet)</span>{{end}}. These are the same session costs as <code>hivemill report</code>: transcripts on this machine and the session.ended lines of pulled machines.{{if $pm}} $ per merged PR is the row's cost over the PRs its tasks merged in the range (the count in brackets).{{else}} A merged PR is not one {{.GroupLabel .By}}'s, so this grouping has no $ per merged PR.{{end}}</p>
+
+<h2>Cost by project and model</h2>
+{{if .ProjectModel -}}
+<div class="scroll" tabindex="0" role="region" aria-label="Cost by project and model"><table class="pm fit">
+<tr><th scope="col">project</th><th scope="col">model</th><th scope="col" class="num">sessions</th><th scope="col" class="num">tokens</th><th scope="col" class="num">cost</th></tr>
+{{range .ProjectModel}}<tr><td>{{.Project}}</td><td><code>{{.Model}}</code></td><td class="num">{{.Sessions}}</td><td class="num">{{tokens .Tokens}}</td><td class="num">{{usd .USD}}</td></tr>
+{{end -}}
+</table></div>
+{{- else -}}
+<p class="empty">No sessions in this range{{if .Wider}}. <a href="{{$.Q "/spend" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
+{{- end}}
+{{end}}{{end}}{{end}}

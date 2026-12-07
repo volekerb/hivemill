@@ -1060,6 +1060,9 @@ func (r *Runner) SessionHook(in io.Reader) error {
 	if r.Env.Actor == PlannerName && h.SessionID != "" {
 		return r.notePlannerSession(h.SessionID)
 	}
+	if r.Env.Actor == BossName && h.SessionID != "" && r.Store.AgentRole(BossName) == BossName {
+		return r.noteBossSession(h.SessionID)
+	}
 	run := r.runFor(r.Env.Actor)
 	if run == nil || h.SessionID == "" {
 		return nil

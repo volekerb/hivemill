@@ -8,32 +8,12 @@ roles/plugins/staff-engineer/feature-dev/README.md:email:sbidasaria@anthropic\.c
 roles/plugins/staff-engineer/pr-review-toolkit/.claude-plugin/plugin.json:email:support@anthropic\.com  # vendored plugin author email (licence attribution, THIRD_PARTY.md); never edit vendored files
 roles/plugins/staff-engineer/pr-review-toolkit/README.md:email:daisy@anthropic\.com  # vendored plugin author credit (licence attribution, THIRD_PARTY.md)
 docs/demo-data.md:home-path:<dir>/hom[e]/\.claude/  # prose: the demo dir layout, not a user home path
-tests/fixtures/web_tokens/projects/-home-synth-factory-worktrees-G-900-T-9000/synth-sess-0002.jsonl:home-path:"cwd":"/hom[e]/synth/  # synthetic Claude session log; the path is the test data
-tests/test_web_tokens.py:home-path:"cwd": "/hom[e]/v/factory/worktrees/  # synthetic cwd the project-name derivation test needs
-tests/test_auto_clear.py:home-path:/hom[e]/u/\.claude/settings\.json  # captured Claude dialog text the auto-clear matcher must recognise
-tests/test_context_per_pr.py:home-path:^WT = "/hom[e]/x/factory/worktrees/  # synthetic worktree path for the worktree-detection test
-tests/test_goal_audit.py:home-path:^WORKER_SETTINGS = "/hom[e]/x/factory/  # synthetic argv path the worker-detection test must classify
-tests/test_worker_escapes.py:home-path:^WORKER_SETTINGS = "/hom[e]/x/factory/  # synthetic argv path the worker-detection test must classify
-tests/test_lessons.py:home-path:"--settings", "/hom[e]/x/factory/roles/settings/coder\.json"  # synthetic argv path for fake claude process
-tests/test_worker_gate.py:home-path:"--settings", "/hom[e]/x/factory/roles/settings/coder\.json"  # synthetic argv path for fake claude process
-tests/test_live_home.py:home-path:/hom[e]/u/\.config/factory/live_home  # command text the guard must refuse; the path shape is the test
-tests/test_git_hardening.py:email:git@github\.com:example-org/factory\.git  # scp-style remote URL the hardening check must classify
-tests/test_project_remote.py:email:git@github\.com  # scp/ssh remote URL shapes the remote parser must accept or refuse
-tests/test_project_remote.py:email:user:pw@github\.com  # URL with credentials the remote parser must refuse
-tests/test_fresh_export.py:email:TOKEN123@github\.com  # synthetic userinfo origin URL the export guard must parse and never echo
-tests/test_fresh_export.py:email:SECRET123@github\.com  # synthetic userinfo origin URL the export guard must parse and never echo
-tests/test_fresh_export.py:email:SECRET123@gitlab\.com  # synthetic non-GitHub userinfo URL the export guard must refuse without echoing
 
 
 # T-0526: hits of the private-network and generic-secret patterns (reviewed, all fake or code)
 scout/nsbox.py:generic-secret:TOKEN_FILE = "~/\.config/factory/eval-oauth-token"  # a file path constant, not a token value
-tests/test_context_baseline.py:generic-secret:^SECRET = "SECRET-CONTENT-123"  # fake sentinel that must not leak
-tests/test_context_per_pr.py:generic-secret:^SECRET = "SECRET-CONTENT-PERPR"  # fake sentinel that must not leak
-tests/test_web_server.py:rfc1918:10\.0\.0\.5  # fake private address in host-header tests
-tests/test_web_server.py:rfc1918:172\.16\.3\.4  # fake private address in host-header tests
 ci/scrub_allowlist.txt:generic-secret:.  # allowlist entries name the pattern id and a short line regex, no value
 ci/scrub_history_allowlist.txt:generic-secret:test_web_tokens  # history allowlist entry: file name plus a line hash, no secret value
-tests/test_public_repo_safety.py:email:git@github\.com:acme/pub\.git  # fake acme remote URL form in public-repo safety fixture
 ci/scrub_history_allowlist.txt:generic-secret:^[\w./-]+:generic-secret:[0-9a-f]{64}  # history-allowlist entry lines naming the pattern id; the line is the allowlist syntax, not data
 # Public contact links: exact reviewed markup, anchored so a second address cannot hide on the same line.
 work-with-me/index.html:email:^[ \t]*<a class="btn btn--primary" href="mailto:hello[@]hivemill[.]dev">Discuss a pilot<span aria-hidden="true">↗</span></a>[ \t]*$  # public site's primary contact link; exact address and line

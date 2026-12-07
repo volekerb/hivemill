@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // The top of the Overview page: the factory in one sentence and a few numbers, then four tabs. What waits for the
@@ -20,6 +21,7 @@ type NowTop struct {
 	Results    string        // merges today and the week's spend against its cap
 	Acts       []Need        // questions and held runs: the owner acts
 	Look       []Need        // failed, stuck and system rows: the owner may look
+	Project    string        // the project the figures are narrowed to ("" = all); the planner stays factory-wide
 	More       int           // look rows the summary did not list
 }
 
@@ -39,7 +41,8 @@ func (t *NowTop) LookTop() []Need {
 // LookRow is a look row with the link to its task's page ("" for a system row).
 type LookRow struct {
 	Need
-	Href string
+	Href        string
+	AllProjects bool // a system line on a page narrowed to a project: it is about the whole factory
 }
 
 // LookRows adds the task links, which keep the page's filters.
@@ -47,6 +50,7 @@ func (p *obsPage) LookRows(ns []Need) []LookRow {
 	out := make([]LookRow, len(ns))
 	for i, n := range ns {
 		out[i].Need = n
+		out[i].AllProjects = p.PFilter != "" && n.Kind == "system"
 		if n.Key != "" {
 			out[i].Href = p.Q("/task", "k", n.Key)
 		}
@@ -64,15 +68,15 @@ type OvTab struct{ Key, Label, N, Tone, Hint string }
 // overviewTab is the tab a query value names; anything unknown is the first tab.
 func overviewTab(v string) string {
 	switch v {
-	case "look", "activity", "results":
+	case "activity", "results":
 		return v
 	}
-	return "needs"
+	return "look" // the questions and held runs are Home's inbox, above the tabs
 }
 
 // TabQ is the Overview with one tab open, keeping the filters. The first tab is the page's plain address.
 func (p *obsPage) TabQ(key string) string {
-	if key == "needs" {
+	if key == "look" {
 		return p.Q("/")
 	}
 	return p.Q("/", "tab", key)
@@ -91,10 +95,8 @@ func (p *obsPage) Tabs() []OvTab {
 		}
 	}
 	merged := 0
-	for _, l := range p.NowPg.Portfolio {
-		if l.Project == "all" {
-			merged = l.Merged
-		}
+	if l := portfolioLine(p.NowPg, p.PFilter); l != nil {
+		merged = l.Merged
 	}
 	tone := func(n, tone string) string {
 		if n == "" || n == "0" {
@@ -103,10 +105,28 @@ func (p *obsPage) Tabs() []OvTab {
 		return tone
 	}
 	n := strconv.Itoa(needs)
-	return []OvTab{{"needs", "Needs you", n, tone(n, "you"), "held runs and open questions"},
-		{"look", "Worth a look", look, tone(look, "bad"), "failed and stuck runs, and system notes"},
+	_ = n // the count of what waits is the inbox's own, above the tabs
+	return []OvTab{{"look", "Worth a look", look, tone(look, "bad"), "failed and stuck runs, and system notes"},
 		{"activity", "Activity", strconv.Itoa(len(p.NowPg.Running)), "", "runs in progress"},
 		{"results", "Results", strconv.Itoa(merged), "", fmt.Sprintf("merged in the last %d days", p.Days)}}
+}
+
+// portfolioLine is the page's own line of the projects table: "all", or the project's under a filter (BuildNow keeps
+// only that project's line then). nil when there is none.
+func portfolioLine(np *NowPage, project string) *ProjectLine {
+	if np == nil {
+		return nil
+	}
+	want := "all"
+	if project != "" {
+		want = projectKeyLabel(projectKey(project))
+	}
+	for i := range np.Portfolio {
+		if np.Portfolio[i].Project == want {
+			return &np.Portfolio[i]
+		}
+	}
+	return nil
 }
 
 func needWord(kind string) string {
@@ -128,8 +148,12 @@ func nowTop(sum *Summary, project string) *NowTop {
 	if sum == nil {
 		return nil
 	}
-	c := sum.Counts
-	t := &NowTop{Counts: c, Spent: sum.Spend.TodayUSD}
+	c, spent, mergedToday := sum.Counts, sum.Spend.TodayUSD, sum.Merged.Today
+	if project != "" { // the project's own figures: a narrowed page never shows the factory's as its own
+		sc := sum.scope(project)
+		c, spent, mergedToday = sc.Counts, sc.TodayUSD, sc.Merged.Today
+	}
+	t := &NowTop{Counts: c, Spent: spent, Project: project}
 	for _, n := range sum.NeedsYou {
 		if project != "" && n.Project != "" && or(n.Project, NoProject) != project {
 			continue
@@ -160,6 +184,9 @@ func nowTop(sum *Summary, project string) *NowTop {
 	default:
 		t.Lead += fmt.Sprintf(", and %d runs are in progress.", busy)
 	}
+	if project != "" {
+		t.Lead = "In " + project + ": " + strings.ToLower(t.Lead[:1]) + t.Lead[1:]
+	}
 	if project == "" {
 		all := 0
 		for k, c := range sum.NeedKinds {
@@ -184,9 +211,20 @@ func nowTop(sum *Summary, project string) *NowTop {
 			t.Planner += ", woke " + dur(int64(sum.Now.Sub(at).Seconds())) + " ago"
 		}
 	}
-	t.Results = fmt.Sprintf("%d merged today, %d waiting to merge.", sum.Merged.Today, c.Merge)
-	if cap := sum.Budget.WeeklyCapUSD; cap != nil && *cap > 0 {
-		t.Results += fmt.Sprintf(" $%.0f of $%.0f spent this week.", sum.Spend.WeekUSD, *cap)
+	t.Results = fmt.Sprintf("%d merged today, %d waiting to merge.", mergedToday, c.Merge)
+	if project != "" {
+		t.Results = "In " + project + ": " + t.Results
+	}
+	if cap := sum.Budget.WeeklyCapUSD; cap != nil && *cap > 0 { // the weekly cap is the factory's: all projects
+		all := ""
+		if project != "" {
+			all = " All projects:"
+		}
+		if sum.Spend.UsageRead.Pending() {
+			t.Results += all + " Weekly spend is incomplete: " + sum.Spend.UsageRead.Waiting() + "."
+		} else {
+			t.Results += fmt.Sprintf("%s $%.0f of $%.0f spent this week.", all, sum.Spend.WeekUSD, *cap)
+		}
 	}
 	return t
 }

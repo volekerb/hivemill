@@ -18,6 +18,8 @@ type Usage struct {
 	FiveHour, SevenDay *float64
 	Found              bool // the file exists and parses
 	AgeS               int  // seconds since updated_at; -1 unknown
+	// FiveHourReset and SevenDayReset are when each window resets, from the reading (zero when it has none).
+	FiveHourReset, SevenDayReset time.Time
 }
 
 func pctField(v any) *float64 {
@@ -71,6 +73,12 @@ func parseUsage(b []byte, now time.Time) (u Usage, dated bool) {
 	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 && !now.Before(time.Unix(int64(*r), 0)) && u.FiveHour != nil {
 		z := 0.0
 		u.FiveHour = &z
+	}
+	if r := pctField(m["seven_day_resets_at"]); r != nil && *r > 0 {
+		u.SevenDayReset = time.Unix(int64(*r), 0)
+	}
+	if r := pctField(m["five_hour_resets_at"]); r != nil && *r > 0 {
+		u.FiveHourReset = time.Unix(int64(*r), 0)
 	}
 	ts := pctField(m["updated_at"])
 	if ts != nil {
@@ -322,6 +330,21 @@ func (r *Runner) overBudget(run *Run) bool {
 // new runs.
 func (c Caps) UsageUnknown(s Store) string {
 	u := c.Usage
+	if why := UsageStale(u, s); why != "" {
+		return why
+	}
+	switch {
+	case u.SevenDay == nil:
+		return "the 7-day field is empty"
+	case u.FiveHour == nil && s.Cfg("usage_require_5h") != "off":
+		return "the 5-hour field is empty (the API reports no 5-hour window; usage_require_5h=off accepts that)"
+	}
+	return ""
+}
+
+// UsageStale is the age half of UsageUnknown: why a reading is too old (or undated, or absent) to trust ("" = fresh).
+// The spawn gate and every console meter take freshness from here.
+func UsageStale(u Usage, s Store) string {
 	switch {
 	case !u.Found:
 		return "no usage reading (~/.claude/usage-limits.json is missing or unreadable)"
@@ -329,10 +352,6 @@ func (c Caps) UsageUnknown(s Store) string {
 		return "the usage reading has no updated_at"
 	case u.AgeS > cfgInt(s, "usage_max_age_s"):
 		return fmt.Sprintf("the usage reading is %ds old (usage_max_age_s %s)", u.AgeS, s.Cfg("usage_max_age_s"))
-	case u.SevenDay == nil:
-		return "the 7-day field is empty"
-	case u.FiveHour == nil && s.Cfg("usage_require_5h") != "off":
-		return "the 5-hour field is empty (the API reports no 5-hour window; usage_require_5h=off accepts that)"
 	}
 	return ""
 }

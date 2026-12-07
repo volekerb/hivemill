@@ -107,7 +107,11 @@ func ReleaseAllowed(asks []Ask, build string) bool {
 	// N ends at the text end or at punctuation: 12 does not allow 123, 12.1, 12-1 or 12a.
 	words := regexp.MustCompile(`(?:^|\W)release build ` + build + `(?:$|[.\-](?:$|\W)|[^\w.\-])`)
 	for _, a := range asks {
-		if a.Status == "answered" && a.AnsweredBy == "owner" && words.MatchString(a.Answer) {
+		text := a.Answer
+		if owner, _, ok := splitViaBoss(a.Answer); ok { // recorded by the boss: only the owner's quoted words count
+			text = owner
+		}
+		if a.Status == "answered" && a.AnsweredBy == "owner" && words.MatchString(text) {
 			return true
 		}
 	}

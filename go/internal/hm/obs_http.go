@@ -19,7 +19,8 @@ import (
 	"time"
 )
 
-// `hivemill obs`: a read-only dashboard, on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
+// `hivemill obs`: a dashboard, read-only without sign-in (the console under /settings and /act writes after
+// `hivemill console login`, obs_console.go), on 127.0.0.1 unless --listen says otherwise. html/template pages and one embedded stylesheet, no script,
 // nothing loaded from another origin. Rail: the factory's projects, the screens (Overview, Board, Spend, Flow, Machines, Limits) and the machines
 // (obs_shell.go); the drill-down zoom (project -> goal -> task -> session) stays under Overview. Top bar: breadcrumb, what waits for the
 // owner, the render time, the filters (project, time range, machine, harness), theme. JSON of every page: /api/obs/*.
@@ -41,7 +42,7 @@ func ObsListen(flagHost, cfgHost string, stderr io.Writer) (string, error) {
 		return "", err
 	}
 	if !loopbackHost(host) {
-		fmt.Fprintf(stderr, "WARNING: hivemill obs listens on %s: the page is read-only but readable by anyone on that network\n", host)
+		fmt.Fprintf(stderr, "WARNING: hivemill obs listens on %s: anyone on that network can read the pages without sign-in; /settings and /act change settings only after 'hivemill console login'\n", host)
 	}
 	return host, nil
 }
@@ -70,13 +71,19 @@ func CheckLoopback(addr string) error {
 }
 
 type obsServer struct {
-	r      *Runner
-	tmpl   *template.Template
-	mu     sync.Mutex
-	priced time.Time
-	usage  map[string]SessUsage
-	now    func() time.Time
-	wide   bool // bound beyond loopback: an IP literal Host is answered too
+	r              *Runner
+	tmpl           *template.Template
+	mu             sync.Mutex
+	priced         time.Time
+	usage          map[string]SessUsage
+	pricing        chan struct{}                                // the one background read, including cold startup
+	readUsage      func([]string) (map[string]SessUsage, error) // nil uses local transcripts
+	readTranscript func(string, string) *Transcript             // nil uses SessionTranscript
+	priceAttempt   time.Time                                    // last attempt, including failures, for retry backoff
+	priceFailed    bool
+	usageGen       uint64 // bumped by every published scan, success or failure; a summary built before it is stale
+	now            func() time.Time
+	wide           bool // bound beyond loopback: an IP literal Host is answered too
 
 	coreMu sync.Mutex
 	coreAt time.Time // when hc was last asked
@@ -97,6 +104,7 @@ type obsServer struct {
 	boards  map[string]*Board
 	capsWhy string // why dispatch is held, read at capsAt
 	capsAt  time.Time
+	mgate   gateCache // the Machines page's caps reading, kept a minute (obs_machines_v2.go)
 
 	pollMu   sync.Mutex
 	pollScan sync.Mutex           // one transcript scan at a time
@@ -120,37 +128,22 @@ func (s *obsServer) coreName() string {
 	return s.core
 }
 
-// usages prices this machine's sessions from their transcripts at most once a minute.
-func (s *obsServer) usages(ids []string) map[string]SessUsage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	missing := false
-	for _, id := range ids {
-		if _, ok := s.usage[id]; !ok {
-			missing = true
-			break
-		}
-	}
-	if s.usage == nil || time.Since(s.priced) > time.Minute || (missing && time.Since(s.priced) > 10*time.Second) {
-		s.usage, s.priced = SessionUsages(s.r.Env.UserHome, ids), time.Now()
-	}
-	return s.usage
+func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
+	o, _, srcs, err := s.loadModels(f, false)
+	return o, srcs, err
 }
 
-func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
+// loadModels shares one event and usage read between a filtered page and its factory summary.
+func (s *obsServer) loadModels(f ObsFilter, withSummary bool) (*Obs, *Obs, []ObsSource, error) {
 	srcs := s.r.ObsSources(true)
 	evs, sources, err := loadObs(srcs)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	me := s.r.Machine()
-	var ids []string
-	for _, e := range evs {
-		if e.Session != "" && e.Machine == me {
-			ids = append(ids, e.Session)
-		}
-	}
-	o := BuildObs(evs, f, me, s.usages(uniq(ids)), s.now())
+	usage, read := s.usages(obsUsageIDs(evs, me))
+	o := BuildObs(evs, f, me, usage, s.now())
+	o.UsageRead = read
 	s.r.listMachines(o, sources, s.coreName)
 	listed := srcs[:0]
 	for i, src := range srcs {
@@ -158,7 +151,12 @@ func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
 			listed = append(listed, src)
 		}
 	}
-	return o, listed, nil
+	full := o
+	if withSummary && f != (ObsFilter{}) {
+		full = BuildObs(evs, ObsFilter{}, me, usage, o.Now)
+		full.UsageRead, full.Machines = read, o.Machines
+	}
+	return o, full, listed, nil
 }
 
 // ObsHandler is the page. It answers GET and HEAD only, and only for a loopback Host (no DNS rebinding).
@@ -210,6 +208,10 @@ func serveObs(ctx context.Context, addr string, h http.Handler) error {
 	if err != nil {
 		return err
 	}
+	if s, ok := h.(*obsServer); ok {
+		s.warmUsages()
+		go func() { _, _ = s.summary() }() // the first visitor usually finds it built
+	}
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -258,18 +260,25 @@ type sourceLine struct {
 
 type obsPage struct {
 	Kind       string
-	Section    string // sidebar entry: now, spend, flow, machines, limits
-	Theme      string // light, dark or "" (follow the system)
-	PFilter    string // header project filter ("" = all)
+	Section    string       // sidebar entry: now, spend, flow, machines, limits
+	Theme      string       // light, dark or "" (follow the system); a choice is kept in a cookie (pageTheme)
+	Console    *consoleView // a /settings page (obs_console.go)
+	PFilter    string       // header project filter ("" = all)
 	Projects   []string
 	Sel        url.Values // the request query, for links that keep the page's selection
+	UsageRead  ObsUsageRead
 	NowPg      *NowPage
 	SpendPg    *SpendPage
 	FlowPg     *FlowPage
 	MachPg     *MachinesPage
 	BoardPg    *Board
 	LimitsPg   *Limits
-	Panel      *boardPanel // the task opened beside the board (/board?t=<key>)
+	TasksPg    *TasksPage     // /tasks (obs_tasks.go)
+	GoalsPg    *GoalsPage     // /goals (obs_goals.go)
+	GoalPg     *GoalPage      // /goal?g= (obs_goals.go)
+	QualityPg  *QualityPage   // /quality (obs_quality.go)
+	ChangesPg  *ChangelogPage // /changelog (obs_changelog.go)
+	Panel      *boardPanel    // the task opened beside the board (/board?t=<key>)
 	HubPg      *HubPage
 	HubOnly    bool   // a hub with no factory behind it: no factory pages to link
 	HasHub     bool   // this server has the All factories page
@@ -278,10 +287,13 @@ type obsPage struct {
 	Title      string
 	Crumbs     []crumb
 	F          ObsFilter
+	Range      obsDateRange
+	RangeErr   string
 	Days       int
 	Machines   []string
 	Harnesses  []string
 	Now        string
+	AsOf       time.Time // when the page's data was read: the shell's "As of" line
 	Me         string
 	Portfolio  []ProjectLine
 	Sources    []sourceLine
@@ -294,10 +306,13 @@ type obsPage struct {
 	TaskTitle  string
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
+	OriginView *OriginEvidence
 	Run        *RunView
-	Head       *NowTop  // the Overview page's top, from the summary
-	Tab        string   // the Overview's open tab: needs, look, activity or results
-	Rail       *obsRail // the shell's rail and the top bar's count (obs_shell.go)
+	Head       *NowTop      // the Overview page's top, from the summary
+	Decisions  *TaskActions // Task-local decisions and their recorded outcomes.
+	HomePg     *HomePage    // Home's inbox, agents, usage and shipped (obs_home.go)
+	Tab        string       // the Overview's open tab: needs, look, activity or results
+	Rail       *obsRail     // the shell's rail and the top bar's count (obs_shell.go)
 	Sessions   []*ObsSession
 	Session    *ObsSession
 	Transcript *Transcript // the session page's transcript
@@ -305,15 +320,19 @@ type obsPage struct {
 	AsksLocal  bool
 	NotFound   string
 	LoadErr    string // a failed load: the message the plain-text 500 used to carry
-	obs        *Obs
-	path       string
+
+	obs          *Obs
+	snapshot     *Summary // one immutable summary shared by this page and its shell
+	snapshotRead bool     // true also pins a failed/missing read from a special Settings loader
+	reload       bool     // GET-only request to refresh an eligible cached snapshot
+	path         string
 }
 
 // ResetQ is this page without the range, machine and harness filters. It keeps the project, the theme and the
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range []string{"project", "theme", "p", "g", "k", "s", "by", "tab"} {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show", "view", "stage"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -333,7 +352,13 @@ func (p *obsPage) Q(path string, kv ...string) string {
 	if p.F.Harness != "" {
 		v.Set("harness", p.F.Harness)
 	}
-	if p.Days != 30 {
+	if p.Range.From != "" {
+		v.Set("from", p.Range.From)
+	}
+	if p.Range.To != "" {
+		v.Set("to", p.Range.To)
+	}
+	if !p.Range.Custom() && (p.Days != 30 || p.Sel.Get("days") != "") {
 		v.Set("days", strconv.Itoa(p.Days))
 	}
 	if p.PFilter != "" {
@@ -343,6 +368,10 @@ func (p *obsPage) Q(path string, kv ...string) string {
 		v.Set("theme", p.Theme)
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i] == "days" {
+			v.Del("from")
+			v.Del("to")
+		}
 		v.Set(kv[i], kv[i+1])
 	}
 	if len(v) == 0 {
@@ -354,7 +383,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range []string{"p", "g", "k", "s", "by", "t", "tab"} {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view", "stage"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -365,6 +394,9 @@ func (p *obsPage) ThemeQ(theme string) string {
 // Ranges are the time ranges of the header (days), plus the current one.
 func (p *obsPage) Ranges() []int {
 	out := []int{7, 30, 90}
+	if p.Range.Custom() || p.RangeErr != "" {
+		return out
+	}
 	for _, d := range out {
 		if d == p.Days {
 			return out
@@ -502,20 +534,49 @@ func eventSummary(e Event) string {
 	return truncate(strings.Join(parts, " "), 400)
 }
 
-// obsGuard sets the headers of every answer and refuses what obs never serves: a method that is not GET or HEAD, and
-// a Host that is not loopback (or, bound wide, an IP literal). false: the answer is written.
+// obsRoutes is every path obs answers, whatever the method. A new route goes here too: TestObsEveryRouteServes GETs
+// each entry, and TestObsRouteListComplete holds against this list the paths the handlers switch on or compare with
+// (req.URL.Path, path, p.path); it does not see a path matched some other way.
+func obsRoutes() []string {
+	out := []string{
+		"/", "/now", "/all", "/board", "/tasks", "/task", "/goals", "/goal", "/project", "/session", "/spend", "/flow",
+		"/quality", "/changelog", "/limits", "/machines",
+		"/api/portfolio", "/api/obs/now", "/api/obs/spend", "/api/obs/flow", "/api/obs/quality", "/api/obs/changelog",
+		"/api/obs/machines", "/api/obs/task", "/api/obs/v1/summary", "/api/obs/v1/limits", "/api/obs/v1/board",
+		"/api/obs/v1/task", "/api/obs/v1/factories",
+		"/settings", "/settings/", "/settings/login", "/settings/limits", "/settings/projects", "/settings/agents",
+		"/settings/agents/session", "/settings/models", "/settings/review", "/settings/machines", "/settings/skills",
+		"/settings/mcp", "/settings/search", "/settings/audit", "/settings/guardrails", "/settings/keys",
+		"/settings/notifications", "/settings/theme", "/settings/logout",
+		"/act/answer", "/act/approve", "/act/hold",
+		"/assets/obs/app.css",
+	}
+	for name := range obsFonts {
+		out = append(out, "/assets/obs/fonts/"+name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// obsGuard sets the headers of every answer and refuses what obs never serves: a method that is not GET or HEAD (a
+// POST only on the console's /settings/* and /act/*), and a Host that is not loopback (or, bound wide, an IP literal).
+// false: the answer is written.
 func obsGuard(w http.ResponseWriter, req *http.Request, wide bool) bool {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" with a form POST, and the
+	// console's origin check (obs_console_auth.go) needs the real one. Nothing is sent to another origin.
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	if req.URL.Path == "/api/obs/task" && req.Method != http.MethodGet {
 		h.Set("Allow", "GET")
 		http.Error(w, "read-only", http.StatusMethodNotAllowed)
 		return false
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+	if req.Method == http.MethodPost && isConsolePath(req.URL.Path) {
+		// the console (obs_console.go) checks the origin, the session and the form token itself
+	} else if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		h.Set("Allow", "GET, HEAD")
 		http.Error(w, "read-only", http.StatusMethodNotAllowed)
 		return false
@@ -574,6 +635,10 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	if req.Method == http.MethodHead {
 		return
 	}
+	p.includeRead(parseTS(p.UsageRead.At))
+	if p.AsOf.IsZero() {
+		p.AsOf = time.Now()
+	}
 	if err := t.Execute(w, p); err != nil {
 		fmt.Fprintf(w, "<p>render: %s</p>", template.HTMLEscapeString(err.Error()))
 	}
@@ -589,12 +654,10 @@ func (s *obsServer) loadFail(w http.ResponseWriter, req *http.Request, err error
 		return
 	}
 	q := req.URL.Query()
-	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), AsOf: s.now(), Me: s.r.Machine(), path: req.URL.Path,
 		Section: "now", Kind: "error", Title: "Error", LoadErr: msg, Sel: q, HasHub: s.hub != nil,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
-	if th := q.Get("theme"); th == "light" || th == "dark" {
-		p.Theme = th
-	}
+	p.Theme = pageTheme(w, req)
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	p.Rail = s.rail(p)
 	var buf bytes.Buffer
@@ -627,6 +690,10 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if serveObsAsset(w, req) {
+		return
+	}
+	if isConsolePath(req.URL.Path) {
+		s.console(w, req)
 		return
 	}
 	jsonOut := func(v any) {
@@ -677,13 +744,17 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		writeFactories(w, s.hub.Factories(req.Context(), sum), s.now())
 		return
 	}
-	q := req.URL.Query()
+	q := obsReadingQuery(req)
 	f := ObsFilter{Machine: q.Get("machine"), Harness: q.Get("harness")}
 	days, _ := strconv.Atoi(q.Get("days"))
 	if days <= 0 || days > 3650 {
 		days = 30
 	}
-	o, srcs, err := s.load(f)
+	rng, rangeErr := parseObsRange(q)
+	if rangePage(req.URL.Path) && rangeErr == nil && rng.Custom() {
+		days = rng.days()
+	}
+	o, full, srcs, err := s.loadModels(f, !strings.HasPrefix(req.URL.Path, "/api/"))
 	if err != nil {
 		s.loadFail(w, req, err)
 		return
@@ -691,15 +762,29 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if s.wide {
 		redactSources(srcs)
 	}
-	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"),
-		Me: s.r.Machine(), obs: o, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
+	p := &obsPage{F: f, Days: days, Machines: o.Machines, Harnesses: o.Harnesses, Now: o.Now.Format("2006-01-02 15:04 MST"), AsOf: o.Now,
+		Me: s.r.Machine(), obs: o, UsageRead: o.UsageRead, path: req.URL.Path, Section: "now", PFilter: q.Get("project"), Sel: q,
 		HasHub: s.hub != nil, Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
 	}
-	if th := q.Get("theme"); th == "light" || th == "dark" {
-		p.Theme = th
+	if !strings.HasPrefix(req.URL.Path, "/api/") {
+		p.snapshot = s.summaryFromReload(full, srcs, obsReloadRequested(req))
 	}
+	p.Range = rng
+	if rangePage(req.URL.Path) {
+		o.dateRange = rng
+		if rangeErr != nil {
+			p.RangeErr = rangeErr.Error()
+			if strings.HasPrefix(req.URL.Path, "/api/") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": p.RangeErr})
+				return
+			}
+		}
+	}
+	p.Theme = pageTheme(w, req)
 	pset := map[string]bool{}
 	for _, t := range o.Tasks {
 		pset[or(t.Project, NoProject)] = true
@@ -710,62 +795,80 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	code := http.StatusOK
+	if p.RangeErr != "" {
+		p.Kind, p.Section, p.Title = "range-error", strings.TrimPrefix(p.path, "/"), map[string]string{"/spend": "Spend & tokens", "/flow": "Flow", "/quality": "Quality", "/changelog": "Changelog", "/tasks": "Tasks"}[p.path]
+		p.Rail = s.rail(p)
+		renderObs(w, req, s.tmpl, p, http.StatusBadRequest)
+		return
+	}
 	switch req.URL.Path {
 	case "/all":
 		if s.hub == nil {
 			p.Kind, p.NotFound, code = "missing", "no page /all (set obs_peers to list other factories)", http.StatusNotFound
 			break
 		}
-		sum, err := s.summary()
+		sum, err := s.pageSummary(p)
 		if err != nil {
 			s.loadFail(w, req, err)
 			return
 		}
 		p.Kind, p.Section, p.Title = "hub", "hub", "All factories"
-		p.HubPg = BuildHubPage(s.hub.Factories(req.Context(), sum))
+		p.HubPg = BuildHubPage(s.hub.Current(sum)) // never waits for a peer: the last answers, with their age
 	case "/spend", "/api/obs/spend":
-		p.Kind, p.Section, p.Title = "spend", "spend", "Spend"
+		p.Kind, p.Section, p.Title = "spend", "spend", "Spend & tokens"
 		p.SpendPg = o.BuildSpend(days, p.PFilter, q.Get("by"))
-		p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
-		p.SpendPg.Banners = append(p.SpendPg.Banners, s.r.wasteBanners(o.Now)...)
+		if !o.UsageRead.Pending() {
+			p.SpendPg.Banners = p.SpendPg.pollingBanners(cfgInt(s.r.Store, "obs_banner_polling_pct"))
+		}
+		p.SpendPg.Limits, p.SpendPg.Waste = s.r.spendLimits(o, p.PFilter), s.r.spendWaste(o.Now)
 		s.spendTitles(p.SpendPg)
 		if f.onMachine(s.r.Machine()) && (f.Harness == "" || f.Harness == Harness) {
-			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByTool(windowStart(o.Now, days), p.PFilter)
+			since := o.rangeStart(days)
+			if o.dateRange.Custom() {
+				since = o.dateRange.start
+			}
+			p.SpendPg.Polling, p.SpendPg.PollingNote = s.pollingByToolRange(since, o.dateRange.end, p.PFilter)
 		} else {
 			p.SpendPg.PollingNote = "Only this machine's Claude Code transcripts are read: not shown for this filter."
 		}
 		if req.URL.Path == "/api/obs/spend" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "spend": p.SpendPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "spend": p.SpendPg, "usage_read": o.UsageRead})
 			return
 		}
 	case "/flow", "/api/obs/flow":
 		p.Kind, p.Section, p.Title = "flow", "flow", "Flow"
-		p.FlowPg = o.BuildFlow(days, p.PFilter)
+		p.FlowPg = o.BuildFlowLimits(days, p.PFilter, StuckLimits(s.r.Store))
 		p.FlowPg.Banners = p.FlowPg.roundsBanners(cfgInt(s.r.Store, "obs_banner_rounds_pct"))
 		p.FlowPg.Banners = append(p.FlowPg.Banners, p.FlowPg.stageBanners(cfgInt(s.r.Store, "obs_banner_stage_pct"))...)
 		if req.URL.Path == "/api/obs/flow" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "flow": p.FlowPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "range": p.Range, "flow": p.FlowPg})
+			return
+		}
+	case "/quality", "/changelog", "/api/obs/quality", "/api/obs/changelog":
+		if v := s.insightsPage(p, o, req.URL.Path); v != nil {
+			jsonOut(v)
 			return
 		}
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
-		p.BoardPg = s.board(o, p.PFilter)
+		p.BoardPg = s.boardReload(o, p.PFilter, obsReloadRequested(req))
+		p.includeRead(p.BoardPg.Now, p.BoardPg.readAt)
 		if key := q.Get("t"); key != "" {
 			p.Panel = s.boardPanel(o, key)
 		}
 	case "/limits":
 		p.Kind, p.Section, p.Title = "limits", "limits", "Limits"
-		sum, _ := s.summary() // without it the settings still list; only the readings are missing
+		sum, _ := s.pageSummary(p) // without it the settings still list; only the readings are missing
 		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
-		p.MachPg = s.machinesPage(o)
+		p.MachPg = s.machinesView(o, p)
 		if req.URL.Path == "/api/obs/machines" {
 			jsonOut(map[string]any{"now": o.Now, "cap": p.MachPg.Cap, "machines": p.MachPg.Cards})
 			return
 		}
 	case "/", "/now", "/api/obs/now", "/api/portfolio":
-		p.Kind, p.Title, p.Tab = "now", "Overview", overviewTab(q.Get("tab"))
+		p.Kind, p.Title, p.Tab = "now", "Home", overviewTab(q.Get("tab"))
 		asks, ok := s.r.OpenAsks()
 		p.AsksLocal = ok
 		p.NowPg = o.BuildNow(days, p.PFilter, p.Me, o.OpenAsks(p.Me, asks, ok), ok, srcs)
@@ -778,23 +881,22 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if (req.URL.Path == "/" || req.URL.Path == "/now") && f == (ObsFilter{}) {
-			if sum, err := s.summary(); err == nil { // without it the page still shows its tables
-				p.Head = nowTop(sum, p.PFilter)
-			}
+			p.Head = nowTop(p.snapshot, p.PFilter) // the page's own load: home and the rail then find it cached
 		}
 		for _, src := range srcs {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})
 		}
 		if req.URL.Path == "/api/obs/now" {
-			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "days": days, "page": p.NowPg})
+			jsonOut(map[string]any{"now": o.Now, "filter": f, "project": p.PFilter, "days": days, "page": p.NowPg, "usage_read": o.UsageRead})
 			return
 		}
 		if req.URL.Path == "/api/portfolio" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"now": o.Now, "filter": f, "days": days, "projects": p.Portfolio,
-				"machines": o.Machines, "harnesses": o.Harnesses, "sources": p.Sources, "open_asks_local_only": true})
+				"machines": o.Machines, "harnesses": o.Harnesses, "sources": p.Sources, "open_asks_local_only": true, "usage_read": o.UsageRead})
 			return
 		}
+		s.home(w, req, p, o)
 	case "/project":
 		p.Kind, p.Project = "project", q.Get("p")
 		p.Title = "Project " + p.Project
@@ -805,25 +907,20 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			p.Goals = append(p.Goals, g)
 		}
+	case "/tasks":
+		p.Kind, p.Section, p.Title = "tasks", "tasks", "Tasks"
+		p.TasksPg = s.tasksPage(o, p, q)
+	case "/goals":
+		p.Kind, p.Section, p.Title = "goals", "goals", "Goals"
+		p.GoalsPg = s.goalsPage(o, p, q)
 	case "/goal":
-		p.Kind, p.Goal = "goal", q.Get("g")
-		p.Tasks = o.TaskList("", p.Goal)
-		if pr := q.Get("p"); pr != "" {
-			p.Tasks = o.TaskList(projectKey(pr), p.Goal)
-			p.Project = pr
-		} else if len(p.Tasks) > 0 {
-			p.Project = or(p.Tasks[0].Project, NoProject)
+		p.Kind, p.Section = "goals", "goals"
+		var ok bool
+		if code, ok = s.goalPage(w, req, o, p, q); !ok {
+			return
 		}
-		for _, t := range p.Tasks {
-			if t.Origin == p.Me {
-				p.GoalTitle = s.goalTitle(p.Goal)
-				break
-			}
-		}
-		p.Title = "Goal " + or(p.Goal, "(none)")
-		p.Crumbs = append(p.Crumbs, crumb{p.Project, p.Q("/project", "p", p.Project)}, crumb{or(p.Goal, "(no goal)"), ""})
 	case "/task":
-		p.Kind = "task"
+		p.Kind, p.Section = "task", "tasks"
 		p.Task = o.Tasks[q.Get("k")]
 		if p.Task == nil {
 			p.NotFound, code = "no task "+q.Get("k")+" (with these filters)", http.StatusNotFound
@@ -843,6 +940,8 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.TermsNote = rd.notice()
 		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
+		s.taskActions(w, req, p)
+		s.originEvidence(req, p)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
@@ -853,20 +952,37 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "no task " + q.Get("k") + " (with these filters)"})
 			return
 		}
-		jsonOut(buildTrace(t))
+		trace := buildTrace(t)
+		trace.UsageRead = o.UsageRead
+		jsonOut(trace)
 		return
 	case "/session":
-		p.Kind = "session"
+		p.Kind, p.Section = "session", "tasks"
 		p.Session = o.Sessions[q.Get("s")]
 		if p.Session == nil {
 			p.NotFound, code = "no session "+q.Get("s")+" (with these filters)", http.StatusNotFound
 			break
 		}
 		x := p.Session
+		if x.OriginConflict {
+			p.Title = "Session " + x.ID
+			p.Session = nil
+			p.NotFound, code = "This session ID exists on two factories; open it from its own factory", http.StatusConflict
+			break
+		}
 		p.Title, p.Events = "Session "+x.ID, x.Events
 		rd := s.redactor()
 		p.TermsNote = rd.notice()
-		p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
+		p.Foreign = x.Origin != s.r.Machine()
+		if p.Foreign {
+			p.Transcript = &Transcript{Missing: foreignTranscriptNote}
+		} else {
+			read := s.readTranscript
+			if read == nil {
+				read = SessionTranscript
+			}
+			p.Transcript = rd.transcript(read(s.r.Env.UserHome, x.ID))
+		}
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t
 			p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
@@ -874,6 +990,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				crumb{t.Task + " @" + t.Machine, p.Q("/task", "k", t.Key)})
 		}
 		p.Crumbs = append(p.Crumbs, crumb{"session " + x.ID, ""})
+		s.originEvidence(req, p)
 	default:
 		p.Kind, p.NotFound, code = "missing", "no page "+req.URL.Path, http.StatusNotFound
 	}

@@ -39,6 +39,17 @@ func (r *Runner) saveRetryState(t *Task, old *Run, m *retryMark) error {
 		if _, err = tx.Exec("INSERT OR IGNORE INTO hm_run_history(task,dispatched,data) VALUES(?,?,?)", t.ID, old.Dispatched, string(b)); err != nil {
 			return err
 		}
+		if old.RepairPending {
+			retried := *old
+			retried.RepairPending = false
+			b, err := json.Marshal(&retried)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE hm_runs SET data=?,updated=? WHERE task=?", string(b), s.now(), t.ID); err != nil {
+				return err
+			}
+		}
 	}
 	if m != nil {
 		b, err := json.Marshal(m)

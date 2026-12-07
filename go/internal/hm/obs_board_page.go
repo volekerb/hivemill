@@ -140,6 +140,7 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 		}
 	}
 	tr := &TraceV1{API: ObsAPI, Key: t.Key, PR: pn.PR, Outcome: t.Row.Outcome, Trace: buildTrace(t), Prompts: map[int]*TracePrompt{}}
+	tr.UsageRead = o.UsageRead
 	pn.Run = runViewLimits(rd.trace(tr), o.Now, StuckLimits(s.r.Store))
 	pn.Run.Facts = taskFacts(t, pn.Run, o.TaskSessions(t))
 	for i := range pn.Run.Phases {
@@ -155,4 +156,38 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 		pn.Earlier = len(rows) - len(pn.Steps)
 	}
 	return pn
+}
+
+// The compact board spends lane width on work; all stages remain available as a
+// comparison view and empty stages retain their status in one disclosure.
+func (p *obsPage) BoardAll() bool { return p.Sel.Get("view") == "all" }
+
+func (p *obsPage) BoardColumns() []BoardColumn {
+	var out []BoardColumn
+	for _, col := range p.BoardPg.Columns {
+		if p.BoardAll() || col.Count > 0 {
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+func (p *obsPage) BoardEmpty() []BoardColumn {
+	if p.BoardAll() {
+		return nil
+	}
+	var out []BoardColumn
+	for _, col := range p.BoardPg.Columns {
+		if col.Count == 0 {
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+func (p *obsPage) BoardQ(kv ...string) string {
+	if p.BoardAll() {
+		kv = append([]string{"view", "all"}, kv...)
+	}
+	return p.Q("/board", kv...)
 }

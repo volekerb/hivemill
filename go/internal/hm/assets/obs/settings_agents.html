@@ -1,0 +1,112 @@
+{{define "setsrc"}}<span class="src{{if ne . "default"}} set{{end}}" title="Where this value comes from">{{.}}</span>{{end}}
+
+{{define "setctl"}}{{if .Edit}}{{if .Options}}<select id="f-{{.Key}}" name="{{.Key}}"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{else if .Help}} aria-describedby="h-{{.Key}}"{{end}}>{{$v := .Value}}{{range .Options}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input id="f-{{.Key}}" name="{{.Key}}" value="{{.Value}}" inputmode="numeric" autocomplete="off" spellcheck="false"{{if .Err}} aria-invalid="true" aria-describedby="e-{{.Key}}"{{else if .Help}} aria-describedby="h-{{.Key}}"{{end}}>{{end}}{{else}}<span class="val"><code>{{.Shown}}</code></span>{{end}}{{end}}
+
+{{define "setrow"}}<div class="frow">
+<div>{{if .Edit}}<label for="f-{{.Key}}">{{.Name}}</label>{{else}}<span class="lbl">{{.Name}}</span>{{end}}{{if or .Help .Cmd .Link}}<span class="help" id="h-{{.Key}}">{{.Help}}{{with .Cmd}} <code>{{.}}</code>{{end}}{{if .Link}} <span class="setting-editor"><a href="{{.Link}}">{{.LinkText}}</a></span>{{end}}</span>{{end}}</div>
+<div class="ctl">{{template "setctl" .}}{{template "setsrc" .Src}}</div>
+{{with .Err}}<p class="err" id="e-{{$.Key}}">{{.}}</p>{{end}}
+</div>{{end}}
+
+{{define "setagents"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Agents}}
+<p class="note">The four kinds of session hivemill runs. Models and efforts are yours: a change shows a confirm step that restates it before anything is saved. Each value carries where it comes from.</p>
+{{with .Err}}<div class="flash bad" role="alert"><p>{{.}}</p></div>{{end}}
+<nav class="toc" aria-label="Roles"><span>Jump to</span>{{range .Roles}}<a href="#agent-{{.ID}}">{{.Name}}</a>{{end}}</nav>
+{{range .Roles}}{{$r := .}}<section aria-labelledby="agent-{{.ID}}">
+<h2 id="agent-{{.ID}}">{{.Name}}{{if .Session}} <span class="chip{{if .On}} ok{{end}}">{{if .On}}on{{else}}off{{end}}</span>{{end}}</h2>
+<p class="note">{{.Purpose}}</p>
+{{if and .Session $signed}}<form id="sess-{{.ID}}" method="post" action="{{$.Navigation.Q "/settings/agents/session"}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="who" value="{{.ID}}"></form>{{end}}
+{{if .Edit}}<form method="post" action="{{$.Navigation.Q "/settings/agents"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="role" value="{{.ID}}">{{else}}<div class="rows">{{end}}
+{{if .Session}}<div class="frow">
+<div><span class="lbl">Session</span><span class="help">{{if .On}}On: {{if eq .ID "planner"}}the daemon keeps it alive.{{else}}it waits for you in its Herdr tab.{{end}}{{else}}Off: nothing starts it until you do.{{end}} Terminal: {{.Term}}.</span></div>
+<div class="ctl">{{if $signed}}{{if .On}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="stop">Stop the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{else}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="start">Start the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{end}}{{else}}<span class="val">{{if .On}}on{{else}}off{{end}}</span>{{end}}<span class="src set" title="Where this value comes from">state</span></div>
+</div>
+{{end}}{{range .Rows}}{{template "setrow" .}}
+{{end}}<div class="frow">
+<div><span class="lbl">Concurrency</span><span class="help">{{.ConcHelp}}</span></div>
+<div class="ctl"><span class="val">{{.Conc}}</span>{{template "setsrc" .ConcSrc}}</div>
+</div>
+<div class="frow">
+<div><span class="lbl">Role prompt</span><span class="help">Read-only here. {{if eq .PromptSrc "default"}}This home has no copy, so the one built into hivemill is used.{{else}}The file in the factory home.{{end}}</span></div>
+<div class="ctl"><code>{{.Prompt}}</code>{{template "setsrc" .PromptSrc}}</div>
+{{if .PromptHead}}<details class="peek"><summary>Show the first {{.PromptShown}} of {{.PromptLines}} lines</summary><pre>{{.PromptHead}}</pre></details>{{end}}
+</div>
+<div class="frow">
+<div><span class="lbl">Settings template</span><span class="help">Rendered into the session's Claude Code settings at launch.</span></div>
+<div class="ctl"><code>{{.Template}}</code>{{template "setsrc" .TplSrc}}</div>
+</div>
+<div class="frow">
+<div><span class="lbl">Allowed commands</span><span class="help">{{if .Allowed}}{{.Allowed}}{{else}}No allow list could be read.{{end}}</span></div>
+<div class="ctl"><span class="val">{{.Allow}} allowed, {{.Deny}} denied</span>{{template "setsrc" .TplSrc}}</div>
+</div>
+{{if .Edit}}<div class="foot"><button type="submit" class="primary">Review {{.Name}} changes</button></div></form>{{else}}</div>{{end}}
+</section>
+{{end}}{{end}}{{end}}
+
+{{define "setreview"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Review}}
+<p class="note">The Review bot is hivemill's judge and merge gate: a judge session reads each PR it did not write, the gate and CI must pass, and the merge rules decide who merges. Every setting it already has is here.</p>
+<nav class="toc" aria-label="Groups of settings"><span>Jump to</span><a href="#rv-rounds">Rounds</a><a href="#rv-judge">Judge</a><a href="#rv-merge">Merging</a><a href="#rv-tiers">Who merges</a><a href="#rv-rules">Tier rules</a><a href="#rv-timing">CI and merge timing</a></nav>
+
+<section aria-labelledby="rv-rounds"><h2 id="rv-rounds">Rounds before a task fails</h2>
+{{if .RoundsEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="rounds">{{else}}<div class="rows">{{end}}
+{{range .Rounds}}{{template "setrow" .}}
+{{end}}{{if .RoundsEdit}}<div class="foot"><button type="submit" class="primary">Save rounds</button></div></form>{{else}}</div>{{end}}
+</section>
+
+<section aria-labelledby="rv-judge"><h2 id="rv-judge">Judge</h2>
+<div class="rows">{{range .Judge}}{{template "setrow" .}}
+{{end}}<div class="frow">
+<div><span class="lbl">Rules the judge reads</span><span class="help">Its role prompt, then a judge packet the runner writes for each PR: the spec, the criteria with the factory's own re-run of each proof, the review findings, gate and CI results, the risk tier, the test counts, a scope check and the diff.</span></div>
+<div class="ctl"><code>{{.JudgePrompt}}</code>{{template "setsrc" .JudgeSrc}}</div>
+</div>
+<div class="frow">
+<div><span class="lbl">Lessons for the judge</span><span class="help">{{if .LessonsErr}}Could not read them: {{.LessonsErr}}{{else if .Lessons}}Recorded for the judge role. They are not added to the packet: a lesson reaches the judge once it is written into its prompt.{{else}}No lesson is recorded for the judge role. <code>hivemill lesson</code> records one.{{end}}</span></div>
+<div class="ctl"><span class="val">{{len .Lessons}}</span>{{template "setsrc" "DB"}}</div>
+{{if .Lessons}}<details class="peek"><summary>Show {{len .Lessons}} lesson{{if ne (len .Lessons) 1}}s{{end}}</summary><ul class="lessons">{{range .Lessons}}<li><code>{{.ID}}</code> {{.Title}} <span class="chip{{if eq .Status "verified"}} ok{{end}}">{{.Status}}</span></li>{{end}}</ul></details>{{end}}
+</div>
+</div></section>
+
+<section aria-labelledby="rv-merge"><h2 id="rv-merge">Merging</h2>
+{{if .MergeEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="merge">{{else}}<div class="rows">{{end}}
+{{range .Merge}}{{template "setrow" .}}
+{{end}}{{if .MergeEdit}}<div class="foot"><button type="submit" class="primary">Review merge change</button></div></form>{{else}}</div>{{end}}
+</section>
+
+<section class="panel" aria-labelledby="rv-tiers"><div class="ph"><h2 id="rv-tiers">Who merges each tier</h2></div>
+<div class="pb"><p class="note">The runner merges up to {{.MaxTier}} on its own. T3 follows the setting above and the hard limits below. Any PR also waits for a green, complete check run and a fresh base.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Who merges each tier"><table>
+<tr><th scope="col">Tier</th><th scope="col">What it covers</th><th scope="col">Who merges</th></tr>
+{{range .Tiers}}<tr><th scope="row">{{.Tier}}</th><td class="wrap">{{.What}}</td><td class="wrap">{{.Merges}}</td></tr>
+{{end}}</table></div>
+<div class="pb"><p class="note">Hard limits: a T3 PR that hits one goes to you, whatever the judge said.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="T3 hard limits"><table>
+<tr><th scope="col">Limit</th><th scope="col">The PR</th></tr>
+{{range .Limits}}<tr><th scope="row">{{.ID}}</th><td class="wrap">{{.What}}</td></tr>
+{{end}}</table></div>
+</section>
+
+<section class="panel" aria-labelledby="rv-rules"><div class="ph"><h2 id="rv-rules">Tier rules</h2></div>
+<div class="pb"><p class="note">The file that decides each PR's tier. A project's own file wins, then the home's <code>ci/tier_rules.json</code>, then the copy built into hivemill. Set a project's with <code>hivemill project profile</code>.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Tier rules"><table>
+<tr><th scope="col">Project</th><th scope="col">Rules file</th><th scope="col" class="num">Small lines</th><th scope="col" class="num">Large lines</th><th scope="col" class="num">Sensitive paths</th></tr>
+{{range .Rules}}<tr><th scope="row">{{.Project}}</th><td><code>{{.From}}</code> {{template "setsrc" .Src}}</td>{{if .Err}}<td colspan="3" class="wrap"><span class="chip bad">{{.Err}}</span></td>{{else}}<td class="num">{{.Small}}</td><td class="num">{{.Large}}</td><td class="num">{{.Sensitive}}</td>{{end}}</tr>
+{{end}}</table></div>
+</section>
+
+<section aria-labelledby="rv-timing"><h2 id="rv-timing">CI and merge timing</h2>
+<p class="note">Set timing and limits for CI and merges. Gate limits only tighten here; changes take effect when the runner next reads the setting.</p>
+{{if .TimingEdit}}<form method="post" action="{{$.Navigation.Q "/settings/review"}}" class="rows review-timing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="group" value="timing">{{else}}<div class="rows">{{end}}
+{{range .Timing}}{{template "setrow" .}}{{end}}
+{{if .TimingEdit}}<div class="foot"><button type="submit" class="primary">Save timing</button></div></form>{{else}}</div>{{end}}</section>
+{{end}}{{end}}
+
+{{define "setconfirm"}}{{$csrf := .CSRF}}{{with .Confirm}}<section class="panel" aria-labelledby="confirm-h">
+<div class="ph"><h2 id="confirm-h">{{.Verb}}?</h2></div>
+<div class="pb">{{with .What}}<p class="note">{{.}}</p>{{end}}<p class="note">Nothing is saved until you confirm. The change is logged as <code>console.change</code>.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="The change"><table>
+<tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">After</th>{{if (index .Changes 0).Effect}}<th scope="col">Effect</th>{{end}}</tr>
+{{range .Changes}}<tr><th scope="row">{{.Name}} <code>{{.Key}}</code></th><td><code>{{.Old}}</code></td><td><code>{{.New}}</code></td>{{if .Effect}}<td class="wrap">{{.Effect}}</td>{{end}}</tr>
+{{end}}</table></div>
+<div class="pb"><form method="post" action="{{$.Navigation.Q .Action}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="confirm" value="yes">{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
+</form></div></section>{{end}}{{end}}

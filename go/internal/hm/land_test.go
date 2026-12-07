@@ -292,7 +292,7 @@ func TestApprovedHoldMergeNotWithoutApproval(t *testing.T) {
 
 func TestApprovedHoldMergeOnlyFromTheOwner(t *testing.T) {
 	r, s, run := held(t, landHead, "not yet")
-	if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved', answered_by='claude-director'`); err != nil {
+	if _, err := s.db.Exec(`UPDATE hm_asks SET answer='approved', answered_by='claude-director', approved_head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'`); err != nil {
 		t.Fatal(err)
 	}
 	r.checkHeld(run)
@@ -444,6 +444,7 @@ func TestApproveTierHoldQuestionIsHeadBound(t *testing.T) {
 	if err != nil || len(asks) != 1 || asks[0].Ref != heldRef(run) {
 		t.Fatalf("fresh question: %+v %v", asks, err)
 	}
+	putRuns(t, s, run) // the runner's record: an approval is recorded at the judged head it holds
 	if err := r.AskClose(asks[0].ID, true, "approved"); err != nil {
 		t.Fatal(err)
 	}

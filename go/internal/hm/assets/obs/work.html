@@ -1,0 +1,124 @@
+{{/* Work: the Tasks page, the Goals page and a goal's page (obs_tasks.go, obs_goals.go). Design: docs/design/obs-ui.md. */}}
+{{define "work-tasks"}}{{with .TasksPg}}
+{{if or .Any .Filtered}}<div class="phead"><p>{{if eq .Sort "updated"}}{{if .Desc}}Latest{{else}}Oldest{{end}} activity first.{{else}}Tasks grouped by state, sorted by the selected column.{{end}} Open prompts and actions for any started task, or narrow the list with filters and search.</p></div>{{end}}
+{{if not .Any}}<div class="empty-box"><b>No task yet</b><p>Tasks are filed in the terminal or by the planner. Register a project, write its first goal and task, then check it before starting work.</p>{{template "setup-guide-link"}}</div>
+{{else}}<div class="fbar">
+{{range .Chips}}<a class="chip{{if and .Tone (not .On)}} {{.Tone}}{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>
+{{end}}<form method="get" action="/tasks" role="search" aria-label="Search tasks">{{range .Search}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+<label for="tk-q">Search</label><input id="tk-q" type="search" name="q" value="{{.Query}}" size="20" placeholder="id or words of the title"><button type="submit">Search</button></form>
+<details class="filters"><summary>Filters <span class="n{{if .FilterN}} on{{end}}">{{if .FilterN}}{{.FilterN}} on{{else}}none on{{end}}</span></summary>
+<form method="get" action="/tasks">{{range .Popover}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+{{template "date-range" $}}
+<label for="tk-project">Project</label><select id="tk-project" name="project"><option value="">All projects</option>{{range $.Projects}}<option{{if eq . $.PFilter}} selected{{end}}>{{.}}</option>{{end}}</select>
+<label for="tk-goal">Goal</label><select id="tk-goal" name="g"><option value="">All goals</option>{{range .Goals}}<option{{if eq . $.TasksPg.Goal}} selected{{end}}>{{.}}</option>{{end}}</select>
+<label for="tk-machine">Machine</label><select id="tk-machine" name="machine"><option value="">All machines</option>{{range $.Machines}}<option{{if eq . $.F.Machine}} selected{{end}}>{{.}}</option>{{end}}</select>
+<label for="tk-harness">Harness</label><select id="tk-harness" name="harness"><option value="">All harnesses</option>{{range $.Harnesses}}<option{{if eq . $.F.Harness}} selected{{end}}>{{.}}</option>{{end}}</select>
+<p class="act">{{if .Filtered}}<a href="{{.Clear}}">Clear all</a>{{end}}<button type="submit" class="primary">Apply filters</button></p>
+</form></details>
+</div>
+{{if .Total}}{{template "work-task-table" .TasksTable}}{{template "work-task-more" .TasksTable}}
+{{else}}<p class="empty">No task matches these filters{{with .Query}}, nor the search “{{.}}”{{end}}. <a href="{{.Clear}}">Clear the filters</a> to see every task.</p>{{end}}
+{{end}}{{end}}{{end}}
+
+{{/* The grouped task table of /tasks and /goal: a head row per state, the sorted column's head marked. */}}
+{{define "work-task-table"}}{{if $.UsageRead.Pending}}<p class="note">Cost and token ordering is incomplete until the transcript read finishes.</p>{{end}}<div class="scroll" tabindex="0" role="region" aria-label="{{.Label}}"><table>
+<thead><tr><th scope="col">State</th>{{range .Heads}}<th scope="col"{{if .Num}} class="num"{{end}}{{with .Sort}} aria-sort="{{.}}"{{end}}><a href="{{.Href}}"{{if not .Sort}} class="sort"{{end}}>{{.Label}}</a></th>{{end}}</tr></thead>
+{{range .Groups}}<tbody>
+<tr><th scope="rowgroup" colspan="{{$.Cols}}">{{.State.Label}} <span class="muted">{{.N}}{{if lt (len .Rows) .N}}, {{len .Rows}} shown{{end}}</span></th></tr>
+{{range .Rows}}<tr><td><span class="chip {{.Tone}}">{{.StateLabel}}</span></td>
+<td>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else}}<code>{{.Task}}</code>{{end}}</td>
+<td class="title">{{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Key}}No title on this machine{{else}}No title{{end}}</span>{{end}}{{with .Note}} <span class="muted">· {{.}}</span>{{end}}<span class="trace-link">{{if .Href}}<a href="{{.Href}}#steps">Prompts &amp; actions</a>{{else}}<span class="muted">Not started</span>{{end}}</span></td>
+<td>{{if .Goal}}<a href="{{.GoalHref}}">{{.Goal}}</a>{{else}}<span class="muted">none</span>{{end}}</td>
+<td>{{or .Project "none"}}</td>
+<td>{{if .Machine}}{{.Machine}}{{else}}<span class="muted">not placed</span>{{end}}</td>
+<td>{{if .PR}}<a href="{{.PR}}" rel="noreferrer">#{{.PRNum}}</a>{{end}}</td>
+<td class="num">{{if .Key}}{{.Rounds}}{{end}}</td>
+<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Sessions}}{{if or .Costed .USD}}{{$.UsageRead.Cost .USD}}{{else}}<span class="warn">pending</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Tokens}}{{$.UsageRead.Tokens .Tokens}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td class="num">{{if .WallSec}}{{dur .WallSec}}{{else if .Key}}<span class="muted">open</span>{{end}}</td>
+<td class="num">{{if .Updated}}<span title="{{when .Updated}}">{{ago .Updated}} ago</span>{{end}}</td></tr>
+{{end}}</tbody>
+{{end}}</table></div>
+{{end}}
+
+{{define "work-task-more"}}<p class="note">{{.Shown}} of {{.Total}} task{{if ne .Total 1}}s{{end}} shown.{{if .More}} <a href="{{.More}}">Show {{.MoreN}} more</a>{{end}} Rounds are judge rejections and red CI runs. Cost is at API prices; tokens count input, output and cache. Wall time runs from dispatch to the end.</p>
+{{end}}
+
+{{define "work-goals"}}{{with .GoalsPg}}
+<div class="phead">{{if or .Any .Show $.PFilter $.F.Machine $.F.Harness $.RangeOn}}<p>Each goal with how far it has got, what it cost, and whether it waits for you. Goals that wait for you come first.</p>{{end}}<div class="acts"><a class="btn" href="{{.TasksHref}}">All tasks</a></div></div>
+{{if not .Any}}<div class="empty-box"><b>No goal yet</b><p>Goals are filed in the terminal. The setup guide takes you from a registered project to a first goal and task with checked acceptance criteria.</p>{{template "setup-guide-link"}}</div>
+{{else}}<div class="fbar">{{range .Chips}}<a class="chip{{if and .Tone (not .On)}} {{.Tone}}{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} {{.N}}</a>
+{{end}}</div>
+{{if .ShowOpen}}<section class="panel" aria-labelledby="goals-open"><div class="ph"><h2 id="goals-open">Open goals</h2><span class="n">{{len .Open}}</span></div>
+{{if .Open}}{{template "work-goal-table" .Open}}{{else}}<div class="pb"><p class="empty">{{if eq .Show "needs"}}No open goal waits for you.{{else}}No open goal.{{end}} A goal is open until it is done or cancelled. <a href="{{(index .Chips 0).Href}}">Show every goal</a></p></div>{{end}}
+</section>{{end}}
+{{if .ShowDone}}<section class="panel" aria-labelledby="goals-done"><div class="ph"><h2 id="goals-done">Done goals</h2><span class="n">{{len .Done}}</span></div>
+{{if .Done}}{{template "work-goal-table" .Done}}{{else}}<div class="pb"><p class="empty">No goal is done yet. A goal shows here once it is closed or every task of it has ended.</p></div>{{end}}
+</section>{{end}}
+<p class="note">Progress counts the goal's tasks: merged, active (working, in CI, to merge or held for you), queued and failed. Criteria count as met when every task tagged with one ([SC1] in its title) is done. Cost is at API prices.</p>
+{{end}}{{end}}{{end}}
+
+{{define "work-goal-table"}}<div class="scroll" tabindex="0" role="region" aria-label="goals"><table>
+<thead><tr><th scope="col">Goal</th><th scope="col">Title</th><th scope="col">State</th><th scope="col">Progress</th><th scope="col" class="num">Active</th><th scope="col" class="num">Failed</th><th scope="col">Criteria</th><th scope="col">Needs you</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Last activity</th></tr></thead>
+<tbody>{{range .}}<tr><td><a href="{{.Href}}">{{.ID}}</a></td>
+<td class="title">{{if .Title}}{{.Title}}{{else}}<span class="muted">No title on this machine</span>{{end}}{{if .HasPrio}} <span class="chip">P{{.Priority}}</span>{{end}}</td>
+<td><span class="chip {{.Tone}}">{{.StateLabel}}</span></td>
+<td>{{if .Total}}<progress max="{{.Total}}" value="{{.Merged}}" aria-hidden="true"></progress>{{.Merged}} of {{.Total}} merged{{else}}<span class="muted">no task yet</span>{{end}}</td>
+<td class="num">{{.Active}}{{if .Queued}} <span class="muted">+{{.Queued}} queued</span>{{end}}</td>
+<td class="num">{{if .Failed}}<span class="bad">{{.Failed}}</span>{{else}}0{{end}}</td>
+<td>{{if .CritN}}{{if .Tagged}}{{.CritMet}} of {{.CritN}} met{{else}}{{.CritN}}, none tagged{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+<td>{{if .Needs}}<span class="chip you"><i class="dot"></i>Needs you {{.Needs}}</span>{{end}}</td>
+<td class="num">{{.CostText}}</td>
+<td class="num">{{if .Last}}<span title="{{when .Last}}">{{ago .Last}} ago</span>{{end}}</td></tr>
+{{end}}</tbody></table></div>
+{{end}}
+
+{{define "work-goal"}}{{with .GoalPg}}
+<section class="task" aria-label="Goal">
+<p class="ttl"><code>{{.ID}}</code> {{if .Title}}{{.Title}}{{else}}<span class="muted">No title on this machine</span>{{end}}</p>
+<p class="state"><b{{with .HeadTone}} class="{{.}}"{{end}}>{{.HeadWord}}.</b> {{.Merged}} of {{.Total}} task{{if ne .Total 1}}s{{end}} merged, {{.Active}} active{{if .Queued}}, {{.Queued}} queued{{end}}, {{.Failed}} failed.{{if .Needs}} {{.Needs}} thing{{if ne .Needs 1}}s wait{{else}} waits{{end}} for you below.{{end}}</p>
+<p class="act"><a class="btn" href="{{.TasksHref}}">Open in Tasks</a>{{if .ProjectHref}}<span>project <a href="{{.ProjectHref}}">{{.Project}}</a></span>{{end}}<span>state {{.StateLabel}}</span>{{if .HasPrio}}<span>priority P{{.Priority}}</span>{{end}}{{if .Created}}<span>filed {{when .Created}}</span>{{end}}{{if .Last}}<span>last activity {{ago .Last}} ago</span>{{end}}</p>
+{{if not .Known}}<p class="muted">This goal is from another machine's log. Its title, intent and criteria stay in that machine's database.</p>{{end}}
+</section>
+<div class="stats">
+<div class="stat"><span class="k">Merged</span><span class="v">{{.Merged}} of {{.Total}}</span>{{if .Total}}<progress max="{{.Total}}" value="{{.Merged}}" aria-hidden="true"></progress>{{end}}</div>
+<div class="stat"><span class="k">Needs you</span><span class="v">{{.Needs}}</span><span class="sub">{{if .Needs}}see What blocks it{{else}}nothing waits{{end}}</span></div>
+<div class="stat"><span class="k">Active</span><span class="v">{{.Active}}</span><span class="sub">{{.Queued}} queued</span></div>
+<div class="stat{{if .Failed}} bad{{end}}"><span class="k">Failed</span><span class="v">{{.Failed}}</span></div>
+<div class="stat"><span class="k">Cost</span><span class="v">{{$.UsageRead.Cost .USD}}</span><span class="sub">{{$.UsageRead.Tokens .Tokens}} tokens</span></div>
+<div class="stat"><span class="k">Median to merge</span><span class="v">{{or .Median "none"}}</span><span class="sub">over {{.Timed}} merged</span></div>
+</div>
+<p class="note">Cost is at API prices, summed over the sessions of the goal's tasks. Median to merge runs from dispatch to merge.</p>
+
+<section class="panel" aria-labelledby="goal-block"><div class="ph"><h2 id="goal-block">What blocks it</h2><span class="n">{{len .Blocking}}</span></div>
+{{if .Blocking}}<div class="scroll" tabindex="0" role="region" aria-label="what blocks the goal"><table>
+<thead><tr><th scope="col">Kind</th><th scope="col">Task</th><th scope="col">What</th><th scope="col" class="num">Since</th></tr></thead>
+<tbody>{{range .Blocking}}<tr><td><span class="chip{{if ne .Kind "Blocked"}} you{{end}}">{{.Kind}}</span></td><td>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else if .Task}}<code>{{.Task}}</code>{{else}}<span class="muted">the goal</span>{{end}}</td><td class="wrap">{{.Text}}</td><td class="num">{{if .Since}}{{ago .Since}} ago{{end}}</td></tr>
+{{end}}</tbody></table></div>
+{{else}}<div class="pb"><p class="empty">Nothing blocks this goal. A run held for you, an open question or a task blocked by another would show here.</p></div>{{end}}
+</section>
+
+{{if .Intent}}<h2>Intent</h2>
+{{range .Intent}}<p>{{.}}</p>
+{{end}}{{end}}
+
+{{if .Criteria}}<section class="panel" aria-labelledby="goal-crit"><div class="ph"><h2 id="goal-crit">Success criteria</h2><span class="n">{{.CritMet}} of {{.CritN}} met</span></div>
+<div class="scroll" tabindex="0" role="region" aria-label="success criteria"><table>
+<thead><tr><th scope="col">Criterion</th><th scope="col">What</th><th scope="col">State</th><th scope="col">Tasks</th></tr></thead>
+<tbody>{{range .Criteria}}<tr><td><code>SC{{.N}}</code></td><td class="wrap">{{.Text}}</td><td>{{if .Met}}<span class="chip ok">Met</span>{{else if .Tagged}}<span class="chip">Open</span>{{else}}<span class="chip">No task yet</span>{{end}}</td><td>{{range $i, $t := .Tasks}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>
+{{end}}</tbody></table></div></section>
+{{else if .Known}}<p class="muted">This goal has no success criteria recorded.</p>{{end}}
+
+<section class="panel" aria-labelledby="goal-tasks"><div class="ph"><h2 id="goal-tasks">Tasks</h2><span class="n">{{.Total}}</span><a href="{{.TasksHref}}">Filter in Tasks</a></div>
+{{if .Table.Total}}{{template "work-task-table" .Table}}{{else}}<div class="pb"><p class="empty">No task of this goal has been filed or run yet. The planner files them once the goal is active.</p></div>{{end}}
+</section>
+{{if .Table.Total}}{{template "work-task-more" .Table}}{{end}}
+
+<h2>Machines and teams</h2>
+<dl class="kv">
+<dt>Machines</dt><dd>{{range $i, $m := .Machines}}{{if $i}}, {{end}}{{$m.Name}} ({{$m.N}} task{{if ne $m.N 1}}s{{end}}){{else}}<span class="muted">No task has been placed on a machine yet.</span>{{end}}</dd>
+<dt>Teams</dt><dd>{{range $i, $m := .Teams}}{{if $i}}, {{end}}{{$m.Name}} ({{$m.N}} task{{if ne $m.N 1}}s{{end}}){{else}}<span class="muted">No team is recorded for its tasks.</span>{{end}}</dd>
+</dl>
+{{end}}{{end}}
+
+{{define "setup-guide-link"}}<a class="btn" href="https://github.com/volekerb/hivemill/blob/main/docs/first-project.md" rel="noreferrer">Open setup guide</a>{{end}}

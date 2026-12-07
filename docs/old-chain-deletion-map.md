@@ -116,7 +116,7 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 
 150 files named an old unit before step 6b, which deleted the scout, skilleval and retro groups. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
 
-**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retains files that also assert something else (`tests/harness.py`, files under `roles/`) or that a kept test imports or lists. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
+**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retained files that also asserted something else (`tests/harness.py`, files under `roles/`) or that a kept test imported or listed; step 6d (T-2274) deleted the rest of `tests/`. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
 
 ## Deletion steps
 
@@ -130,6 +130,7 @@ Each step leaves `main` green: it deletes a layer only after everything that imp
 6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the remaining old-chain tests (steps 6a and 6b retired the web, scout, skilleval and retro tests and fixtures), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
    - **6a, retired web tests and their obsolete visual-QA tool.** Deleted: the tests whose only subject is `web/` or `ci/{screenshots,visual_qa,web_render_bench,demo_seed,profile_baseline}.py` (36 files) and the web fixtures `tests/fixtures/{web,web_tokens,adoption,context}` (28 files); edited 10 kept tests that imported `web`. The obsolete `ci/visual_qa.py` tool is also removed because it imported a deleted test module; other sources stay for step 6. Some deleted files also tested old-chain code in `bin/` that still ships until step 6: `test_utilization.py` (`factory res` utilization lines, tick sampling), `test_web_server.py` (the `factory serve` bind refusal) and the `web/tokens.py` tests (goal token tallies). Until then `web/` and these tools have no tests of their own, `ci/affected.py` (`QUICK_SKIP`) and the scrub allowlists still name deleted files.
    **6b (done early, T-2247).** The Python tests whose only subject was `scout/`, `skilleval/` or `retro/`, their fixtures, and their `ci/shard_timings.json`, scrub allowlist and lint-list entries are gone, so CI is shorter before the source goes. The source trees stay until step 6. Shared sandbox test setup moved to `tests/sandbox_prep.py`.
+   **6d (done early, T-2274; owner 2026-12-07: "remove tests on python -- we don't need to run them for the deletion").** The whole Python `tests/` tree (52 files) is deleted without porting and without a final run. The only files a kept Go test read moved to `go/internal/guard/testdata/` (`public_text_corpus.json` and `claude_prompts/`). `ci/shard_timings.json` is `{}`; `ci/scrub_allowlist.txt` lost its `tests/` entries. `ci/scrub_history_allowlist.txt` keeps them, because the history scan still reads those blobs in old commits. `tests/` paths in `ci/guard_corpus.json` and the guard tests are command-text fixtures, not readers, and stay. The `ci/*.py` tools that read `tests/` (`shard.py`, `affected.py`) stay for their own tasks.
 7. **Settings templates.** Delete `roles/settings/*.json.in` (14) after replacing the `--roles all` derivation in `ci/guard_diff.py` and its tests (route 6). Files: 14 deleted, about 4 edited. Edits: about 150. Workflows: no (check the `tests.yml` guard jobs that call `guard_diff`; if one lists a `roles/settings` path, mark this step **T3**).
 8. **Docs.** Delete or archive the pages under "Legacy pipeline (paused)" in `docs/README.md` and fix the index. A separate pass; it does not change code.
 
@@ -1745,4 +1746,127 @@ the wrapper against a harmless fake binary, including paths containing spaces.
 
 Role selection, identity lookup, local/remote setup invocation, launch preflight,
 and enforcing this environment in actual sessions remain to be integrated.
-The Python helper and its session tests are still required until that is done.
+The Python helper remains until that is done. Main removed the legacy Python
+test tree in T-2274; the native setup tests cover this primitive, not session
+launch integration.
+
+### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
+
+None of these ran in CI after G-048 (main is Go only). Removing their timing
+entries, and those of T-2268, left the biggest modules alone on shards above the
+15% bound, so `test_shard` now peels off, biggest first, each module over the
+bound of the shards left, requires it alone, and bounds the shards left.
+Removed five Python modules and their timing and scrub allowlist entries:
+
+- `test_research_flow.py` (7 methods): exact text in the old `factory msg` /
+  `factory task reopen` research relay assets (lead `research-flow`, pm
+  `research-plan`, director `delivery` skills, `roles/boss.md`,
+  `roles/_common.md`). Old roles runtime; no Go port. `guard/research_skills_test.go`
+  covers only `roles/plugins/researcher`, not these relay assets.
+  Follow-up: port the relay text checks if those assets move to the native runtime.
+- `test_cursor_lead_goals.py` (16 methods): the lead/coder `factory goal show`
+  scope through the guard hook. Mostly covered by `guard/lead_goals_test.go`
+  (shell wrappers, local scripts, fail-closed membership).
+  Follow-up: add a non-HQ lead `trap 'factory goal show G-001' EXIT` case, and
+  assert `broad factory reads` on the coder sibling-goal denial there.
+- `test_herdr_app_dashboard.py` (2 methods): the shipped-file check is ported to
+  `install/herdrapp_shipped_test.go`, which also runs the mod's node suite
+  (`plugins/hivemill/herdr-app/tests`) when node 22 or newer is on PATH and skips otherwise.
+- `test_load_gate.py` (11 methods): the Python test-slot load gate
+  (`tests/_slot.py` `load_state`/`acquire`/`local_run_gate`, `ci/affected.py --run`).
+  Python CI tooling that the Go gate does not use; no Go port. The code stays
+  until those Python tools are retired.
+- `test_project_remote.py` (22 methods): the per-project remote rule in
+  `git_config_refusal`, used by `cmd_refresh`, `prepare_worktree` and the merge
+  paths in `bin/factory`. Old chain; no Go port.
+  Follow-up: if the native refresh/spawn path gains a per-project remote check,
+  port the registered-clone, worktree, qa-clone, symlink, NUL byte, dot
+  component, trailing newline, relative path, duplicate row and factory-row cases with it.
+  Follow-up: its two `email` lines in `ci/scrub_history_allowlist.txt` were removed
+  as the task asked, but the published history still holds those lines. If the
+  fresh_export history scan flags them, re-add the two hashes (the scan prints
+  them with `--show-line-hash`).
+
+### Hermetic git and git hardening tests (T-2268)
+
+`tests/test_git_hardening.py`, `tests/test_git_env_hermetic.py` and `tests/test_hermetic_spawn.py` are deleted. The
+runner's git goes through `gitx` (`RealTools`, `gitAs`). New tests are in `go/internal/hm/git_hardening_test.go`.
+Methods whose only subject is old-chain code are retired: the Python tick, `export`, `prepare_worktree`, `clean`,
+`factory_remote_url` TOFU and `git_config_refusal`, the Python test harness, and `_gitenv`.
+
+`test_git_hardening.py` (class `TickGitHardeningTests`):
+
+| Method | Go test, or retired and why |
+|---|---|
+| `test_reference_transaction_hook_not_run_by_tick` | `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` |
+| `test_fsmonitor_config_is_refused_and_overridden` | `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` (override); the refusal event is old-chain tick |
+| `test_hook_runs_without_the_override` | control step in `hm.TestRunnerGitSkipsPlantedHookAndFsmonitor` |
+| `test_git_protocol_and_proxy_not_executed` | `hm.TestRunnerGitRefusesNonHTTPSTransports`; argv and env values in `gitx.TestArgvGolden`, `ghx.TestGitEnv` |
+| `test_commit_gpgsign_is_forced_off` | `hm.TestRunnerCommitForcesSigningOff`; values in `gitx.TestArgvGolden`, `ghx.TestGitEnv` |
+| `test_tick_refuses_and_takes_no_git_action` | retired: Python tick config allow-list (`git_config_refusal`), no Go port |
+| `test_export_alone_refuses_state_commit` | retired: Python `export` and state branch |
+| `test_global_config_is_out_of_scope_xdg_attributes_refuse` | retired: Python tick allow-list |
+| `test_live_like_config_passes` | retired: Python `git_config_refusal` |
+| `test_remote_url_shape_rejects_dot_segments` | retired: Python `_FACTORY_URL_SHAPE`; the guard copy has `guard.TestFactoryURLShapeOK` |
+| `test_remote_url_tofu_ignores_a_dot_segment_origin` | retired: Python `factory_remote_url` TOFU |
+| `test_config_set_factory_remote_url_validates_the_shape` | retired: Python `config` command |
+| `test_remote_url_tofu_stores_the_live_origin_and_records_an_event` | retired: Python TOFU |
+| `test_remote_url_configured_wins_over_the_live_checkout` | retired: Python TOFU |
+| `test_remote_url_malformed_or_missing_live_origin_fails_closed` | retired: Python TOFU and `git_config_refusal` |
+| `test_remote_guard_refuses_changed_origin_through_the_tick` | retired: Python tick; worker pushes have `guard.TestG1LiveRemotePushCRemoteUrlRefusedForWorkers` |
+| `test_spawn_worktree_refuses_planted_config_before_fetch` | retired: Python `prepare_worktree` |
+| `test_worktree_add_does_not_run_includeif_smudge_filter` | retired: Python `prepare_worktree`. Gap, not a lost Go test: Go `gitx` forces off hooks, fsmonitor, transports and signing but not smudge filters, merge drivers or `includeIf`, so the Go runner's `worktree add`, checkout and merge still run a planted filter. Follow-up for `gitx` |
+| `test_worktree_checkout_still_runs_after_guard` | retired: Python `prepare_worktree` |
+| `test_retry_switch_is_guarded` | retired: Python `prepare_worktree` |
+| `test_retry_switch_control_marker_appears_when_guard_bypassed` | retired: Python `prepare_worktree` |
+| `test_guard_refusal_leaves_no_worktree_or_branch` | retired: Python `prepare_worktree` |
+| `test_failed_checkout_removes_half_made_worktree_and_branch` | retired: Python `prepare_worktree` |
+| `test_failed_checkout_keeps_preexisting_branch_and_other_worktree` | retired: Python `prepare_worktree` |
+| `test_clean_refuses_fetch_on_planted_config` | retired: Python `clean` |
+| `test_clean_repo_no_refusal_event` | retired: Python tick refusal event |
+
+`test_git_env_hermetic.py`:
+
+| Method | Go test, or retired and why |
+|---|---|
+| `ScrubTest.test_drops_repo_pointing_vars_keeps_identity` | partly: `gitx.TestEnvScrub`, `gitx.TestEnvExplicitEnvIsScrubbedToo` and `hm.TestRunnerGitIgnoresInheritedGitDir` cover `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`. Go `gitx` does not drop `GIT_INDEX_FILE` or `GIT_ALLOW_PROTOCOL`: a follow-up for `gitx`, not a lost Go test |
+| `InheritedGitDirTest.test_modules_refuse_inherited_git_dir_and_leave_scratch_repo_untouched` | partly: `hm.TestRunnerGitIgnoresInheritedGitDir` covers the runner's git; the new hm tests clear inherited `GIT_DIR` before their plain-git setup, but no lint checks every Go test helper does |
+| `InheritedGitDirTest.test_unscrubbed_git_does_write_to_inherited_git_dir` | retired: control for the Python test modules |
+| Other `ScrubTest` methods (7) | retired: Python `_gitenv` scrub, leak check and import check |
+| `RemoteGuardTest` (7) | retired: Python harness remote guard and `set_gh` |
+| `NoRoutableIdentityTest` (2) | retired: lint over Python test files |
+| `EveryGitModuleUsesTheHelperTest` (1) | retired: lint over Python test files |
+| `RawGitRemoteGuardTest` (7) | retired: AST lint over Python test files |
+| `RemoteUrlsPassthroughTest` (4) | retired: Python harness git wrapper |
+
+The Python lints and harness guards above (`_gitenv`, `assert_hermetic`, the harness git wrapper) protect only the
+remaining Python test modules. Those no longer run in CI (G-048), so the tests of their guards retire with them. The
+Python tick code (`git_config_refusal`, `prepare_worktree`, `factory_remote_url`) is old-chain code that native Go does
+not run, so its tests retire too.
+
+`test_hermetic_spawn.py` (class `HermeticSpawnCase`, 7 methods): retired. All seven test the Python harness:
+`assert_hermetic`, `load_factory` and an in-process Python `spawn`.
+
+`ci/shard_timings.json` and `ci/scrub_allowlist.txt` lose their entries for these files. The
+`ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
+and the published history still holds that line.
+
+## Python in ci/ shell scripts (T-2288)
+
+`ci/local_go_gate.sh` no longer byte-compiles changed Python files. The two obs screenshot
+scripts seed their throwaway factory and pick a port with `go/cmd/obs-fixture`.
+`docs/design/g-019/capture.py` is deleted; its screenshots stay as a design record.
+
+## Retired Python public-text and scrub tools (T-2266)
+
+T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py` and
+`ci/scrub_scan.py`. The Go commands `ci-public-text-guard`,
+`ci-pre-push-public-text` (and `hivemill check public-text`) and `ci-scrub-scan`
+are now the only tools; their native tests and `go/internal/guard` cover the
+behavior. Docs, allowlist comments and Go help text now name the Go commands.
+
+Left to other tasks: the Python tests under `tests/` (T-2274 deletes `tests/`),
+the old `bin/` chain, which still names the Python tools, and the
+`tier_rules.json` copies, `ci/affected.py` and `ci/shard.py` (T-2249). The
+history allowlist keeps its entries for `tests/test_scrub_scan.py`, because
+history scans still read those old blobs.

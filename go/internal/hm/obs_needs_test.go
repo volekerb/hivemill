@@ -87,6 +87,8 @@ func TestNeedListGroupsFoldsAndCaps(t *testing.T) {
 	}
 }
 
+// The rows moved from the Overview's "Needs you" tab to Home's inbox: the whole question is in the open now (the
+// task asks for the full text visible), so the "Full question" disclosure and the CLI hint are gone.
 func TestNeedsTabRows(t *testing.T) {
 	r, s := summaryRunner(t)
 	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES('T-4','G-001','Runner channel per project','spec','in_review','1. x. cmd:true => exit 0')`); err != nil {
@@ -106,22 +108,21 @@ func TestNeedsTabRows(t *testing.T) {
 			got = &sum.NeedsYou[i]
 		}
 	}
-	if got == nil || got.Key != "box-a/T-4" || got.Title != "Runner channel per project" || got.PR != testPR || got.Href != "/#questions" || !strings.Contains(raw, `"ask":`) {
+	if got == nil || got.Key != "box-a/T-4" || got.Title != "Runner channel per project" || got.PR != testPR || got.Href != fmt.Sprintf("/#ask-%d", held) || !strings.Contains(raw, `"ask":`) {
 		t.Fatalf("the summary's question row names its number, task and PR: %+v", got)
 	}
 	body := pageBody(t, r, "/?theme=dark")
 	for _, want := range []string{
-		`<h2 class="quiet">Held runs <span class="n">1</span></h2>`, `<h2 class="quiet">Questions <span class="n">2</span></h2>`,
-		`<a href="/task?k=box-a%2FT-4&amp;theme=dark"><code>T-4</code> Runner channel per project</a>`,
-		`<p class="why">tier T3 is above T2; the owner merges</p>`,
+		`<a href="/task?k=box-a%2FT-4&amp;theme=dark"><code>T-4</code> Runner channel per project</a><span class="chip warn">Held</span>`,
+		`<p class="why">Held: tier T3 is above T2; the owner merges</p>`,
 		fmt.Sprintf(`<span>question <code>#%d</code></span>`, held),
-		`<details class="full"><summary>Full question</summary><p>T-4 is held for you:`, `<div class="m"><span class="age">held `,
+		`<p class="qtext">T-4 is held for you: tier T3 is above T2; the owner merges. PR ` + testPR, `<span class="age">held `,
 		`<a class="btn" href="` + testPR + `" rel="noreferrer">Open PR #7</a>`,
-		`<code>T-2</code> `, `<p class="why">T-2 needs a call, see PR #7. Options: (a) wait (b) drop</p>`,
-		`<code>hivemill ask answer N "your answer"</code>`, `4 things in 3 rows`,
+		`<code>T-2</code> `, `<p class="qtext">T-2 needs a call, see ` + testPR + `. Options: (a) wait (b) drop.</p>`,
+		`run <code>hivemill console login</code>`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the needs tab lacks %q", want)
+			t.Errorf("the inbox lacks %q", want)
 		}
 	}
 	if strings.Contains(body, "A question from the factory</span>") || strings.Count(body, "Open PR #7") != 2 {

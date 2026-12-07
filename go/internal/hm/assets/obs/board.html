@@ -3,9 +3,10 @@
 {{define "board"}}{{with .BoardPg}}
 <div class="bwrap{{if $.Panel}} has-panel{{end}}">
 <div class="bmain">
-<p class="summary">{{boardLine .}}</p>
-<div class="board" tabindex="0" role="region" aria-label="task board">
-{{range $c := .Columns}}<section class="col{{if not .Groups}} is-empty{{end}}" aria-labelledby="col-{{.ID}}">
+<div class="phead"><p class="summary">{{boardLine .}}</p>
+<div class="acts">{{if $.BoardAll}}<a class="btn" href="{{$.Q "/board"}}">Fold empty stages</a>{{else}}<a class="btn" href="{{$.Q "/board" "view" "all"}}">Show all stages</a>{{end}}</div></div>
+<div class="board{{if not $.BoardAll}} compact{{end}}" tabindex="0" role="region" aria-label="task board">
+{{range $c := $.BoardColumns}}<section class="col{{if not .Groups}} is-empty{{end}}" aria-labelledby="col-{{.ID}}">
   <h2 id="col-{{.ID}}">{{.Name}} <span class="n">{{.Count}}</span></h2>
   {{if eq .ID "done"}}<p class="muted">{{doneLine $.BoardPg.Done}}</p>{{else if not .Groups}}<p class="muted">{{emptyCol .ID}}</p>{{end}}
   {{range $g := .Groups}}<details open>
@@ -13,7 +14,7 @@
   {{range $i, $part := cardParts $g}}{{if $part}}{{if $i}}<details class="more"{{if holdsCard $part $.Panel}} open{{end}}><summary>{{sub $g.Count (len (index (cardParts $g) 0))}} more</summary>{{end}}
   <ul>
   {{range $part}}{{$on := and .Key $.Panel (eq .Key $.Panel.Key)}}<li{{if .Key}} id="c-{{.Key}}"{{end}}{{if $on}} class="on"{{end}}>
-    {{if .Key}}<a class="t" href="{{$.Q "/board" "t" .Key}}#c-{{.Key}}"{{if $on}} aria-current="true"{{end}}>{{or .Title .Task}}</a>{{else}}<span class="t">{{or .Title .Task}}</span>{{end}}
+    {{if .Key}}<a class="t" href="{{$.BoardQ "t" .Key}}#c-{{.Key}}"{{if $on}} aria-current="true"{{end}}>{{or .Title .Task}}</a>{{else}}<span class="t">{{or .Title .Task}}</span>{{end}}
     <span class="m">{{if .Title}}<code>{{.Task}}</code>{{end}}{{if .AgeSec}}<span>{{dur .AgeSec}}</span>{{end}}{{if .At}}<span>{{clock .At}}</span>{{end}}{{if .Note}}<span class="note" title="{{.Note}}">{{.Note}}</span>{{end}}{{if .PR}}<a href="{{.PR}}">PR {{prNum .PR}}</a>{{end}}</span>
   </li>
   {{end}}</ul>
@@ -22,10 +23,13 @@
   {{end}}
 </section>
 {{end}}</div>
+{{with $.BoardEmpty}}<details class="board-empty"><summary>{{len .}} empty stages</summary>
+<div class="empty-stages">{{range .}}<div><h2 id="col-{{.ID}}">{{.Name}} <span class="n">0</span></h2><p class="muted">{{if eq .ID "done"}}{{doneLine $.BoardPg.Done}}{{else}}{{emptyCol .ID}}{{end}}</p></div>{{end}}</div>
+</details>{{end}}
 <p class="muted">A card is one task. Cards sit under the reason they wait; a reason in red is trouble. The longest wait is first. A card opens its task beside the board.</p>
 </div>
 {{with $.Panel}}<aside class="task tpanel" aria-label="{{if .Task}}Task {{.Task}}{{else}}Task not found{{end}}">
-<p class="pbar">{{if .Task}}<a class="btn" href="{{$.Q "/task" "k" .Key}}">Open full task</a>{{end}}<a class="btn" href="{{$.Q "/board"}}#c-{{.Key}}">Close</a></p>
+<p class="pbar">{{if .Task}}<a class="btn" href="{{$.Q "/task" "k" .Key}}">Open full task</a>{{end}}<a class="btn" href="{{$.BoardQ}}#c-{{.Key}}">Close</a></p>
 {{if .Task}}<p class="ttl"><code>{{.Task}}</code> {{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
 <p class="state"><b{{if .Run.StateClass}} class="{{.Run.StateClass}}"{{end}}>{{.Run.State}}</b>{{if .Run.More}} <span class="more">{{.Run.More}}</span>{{end}}</p>
 {{with safeURL .PR}}<p><a href="{{.}}" rel="noreferrer">Open PR {{prNum $.Panel.PR}}</a></p>{{end}}
@@ -33,7 +37,7 @@
 {{range .Run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
 {{with .Phase}}<h3>{{if .Now}}Current phase{{else}}Last phase{{end}}</h3>
-<p><b>{{.Name}}</b>{{if .Sec}} for {{dur .Sec}}{{end}}{{if .USD}}, {{usd .USD}}{{end}}. <span class="muted">{{.Text}}</span></p>{{end}}
+<p><b>{{.Name}}</b>{{if .Sec}} for {{dur .Sec}}{{end}}{{if .USD}}, {{$.UsageRead.Cost .USD}}{{end}}. <span class="muted">{{.Text}}</span></p>{{end}}
 {{if .Steps}}<h3>Latest steps</h3>
 <ul class="psteps">
 {{range .Steps}}<li{{if .Bad}} class="bad"{{end}}><code>{{.Clock}}</code><span>{{.Text}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}</span></li>

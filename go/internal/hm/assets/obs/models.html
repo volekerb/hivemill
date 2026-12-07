@@ -1,0 +1,24 @@
+{{define "models"}}{{with .Console.Models}}
+<section class="panel" aria-labelledby="models-h">
+<div class="ph"><h2 id="models-h">Models and roles</h2><a class="model-link" href="{{.SpendURL}}">Explore weekly spend</a></div>
+<div class="pb"><p class="note">Week of {{.Week}}, UTC. Usage includes sessions started this week, across all projects and machines.</p>
+{{if not .Sessions}}<div class="empty-box"><h3>No model activity this week</h3><p>Models are available, but no session has started this week. <a href="{{$.Q "/tasks"}}">Open Tasks to find work ready to run</a>, or <a href="/spend?by=model&amp;days=30">see the last 30 days</a>.</p></div>{{end}}</div>
+<div class="scroll" tabindex="0" role="region" aria-label="Model roles and weekly usage"><table>
+<thead><tr><th scope="col">Model</th><th scope="col">Roles</th><th scope="col">Factory effort options</th><th scope="col" class="num">Tokens this week</th><th scope="col" class="num">Est. cost this week</th></tr></thead>
+<tbody>{{range .Rows}}<tr><th scope="row"><code>{{.Name}}</code>{{if not .Allowed}}<br><span class="chip warn">Not allowed for new sessions</span>{{end}}</th>
+<td class="title"><div class="model-roles">{{range .Roles}}<a class="model-link" href="{{$.SettingsQ .Href}}">{{.Name}}</a>{{else}}<span class="muted">No assigned role</span>{{end}}</div></td>
+<td class="title">{{if .Allowed}}{{.Efforts}}{{else}}<span class="muted">Not available</span>{{end}}</td>
+<td class="num">{{$.Console.Models.UsageRead.Tokens .Tokens}}</td><td class="num">{{if $.Console.Models.UsageRead.Pending}}{{$.Console.Models.UsageRead.Waiting}}{{else}}{{.Cost}}{{end}}</td></tr>{{end}}</tbody>
+</table></div>
+<div class="pb"><p class="note">Tokens include input, output, cache reads and cache writes. Pending means some session costs are not available yet. Effort options are the values accepted by this factory.</p></div>
+</section>
+<section class="panel" aria-labelledby="model-prices-h">
+<div class="ph"><h2 id="model-prices-h">Reference prices</h2></div>
+<div class="pb"><p class="note">USD per million tokens, at standard speed. Rates as of {{.PricesAsOf}}, shared with Spend estimates. These are estimates, not a provider bill.</p></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Model prices per million tokens"><table>
+<thead><tr><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num">Cache read</th><th scope="col" class="num">Cache write, 5 min</th><th scope="col" class="num">Cache write, 1 hour</th></tr></thead>
+<tbody>{{range .Rows}}<tr><th scope="row"><code>{{.Name}}</code>{{if .Fast}}<br><span class="muted">{{.Fast}}</span>{{end}}</th>
+{{range .Rates}}<td class="num">{{.}}</td>{{else}}<td class="num" colspan="5">Not priced</td>{{end}}</tr>{{end}}</tbody>
+</table></div>
+</section>
+{{end}}{{end}}

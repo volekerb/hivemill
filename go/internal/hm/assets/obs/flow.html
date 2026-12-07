@@ -1,40 +1,34 @@
 {{define "flow"}}{{with .FlowPg}}
-{{range .Banners}}<p class="banner">{{.}}</p>
-{{end -}}
-{{if .Long}}<h2>Long in working</h2>
-<div class="scroll"><table>
-<tr><th>task</th><th>machine</th><th>project</th><th class="num">working for</th><th class="num">limit</th><th class="num">passed</th></tr>
-{{range .Long}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Machine}}</td><td>{{.Project}}</td><td class="num{{if ge .LongPct 100}} warn{{end}}">{{dur .WorkingSec}}</td><td class="num">{{dur .LimitSec}}</td><td class="num">{{.LongPct}}%</td></tr>
-{{end}}</table></div>
-<p class="muted">At the limit the run is resumed once; 30 minutes later it fails as timed out.</p>
-{{end -}}
-<h2>Stuck now (a stage for more than {{.StuckAfter}})</h2>
-{{if .Stuck -}}
+<div class="phead"><p>{{if $.FlowTiming}}Task timing history. Open a task to inspect its evidence.{{else}}{{plural (len .Stuck) "task past its stage limit" "tasks past their stage limits"}}. {{.Merged}} merged in {{$.RangePeriod}}.{{end}}</p>
+<div class="acts">{{if $.FlowTiming}}<a class="btn" href="{{$.Q "/flow"}}">Flow overview</a>{{else}}<a class="btn" href="{{$.FlowQ}}">Task timing history</a>{{end}}</div></div>
+{{if $.FlowTiming}}{{template "flow-timing" $}}{{else}}
+{{range .Banners}}<p class="banner">{{.}}</p>{{end}}
+<h2>Stuck now (past its stage's limit)</h2>
+<p class="muted">Stage limits: {{.StuckAfter}}. <a href="#flow-measured">How measured</a>.</p>
+{{if .Stuck}}
 <div class="scroll" tabindex="0" role="region" aria-label="stuck tasks"><table>
 <tr><th scope="col">task</th><th scope="col" class="num">in stage</th><th scope="col">stage</th><th scope="col">machine</th><th scope="col">project</th><th scope="col">since</th></tr>
-{{range .Stuck}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="num warn">{{dur .AgeSec}}</td><td>{{.Stage}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{when .Since}}</td></tr>
-{{end -}}
+{{range .CompactStuck}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td class="num warn">{{dur .AgeSec}}</td><td>{{.Stage}}</td><td>{{.Machine}}</td><td>{{.Project}}</td><td>{{when .Since}}</td></tr>
+{{end}}</table></div>
+{{if gt (len .Stuck) (len .CompactStuck)}}<p><a href="{{$.FlowQ "status" "stuck" "sort" "total" "dir" "desc"}}">View all {{len .Stuck}} stuck tasks</a>. The five longest stage waits are shown.</p>{{end}}
+{{else}}<p class="muted">nothing is stuck: no running task is past its stage's limit ({{.StuckAfter}}). <a href="{{$.Q "/board"}}">See what is running on the Board</a>.</p>{{end}}
+{{if .Long}}<h2>Long in working</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="long working tasks"><table>
+<tr><th scope="col">task</th><th scope="col">machine</th><th scope="col">project</th><th scope="col" class="num">working for</th><th scope="col" class="num">limit</th><th scope="col" class="num">passed</th></tr>
+{{range .CompactLong}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Machine}}</td><td>{{.Project}}</td><td class="num{{if ge .LongPct 100}} warn{{end}}">{{dur .WorkingSec}}</td><td class="num">{{dur .LimitSec}}</td><td class="num">{{.LongPct}}%</td></tr>{{end}}
 </table></div>
-{{- else -}}
-<p class="muted">nothing is stuck: no running task has spent more than {{.StuckAfter}} in one stage. <a href="{{$.Q "/"}}">See what is running on Overview</a>.</p>
-{{- end}}
-<h2>Time per stage</h2>
-<p class="muted">dispatched: the agent builds. gate: it fixes what the gate blocked. ci: gate passed, the PR waits for or repairs CI. judge: the judge session runs. merge: judged MERGE, waiting for the merge. Times come from events.jsonl.</p>
-{{if .Tasks -}}
-<div class="scroll" tabindex="0" role="region" aria-label="time per stage"><table rules="groups">
-<colgroup><col><col><col>{{range .Stages}}<col>{{end}}</colgroup><colgroup class="rule"><col><col></colgroup>
-<tr><th scope="col">task</th><th scope="col">machine</th><th scope="col">outcome</th>{{range .Stages}}<th scope="col" class="num">{{.}}</th>{{end}}<th scope="col" class="num">held</th><th scope="col" class="num">total</th></tr>
-{{range $t := .Tasks}}<tr><td><a href="{{$.Q "/task" "k" $t.Key}}">{{$t.Task}}</a></td><td>{{$t.Machine}}</td><td class="{{outcomeClass $t.Outcome}}">{{$t.Outcome}}</td>{{range $s := $.FlowPg.Stages}}<td class="num">{{dur (index $t.Seconds $s)}}</td>{{end}}<td class="num">{{dur (index $t.Seconds "held")}}</td><td class="num">{{dur $t.Total}}</td></tr>
-{{end -}}
+{{if gt (len .Long) (len .CompactLong)}}<p><a href="{{$.FlowQ "status" "long"}}">View all {{len .Long}} long-working tasks</a>.</p>{{end}}
+<p class="muted">At the limit the run is resumed once; 30 minutes later it fails as timed out.</p>{{end}}
+<h2>Stage time</h2>
+{{if .Tasks}}<p class="muted">Total time across {{len .Tasks}} tasks whose latest activity is in {{$.RangePeriod}}. Each task contributes its full history, including time still accumulating.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="aggregate stage time"><table class="fit">
+<tr><th scope="col">stage</th><th scope="col" class="num">total time</th></tr>
+{{range .StageTotals}}<tr><th scope="row">{{.Name}}</th><td class="num">{{dur .Seconds}}</td></tr>{{end}}
 </table></div>
-{{- else -}}
-<p class="muted">no task in this range{{if .Wider}}. <a href="{{$.Q "/flow" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
-{{- end}}
-<h3>Guard blocks ({{.Days}} days)</h3>
-<p>{{range $class, $n := .GuardBlocks}}{{$class}}: {{$n}} {{else}}<span class="muted">no guard block in this range</span>{{end}}</p>
+{{else}}<p class="muted">no task in this range{{if .Wider}}. <a href="{{$.Q "/flow" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>{{end}}
 <h2>Merged per day ({{.Merged}} in {{.Days}} days)</h2>
 {{if .Merged -}}
-<p>{{.Merged}} merged in the last {{.Days}} days; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
+<p>{{.Merged}} merged in {{$.RangePeriod}}; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
 {{.Chart}}
 {{if .ChartNote}}<p class="note">{{.ChartNote}}</p>
 {{end -}}
@@ -48,4 +42,44 @@
 {{- else -}}
 <p class="muted">no merged PR in this range, so there is no chart{{if .Wider}}. <a href="{{$.Q "/flow" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
 {{- end}}
+{{end}}
+<details id="flow-measured"><summary>How measured</summary>
+<p class="muted">dispatched: the agent builds. gate: it fixes what the gate blocked. ci: gate passed, the PR waits for or repairs CI. judge: the judge session runs. merge: judged MERGE, waiting for the merge. held: waiting for the owner. Times come from events.jsonl.</p>
+<p class="muted">Timing history includes tasks whose latest recorded activity falls in the selected dates. Durations cover each task’s full history. Stuck and long-working filters show current exceptions regardless of the date range. Stage filters select a task’s current stage; finished tasks have no current stage.</p>
+<p class="muted">Stage limits are the obs_stuck_&lt;stage&gt;_min settings, the same ones the Board uses: {{.StuckAfter}}.</p>
+<h3>Guard blocks ({{.Days}} days)</h3><p>{{range $class, $n := .GuardBlocks}}{{$class}}: {{$n}} {{else}}<span class="muted">no guard block in this range</span>{{end}}</p>
+</details>
 {{end}}{{end}}
+
+{{define "flow-timing"}}{{$h := .FlowHistory}}
+<h2>Task timing history</h2>
+<form class="fbar" method="get" action="/flow">
+{{range .FlowFilterFields $h}}{{if .V}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}{{end}}
+<label>Status <select name="status">
+<option value=""{{if eq $h.Status ""}} selected{{end}}>All tasks</option>
+<option value="running"{{if eq $h.Status "running"}} selected{{end}}>Running</option>
+<option value="merged"{{if eq $h.Status "merged"}} selected{{end}}>Merged</option>
+<option value="held"{{if eq $h.Status "held"}} selected{{end}}>Held</option>
+<option value="failed"{{if eq $h.Status "failed"}} selected{{end}}>Failed</option>
+<option value="stuck"{{if eq $h.Status "stuck"}} selected{{end}}>Stuck now</option>
+<option value="long"{{if eq $h.Status "long"}} selected{{end}}>Long in working</option>
+</select></label>
+<label>Current stage <select name="stage"><option value="">All stages</option>{{range .FlowPg.Stages}}<option value="{{.}}"{{if eq $h.Stage .}} selected{{end}}>{{.}}</option>{{end}}<option value="held"{{if eq $h.Stage "held"}} selected{{end}}>held</option></select></label>
+<button type="submit">Apply filters</button>
+</form>
+{{if or (eq $h.Status "stuck") (eq $h.Status "long")}}<p class="muted">Current exceptions, regardless of the date range.</p>{{else}}<p class="muted">Latest activity in {{.RangePeriod}}; durations cover each task’s full history.</p>{{end}}
+{{if $h.Tasks}}
+{{template "flow-paging" $h}}
+<div class="scroll" tabindex="0" role="region" aria-label="task timing history"><table rules="groups">
+<colgroup><col><col><col>{{range .FlowPg.Stages}}<col>{{end}}</colgroup><colgroup class="rule"><col><col></colgroup>
+<tr>{{range .FlowCols $h}}<th scope="col"{{if .Num}} class="num"{{end}}{{if .Aria}} aria-sort="{{.Aria}}"{{end}}><a class="sort" href="{{.Href}}">{{.Label}}</a></th>{{end}}</tr>
+{{range $t := $h.Tasks}}<tr><td><a href="{{$.Q "/task" "k" $t.Key}}">{{$t.Task}}</a></td><td>{{$t.Machine}}</td><td class="{{outcomeClass $t.Outcome}}">{{$t.Outcome}}</td>{{range $s := $.FlowPg.Stages}}<td class="num">{{dur (index $t.Seconds $s)}}</td>{{end}}<td class="num">{{dur (index $t.Seconds "held")}}</td><td class="num">{{dur $t.Total}}</td></tr>{{end}}
+</table></div>
+{{template "flow-paging" $h}}
+{{else}}<p class="empty">No tasks match these filters. <a href="{{.Q "/flow" "view" "timing"}}">Show all task timing</a>{{if .FlowPg.Wider}}, or <a href="{{.Q "/flow" "view" "timing" "days" (print .FlowPg.Wider)}}">show the last {{.FlowPg.Wider}} days</a>{{end}}.</p>{{end}}
+{{end}}
+
+{{define "flow-paging"}}<nav class="flow-history-nav" aria-label="Task timing pages">
+<p>Tasks {{.First}}–{{.Last}} of {{.Total}} · Page {{.Page}} of {{.Pages}}</p>
+{{if .Prev}}<a class="btn" rel="prev" href="{{.Prev}}">Previous 50</a>{{end}}{{if .Next}}<a class="btn" rel="next" href="{{.Next}}">Next page</a>{{end}}
+</nav>{{end}}

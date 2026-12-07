@@ -15,7 +15,7 @@ import (
 
 // The tokens of docs/design/obs-ui.md, each set in the light and the dark theme.
 var obsDocTokens = []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--line2", "--honey-bg", "--fg", "--muted", "--line", "--edge",
-	"--honey", "--honey-fg", "--ok", "--warn", "--bad", "--s0", "--s1", "--s2"}
+	"--honey", "--honey-fg", "--ok", "--warn", "--bad", "--ok-bg", "--warn-bg", "--bad-bg", "--s0", "--s1", "--s2", "--lift", "--blue", "--blue-fg"}
 
 const obsCSP = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -26,7 +26,15 @@ var obsShellPages = []string{"/", "/board", "/spend", "/flow", "/machines", "/li
 // the newest day is yesterday and the fixture falls in the page's window (as ci/obs_screens.sh does).
 func obsFixtureHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := obsFixture(t)
+	return h
+}
+
+// obsFixture is obsFixtureHandler and its runner, for a test that adds files beside the logs (usage, waste.json).
+func obsFixture(t *testing.T) (http.Handler, *Runner) {
+	t.Helper()
 	r, _ := testRunner(t, "")
+	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
 	day := regexp.MustCompile(`("ts":")(\d{4}-\d\d-\d\d)`)
 	texts := map[string]string{}
@@ -62,7 +70,7 @@ func obsFixtureHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return h, r
 }
 
 // obsThemes parses the stylesheet's light set (the first :root block) and its forced dark set ([data-theme="dark"]),
@@ -181,8 +189,9 @@ func TestObsShellContrastAA(t *testing.T) {
 	_, css := obsGet(t, h, "/assets/obs/app.css")
 	light, dark := obsThemes(t, css)
 	for name, set := range map[string]map[string]string{"light": light, "dark": dark} {
-		for _, fg := range []string{"--fg", "--muted", "--honey-fg", "--ok", "--warn", "--bad"} {
-			for _, bg := range []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--honey-bg"} {
+		for _, fg := range []string{"--fg", "--muted", "--honey-fg", "--ok", "--warn", "--bad", "--blue-fg"} {
+			// The state tints (--ok-bg, --warn-bg, --bad-bg) are the backgrounds of chips, flashes and the trouble banner.
+			for _, bg := range []string{"--bg", "--panel", "--head", "--rail", "--col", "--card", "--sel", "--lift", "--honey-bg", "--ok-bg", "--warn-bg", "--bad-bg"} {
 				if r := obsContrast(t, set[fg], set[bg]); r < 4.5 {
 					t.Errorf("%s: %s on %s is %.2f:1, below 4.5", name, fg, bg, r)
 				}
@@ -191,15 +200,33 @@ func TestObsShellContrastAA(t *testing.T) {
 		if r := obsContrast(t, set["--edge"], set["--bg"]); r < 3 {
 			t.Errorf("%s: --edge on --bg is %.2f:1, below 3", name, r)
 		}
+		// Blue marks what is on (the current tab, a focused field, a value set here): a non-text mark, 3:1 where it sits.
+		// --lift and --head: the current option of a segmented control is a blue edge on --lift inside a --head track.
+		for _, bg := range []string{"--bg", "--panel", "--head", "--sel", "--lift"} {
+			if r := obsContrast(t, set["--blue"], set[bg]); r < 3 {
+				t.Errorf("%s: --blue on %s is %.2f:1, below 3", name, bg, r)
+			}
+		}
+	}
+}
+
+// The current option of a segmented control (theme, group by, settings tabs) is marked by more than its fill: a
+// --raised fill is only about 1.2:1 on the track, so the option carries the --on (blue) edge, measured above.
+func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	rule := regexp.MustCompile(`\.seg a\[aria-current\][^{]*\{([^}]*)\}`).FindStringSubmatch(css)
+	if rule == nil || !strings.Contains(rule[1], "border-color:var(--on)") || !strings.Contains(rule[1], "background:var(--raised)") {
+		t.Errorf("the current segment rule: %q, want a --raised fill with a var(--on) border", rule)
 	}
 }
 
 func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	h := obsFixtureHandler(t)
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
-	rendered := regexp.MustCompile(`rendered \d{4}-\d\d-\d\d \d\d:\d\d`)
+	freshness := regexp.MustCompile(`As of \d\d:\d\d:\d\d \(local\)`)
 	crumb := regexp.MustCompile(`(?s)<div class="crumb">\s*<nav aria-label="Breadcrumb"><a href="/">This factory</a>.*?</nav>\s*<h1>[^<]+</h1>`)
-	own := map[string]string{"/": "Overview", "/board": "Board", "/spend": "Spend", "/flow": "Flow", "/machines": "Machines", "/limits": "Limits"}
+	own := map[string]string{"/": "Home", "/board": "Board", "/spend": "Spend &amp; tokens", "/flow": "Flow", "/machines": "Machines", "/limits": "Settings"}
 	for _, path := range obsShellPages {
 		name := strings.Trim(strings.SplitN(path, "?", 2)[0], "/")
 		if name == "" {
@@ -212,8 +239,12 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 				if code != 200 || len(got) != 1 || got[0][1] != want || strings.Count(body, `aria-current="page"`) != 1 {
 					t.Errorf("%s: %d, aria-current on %v, want only %s", path, code, got, want)
 				}
+			} else if strings.HasPrefix(path, "/project?") {
+				if !strings.Contains(body, `class="on" aria-current="true">Work</a>`) || strings.Contains(body, `aria-current="page"`) {
+					t.Errorf("%s: a project drill-down belongs to Work without claiming a top-level page", path)
+				}
 			} else if strings.Contains(body, "aria-current") {
-				t.Errorf("%s: a drill-down or not-found page has no current entry", path)
+				t.Errorf("%s: a not-found page has no current entry", path)
 			}
 			if !strings.Contains(body, `<a class="skip" href="#main">`) || !strings.Contains(body, `<main id="main"`) {
 				t.Errorf("%s: no skip link to main", path)
@@ -221,8 +252,8 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 			if !crumb.MatchString(body) || strings.Count(body, "<main") != 1 {
 				t.Errorf("%s: the top bar has the breadcrumb from the factory to the page's h1, in the one main", path)
 			}
-			if !rendered.MatchString(body) {
-				t.Errorf("%s: no render time in the header", path)
+			if !freshness.MatchString(body) {
+				t.Errorf("%s: no timestamp beside the reload action", path)
 			}
 			if strings.Contains(body, "loopback") {
 				t.Errorf("%s: the footer still says loopback", path)
@@ -231,8 +262,8 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	}
 	code, body := obsGet(t, h, "/nope")
 	if code != 404 || !strings.Contains(body, `<aside class="side">`) || !strings.Contains(body, `<p class="bad notfound">`) ||
-		!strings.Contains(body, ">Back to Overview</a>") {
-		t.Errorf("/nope: %d, want the full shell with a --bad message and a link to Overview\n%s", code, body)
+		!strings.Contains(body, ">Back to Home</a>") {
+		t.Errorf("/nope: %d, want the full shell with a --bad message and a link to Home\n%s", code, body)
 	}
 }
 
@@ -261,6 +292,36 @@ func TestObsShellReadOnlyNoScript(t *testing.T) {
 			if w.Code != http.StatusMethodNotAllowed {
 				t.Errorf("%s %s: %d, want 405", method, path, w.Code)
 			}
+		}
+	}
+}
+
+// The console is the only write surface (docs/adr/0010-obs-console-writes.md): a POST is let through to its own checks
+// only on /settings/* and /act/*, and every other route answers 405 for anything but GET and HEAD.
+func TestObsWritesOnlyOnConsolePrefixes(t *testing.T) {
+	h := obsFixtureHandler(t)
+	post := func(method, path string) int {
+		req := httptest.NewRequest(method, path, strings.NewReader("x=1"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "http://127.0.0.1:7461")
+		req.Host = "127.0.0.1:7461"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	for _, path := range []string{"/settings/limits", "/settings/projects", "/act/x"} {
+		if code := post("POST", path); code != http.StatusUnauthorized {
+			t.Errorf("POST %s without a session: %d, want 401", path, code)
+		}
+		for _, m := range []string{"PUT", "DELETE", "PATCH"} {
+			if code := post(m, path); code != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s: %d, want 405", m, path, code)
+			}
+		}
+	}
+	for _, path := range append(obsShellPages, "/settingsx", "/actx", "/api/obs/v1/summary", "/api/settings/x", "/assets/obs/app.css") {
+		if code := post("POST", path); code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: %d, want 405", path, code)
 		}
 	}
 }
