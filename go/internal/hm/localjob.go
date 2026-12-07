@@ -39,7 +39,8 @@ type ciJob struct {
 	Dir, RDir string
 	Cmd       string
 	LimitS    int
-	// the queue: judged runs first, in the order they were judged, then the others in the order their gate passed
+	// the queue (see sortQueuedCIJobs): judged runs first, in the order they were judged, then the others in the order
+	// their gate passed; an aged job goes ahead of both
 	Rank            int
 	Order           time.Time
 	Queued, Started time.Time
@@ -512,7 +513,7 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				j.Failed = "the local gate job ended twice without a result"
 			} else {
 				j.Restarts, j.Started, j.PID = 1, time.Time{}, 0
-				if j.Main == "" { // a main job stays behind the judged runs
+				if j.Main == "" { // a main job stays behind the judged runs until it ages
 					j.Rank = -1
 				}
 				queued = append(queued, j)
@@ -647,11 +648,11 @@ func (r *Runner) localCIJobs(machine string) int {
 	return autoJobSlots(c.cpus, c.kib, perCPU, perGB, maxJobs)
 }
 
-// ciAgedAfter is how long a job waits before it goes ahead of the younger ones, so no job starves.
+// ciAgedAfter is the age of a job's Order past which it goes ahead of the younger ones, so they cannot starve it.
 const ciAgedAfter = 20 * time.Minute
 
-// sortQueuedCIJobs orders queued jobs: merging runs, then aged jobs (Order, the queue time, more than ciAgedAfter ago),
-// oldest first, whatever their rank and dependents; then by rank (judged before gated), then the job that unblocks more
+// sortQueuedCIJobs orders queued jobs: merging runs, then aged jobs (Order, the time its gate passed or it was judged,
+// else queued, more than ciAgedAfter ago), oldest first, whatever their rank and dependents; then by rank (judged before gated), then the job that unblocks more
 // todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
 // todo tasks per pass; nothing else is asked.
 func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
