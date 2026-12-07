@@ -294,6 +294,7 @@ type obsPage struct {
 	TaskTitle  string
 	TermsNote  string // set when no terms file is configured: the pages say owner terms are not redacted
 	Foreign    bool   // the task is from another machine's log: its title and prompt texts are not here
+	OriginView *OriginEvidence
 	Run        *RunView
 	Head       *NowTop      // the Overview page's top, from the summary
 	Decisions  *TaskActions // Task-local decisions and their recorded outcomes.
@@ -895,6 +896,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		s.taskActions(w, req, p)
+		s.originEvidence(req, p)
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":
@@ -920,7 +922,12 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Title, p.Events = "Session "+x.ID, x.Events
 		rd := s.redactor()
 		p.TermsNote = rd.notice()
-		p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
+		p.Foreign = x.Origin != s.r.Machine()
+		if p.Foreign {
+			p.Transcript = &Transcript{Missing: foreignTranscriptNote}
+		} else {
+			p.Transcript = rd.transcript(SessionTranscript(s.r.Env.UserHome, x.ID))
+		}
 		if t := o.Tasks[x.TaskKey]; t != nil {
 			p.Task = t
 			p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
@@ -928,6 +935,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				crumb{t.Task + " @" + t.Machine, p.Q("/task", "k", t.Key)})
 		}
 		p.Crumbs = append(p.Crumbs, crumb{"session " + x.ID, ""})
+		s.originEvidence(req, p)
 	default:
 		p.Kind, p.NotFound, code = "missing", "no page "+req.URL.Path, http.StatusNotFound
 	}

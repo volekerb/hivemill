@@ -20,12 +20,13 @@
 <dt>tokens</dt><dd>in {{$.UsageRead.Tokens .Usage.Input}}, out {{$.UsageRead.Tokens .Usage.Output}}, cache read {{$.UsageRead.Tokens .Usage.CacheRead}}, cache write {{$.UsageRead.Tokens .Usage.CacheWrite}}</dd>
 </dl>
 {{end}}
+{{template "originevidence" .}}
 <h2 id="transcript">Transcript</h2>
-{{with .Task}}<p class="summary"><a href="{{$.Q "/task" "k" .Key}}#steps">Back to task prompts &amp; actions</a>{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}</p>{{end}}
+{{with .Task}}<p class="summary"><a href="{{$.EvidenceQ "/task" "k" .Key}}#steps">Back to task prompts &amp; actions</a>{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}</p>{{end}}
 {{if .TermsNote}}<p class="muted">{{.TermsNote}}</p>{{end}}
 {{with .Transcript}}{{if .Missing}}<p class="muted">{{.Missing}}</p>{{else}}
 {{$tools := eq ($.Sel.Get "view") "tools"}}
-<nav class="seg" aria-label="Transcript view"><a href="{{$.Q "/session" "s" $.Session.ID}}#transcript"{{if not $tools}} aria-current="true"{{end}}>Conversation</a><a href="{{$.Q "/session" "s" $.Session.ID "view" "tools"}}#transcript"{{if $tools}} aria-current="true"{{end}}>Tool calls ({{.ToolCount}})</a></nav>
+<nav class="seg" aria-label="Transcript view"><a href="{{$.EvidenceQ "/session" "s" $.Session.ID}}#transcript"{{if not $tools}} aria-current="true"{{end}}>Conversation</a><a href="{{$.EvidenceQ "/session" "s" $.Session.ID "view" "tools"}}#transcript"{{if $tools}} aria-current="true"{{end}}>Tool calls ({{.ToolCount}})</a></nav>
 <p class="muted">Times are from the transcript. Costs above cover the whole session; individual tool calls are not priced separately.</p>
 {{if .Omitted}}<p class="muted">{{plural .Omitted "older turn is" "older turns are"}} left out. The newest {{len .Turns}} show.</p>{{end}}
 {{if and $tools (not .ToolCount)}}<p class="empty">No tool calls are recorded in this excerpt. Open Conversation to read the messages.</p>{{end}}
@@ -44,7 +45,7 @@
 {{/* The raw events of a task or a session: the task page keeps them closed, the session page shows them. */}}
 {{define "events"}}{{if .Events}}<div class="scroll" tabindex="0" role="region" aria-label="events"><table>
 <tr><th scope="col">time</th><th scope="col">event</th><th scope="col">role</th><th scope="col">session</th><th scope="col">detail</th></tr>
-{{range .Events}}<tr><td>{{when .TS}}</td><td>{{.Event}}</td><td>{{.Role}}</td><td>{{if .Session}}<a href="{{$.Q "/session" "s" .Session}}"><code>{{short .Session}}</code></a>{{end}}</td><td class="wrap"><code>{{summary .}}</code></td></tr>{{end}}
+{{range .Events}}<tr><td>{{when .TS}}</td><td>{{.Event}}</td><td>{{.Role}}</td><td>{{if .Session}}<a href="{{$.EvidenceQ "/session" "s" .Session}}"><code>{{short .Session}}</code></a>{{end}}</td><td class="wrap"><code>{{summary .}}</code></td></tr>{{end}}
 </table></div>{{else}}<p class="muted">No event is recorded here, so there is nothing to show. Events appear once a session runs.</p>{{end}}{{end}}
 
 {{/* A task's page, top to bottom: what it is and its state in one sentence, where the time and the money went,
@@ -59,10 +60,11 @@
 <span>machine {{.Machine}}</span>{{if .Harness}}<span>harness {{.Harness}}</span>{{end}}</p>
 {{if and $.TermsNote (not $.Foreign)}}<p class="muted">{{$.TermsNote}}</p>{{end}}
 {{if $.Foreign}}<p class="muted">This task is from the log of {{.Origin}}. Its title and the texts of its prompts stay on that machine.</p>{{end}}
+{{template "originevidence" $}}
 {{if $run.Facts}}<dl class="kv facts">
 {{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
-<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}{{if $.Decisions}}<a href="#decisions">Decide &amp; verify</a>{{end}}{{if $run.Questions}}<a href="#questions">Decision activity</a>{{end}}<a href="#sessions">Transcripts &amp; tool calls</a><a href="#reference">All events</a></nav>
+<nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}{{if $.Decisions}}<a href="#decisions">Decide &amp; verify</a>{{end}}{{if $run.Questions}}<a href="#questions">Decision activity</a>{{end}}<a href="#sessions">{{if $.Foreign}}Sessions &amp; events{{else}}Transcripts &amp; tool calls{{end}}</a><a href="#reference">All events</a></nav>
 </section>
 {{end}}
 {{template "taskdecisions" .}}
@@ -84,7 +86,7 @@
 <summary><b>Attempt {{.N}}</b><span>{{.When}}</span>{{if .Sec}}<span>{{dur .Sec}}</span>{{end}}<span>{{plural .Steps "step" "steps"}}</span><span{{if .Bad}} class="bad"{{end}}>{{.End}}</span></summary>
 <div class="scroll" tabindex="0" role="region" aria-label="steps of attempt {{.N}}"><table class="steps">
 <tr><th scope="col">time</th><th scope="col">phase</th><th scope="col">what happened</th></tr>
-{{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.Q "/session" "s" .Session}}">Read transcript &amp; tool calls</a></span>{{end}}{{with .Prompt}}
+{{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.EvidenceQ "/session" "s" .Session}}">{{if $.Foreign}}View session events{{else}}Read transcript &amp; tool calls{{end}}</a></span>{{end}}{{with .Prompt}}
 <details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td></tr>
 {{end}}</table></div>
 </details>
@@ -96,10 +98,10 @@
 {{range $run.Questions}}<tr><td>{{when .TS}}</td><td>{{.Summary}}</td></tr>{{end}}
 </table></div>{{end}}
 
-<h2 id="sessions">Transcripts &amp; tool calls</h2>
+<h2 id="sessions">{{if .Foreign}}Sessions &amp; events{{else}}Transcripts &amp; tool calls{{end}}</h2>
 {{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
 <tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
-{{range .Sessions}}<tr><td><a href="{{$.Q "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link"><a href="{{$.Q "/session" "s" .ID}}#transcript">Read transcript</a> · <a href="{{$.Q "/session" "s" .ID "view" "tools"}}#transcript">Tool calls</a></span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
+{{range .Sessions}}<tr><td><a href="{{$.EvidenceQ "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link">{{if $.Foreign}}<a href="{{$.EvidenceQ "/session" "s" .ID}}">View session events</a>{{else}}<a href="{{$.EvidenceQ "/session" "s" .ID}}#transcript">Read transcript</a> · <a href="{{$.EvidenceQ "/session" "s" .ID "view" "tools"}}#transcript">Tool calls</a>{{end}}</span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
 <td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Usage.Tokens}}{{$.UsageRead.Tokens .Usage.Tokens}}{{end}}</td></tr>
 {{end}}</table></div>
 <p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
@@ -140,3 +142,9 @@
 <p>{{.Outcome}}</p><p class="decision-question">{{.Text}}</p>{{if .Answer}}<p><b>Recorded answer</b></p><p class="decision-question">{{.Answer}}</p>{{end}}</details>{{end}}
 <p class="muted">The latest five records are shown. <a href="{{.Back}}">Reload decision status</a> to check for progress.</p>{{end}}
 {{end}}</section>{{end}}{{end}}
+
+{{define "originevidence"}}{{with .OriginView}}
+{{if .BackHref}}<p class="summary"><a href="{{.BackHref}}" rel="noreferrer">{{.BackLabel}}</a></p>{{else}}
+{{if .Href}}<p class="summary"><a class="btn primary" href="{{.Href}}" rel="noreferrer">Open on origin factory</a> <span>{{.Factory}}</span></p>{{end}}
+<p class="summary muted">{{.Note}}{{if and (not .Href) $.HasHub}} <a href="{{$.Q "/all"}}">Check All factories</a>.{{end}}</p>
+{{end}}{{end}}{{end}}
