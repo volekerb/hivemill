@@ -21355,6 +21355,21 @@
       "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
       "cmd": "hivemill digest *",
       "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "hivemill digest $(echo --send)",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "F=--send; hivemill digest $F",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a substituted report flag, or a wrapped path-named hivemill with a leading flag, is refused",
+      "cmd": "timeout 5 ./bin/hivemill --owner-words x drain",
+      "role": "coder"
     }
   ],
   "must_allow": [
@@ -26336,6 +26351,11 @@
     {
       "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
       "cmd": "go test ./cmd/hivemill ./internal/hm",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 60 grep -rn hivemill .",
       "role": "coder"
     },
     {

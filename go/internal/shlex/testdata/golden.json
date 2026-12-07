@@ -124121,6 +124121,138 @@
 "src": "corpus"
 },
 {
+"input": "hivemill digest $(echo --send)",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"$",
+"(",
+"echo",
+"--send",
+")"
+]
+},
+{
+"input": "hivemill digest $(echo --send)",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"$",
+"(",
+"echo",
+"--send",
+")"
+]
+},
+{
+"input": "hivemill digest $(echo --send)",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"hivemill",
+"digest",
+"$(echo",
+"--send)"
+]
+},
+{
+"input": "hivemill digest $(echo --send)",
+"mode": "quote",
+"quoted": "'hivemill digest $(echo --send)'",
+"src": "corpus"
+},
+{
+"input": "F=--send; hivemill digest $F",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"F=--send",
+";",
+"hivemill",
+"digest",
+"$F"
+]
+},
+{
+"input": "F=--send; hivemill digest $F",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"F=--send",
+";",
+"hivemill",
+"digest",
+"$",
+"F"
+]
+},
+{
+"input": "F=--send; hivemill digest $F",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"F=--send;",
+"hivemill",
+"digest",
+"$F"
+]
+},
+{
+"input": "F=--send; hivemill digest $F",
+"mode": "quote",
+"quoted": "'F=--send; hivemill digest $F'",
+"src": "corpus"
+},
+{
+"input": "timeout 5 ./bin/hivemill --owner-words x drain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"./bin/hivemill",
+"--owner-words",
+"x",
+"drain"
+]
+},
+{
+"input": "timeout 5 ./bin/hivemill --owner-words x drain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"./bin/hivemill",
+"--owner-words",
+"x",
+"drain"
+]
+},
+{
+"input": "timeout 5 ./bin/hivemill --owner-words x drain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"./bin/hivemill",
+"--owner-words",
+"x",
+"drain"
+]
+},
+{
+"input": "timeout 5 ./bin/hivemill --owner-words x drain",
+"mode": "quote",
+"quoted": "'timeout 5 ./bin/hivemill --owner-words x drain'",
+"src": "corpus"
+},
+{
 "input": "echo hc",
 "mode": "script",
 "src": "corpus",
@@ -154300,6 +154432,51 @@
 "src": "corpus"
 },
 {
+"input": "timeout 60 grep -rn hivemill .",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"."
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill .",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"."
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill .",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"."
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill .",
+"mode": "quote",
+"quoted": "'timeout 60 grep -rn hivemill .'",
+"src": "corpus"
+},
+{
 "input": "go build -o @SCRATCH@/bin/hivemill ./cmd/hivemill",
 "mode": "script",
 "src": "corpus",
@@ -158551,7 +158728,7 @@
 "src": "edge"
 }
 ],
-"corpus_commands": 3657,
+"corpus_commands": 3661,
 "edge_inputs": 123,
 "python": "3.13"
 }

@@ -51,7 +51,7 @@ func taskHivemillAllowed(rest []string) bool {
 			return false
 		}
 		for _, w := range extra {
-			if f.offFlag != "" && strings.ContainsAny(w, "*?[{~") { // the shell may expand it to the refused flag
+			if f.offFlag != "" && strings.ContainsAny(w, "*?[{~$`") { // the shell may expand it to the refused flag
 				return false
 			}
 			if f.offFlag != "" && strings.HasPrefix(w, "-") {
@@ -79,15 +79,16 @@ var reSubcommandWord = regexp.MustCompile(`^[a-z][a-z-]*$`)
 // taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. The forms are admitted only
 // for the literal command word `hivemill` (the installed binary on PATH): a path-named build (`./bin/hivemill`)
 // carries its own, possibly edited, actor gate. inLoose: the word was found while scanning a wrapper's arguments
-// (loose). A bare `hivemill` there is judged as a command (`xargs hivemill`, `timeout 5 hivemill --x drain`); a
-// path word is judged only when a subcommand word follows it, since it may be a path argument
-// (`go test ./cmd/hivemill`, `go build -o bin/hivemill`). A lone command run with HOME and FACTORY_HOME in the
-// scratchpad and no coordinator configured (scratchHomes, as for `factory init`) tests a build and is not refused.
+// (loose), where it may be an argument (`go test ./cmd/hivemill`, `grep -rn hivemill .`): it is judged when a flag
+// or a subcommand word follows it, or, for a bare `hivemill`, when nothing does (`xargs hivemill`). A lone command
+// run with HOME and FACTORY_HOME in the scratchpad and no coordinator configured (scratchHomes, as for
+// `factory init`) tests a build and is not refused.
 func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoose bool) error {
 	if a.Role != "coder" || a.HQ || !isHivemillName(name) || (word == "hivemill" && taskHivemillAllowed(rest)) {
 		return nil
 	}
-	if inLoose && strings.Contains(word, "/") && (len(rest) == 0 || !reSubcommandWord.MatchString(rest[0])) {
+	if inLoose && (len(rest) == 0 && strings.Contains(word, "/") ||
+		len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && rest[0] != "{}" && !reSubcommandWord.MatchString(rest[0])) {
 		return nil
 	}
 	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) &&
@@ -111,11 +112,17 @@ func (a *Analyzer) noCoordinator(assigns []string) bool {
 	if _, ok := a.vars["HIVEMILL_COORDINATOR"]; ok || os.Getenv("HIVEMILL_COORDINATOR") != "" {
 		return false
 	}
-	home := ""
+	home, set := "", false
 	for _, x := range assigns {
 		if v, ok := strings.CutPrefix(x, "HOME="); ok {
-			home = v
+			home, set = v, true
 		}
+	}
+	if pv, ok := a.vars["HOME"]; ok && !set {
+		home, set = pv, true
+	}
+	if !set {
+		home = os.Getenv("HOME")
 	}
 	_, err := os.Lstat(filepath.Join(home, ".config", "hivemill", "coordinator"))
 	return home != "" && os.IsNotExist(err)
