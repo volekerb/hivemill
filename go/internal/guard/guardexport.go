@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The guard export (T-0767): bin/factory writes one plain JSON file every tick with the guard-relevant rows of the
+// The guard export (T-0767): the hivemill daemon writes one plain JSON file every minute with the guard-relevant rows of the
 // factory DB, so the binary decides own_goal, git_push_pin, test_sandbox, public_text_repos / frozen_repos,
 // scrub_terms_file and factory_remote_url (T-1200) itself; the Python hook is never run. Go opens no sqlite (stdlib only).
 //
@@ -26,9 +26,9 @@ import (
 // exists, a decision that needs these values fails closed (exit 2) when the file is missing, unreadable, unparsable,
 // of an unknown version, or older than GuardExportMaxAge.
 
-// GuardExportMaxAge is how old generated_at may be. The tick writes the file about once a minute; fifteen minutes
-// tolerates a slow or restarting tick and still fails closed when the tick is dead (a coder cannot push, a worker
-// cannot read its goal, until `factory tick` runs again).
+// GuardExportMaxAge is how old generated_at may be. The daemon writes the file about once a minute; fifteen minutes
+// tolerates a slow or restarting daemon and still fails closed when the daemon is dead (a coder cannot push, a worker
+// cannot read its goal, until the daemon or `hivemill guard export` writes it again).
 const GuardExportMaxAge = 15 * time.Minute
 
 // guardExportVersion is the only layout this reader understands.
@@ -116,7 +116,7 @@ func readExport(path string) (*guardExport, error) {
 	return e, nil
 }
 
-const exportFix = "run `factory tick` (or ask your lead) to regenerate it"
+const exportFix = "run `hivemill guard export` (or ask your lead) to regenerate it"
 
 // readExportBytes reads the export file; a missing or unreadable file is the fail-closed error.
 func readExportBytes(path string) ([]byte, error) {
