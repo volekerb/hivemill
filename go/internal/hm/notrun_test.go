@@ -82,6 +82,10 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"## Test evidence\n`go test ./internal/hm/` ok: 312 tests, 0 skipped.\nThe full project gate is not run here: the runner owns it.",
 		"Ran `go test -run TestGateFailsNotRunAdmission` and it passed.",
 		"No tests skipped; no criterion was left out.",
+		// prose about behaviour and about the gate itself
+		"Criterion 2 checks that the hook does not run twice.",
+		"The gate fails a PR that admits a required check was not run.",
+		"<details>\n4. test: TestZ => 0: PASS; 0 tests skipped\n</details>",
 		"",
 	}
 	for _, text := range clean {
@@ -95,6 +99,11 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 		"Criterion 5 accepted by construction.":                                     "criterion 5",
 		"The required check `lint` was skipped: guard refusal":                      "required check",
 		"TestGateFailsNotRunAdmission was not executed":                             "criterion 1",
+		"Criterion 3 skipped (no network)":                                          "criterion 3",
+		"0 tests skipped; criterion 4 not run":                                      "criterion 4",
+		"<details>\n6. cmd: `make e2e` => 0: not run; criterion 1 passed\n":         "criterion 6",
+		"The acceptance test wasn't run: guard refusal":                             "acceptance test",
+		"Criterion 7 was never executed.":                                           "criterion 7",
 	}
 	for text, want := range admits {
 		if c, _ := notRunAdmission(crit, text); c != want {
@@ -129,9 +138,9 @@ func TestNotRunHoldNotJudged(t *testing.T) {
 	if got.State != Held || len(got.Judges) != 0 || got.JudgeHead != "" {
 		t.Fatalf("run %s judges %v head %q", got.State, got.Judges, got.JudgeHead)
 	}
-	// the judge refuses a run whose gate admits a check was not run, before it starts a session
+	// the judge refuses a run whose gate admits a check was not run, before it starts a session: a held run stays held
 	started = nil
-	if err := r.StartJudge(got); err == nil || !strings.Contains(err.Error(), "not judged") {
+	if err := r.StartJudge(got); err != nil {
 		t.Errorf("StartJudge: %v", err)
 	}
 	for _, c := range started {
@@ -141,5 +150,41 @@ func TestNotRunHoldNotJudged(t *testing.T) {
 	}
 	if len(got.Judges) != 0 || got.State != Held {
 		t.Errorf("run moved to %s with judges %v", got.State, got.Judges)
+	}
+	// an eval run is refused with an error, never held
+	ev := *got
+	ev.Eval, ev.State = true, Gated
+	if err := r.StartJudge(&ev); err == nil || !strings.Contains(err.Error(), "not judged") || ev.State != Gated {
+		t.Errorf("eval StartJudge: %v, state %s", err, ev.State)
+	}
+	for _, c := range started {
+		if strings.Contains(c, "judge") {
+			t.Errorf("a judge session was started: %s", c)
+		}
+	}
+
+	// an eval gate counts the admission as a problem and is not held
+	r, s, run := notRunFixture(t, notRunBody)
+	run.Eval = true
+	_ = s.PutRun(run)
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.Run("T-0001"); got.State == Held || !strings.Contains(out.String(), "required check not run") {
+		t.Errorf("eval run: %s, out %q", got.State, out.String())
+	}
+
+	// the rescue of an open PR holds a PR that admits a check was not run instead of taking it to the judge
+	r, s, run = notRunFixture(t, notRunBody)
+	git := r.Tools.Git
+	r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if len(args) > 0 && args[0] == "status" {
+			return 0, "", ""
+		}
+		return git(dir, args...)
+	}
+	if !r.rescueOpenPR(run, "gate cap") || run.State != Held || !strings.HasPrefix(run.MergeHold, "required check not run: criterion 2") {
+		t.Errorf("rescue: %s hold %q", run.State, run.MergeHold)
 	}
 }

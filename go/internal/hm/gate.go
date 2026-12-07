@@ -908,6 +908,11 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	if rc, dirty, _ := r.at(run).git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
 		return false
 	}
+	// a PR that admits a required check was not run is held for the planner, never taken to the judge
+	if held := r.notRunWhy(run, pr, ""); held != "" {
+		r.gateHold(run, held)
+		return true
+	}
 	tier := run.Tier
 	if !run.cloned() || r.syncMirror(run, pr.HeadRefOid) == nil {
 		tier = or(r.tierOf(run.Project, run.coordWT(), run.Base, pr.HeadRefOid), tier)
