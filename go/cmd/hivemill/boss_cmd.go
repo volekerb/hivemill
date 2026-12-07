@@ -107,6 +107,10 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
 			return "config " + args[1]
 		}
+	case "merge":
+		if len(args) >= 2 && !(len(args) >= 3 && args[2] == "--dry-run") {
+			return "merge " + strings.ToUpper(args[1])
+		}
 	}
 	return ""
 }
@@ -114,6 +118,9 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
+	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
+	// "do not merge it" names the command and asks for the opposite
+	noMergeWordsRe = regexp.MustCompile(`(?i)(\b(not|never)|n['’]t)\s+(\w+\s+){0,2}(merge|approved?|ship)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -130,11 +137,13 @@ func ownerWordsFit(args []string, words string) string {
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
+	case "merge":
+		ok = mergeWordsRe.MatchString(words) && !noMergeWordsRe.MatchString(words)
 	}
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"merge T-1234\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs

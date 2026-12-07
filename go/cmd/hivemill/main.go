@@ -213,7 +213,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if bin := stableStep(r, args, env.Actor); bin != "" {
-		if code, started := runStable(bin, env.Home, args, stdin, stdout, stderr); started {
+		passed := args
+		if r.OwnerWords != "" { // takeOwnerWords removed the quote; the stable binary checks it again
+			passed = append(slices.Clone(args), "--owner-words="+r.OwnerWords)
+		}
+		if code, started := runStable(bin, env.Home, passed, stdin, stdout, stderr); started {
 			if hook && code != 0 { // a hook blocks by its output; a crash (a Go panic exits 2) must not block the session
 				hookLog(env, fmt.Sprintf("stable binary: exit %d", code))
 				return 0
@@ -344,12 +348,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintf(stdout, "%s\n", b)
 			return 0
 		}
-		if run.State != hm.Merging {
+		merge := r.MergeTask
+		if r.OwnerWords != "" { // the boss on the owner's words: a held run too
+			merge = r.OwnerMergeTask
+		} else if run.State != hm.Merging {
 			fmt.Fprintf(stderr, "hivemill: %s is %s, not merging\n", run.Task, run.State)
 			return 2
 		}
 		var merged *hm.Run
-		if merged, err = r.MergeTask(run.Task); merged != nil {
+		if merged, err = merge(run.Task); merged != nil {
 			fmt.Fprintf(stdout, "%s: %s %s\n", merged.Task, merged.State, merged.MergeHold)
 		}
 	case "eval":
