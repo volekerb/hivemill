@@ -485,6 +485,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if items != "" {
 		msg += " items=" + items
 	}
+	if ids := r.specDefectRefs(batch); len(ids) > 0 {
+		msg += " spec_defect=" + strings.Join(ids, ",") // the reason kind: repair the proof and retry in place
+	}
 	if err := r.Prompt(PlannerName, msg); err != nil {
 		_ = r.Store.SetMeta("planner_pending", "send failed: "+firstLine(err.Error()))
 		return false
@@ -513,6 +516,20 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
+func (r *Runner) specDefectRefs(batch []PlannerWork) []string {
+	var out []string
+	for _, w := range batch {
+		if w.Kind != "task.failed" || slices.Contains(out, w.Ref) {
+			continue
+		}
+		if run, err := r.Store.Run(w.Ref); err == nil && specDefectFail(run) {
+			out = append(out, w.Ref)
+		}
+	}
+	return out
 }
 
 // plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
@@ -1219,7 +1236,15 @@ func (r *Runner) syncHeldAsks() {
 	if err != nil {
 		return
 	}
-	runs, _ := r.Store.Runs()
+	// Snapshot questions first: a hold filed during the run read must wait for the next pass.
+	open, err := s.Asks("open")
+	if err != nil {
+		return
+	}
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return // an unreadable run is not evidence that its hold ended
+	}
 	held := map[string]bool{}
 	for i := range runs {
 		x := &runs[i]
@@ -1229,7 +1254,6 @@ func (r *Runner) syncHeldAsks() {
 		held[heldRef(x)] = true
 		r.fileHeldAsk(s, x, truncate(or(x.MergeHold, x.FailReason), 300))
 	}
-	open, _ := s.Asks("open")
 	for _, a := range open {
 		if strings.HasPrefix(a.Ref, "held:") && !held[a.Ref] {
 			_ = s.CloseAsk(a.ID, "withdrawn", "the run is no longer held", "runner")
