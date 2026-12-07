@@ -73,7 +73,7 @@ func TestStaffRoleCommonEscalationRule(t *testing.T) {
 	}
 	found := false
 	for _, line := range strings.Split(string(b), "\n") {
-		if strings.Contains(line, "factory msg staff-engineer") {
+		if strings.Contains(line, "message the staff-engineer") {
 			found = true
 			if !strings.Contains(line, "Only lead, director and boss") || !strings.Contains(line, "Workers ask their lead") {
 				t.Errorf("missing escalation restriction: %s", line)
