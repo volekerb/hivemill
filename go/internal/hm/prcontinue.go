@@ -630,7 +630,7 @@ func (r *Runner) sweepPRs() {
 				}
 			}
 		} else {
-			if h := w.hold(id); h.id != 0 && len(w.prKeys(id)) != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+			if h := w.hold(id); h.id != 0 && w.prOf(id) != "" && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
 				r.printf("%s: kept its PR: open ask #%d on %s holds it from the failed-run sweep\n", id, h.id, h.task)
 			}
 			continue
