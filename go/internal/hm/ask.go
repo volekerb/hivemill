@@ -93,10 +93,9 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 		return "", fmt.Errorf("%w: cannot tell whether question #%d is an owner-only hold: %v", ErrRefused, id, err)
 	}
 	owner := false
-	for i := range runs { // the held question of this round; a blocked gate adds a suffix to its ref
+	for i := range runs { // the held question that settles the hold, as approveHeld matches it
 		x := &runs[i]
-		round := fmt.Sprintf("held:%s:%d", x.Task, x.Round)
-		if x.State == Held && ownerOnlyHold(x) && (a.Ref == round || strings.HasPrefix(a.Ref, round+":")) {
+		if x.State == Held && ownerOnlyHold(x) && a.Ref == heldRef(x) {
 			owner = true
 		}
 	}
