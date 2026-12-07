@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,21 +32,22 @@ const gitTimeout = 2 * time.Minute
 // a Python extension (.py, .pyi, .pyw, .pyx), or a blob whose first line is a
 // Python shebang. It reads the indexed blobs, not the worktree, so sparse or
 // locally deleted files still count. Paths under roles/ are skipped.
-// Symlinks are judged by their name only and submodules are skipped.
+// Paths are relative to the repository top level. Symlinks are judged by
+// their name only and submodules are skipped. Git LFS files are judged by
+// their pointer blob, so an extension-less LFS script is not detected.
 func PythonFiles(root string) ([]string, error) {
-	out, err := git(root, "ls-files", "-s", "-z")
+	out, err := git(root, "ls-files", "-s", "-z", "--full-name")
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
 	var found []string
 	var blobs, blobPaths []string
 	for _, rec := range strings.Split(string(out), "\x00") {
 		meta, path, ok := strings.Cut(rec, "\t")
-		if !ok || seen[path] || strings.HasPrefix(path, keptPrefix) {
+		if !ok || strings.HasPrefix(path, keptPrefix) {
 			continue
 		}
-		seen[path] = true // an unmerged path is listed once per stage
+		// An unmerged path is listed once per stage; every stage blob is read.
 		if nonewpy.IsPythonPath(path) {
 			found = append(found, path)
 			continue
@@ -67,7 +69,7 @@ func PythonFiles(root string) ([]string, error) {
 		}
 	}
 	sort.Strings(found)
-	return found, nil
+	return slices.Compact(found), nil
 }
 
 // blobHeads returns the first shebangLimit bytes of each blob, in order,

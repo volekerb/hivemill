@@ -11,9 +11,8 @@ import (
 
 // TestNoPythonInRepo keeps G-048: no tracked Python file outside roles/.
 func TestNoPythonInRepo(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skipf("git is not installed: %v", err)
-	}
+	// Fail closed: without git or outside a checkout the guard cannot run,
+	// and a skip would pass silently.
 	out, err := git(".", "rev-parse", "--show-toplevel", "--git-path", "index")
 	if err != nil {
 		t.Fatal(err)
@@ -107,5 +106,36 @@ func TestPythonFilesIgnoresHookGitEnv(t *testing.T) {
 	}
 	if len(found) != 0 {
 		t.Fatalf("PythonFiles = %v, want none", found)
+	}
+}
+
+// TestPythonFilesReadsEveryConflictStage checks that a conflicted path is
+// flagged when any stage blob is Python, and listed once.
+func TestPythonFilesReadsEveryConflictStage(t *testing.T) {
+	root := t.TempDir()
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = cleanEnv()
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("", "init", "-q")
+	base := run("#!/bin/sh\n", "hash-object", "-w", "--stdin")
+	ours := run("#!/bin/bash\n", "hash-object", "-w", "--stdin")
+	theirs := run("#!/usr/bin/env python3\n", "hash-object", "-w", "--stdin")
+	run("100644 "+base+" 1\tci/run\n100644 "+ours+" 2\tci/run\n100644 "+theirs+" 3\tci/run\n",
+		"update-index", "--index-info")
+
+	found, err := PythonFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ci/run"}; !reflect.DeepEqual(found, want) {
+		t.Fatalf("PythonFiles = %v, want %v", found, want)
 	}
 }
