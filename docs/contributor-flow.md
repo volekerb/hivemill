@@ -4,7 +4,7 @@ How a pull request from a fork gets from "opened" to "merged" without running un
 
 ## What a contributor sees
 
-Fork, branch, open a normal pull request against `main` ([CONTRIBUTING.md](../CONTRIBUTING.md)). A maintainer reads it first, and it is merged as you wrote it.
+Fork, branch, open a normal pull request against `main` ([CONTRIBUTING.md](../CONTRIBUTING.md)). A maintainer reads it first. It is merged as you wrote it only if it passes that read and its checks are green.
 
 ## 1. Read before anything runs
 

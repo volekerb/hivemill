@@ -5,7 +5,7 @@ How to install hivemill, add a project and check a fresh install. How the runner
 ## Prerequisites
 
 - Claude Code, installed and logged in.
-- `hc` (herdr-core). The runner starts every session in an hc terminal.
+- `hc` (herdr-core, below). The runner starts every session in an hc terminal.
 - herdr (below).
 - `gh`, authenticated (`gh auth login`), and `git`.
 - Go 1.27 or newer to build the binaries ([go-toolchain.md](go-toolchain.md)). The installer uses `$HIVEMILL_GO` if set, else `go` on `~/.local/bin` and `PATH`, else the usual install paths.
@@ -13,6 +13,23 @@ How to install hivemill, add a project and check a fresh install. How the runner
 - `sqlite3` is optional, for looking at the database.
 
 Supported: Linux amd64 and arm64, macOS arm64 ([adr/0003-macos-support.md](adr/0003-macos-support.md)).
+
+## Install herdr-core
+
+The installer installs herdr-core when `hc` is missing. For a source build on Linux, install it yourself:
+
+```
+mkdir -p ~/.local/bin
+CA=$(mktemp)
+CD=$(mktemp -d)
+curl -fsSL -o "$CA" https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz &&
+echo "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d  $CA" | sha256sum -c - &&
+tar -xzf "$CA" -C "$CD" herdr-core &&
+install -m 755 "$CD/herdr-core" ~/.local/bin/herdr-core &&
+ln -sf herdr-core ~/.local/bin/hc
+```
+
+On ARM, download `herdr-core-linux-aarch64.tar.gz` instead; its sha256 is `7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d`. On macOS, herdr-core is a signed app bundle ([herdr.dev](https://herdr.dev)).
 
 ## Install herdr
 
@@ -34,7 +51,7 @@ Do not install the binary unless `sha256sum` prints `OK`. On ARM, download `herd
 
 To have the installer set up a checkout and the services from unreleased source, build it from a checkout and give it `--ref main` (see below).
 
-From Claude Code:
+The plugin and script commands, for when a release ships `hivemill`. From Claude Code:
 
 ```
 /plugin marketplace add volekerb/hivemill
