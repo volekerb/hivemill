@@ -1827,6 +1827,12 @@ not run, so its tests retire too.
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
 
+## Python in ci/ shell scripts (T-2288)
+
+`ci/local_go_gate.sh` no longer byte-compiles changed Python files. The two obs screenshot
+scripts seed their throwaway factory and pick a port with `go/cmd/obs-fixture`.
+`docs/design/g-019/capture.py` is deleted; its screenshots stay as a design record.
+
 ## Retired Python public-text and scrub tools (T-2266)
 
 T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py` and

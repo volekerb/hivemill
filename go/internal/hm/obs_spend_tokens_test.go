@@ -48,7 +48,7 @@ func TestObsSpendTokensOrderAndShell(t *testing.T) {
 	}
 	// The page's question first: the limits, then the waste, the totals, cost and tokens per day, the breakdown, and
 	// the project-by-model table.
-	order := []string{`<h2 id="sp-lim">Limits now</h2>`, `<h2 id="sp-waste">Waste</h2>`, `<span class="v spend-total">`,
+	order := []string{`<h2 id="sp-lim">Limits now</h2>`, `<h2 id="sp-waste">Recorded cost patterns</h2>`, `<span class="v spend-total">`,
 		`aria-label="USD per day"`, `aria-label="Tokens per day"`, `<table class="groups">`, `<h2>Cost by project and model</h2>`}
 	last := -1
 	for _, s := range order {
@@ -136,7 +136,7 @@ func TestObsSpendTokensWaste(t *testing.T) {
 	h, r := obsFixture(t)
 	_, page := obsGet(t, h, "/spend")
 	waste := spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
-	if !strings.Contains(waste, `<p class="empty">No waste report yet.`) || !strings.Contains(waste, "<code>hivemill waste --since 24h</code>") {
+	if !strings.Contains(waste, `<p class="empty">No cost-pattern report yet.`) || !strings.Contains(waste, "<code>hivemill waste --since 24h</code>") {
 		t.Errorf("no report: want the empty state with the command:\n%s", waste)
 	}
 	now := time.Now().UTC()
@@ -150,7 +150,7 @@ func TestObsSpendTokensWaste(t *testing.T) {
 	_, page = obsGet(t, h, "/spend")
 	waste = spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
 	for _, want := range []string{
-		`<span class="n">$9.50 of $40.00 in the last 24 h (24%)</span>`,
+		`<span class="n">$9.50 of $40.00 in the 24 h report window (24%)</span>`,
 		`<th scope="col">Kind</th><th scope="col" class="num">$ in 24 h</th><th scope="col">Item</th><th scope="col">Suggested action</th>`,
 		`<tr><td>idle wake</td><td class="num">$6.25</td><td><code>planner</code> <span class="muted">×4</span></td><td class="hint">wake the planner only for a decision</td></tr>`,
 		`<tr><td>ci churn</td><td class="num">$3.25</td><td><code>T-7</code></td>`,
@@ -167,7 +167,7 @@ func TestObsSpendTokensWaste(t *testing.T) {
 	spendWrite(t, r.Env.WastePath(), rep)
 	_, page = obsGet(t, h, "/spend")
 	waste = spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
-	if !strings.Contains(waste, `<p class="empty">No waste detected in the last 24 h.</p>`) || strings.Contains(waste, `<table class="waste">`) {
+	if !strings.Contains(waste, `<p class="empty">No cost patterns flagged in the 24 h report window.</p>`) || strings.Contains(waste, `<table class="waste">`) {
 		t.Errorf("no waste: want the one empty line:\n%s", waste)
 	}
 }

@@ -42,8 +42,8 @@ func TestSettingsSysPagesRenderSignedInAndOut(t *testing.T) {
 			if n := strings.Count(body, `aria-current="page"`); n != 1 {
 				t.Errorf("%s: aria-current=page %d times, want 1", p, n)
 			}
-			if !strings.Contains(body, `href="`+p+`" class="on" aria-current="page"`) {
-				t.Errorf("%s: its sidebar entry is not current", p)
+			if !strings.Contains(body, `href="/settings/limits" class="on" aria-current="page"`) {
+				t.Errorf("%s: global Settings entry is not current", p)
 			}
 			if !strings.Contains(body, `<a href="`+p+`" aria-current="true">`) {
 				t.Errorf("%s: its settings tab is not current", p)
