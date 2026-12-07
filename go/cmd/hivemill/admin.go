@@ -552,6 +552,7 @@ func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
 	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
+	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
 	} else {
@@ -578,6 +579,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 			}
 			checked++
 			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			if len(probs) > 0 {
 				failed++
 			}
