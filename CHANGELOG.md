@@ -10,6 +10,8 @@ v0.1.0 summarises the changes merged during private development.
 ## [Unreleased]
 
 - `hivemill project gate ID --gate CMD...` replaces the gate command of an existing project and logs `project.gate_changed` with the old and new value. It is owner-reserved (a boss needs `--owner-words`) and cannot remove a gate.
+- ci: the Python risk tier module, test sharder and shlex golden generator under `ci/` are deleted (T-2269); `ci-risk-tier` classifies tiers and `go/internal/shlex/testdata/golden.json` stays as the checked-in record. In the paused `bin/factory`, `factory task tier --classify`, the mechanical merger's tier and the fix carry-over now fail closed; a manual `factory task tier T up TX` still works. `ci/affected.py` and `ci/shard_timings.json` stay while the guard tests read them.
+
 - `task add|update --depends` takes goal ids (`G-NNN`) beside task ids: the task is not startable until that goal is done; an unknown goal id is refused. `task show`, `task lint` and `task list --blocked` show the goal, and a cancelled goal counts as a dead dependency.
 - obs: the Overview's "Needs you" rows are told apart at a glance: held runs first, then questions, oldest first; each row leads with its task id and title, gives the reason in two lines, offers the PR as a button and the whole question behind a disclosure; a held run and its own question share a row; rows past the first eight sit behind "N more"; a line above gives the command that answers (`hivemill ask answer N`). The summary's question rows gain `ask` (the question's number), and `key`, `title` and `pr` where the text or the task gives them.
 
@@ -103,7 +105,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Removed
 
-- **CI and the remote gate no longer compile or run `bin/factory`.** The two `unittest-shard` steps and the gate's `py-compile` and `factory-help` steps are gone; the gate test's probe is the head-tree `ci/shard.py` (T-1973).
+- **CI and the remote gate no longer compile or run `bin/factory`.** The two `unittest-shard` steps and the gate's `py-compile` and `factory-help` steps are gone; the gate test's probe is the head-tree Python sharder (T-1973; deleted in T-2269).
 
 - **The release check drops its `cursor-runtime` check.** `ci/release_check.py` and the Go gate no longer require the `scout/` runtime files or the cursor adapter by name; the other checks are unchanged (T-1934).
 
@@ -143,7 +145,7 @@ v0.1.0 summarises the changes merged during private development.
 
 - **The hivemill runner waits for CI itself after the gate.** It reads a gated run's PR every `ci_poll_s` (60), starts the judge once the checks are green with the required ones present (without a required list: still green one poll later), and alerts the owner once after `ci_timeout_s` (2700) while the run stays (T-2000).
 
-- **The tests workflow uses the Go `ci-shard` and `ci-test-count-gate`.** `tests.yml` builds `go/cmd/ci-shard` and `go/cmd/ci-test-count-gate` once per job and runs them for shard `run` and `verify` and the test-count `count` (with `--python-only`, so the gate compares the same numbers) and `check`, instead of `ci/shard.py` and `ci/test_count_gate.py`, which stay for now. Until `ci-shard` ports the `SHARD_DEEP`/`SHARD_BASE` scoping and parallel module runs, every shard runs all its modules one at a time (T-1927).
+- **The tests workflow uses the Go `ci-shard` and `ci-test-count-gate`.** `tests.yml` builds `go/cmd/ci-shard` and `go/cmd/ci-test-count-gate` once per job and runs them for shard `run` and `verify` and the test-count `count` (with `--python-only`, so the gate compares the same numbers) and `check`, instead of the Python sharder and `ci/test_count_gate.py`, which stay for now (the sharder was deleted in T-2269). Until `ci-shard` ports the `SHARD_DEEP`/`SHARD_BASE` scoping and parallel module runs, every shard runs all its modules one at a time (T-1927).
 
 - **The release workflow uses the Go `ci-changelog`.** `release.yml` builds `go/cmd/ci-changelog` once and runs it for `--check-version`, `--release-notes` and `--prerelease` instead of `ci/changelog.py`, which stays for now (T-1948).
 

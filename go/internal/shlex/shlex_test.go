@@ -35,7 +35,8 @@ func run(mode, in string) ([]string, error) {
 	}
 }
 
-// TestGolden compares every case CPython 3.13 produced (ci/shlex_golden.py).
+// TestGolden compares every case CPython 3.13 produced. The Python generator was deleted in T-2269; testdata/golden.json
+// is the checked-in record and is kept.
 func TestGolden(t *testing.T) {
 	raw, err := os.ReadFile("testdata/golden.json")
 	if err != nil {
@@ -78,7 +79,7 @@ func TestGolden(t *testing.T) {
 		}
 	}
 	if g.CorpusCommands != len(cmds) {
-		t.Fatalf("golden covers %d corpus commands, corpus has %d: regenerate with python3 ci/shlex_golden.py", g.CorpusCommands, len(cmds))
+		t.Fatalf("golden covers %d corpus commands, corpus has %d: the guard corpus changed, so record CPython 3.13 shlex output for the new commands in testdata/golden.json", g.CorpusCommands, len(cmds))
 	}
 	compared := 0
 	for _, c := range g.Cases {

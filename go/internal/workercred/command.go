@@ -17,6 +17,28 @@ func Run(args []string, environ []string, in io.Reader, out, errOut io.Writer, e
 			env[k] = v
 		}
 	}
+	if len(args) >= 2 && (args[0] == "session" || args[0] == "session-check") {
+		if (args[0] == "session-check" && len(args) != 2) || (args[0] == "session" && len(args) < 3) {
+			return 2
+		}
+		if args[0] == "session" && args[2] != "claude" {
+			return 2
+		}
+		next, err := sessionEnvironment(args[1], env)
+		if err != nil {
+			fmt.Fprintln(errOut, "worker credentials unavailable: session not started")
+			return 4
+		}
+		if args[0] == "session-check" {
+			return 0
+		}
+		bin, err := sessionExecutable(next["PATH"], args[2])
+		if err == nil {
+			_ = exec(bin, append([]string{bin}, args[3:]...), environmentList(next))
+		}
+		fmt.Fprintln(errOut, "cannot run worker session executable")
+		return 4
+	}
 	if len(args) == 3 && args[0] == "git-credential" {
 		if err := GitCredential(args[1], args[2], env, in, out); err != nil {
 			fmt.Fprintln(errOut, err)
