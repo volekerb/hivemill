@@ -241,6 +241,7 @@ func TestSettingsKeysSayNothingReadsStoredSecrets(t *testing.T) {
 // The page's "nothing reads it" is true only while no runtime code calls SecretGet. A feature that starts reading a
 // stored secret must name itself in secretReaders, and this test then wants that list non-empty.
 func TestSecretReadersMatchesSecretGetCallers(t *testing.T) {
+	t.Parallel()
 	var callers []string
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")
