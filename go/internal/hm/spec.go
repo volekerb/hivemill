@@ -251,7 +251,7 @@ func proseWords(words []string) bool {
 
 // GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in.
 func GoTestCmdForm(name string) string {
-	return fmt.Sprintf("cmd: cd go && go test ./PKG/ -run '%s$' -count=1 -v | grep -c -- '--- PASS: %s ' | grep -vx 0 => exit 0",
+	return fmt.Sprintf("cmd: set -o pipefail; cd go && go test ./PKG/ -run '%s$' -count=1 -v | grep -c -- '--- PASS: %s ' | grep -vx 0 => exit 0",
 		name, name)
 }
 

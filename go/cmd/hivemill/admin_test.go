@@ -533,3 +533,34 @@ func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
 		t.Fatalf("%v\n%s", probs, b.String())
 	}
 }
+
+func TestUnrunnableProofAtTaskFilingBoundaries(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	bad := "1. works - test:TestProof"
+	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
+	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, "set -o pipefail") {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	if out := c.ok("task", "list"); out != "" {
+		t.Fatalf("refused task persisted: %s", out)
+	}
+	c.ok(append(add, "--draft")...)
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code == 0 || !strings.Contains(out, "Go test name") {
+		t.Fatalf("lint: %d %s", code, out)
+	}
+	if code, out, _ := c.run("", "task", "lint", "--all"); code == 0 || !strings.Contains(out, "T-0001 draft: criterion 1") {
+		t.Fatalf("lint all: %d %s", code, out)
+	}
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--status", "todo"); code != 3 {
+		t.Fatalf("promotion accepted: %d", code)
+	}
+	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", "1. works - test:pnpm test")
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 {
+		t.Fatalf("invalid update accepted: %d", code)
+	}
+	if out := c.ok("task", "show", "T-0001"); !strings.Contains(out, "test:pnpm test") {
+		t.Fatalf("failed update changed criteria: %s", out)
+	}
+}

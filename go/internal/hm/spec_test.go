@@ -251,7 +251,7 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 }
 
 func TestLintSuggestsCmdForm(t *testing.T) {
-	want := "cmd: cd go && go test ./PKG/ -run 'TestHeavyWrapperAllowsBuilds$' -count=1 -v | " +
+	want := "cmd: set -o pipefail; cd go && go test ./PKG/ -run 'TestHeavyWrapperAllowsBuilds$' -count=1 -v | " +
 		"grep -c -- '--- PASS: TestHeavyWrapperAllowsBuilds ' | grep -vx 0 => exit 0"
 	p := RunnableTestProblems("1. a - cmd:true => 0\n2. b - cmd:true => 0\n3. c - test:TestHeavyWrapperAllowsBuilds", goRepo(t))
 	if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 3: ") || !strings.HasSuffix(p[0], "use "+want) {
@@ -269,5 +269,38 @@ func TestLintSuggestsCmdForm(t *testing.T) {
 	p = RunnableTestProblems("1. x - test:Merge refused, review needed", goRepo(t))
 	if len(p) != 1 || !strings.HasSuffix(p[0], "use cmd:<the exact test command> => exit 0") {
 		t.Errorf("%v", p)
+	}
+}
+
+// A PASS line does not establish that the test process succeeded: TestMain can fail afterwards.
+func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "go", "PKG")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go", "go.mod"), []byte("module proof-fixture\n\ngo 1.23\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proof := Criteria("1. x - " + GoTestCmdForm("TestProof"))[0].Proof
+	for _, tc := range []struct {
+		name, source string
+		pass         bool
+	}{
+		{"passes", "package proof\nimport \"testing\"\nfunc TestProof(t *testing.T) {}\n", true},
+		{"fails after pass line", "package proof\nimport (\"testing\"; \"os\")\nfunc TestProof(t *testing.T) {}\nfunc TestMain(m *testing.M) {m.Run(); os.Exit(1)}\n", false},
+		{"no matching test", "package proof\nimport \"testing\"\nfunc TestOther(t *testing.T) {}\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(pkg, "proof_test.go"), []byte(tc.source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-c", proof)
+			cmd.Dir = root
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass {
+				t.Fatalf("pass=%v want %v: %v\n%s", err == nil, tc.pass, err, out)
+			}
+		})
 	}
 }
