@@ -12,7 +12,7 @@
 ### Stray branches
 A `factory/<task-id>` branch that fails check 3 only because no PR has it as head (e.g. `factory/T-0361` pushed beside `factory/t-0361`) is still deletable when no OPEN PR exists for that task id (case-insensitive) and its head is an ancestor of, or equal to, the head of a MERGED PR for the same task id whose `refs/pull/<n>/head` on origin equals that head. Check 5 still applies. The table and the `branch-deleted` event carry the evidence (branch sha, PR number, PR head). If no merged PR covers the branch, the original refusal stands.
 
-Any git or gh error, timeout (60 s), bad JSON or empty answer refuses. All git calls use the hardened helper (`docs/git-hardening.md`).
+Any git or gh error, timeout (60 s), bad JSON or empty answer refuses. All git calls use the hardened helper.
 
 ## Action
 `git push --porcelain --force-with-lease=refs/heads/<name>:<H> origin :refs/heads/<name>`; the lease pins H, so a branch that moved after the check is not deleted. A non-zero exit or output without a `[deleted]` line refuses with `push failed`. The local branch is deleted only if it equals H or is an ancestor of H; otherwise it is kept and reported.

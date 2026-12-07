@@ -2,8 +2,6 @@
 
 > Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
 
-> **Legacy pipeline.** This page describes the paused chain of agents, kept as the rollback. The current flow is the runner: [option-b-runner.md](option-b-runner.md).
-
 Risky PRs get a deterministic multi-angle review through the Workflow tool before the reviewer writes its verdict. Other PRs keep the single-pass review.
 
 ## Gate

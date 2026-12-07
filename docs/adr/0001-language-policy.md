@@ -2,6 +2,8 @@
 
 > Historical record: written while the old Python factory existed. That code has since been removed ([old-chain-deletion-map.md](../old-chain-deletion-map.md)).
 
+In the ADRs, "the old CLI", `old-cli.py` and `old-tick` are stand-ins for the removed launcher, its Python module and its timer unit; they are not the original file or unit names.
+
 ## Status
 
 Accepted (2026-10-27). Director approval recorded on T-0344 (Gate A).
@@ -111,7 +113,7 @@ toolchains; a missing `go` is reported to the lead.
 | guard unittests | `GUARD_IMPL=go` runs the existing guard unittests against the Go binary (T-0352) |
 | test-count rule | the test count on the branch is at least that on `origin/main` (`go/cmd/ci-test-count-gate`); a run with 0 tests fails |
 
-Hook and settings changes also follow `docs/test-first-pilot.md` (since removed).
+Hook and settings changes also follow [docs/test-first-pilot.md](../test-first-pilot.md).
 
 ## Profiling report
 

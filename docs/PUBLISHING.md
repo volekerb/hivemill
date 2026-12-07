@@ -85,7 +85,7 @@ For the owner, in order, once the director has given the go. Replace `volekerb/h
 8. **Tag and release v0.1.0** (pre-release; the release workflow, T-0419, creates the pre-release from the tag): `git -C <export> tag -a v0.1.0 -m v0.1.0 && git -C <export> push origin v0.1.0`.
    The release workflow (`.github/workflows/release.yml`) marks 0.x and `-`suffixed tags as pre-releases and takes the notes from `ci/release-notes/<version>.md`.
 9. **Check the README on github.com** in light and dark mode: badges resolve, the screenshots and both mermaid diagrams render, and the herdr and phone-app links open.
-10. **File the starter issues**, with the `good first issue` label where it fits.
+10. **File a few small issues for first contributors**, with the `good first issue` label where it fits.
 11. **Confirm** Settings > General > Features: Discussions on, Wikis off, Projects off.
 
 Not covered by the scanner (residual risk, accepted): leaks encoded as base64, `%40` or look-alike characters, and an owner term split over several lines.

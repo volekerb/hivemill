@@ -19,13 +19,14 @@ Supported: Linux amd64 and arm64, macOS arm64 ([adr/0003-macos-support.md](adr/0
 The installer expects herdr 0.9.5 from the [official repository](https://github.com/herdrdev/herdr/releases/tag/v0.9.5). Check the sum before you install the binary:
 
 ```
+mkdir -p ~/.local/bin
 HB=$(mktemp)
-curl -fsSL -o "$HB" https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
-echo "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  $HB" | sha256sum -c -
+curl -fsSL -o "$HB" https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64 &&
+echo "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  $HB" | sha256sum -c - &&
 install -m 755 "$HB" ~/.local/bin/herdr
 ```
 
-On ARM, download `herdr-linux-aarch64` instead; its sha256 is `17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c`.
+Do not install the binary unless `sha256sum` prints `OK`. On ARM, download `herdr-linux-aarch64` instead; its sha256 is `17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c`.
 
 ## Install hivemill
 
@@ -81,7 +82,7 @@ The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)
 
 ## Test a fresh install
 
-The native `ci-freshbox` command tests startup on a real Linux user systemd instance. It creates a temporary user and home, clones the requested ref, builds the checked-out `hivemill-install` binary, runs the real plugin installer, then runs it again to verify idempotence. It checks the native observability service and its `/api/obs/v1/summary` endpoint. Build the harness from the repository you trust:
+The native `ci-freshbox` command tests the installer from a new Linux account. It creates a temporary user and home and runs the installer there with `--no-systemd`; what it checks and what it leaves out is in [native-freshbox.md](native-freshbox.md). Build the harness from the repository you trust:
 
 ```sh
 mkdir -p run
