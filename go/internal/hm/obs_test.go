@@ -869,7 +869,7 @@ func TestObsPagesRender(t *testing.T) {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
-	_, body := obsGet(t, h, "/flow?project=www")
+	_, body := obsGet(t, h, "/flow?view=timing&project=www")
 	if !strings.Contains(body, "T-1") {
 		t.Errorf("project filter:\n%s", body)
 	}

@@ -528,12 +528,7 @@ func (s *obsServer) actDone(w http.ResponseWriter, req *http.Request, flash stri
 	s.sumMu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Value: flash, Path: "/", MaxAge: 300, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
-	back := safeBack(req.PostForm.Get("back"))
-	if back == "/" || strings.HasPrefix(back, "/?") || strings.HasPrefix(back, "/now") {
-		http.Redirect(w, req, back, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, req, "/", http.StatusSeeOther)
+	http.Redirect(w, req, s.actionBack(req), http.StatusSeeOther)
 }
 
 // act answers POST /act/answer, /act/approve and /act/hold. The console has checked the origin, the session and the
@@ -719,6 +714,7 @@ func (s *obsServer) confirmCode(w http.ResponseWriter, req *http.Request, c *Hom
 	}
 	p.Crumbs = []crumb{{"now", p.Q("/")}}
 	p.Rail = s.rail(p)
-	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: safeBack(req.PostForm.Get("back")), Confirm: c}
+	p.HomePg = &HomePage{Signed: true, CSRF: req.PostForm.Get("csrf"), Back: s.actionBack(req), Confirm: c}
+	s.taskConfirmContext(p, req, c)
 	renderObs(w, req, s.tmpl, p, code)
 }
