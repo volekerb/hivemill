@@ -355,7 +355,14 @@ func (r *Runner) Merge(run *Run) {
 	if d.Why == ciPending && !r.ciNone(run.Project) {
 		r.rerunCancelled(run, pr.Checks)
 	}
-	guarded, limits, wait := r.t3Guard(run, in, d)
+	// Readiness is permitted only when draft is the sole remaining obstacle,
+	// including the diff-based hard limits checked outside Decide.
+	guardDecision := d
+	if guardDecision.Action == "ready" {
+		guardDecision.Action = "merge"
+	}
+	mergeAllowed := guardDecision.Action == "merge"
+	guarded, limits, wait := r.t3Guard(run, in, guardDecision)
 	if wait != "" {
 		run.MergeHold = "hold: " + wait
 		return
@@ -366,7 +373,7 @@ func (r *Runner) Merge(run *Run) {
 		if len(limits) > 0 {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
-			if d.Action == "merge" {
+			if mergeAllowed {
 				approved, why, retry = r.limitsApproved(run, in.Head, limits)
 			}
 			if retry != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
@@ -380,7 +387,7 @@ func (r *Runner) Merge(run *Run) {
 				ha := run.HeldApproval
 				r.holdLimits(run, limits) // alerts the owner
 				// a new approval of this head merges it when only the approval stood in the way
-				r.afterApproval(run, in.Head, ha, why, false, d.Action == "merge")
+				r.afterApproval(run, in.Head, ha, why, false, mergeAllowed)
 				return
 			}
 		}

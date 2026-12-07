@@ -194,3 +194,39 @@ func TestDraftUnpassedJudgeHolds(t *testing.T) {
 		t.Fatalf("asks %v: %v", asks, err)
 	}
 }
+
+func TestDraftReadyStillRequiresHardLimitApproval(t *testing.T) {
+	f := newT3(t, map[string]string{"go/internal/guard/zz_test.go": ""})
+	readies := draftPR(t, f)
+	factoryOpened(t, f)
+	f.r.Merge(f.run)
+	if f.run.State != Held || readies() != 0 || len(f.merges) != 0 {
+		t.Fatalf("hard limit bypassed before ready: state %s ready %d merges %v", f.run.State, readies(), f.merges)
+	}
+}
+
+func TestDraftReadyFailureHoldsAfterOneRetry(t *testing.T) {
+	f := newT3(t, t3Clean)
+	draftPR(t, f)
+	factoryOpened(t, f)
+	gh, attempts := f.r.Tools.GH, 0
+	f.r.Tools.GH = func(dir string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "ready" {
+			attempts++
+			return 1, "", "temporary failure"
+		}
+		return gh(dir, args...)
+	}
+	f.r.Merge(f.run)
+	if f.run.State != Merging || attempts != 1 {
+		t.Fatalf("first failure: state %s attempts %d", f.run.State, attempts)
+	}
+	f.r.Merge(f.run)
+	if f.run.State != Held || attempts != 2 || len(f.merges) != 0 {
+		t.Fatalf("second failure: state %s attempts %d merges %v", f.run.State, attempts, f.merges)
+	}
+	asks, err := f.s.Asks("open")
+	if err != nil || len(asks) != 1 {
+		t.Fatalf("asks %v: %v", asks, err)
+	}
+}
