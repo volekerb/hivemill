@@ -1,7 +1,7 @@
 # Risk classification expectations
 
 `classifications.json` records the tiers and complete reason strings from
-`ci/risk_tier.py` at commit `790742bc4a3967c17b9bdeaf8c67e745831bf3fc`.
+the Python risk tier module (deleted in T-2269) at commit `790742bc4a3967c17b9bdeaf8c67e745831bf3fc`.
 Both original parity suites passed before capture: 17 git-range scenarios and
 15 pure-classifier cases. The native tests retain every scenario and compare
 against these fixed outputs without executing Python or skipping for a missing
