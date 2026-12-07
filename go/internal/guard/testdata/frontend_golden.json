@@ -196996,6 +196996,7 @@
 "command",
 "env",
 "exec",
+"heavy",
 "ionice",
 "nice",
 "nohup",
@@ -197173,6 +197174,7 @@
 "firejail",
 "flock",
 "gdb",
+"heavy",
 "install",
 "ionice",
 "ln",
@@ -197236,6 +197238,7 @@
 "exec": [
 "-a"
 ],
+"heavy": [],
 "ionice": [
 "--class",
 "--classdata",
