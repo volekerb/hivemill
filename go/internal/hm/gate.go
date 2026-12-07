@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -375,7 +374,7 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
-			if ok && proofDidNotRun(c.Expect, c.Proof, rc, text) {
+			if ok && proofDidNotRun(c.Expect, rc, text) {
 				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
 					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
 			}
@@ -389,45 +388,20 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 	return out
 }
 
-// bashErrorLineRe is a line bash -c prints about its own command string. "bash: -c:" is the shell and its source,
-// which no locale translates; the rest ("line 1: syntax error") may be in the shell's language.
-var bashErrorLineRe = regexp.MustCompile(`^(?:\S*/)?bash: -c: `)
+// bashErrorRe is bash -c's message about its own command string: "bash: -c: line 1: syntax error ...". The shell and
+// its source ("bash: -c:") are never translated; the rest may be in the shell's language ("Zeile 1: Syntaxfehler").
+var bashErrorRe = regexp.MustCompile(`(?m)^(?:\S*/)?bash: -c: \S+ \d+: `)
 
-// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 from bash's own syntax error
-// (all of the output is bash -c's message, in any language, or the proof does not parse). Its output is an error
-// message that may still hold the expected text (bash quotes the line it cannot parse), so only an explicit
-// `=> exit 126` or `=> exit 127` expectation may accept the first two; nothing accepts the syntax error.
-func proofDidNotRun(expect, proof string, rc int, text string) bool {
-	if rc == 2 && (onlyBashErrors(text) || !bashParses(proof)) {
-		return true // even for `=> exit 2`: bash's parse error is no exit code of the command the proof names
-	}
-	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
-}
-
-// onlyBashErrors reports output whose every line is bash -c's message about its command string.
-func onlyBashErrors(text string) bool {
-	seen := false
-	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if !bashErrorLineRe.MatchString(line) {
-			return false
-		}
-		seen = true
-	}
-	return seen
-}
-
-// bashParses reports whether bash -n parses proof, whatever the locale of the shell that ran it ("no bash" = parses).
-func bashParses(proof string) bool {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 with bash's message about a
+// command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
+// output is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an
+// explicit `=> exit 126` or `=> exit 127` may accept the first two, and nothing accepts the syntax error. A proof that
+// ran a script whose own bash -c failed with exit 2 fails too: it cannot be told apart, and a failed proof is safe.
+func proofDidNotRun(expect string, rc int, text string) bool {
+	if rc == 2 && bashErrorRe.MatchString(text) {
 		return true
 	}
-	check := exec.Command(bash, "-n", "-c", proof)
-	check.Env = append(os.Environ(), "LC_ALL=C")
-	return check.Run() == nil
+	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
 }
 
 func baseCheckout(wt string) string { return wt + ".hivemill-base" }

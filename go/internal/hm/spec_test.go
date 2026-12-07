@@ -340,9 +340,9 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 			t.Errorf("%s: %v", proof, p)
 		}
 	}
-	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`,
+	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: go test ./x/ -run TestA -v | grep -c 'ok$' => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`,
 		`cmd: awk '{print $1}' f => x`} {
-		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || strings.Contains(p[0], "go test") ||
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || strings.Contains(p[0], "use cmd:") ||
 			!strings.Contains(p[0], "match fixed text with grep -F") || strings.Contains(p[0], "anchor") {
 			t.Errorf("%s: %v", proof, p)
 		}
@@ -354,6 +354,7 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		`cmd: echo $((1+1)) $1 $@ => 2`,
 		`cmd: kill -0 $$ => exit 0`,
 		`cmd: test -d "$HOME" # don't touch $HOME => exit 0`,
+		"cmd: cd go\n# check $5 pricing text\ngo test ./x/ -run TestX => exit 0",
 		`cmd: echo "$(printf "it's")" "$HOME" "$( (cd /; pwd) )" "$((1+2))" '(' => it`,
 		`cmd: echo "$$" "$?" $[1+1] => 2`,
 		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,

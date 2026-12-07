@@ -274,7 +274,7 @@ func LiteralDollarProblems(acceptance string) []string {
 			continue
 		}
 		fix := "match fixed text with grep -F, or move the dollar sign into a script file the proof runs"
-		if name := dollarRunName(c.Proof); name != "" {
+		if name := dollarRunName(c.Proof); name != "" && runPattern(c.Proof, word) {
 			fix = "anchor with grep -F instead: use " + GoTestCmdForm(name)
 		}
 		probs = append(probs, fmt.Sprintf("criterion %d: %s:%s has a literal dollar sign (%s), which does not reach the gate "+
@@ -312,7 +312,7 @@ func literalDollar(command string) string {
 			state = single
 		case state == none && c == '"':
 			state = double
-		case state == none && c == '#' && (i == 0 || strings.IndexByte(" \t;&|(", command[i-1]) >= 0):
+		case state == none && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", command[i-1]) >= 0):
 			for i < len(command) && command[i] != '\n' { // a comment: its text is no command
 				i++
 			}
@@ -336,9 +336,9 @@ func literalDollar(command string) string {
 	if at < 0 {
 		return ""
 	}
-	start := strings.LastIndexAny(command[:at], " \t") + 1
+	start := strings.LastIndexAny(command[:at], " \t\n") + 1
 	end := len(command)
-	if j := strings.IndexAny(command[at:], " \t"); j >= 0 {
+	if j := strings.IndexAny(command[at:], " \t\n"); j >= 0 {
 		end = at + j
 	}
 	return command[start:end]
@@ -347,6 +347,17 @@ func literalDollar(command string) string {
 // expansionStart reports a byte after `$` that starts a parameter, command or arithmetic expansion.
 func expansionStart(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_{([@*#?!$-", c) >= 0
+}
+
+// runPattern reports whether word is the pattern of a -run flag in command (-run X or -run=X).
+func runPattern(command, word string) bool {
+	f := strings.Fields(command)
+	for i, w := range f {
+		if w == word && (strings.HasPrefix(w, "-run=") || i > 0 && f[i-1] == "-run") {
+			return true
+		}
+	}
+	return false
 }
 
 // goTestRe finds a go test command, also one with go flags before test (go -C dir test).

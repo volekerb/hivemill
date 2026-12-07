@@ -359,29 +359,24 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 			t.Errorf("criterion %d: %q", got[i].ID, got[i].Note)
 		}
 	}
-	// A bash that speaks another language: the syntax error is found by parsing the proof, not by its message.
-	localized := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol (^TestX)"
-	if !proofDidNotRun("TestX", `go test ./x/ -run (^TestX$) -count=1`, 2, localized) {
-		t.Error("a localized syntax error passed")
+	// The proof as the remote shell got it may differ from the one filed (T-2328), and its bash may speak another
+	// language or follow a transport banner: the untranslated "bash: -c: <line> N:" shape alone counts.
+	localized := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol\nbash: -c: Zeile 1: `go test -run (^TestX)'\n"
+	banner := "Warning: Permanently added the host key\n/usr/bin/bash: -c: line 1: syntax error near unexpected token `('\n" +
+		"/usr/bin/bash: -c: line 1: `go test -run (^TestX)'\n"
+	for _, text := range []string{localized, banner} {
+		if !proofDidNotRun("TestX", 2, text) {
+			t.Errorf("a syntax error passed: %q", text)
+		}
+		if !proofDidNotRun("exit 2", 2, text) {
+			t.Errorf("a syntax error passed an exit 2 expectation: %q", text)
+		}
 	}
-	// The proof as the remote shell got it may differ from the one filed (T-2328): its localized message alone counts.
-	mangled := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol\nbash: -c: Zeile 1: `go test -run (^TestX)'\n"
-	if !proofDidNotRun("TestX", `go test ./x/ -run '^TestX$' -count=1`, 2, mangled) {
-		t.Error("a localized syntax error of a mangled proof passed")
+	if proofDidNotRun("exit 2", 2, "usage: hivemill") || proofDidNotRun("exit 127", 127, "") || proofDidNotRun("TestX", 2, "TestX") {
+		t.Error("a proof that ran was counted as not run")
 	}
-	// An exit 2 expectation does not accept bash's own parse error; exit 127 may be what the author means.
-	if !proofDidNotRun("exit 2", `hivemill task lint (x)`, 2, "") || !proofDidNotRun("exit 2", "ok", 2, mangled) {
-		t.Error("a syntax error passed an exit 2 expectation")
-	}
-	if proofDidNotRun("exit 2", `hivemill task lint x`, 2, "usage: hivemill") || proofDidNotRun("exit 127", "zz", 127, "") {
-		t.Error("an explicit exit expectation of a proof that ran was refused")
-	}
-	if proofDidNotRun("TestX", `grep -r TestX . ; exit 2`, 2, "TestX") {
-		t.Error("a proof that ran and exited 2 counted as not run")
-	}
-	// A script the proof ran that prints a nested bash -c error and its own result did run.
-	nested := "bash: -c: line 1: syntax error near unexpected token `('\n3 problems\n"
-	if proofDidNotRun("3 problems", `./scripts/lint.sh`, 2, nested) {
-		t.Error("a proof that ran a nested broken bash -c counted as not run")
+	// Fail-closed: a script whose own bash -c fails with exit 2 cannot be told apart from the proof's shell.
+	if !proofDidNotRun("3 problems", 2, "bash: -c: line 1: syntax error near unexpected token `('\n3 problems\n") {
+		t.Error("a nested bash -c syntax error with exit 2 passed")
 	}
 }
