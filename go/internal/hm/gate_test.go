@@ -364,7 +364,17 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 	if !proofDidNotRun("TestX", `go test ./x/ -run (^TestX$) -count=1`, 2, localized) {
 		t.Error("a localized syntax error passed")
 	}
+	// The proof as the remote shell got it may differ from the one filed (T-2328): its localized message alone counts.
+	mangled := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol\nbash: -c: Zeile 1: `go test -run (^TestX)'\n"
+	if !proofDidNotRun("TestX", `go test ./x/ -run '^TestX$' -count=1`, 2, mangled) {
+		t.Error("a localized syntax error of a mangled proof passed")
+	}
 	if proofDidNotRun("TestX", `grep -r TestX . ; exit 2`, 2, "TestX") {
 		t.Error("a proof that ran and exited 2 counted as not run")
+	}
+	// A script the proof ran that prints a nested bash -c error and its own result did run.
+	nested := "bash: -c: line 1: syntax error near unexpected token `('\n3 problems\n"
+	if proofDidNotRun("3 problems", `./scripts/lint.sh`, 2, nested) {
+		t.Error("a proof that ran a nested broken bash -c counted as not run")
 	}
 }

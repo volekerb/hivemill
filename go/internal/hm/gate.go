@@ -389,17 +389,34 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 	return out
 }
 
-// bashSyntaxRe is the English message of bash -c when it cannot parse the proof (bash exits 2 and runs nothing).
-var bashSyntaxRe = regexp.MustCompile(`(?m)^(?:\S*/)?bash: -c: line \d+: (?:syntax error|unexpected EOF)`)
+// bashErrorLineRe is a line bash -c prints about its own command string. "bash: -c:" is the shell and its source,
+// which no locale translates; the rest ("line 1: syntax error") may be in the shell's language.
+var bashErrorLineRe = regexp.MustCompile(`^(?:\S*/)?bash: -c: `)
 
-// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or bash's own syntax error. Its output
-// is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an explicit
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 from bash's own syntax error
+// (all of the output is bash -c's message, in any language, or the proof does not parse). Its output is an error
+// message that may still hold the expected text (bash quotes the line it cannot parse), so only an explicit
 // `=> exit N` expectation may accept it.
 func proofDidNotRun(expect, proof string, rc int, text string) bool {
 	if exitRe.MatchString(strings.TrimSpace(expect)) {
 		return false
 	}
-	return rc == 126 || rc == 127 || rc == 2 && (bashSyntaxRe.MatchString(text) || !bashParses(proof))
+	return rc == 126 || rc == 127 || rc == 2 && (onlyBashErrors(text) || !bashParses(proof))
+}
+
+// onlyBashErrors reports output whose every line is bash -c's message about its command string.
+func onlyBashErrors(text string) bool {
+	seen := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !bashErrorLineRe.MatchString(line) {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }
 
 // bashParses reports whether bash -n parses proof, whatever the locale of the shell that ran it ("no bash" = parses).

@@ -275,10 +275,10 @@ func LiteralDollarProblems(acceptance string) []string {
 		}
 		fix := "match fixed text with grep -F, or write the check with no literal dollar sign"
 		if name := dollarRunName(c.Proof); name != "" {
-			fix = "use " + GoTestCmdForm(name)
+			fix = "anchor with grep -F instead: use " + GoTestCmdForm(name)
 		}
 		probs = append(probs, fmt.Sprintf("criterion %d: %s:%s has a literal dollar sign (%s), which does not reach the gate "+
-			"shell as written: anchor with grep -F instead: %s", c.ID, c.Kind, truncate(c.Proof, 80), word, fix))
+			"shell as written: %s", c.ID, c.Kind, truncate(c.Proof, 80), word, fix))
 	}
 	return probs
 }
@@ -312,6 +312,8 @@ func literalDollar(command string) string {
 			state = double
 		case c == '$' && !expansionStart(next):
 			at = i
+		case c == '$' && strings.IndexByte("$@*#?!-", next) >= 0:
+			i++ // a special parameter ($$, $?): its second byte is no new dollar sign
 		}
 	}
 	if at < 0 {
@@ -327,16 +329,19 @@ func literalDollar(command string) string {
 
 // expansionStart reports a byte after `$` that starts a parameter, command or arithmetic expansion.
 func expansionStart(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_{(@*#?!$-", c) >= 0
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_{([@*#?!$-", c) >= 0
 }
+
+// goTestRe finds a go test command, also one with go flags before test (go -C dir test).
+var goTestRe = regexp.MustCompile(`\bgo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+test\b`)
 
 // dollarRunName is the Go test name a `-run` pattern of a go test command anchors, "Name" for the author to fill in
 // when the pattern is no plain name, or "" when command runs no go test -run.
 func dollarRunName(command string) string {
-	if !strings.Contains(command, "go test") {
+	if !goTestRe.MatchString(command) {
 		return ""
 	}
-	f := strings.Fields(command)
+	f := strings.Fields(strings.NewReplacer("|", " ", ";", " ", "&", " ").Replace(command))
 	run := false
 	for i, w := range f {
 		pat := ""

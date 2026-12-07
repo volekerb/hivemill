@@ -329,10 +329,16 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		!strings.Contains(p[0], "-run Name -count=1") {
 		t.Errorf("regex -run: %v", p)
 	}
+	// go flags before test and a pipe right after the pattern still name the test.
+	for _, proof := range []string{`cmd: go -C go test ./x/ -run '^TestX$' => exit 0`, `cmd: go test ./x/ -run '^TestX$'|grep ok => ok`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], form) {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
 	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`,
 		`cmd: awk '{print $1}' f => x`} {
 		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || strings.Contains(p[0], "go test") ||
-			!strings.Contains(p[0], "match fixed text with grep -F") {
+			!strings.Contains(p[0], "match fixed text with grep -F") || strings.Contains(p[0], "anchor") {
 			t.Errorf("%s: %v", proof, p)
 		}
 	}
@@ -341,6 +347,8 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 		`cmd: sh -c 'exit 3'; echo "$?" => 3`,
 		`cmd: test "$(git rev-parse HEAD)" = "${REF:-x}" => exit 0`,
 		`cmd: echo $((1+1)) $1 $@ => 2`,
+		`cmd: kill -0 $$ => exit 0`,
+		`cmd: echo "$$" "$?" $[1+1] => 2`,
 		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,
 		`test:tests.test_x.T.test_dollar`,
 		"manual: the owner reads '$5' on the page",
