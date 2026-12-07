@@ -348,8 +348,8 @@ func TestT3GuardSkipAddedHeld(t *testing.T) {
 }
 
 func TestT3RiskTierEditHeld(t *testing.T) {
-	f := newT3(t, map[string]string{"ci/risk_tier.py": "# zz\n"})
-	f.held(t, "f) ci/risk_tier.py: changes the tier classification")
+	f := newT3(t, map[string]string{"ci/tier_rules.json": "{}\n"})
+	f.held(t, "f) ci/tier_rules.json: changes the tier classification")
 	for _, p := range []string{"go/internal/citools/risktier/zz.go", "go/internal/citools/risktier/testdata/zz.json"} {
 		if got := limitsOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) {
 			t.Errorf("%s: %q", p, got)
