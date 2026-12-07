@@ -514,8 +514,9 @@ func eventSummary(e Event) string {
 	return truncate(strings.Join(parts, " "), 400)
 }
 
-// obsRoutes is every path obs answers, whatever the method. A new route goes here too: TestObsRouteListComplete holds
-// the handlers' source against this list, and TestObsEveryRouteServes GETs each entry.
+// obsRoutes is every path obs answers, whatever the method. A new route goes here too: TestObsEveryRouteServes GETs
+// each entry, and TestObsRouteListComplete holds against this list the paths the handlers switch on or compare with
+// (req.URL.Path, path, p.path); it does not see a path matched some other way.
 func obsRoutes() []string {
 	out := []string{
 		"/", "/now", "/all", "/board", "/tasks", "/task", "/goals", "/goal", "/project", "/session", "/spend", "/flow",

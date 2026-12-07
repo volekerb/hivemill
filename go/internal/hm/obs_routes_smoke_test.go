@@ -44,7 +44,10 @@ func smokeHome(t *testing.T) *consoleRig {
 	writeEvents(t, c.r.Log.Path,
 		ev(ts, "task.dispatched", "T-112", "G-003", "demo-app", "", "", nil),
 		ev(ts, "session.started", "T-112", "G-003", "demo-app", "s-t-112-build", "task", nil),
-		ev(ts, "task.failed", "T-112", "G-003", "demo-app", "", "", map[string]any{"reason": "gate"}))
+		ev(ts, "task.failed", "T-112", "G-003", "demo-app", "", "", map[string]any{"reason": "gate"}),
+		// the demo's held run is a DB row: these put its task on the pages too
+		ev(ts, "task.dispatched", "T-108", "G-002", "demo-app", "", "", nil),
+		ev(ts, "run.held", "T-108", "G-002", "demo-app", "", "", nil))
 	peer := httptest.NewServer(c.h)
 	t.Cleanup(peer.Close)
 	if err := c.r.Store.SetCfg("obs_peers", peer.URL); err != nil {
@@ -55,6 +58,12 @@ func smokeHome(t *testing.T) *consoleRig {
 		t.Fatal(err)
 	}
 	c.h = h
+	// wait for the background reads, so every run renders the same branches: priced sessions and an answered peer
+	s := h.(*obsServer)
+	s.warmUsages()
+	waitUsageRefresh(t, s)
+	obsGet(t, h, "/all")
+	s.hub.wait()
 	return c
 }
 
@@ -85,7 +94,7 @@ func TestObsEveryRouteServes(t *testing.T) {
 			goals[task.Goal] = true
 		}
 		failed = failed || task.Task == "T-112"
-		held = held || task.Task == "T-108" || task.Task == "T-107"
+		held = held || task.Task == "T-108"
 	}
 	for id := range o.Sessions {
 		add("s", id, "/session")
@@ -202,8 +211,12 @@ func isPathExpr(e ast.Expr) bool {
 	return false
 }
 
+// obsPrefixes are the path prefixes the handlers test. A route family under a new one needs its entries in obsRoutes.
+var obsPrefixes = map[string]bool{"/api/": true, "/act/": true, "/assets/obs/fonts/": true}
+
 // TestObsRouteListComplete reads the obs handlers' source: every path they match (a case of a switch on the request
-// path, or a comparison with it) is in obsRoutes, and every listed route but the fonts is matched somewhere.
+// path, or a comparison with it) is in obsRoutes, every listed route but the fonts is matched somewhere, and no handler
+// tests a new prefix of the path.
 func TestObsRouteListComplete(t *testing.T) {
 	files, err := filepath.Glob("obs*.go")
 	if err != nil {
@@ -230,6 +243,14 @@ func TestObsRouteListComplete(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.CallExpr:
+				fn, ok := x.Fun.(*ast.SelectorExpr)
+				if ok && (fn.Sel.Name == "HasPrefix" || fn.Sel.Name == "CutPrefix") && isPathExpr(x.Args[0]) {
+					lit, ok := x.Args[1].(*ast.BasicLit)
+					if !ok || !obsPrefixes[strings.Trim(lit.Value, `"`)] {
+						t.Errorf("%s: a new path prefix: list its routes in obsRoutes, then add it to obsPrefixes", fset.Position(x.Pos()))
+					}
+				}
 			case *ast.SwitchStmt:
 				if x.Tag != nil && isPathExpr(x.Tag) {
 					for _, c := range x.Body.List {
