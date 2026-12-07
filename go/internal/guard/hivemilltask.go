@@ -73,17 +73,34 @@ func isHivemillName(name string) bool {
 }
 
 // hivemillCommands are the top-level subcommands of go/cmd/hivemill/main.go. Inside a wrapper's arguments a
-// hivemill word is judged only when one of them (or a flag) follows it: `grep -rn hivemill docs` is a search.
+// hivemill word is judged only when one of them follows it: `grep -rn hivemill docs` is a search.
 var hivemillCommands = set("affected", "ask", "backup", "boss", "brief", "check", "clean", "config", "console",
 	"daemon", "digest", "drain", "eval", "gate", "goal", "guard", "health", "herdr", "inbox", "init", "judge",
-	"launchd", "lesson", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs", "redmain",
-	"release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task", "upstream", "waste")
+	"launchd", "lesson", "local", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs",
+	"redmain", "release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task",
+	"upstream", "waste", "worker-credential")
+
+// hivemillCommandIn reports whether the words after a wrapped hivemill word may name a hivemill command: the first
+// word is a command, or a glob or expansion that may become one, or it is a flag and a later word is a command.
+// `go test ./cmd/hivemill -count=1` and `grep hivemill -r docs` name none; `timeout 5 hivemill [d]rain` and
+// `timeout 5 ./bin/hivemill --owner-words x drain` do.
+func hivemillCommandIn(rest []string) bool {
+	for i, w := range rest {
+		if in(hivemillCommands, w) || i == 0 && w != "{}" && strings.ContainsAny(w, "*?[{$`") {
+			return true
+		}
+		if i == 0 && !strings.HasPrefix(w, "-") {
+			return false
+		}
+	}
+	return false
+}
 
 // taskHivemill refuses a hivemill form outside taskHivemillForms in a coder session. The forms are admitted only
 // for the literal command word `hivemill` (the installed binary on PATH): a path-named build (`./bin/hivemill`)
 // carries its own, possibly edited, actor gate. inLoose: the word was found while scanning a wrapper's arguments
 // (loose), where it may be an argument (`go test ./cmd/hivemill`, `grep -rn hivemill docs`): it is judged only
-// when a flag or a hivemill command follows it. A subcommand the wrapper fills in (`xargs hivemill`,
+// when a hivemill command follows it (hivemillCommandIn). A subcommand the wrapper fills in (`xargs hivemill`,
 // `parallel hivemill ::: drain`) is left to the binary's actor gate, the boundary for mutations, as are builds run
 // under another name or by `go run`. A lone command
 // run with HOME and FACTORY_HOME in the scratchpad and no coordinator configured (scratchHomes, as for
@@ -95,7 +112,7 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 	if inLoose && a.dataWrap { // `cp hivemill dist`: a file argument, never run
 		return nil
 	}
-	if inLoose && (len(rest) == 0 || !strings.HasPrefix(rest[0], "-") && !in(hivemillCommands, rest[0])) {
+	if inLoose && !hivemillCommandIn(rest) {
 		return nil
 	}
 	if a.scratchHomesFor(assigns, a.loneCommandOf(func(w string) bool { return pyBasename(w) == "hivemill" })) &&

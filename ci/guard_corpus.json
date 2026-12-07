@@ -21327,6 +21327,16 @@
       "role": "coder"
     },
     {
+      "note": "T-2307: a wrapped hivemill glob command and a wrapped pre-gate command are refused",
+      "cmd": "timeout 5 hivemill [d]rain",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a wrapped hivemill glob command and a wrapped pre-gate command are refused",
+      "cmd": "timeout 5 hivemill worker-credential git-credential get x",
+      "role": "coder"
+    },
+    {
       "note": "T-2307: a path-named hivemill, a bare hivemill behind a wrapper, and a glob in a report flag are refused",
       "cmd": "hivemill waste --al?rt",
       "role": "coder"
@@ -26341,6 +26351,16 @@
     {
       "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
       "cmd": "timeout 60 grep -rn hivemill .",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 600 go test ./cmd/hivemill -count=1",
+      "role": "coder"
+    },
+    {
+      "note": "T-2307: a hivemill word that is only an argument, or a scratch-home hivemill build, is not refused",
+      "cmd": "timeout 60 grep hivemill -r docs",
       "role": "coder"
     },
     {

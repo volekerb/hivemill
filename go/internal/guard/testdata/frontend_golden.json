@@ -196460,6 +196460,204 @@
 ]
 ],
 "src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 5 hivemill [d]rain",
+"mask_quotes_pre": "timeout 5 hivemill [d]rain",
+"mask_quotes_raw": "timeout 5 hivemill [d]rain",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill [d]rain"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill [d]rain"
+},
+"segments_pre": [
+[
+0,
+26,
+[
+"timeout",
+"5",
+"hivemill",
+"[d]rain"
+]
+]
+],
+"segments_raw": [
+[
+0,
+26,
+[
+"timeout",
+"5",
+"hivemill",
+"[d]rain"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 5 hivemill worker-credential git-credential get x",
+"mask_quotes_pre": "timeout 5 hivemill worker-credential git-credential get x",
+"mask_quotes_raw": "timeout 5 hivemill worker-credential git-credential get x",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill worker-credential git-credential get x"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 5 hivemill worker-credential git-credential get x"
+},
+"segments_pre": [
+[
+0,
+57,
+[
+"timeout",
+"5",
+"hivemill",
+"worker-credential",
+"git-credential",
+"get",
+"x"
+]
+]
+],
+"segments_raw": [
+[
+0,
+57,
+[
+"timeout",
+"5",
+"hivemill",
+"worker-credential",
+"git-credential",
+"get",
+"x"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 600 go test ./cmd/hivemill -count=1",
+"mask_quotes_pre": "timeout 600 go test ./cmd/hivemill -count=1",
+"mask_quotes_raw": "timeout 600 go test ./cmd/hivemill -count=1",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 600 go test ./cmd/hivemill -count=1"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 600 go test ./cmd/hivemill -count=1"
+},
+"segments_pre": [
+[
+0,
+43,
+[
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill",
+"-count=1"
+]
+]
+],
+"segments_raw": [
+[
+0,
+43,
+[
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill",
+"-count=1"
+]
+]
+],
+"src": "corpus"
+},
+{
+"extract_subs_pre": {
+"subs": []
+},
+"extract_subs_raw": {
+"subs": []
+},
+"input": "timeout 60 grep hivemill -r docs",
+"mask_quotes_pre": "timeout 60 grep hivemill -r docs",
+"mask_quotes_raw": "timeout 60 grep hivemill -r docs",
+"preprocess": {
+"bodies": [],
+"extras": [],
+"text": "timeout 60 grep hivemill -r docs"
+},
+"preprocess_fold": {
+"bodies": [],
+"extras": [],
+"text": "timeout 60 grep hivemill -r docs"
+},
+"segments_pre": [
+[
+0,
+32,
+[
+"timeout",
+"60",
+"grep",
+"hivemill",
+"-r",
+"docs"
+]
+]
+],
+"segments_raw": [
+[
+0,
+32,
+[
+"timeout",
+"60",
+"grep",
+"hivemill",
+"-r",
+"docs"
+]
+]
+],
+"src": "corpus"
 }
 ],
 "constants": {
@@ -197092,7 +197290,7 @@
 ]
 }
 },
-"corpus_commands": 3665,
+"corpus_commands": 3669,
 "edge_inputs": 97,
 "python": "3.13"
 }
