@@ -37,6 +37,13 @@ func TestBossMerge(t *testing.T) {
 				t.Fatalf("%q: %d %s", words, code, errs)
 			}
 		}
+		// the quote is clean, the message it was cut from is not
+		for _, msg := range []string{"dont merge it", "do not squash and merge it", "wait before you merge it", "is it safe to merge it?", "merge it for T-0002", "merge it, I mean #9"} {
+			say(msg)
+			if code, _, errs := c.run("", "merge", "T-0001", "--owner-words", "merge it"); code != 3 || !strings.Contains(errs, "say it explicitly") {
+				t.Fatalf("%q: %d %s", msg, code, errs)
+			}
+		}
 		for _, words := range []string{"merge it", "approve", "approved, merge", "ship it"} {
 			if why := ownerWordsFit([]string{"merge", "T-0001"}, words); why != "" {
 				t.Errorf("%q: %s", words, why)

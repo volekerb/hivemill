@@ -119,8 +119,6 @@ var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
-	// "do not merge it" names the command and asks for the opposite
-	noMergeWordsRe = regexp.MustCompile(`(?i)(\b(not|never)|n['’]t)\s+(\w+\s+){0,2}(merge|approved?|ship)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -138,7 +136,7 @@ func ownerWordsFit(args []string, words string) string {
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
 	case "merge":
-		ok = mergeWordsRe.MatchString(words) && !noMergeWordsRe.MatchString(words)
+		ok = mergeWordsRe.MatchString(words)
 	}
 	if ok {
 		return ""
@@ -147,46 +145,54 @@ func ownerWordsFit(args []string, words string) string {
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
-// it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on).
-func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) int {
+// it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on)
+// and, for a quoted command, the record and owner alert that the process running the command sends.
+func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) (int, func()) {
 	if actor == "" || actor == "owner" {
-		return 0 // the owner's own command needs no quote; a given one is ignored
+		return 0, nil // the owner's own command needs no quote; a given one is ignored
 	}
 	role := r.Store.AgentRole(actor)
 	if role != hm.BossName {
 		if words != "" {
 			fmt.Fprintln(stderr, "hivemill: --owner-words is the boss's: it records what the owner typed in the boss pane")
-			return 3
+			return 3, nil
 		}
-		return 0
+		return 0, nil
 	}
 	if args[0] == "boss" {
 		fmt.Fprintln(stderr, "hivemill: boss start|stop|status is for the owner")
-		return 3
+		return 3, nil
 	}
 	need := bossOwnerOnly(r, args)
 	if words == "" {
 		if need != "" {
 			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message\n", need)
-			return 3
+			return 3, nil
 		}
-		return 0
+		return 0, nil
 	}
 	if err := r.AcceptOwnerWords(words, time.Now()); err != nil {
-		return fail(stderr, err)
+		return fail(stderr, err), nil
 	}
 	if need != "" {
 		if why := ownerWordsFit(args, words); why != "" {
 			fmt.Fprintf(stderr, "hivemill: %s: %s\n", need, why)
-			return 3
+			return 3, nil
 		}
 	}
-	cmd := strings.Join(args[:min(2, len(args))], " ")
-	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
-	if need != "" { // ask answer alerts by itself
-		if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
-			fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
+	if need != "" && args[0] == "merge" {
+		if why := r.OwnerMergeWords(strings.ToUpper(args[1])); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"merge T-1234\"), then quote that\n", need, why)
+			return 3, nil
 		}
 	}
-	return 0
+	return 0, func() {
+		cmd := strings.Join(args[:min(2, len(args))], " ")
+		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
+		if need != "" { // ask answer alerts by itself
+			if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
+				fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
+			}
+		}
+	}
 }

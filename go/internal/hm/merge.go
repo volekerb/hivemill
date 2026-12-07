@@ -302,7 +302,12 @@ func (r *Runner) Merge(run *Run) {
 	run.pr, run.prRead = pr, true
 	// the owner's merge command approved the tier hold: it follows a head that only merged the base in (T-2283)
 	if run.OwnerMerge != "" && pr.State == "OPEN" && run.TierApproved != "" && !in.TierApproved {
-		if ok, _ := r.mainMergeOnly(run, run.TierApproved, in.Head); ok {
+		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
+		if err != nil { // a passing git failure: keep the approval and compare on the next pass
+			run.MergeHold = "cannot compare the head with the approved one: " + err.Error()
+			return
+		}
+		if ok {
 			run.TierApproved, in.TierApproved = in.Head, true
 		}
 	}
@@ -372,6 +377,7 @@ func (r *Runner) Merge(run *Run) {
 	}
 	switch d.Action {
 	case "done":
+		run.OwnerMerge = "" // merged by another hand: not on the owner's words
 		r.finish(run, pr)
 	case "hold":
 	case "block":

@@ -2,10 +2,65 @@ package hm
 
 import (
 	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const ownerViaBoss = "owner (via boss)"
+
+var (
+	// a "no", a condition or a question anywhere in the message: it is not a plain request to merge
+	mergeDoubtRe = regexp.MustCompile(`(?i)\?|n['’]t\b|\b(not|no|never|dont|cannot|cant|wont|wait|stop|before|until|unless|after|if|later|hold (off|on))\b`)
+	taskNameRe   = regexp.MustCompile(`(?i)\bT-\d+\b`)
+	numberRefRe  = regexp.MustCompile(`(?i)(?:#|\b(?:pr|question|merge|approved?|ship)\s+#?)(\d+)\b`)
+)
+
+// OwnerMergeWords says why the owner's message does not ask to merge this task ("" = it does). It reads the whole
+// prompt the accepted quote came from: "merge it" cut out of "do not merge it" asks for the opposite.
+func (r *Runner) OwnerMergeWords(task string) string {
+	text := r.OwnerWords
+	for _, x := range r.ownerSaid() {
+		if x.SHA256 == r.OwnerWordsSHA {
+			text = x.Text
+		}
+	}
+	if utf8.RuneCountInString(text) >= ownerSaidMax {
+		return "the message is too long to be read whole"
+	}
+	if m := mergeDoubtRe.FindString(text); m != "" {
+		return fmt.Sprintf("the message they come from has %q: a no, a condition or a question", m)
+	}
+	names := taskNameRe.FindAllString(text, -1)
+	if len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, task) }) {
+		return "the message names " + strings.Join(names, ", ") + ", not " + task
+	}
+	refs := numberRefRe.FindAllStringSubmatch(text, -1)
+	if len(refs) == 0 || len(names) > 0 {
+		return ""
+	}
+	var own []string // the numbers that mean this task: its PR and its held questions
+	if run, err := r.Store.Run(task); err == nil && run != nil {
+		own = append(own, path.Base(run.PRURL))
+	}
+	if s, err := r.sq(); err == nil {
+		asks, _ := s.Asks("open")
+		for _, a := range asks {
+			if strings.HasPrefix(a.Ref, "held:"+task+":") {
+				own = append(own, strconv.FormatInt(int64(a.ID), 10))
+			}
+		}
+	}
+	for _, m := range refs {
+		if slices.Contains(own, m[1]) {
+			return ""
+		}
+	}
+	return "the message names number " + refs[0][1] + ", which is neither the PR nor an open question of " + task
+}
 
 // OwnerMergeTask is the boss's `hivemill merge T --owner-words`: the owner approves a held run and the runner merges it
 // with its normal checks. A run behind the base takes the usual refresh-then-merge path, so it may finish on a later
@@ -28,6 +83,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	}
 	if run.Eval {
 		return refuse("an eval run is never merged")
+	}
+	if run.State == Failed && heldForOwner(run) { // an older runner failed such a run instead of holding it
+		run.State, run.Outcome, run.MergeHold, run.FailReason = Held, "held for owner", strings.TrimPrefix(run.FailReason, "merge blocked: "), ""
 	}
 	if run.State != Held && run.State != Merging {
 		return refuse("is %s, not held or merging", run.State)
@@ -53,6 +111,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	r.Merge(run)
 	if run.State != Merging && run.State != Merged {
 		run.OwnerMerge = ""
+	}
+	if run.State == Held { // a hold the owner has not seen needs its own words
+		r.printf("%s: not merged, now held: %s. The owner can approve this hold with a new merge command\n", task, run.MergeHold)
 	}
 	if run.State != Merging && run.Flow != nil {
 		r.enterFlow(run, "", "")
@@ -109,7 +170,10 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
 		run.Head, run.JudgeHead = head, head
 	}
 	run.Refreshes = 0 // the owner asks again: a run held at the refresh limit gets new refreshes
-	hold := or(run.MergeHold, run.FailReason)
+	if verdict == "fail" {
+		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
+	}
+	hold := run.MergeHold
 	if verdict == "pass" && !tierHoldReason(run.MergeHold) && !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		// the judge passed it and something passing held it: no question to answer
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
@@ -153,7 +217,11 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput) error {
 			return err
 		}
 		r.approveHeld(run, head)
-		if run.State == Held {
+		if run.State == Held { // an unused approval must not merge on a later pass: retire it and ask again
+			if _, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=?`, a.ID); err != nil {
+				return err
+			}
+			r.fileHeldAsk(s, run, run.MergeHold)
 			return refuse("the approval did not release the hold: %s", run.MergeHold)
 		}
 		return r.Store.PutRun(run)

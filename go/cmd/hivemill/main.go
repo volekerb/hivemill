@@ -207,8 +207,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			return 3
 		}
 	}
+	var announce func()
 	if !hook {
-		if code := ownerWordsGate(r, env.Actor, args, words, stderr); code != 0 {
+		var code int
+		if code, announce = ownerWordsGate(r, env.Actor, args, words, stderr); code != 0 {
 			return code
 		}
 	}
@@ -224,6 +226,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			}
 			return code
 		}
+	}
+	if announce != nil { // here and not before: a delegated call announces itself once
+		announce()
 	}
 	switch args[0] {
 	case "release-run": // the detached job of a release task (hm.startRelease)

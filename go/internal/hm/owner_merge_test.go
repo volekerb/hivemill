@@ -82,6 +82,22 @@ func TestBossMerge(t *testing.T) {
 			t.Fatalf("open asks %+v %v", open, err)
 		}
 	})
+	t.Run("a hold the owner has not seen takes a second command", func(t *testing.T) {
+		c := newLimitHold(t) // as an older runner left it: failed on the tier, the limits never asked
+		c.run.State, c.run.FailReason, c.run.MergeHold = Failed, "merge blocked: tier T3 is above "+MaxMechTier+"; the owner merges", ""
+		putRuns(t, c.s, c.run)
+		run, err := bossMerge(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State != Held || !strings.HasPrefix(run.MergeHold, "T3 hard limits") || run.OwnerMerge != "" || len(c.merges) != 0 {
+			t.Fatalf("first: state %s, hold %q, merges %d", run.State, run.MergeHold, len(c.merges))
+		}
+		if run, err = bossMerge(c); err != nil {
+			t.Fatal(err)
+		}
+		merged(t, c, run, c.approved)
+	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
 		c := newLimitHold(t)
 		c.mainCommit(t, "go/internal/guard/zz_test.go", "package guard\n\n// main changed the file the PR deletes\n")
