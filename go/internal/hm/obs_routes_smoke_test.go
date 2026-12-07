@@ -217,7 +217,7 @@ func isPathExpr(e ast.Expr) bool {
 }
 
 // obsPrefixes are the path prefixes the handlers test. A route family under a new one needs its entries in obsRoutes.
-var obsPrefixes = map[string]bool{"/api/": true, "/act/": true, "/assets/obs/fonts/": true}
+var obsPrefixes = map[string]bool{"/api/": true, "/act/": true, "/settings/": true, "/assets/obs/fonts/": true}
 
 // TestObsRouteListComplete reads the obs handlers' source: every path they match (a case of a switch on the request
 // path, or a comparison with it) is in obsRoutes, every listed route but the fonts is matched somewhere, and no handler
