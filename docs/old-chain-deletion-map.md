@@ -1826,3 +1826,17 @@ not run, so its tests retire too.
 `ci/shard_timings.json` and `ci/scrub_allowlist.txt` lose their entries for these files. The
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
+
+## Retired Python public-text and scrub tools (T-2266)
+
+T-2266 deleted `ci/pre_push_public_text.py`, `ci/public_text_guard.py` and
+`ci/scrub_scan.py`. The Go commands `ci-public-text-guard`,
+`ci-pre-push-public-text` (and `hivemill check public-text`) and `ci-scrub-scan`
+are now the only tools; their native tests and `go/internal/guard` cover the
+behavior. Docs, allowlist comments and Go help text now name the Go commands.
+
+Left to other tasks: the Python tests under `tests/` (T-2274 deletes `tests/`),
+the old `bin/` chain, which still names the Python tools, and the
+`tier_rules.json` copies, `ci/affected.py` and `ci/shard.py` (T-2249). The
+history allowlist keeps its entries for `tests/test_scrub_scan.py`, because
+history scans still read those old blobs.
