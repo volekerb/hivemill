@@ -20,7 +20,7 @@ type LocalCI struct {
 	Head   string `json:"head"`
 	RC     int    `json:"rc"`
 	Tail   string `json:"tail"`
-	// Private: the public-text guard did not pass the whole log, so no part of it goes on the PR.
+	// Private: no part of the tail goes on the PR, not even with refused lines withheld (see publicTail).
 	Private bool `json:"private,omitempty"`
 	// TimedOut: gate_cmd ended at the runner's time limit twice on this head. The owner decides; no session fixes it.
 	TimedOut bool   `json:"timed_out,omitempty"`
@@ -194,7 +194,8 @@ func (r *Runner) commentTail(text string) string {
 }
 
 // postLocalCI puts one PR comment per head and exit code: the code, the head SHA and the log tail. The repo may be
-// public, so a tail that the public-text guard refuses is left out. A failed post is tried again by a later pass
+// public, so only what publicTail lets through is posted: lines the public-text guard refuses are withheld, and a
+// tail it still refuses is left out. A failed post is tried again by a later pass
 // only while this is still the run's latest result.
 func (r *Runner) postLocalCI(run *Run) {
 	c := run.LocalCI
