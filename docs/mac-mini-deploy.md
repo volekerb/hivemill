@@ -138,7 +138,8 @@ hivemill health
 ## B. Clone session machine of a coordinator
 
 Use this only to run task sessions of another factory on the mac mini. Set up the ssh login in both directions and the
-other points of [machines.md](machines.md), then on the coordinator, from an up-to-date main:
+other points of [machines.md](machines.md), then on the coordinator (which needs Go 1.27 or newer for this build), from an
+up-to-date main:
 
 ```
 cd "<source-clone>/go"

@@ -80,8 +80,8 @@ func TestGoLookupRealFiles(t *testing.T) {
 	}
 	env := map[string]string{"PATH": filepath.Dir(notExec) + ":" + filepath.Dir(exec)}
 	got, err := (&OSHost{HomeDir: home, Env: env}).LookGo()
-	if err != nil || got != exec {
-		t.Fatalf("LookGo = %q, %v; want %q (a non-executable go is skipped)", got, err, exec)
+	if err != nil || len(got) != 1 || got[0] != exec {
+		t.Fatalf("LookGo = %q, %v; want [%q] (a non-executable go is skipped)", got, err, exec)
 	}
 }
 
@@ -149,5 +149,31 @@ func TestGoLookupOldGoStopsInstall(t *testing.T) {
 	}
 	if len(f.muts) != 0 {
 		t.Fatalf("something ran with an old go: %v", f.muts)
+	}
+}
+
+// TestGoLookupSkipsOldGo: an old go first on PATH does not hide a new one at a fallback path; one that cannot run
+// is passed over too.
+func TestGoLookupSkipsOldGo(t *testing.T) {
+	cands, err := FindGoAll(map[string]string{"PATH": "/usr/bin:/bin:/usr/bin"}, "/srv/u",
+		fakeFS("/usr/bin/go", "/opt/homebrew/bin/go", "/usr/local/go/bin/go"))
+	if err != nil || strings.Join(cands, " ") != "/usr/bin/go /opt/homebrew/bin/go /usr/local/go/bin/go" {
+		t.Fatalf("FindGoAll = %v, %v", cands, err)
+	}
+	versions := map[string]string{"/usr/bin/go": "go version go1.22.2 linux/amd64\n", "/usr/local/go/bin/go": "go version go1.27.3 linux/amd64\n"}
+	run := func(argv []string) (int, string) {
+		goBin := argv[len(goEnv)]
+		if v, ok := versions[goBin]; ok {
+			return 0, v
+		}
+		return 126, "permission denied"
+	}
+	goBin, out, err := pickGo(cands, run)
+	if err != nil || goBin != "/usr/local/go/bin/go" || !strings.Contains(out, "go1.27.3") {
+		t.Fatalf("pickGo = %q, %q, %v; want the go1.27 at /usr/local/go/bin/go", goBin, out, err)
+	}
+	_, _, err = pickGo(cands[:2], run)
+	if err == nil || !strings.Contains(err.Error(), "/usr/bin/go is go1.22") || strings.Contains(err.Error(), "\n") {
+		t.Fatalf("all old: error = %v; want the first candidate's one line", err)
 	}
 }

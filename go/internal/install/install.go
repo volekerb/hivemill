@@ -286,11 +286,11 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	} else {
 		add("ok", "cpu", fmt.Sprintf("%d CPU", cpus))
 	}
-	if goBin, err := h.LookGo(); err != nil {
+	if cands, err := h.LookGo(); err != nil {
 		add("missing", "go", err.Error())
-	} else if rc, out = h.Run(goCmd(goBin, "version"), "", 60*time.Second, false); rc != 0 {
-		add("missing", "go", fmt.Sprintf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", goBin, rc, lastLine(out)))
-	} else if err := checkGoVersion(goBin, out); err != nil {
+	} else if goBin, out, err := pickGo(cands, func(argv []string) (int, string) {
+		return h.Run(argv, "", 60*time.Second, false)
+	}); err != nil {
 		add("missing", "go", err.Error())
 	} else {
 		add("ok", "go", pyStrip(out)+" ("+goBin+")")
@@ -400,13 +400,12 @@ func checkPrereqs(c *Ctx) error {
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if goBin, err := c.host.LookGo(); err != nil {
+	if cands, err := c.host.LookGo(); err != nil {
 		missing = append(missing, "go")
 		hints = append(hints, err.Error())
-	} else if rc, out := c.read(goCmd(goBin, "version"), 60*time.Second); rc != 0 {
-		missing = append(missing, "go")
-		hints = append(hints, fmt.Sprintf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", goBin, rc, lastLine(out)))
-	} else if err := checkGoVersion(goBin, out); err != nil {
+	} else if goBin, _, err := pickGo(cands, func(argv []string) (int, string) {
+		return c.read(argv, 60*time.Second)
+	}); err != nil {
 		missing = append(missing, "go")
 		hints = append(hints, err.Error())
 	} else {

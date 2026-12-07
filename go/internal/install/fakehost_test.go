@@ -88,11 +88,11 @@ func (f *fakeHost) MemGiB() (float64, error) {
 }
 
 // LookGo finds the fake go when the test lists it as a tool.
-func (f *fakeHost) LookGo() (string, error) {
+func (f *fakeHost) LookGo() ([]string, error) {
 	if !f.tools["go"] {
-		return "", stepf("%s", goNotFound)
+		return nil, stepf("%s", goNotFound)
 	}
-	return "go", nil
+	return []string{"go"}, nil
 }
 func (f *fakeHost) CPUCount() int         { return f.cpus }
 func (f *fakeHost) Sleep(d time.Duration) {}

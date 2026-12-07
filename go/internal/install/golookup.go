@@ -22,11 +22,21 @@ var goFallbacks = []string{"/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr
 // the installer's children see it), then the fallbacks above, then ~/.local/go/bin/go. isExec reports whether a path
 // is an executable file. When none is found the error is goNotFound.
 func FindGo(env map[string]string, home string, isExec func(string) bool) (string, error) {
+	all, err := FindGoAll(env, home, isExec)
+	if err != nil {
+		return "", err
+	}
+	return all[0], nil
+}
+
+// FindGoAll is every executable go in FindGo's order, without duplicates, so a caller can pass over one that is too
+// old or does not run. $HIVEMILL_GO is an explicit choice: when set it is the only candidate.
+func FindGoAll(env map[string]string, home string, isExec func(string) bool) ([]string, error) {
 	if p := strings.TrimSpace(env["HIVEMILL_GO"]); p != "" {
 		if isExec(p) {
-			return absPath(p), nil
+			return []string{absPath(p)}, nil
 		}
-		return "", stepf("HIVEMILL_GO=%s is not an executable file; point it at a go binary or unset it", p)
+		return nil, stepf("HIVEMILL_GO=%s is not an executable file; point it at a go binary or unset it", p)
 	}
 	pathVar, ok := env["PATH"]
 	if !ok {
@@ -41,12 +51,43 @@ func FindGo(env map[string]string, home string, isExec func(string) bool) (strin
 	}
 	cands = append(cands, goFallbacks...)
 	cands = append(cands, filepath.Join(home, ".local", "go", "bin", "go"))
+	var found []string
+	seen := map[string]bool{}
 	for _, c := range cands {
-		if isExec(c) {
-			return absPath(c), nil
+		if isExec(c) && !seen[c] {
+			seen[c] = true
+			found = append(found, absPath(c))
 		}
 	}
-	return "", stepf("%s", goNotFound)
+	if len(found) == 0 {
+		return nil, stepf("%s", goNotFound)
+	}
+	return found, nil
+}
+
+// pickGo runs `go version` on each candidate in order and returns the first that runs and is new enough, with its
+// version output. When none is, the error is the first candidate's one fix line.
+func pickGo(cands []string, run func(argv []string) (int, string)) (goBin, out string, err error) {
+	var first error
+	for _, c := range cands {
+		rc, o := run(goCmd(c, "version"))
+		var e error
+		if rc != 0 {
+			e = stepf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", c, rc, lastLine(o))
+		} else {
+			e = checkGoVersion(c, o)
+		}
+		if e == nil {
+			return c, o, nil
+		}
+		if first == nil {
+			first = e
+		}
+	}
+	if first == nil {
+		first = stepf("%s", goNotFound)
+	}
+	return "", "", first
 }
 
 // absPath makes a relative hit absolute, so a build run in another directory still runs the file that was checked.
@@ -85,8 +126,8 @@ func isExecFile(path string) bool {
 	return err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0
 }
 
-// LookGo finds go on the real machine.
-func (h *OSHost) LookGo() (string, error) { return FindGo(h.Env, h.HomeDir, isExecFile) }
+// LookGo finds every go on the real machine.
+func (h *OSHost) LookGo() ([]string, error) { return FindGoAll(h.Env, h.HomeDir, isExecFile) }
 
 // goEnv runs go with GOTOOLCHAIN=local, so a build uses the installed go and never downloads another; with no stale
 // GOROOT of another install; and outside any go.work. env is called by its absolute path, so a minimal PATH without
