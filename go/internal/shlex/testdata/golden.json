@@ -123740,145 +123740,6 @@
 "src": "corpus"
 },
 {
-"input": "echo goal close G-1 | xargs hivemill",
-"mode": "script",
-"src": "corpus",
-"tokens": [
-"echo",
-"goal",
-"close",
-"G-1",
-"|",
-"xargs",
-"hivemill"
-]
-},
-{
-"input": "echo goal close G-1 | xargs hivemill",
-"mode": "default",
-"src": "corpus",
-"tokens": [
-"echo",
-"goal",
-"close",
-"G-1",
-"|",
-"xargs",
-"hivemill"
-]
-},
-{
-"input": "echo goal close G-1 | xargs hivemill",
-"mode": "split",
-"src": "corpus",
-"tokens": [
-"echo",
-"goal",
-"close",
-"G-1",
-"|",
-"xargs",
-"hivemill"
-]
-},
-{
-"input": "echo goal close G-1 | xargs hivemill",
-"mode": "quote",
-"quoted": "'echo goal close G-1 | xargs hivemill'",
-"src": "corpus"
-},
-{
-"input": "xargs hivemill < f",
-"mode": "script",
-"src": "corpus",
-"tokens": [
-"xargs",
-"hivemill",
-"<",
-"f"
-]
-},
-{
-"input": "xargs hivemill < f",
-"mode": "default",
-"src": "corpus",
-"tokens": [
-"xargs",
-"hivemill",
-"<",
-"f"
-]
-},
-{
-"input": "xargs hivemill < f",
-"mode": "split",
-"src": "corpus",
-"tokens": [
-"xargs",
-"hivemill",
-"<",
-"f"
-]
-},
-{
-"input": "xargs hivemill < f",
-"mode": "quote",
-"quoted": "'xargs hivemill < f'",
-"src": "corpus"
-},
-{
-"input": "find . -name drain -exec hivemill {} ;",
-"mode": "script",
-"src": "corpus",
-"tokens": [
-"find",
-".",
-"-name",
-"drain",
-"-exec",
-"hivemill",
-"{}",
-";"
-]
-},
-{
-"input": "find . -name drain -exec hivemill {} ;",
-"mode": "default",
-"src": "corpus",
-"tokens": [
-"find",
-".",
-"-name",
-"drain",
-"-exec",
-"hivemill",
-"{",
-"}",
-";"
-]
-},
-{
-"input": "find . -name drain -exec hivemill {} ;",
-"mode": "split",
-"src": "corpus",
-"tokens": [
-"find",
-".",
-"-name",
-"drain",
-"-exec",
-"hivemill",
-"{}",
-";"
-]
-},
-{
-"input": "find . -name drain -exec hivemill {} ;",
-"mode": "quote",
-"quoted": "'find . -name drain -exec hivemill {} ;'",
-"src": "corpus"
-},
-{
 "input": "timeout 5 hivemill --owner-words x goal close G-1",
 "mode": "script",
 "src": "corpus",
@@ -124005,6 +123866,96 @@
 "input": "hivemill digest --se*",
 "mode": "quote",
 "quoted": "'hivemill digest --se*'",
+"src": "corpus"
+},
+{
+"input": "timeout 5 hivemill [d]rain",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"[d]rain"
+]
+},
+{
+"input": "timeout 5 hivemill [d]rain",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"[",
+"d",
+"]",
+"rain"
+]
+},
+{
+"input": "timeout 5 hivemill [d]rain",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"[d]rain"
+]
+},
+{
+"input": "timeout 5 hivemill [d]rain",
+"mode": "quote",
+"quoted": "'timeout 5 hivemill [d]rain'",
+"src": "corpus"
+},
+{
+"input": "timeout 5 hivemill worker-credential git-credential get x",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"worker-credential",
+"git-credential",
+"get",
+"x"
+]
+},
+{
+"input": "timeout 5 hivemill worker-credential git-credential get x",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"worker-credential",
+"git-credential",
+"get",
+"x"
+]
+},
+{
+"input": "timeout 5 hivemill worker-credential git-credential get x",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"5",
+"hivemill",
+"worker-credential",
+"git-credential",
+"get",
+"x"
+]
+},
+{
+"input": "timeout 5 hivemill worker-credential git-credential get x",
+"mode": "quote",
+"quoted": "'timeout 5 hivemill worker-credential git-credential get x'",
 "src": "corpus"
 },
 {
@@ -154477,6 +154428,295 @@
 "src": "corpus"
 },
 {
+"input": "timeout 600 go test ./cmd/hivemill -count=1",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill",
+"-count=1"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill -count=1",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill",
+"-count=1"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill -count=1",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"600",
+"go",
+"test",
+"./cmd/hivemill",
+"-count=1"
+]
+},
+{
+"input": "timeout 600 go test ./cmd/hivemill -count=1",
+"mode": "quote",
+"quoted": "'timeout 600 go test ./cmd/hivemill -count=1'",
+"src": "corpus"
+},
+{
+"input": "timeout 60 grep hivemill -r docs",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"hivemill",
+"-r",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep hivemill -r docs",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"hivemill",
+"-r",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep hivemill -r docs",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"hivemill",
+"-r",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep hivemill -r docs",
+"mode": "quote",
+"quoted": "'timeout 60 grep hivemill -r docs'",
+"src": "corpus"
+},
+{
+"input": "timeout 60 grep -rn hivemill docs",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill docs",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill docs",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"timeout",
+"60",
+"grep",
+"-rn",
+"hivemill",
+"docs"
+]
+},
+{
+"input": "timeout 60 grep -rn hivemill docs",
+"mode": "quote",
+"quoted": "'timeout 60 grep -rn hivemill docs'",
+"src": "corpus"
+},
+{
+"input": "git ls-files | xargs grep -l hivemill",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"git",
+"ls-files",
+"|",
+"xargs",
+"grep",
+"-l",
+"hivemill"
+]
+},
+{
+"input": "git ls-files | xargs grep -l hivemill",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"git",
+"ls-files",
+"|",
+"xargs",
+"grep",
+"-l",
+"hivemill"
+]
+},
+{
+"input": "git ls-files | xargs grep -l hivemill",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"git",
+"ls-files",
+"|",
+"xargs",
+"grep",
+"-l",
+"hivemill"
+]
+},
+{
+"input": "git ls-files | xargs grep -l hivemill",
+"mode": "quote",
+"quoted": "'git ls-files | xargs grep -l hivemill'",
+"src": "corpus"
+},
+{
+"input": "find . -name '*.go' -exec grep -l hivemill {} ;",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-name",
+"*.go",
+"-exec",
+"grep",
+"-l",
+"hivemill",
+"{}",
+";"
+]
+},
+{
+"input": "find . -name '*.go' -exec grep -l hivemill {} ;",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-name",
+"*.go",
+"-exec",
+"grep",
+"-l",
+"hivemill",
+"{",
+"}",
+";"
+]
+},
+{
+"input": "find . -name '*.go' -exec grep -l hivemill {} ;",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-name",
+"*.go",
+"-exec",
+"grep",
+"-l",
+"hivemill",
+"{}",
+";"
+]
+},
+{
+"input": "find . -name '*.go' -exec grep -l hivemill {} ;",
+"mode": "quote",
+"quoted": "'find . -name '\"'\"'*.go'\"'\"' -exec grep -l hivemill {} ;'",
+"src": "corpus"
+},
+{
+"input": "find . -exec cp hivemill dist ;",
+"mode": "script",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-exec",
+"cp",
+"hivemill",
+"dist",
+";"
+]
+},
+{
+"input": "find . -exec cp hivemill dist ;",
+"mode": "default",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-exec",
+"cp",
+"hivemill",
+"dist",
+";"
+]
+},
+{
+"input": "find . -exec cp hivemill dist ;",
+"mode": "split",
+"src": "corpus",
+"tokens": [
+"find",
+".",
+"-exec",
+"cp",
+"hivemill",
+"dist",
+";"
+]
+},
+{
+"input": "find . -exec cp hivemill dist ;",
+"mode": "quote",
+"quoted": "'find . -exec cp hivemill dist ;'",
+"src": "corpus"
+},
+{
 "input": "cp hivemill dist",
 "mode": "script",
 "src": "corpus",
@@ -158836,7 +159076,7 @@
 "src": "edge"
 }
 ],
-"corpus_commands": 3664,
+"corpus_commands": 3669,
 "edge_inputs": 123,
 "python": "3.13"
 }
