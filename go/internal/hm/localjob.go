@@ -40,7 +40,7 @@ type ciJob struct {
 	Cmd       string
 	LimitS    int
 	// the queue (see sortQueuedCIJobs): judged runs first, in the order they were judged, then the others in the order
-	// their gate passed; an aged job goes ahead of both
+	// their gate passed; aging overrides rank and dependent counts, but merging runs remain first
 	Rank            int
 	Order           time.Time
 	Queued, Started time.Time
