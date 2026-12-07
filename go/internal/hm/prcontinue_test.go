@@ -1223,4 +1223,24 @@ func TestSweepPRsHoldsBranchPRFoundForStaleURL(t *testing.T) {
 	if len(f.did("close")) != 0 {
 		t.Fatalf("closed the branch's PR its re-file's open ask holds: %v", f.calls)
 	}
+	if len(f.calls) != 0 {
+		t.Fatalf("acted on a held branch PR: %v", f.calls)
+	}
+}
+
+// A re-file on its origin's branch that failed before recording the PR it shares holds that PR with its own ask.
+func TestSweepPRsUnrecordedRefileAskHoldsBranchPR(t *testing.T) {
+	r, s, f, out := draftBlocked(t, 3*time.Hour)
+	refile := endedRun("T-0002", Failed, "", 3*time.Hour)
+	refile.Branch = "factory/t-0001"
+	addRefile(t, s, "T-0002", "T-0001")
+	putRuns(t, s, refile)
+	id := addTaskAsk(t, s, "T-0002")
+	r.sweepPRs()
+	if len(f.did("close")) != 0 {
+		t.Fatalf("closed the PR a re-file's ask holds on the shared branch: %v", f.calls)
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("T-0001: kept its PR: open ask #%d on T-0002", id)) {
+		t.Fatalf("log %q", out.String())
+	}
 }

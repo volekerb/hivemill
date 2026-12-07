@@ -357,8 +357,8 @@ type prSweep struct {
 	specGrace time.Duration        // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
 	openAsk   map[string]int64     // task: its oldest open ask, which keeps the PR of its failed run open (a deliberate hold)
 	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
-	prAsk     map[string]askHold   // PR url: the open ask of a task whose run has that PR; a re-file shares its origin's PR
-	prClosed  map[string]time.Time // PR url: when the last ask of a task with that PR closed
+	prAsk     map[string]askHold   // PR url or branch: the open ask of a task with that PR; a re-file shares its origin's PR
+	prClosed  map[string]time.Time // PR url or branch: when the last ask of a task with that PR closed
 	taskPR    map[string]string    // task: its recorded PR url, for a run that has none (as closePR finds it)
 }
 
@@ -398,17 +398,18 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		}
 	}
 	for task := range w.runs {
-		url := w.prOf(task)
-		if url == "" || w.status[task] == "cancelled" { // a cancelled task's PR closes anyway: its ask holds no PR
+		if w.status[task] == "cancelled" { // a cancelled task's PR closes anyway: its ask holds no PR
 			continue
 		}
-		if id := w.openAsk[task]; id != 0 {
-			if h, ok := w.prAsk[url]; !ok || id < h.id {
-				w.prAsk[url] = askHold{task, id}
+		for _, key := range w.prKeys(task) {
+			if id := w.openAsk[task]; id != 0 {
+				if h, ok := w.prAsk[key]; !ok || id < h.id {
+					w.prAsk[key] = askHold{task, id}
+				}
 			}
-		}
-		if at := w.askClosed[task]; at.After(w.prClosed[url]) {
-			w.prClosed[url] = at
+			if at := w.askClosed[task]; at.After(w.prClosed[key]) {
+				w.prClosed[key] = at
+			}
 		}
 	}
 	return w, nil
@@ -491,11 +492,28 @@ func (w *prSweep) hold(task string) askHold {
 	if id := w.openAsk[task]; id != 0 {
 		return askHold{task, id}
 	}
-	if url := w.prOf(task); url != "" {
-		return w.prAsk[url]
+	for _, key := range w.prKeys(task) {
+		if h := w.prAsk[key]; h.id != 0 {
+			return h
+		}
 	}
 	return askHold{}
 }
+
+// prKeys name the PR closePR would close for the task: its url (prOf) and its run's branch, on which closePR looks
+// the PR up when the url is missing or stale, so a re-file that has not recorded the PR it shares still holds it.
+func (w *prSweep) prKeys(task string) []string {
+	var keys []string
+	if url := w.prOf(task); url != "" {
+		keys = append(keys, url)
+	}
+	if run := w.runs[task]; run != nil && run.Branch != "" {
+		keys = append(keys, branchKey(run.Repo, run.Branch))
+	}
+	return keys
+}
+
+func branchKey(repo, branch string) string { return "branch:" + repo + ":" + branch }
 
 // heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records.
 func (w *prSweep) heldPR(task, url string) bool {
@@ -513,8 +531,10 @@ func (w *prSweep) prOf(task string) string {
 // askClosedAt is when the last ask holding the task's PR closed: one on the task, or one on a task sharing its PR.
 func (w *prSweep) askClosedAt(task string) time.Time {
 	at := w.askClosed[task]
-	if url := w.prOf(task); url != "" && w.prClosed[url].After(at) {
-		at = w.prClosed[url]
+	for _, key := range w.prKeys(task) {
+		if w.prClosed[key].After(at) {
+			at = w.prClosed[key]
+		}
 	}
 	return at
 }
@@ -610,7 +630,7 @@ func (r *Runner) sweepPRs() {
 				}
 			}
 		} else {
-			if h := w.hold(id); h.id != 0 && w.prOf(id) != "" && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+			if h := w.hold(id); h.id != 0 && len(w.prKeys(id)) != 0 && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
 				r.printf("%s: kept its PR: open ask #%d on %s holds it from the failed-run sweep\n", id, h.id, h.task)
 			}
 			continue
@@ -749,7 +769,11 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		if readErr != nil {
 			return called, "", readErr
 		}
-		if !fresh.gone(run.Task) || fresh.carried(run.Task) || fresh.heldPR(run.Task, url) {
+		if !fresh.gone(run.Task) || fresh.carried(run.Task) {
+			return called, "", nil
+		}
+		if fresh.heldPR(run.Task, url) {
+			_ = r.Store.SetMeta(prTriedKey+run.Task, nowISO()) // an ask holds the PR found by branch: look again later
 			return called, "", nil
 		}
 	}
