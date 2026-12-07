@@ -346,7 +346,7 @@ To upgrade:
 1. `hivemill drain`, and wait until `--status` shows no active run, or leave runs active, since reconcile resumes them.
 2. `hivemill backup`.
 3. `git pull` in the factory home.
-4. `cd go && go build -o ~/.local/bin/hivemill ./cmd/hivemill`.
+4. `cd go && go build -o ~/.local/bin/hivemill ./cmd/hivemill`. In a home that is a checkout of this repository, also rebuild the worker guard from the home's root ([worker-guard-go.md](worker-guard-go.md#build)); without it the old guard keeps running.
 5. `systemctl --user restart hivemill.service`.
 6. `hivemill init` (it adds the dashboard service where it is missing), then restart the dashboard: `systemctl --user restart hivemill-obs.service`, or on macOS `launchctl kickstart -k gui/$(id -u)/hivemill.obs`.
 7. `hivemill resume`.

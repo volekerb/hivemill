@@ -8,7 +8,7 @@ The guard is Go-only. What it blocks: [worker-guard.md](worker-guard.md). Record
 
 ## Shim
 
-Settings call `sh <home>/roles/hooks/worker-guard <args>`. The shim runs `~/.local/lib/factory/worker-guard` and fails closed: every exit status other than 0 and 2 becomes 2. The binary runs only when it is executable and `worker-guard.stamp` beside it equals the source hash (the tree hash of `HEAD:go`) recorded as the second field of `<home>/run/guard_impl`. A missing or stale binary blocks every call with one line saying to build it.
+Settings call `sh <home>/roles/hooks/worker-guard <args>`. The shim runs `~/.local/lib/factory/worker-guard` and fails closed: every exit status other than 0 and 2 becomes 2. The binary runs only when it is executable and `worker-guard.stamp` beside it equals the source hash (the tree hash of `HEAD:go`) recorded as the second field of `<home>/run/guard_impl`. A missing or stale binary blocks every call with one line saying to build it. Only the builder records the source hash, so after an update of the checkout the old binary keeps running until the builder runs again. A home that is not a checkout of this repository has no shim: its hook runs `hivemill guard`, and there is nothing to build.
 
 ## Build
 

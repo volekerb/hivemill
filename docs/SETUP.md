@@ -30,6 +30,10 @@ Do not install the binary unless `sha256sum` prints `OK`. On ARM, download `herd
 
 ## Install hivemill
 
+**No release ships `hivemill` yet.** The newest release, 0.5.0, holds the old chat-agent pipeline, and the plugin and the script below install the newest release. To run `hivemill` today, build it from source and use any empty directory as its home, as in the [README quickstart](../README.md#quickstart). That works on Linux and macOS and needs no installer.
+
+To have the installer set up a checkout and the services from unreleased source, build it from a checkout and give it `--ref main` (see below).
+
 From Claude Code:
 
 ```
@@ -50,7 +54,7 @@ The script downloads the release's `hivemill-install`, checks its sha256 and cac
 
 The installer runs the steps prereqs, tools, auth, clone, link, services and smoke. It refuses to run as root or inside an agent session. It clones into `FACTORY_HOME` (default `~/factory`) at the newest `vX.Y.Z` tag, builds `hivemill` and `worker-guard` into `<home>/bin`, links them into `~/.local/bin`, installs the skills listed in `kit/skills.json`, and finishes with `hivemill health`.
 
-The installer does not build the binary the worker guard hook runs. Until you do, the hook blocks every tool call of a session. On Linux, build it from your own shell, and again after every update of the checkout:
+A home that is a checkout of this repository, as the installer makes, runs the worker guard through a shim, and the installer does not build the binary it runs. Until you do, the hook blocks every tool call of a session. On Linux, build it from your own shell, and again after every update of the checkout (the builder has no macOS support; there, use a home that is not a checkout):
 
 ```
 cd ~/factory
