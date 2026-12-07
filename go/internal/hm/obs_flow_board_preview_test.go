@@ -22,17 +22,19 @@ func TestObsFlowBoardPreview(t *testing.T) {
 	r, sq := testRunner(t, "")
 	emptyObsTranscripts(t, r)
 	r.Log.Machine = "box-a"
+	tallyExec(t, sq, `INSERT INTO projects(id,name,repo_path,gh_repo) VALUES('demo-app','demo-app','/nonexistent','demo-org/demo-app')`)
+	tallyExec(t, sq, `INSERT INTO goals(id,project_id,title) VALUES('G-401','demo-app','Reliable search and exports')`)
 	for _, task := range []struct{ id, title string }{
 		{"T-401", "Keep search results available while the replacement index warms in the background"},
 		{"T-402", "Verify exported column names remain readable in every supported spreadsheet application"},
 	} {
-		tallyExec(t, sq, `INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES(?,'G-1',?,'spec','in_progress','1. test')`, task.id, task.title)
+		tallyExec(t, sq, `INSERT INTO tasks(id,goal_id,title,spec,status,acceptance) VALUES(?,'G-401',?,'spec','in_progress','1. test')`, task.id, task.title)
 	}
 	now := time.Now().UTC()
 	writeEvents(t, r.Log.Path,
-		ev(now.Add(-30*time.Minute).Format(time.RFC3339), "task.dispatched", "T-401", "G-1", "demo-app", "", "", nil),
-		ev(now.Add(-25*time.Minute).Format(time.RFC3339), "task.dispatched", "T-402", "G-1", "demo-app", "", "", nil),
-		ev(now.Add(-10*time.Minute).Format(time.RFC3339), "gate.passed", "T-402", "G-1", "demo-app", "", "", nil))
+		ev(now.Add(-30*time.Minute).Format(time.RFC3339), "task.dispatched", "T-401", "G-401", "demo-app", "", "", nil),
+		ev(now.Add(-25*time.Minute).Format(time.RFC3339), "task.dispatched", "T-402", "G-401", "demo-app", "", "", nil),
+		ev(now.Add(-10*time.Minute).Format(time.RFC3339), "gate.passed", "T-402", "G-401", "demo-app", "", "", nil))
 	board, err := r.ObsHandler()
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +60,9 @@ func TestObsFlowBoardPreview(t *testing.T) {
 			code, body := obsGet(t, page.handler, page.path+"theme="+theme+"&live=off")
 			if code != 200 {
 				t.Fatalf("%s: %d", page.name, code)
+			}
+			if strings.HasPrefix(page.name, "board-") && !strings.Contains(body, "Keep search results available while the replacement index warms in the background") {
+				t.Fatalf("%s: synthetic long task title was not rendered", page.name)
 			}
 			if err := os.WriteFile(filepath.Join(dir, page.name+"-"+theme+".html"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
