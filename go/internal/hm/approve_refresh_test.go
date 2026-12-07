@@ -180,3 +180,21 @@ func TestUnapprovedHeldRunNotRefreshed(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovedHeldRunRefreshLimitAsksAgain(t *testing.T) {
+	c := newLimitHold(t)
+	c.answer(t, "owner", "approved, merge")
+	c.mainCommit(t, "zz-main.md", "main moved\n")
+	c.r.checkHeld(c.run)
+	c.run.Refreshes = 4 // merge_refresh_max
+	c.r.Merge(c.run)
+	if c.run.State != Held || !strings.HasPrefix(c.run.MergeHold, "refresh limit reached") || c.run.HeldApproval != nil || c.originHead(t) != c.approved {
+		t.Fatalf("state %s, hold %q, origin %s", c.run.State, c.run.MergeHold, c.originHead(t))
+	}
+	if a, _ := c.s.Ask(c.ask); !strings.HasPrefix(a.Ref, "superseded:") {
+		t.Fatalf("old approval still stands: %+v", a)
+	}
+	if fresh := openAsk(t, c.s); !strings.Contains(fresh.Question, c.run.MergeHold) {
+		t.Fatalf("fresh question %+v for hold %q", fresh, c.run.MergeHold)
+	}
+}
