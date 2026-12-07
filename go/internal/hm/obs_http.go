@@ -129,10 +129,16 @@ func (s *obsServer) coreName() string {
 }
 
 func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
+	o, _, srcs, err := s.loadModels(f, false)
+	return o, srcs, err
+}
+
+// loadModels shares one event and usage read between a filtered page and its factory summary.
+func (s *obsServer) loadModels(f ObsFilter, withSummary bool) (*Obs, *Obs, []ObsSource, error) {
 	srcs := s.r.ObsSources(true)
 	evs, sources, err := loadObs(srcs)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	me := s.r.Machine()
 	usage, read := s.usages(obsUsageIDs(evs, me))
@@ -145,7 +151,12 @@ func (s *obsServer) load(f ObsFilter) (*Obs, []ObsSource, error) {
 			listed = append(listed, src)
 		}
 	}
-	return o, listed, nil
+	full := o
+	if withSummary && f != (ObsFilter{}) {
+		full = BuildObs(evs, ObsFilter{}, me, usage, o.Now)
+		full.UsageRead, full.Machines = read, o.Machines
+	}
+	return o, full, listed, nil
 }
 
 // ObsHandler is the page. It answers GET and HEAD only, and only for a loopback Host (no DNS rebinding).
@@ -310,6 +321,8 @@ type obsPage struct {
 	NotFound   string
 	LoadErr    string // a failed load: the message the plain-text 500 used to carry
 	obs        *Obs
+	snapshot   *Summary // one immutable summary shared by this page and its shell
+	reload     bool     // GET-only request to refresh an eligible cached snapshot
 	path       string
 }
 
@@ -596,6 +609,7 @@ func renderObs(w http.ResponseWriter, req *http.Request, t *template.Template, p
 	if req.Method == http.MethodHead {
 		return
 	}
+	p.includeRead(parseTS(p.UsageRead.At))
 	if p.AsOf.IsZero() {
 		p.AsOf = time.Now()
 	}
@@ -704,7 +718,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		writeFactories(w, s.hub.Factories(req.Context(), sum), s.now())
 		return
 	}
-	q := req.URL.Query()
+	q := obsReadingQuery(req)
 	f := ObsFilter{Machine: q.Get("machine"), Harness: q.Get("harness")}
 	days, _ := strconv.Atoi(q.Get("days"))
 	if days <= 0 || days > 3650 {
@@ -714,7 +728,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if rangePage(req.URL.Path) && rangeErr == nil && rng.Custom() {
 		days = rng.days()
 	}
-	o, srcs, err := s.load(f)
+	o, full, srcs, err := s.loadModels(f, !strings.HasPrefix(req.URL.Path, "/api/"))
 	if err != nil {
 		s.loadFail(w, req, err)
 		return
@@ -727,6 +741,9 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		HasHub: s.hub != nil, Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
+	}
+	if !strings.HasPrefix(req.URL.Path, "/api/") {
+		p.snapshot = s.summaryFromReload(full, srcs, obsReloadRequested(req))
 	}
 	p.Range = rng
 	if rangePage(req.URL.Path) {
@@ -764,7 +781,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			p.Kind, p.NotFound, code = "missing", "no page /all (set obs_peers to list other factories)", http.StatusNotFound
 			break
 		}
-		sum, err := s.summary()
+		sum, err := s.pageSummary(p)
 		if err != nil {
 			s.loadFail(w, req, err)
 			return
@@ -808,13 +825,14 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	case "/board":
 		p.Kind, p.Section, p.Title = "board", "board", "Board"
-		p.BoardPg = s.board(o, p.PFilter)
+		p.BoardPg = s.boardReload(o, p.PFilter, obsReloadRequested(req))
+		p.includeRead(p.BoardPg.Now, p.BoardPg.readAt)
 		if key := q.Get("t"); key != "" {
 			p.Panel = s.boardPanel(o, key)
 		}
 	case "/limits":
 		p.Kind, p.Section, p.Title = "limits", "limits", "Limits"
-		sum, _ := s.summary() // without it the settings still list; only the readings are missing
+		sum, _ := s.pageSummary(p) // without it the settings still list; only the readings are missing
 		p.LimitsPg = s.limits(sum)
 	case "/machines", "/api/obs/machines":
 		p.Kind, p.Section, p.Title = "machines", "machines", "Machines"
@@ -837,7 +855,7 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if (req.URL.Path == "/" || req.URL.Path == "/now") && f == (ObsFilter{}) {
-			p.Head = nowTop(s.summaryFrom(o, srcs), p.PFilter) // the page's own load: home and the rail then find it cached
+			p.Head = nowTop(p.snapshot, p.PFilter) // the page's own load: home and the rail then find it cached
 		}
 		for _, src := range srcs {
 			p.Sources = append(p.Sources, sourceLine{ObsSource: src, Last: o.LastSeen[src.Machine]})

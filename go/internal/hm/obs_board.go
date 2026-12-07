@@ -58,6 +58,7 @@ type Board struct {
 	Projects []string      `json:"projects"`
 	Columns  []BoardColumn `json:"columns"`
 	Done     BoardDone     `json:"done"`
+	readAt   time.Time     // oldest additional cached reading included in the board
 }
 
 const boardCards = 30
@@ -112,10 +113,12 @@ func (s *obsServer) dispatchBlock() string {
 }
 
 // board is the cached board of one project filter: one build serves every client for summaryTTL.
-func (s *obsServer) board(o *Obs, project string) *Board {
+func (s *obsServer) board(o *Obs, project string) *Board { return s.boardReload(o, project, false) }
+
+func (s *obsServer) boardReload(o *Obs, project string, reload bool) *Board {
 	s.boardMu.Lock()
 	defer s.boardMu.Unlock()
-	if b := s.boards[project]; b != nil && s.now().Sub(b.Now) < summaryTTL && s.now().After(b.Now.Add(-time.Second)) {
+	if b := s.boards[project]; b != nil && s.now().Sub(b.Now) < summaryTTL && s.now().After(b.Now.Add(-time.Second)) && (!reload || s.now().Sub(b.Now) < obsReloadMin) {
 		return b
 	}
 	b := s.buildBoard(o, project)
@@ -239,7 +242,9 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 	if ready, blocked, err := r.Queue(csv(r.Store.Cfg("projects"))); err == nil {
 		readyCause := "Ready, waiting for a free session"
 		if len(ready) > 0 {
-			if why := s.dispatchBlock(); why != "" {
+			why := s.dispatchBlock()
+			b.readAt = s.capsAt
+			if why != "" {
 				readyCause = "Ready, dispatch held: " + truncate(why, 60)
 			}
 		}
