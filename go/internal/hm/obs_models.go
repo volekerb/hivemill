@@ -107,13 +107,15 @@ func (s *obsServer) models(o *Obs) *modelsView {
 }
 
 func (s *obsServer) getModels(w http.ResponseWriter, req *http.Request, cv *consoleView) {
-	o, _, err := s.load(ObsFilter{})
+	o, srcs, err := s.load(ObsFilter{})
 	if err != nil {
 		s.loadFail(w, req, err)
 		return
 	}
 	cv.Tab, cv.Models = "models", s.models(o)
-	p := s.consoleShell(w, req, "Models", cv)
+	sum := s.summaryFromReload(o, srcs, obsReloadRequested(req))
+	p := s.consoleShell(w, req, "Models", cv, sum)
+	p.includeRead(o.Now)
 	p.UsageRead = o.UsageRead
 	renderObs(w, req, s.tmpl, p, http.StatusOK)
 }

@@ -241,7 +241,7 @@ func (s *obsServer) machineNames() (me string, listed []string, setUp map[string
 }
 
 // settingsMachines builds the page. entered and errs re-show a failed capacity or label form.
-func (s *obsServer) settingsMachines(entered, errs map[string]string) *setMachines {
+func (s *obsServer) settingsMachines(sum *Summary, entered, errs map[string]string) *setMachines {
 	st := s.r.Store
 	me, listed, setUp, order := s.machineNames()
 	v := &setMachines{Placement: len(listed) > 0, List: st.Cfg("session_machines")}
@@ -257,7 +257,7 @@ func (s *obsServer) settingsMachines(entered, errs map[string]string) *setMachin
 		v.Cap = append(v.Cap, row)
 	}
 	readings := map[string]SummaryMachine{}
-	if sum, err := s.summary(); err == nil && sum != nil {
+	if sum != nil {
 		for _, m := range sum.Machines {
 			readings[m.Name] = m
 		}
@@ -360,9 +360,10 @@ func (s *obsServer) settingsMachines(entered, errs map[string]string) *setMachin
 // machinesConsole is the GET of /settings/machines.
 func (s *obsServer) machinesConsole(w http.ResponseWriter, req *http.Request, cv *consoleView) {
 	cv.Tab = "machines"
-	cv.Machines = s.settingsMachines(nil, nil)
+	sum, _ := s.summaryReload(obsReloadRequested(req))
+	cv.Machines = s.settingsMachines(sum, nil, nil)
 	cv.Saved = savedLine(req.URL.Query().Get("saved"))
-	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: machines", cv), http.StatusOK)
+	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: machines", cv, sum), http.StatusOK)
 }
 
 // postMachines is the POST of /settings/machines: op cap, label, list or unlist.
@@ -382,7 +383,8 @@ func (s *obsServer) postMachines(w http.ResponseWriter, req *http.Request, sess 
 
 func (s *obsServer) machinesFailed(w http.ResponseWriter, req *http.Request, sess string, entered, errs map[string]string) {
 	cv := &consoleView{Tab: "machines", Signed: true, CSRF: csrfToken(sess)}
-	cv.Machines = s.settingsMachines(entered, errs)
+	sum, _ := s.summary() // validation keeps its entered values and never forces a POST refresh
+	cv.Machines = s.settingsMachines(sum, entered, errs)
 	for _, r := range cv.Machines.Cap {
 		if r.Err != "" {
 			cv.Errs = append(cv.Errs, consoleRow{Key: r.Key, Name: r.Name, Err: r.Err})
@@ -393,7 +395,7 @@ func (s *obsServer) machinesFailed(w http.ResponseWriter, req *http.Request, ses
 			cv.Errs = append(cv.Errs, consoleRow{Key: m.Label.Key, Name: "Label of " + m.Name, Err: m.Label.Err})
 		}
 	}
-	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: machines", cv), http.StatusUnprocessableEntity)
+	renderObs(w, req, s.tmpl, s.consoleShell(w, req, "Settings: machines", cv, sum), http.StatusUnprocessableEntity)
 }
 
 // postMachineCap saves the capacity form: all or nothing, each change audited.
@@ -447,7 +449,7 @@ func (s *obsServer) postMachineCap(w http.ResponseWriter, req *http.Request, ses
 		s.consoleAudit(req, c.key, c.old, c.val)
 		saved++
 	}
-	http.Redirect(w, req, "/settings/machines?saved="+strconv.Itoa(saved)+"#cap-h", http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved="+strconv.Itoa(saved)+"#cap-h")
 }
 
 // registered reports whether m is a machine of the page.
@@ -472,7 +474,7 @@ func (s *obsServer) postMachineLabel(w http.ResponseWriter, req *http.Request, s
 	v := strings.TrimSpace(req.PostForm.Get("label"))
 	old := strings.TrimSpace(s.r.Store.Cfg(key))
 	if v == old {
-		http.Redirect(w, req, "/settings/machines?saved=0", http.StatusSeeOther)
+		settingsRedirect(w, req, "/settings/machines?saved=0")
 		return
 	}
 	if err := checkMachineLabel(v); err != nil {
@@ -484,7 +486,7 @@ func (s *obsServer) postMachineLabel(w http.ResponseWriter, req *http.Request, s
 		return
 	}
 	s.consoleAudit(req, key, old, v)
-	http.Redirect(w, req, "/settings/machines?saved=1", http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved=1")
 }
 
 // postMachineList adds a set-up machine to session_machines or takes one out. session_machines is owner-reserved, so
@@ -550,5 +552,5 @@ func (s *obsServer) postMachineList(w http.ResponseWriter, req *http.Request, se
 		return
 	}
 	s.consoleAudit(req, "session_machines", old, val)
-	http.Redirect(w, req, "/settings/machines?saved=1#"+url.PathEscape("mach-h"), http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/machines?saved=1#"+url.PathEscape("mach-h"))
 }

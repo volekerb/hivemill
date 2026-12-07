@@ -1,4 +1,4 @@
-// Command ci-pre-push-public-text is the Go port of ci/pre_push_public_text.py (the git pre-push hook body); the logic
+// Command ci-pre-push-public-text is the git pre-push hook body (it replaced the retired Python pre-push script); the logic
 // lives in factory/go/internal/guard. This main owns the one thing the guard package must not import: sqlite.
 package main
 

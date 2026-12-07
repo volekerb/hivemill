@@ -22,7 +22,7 @@ detection reuses the ast diff of `ci/affected.py`; an unparsable `bin/factory` o
 counts as sensitive (fail closed). Both files are sensitive paths themselves.
 
 **The PR cannot edit its own tier.** `bin/factory` loads `ci/risk_tier.py` and `ci/tier_rules.json` from the main checkout
-(`$FACTORY_HOME`), never from the PR tree, the same way it loads `ci/public_text_guard.py`.
+(`$FACTORY_HOME`), never from the PR tree, the same way it runs the public-text guard (`go/cmd/ci-public-text-guard`).
 
 ## Commands
 

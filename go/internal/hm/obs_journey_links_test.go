@@ -42,7 +42,7 @@ func TestObsJourneyQuestionLinksReachTheExactInboxRow(t *testing.T) {
 
 func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 	const pr = "https://github.com/demo/app/pull/42"
-	sum := Summary{API: ObsAPI, Runner: RunnerInfo{Label: "Workshop"}, NeedsCount: 2, NeedsYou: []Need{
+	sum := Summary{API: ObsAPI, Runner: RunnerInfo{ID: "r-workshop", Label: "Workshop"}, NeedsCount: 2, NeedsYou: []Need{
 		{Kind: "question", Ask: 42, Href: "/#ask-42", PR: pr, Act: true},
 		{Kind: "failed", Task: "T-2", Key: "box-a/T-2", Href: "/task?k=box-a%2FT-2", PR: pr},
 		{Kind: "held", Task: "T-3", Key: "box-a/T-3", Href: pr, PR: pr, Act: true},
@@ -56,25 +56,28 @@ func TestObsJourneyHubLabelsMatchTheirDestinations(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(sum)
 	}))
 	t.Cleanup(peer.Close)
-	h, err := HubHandler(NewHub([]string{peer.URL}), false)
+	hub := NewHub([]string{peer.URL})
+	h, err := HubHandler(hub, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = obsGet(t, h, "/all") // the page never waits for a peer: it asks in the background
+	hub.wait()
 	code, body := obsGet(t, h, "/all")
 	if code != http.StatusOK {
 		t.Fatalf("hub status %d", code)
 	}
 	for _, want := range []string{
-		`<td><a href="` + peer.URL + `/#ask-42">question</a> · <a href="` + pr + `" rel="noreferrer">PR</a></td>`,
-		`<td><a href="` + peer.URL + `/task?k=box-a%2FT-2">trace</a> · <a href="` + pr + `" rel="noreferrer">PR</a></td>`,
-		`<td><a href="` + pr + `">PR</a></td>`,
-		`<td><a href="` + peer.URL + `/">factory</a></td>`,
+		`<a class="btn" href="` + peer.URL + `/#ask-42">Open question</a><a href="` + pr + `" rel="noreferrer">Open PR</a>`,
+		`<a class="btn" href="` + peer.URL + `/task?k=box-a%2FT-2">Open task</a><a href="` + pr + `" rel="noreferrer">Open PR</a>`,
+		`<a class="btn" href="` + pr + `">Open PR</a>`,
+		`<a class="btn" href="` + peer.URL + `/">Open factory</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("hub action missing %s", want)
 		}
 	}
-	for _, wrong := range []string{`/#ask-42">PR</a>`, `/task?k=box-a%2FT-2">PR</a>`} {
+	for _, wrong := range []string{`/#ask-42">Open PR</a>`, `/task?k=box-a%2FT-2">Open PR</a>`} {
 		if strings.Contains(body, wrong) {
 			t.Errorf("hub labels a local action as a PR: %s", wrong)
 		}
@@ -87,7 +90,7 @@ func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := c.login()
-	const link = `<a href="http://192.0.2.9:7461/all">All factories</a>`
+	const link = `<a href="http://192.0.2.9:7461/all?theme=auto">All factories</a>`
 	for _, token := range []string{"", sess} {
 		for _, path := range []string{"/settings/limits", "/settings/agents", "/settings/projects", "/settings/search?q=machine", "/settings/audit"} {
 			w := c.do(http.MethodGet, path, nil, token, nil)
@@ -100,7 +103,7 @@ func TestObsJourneySpokeSettingsKeepTheHubReturn(t *testing.T) {
 	// on the factory's non-settings pages.
 	c.h.(*obsServer).hub = NewHub(nil)
 	w := c.do(http.MethodGet, "/settings/limits", nil, sess, nil)
-	if !strings.Contains(w.Body.String(), `<a href="/all">All factories</a>`) || strings.Contains(w.Body.String(), link) {
+	if !strings.Contains(w.Body.String(), `<a href="/all?theme=auto">All factories</a>`) || strings.Contains(w.Body.String(), link) {
 		t.Fatal("settings did not prefer this factory's own hub")
 	}
 }

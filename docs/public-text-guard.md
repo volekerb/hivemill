@@ -69,7 +69,7 @@ Owner terms (owner name, handle, host names, private project names, real email) 
 
 | id | matches |
 |---|---|
-| home-path, rfc1918, email, github-token, github-pat, anthropic-key, aws-access-key-id, private-key | `scrub_scan.GENERIC` (see [scrub-scan.md](scrub-scan.md)) |
+| home-path, rfc1918, email, github-token, github-pat, anthropic-key, aws-access-key-id, private-key | the generic patterns of `ci-scrub-scan` (see [scrub-scan.md](scrub-scan.md)) |
 | owner-term | a line from the terms file, case-insensitive |
 | ipv4 | any dotted IPv4 except 127/8, 0.0.0.0, 255.255.255.255 and the documentation ranges 192.0.2/24, 198.51.100/24, 203.0.113/24; covers 10/8, 172.16/12, 100.64/10, 169.254/16 and public addresses; not part of a longer dotted number |
 | private-host | a host name ending in `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net` |
@@ -77,7 +77,7 @@ Owner terms (owner name, handle, host names, private project names, real email) 
 ## Allowed by design
 
 Factory ids (`M8698`, `T-0515`, `G-021`, `L-048`), `PR #309`, three-part versions (`1.2.3`), `example.com` addresses and
-GitHub noreply addresses, and the placeholder homes of scrub_scan (`/home/user/`, `/home/runner/`). Files such as
+GitHub noreply addresses, and the placeholder homes of `ci-scrub-scan` (`/home/user/`, `/home/runner/`). Files such as
 `settings.local.json` do not match `private-host`.
 
 ## Residual risk

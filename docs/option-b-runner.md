@@ -173,6 +173,22 @@ hivemill upstream status T-0042
 - ssh runs in batch mode, so the key and host key must already be set up. The factory runner needs a `hivemill` that has `upstream`.
 - A filing receipt must name exactly one new task under the configured goal. Ambiguous replies or a different goal are not recorded as success. If `add` fails without a clear refusal, the task may exist: check the factory runner before filing again. There is no automatic retry or exactly-once guarantee after a lost SSH response.
 
+### Limiting the key: `upstream serve`
+
+On the factory runner, give the filing runner's key a forced command in `authorized_keys`:
+
+```
+command="hivemill upstream serve",restrict ssh-ed25519 KEY
+```
+
+- `upstream serve` reads `SSH_ORIGINAL_COMMAND` and runs it only when it is byte for byte what `upstream add` or `upstream status` sends: `task add` with those flags alone (the spec on stdin) or `task show T-NNNN`. No shell reads the command. Anything else, an interactive login included, exits non-zero with one line on stderr.
+- The forced command limits what the key can call, not what a filed task can do: the factory runner runs the `cmd:` proofs and the spec of a filing. Give the key only to a runner you trust to run code there.
+- The key can file into any active goal and show any task (`upstream_goal` is the filer's own setting), and `data.from` is what the filer says it is. The spec on stdin has no size limit.
+- The FACTORY_HOME in the filer's `config upstream` must be spelled exactly as the serving one: `FACTORY_HOME` of the forced command, else `~/factory`. For another home, use `command="FACTORY_HOME=/path/to/factory-home hivemill upstream serve"`.
+- sshd starts the forced command with a short `PATH`, often without `~/.local/bin`. If `upstream add` is refused with exit 127, give the binary's absolute path: `command="/path/to/hivemill upstream serve"`.
+- The key must be on the machine that holds the factory database: a worker that forwards to a coordinator drops `SSH_ORIGINAL_COMMAND`, and every call is refused.
+- The two runners must agree on the form of the command, so update both when it changes.
+
 ## Running it
 
 ```
@@ -180,6 +196,7 @@ hivemill task lint T-1234           # spec gate
 hivemill run T-1234                 # start one task (or advance it when it already runs)
 hivemill run                        # one pass: advance every run, revert check, start ready tasks (config projects)
 hivemill run status                 # one line per run
+hivemill run status --peers         # what other runners have open (below); --json for JSON
 hivemill run stop T-1234            # close its terminals, back to todo
 hivemill task retry T-1234          # start a failed or stopped run again, on its branch and PR
 hivemill gate T-1234                # run the gate checks now, print them
@@ -203,6 +220,12 @@ An answer to an owner question given from inside a Claude Code session without `
 
 Agents other than the director, the boss and the planner may only run `task lint`, `task list`, `task show`, `report` and `health` (the planner: see [hivemill-planner.md](hivemill-planner.md)), and a task session `pr create|ready` for its own task; hooks identify their session by `FACTORY_AGENT`. Each pass makes at most one gh read per active run.
 
+### Other runners
+
+`hivemill run status --peers [--json]` shows what the runners listed in `obs_peers` have open, so the planner can check there before asking the owner. A peer that never answered is `Factory N`, the Nth `obs_peers` entry. For each peer it prints the label, reachable or the error, the run counts, the planner state with its pending wake reasons, and the open questions, held, failed and stuck rows with their text. It only reads the peer's `/api/obs/v1/summary` and changes nothing on either side.
+
+It needs the other runner's obs page reachable from this machine, with `obs_peers` set to its URL. Opening an obs port between machines, or a tunnel, is an owner decision. With no peer configured or reachable the command just says so.
+
 ## Standalone install (no old factory CLI)
 
 The runner needs neither the Python `factory` CLI nor a repo checkout:
@@ -216,6 +239,8 @@ hivemill task add --goal G-001 --title '...' --spec-file spec.md --acceptance-fi
 hivemill config projects www         # only now does a plain pass dispatch from it
 ```
 
+Numbers from the standalone pilot: [pilot-results.md](pilot-results.md).
+
 - `init` creates `db/factory.db` with the tables the runner reads and writes (`projects`, `goals`, `tasks`, `config`, `agents`, `verdicts`, `events`, `owner_alert_feed`, with the factory schema's columns) and the `hm_*` tables, plus `state/hivemill/*`, `worktrees` and `logs`. Every statement is `CREATE ... IF NOT EXISTS`: on a factory home it changes nothing, and it never sets `user_version`. Run it again at any time.
 - The role prompts, settings templates, the launchd plists and the obs unit are built into the binary (`go/internal/hm/assets`, a copy of `roles/hivemill/*`, `launchd/hivemill.*.plist.in` and `systemd/hivemill-obs.service`). A home that has its own `roles/hivemill/<file>` (a repo checkout) uses that file. After changing one of the repo files, run `cd go && go generate ./internal/hm`; `TestAssetsMatchTheRepo` fails until the copy matches.
 - `task add` runs the spec gate and refuses criteria that fail it, printing why. `--draft` stores the task as status `draft` instead: it is never dispatched, and its criteria may still fail. `task update` re-runs the spec gate whenever it changes the criteria or the status of a task that can be dispatched, so promoting a draft (`--status todo`) needs passing criteria. `task cancel` and `task update --status` refuse a task with an active run (`hivemill run stop` first).
@@ -226,7 +251,7 @@ hivemill config projects www         # only now does a plain pass dispatch from 
 - **Worker guard.** The settings run `sh <home>/roles/hooks/worker-guard --role R` on every tool call. A repo checkout has that shim and renders exactly as before. For a home without it, the hook is `hivemill guard --home <home> --role R` (wrapped so that any exit but 0 or 2, a missing binary included, blocks): the Go worker guard in-process (`guard.HookMain`, the same code as `go/cmd/worker-guard`), with the home added to the guard's live homes, so its `run/`, `roles/hooks`, `bin/`, `go/` and DB stay protected even when `~/.config/factory/live_home` names another home. No rule is relaxed. The two decisions the Go guard hands to the Python hook (an archive member list, a DB value the export lacks) block, since a standalone home has no Python hook.
 - **Guard export.** The guard decides a coder's push pin, own goal, test sandbox and public-text config from `run/guard-export.json` and blocks when it is missing or older than 15 minutes. In every home, factory checkout or standalone, the daemon writes it at start and every minute, and every runner pass and session start writes it too. A run that continues an older task's branch has `FACTORY_PUSH_TASK=t-N` in its session environment, which only the runner sets: the push pin then allows `HEAD:factory/t-N` in place of the session's own branch. `hivemill guard export` (owner, director or boss) writes it on demand. If the daemon stops for 15 minutes, sessions are blocked until it runs again.
 - **Workspace trust.** Sessions run in `<home>/worktrees/...` with `--add-dir <home>`; a folder Claude Code does not trust shows the "trust this folder?" prompt and the session would wait there. Claude Code has no documented command or flag that grants trust, so `init` only reads `~/.claude.json` and prints, for an untrusted home or worktree root, what the owner runs once: `cd <home> && claude`, accept, quit (and the same in `<home>/worktrees`). While a session starts, the runner reads its screen (`hc read`); at the trust prompt it closes the terminal and fails the start with that instruction instead of waiting 90 s. Nothing in hivemill answers the prompt.
-- **Pre-push hook.** Each task clone gets `hivemill check public-text --home <home>`, the Go port of `ci/pre_push_public_text.py` (same arguments, stdin and exit codes).
+- **Pre-push hook.** Each task clone gets `hivemill check public-text --home <home>`, the Go pre-push public-text check, the same as `ci-pre-push-public-text` (same arguments, stdin and exit codes).
 - **Tests.** The gate's tests check runs the project's gate command (`project add --gate CMD`, with `gate_timeout_s`) in the clone when it has one; else, in a repo with `ci/affected.py`, `hivemill affected --base origin/<base> --quick --run` (the Go port of `ci/affected.py`); else it is n/a. A `test:` proof that contains a space is a shell command run in the clone and passes on exit 0, so a non-Python project names its own command: `test:pnpm --filter web test`, `test:go test ./internal/x`. Without a space it is Python unittest as before (`test:tests/test_x.py`, `test:tests.test_x.T.test_y`). `cmd:<command> => <expect>` works for any project (`=> exit 0`, `=> empty`, a count, or text the output contains).
 - **Tier rules.** The gate's tier and the merge decision use, first found: the project's rules file (`hivemill project profile ID --tier-rules /abs/file`), the home's `ci/tier_rules.json`, the built-in copy of the repo's `ci/tier_rules.json`. `hivemill project profile ID --sensitive GLOB...` replaces `sensitive_paths` for that project (`--clear` drops both). A file that exists but does not load leaves the tier undecided (the owner merges), never a silent fallback. The session model (`Risk`) still reads the home's file only.
 - `hivemill config model|risk_model` refuses anything but a `claude-*` id, and every Fable model.

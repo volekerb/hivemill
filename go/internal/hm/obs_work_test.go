@@ -150,7 +150,7 @@ func TestWorkPagesEmptyStatesNameTheNextStep(t *testing.T) {
 	r.Log.Machine = "box-a"
 	now := time.Now()
 	_, body, _ := workGet(t, r, "/tasks", now)
-	if !strings.Contains(body, "No task yet") || !strings.Contains(body, "hivemill task add") {
+	if !strings.Contains(body, "No task yet") || !strings.Contains(body, "Open setup guide") {
 		t.Fatalf("empty /tasks:\n%s", body)
 	}
 	_, body, _ = workGet(t, r, "/goals", now)

@@ -271,7 +271,8 @@ type consoleChange struct {
 
 // consoleView is the model of a /settings page.
 type consoleView struct {
-	Tab        string // limits | projects | audit | login
+	Navigation settingsNavigation // navigation-only context for forms and confirmations
+	Tab        string             // limits | projects | audit | login
 	Signed     bool
 	CSRF       string
 	Saved      string // the line after a successful save
@@ -295,7 +296,7 @@ type consoleView struct {
 // Tabs are the console's own screens.
 func (c *consoleView) Tabs() [][2]string {
 	return [][2]string{{"limits", "Limits"}, {"projects", "Projects"}, {"agents", "Agents"}, {"models", "Models"}, {"review", "Review bot"},
-		{"machines", "Machines & environments"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
+		{"machines", "Machines"}, {"skills", "Skills & plugins"}, {"mcp", "Connectors / MCP"}, {"guardrails", "Guardrails"},
 		{"keys", "API keys & secrets"}, {"notifications", "Notifications"}, {"audit", "Audit"}}
 }
 
@@ -323,14 +324,28 @@ func (s *obsServer) consoleAudit(req *http.Request, what, old, val string) {
 }
 
 // consoleShell is the shell around a /settings page.
-func (s *obsServer) consoleShell(w http.ResponseWriter, req *http.Request, title string, cv *consoleView) *obsPage {
-	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), Me: s.r.Machine(), path: req.URL.Path,
-		Section: "settings", Kind: "settings", Title: title, Sel: req.URL.Query(), HasHub: s.hub != nil, Console: cv,
+func (s *obsServer) consoleShell(w http.ResponseWriter, req *http.Request, title string, cv *consoleView, snapshot ...*Summary) *obsPage {
+	p := &obsPage{Days: 30, Now: s.now().Format("2006-01-02 15:04 MST"), AsOf: s.now(), Me: s.r.Machine(), path: req.URL.Path,
+		Section: "settings", Kind: "settings", Title: title, Sel: obsReadingQuery(req), reload: obsReloadRequested(req), HasHub: s.hub != nil, Console: cv,
 		Label: strings.TrimSpace(s.r.Store.Cfg("obs_label"))}
+	if len(snapshot) > 0 {
+		p.snapshot, p.snapshotRead = snapshot[0], true
+	}
 	if hu := strings.TrimSpace(s.r.Store.Cfg("obs_hub_url")); !p.HasHub && (strings.HasPrefix(hu, "http://") || strings.HasPrefix(hu, "https://")) {
 		p.HubURL = strings.TrimRight(hu, "/") + "/all"
 	}
 	p.Theme = pageTheme(w, req)
+	// Reading context only: settings editors remain factory-wide.
+	p.setNavigationContext(req.URL.Query())
+	if cv != nil {
+		cv.Navigation = settingsNavigationFrom(req.URL.Query())
+		if cv.Navigation.values.Get("theme") == "" && p.Theme != "" {
+			cv.Navigation.values.Set("theme", p.Theme)
+		}
+		if cv.Ext != nil {
+			cv.Ext.Navigation = cv.Navigation
+		}
+	}
 	if ids, err := s.r.Store.ProjectIDs(); err == nil {
 		p.Projects = ids
 	}
@@ -386,7 +401,7 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 		case "/settings/logout":
 			endSession(s.consoleDir(), sess)
 			setSessionCookies(w, req, "", -1)
-			http.Redirect(w, req, "/settings/limits", http.StatusSeeOther)
+			settingsRedirect(w, req, "/settings/limits")
 		default:
 			if strings.HasPrefix(path, "/act/") {
 				http.Error(w, "no such action", http.StatusNotFound)
@@ -399,7 +414,7 @@ func (s *obsServer) console(w http.ResponseWriter, req *http.Request) {
 	}
 	switch path {
 	case "/settings", "/settings/":
-		http.Redirect(w, req, "/settings/limits", http.StatusSeeOther)
+		settingsRedirect(w, req, "/settings/limits")
 		return
 	case "/settings/login":
 		if req.Method != http.MethodGet { // a HEAD (a link preview) must not use up the one-time link
@@ -573,6 +588,9 @@ func (s *obsServer) consoleGroups(entered map[string]string, errs map[string]str
 		}
 		own.Rows = append(own.Rows, row)
 	}
+	// Lead with the groups this editor can change. Keep the reference groups and
+	// their anchors available without making them the first editing experience.
+	sort.SliceStable(out, func(i, j int) bool { return !out[i].Reserved && out[j].Reserved })
 	return append(out, own)
 }
 
@@ -644,7 +662,7 @@ func (s *obsServer) postLimits(w http.ResponseWriter, req *http.Request, sess st
 	if g := req.PostForm.Get("group"); g != "" && !strings.ContainsAny(g, "/?#&") {
 		target += "#lim-" + url.PathEscape(g)
 	}
-	http.Redirect(w, req, target, http.StatusSeeOther)
+	settingsRedirect(w, req, target)
 }
 
 // consoleProjects are the registered projects, each with whether `hivemill run` picks from it (config projects),
@@ -716,7 +734,7 @@ func (s *obsServer) postProjects(w http.ResponseWriter, req *http.Request, sess 
 		s.consoleAudit(req, "projects", old, val)
 		saved = 1
 	}
-	http.Redirect(w, req, "/settings/projects?saved="+strconv.Itoa(saved), http.StatusSeeOther)
+	settingsRedirect(w, req, "/settings/projects?saved="+strconv.Itoa(saved))
 }
 
 // consoleChanges are the newest console.change events, newest first. A secret key never shows a value, even if an

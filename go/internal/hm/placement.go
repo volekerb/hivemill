@@ -232,7 +232,7 @@ func (r *Runner) activeByMachine(core string) map[string]int {
 // is still open. "" is the local core (a run on the core's own name counts there).
 func (r *Runner) activeRuns(core string) map[string][]string {
 	load := map[string][]string{}
-	runs, _ := r.Store.Runs()
+	runs, _ := r.openRuns()
 	list, listed := Terminals(r.Tools)
 	for _, x := range runs {
 		// without a listing, an unfinished run counts and a held one (hold closed its session) does not
@@ -247,6 +247,14 @@ func (r *Runner) activeRuns(core string) map[string][]string {
 		load[m] = append(load[m], x.Task)
 	}
 	return load
+}
+
+// openRuns is every run that may still hold a session: SQLite.OpenRuns, or all of Store.Runs on another store.
+func (r *Runner) openRuns() ([]Run, error) {
+	if sq, err := r.sq(); err == nil {
+		return sq.OpenRuns()
+	}
+	return r.Store.Runs()
 }
 
 func mbText(mb int) string {

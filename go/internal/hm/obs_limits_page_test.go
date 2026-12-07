@@ -29,7 +29,7 @@ func TestObsLimitsPageListsEveryGroupReadOnly(t *testing.T) {
 		t.Errorf("%d setting rows, want every setting of the build", n)
 	}
 	for _, want := range []string{"This page is read-only.", `<th scope="col" class="c-cmd">To change it</th>`,
-		`<a href="/limits" class="on" aria-current="page">Limits</a>`} {
+		`<a href="/settings/limits" class="on" aria-current="page">Settings</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -38,8 +38,8 @@ func TestObsLimitsPageListsEveryGroupReadOnly(t *testing.T) {
 	if m := regexp.MustCompile(`(?i)<(form|input|select|button|textarea)\b`).FindString(body); m != "" {
 		t.Errorf("the Limits page has a control: %s", m)
 	}
-	if _, other := obsGet(t, h, "/machines"); !strings.Contains(other, `<a href="/limits">Limits</a>`) {
-		t.Error("the rail of another screen has no Limits entry")
+	if _, other := obsGet(t, h, "/machines"); !strings.Contains(other, `<a href="/settings/limits">Settings</a>`) {
+		t.Error("the rail of another screen must lead directly to editable Settings")
 	}
 }
 

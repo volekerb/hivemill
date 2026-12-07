@@ -70,7 +70,7 @@ The factory keeps running in `~/factory`; the database, `state/`, `exports/`, `r
 - **C6** DIRECTOR, verify:
   - `git -C ~/factory remote -v` shows hivemill only.
   - `git -C ~/factory log --oneline origin/main | wc -l` prints 1 (or the number of commits pushed since).
-  - `SCRUB_TERMS_FILE=<owner terms file> python3 ci/scrub_scan.py --tree ~/factory` reports 0 hits (SC5).
+  - `SCRUB_TERMS_FILE=<owner terms file> go run ./cmd/ci-scrub-scan --allowlist ../ci/scrub_allowlist.txt --tree ~/factory` (from `go/`) reports 0 hits (SC5).
   - `git -C ~/factory status --porcelain` shows no tracked changes.
   - `factory export` reports the state branch is not pushed.
 - **C7** OWNER: `systemctl --user start factory-tick.timer`.

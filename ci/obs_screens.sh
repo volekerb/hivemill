@@ -33,38 +33,29 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Every command below is called by its plain name: go, chrome-headless-shell and the fresh hivemill in $tmp/bin.
+# Every command below is called by its plain name: go, chrome-headless-shell, and the fresh hivemill and obs-fixture
+# in $tmp/bin.
 mkdir -p "$tmp/bin"
 chrome_dir=$(dirname "$chrome")
 go_dir=$(dirname "$go")
 export PATH="$tmp/bin:$chrome_dir:$go_dir:$PATH"
 
 (cd "$root/go" && GOTOOLCHAIN=local go build -o "$tmp/bin/hivemill" ./cmd/hivemill)
+(cd "$root/go" && GOTOOLCHAIN=local go build -o "$tmp/bin/obs-fixture" ./cmd/obs-fixture)
 
 # The throwaway factory home: an empty DB, box-a's log and the log "pulled" from box-b.
 home=$tmp/factory
-mkdir -p "$tmp/user" "$home/db" "$home/state/hivemill/obs/box-b"
+mkdir -p "$tmp/user" "$home/db"
 : >"$home/db/factory.db"
-# The page shows the last 30 days: move the fixture's dates so its newest day is yesterday (UTC).
-python3 -I - "$fixture" "$home/state/hivemill" <<'EOF'
-import datetime, pathlib, re, sys
-
-src, dst = map(pathlib.Path, sys.argv[1:])
-logs = {"events.jsonl": "events.jsonl", "box-b/events.jsonl": "obs/box-b/events.jsonl"}
-texts = {name: (src / name).read_text() for name in logs}
-day = re.compile(r'("ts":")(\d{4}-\d\d-\d\d)')
-newest = max(datetime.date.fromisoformat(m[2]) for t in texts.values() for m in day.finditer(t))
-shift = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1) - newest
-for name, text in texts.items():
-    (dst / logs[name]).write_text(day.sub(lambda m: m[1] + str(datetime.date.fromisoformat(m[2]) + shift), text))
-EOF
+# The page shows the last 30 days: the helper moves the fixture's dates so its newest day is yesterday (UTC).
+obs-fixture seed --src "$fixture" --home "$home"
 
 # env -i: no FACTORY_*, coordinator or HOME of the caller reaches the server.
 hm() { exec env -i PATH="$PATH" HOME="$tmp/user" FACTORY_HOME="$home" hivemill "$@"; }
 # Without machine_name the page would show this machine's hostname.
 (hm config machine_name box-a) >"$tmp/config.log" 2>&1 || { cat "$tmp/config.log" >&2; die "config failed"; }
 
-port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+port=$(obs-fixture port)
 url=http://127.0.0.1:$port
 hm obs --port "$port" >"$tmp/obs.log" 2>&1 &
 server=$!
