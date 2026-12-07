@@ -68,9 +68,9 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 				open = append(open, d+" "+why)
 				continue
 			}
-			state := "missing"
-			if dt, err := r.Store.Task(d); err == nil {
-				state = dt.Status
+			state := r.depStatus(d)
+			if state == "done" { // a done goal; done tasks are skipped above
+				continue
 			}
 			open = append(open, fmt.Sprintf("%s (%s)", d, state))
 		}
@@ -81,6 +81,18 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 		ready = append(ready, t)
 	}
 	return ready, blocked, nil
+}
+
+// depStatus is the status of the task or goal a depends entry names, "missing" when there is none.
+func (r *Runner) depStatus(id string) string {
+	if IsGoalDep(id) {
+		if g, err := r.Store.Goal(id); err == nil {
+			return g.Status
+		}
+	} else if t, err := r.Store.Task(id); err == nil {
+		return t.Status
+	}
+	return "missing"
 }
 
 // ReadyIn are the tasks of these projects a pass would start (see Queue).
