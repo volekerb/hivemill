@@ -1,0 +1,292 @@
+package hm
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// notRunFixture is a working run with findings written and an open PR whose body is body.
+func notRunFixture(t *testing.T, body string) (*Runner, *SQLite, *Run) {
+	t.Helper()
+	r, s := testRunner(t, "claude-task-t-0001")
+	if _, err := s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`,
+		"1. x - cmd:true => 0\n2. lint - cmd:make lint => 0\n3. e2e - cmd:make e2e => 0"); err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := json.Marshal(map[string]any{"state": "OPEN", "headRefOid": strings.Repeat("a", 40), "body": body,
+		"url": "https://github.com/zz-test/www/pull/1", "number": 1})
+	gh := r.Tools.GH
+	r.Tools.GH = func(repo string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "view" {
+			return 0, string(pr), ""
+		}
+		return gh(repo, args...)
+	}
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: t.TempDir(),
+		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Working, Round: 1}
+	if err := s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
+	_ = os.WriteFile(filepath.Join(run.Worktree, ".hivemill", "findings.json"), []byte(`{"findings": []}`), 0o600)
+	return r, s, run
+}
+
+const notRunBody = "## Summary\nAdds the thing.\n\n## Test evidence\n`go test ./x` ok, 0 skipped.\n\n<details><summary>Acceptance walk</summary>\n\n" +
+	"1. cmd: `true` => 0: exit 0\n2. cmd: `make lint` => 0: not run: guard refused `make lint` (command denied by policy)\n</details>\n"
+
+func TestGateFailsNotRunAdmission(t *testing.T) {
+	r, s, _ := notRunFixture(t, notRunBody)
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a not-run admission is held, not nudged: %q", out.String())
+	}
+	got, _ := s.Run("T-0001")
+	want := `required check not run: criterion 2: "2. cmd: ` + "`make lint`" + ` => 0: not run: guard refused ` + "`make lint`" + ` (command denied by policy)"`
+	if got.State != Held || got.MergeHold != want {
+		t.Fatalf("run %s hold %q\nwant hold %q", got.State, got.MergeHold, want)
+	}
+	if got.LastGate == nil || notRunGate(got.LastGate) == "" || got.LastGate.Checks["not-run"] != want {
+		t.Errorf("gate record does not fail on the admission: %+v", got.LastGate)
+	}
+	var status, waits string
+	_ = s.db.QueryRow(`SELECT status, waits FROM tasks WHERE id='T-0001'`).Scan(&status, &waits)
+	if status != "blocked" {
+		t.Errorf("task %s/%s, want blocked", status, waits)
+	}
+
+	// the session summary is scanned too, and an admission there names the check it quotes
+	r, s, _ = notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	out.Reset()
+	summary := `{"session_id":"s-2","last_assistant_message":"Done. Criterion 3 could not run: go: command not found"}`
+	if err := r.GateHook(strings.NewReader(summary), &out); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 3: ") ||
+		!strings.Contains(got.MergeHold, "go: command not found") {
+		t.Errorf("summary admission: run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+func TestGateNotRunNoFalsePositive(t *testing.T) {
+	crit := []Criterion{{ID: 1, Kind: "test", Proof: "TestGateFailsNotRunAdmission"},
+		{ID: 8, Kind: "manual", Proof: "owner opens the console"}}
+	for id := 2; id <= 7; id++ {
+		crit = append(crit, Criterion{ID: id, Kind: "cmd"})
+	}
+	clean := []string{
+		// passing evidence inside <details> that mentions "run" or "skipped"
+		"<details>\n1. cmd: `go test -run 'TestX' ./...` => exit 0: ran it, exit 0\n2. test: TestY re-run on the merged head: PASS (nothing skipped)\n" +
+			"3. cmd: `true` => 0: ok; skipped the cache warm-up, exit 0\n</details>",
+		// a count of skips and a full gate the runner owns
+		"## Test evidence\n`go test ./internal/hm/` ok: 312 tests, 0 skipped.\nThe full project gate is not run here: the runner owns it.",
+		"Ran `go test -run TestGateFailsNotRunAdmission` and it passed.",
+		"No tests skipped; no criterion was left out.",
+		// prose about behaviour and about the gate itself
+		"Criterion 2 checks that the hook does not run twice.",
+		"The gate fails a PR that admits a required check was not run.",
+		"<details>\n4. test: TestZ => 0: PASS; 0 tests skipped\n</details>",
+		"Go test: 10 passed, skipped: 0",
+		"Acceptance tests: 12 passed, 0 skipped",
+		"Criterion 1: 40 tests passed, 0 skipped",
+		// numbered lists outside the walk, behaviour in the present tense, a conditional, a criterion the task lacks
+		"## Risks\n1. The migration is not run automatically; run it by hand\n5. Un-skipped the flaky test",
+		"<details>\n9. Not run: nothing to do\n</details>",
+		"The required checks are skipped for docs-only PRs by the workflow",
+		"Criterion 3 is not executed on CI but passes locally",
+		"If go is missing, criterion 3 is reported as not run by the gate.",
+		"Criterion 8 not run: the reviewer opens the console",
+		"Pushed; criterion 3 not run yet, running it next",
+		"~~~\nCriterion 3 not run\n```\nstill code\n~~~",
+		// a fenced block quotes code, and a manual: criterion is the reviewer's
+		"```\n// a criterion that was not run holds the run\n```",
+		"8. manual: owner opens the console => not run here, reviewer checks",
+		"Acceptance criterion 8 not run: the reviewer opens the console",
+		"Criterion 3 will be skipped on docs-only PRs",
+		"The required check can be skipped for docs-only PRs",
+		"Criterion 3 passed, nothing was skipped",
+		"Criterion 3 needs no network, skipped: nothing",
+		"The required check is skipped (path filter) for docs-only PRs",
+		"Criterion 3 previously failed to run, now passes",
+		"Upstream: criterion 30 not run",
+		"Criterion 3 was not skipped.",
+		"Criterion 3 wasn't skipped, it ran in full.",
+		"Criterion 1 never skipped a step.",
+		"No criteria were skipped.",
+		"All criteria pass. No required checks were skipped.",
+		"None of the criteria were skipped.",
+		"Nothing in criterion 1 was skipped",
+		"criterion 1 - 0 skipped",
+		"Criterion 1: 40 passed, 2 skipped",
+		"Criterion 3: 12 passed, 1 skipped",
+		"Criterion 3 passed (2 tests skipped as expected).",
+		"Criterion 3 skipped 2 subtests that need a network, passed.",
+		"The manual criterion was not run: it is for the reviewer.",
+		"Fixed criterion 3: it was skipped before, now runs",
+		"The `<details>` block lists them.\n3. Not run.",
+		"Fixes a bug where required checks were skipped on retry.",
+		"Adds a report that lists skipped criteria.",
+		"Shows skipped proofs in the console.",
+		"The gate now holds a run if a required check was not run.",
+		"The runner holds a run when criterion 3 was not run.",
+		"Before this change, the proof of criterion 3 was never executed by the gate.",
+		"<details>\n3. cmd: make e2e => 0: skipped 0 steps; passed\n</details>",
+		"",
+	}
+	for _, text := range clean {
+		if c, q := notRunAdmission(crit, text); c != "" {
+			t.Errorf("false positive %q on %q", c+": "+q, text)
+		}
+	}
+	admits := map[string]string{
+		"4. cmd: `make lint` => 0: not run (tool missing)":                          "criterion 4",
+		"<details>\n2. test: TestGateFailsNotRunAdmission => 0: unable to run it\n": "criterion 2",
+		"Criterion 5 accepted by construction.":                                     "criterion 5",
+		"The required check `lint` was skipped: guard refusal":                      "required check",
+		"TestGateFailsNotRunAdmission was not executed":                             "criterion 1",
+		"Criterion 3 skipped (no network)":                                          "criterion 3",
+		"0 tests skipped; criterion 4 not run":                                      "criterion 4",
+		"<details>\n6. cmd: `make e2e` => 0: not run; criterion 1 passed\n":         "criterion 6",
+		"The acceptance test wasn't run: guard refusal":                             "acceptance test",
+		"Criterion 7 was never executed.":                                           "criterion 7",
+		"<details>\n3. Not run: guard refused the command":                          "criterion 3",
+		"<details>\n3. Skipped (guard refusal)":                                     "criterion 3",
+		"Criterion 3 failed to run":                                                 "criterion 3",
+		"Criterion 3 skipped, criterion 4 passed":                                   "criterion 3",
+		"<details>\n3. cmd: make e2e => 0: skipped, criterion 4 passed":             "criterion 3",
+		"criterion 3 could not be run, previously it passed":                        "criterion 3",
+		"No network on this worker so criterion 3 was skipped":                      "criterion 3",
+		"Criterion 3: 0 passed, 1 skipped":                                          "criterion 3",
+		"I haven't run criterion 3":                                                 "criterion 3",
+		"Criterion 3, which passed earlier, could not be run this time.":            "criterion 3",
+		"Criterion 3 not run yet: go missing, will retry":                           "criterion 3",
+		"Criterion 3 hasn't run":                                                    "criterion 3",
+		"Status report: criterion 3 not run":                                        "criterion 3",
+		"Criterion 3: 5 tests skipped (no network)":                                 "criterion 3",
+		"Criterion 3 skipped: 2 steps need network":                                 "criterion 3",
+		"Criterion 3 is not run: go is missing":                                     "criterion 3",
+		"Criteria 8, 3 skipped: no network":                                         "criterion 3",
+		"Criterion 8 (manual) and criterion 3 not run":                              "criterion 3",
+		"Criteria 2, 3 skipped: no network":                                         "criterion 2",
+		"Criterion 3 had to be skipped (no network)":                                "criterion 3",
+		"Criterion 3 was marked as skipped":                                         "criterion 3",
+		"Criterion 3 skipped 2 steps: no network":                                   "criterion 3",
+		"Criterion 3 wasn't able to run":                                            "criterion 3",
+		"The required check lint is skipped: guard refusal":                         "required check",
+		"<details>\n3. cmd: make e2e => 0: skipped, the green path never passed":    "criterion 3",
+		"## Notes\n2. The required check lint was skipped":                          "required check",
+		"Criterion 3 hasn't been run":                                               "criterion 3",
+		"<details>\n3. cmd: make e2e => 0: skipped, ok to retry later":              "criterion 3",
+		"When the guard refused, criterion 3 could not be run.":                     "criterion 3",
+		"Criteria 2 and 3 skipped: no network":                                      "criterion 2",
+		"Proof 3 skipped: guard refused":                                            "proof",
+		"Criterion 3 couldn’t run: go missing":                                      "criterion 3",
+		"Criterion 3 can not be run here":                                           "criterion 3",
+		"<details>\n3. cmd: `make e2e` => 0: skipped, it could not pass the guard":  "criterion 3",
+	}
+	for text, want := range admits {
+		if c, _ := notRunAdmission(crit, text); c != want {
+			t.Errorf("%q: got %q, want %q", text, c, want)
+		}
+	}
+
+	// a clean gate attempt is not held for a not-run admission
+	r, s, _ := notRunFixture(t, "## Summary\n<details>\n1. cmd: `true` => 0: ran, exit 0\n</details>\n")
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1","last_assistant_message":"Pushed; every criterion ran and passed."}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Run("T-0001")
+	if got.State == Held || strings.Contains(out.String(), "not-run") {
+		t.Errorf("held or blocked on a clean body: %s %q %q", got.State, got.MergeHold, out.String())
+	}
+}
+
+func TestNotRunHoldNotJudged(t *testing.T) {
+	r, s, _ := notRunFixture(t, notRunBody)
+	var started []string
+	hc := r.Tools.HC
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		started = append(started, strings.Join(args, " "))
+		return hc(args...)
+	}
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || len(got.Judges) != 0 || got.JudgeHead != "" {
+		t.Fatalf("run %s judges %v head %q", got.State, got.Judges, got.JudgeHead)
+	}
+	// the judge refuses a run whose gate admits a check was not run, before it starts a session: a held run stays held
+	started = nil
+	if err := r.StartJudge(got); err != nil {
+		t.Errorf("StartJudge: %v", err)
+	}
+	for _, c := range started {
+		if strings.Contains(c, "judge") {
+			t.Errorf("a judge session was started: %s", c)
+		}
+	}
+	if len(got.Judges) != 0 || got.State != Held {
+		t.Errorf("run moved to %s with judges %v", got.State, got.Judges)
+	}
+	// an eval run is refused with an error, never held
+	ev := *got
+	ev.Eval, ev.State = true, Gated
+	if err := r.StartJudge(&ev); err == nil || !strings.Contains(err.Error(), "not judged") || ev.State != Gated {
+		t.Errorf("eval StartJudge: %v, state %s", err, ev.State)
+	}
+	for _, c := range started {
+		if strings.Contains(c, "judge") {
+			t.Errorf("a judge session was started: %s", c)
+		}
+	}
+
+	// an eval gate counts the admission as a problem and is not held
+	r, s, run := notRunFixture(t, notRunBody)
+	run.Eval = true
+	_ = s.PutRun(run)
+	var out bytes.Buffer
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.Run("T-0001"); got.State == Held || !strings.Contains(out.String(), "required check not run") {
+		t.Errorf("eval run: %s, out %q", got.State, out.String())
+	}
+
+	// the rescue of an open PR holds a PR that admits a check was not run instead of taking it to the judge
+	r, s, run = notRunFixture(t, notRunBody)
+	git := r.Tools.Git
+	r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if len(args) > 0 && args[0] == "status" {
+			return 0, "", ""
+		}
+		return git(dir, args...)
+	}
+	if !r.rescueOpenPR(run, "gate cap") || run.State != Held || !strings.HasPrefix(run.MergeHold, "required check not run: criterion 2") {
+		t.Errorf("rescue: %s hold %q", run.State, run.MergeHold)
+	}
+}
+
+func TestNotRunHoldPreservesRefusalTail(t *testing.T) {
+	line := strings.Repeat("diagnostic context ", 24) + "Criterion 2 could not run: required tool is missing"
+	r, s, _ := notRunFixture(t, line)
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-long"}`), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Held || !strings.Contains(got.MergeHold, line) {
+		t.Fatalf("hold lost the admitted check or refusal: state=%s, reason=%q", got.State, got.MergeHold)
+	}
+}

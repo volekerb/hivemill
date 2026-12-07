@@ -31,7 +31,6 @@ const (
 	darwinBootNote     = "boot units: launchd user agents (hivemill.*) in ~/Library/LaunchAgents"
 	darwinLingerNote   = "--linger: not applicable on macOS (launchd user agents run while you are logged in)"
 	aptHint            = "sudo apt-get install -y git"
-	goHint             = "install Go from https://go.dev/dl"
 )
 
 // Asset is one pinned download.
@@ -76,6 +75,7 @@ type Ctx struct {
 	tmp     string
 	ref     string
 	version string
+	goBin   string // the go binary checkPrereqs found
 }
 
 // NewCtx builds the context of a run.
@@ -286,11 +286,14 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	} else {
 		add("ok", "cpu", fmt.Sprintf("%d CPU", cpus))
 	}
-	rc, out = h.Run([]string{"go", "version"}, "", 0, false)
-	if rc == 0 {
-		add("ok", "go", pyStrip(out))
+	if cands, err := h.LookGo(); err != nil {
+		add("missing", "go", err.Error())
+	} else if goBin, out, err := pickGo(cands, func(argv []string) (int, string) {
+		return h.Run(argv, "", 60*time.Second, false)
+	}); err != nil {
+		add("missing", "go", err.Error())
 	} else {
-		add("missing", "go", "not found; "+goHint)
+		add("ok", "go", goVersionLine(out)+" ("+goBin+")")
 	}
 	return items, gib, haveMem
 }
@@ -397,9 +400,18 @@ func checkPrereqs(c *Ctx) error {
 	if len(missing) > 0 {
 		hints = append(hints, c.hint())
 	}
-	if rc, _ := c.read([]string{"go", "version"}, 60*time.Second); rc != 0 {
-		missing = append(missing, "go")
-		hints = append(hints, goHint)
+	if c.goBin == "" { // an earlier call already found and checked go: do not probe every go again
+		if cands, err := c.host.LookGo(); err != nil {
+			missing = append(missing, "go")
+			hints = append(hints, err.Error())
+		} else if goBin, _, err := pickGo(cands, func(argv []string) (int, string) {
+			return c.read(argv, 60*time.Second)
+		}); err != nil {
+			missing = append(missing, "go")
+			hints = append(hints, err.Error())
+		} else {
+			c.goBin = goBin
+		}
 	}
 	if len(missing) > 0 {
 		return stopf(3, "missing: %s. Run this yourself, then re-run the installer:\n  %s", strings.Join(missing, ", "), strings.Join(hints, "\n  "))
@@ -695,8 +707,13 @@ func stepClone(c *Ctx) (string, error) {
 
 func stepLink(c *Ctx) (string, error) {
 	installSkills(c)
+	if c.goBin == "" { // prereqs normally found and checked it already
+		if err := checkPrereqs(c); err != nil {
+			return "", err
+		}
+	}
 	for _, name := range builtBinaries { // both build before either is linked
-		argv := []string{"go", "build", "-o", filepath.Join(c.fh, "bin", name), "./cmd/" + name}
+		argv := goCmd(c.goBin, "build", "-o", filepath.Join(c.fh, "bin", name), "./cmd/"+name)
 		if _, _, err := c.do(argv, "go build "+name, filepath.Join(c.fh, "go"), 900*time.Second, true); err != nil {
 			return "", err
 		}
