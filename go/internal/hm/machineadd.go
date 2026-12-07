@@ -213,16 +213,16 @@ func (r *Runner) findGo() (string, error) {
 	})
 }
 
-// goBuildEnv is env for a go build with the installed go only: GOTOOLCHAIN=local (never download another go), no
-// stale GOROOT of another install.
+// goBuildEnv is env for a go build with the installed go only, as the installer's goEnv: GOTOOLCHAIN=local (never
+// download another go), no stale GOROOT of another install, and outside any go.work.
 func goBuildEnv(env []string) []string {
 	out := []string{}
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "GOTOOLCHAIN=") && !strings.HasPrefix(kv, "GOROOT=") {
+		if !strings.HasPrefix(kv, "GOTOOLCHAIN=") && !strings.HasPrefix(kv, "GOROOT=") && !strings.HasPrefix(kv, "GOWORK=") {
 			out = append(out, kv)
 		}
 	}
-	return append(out, "GOTOOLCHAIN=local")
+	return append(out, "GOTOOLCHAIN=local", "GOWORK=off")
 }
 
 // checkRemoteGuard runs the Bash guard hook of the settings file on machine m as Claude Code would: a force push to

@@ -40,6 +40,13 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s/exit%d", route, code), func(t *testing.T) {
+				if route == "missing Go" {
+					for _, p := range []string{"/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"} {
+						if IsExecFile(p) {
+							t.Skipf("%s exists on this host, so install.sh finds a go", p)
+						}
+					}
+				}
 				root := t.TempDir()
 				scripts := filepath.Join(root, "plugins", "a plugin", "scripts")
 				tools := filepath.Join(root, "tools")
@@ -73,6 +80,7 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 				if route != "missing Go" {
 					fakeGo := `#!/bin/sh
 [ "$GOWORK" = off ] && [ -z "$GOFLAGS" ] || exit 91
+[ "$1" = version ] && { echo "go version go1.27.0 linux/amd64"; exit 0; }
 [ "$1" = build ] && [ "$2" = -buildvcs=false ] && [ "$3" = -o ] && [ "$5" = ./cmd/hivemill-install ] || exit 92
 pwd > "$BUILD_LOG"
 umask >> "$BUILD_LOG"
@@ -93,7 +101,7 @@ chmod 700 "$4"
 				cmd := exec.CommandContext(ctx, wrapper, "--yes", "--ref", "v1 2", "", "*")
 				cmd.Dir = root
 				log := filepath.Join(root, "build-log")
-				cmd.Env = []string{"PATH=" + tools, "TMPDIR=" + scratch, "ASSET=" + asset, fmt.Sprintf("ASSET_RC=%d", code), fmt.Sprintf("BUILD_RC=%d", buildRC), "BUILD_LOG=" + log, "GOWORK=untrusted", "GOFLAGS=untrusted"}
+				cmd.Env = []string{"PATH=" + tools, "HOME=" + filepath.Join(root, "home"), "TMPDIR=" + scratch, "ASSET=" + asset, fmt.Sprintf("ASSET_RC=%d", code), fmt.Sprintf("BUILD_RC=%d", buildRC), "BUILD_LOG=" + log, "GOWORK=untrusted", "GOFLAGS=untrusted"}
 				var out, errs bytes.Buffer
 				cmd.Stdout = &out
 				cmd.Stderr = &errs

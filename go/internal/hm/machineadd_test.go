@@ -68,7 +68,7 @@ func TestMachineAddUsesGoLookup(t *testing.T) {
 	if !slices.Equal(builds[0][:3], want) || builds[0][len(builds[0])-1] != "./cmd/hivemill" {
 		t.Errorf("build argv %q, want %q ... ./cmd/hivemill", builds[0], want)
 	}
-	if !slices.Contains(buildEnv, "GOTOOLCHAIN=local") || slices.Contains(buildEnv, "GOTOOLCHAIN=auto") {
+	if !slices.Contains(buildEnv, "GOTOOLCHAIN=local") || slices.Contains(buildEnv, "GOTOOLCHAIN=auto") || !slices.Contains(buildEnv, "GOWORK=off") {
 		t.Errorf("build env has no GOTOOLCHAIN=local only: %q", buildEnv)
 	}
 }
