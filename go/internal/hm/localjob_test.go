@@ -1004,3 +1004,22 @@ func TestLocalCIResourceProbeLocal(t *testing.T) {
 		t.Fatalf("resource probe: cpus=%d KiB=%d err=%v", cpus, kib, err)
 	}
 }
+
+func TestJobEnvDropsFactoryAndGuardVars(t *testing.T) {
+	t.Setenv("FACTORY_PUSH_TASK", "T-1")
+	t.Setenv("FACTORY_AGENT", "a")
+	t.Setenv("WORKER_GUARD_X", "x")
+	t.Setenv("UNRELATED_VAR", "kept")
+	got := map[string]bool{}
+	for _, kv := range jobEnv() {
+		got[kv] = true
+	}
+	for _, kv := range []string{"FACTORY_PUSH_TASK=T-1", "FACTORY_AGENT=a", "WORKER_GUARD_X=x"} {
+		if got[kv] {
+			t.Errorf("jobEnv kept %s", kv)
+		}
+	}
+	if !got["UNRELATED_VAR=kept"] {
+		t.Error("jobEnv dropped UNRELATED_VAR")
+	}
+}
