@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -152,6 +153,94 @@ func proseTestProof(proof string) bool {
 		return false
 	}
 	return strings.HasSuffix(p, ".go") || !testIDRe.MatchString(p)
+}
+
+// RunnableTestProblems reports each test: proof that cannot run as the project test command in repo (the project
+// checkout; "" = unknown, so the tests/ dir checks are skipped). It is a filing rule (task add, update and lint):
+// dispatch keeps to LintProblems, so a task filed before it still runs. A proof LintProblems already refuses as prose
+// is left to that message.
+func RunnableTestProblems(acceptance, repo string) []string {
+	var probs []string
+	for _, c := range Criteria(acceptance) {
+		if c.Kind != "test" || c.Proof == "" || proseTestProof(c.Proof) {
+			continue
+		}
+		pyTests := -1
+		if repo != "" {
+			pyTests = 0
+			if st, err := os.Stat(filepath.Join(repo, "tests")); err == nil && st.IsDir() {
+				pyTests = 1
+			}
+		}
+		if p := testProofProblem(c.Proof, pyTests); p != "" {
+			probs = append(probs, fmt.Sprintf("criterion %d: %s", c.ID, p))
+		}
+	}
+	return probs
+}
+
+// TestProofProblem says why the gate cannot run a test: proof in a worktree with (pyTests) or without a Python
+// tests/ dir, with the cmd: form to write instead ("" = it can run). The gate rerun and the spec gate share it.
+func TestProofProblem(proof string, pyTests bool) string {
+	return testProofProblem(proof, map[bool]int{true: 1, false: 0}[pyTests])
+}
+
+// goTestNameRe is a bare Go test name, optionally with a /subtest.
+var goTestNameRe = regexp.MustCompile(`^Test\w*(?:/\S+)?$`)
+
+// commandWordRe is a word a shell command can start with: an assignment, a path or a lower-case program name.
+var commandWordRe = regexp.MustCompile(`^(?:[A-Za-z_]\w*=\S*|[./~]\S*|[a-z0-9_][\w.+-]*)$`)
+
+// testProofProblem is TestProofProblem with pyTests -1 when the tests/ dir is unknown.
+func testProofProblem(proof string, pyTests int) string {
+	p := strings.TrimSpace(proof)
+	f := strings.Fields(p)
+	if len(f) == 0 {
+		return ""
+	}
+	suggest := "use cmd:<the exact test command> => exit 0"
+	if name := strings.TrimRight(f[0], ":,"); goTestNameRe.MatchString(name) {
+		suggest = "use " + GoTestCmdForm(name)
+	}
+	switch {
+	case strings.ContainsAny(p, "()"):
+		return fmt.Sprintf("test:%s has parenthesised text, which the gate runs as bash -c and fails: %s", p, suggest)
+	case len(f) == 1 && strings.HasSuffix(p, ".py"):
+		return ""
+	case len(f) == 1 && pyTests == 0 && goTestNameRe.MatchString(p):
+		return fmt.Sprintf("test:%s is a Go test name and the repo has no Python tests/ dir, so the gate cannot run it: %s",
+			p, suggest)
+	case len(f) == 1 && pyTests == 0:
+		return fmt.Sprintf("test:%s: no Python tests/ dir, so the gate cannot run it: "+
+			"write the proof as the project's test command (test:pnpm test) or as cmd:", p)
+	case len(f) == 1:
+		return ""
+	case !commandWordRe.MatchString(f[0]) || hasProsePunct(f):
+		return fmt.Sprintf("test:%s is prose, not a command, a path or a test id, so the gate cannot run it: %s", p, suggest)
+	}
+	if bash, err := exec.LookPath("bash"); err == nil {
+		if out, err := exec.Command(bash, "-n", "-c", p).CombinedOutput(); err != nil {
+			return fmt.Sprintf("test:%s is a shell syntax error when the gate runs it as bash -c (%s): %s",
+				p, truncate(strings.TrimSpace(string(out)), 80), suggest)
+		}
+	}
+	return ""
+}
+
+// hasProsePunct reports a word that ends a clause (a trailing comma or colon), which no command word does.
+func hasProsePunct(words []string) bool {
+	for _, w := range words {
+		if len(w) > 1 && (strings.HasSuffix(w, ",") || strings.HasSuffix(w, ":")) {
+			return true
+		}
+	}
+	return false
+}
+
+// GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in.
+func GoTestCmdForm(name string) string {
+	return fmt.Sprintf("cmd: cd go && go test ./PKG/ -run '%s$' -count=1 -v | grep -c -- '--- PASS: %s ' | grep -vx 0 => exit 0",
+		name, name)
 }
 
 var exitRe = regexp.MustCompile(`(?i)^(?:exit\s*|rc\s*=\s*)(\d+)$`)

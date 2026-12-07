@@ -524,3 +524,12 @@ func TestTaskDependsCycleThroughGoal(t *testing.T) {
 		t.Errorf("update: exit %d %q", code, errs)
 	}
 }
+
+func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
+	var b strings.Builder
+	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
+	if len(probs) != 1 || !strings.Contains(b.String(), "spec gate FAIL") ||
+		!strings.Contains(probs[0], "-run 'TestHeavyWrapperAllowsBuilds$'") {
+		t.Fatalf("%v\n%s", probs, b.String())
+	}
+}
