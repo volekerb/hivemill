@@ -785,13 +785,28 @@ table.sskills td.wrap { min-width:16ch; max-width:24ch; }
   .skill-search input, .skill-search button.primary, .skill-author, .skill-more > summary { min-height:var(--row); }
 }
 
-/* Settings search: the GET form under the settings sub-nav and its result list. */
+/* Settings: category and account details disclose on demand; search stays beside the work. */
+.set-context { gap:var(--sp3); }
+.set-tools { display:flex; flex-wrap:wrap; align-items:start; gap:var(--sp2) var(--sp5); width:100%; }
+.set-tools > details { min-width:0; }
+.set-tools > details[open] { flex-basis:100%; }
+.set-tools summary { min-height:var(--ctl); padding:var(--sp1) 0; font-size:var(--t-m); color:var(--text); }
+.set-tools .set-account summary { color:var(--text-2); }
+.set-tools .set-account p { margin:var(--sp2) 0; max-width:72ch; }
+.set-tools .set-account .acts { margin:var(--sp2) 0 0; }
+.set-category-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); gap:var(--sp2); margin:var(--sp2) 0; }
+.set-category-links a { display:flex; align-items:center; min-height:var(--ctl); padding:var(--sp1) var(--sp2); border-radius:var(--r2); font-size:var(--t-m); color:var(--text-2); text-decoration:none; }
+.set-category-links a:hover, .set-category-links a[aria-current] { background:var(--selected); color:var(--text); }
+.set-category-links a[aria-current] { font-weight:600; }
 .phead .set-search { flex-basis:100%; margin:0; }
 .set-search input { width:32ch; max-width:100%; min-width:0; }
 ol.set-hits { list-style:none; margin:var(--sp3) 0 0; padding:0; }
 ol.set-hits .src { white-space:normal; text-align:right; }
 @media (max-width:640px) {
-  .set-search input, .set-search button { min-height:var(--row); flex:1 1 auto; }
+  .set-tools summary, .set-category-links a, .set-account button, .set-context .set-search input, .set-context .set-search button { min-height:44px; }
+  .set-context .set-search label { flex-basis:100%; }
+  .set-context .set-search input { width:auto; flex:1 1 12rem; }
+  .set-context .set-search button { flex:0 0 auto; }
   ol.set-hits .src { text-align:left; }
 }
 

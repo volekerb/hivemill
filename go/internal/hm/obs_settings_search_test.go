@@ -8,16 +8,12 @@ import (
 	"testing"
 )
 
-// Every settings page but Models has the search form, a plain GET form with a label.
+// Every settings page has the search form, a plain GET form with a label. A search does not edit the model catalog.
 func TestSettingsSearchFormOnEveryPage(t *testing.T) {
 	c := newConsoleRig(t)
 	sess := c.login()
 	form := regexp.MustCompile(`<form class="fbar set-search" method="get" action="/settings/search" role="search" aria-label="Search settings"><label for="set-q">Search settings</label><input type="search" id="set-q" name="q"`)
-	// Models holds no form at all (TestObsModelsReadOnlyNavigationAndEmptyState): it is the one tab without it.
 	for _, tab := range (&consoleView{}).Tabs() {
-		if tab[0] == "models" {
-			continue
-		}
 		for _, s := range []string{"", sess} {
 			b := c.do("GET", "/settings/"+tab[0], nil, s, nil).Body.String()
 			if !form.MatchString(b) {
