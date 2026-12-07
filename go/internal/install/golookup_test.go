@@ -1,6 +1,7 @@
 package install
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,67 @@ func TestGoLookupRealFiles(t *testing.T) {
 
 func TestGoLookupRunsWithLocalToolchain(t *testing.T) {
 	got := strings.Join(goCmd("/opt/homebrew/bin/go", "build", "./cmd/x"), " ")
-	if got != "env GOTOOLCHAIN=local /opt/homebrew/bin/go build ./cmd/x" {
+	if got != "/usr/bin/env GOTOOLCHAIN=local /opt/homebrew/bin/go build ./cmd/x" {
 		t.Fatalf("goCmd = %q", got)
+	}
+}
+
+func TestFindGoRelativeHitIsAbsolute(t *testing.T) {
+	got, err := FindGo(map[string]string{"PATH": "", "HIVEMILL_GO": "sdk/go"}, "/srv/u", fakeFS("sdk/go"))
+	if err != nil || !filepath.IsAbs(got) || !strings.HasSuffix(got, "/sdk/go") {
+		t.Fatalf("HIVEMILL_GO: FindGo = %q, %v; want an absolute path", got, err)
+	}
+	got, err = FindGo(map[string]string{"PATH": ":/usr/bin"}, "/srv/u", fakeFS("go"))
+	if err != nil || !filepath.IsAbs(got) {
+		t.Fatalf("empty PATH entry: FindGo = %q, %v; want an absolute path", got, err)
+	}
+}
+
+func TestGoLookupVersionCheck(t *testing.T) {
+	for out, ok := range map[string]bool{
+		"go version go1.27.3 darwin/arm64\n": true,
+		"go version go1.28rc1 linux/amd64\n": true,
+		"go version devel +abc linux/amd64":  true,
+		"go version go1.26.4 darwin/arm64\n": false,
+		"go version go1.9 linux/amd64\n":     false,
+	} {
+		err := checkGoVersion("/opt/homebrew/bin/go", out)
+		if (err == nil) != ok {
+			t.Errorf("checkGoVersion(%q) = %v, want ok=%v", out, err, ok)
+		}
+		if err != nil && (strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "HIVEMILL_GO=")) {
+			t.Errorf("not one fix line: %q", err)
+		}
+	}
+}
+
+// TestGoLookupMinMatchesGoMod keeps goMinMinor in step with go/go.mod.
+func TestGoLookupMinMatchesGoMod(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("\ngo 1.%d\n", goMinMinor)
+	if !strings.Contains(string(b), want) || !strings.Contains(goNotFound, fmt.Sprintf("Go 1.%d ", goMinMinor)) {
+		t.Fatalf("go.mod or goNotFound does not say go 1.%d", goMinMinor)
+	}
+}
+
+// TestGoLookupOldGoStopsInstall: a go older than go.mod stops at prereqs, before anything is cloned.
+func TestGoLookupOldGoStopsInstall(t *testing.T) {
+	f := newFake(t)
+	f.login(t)
+	f.rules = func(argv []string) (int, string, bool) {
+		if strings.Join(argv, " ") == "/usr/bin/env GOTOOLCHAIN=local go version" {
+			return 0, "go version go1.26.4 darwin/arm64\n", true
+		}
+		return 0, "", false
+	}
+	rc, out, _ := runMain(t, f, "--yes", "--no-systemd", "--repo-url", testRepo)
+	if rc != 3 || !strings.Contains(out, "missing: go.") || !strings.Contains(out, "go is go1.26, older than go1.27") {
+		t.Fatalf("rc=%d\n%s", rc, out)
+	}
+	if len(f.muts) != 0 {
+		t.Fatalf("something ran with an old go: %v", f.muts)
 	}
 }

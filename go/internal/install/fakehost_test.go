@@ -86,6 +86,7 @@ func (f *fakeHost) GOOS() string {
 func (f *fakeHost) MemGiB() (float64, error) {
 	return f.mem, nil
 }
+
 // LookGo finds the fake go when the test lists it as a tool.
 func (f *fakeHost) LookGo() (string, error) {
 	if !f.tools["go"] {
@@ -130,7 +131,7 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 			return rc, out
 		}
 	}
-	if len(argv) > 2 && argv[0] == "env" && argv[1] == "GOTOOLCHAIN=local" { // goCmd
+	if len(argv) > 2 && argv[0] == "/usr/bin/env" && argv[1] == "GOTOOLCHAIN=local" { // goCmd
 		argv = argv[2:]
 	} else if filepath.Base(argv[0]) == "go" {
 		return 1, "go run without GOTOOLCHAIN=local"
@@ -150,7 +151,7 @@ func (f *fakeHost) Run(argv []string, cwd string, timeout time.Duration, mutate 
 	case name == "go" && !f.tools["go"]:
 		return 127, "go: not found"
 	case name == "go" && len(argv) == 2 && argv[1] == "version":
-		return 0, "go version go1.25.0 linux/amd64\n"
+		return 0, "go version go1.27.3 linux/amd64\n"
 	case name == "go" && len(argv) == 5 && argv[1] == "build" && argv[2] == "-o": // writes the binary it is asked for
 		if cwd != filepath.Join(f.HomeDir, "factory", "go") {
 			return 1, "go build outside the clone's go/ folder: " + cwd

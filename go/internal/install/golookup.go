@@ -3,8 +3,13 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
+
+// goMinMinor is the minimum Go 1.x minor version go/go.mod asks for; with GOTOOLCHAIN=local an older go cannot build.
+const goMinMinor = 27
 
 // goNotFound is the one fix line printed when no go binary is found.
 const goNotFound = "go not found: install Go 1.27 or newer (brew install go, or https://go.dev/dl) or set HIVEMILL_GO=/path/to/go"
@@ -19,7 +24,7 @@ var goFallbacks = []string{"/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr
 func FindGo(env map[string]string, home string, isExec func(string) bool) (string, error) {
 	if p := strings.TrimSpace(env["HIVEMILL_GO"]); p != "" {
 		if isExec(p) {
-			return p, nil
+			return absPath(p), nil
 		}
 		return "", stepf("HIVEMILL_GO=%s is not an executable file; point it at a go binary or unset it", p)
 	}
@@ -38,10 +43,40 @@ func FindGo(env map[string]string, home string, isExec func(string) bool) (strin
 	cands = append(cands, filepath.Join(home, ".local", "go", "bin", "go"))
 	for _, c := range cands {
 		if isExec(c) {
-			return c, nil
+			return absPath(c), nil
 		}
 	}
 	return "", stepf("%s", goNotFound)
+}
+
+// absPath makes a relative hit absolute, so a build run in another directory still runs the file that was checked.
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return p
+}
+
+var goVersionRe = regexp.MustCompile(`\bgo1\.(\d+)`)
+
+// checkGoVersion returns one fix line when `go version` output names a go older than goMinMinor. A version it
+// cannot read (a devel build) passes.
+func checkGoVersion(goBin, out string) error {
+	m := goVersionRe.FindStringSubmatch(out)
+	if m == nil {
+		return nil
+	}
+	if minor, err := strconv.Atoi(m[1]); err == nil && minor < goMinMinor {
+		return stepf("%s is go1.%d, older than go1.%d: install Go 1.%d or newer (brew upgrade go) or set HIVEMILL_GO=/path/to/go",
+			goBin, minor, goMinMinor, goMinMinor)
+	}
+	return nil
+}
+
+// lastLine is the last non-empty line of out, trimmed.
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // isExecFile reports whether path is a regular file with an executable bit, following symlinks.
@@ -54,6 +89,7 @@ func isExecFile(path string) bool {
 func (h *OSHost) LookGo() (string, error) { return FindGo(h.Env, h.HomeDir, isExecFile) }
 
 // goCmd is a go command run with GOTOOLCHAIN=local, so a build uses the installed go and never downloads another.
+// env is called by its absolute path, so a minimal PATH without /usr/bin still finds it.
 func goCmd(goBin string, args ...string) []string {
-	return append([]string{"env", "GOTOOLCHAIN=local", goBin}, args...)
+	return append([]string{"/usr/bin/env", "GOTOOLCHAIN=local", goBin}, args...)
 }

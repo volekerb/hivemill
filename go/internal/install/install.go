@@ -288,10 +288,12 @@ func checkItems(h Host, noSystemd bool) ([]checkItem, float64, bool) {
 	}
 	if goBin, err := h.LookGo(); err != nil {
 		add("missing", "go", err.Error())
-	} else if rc, out = h.Run(goCmd(goBin, "version"), "", 0, false); rc == 0 {
-		add("ok", "go", pyStrip(out)+" ("+goBin+")")
+	} else if rc, out = h.Run(goCmd(goBin, "version"), "", 0, false); rc != 0 {
+		add("missing", "go", fmt.Sprintf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", goBin, rc, lastLine(out)))
+	} else if err := checkGoVersion(goBin, out); err != nil {
+		add("missing", "go", err.Error())
 	} else {
-		add("missing", "go", fmt.Sprintf("%s version failed (rc=%d): %s", goBin, rc, tailOf(out)))
+		add("ok", "go", pyStrip(out)+" ("+goBin+")")
 	}
 	return items, gib, haveMem
 }
@@ -403,7 +405,10 @@ func checkPrereqs(c *Ctx) error {
 		hints = append(hints, err.Error())
 	} else if rc, out := c.read(goCmd(goBin, "version"), 60*time.Second); rc != 0 {
 		missing = append(missing, "go")
-		hints = append(hints, fmt.Sprintf("%s version failed (rc=%d); %s", goBin, rc, tailOf(out)))
+		hints = append(hints, fmt.Sprintf("%s version failed (rc=%d: %s); reinstall Go or set HIVEMILL_GO=/path/to/go", goBin, rc, lastLine(out)))
+	} else if err := checkGoVersion(goBin, out); err != nil {
+		missing = append(missing, "go")
+		hints = append(hints, err.Error())
 	} else {
 		c.goBin = goBin
 	}

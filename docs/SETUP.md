@@ -25,7 +25,7 @@ Every command here was run on this branch under a temporary `HOME` and `FACTORY_
 
 **Legacy Python tools.** Retained legacy scripts may require Python 3.11 or newer. The native installer checks git and Go and builds `hivemill` and `worker-guard`; it does not require or install Python.
 
-**Go is for building only.** A built `hivemill` binary (the daemon) and the launchd or systemd jobs need no Go. To build, the installer uses `$HIVEMILL_GO` if set, else go on PATH, else `/opt/homebrew/bin/go` (Homebrew on Apple silicon), `/usr/local/go/bin/go`, `/usr/local/bin/go` or `~/.local/go/bin/go`, and runs it with `GOTOOLCHAIN=local`. If none is found it stops with one fix line: install Go 1.27 or newer (`brew install go`) or set `HIVEMILL_GO`. By hand: `GOTOOLCHAIN=local /opt/homebrew/bin/go build ...`.
+**Go is for building only.** A built `hivemill` binary (the daemon) and the launchd or systemd jobs need no Go. To build, the installer uses `$HIVEMILL_GO` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin/go` (Homebrew on Apple silicon), `/usr/local/go/bin/go`, `/usr/local/bin/go` or `~/.local/go/bin/go`, and runs it with `GOTOOLCHAIN=local`. If none is found it stops with one fix line: install Go 1.27 or newer (`brew install go`) or set `HIVEMILL_GO`. By hand: `GOTOOLCHAIN=local /opt/homebrew/bin/go build ...`.
 
 ### Install herdr
 
