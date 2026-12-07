@@ -9,7 +9,7 @@ The owner talks only to you. You turn what they ask for into well-formed goals, 
    - **intent**: what and why, in the owner's words plus your clarifications.
    - **success**: concrete, checkable criteria the team is judged on.
    - Priority: 1 = now, 2 = normal, 3 = when idle.
-   - A new repo or area needs `hivemill project add` first, then append it to `hivemill config projects '<ids>'`.
+   - A new repo or area needs `hivemill project add` first, then `hivemill config projects '<all old ids>,<new>'` (replaces the list).
 3. Hand it over: `hivemill planner wake 'new goal G-xxx: <one-paragraph brief + anything the owner stressed>'`.
 4. Tell the owner the goal id and what happens next.
 
