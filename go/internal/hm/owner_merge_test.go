@@ -206,14 +206,54 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a message naming two questions answers each", func(t *testing.T) {
-		q := Ask{ID: 13, Task: "T-9"}
+		now := time.Now()
+		q := Ask{ID: 13, Task: "T-9", Asked: now.Add(-time.Minute).Format(time.RFC3339)}
 		for text, want := range map[string]bool{
-			"approve 12 and 13": true, "approve T-8 and T-9": true,
-			"approve 13": false, "merge T-9": false, "approve 11 and 12": false, "merge it": false,
+			"approve 12 and 13": true, "approve 13": false, "merge T-9 13": false,
+			"approve T-8 and T-9": false, "approve 11 and 12": false, "merge it": false,
 		} {
-			if got := namesSeveral(text, q); got != want {
+			if got := namesSeveral(text, q, now); got != want {
 				t.Errorf("namesSeveral(%q) = %v", text, got)
 			}
+		}
+		if namesSeveral("approve 12 and 13", q, now.Add(-time.Hour)) {
+			t.Error("a message older than the question answered it")
+		}
+	})
+	t.Run("approved for another question merges nothing", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().Add(time.Second)
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", now)
+		id, err := c.r.AskAdd(Ask{Question: "release now?"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.r.Env.Actor = BossName
+		if err := c.r.AcceptOwnerWords("approved, merge it", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.r.AskClose(id, true, "approved"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = bossMerge(c)
+		refused(t, c, err, "already used")
+	})
+	t.Run("an old failed tier hold keeps its question", func(t *testing.T) {
+		c := newLimitHold(t)
+		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
+			t.Fatal(err)
+		}
+		c.run.State, c.run.MergeHold, c.run.HeldAt = Failed, "", ""
+		c.run.FailReason = "merge blocked: tier T3 is above " + MaxMechTier + "; the owner merges"
+		if err := c.s.PutRun(c.run); err != nil {
+			t.Fatal(err)
+		}
+		c.r.recordOwnerSaid("sid-1", "approved, merge it", time.Now().Add(time.Second))
+		if _, err := bossMerge(c); err != nil && strings.Contains(err.Error(), "has not been asked") {
+			t.Fatal(err)
 		}
 	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {

@@ -67,16 +67,21 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
-		// approving a held run spends the quoted message, shared with `hivemill merge`: one "approved" approves one PR
-		if q, ok := r.openHeldAsk(id); ok && approves(text) {
-			one := r.lock("owner-merge", false)
-			if one == nil {
-				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
-			}
-			defer one.Close()
+		// an approving answer spends the quoted message, shared with `hivemill merge`: an "approved" said about one
+		// question never merges another PR. Only a held run's question refuses a spent message: no other one merges.
+		if approves(text) {
 			spend = r.ownerSaidID(r.OwnerWordsSHA)
-			if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q) {
-				return fmt.Errorf("%w: that owner message already approved a merge; the owner must say it again", ErrRefused)
+			if q, ok := r.openHeldAsk(id); ok {
+				one := r.lock("owner-merge", false)
+				if one == nil {
+					return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
+				}
+				defer one.Close()
+				ts, _, _ := strings.Cut(spend, " ")
+				at, _ := time.Parse(time.RFC3339, ts)
+				if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q, at) {
+					return fmt.Errorf("%w: that owner message already approved something; the owner must say it again", ErrRefused)
+				}
 			}
 		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)

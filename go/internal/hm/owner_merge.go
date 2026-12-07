@@ -66,16 +66,15 @@ func (r *Runner) useOwnerMessage(id string) error {
 	return r.Store.SetMeta(ownerMergeUsed, used)
 }
 
-// namesSeveral reports a message that names several targets and this question among them ("approve 12 and 13"): it may
-// answer each of them once.
-func namesSeveral(text string, a Ask) bool {
-	tasks := taskNameRe.FindAllString(text, -1)
+// namesSeveral reports a message that lists several question numbers, this one among them, and was typed after the
+// question was asked ("approve 12 and 13"): it may answer each of them once. A task id beside its own number is one
+// target, so task ids do not count.
+func namesSeveral(text string, a Ask, at time.Time) bool {
 	numbers := numberRe.FindAllString(taskNameRe.ReplaceAllString(text, " "), -1)
-	named := slices.Contains(numbers, strconv.FormatInt(int64(a.ID), 10)) ||
-		slices.ContainsFunc(tasks, func(t string) bool { return strings.EqualFold(t, a.Task) })
-	all := append(tasks, numbers...)
-	slices.Sort(all)
-	return named && len(slices.Compact(all)) > 1
+	slices.Sort(numbers)
+	asked, err := time.Parse(time.RFC3339, a.Asked)
+	return err == nil && !asked.After(at) && len(slices.Compact(numbers)) > 1 &&
+		slices.Contains(numbers, strconv.FormatInt(int64(a.ID), 10))
 }
 
 // OwnerMergeWords says why the owner's latest message does not ask to merge this task ("" = it does). The quote must be
@@ -165,6 +164,7 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if run.Eval {
 		return refuse("an eval run is never merged")
 	}
+	ref := heldRef(run)                           // of the stored run: the hold's question was filed under it
 	if run.State == Failed && heldForOwner(run) { // an older runner failed such a run instead of holding it
 		run.State, run.Outcome, run.MergeHold, run.FailReason = Held, "held for owner", strings.TrimPrefix(run.FailReason, "merge blocked: "), ""
 	}
@@ -188,7 +188,7 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 		return refuse("the PR conflicts with the base branch (DIRTY) and is not merged; %s", retry)
 	}
 	if run.State == Held {
-		if err := r.ownerApproves(run, in, said); err != nil {
+		if err := r.ownerApproves(run, in, said, ref); err != nil {
 			return nil, err
 		}
 	} else if err := r.spendUnchanged(task, said); err != nil {
@@ -218,7 +218,7 @@ func (r *Runner) spendUnchanged(task, said string) error {
 
 // ownerApproves checks a held run against every merge rule an approval cannot lift, then moves it to merging: a judge
 // HOLD, a tier hold and a T3 hard limit are approved through the run's held question (approveHeld), like an answer.
-func (r *Runner) ownerApproves(run *Run, in MergeInput, said string) (err error) {
+func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err error) {
 	refuse := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s: "+format, append([]any{ErrRefused, run.Task}, a...)...)
 	}
@@ -226,7 +226,6 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said string) (err error)
 	if err != nil {
 		return err
 	}
-	ref := heldRef(run) // of the hold as it is now, before the head moves
 	open, err := s.Asks("open")
 	if err != nil {
 		return err
