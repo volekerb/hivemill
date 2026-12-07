@@ -117,7 +117,7 @@ func readExport(path string) (*guardExport, error) {
 	return e, nil
 }
 
-const exportFix = "the runner daemon (`hivemill daemon`) rewrites it every minute; the runner operator can run `hivemill guard export` to write it now (a worker asks its planner or owner)"
+const exportFix = "the runner daemon (`hivemill daemon`; the coordinator's, for a clone machine) rewrites it every minute; the runner operator can run `hivemill guard export` to write it now (a worker asks its planner or owner)"
 
 // readExportBytes reads the export file; a missing or unreadable file is the fail-closed error.
 func readExportBytes(path string) ([]byte, error) {

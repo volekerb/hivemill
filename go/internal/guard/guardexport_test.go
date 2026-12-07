@@ -74,6 +74,35 @@ func TestGuardExportFailsClosed(t *testing.T) {
 	}
 }
 
+// the fail-closed message names the native recovery step: the daemon rewrite and `hivemill guard export`.
+func TestGuardExportErrorNamesRecoveryStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guard-export.json")
+	stale := setStamp(`{"version":1,"generated_at":"","config":{},"agent_goals":{},"task_worktrees":{}}`, "2001-01-01T00:00:00Z")
+	for _, c := range []struct {
+		name string
+		raw  *string // nil: no file
+	}{{"missing", nil}, {"stale", ptr(stale)}} {
+		os.Remove(path)
+		if c.raw != nil {
+			if err := os.WriteFile(path, []byte(*c.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := readExport(path)
+		if err == nil {
+			t.Fatalf("%s: readExport returned no error", c.name)
+		}
+		for _, want := range []string{"hivemill daemon", "every minute", "hivemill guard export", "planner or owner"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %q does not name %q", c.name, err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "factory tick") {
+			t.Errorf("%s: %q still names factory tick", c.name, err)
+		}
+	}
+}
+
 // setStamp replaces the generated_at value of a test export, whatever the current date.
 func setStamp(doc, stamp string) string {
 	return regexp.MustCompile(`"generated_at":"[^"]*"`).ReplaceAllString(doc, `"generated_at":"`+stamp+`"`)
