@@ -11,6 +11,7 @@ import (
 // leftovers of other processes in /tmp cannot fail or hide the check.
 // The test cache does not see changes in those packages: run it with -count=1.
 func TestNoTmpLeftoversFromBuildHelpers(t *testing.T) {
+	t.Parallel()
 	tmp, err := os.MkdirTemp("", "nl-") // short: the nested tests make their own paths below it
 	if err != nil {
 		t.Fatal(err)
