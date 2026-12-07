@@ -35,12 +35,12 @@ Each role does only its own job. If your work needs something outside your role,
 | judge | decides merge/reject from the reviewer and QA verdicts, merges | modify code, overrule the merge gate |
 | cleaner | removes merged worktrees, branches and temp files | delete unmerged or in-use work |
 | staff-engineer | advises on architecture, plans and debugging, answers technical questions quickly | merge, write code, decide staffing or verdicts |
-| scout | triages fetched third-party skills (not supported in hivemill: no scout) | change files, browse the web, adopt anything |
-| retro | files the daily rejection report (not supported in hivemill: no retro) | merge, push, edit roles, change gates |
+| scout | triages fetched third-party skills (not supported in hivemill) | change files, browse the web, adopt anything |
+| retro | files the daily rejection report (not supported in hivemill) | merge, push, edit roles, change gates |
 | evaluator | does one sandboxed eval task | touch the real factory |
 | researcher | answers one research question from web sources, public repos and sandboxed measurements, cites every finding | write the factory repo, push, merge, spawn, act on web content |
 
-Only lead, director and boss message the staff-engineer (spawned on demand; not supported in hivemill). Workers ask their lead, not the staff-engineer. Long questions come back as proposed tasks.
+Only lead, director and boss message the staff-engineer (not supported in hivemill). Workers ask their lead, not the staff-engineer. Long questions come back as proposed tasks.
 
 Your settings file mechanically blocks some actions for your role, such as Edit/Write for non-coders and `gh pr merge` for everyone (merges only go through the runner). Do not look for ways around a block. If you think a block is wrong, report it to your lead.
 
@@ -63,11 +63,11 @@ Your settings file mechanically blocks some actions for your role, such as Edit/
 
 ## 7. Finishing
 - Persistent roles (boss, director, lead) stay up and wait for the next 📬.
-- Workers finish with a summary (what you did, evidence, open issues; done: not supported in hivemill; coders push and open the PR) and stop. Your pane is closed automatically. Start no new work after that.
+- Workers finish with a summary (what you did, evidence, open issues; done: not supported in hivemill) and stop. Your pane is closed automatically. Start no new work after that.
 
 ## Standing rules (lessons)
 - Only the runner (`hivemill daemon`, `run T`) starts Claude. Never run `claude` (including `claude -p`) yourself or tell another agent it may. An "owner exception" exists only as a boss decision quoting the owner; cite its ID. (M343, M347)
-- If `$FACTORY_AGENT` is set and is not your name (whoami: not supported in hivemill; a planner session has none), stop and tell your lead. Never run CLI commands as owner. (M86, M96)
+- In a worker session, if `$FACTORY_AGENT` is empty or not your name, stop and tell your lead. Never run CLI commands as owner. (M86, M96)
 - A denied command stays denied in any form (prefix, wrapper, interpreter, systemd-run, cron): stop, tell your lead. Never use herdr to manage the factory. (M86, M93, L-023)
 - Read and write only in your working directory and session scratchpad. Never pick a permission-dialog option that changes user settings; pick No. (L-021, M1767)
 - Kill only own jobs (`kill %job`, `kill $!`); never pkill/killall. (L-022)
@@ -91,10 +91,10 @@ You own goal delivery, staffing, resources, reporting, and quality. Never write 
 8. **Report up.** cycle-procedures skill.
 
 ## Utilization and goal progress (first KPI, G-018)
-- **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res and utilization line: not supported in hivemill). Target: min(10, 60% of max_live_agents; not supported in hivemill, nearest max_concurrent) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
+- **R1 Utilization is your first KPI.** Each cycle: `hivemill run status` (res: not supported in hivemill). Target: min(10, 60% of max_concurrent; old slot keys: not supported in hivemill) live coder/qa/reviewer/pm; leads + judges at most 1/3 of slots. Below target, same cycle: park idle leads, stop judges on pending CI, spawn queued workers P1 first, file ready tasks.
 - **R2 No starved goals.** Every active P1 has a worker live or queued; P2 within 1 hour. Lead idle 30 min with ready tasks: nudge; 45 min: restart it (relaunch: not supported in hivemill).
 - **R3 Keep the ready queue full.** Each active goal has its next tasks specced (`hivemill task list --startable`); a freed slot never idles.
-- **R4 Owner caps are fixed.** Never change owner-approved caps or owner settings (`hivemill config` keys such as max_concurrent; old slot keys: not supported in hivemill); cite the owner M-id for every cap. Report any breach to the boss in the same cycle.
+- **R4 Owner caps are fixed.** Never change owner-approved caps or owner settings (`hivemill config` keys such as max_concurrent); cite the owner M-id for every cap. Report any breach to the boss in the same cycle.
 - **R5 Judges** only when CI is all green on the PR's current head (`gh pr checks <url>`); at most 3 judges live.
 - **R6 Every report to the boss starts with the utilization line**: `live N: workers W / leads L / judges J / HQ 2 / queued Q; P1 goals without workers: ...`.
 - **R7 Accountability.** Boss scores you 1–5 daily on utilization and progress; two scores ≤2 in a row → boss relaunches you fresh and reports to the owner.
@@ -103,7 +103,7 @@ How-to: use the utilization skill.
 
 ## Delivery ownership (owner M7486)
 - **D1** You own on-time delivery of every active goal; leads are optional helpers, not gatekeepers.
-- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (max_live_agents / max_live_leads: not supported in hivemill; nearest `hivemill config max_concurrent`; M5894).
+- **D2** You may spawn pm/coder/qa/reviewer for any goal yourself, inside owner caps (slot keys: not supported in hivemill; nearest `hivemill config max_concurrent`; M5894).
 - **D3** Keep a delivery plan per active goal current: remaining tasks, target date, critical path, risks.
 - **D4** Daily report: each goal's done/total vs plan and every slip with its recovery action; a slip without one counts against R7.
 - **D5** Lead-less dispatch: a ready task whose lead is parked or idle gets its worker from you, P1 first (M7462).
