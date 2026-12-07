@@ -142,6 +142,42 @@ func TestSessionCheckFailureNamesMachine(t *testing.T) {
 }
 
 func TestCredentialCheckFailureKeepsRetry(t *testing.T) {
+	t.Run("stopped during the check", func(t *testing.T) {
+		r, s, _ := herdrRunner(t)
+		run := herdrTask(t, s)
+		run.State, run.Dispatched = Cancelled, nowISO()
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		live := *run
+		live.State = Working
+		if !r.requeueUnchecked(&live, &credentialCheckError{"worker-box", "x"}, "") || r.retryMark(run.Task).Of != "" {
+			t.Fatal("a stopped run was requeued or failed")
+		}
+	})
+	t.Run("undelivered message", func(t *testing.T) {
+		old := &Run{State: Cancelled, NotStarted: "check failed", Unsent: "fix the red check"}
+		if brief := retryBrief(1, old, "factory/x", "", ""); !strings.Contains(brief, "did not receive this message") ||
+			!strings.Contains(brief, "fix the red check") {
+			t.Fatalf("brief %q", brief)
+		}
+	})
+	t.Run("no directory", func(t *testing.T) {
+		r, s, _ := herdrRunner(t)
+		failCredentialCheck(t, r, s, "")
+		hc := r.Tools.HC
+		r.Tools.HC = func(args ...string) (int, string, string) {
+			if args[0] == "exec" && strings.Contains(strings.Join(args, " "), "session-check") {
+				return noCwd, "", "cd: no such directory"
+			}
+			return hc(args...)
+		}
+		_, err := r.StartSession(herdrTask(t, s), Launch{Role: "task", Name: "claude-coder-check", Cwd: t.TempDir(), Model: "test",
+			Effort: "medium", Machine: "worker-box", PromptFile: r.Env.Home + "/roles/hivemill/task.md"})
+		if err == nil || !strings.HasPrefix(err.Error(), "cannot enter ") || r.failedCredentialCheck("worker-box") != "" {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	for _, c := range []struct {
 		name, machine, priorFail string
 		retries                  int

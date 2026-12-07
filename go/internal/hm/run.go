@@ -392,6 +392,9 @@ func (r *Runner) Start(id string) error {
 		Mirror: mirror, RemoteHome: remoteHome}
 	if retry {
 		run.PriorFail = priorFail(old)
+		if old.NotStarted != "" {
+			run.Unsent = old.Unsent
+		}
 	}
 	if err := r.saveStarted(run, t); err != nil {
 		return err

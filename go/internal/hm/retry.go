@@ -244,6 +244,9 @@ func retryBrief(attempt int, old *Run, branch, pr, note string) string {
 		fmt.Fprintf(&b, "\n\nThis is attempt %d of this task: a retry in place. The previous attempt failed: %s\n", attempt,
 			truncate(failed, 600))
 	}
+	if old.NotStarted != "" && old.Unsent != "" {
+		fmt.Fprintf(&b, "An earlier session did not receive this message (its .hivemill files are gone): %s\n", old.Unsent)
+	}
 	if pr != "" {
 		at += " and its PR is " + pr
 	}

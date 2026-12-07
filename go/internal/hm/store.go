@@ -93,6 +93,7 @@ type Run struct {
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
 	NotStarted        string `json:",omitempty"` // why no session started (a failed credential check): the run is requeued
 	PriorFail         string `json:",omitempty"` // the failure this run retries, kept for the brief if it does not start
+	Unsent            string `json:",omitempty"` // a resume message no session got: the brief of the run after a NotStarted one carries it
 }
 
 // Session is one Claude session of a run (task, judge).

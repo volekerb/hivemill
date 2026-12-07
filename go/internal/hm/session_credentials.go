@@ -15,6 +15,9 @@ import (
 // credentialCheckSkip is how long a pick passes over a machine whose worker credential check failed.
 const credentialCheckSkip = 10 * time.Minute
 
+// noCwd is the exit of a remote session-check that could not enter the session's directory.
+const noCwd = 97
+
 // credentialCheckError is a session that was not started only because the session-check failed on machine ("" = the
 // local core).
 type credentialCheckError struct{ machine, line string }
@@ -64,14 +67,23 @@ func (r *Runner) failedCredentialCheck(machine string) string {
 
 // requeueUnchecked ends a run whose session did not start only because a placed machine failed the session-check: like
 // a stopped run that was restarted, so the next pass starts it again without using a retry. false: err is another
-// failure (or the requeue could not be saved), and the caller fails the run. unsent is a message no session received.
+// failure (or the requeue could not be saved), and the caller fails the run. unsent is the resume message no session
+// received ("": the first launch). A run that was stopped or replaced while the check ran is left as it is.
 func (r *Runner) requeueUnchecked(run *Run, err error, unsent string) bool {
 	var check *credentialCheckError
 	if !errors.As(err, &check) || check.machine == "" || run.Eval {
 		return false
 	}
+	// a first launch holds no task lock, so a stop or a cancel may have come in meanwhile
+	cur, cerr := r.Store.Run(run.Task)
+	if cerr != nil {
+		return false
+	}
+	if cur == nil || cur.Dispatched != run.Dispatched || cur.State == Cancelled {
+		return true
+	}
 	t, terr := r.Store.Task(run.Task)
-	if terr != nil {
+	if terr != nil || t.Status != "in_progress" {
 		return false
 	}
 	r.closeSessions(run)
@@ -84,8 +96,8 @@ func (r *Runner) requeueUnchecked(run *Run, err error, unsent string) bool {
 	r.endSessions(run)
 	m := r.retryMark(run.Task)
 	m.Of = run.Dispatched
-	if unsent != "" {
-		m.Note = strings.TrimSpace(m.Note + "\nNot delivered to the earlier session: " + unsent)
+	if unsent != "" { // this run had started, so the failure it retried is behind it
+		run.Unsent, run.PriorFail = unsent, ""
 	}
 	if serr := r.Store.PutRun(run); serr != nil {
 		return false

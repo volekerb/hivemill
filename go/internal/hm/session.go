@@ -202,7 +202,10 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 		var rc int
 		var out, errs string
 		if l.Machine != "" {
-			rc, out, errs = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" && exec "+quoteAll(check))
+			rc, out, errs = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" || exit "+strconv.Itoa(noCwd)+"; exec "+quoteAll(check))
+			if rc == noCwd { // not the check: the machine stays in placement and the run fails
+				return "", fmt.Errorf("cannot enter %s on %s: session not started", l.Cwd, l.Machine)
+			}
 		} else {
 			rc, out = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
 		}
