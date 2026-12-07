@@ -188,7 +188,6 @@ func ownerWaiting(needs []Need, project string) int {
 	return needList(acts, func(string) string { return "" }).Rows
 }
 
-// needInProject says whether a page narrowed to project ("" = all) shows the row.
 // foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which takes
 // the question's wording: a flat list then has one row for what ownerWaiting counts once.
 func foldHeldAsks(needs []Need) []Need {
@@ -215,6 +214,7 @@ func foldHeldAsks(needs []Need) []Need {
 	return out
 }
 
+// needInProject says whether a page narrowed to project ("" = all) shows the row.
 func needInProject(n Need, project string) bool {
 	return project == "" || n.Project == "" || or(n.Project, NoProject) == project
 }
