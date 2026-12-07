@@ -40,7 +40,7 @@ A guard is a hook rule, a settings deny rule, a CLI refusal or a CI check. Every
 
 ## Good first issues
 
-The `good first issue` label marks a small, self-contained gap: one file or one doc, acceptance you can check from the issue text, and no design decision left open. Pick one nobody has claimed, comment that you are taking it, and keep to the [One task, one PR](#one-task-one-pr) rule: one issue, one pull request, nothing extra. Run `python3 -m unittest discover -s tests` from the repository root before you push; your branch must not run fewer tests than `main`. Drafts of the first issues are in [docs/STARTER_ISSUES.md](docs/STARTER_ISSUES.md); the repository is `https://github.com/volekerb/hivemill`.
+The `good first issue` label marks a small, self-contained gap: one file or one doc, acceptance you can check from the issue text, and no design decision left open. Pick one nobody has claimed, comment that you are taking it, and keep to the [One task, one PR](#one-task-one-pr) rule: one issue, one pull request, nothing extra. Run `cd go && go test ./...` before you push; your branch must not have fewer Go `func Test` functions than `main`. Drafts of the first issues are in [docs/STARTER_ISSUES.md](docs/STARTER_ISSUES.md); the repository is `https://github.com/volekerb/hivemill`.
 
 ## Licence
 

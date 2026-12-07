@@ -81,7 +81,7 @@ func TestRetainedRoleGoldens(t *testing.T) {
 			t.Error("required role absent", role)
 		}
 	}
-	goldens, err := filepath.Glob(filepath.Join("testdata", "claude_prompts", "*.txt"))
+	goldens, err := filepath.Glob(filepath.Join(g2RepoRoot(t), "go", "internal", "guard", "testdata", "claude_prompts", "*.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

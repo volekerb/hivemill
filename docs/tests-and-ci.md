@@ -28,6 +28,10 @@ The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were r
 
 The judge only treats a missing CI report as green until `required_checks` is set. After this workflow has merged, the director enables the gate with `factory config required_checks unittest`; from then on `factory judge --merge` refuses with "required check unittest missing" until that check is present and green.
 
+### Repo hygiene (`ci-hygiene`)
+
+`go/cmd/ci-hygiene` (`go/internal/citools/hygiene`) runs in the "Repository safety scans" step over tracked files. It flags any line that starts with a seven-character conflict marker (`=======` is allowed: it is a markdown underline). It also checks that `roles/_common.md` plus any one `roles/<role>.md` stays within 11412 bytes. Raising that target is its own PR; prefer moving detail into a per-role skill under `roles/plugins/<role>/`. Secret patterns are covered by `ci-scrub-scan` below.
+
 ### CI test-count gate
 
 Inside the `unittest` aggregator job, the lines matching `^func Test` in the tracked `go/**/*_test.go` files of the PR tree and of its base commit are counted, and `ci-test-count-gate check` prints `base=<X> pr=<Y>`. The job fails if the PR has fewer Go tests than base (before T-2255 it counted Python unittest tests with `ci/test_count_gate.py`). To drop tests on purpose, put a line `tests-removed: <reason>` (non-empty reason, line start, case-insensitive) in the PR body; the job then passes and logs the drop. The workflow does not trigger on `pull_request` `edited`: an edit-only run would put a second `unittest` check (a skipped job counts as passing for a required check) on a head SHA whose full run is pending or red, and its concurrency group would cancel that run. So editing the body alone re-runs nothing: after adding `tests-removed:`, re-run the failed `unittest` job (the gate reads the live body via `gh`, not the stale event payload) or push a commit.
