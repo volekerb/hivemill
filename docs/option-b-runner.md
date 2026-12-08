@@ -492,7 +492,9 @@ not an atomic executable-file lock against concurrent owner replacement.
 
 ## Suspected specification defects
 
-Failed proofs with exit 2 or 127, or the same exit and output on the merge base, can carry a `spec_defect` diagnostic. This is a hint for the planner to inspect the proof, not evidence that the requested behavior is wrong. A missing implementation can fail identically on both commits. Correct malformed commands without weakening valid acceptance criteria; update, lint and retry the same task and PR within the existing retry limit.
+Failed proofs with exit 2, 126 or 127, or the same exit and output on the merge base, can carry a `spec_defect` diagnostic. This is a hint for the planner to inspect the proof, not evidence that the requested behavior is wrong. A missing implementation can fail identically on both commits. Correct malformed commands without weakening valid acceptance criteria; update, lint and retry the same task and PR within the existing retry limit. A run with such a diagnostic is not held at `gate_hold_blocks`: it fails at `gate_max_blocks`, so the planner or boss can retry it without an owner merge or close.
+
+A `test:` proof that starts with a JavaScript or TypeScript test file (`x.test.ts`, `x.spec.tsx`) fails the spec gate, since the gate would execute the file itself. Write the package's test command as `cmd:`, such as `cmd:pnpm --dir apps/web test src/lib/x.test.ts => exit 0`.
 
 Baseline diagnostics use a sibling checkout named `<task-worktree>.hivemill-base`, so dependency lookup does not walk through the task checkout. Setup, proofs and cleanup share an eight-minute wall-clock budget. Cleanup has reserved time; an interrupted cleanup is attempted again at the next gate. Outputs retain timing measurements; only the baseline checkout path is normalized. Trusted diagnostics are stored separately from proof output, tied to the checked commit, and cleared by a superseding or deferred gate or a resumed round. Budget and unrelated failures are not relabeled.
 
