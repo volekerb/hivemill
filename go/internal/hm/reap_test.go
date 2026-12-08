@@ -197,6 +197,9 @@ func TestReapMarkEnvReplacesInherited(t *testing.T) {
 	if markedEnv([]string{runMarkerVar + "=T-00031/4"}, "T-0003/4") || markedEnv(env, "T-0003/1") || !markedEnv(env, "T-0003/4") {
 		t.Fatal("markedEnv")
 	}
+	if none := strings.Join(r.markEnv(nil, []string{"A=1", runMarkerVar + "=T-9/1", runGroupsVar + "=/x"}), " "); none != "A=1" {
+		t.Fatalf("no run keeps inherited marks: %s", none)
+	}
 }
 
 // In the daemon, a process that ignores SIGTERM does not hold up the caller: the grace and the SIGKILL run in the

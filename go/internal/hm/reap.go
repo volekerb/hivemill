@@ -50,14 +50,15 @@ func (r *Runner) procDir() string { return filepath.Join(r.Env.StateDir(), "proc
 
 func (r *Runner) procFile(task string) string { return filepath.Join(r.procDir(), task+groupsExt) }
 
-// markEnv returns env with the run's marker and the file its process groups are recorded in, replacing inherited ones.
+// markEnv returns env with the run's marker and the file its process groups are recorded in, replacing inherited ones;
+// for no run it only drops inherited ones, so a command run for no run is not reaped with, or recorded for, another.
 func (r *Runner) markEnv(run *Run, env []string) []string {
-	if run == nil || run.Task == "" {
-		return env
-	}
 	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		return strings.HasPrefix(kv, runMarkerVar+"=") || strings.HasPrefix(kv, runGroupsVar+"=")
 	})
+	if run == nil || run.Task == "" {
+		return out
+	}
 	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
 		return append(out, runMarkerVar+"="+runMarker(run))
 	}
