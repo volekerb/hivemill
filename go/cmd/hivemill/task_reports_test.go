@@ -32,13 +32,10 @@ func TestTaskSessionReadOnlyReports(t *testing.T) {
 				t.Errorf("%s %v: code %d %s %s", role, args, code, out, errs)
 			}
 		}
-		// The audit needs a real repo; an unknown project shows the role gate let it through.
-		if code, _, errs := c.run("", "branches", "audit", "--project", "nope"); code != 1 || !strings.Contains(errs, "hivemill branches audit:") {
-			t.Errorf("%s branches audit: code %d %s", role, code, errs)
-		}
 		for _, args := range [][]string{
 			{"waste", "--alert"}, {"digest", "--send"}, {"digest", "-send=true"}, {"goal", "close", "G-001"},
 			{"goal", "new", "--project", "sample", "--title", "x"}, {"run", "stop", "T-0001"}, {"drain"},
+			{"branches", "audit"}, // the worker guard does not admit it: an owner decision
 		} {
 			if code, _, errs := c.run("", args...); code != 3 || !strings.Contains(errs, "is for the owner or the director") {
 				t.Errorf("%s %v: code %d %s", role, args, code, errs)

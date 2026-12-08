@@ -27,8 +27,6 @@ func taskReadOnly(args []string) bool {
 		return !hasFlag("send")
 	case sub(0) == "spend":
 		return true
-	case sub(0) == "branches" && sub(1) == "audit":
-		return true
 	case sub(0) == "run" && sub(1) == "status":
 		return true
 	case sub(0) == "goal" && (sub(1) == "show" || sub(1) == "tokens"):
