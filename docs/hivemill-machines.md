@@ -102,7 +102,7 @@ ssh -o BatchMode=yes -- <coordinator> 'PATH="$HOME/.local/bin:$PATH"; export PAT
 Worker install:
 
 ```
-go build -o ~/.local/bin/hivemill ./go/cmd/hivemill    # or copy the binary built for that OS
+go -C go build -o ~/.local/bin/hivemill ./cmd/hivemill    # or copy the binary built for that OS
 mkdir -p ~/.config/hivemill && echo <coordinator> > ~/.config/hivemill/coordinator
 hivemill local coordinator    # prints <coordinator>
 hivemill run status           # runs on the coordinator
@@ -116,18 +116,16 @@ Then, on the coordinator: `hivemill config session_machines worker1,local`.
   affected-test run, still uses the coordinator's CPU and toolchain.
 - **A lost proof is not stopped.** After a dropped connection the first process may still run on its worker (up to
   the 15-minute limit where the worker has `timeout`) while the proof runs again in the same clone.
-- **Plan usage.** The worker writes its own `~/.claude/usage-limits.json`, and only the coordinator's copy feeds the
-  usage caps. Sessions on the coordinator (planner, judges) keep that copy fresh. With none running there, the reading ages, and the usage probe rule applies.
-- **The worker guard runs on the worker,** through the guard shim or `hivemill guard`. Where it falls back to the
-  Python guard, that guard reads the factory DB read-only over the shared filesystem, as it did for the old
-  pipeline's workers.
+- **Plan usage.** Each worker writes its own `~/.claude/usage-limits.json`. The runner reads the listed session machines as well as the local reading; an unreachable machine supplies no fresh reading. The normal freshness and usage-probe rules still apply.
+- **The worker guard runs on the worker,** through the native guard shim or `hivemill guard`. There is no Python fallback. Guard exports avoid opening the coordinator database from the worker.
 - **The old `factory` CLI is not covered.** A worker that also runs old-pipeline sessions needs that CLI's own
   forwarder.
 
 ## Running on macOS
 
-hivemill builds and runs natively on macOS (arm64). The following was checked on a Mac with Go 1.27.3, from a clean
-clone, with a scrubbed PATH (no hc, no factory CLI) and a temporary `HOME`:
+hivemill builds and runs natively on macOS (arm64). The table below records the original macOS-port checks, not current suite counts or a fresh release validation.
+Use the pinned toolchain in `go/go.mod` and [tests-and-ci.md](tests-and-ci.md) for a current check.
+The original run used a clean clone, a scrubbed PATH (no hc, no factory CLI) and a temporary `HOME`:
 
 | check | result |
 |---|---|
@@ -137,5 +135,5 @@ clone, with a scrubbed PATH (no hc, no factory CLI) and a temporary `HOME`:
 | placement probe | a Mac listed in `session_machines` that does not share the coordinator's home is refused at the marker check, and its own hivemill is never called. |
 
 To run the daemon on a Mac, use `hivemill launchd daemon` (a launchd agent) in place of the systemd unit. A Mac can
-also be a worker. It then needs the same factory home and user home paths as the coordinator, which usually means
-the same user name and a shared mount.
+also be a worker: shared mode needs matching factory and user home paths; [clone mode](machines.md)
+works without a shared mount or matching home paths.

@@ -1,6 +1,8 @@
-# Building a temp DB from `state/`
+# Loading a legacy state export into a temporary DB
 
-`ci-state-load` builds a throwaway factory DB, events included, from a `state/` directory. QA and anyone else who needs to run the CLI against a snapshot use it instead of loading events by hand.
+This is a compatibility tool for the retired chain's SQL/event export format, not a backup or restore path for the native runner. For a live native factory, use `hivemill backup` and `hivemill restore` as described in [standby and restoration](standby.md).
+
+`ci-state-load` builds a throwaway factory DB, events included, from a legacy `state/` directory. QA and anyone else who needs to run the CLI against a snapshot use it instead of loading events by hand.
 
 ```
 cd go

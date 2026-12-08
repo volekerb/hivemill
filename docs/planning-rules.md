@@ -1,5 +1,7 @@
 # Planning and retry rules
 
+> Historical rules for the unsupported old chat-agent roles. The native runner uses [planner](hivemill-planner.md), [task and judge instructions](option-b-runner.md), and mechanical gates instead. Retained rule text and test paths below record that earlier pipeline.
+
 Two per-role skills carry the planning and retry rules. They are loaded on demand, so the always-loaded role prompts stay inside the byte budget.
 
 ## `plan-quality` (pm)

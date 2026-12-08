@@ -115,26 +115,30 @@ func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
 // runProjectGate runs the gate command with bash in the clone (the environment without Claude or GitHub tokens) and
 // passes on exit 0. The output goes to gate-cmd.log in the round's log dir.
 func (r *Runner) runProjectGate(wt, cmd string, limit time.Duration, logdir string) (bool, string) {
-	return r.runProjectGateAt(place{r: r}, wt, cmd, limit, logdir)
+	return r.runProjectGateAt(place{r: r}, nil, wt, cmd, limit, logdir)
 }
 
-// runProjectGateAt is runProjectGate where the worktree is; the log is written here.
-func (r *Runner) runProjectGateAt(p place, wt, cmd string, limit time.Duration, logdir string) (bool, string) {
-	rc, _, note := r.execProjectGateAt(p, wt, cmd, limit, logdir)
+// runProjectGateAt is runProjectGate where the worktree is; the log is written here. A run's gate on this machine
+// carries the run's marker, so what it leaves behind is reaped when the run ends (reap.go).
+func (r *Runner) runProjectGateAt(p place, run *Run, wt, cmd string, limit time.Duration, logdir string) (bool, string) {
+	rc, _, note := r.execProjectGateAt(p, run, wt, cmd, limit, logdir)
 	return rc == 0, note
 }
 
 // execProjectGate is runProjectGate with the exit code and the whole output.
 func (r *Runner) execProjectGate(wt, cmd string, limit time.Duration, logdir string) (int, string, string) {
-	return r.execProjectGateAt(place{r: r}, wt, cmd, limit, logdir)
+	return r.execProjectGateAt(place{r: r}, nil, wt, cmd, limit, logdir)
 }
 
-func (r *Runner) execProjectGateAt(p place, wt, cmd string, limit time.Duration, logdir string) (int, string, string) {
+func (r *Runner) execProjectGateAt(p place, run *Run, wt, cmd string, limit time.Duration, logdir string) (int, string, string) {
 	argv := []string{"bash", "-c", cmd}
+	env := cleanEnv()
 	if p.machine != "" {
 		argv = append([]string{"env", gateTimeoutValue(limit)}, argv...)
+	} else {
+		env = r.markEnv(run, env)
 	}
-	rc, text := p.sh(wt, limit, gateTimeoutEnv(cleanEnv(), limit), argv...)
+	rc, text := p.sh(wt, limit, gateTimeoutEnv(env, limit), argv...)
 	log := filepath.Join(logdir, "gate-cmd.log")
 	_ = os.WriteFile(log, []byte(text), 0o600)
 	return rc, text, gateNote(cmd, rc, limit, log, text)

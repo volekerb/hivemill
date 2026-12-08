@@ -69,6 +69,8 @@ type Runner struct {
 	outMu         sync.Mutex             // guards Out
 	stableRunning sync.Map               // projects whose stable pass runs
 	stableWG      sync.WaitGroup         // the stable passes
+	reapWG        sync.WaitGroup         // the daemon's reaps waiting out their grace (reap.go)
+	reaping       sync.Map               // tasks whose reap runs in this process
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)
 	takenOver     atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon
@@ -367,6 +369,11 @@ func (r *Runner) Start(id string) error {
 	if why := r.reservedWork(id); why != "" { // reserved since the check above: Reserve takes this lock
 		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
 	}
+	// the old attempt's processes go before the new attempt, whose rounds start at 1 again, checks out its branch in
+	// the same worktree or starts anything; a reap that is not over refuses the start, and the next pass tries again
+	if !r.reapAttempt(old) {
+		return fmt.Errorf("%w: %s: the processes of its earlier attempt are still being stopped; try again", ErrRefused, id)
+	}
 	var pl Placement
 	if caps.Probe { // the probe refreshes the local reading, which needs no remote read to be seen
 		pl.Skipped = []string{"the usage probe runs only on the local core"}
@@ -488,7 +495,7 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 // taskEnv is the environment of a task session, started or relaunched: the noreply identity, the scrub terms and,
 // for a run that continues the branch of an older task, that task for the guard's push pin.
 func (r *Runner) taskEnv(run *Run) map[string]string {
-	env := map[string]string{}
+	env := map[string]string{runMarkerVar: runMarker(run)} // reap.go: what the session starts carries its run
 	if old := r.continuedTask(run); old != "" {
 		env[guard.PushTaskVar] = old
 	}
@@ -508,6 +515,9 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	env := r.taskEnv(run)
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
+	}
+	if run.Machine == "" && os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
+		_ = touchGroups(r.procFile(run.Task)) // never truncated: groups of an earlier round not reaped yet stay
 	}
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
@@ -718,11 +728,17 @@ func (r *Runner) fail(run *Run, reason string) {
 	_ = r.Log.Emit("task.failed", run, Event{Data: data})
 	if run.Eval {
 		r.evalFinish(run, Failed, "failed: "+truncate(reason, 300))
+		if saved, err := r.Store.Run(run.Task); err == nil && saved != nil && !Active(saved.State) {
+			r.reapRun(run, "failed") // an unsaved fail leaves the run active for the next pass: its processes stay
+		}
 		return
 	}
-	_ = r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
-	r.repointRefiles()      // after the save: it reads the run state
+	err := r.Store.PutRun(run) // before the close: an unsaved state would be resumed by the next pass
+	r.repointRefiles()         // after the save: it reads the run state
 	r.closeSessions(run)
+	if err == nil { // an unsaved fail leaves the run active for the next pass: its processes stay
+		r.reapRun(run, "failed") // a run failed from its own gate hook may end with the hook here: the next pass reaps it
+	}
 }
 
 // resume sends text to the same task session and starts a new round. A session whose pane has closed is relaunched by
@@ -746,7 +762,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
 	run.Handoff = ""  // the wait is over; the next gate pass parks again
 	run.RoundStart = nowISO()
-	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
+	run.LongPct, run.LongResumed, run.LongOutage = 0, "", ""
 	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
@@ -851,6 +867,7 @@ func (r *Runner) pass(only string, startNew bool) error {
 			r.printf("hivemill: %v\n", err)
 		}
 		r.pushGuardExports(time.Now())
+		r.reapEnded("ended")            // a run ended by a path that did not reap it
 		defer r.removeRemoteWorktrees() // after the runs advanced: an ended one gives its worktree back
 	}
 	list, ok := Terminals(r.Tools)
@@ -994,6 +1011,10 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 		r.syncActiveTranscripts(run) // before overBudget here and the day and week caps read costs later in the pass
 	}
 	if Active(run.State) && run.State != Merging && r.overBudget(run) {
+		return run.State, nil
+	}
+	// before reconcile: a run past its working deadline is failed, not resumed (T-2223 was resumed 13 hours late)
+	if listed && r.workingExpired(run, time.Now()) {
 		return run.State, nil
 	}
 	if r.reconcile(run, list, listed) {
@@ -1234,7 +1255,10 @@ func (r *Runner) Stop(task string) error {
 	r.endSessions(run)
 	_ = r.Log.Emit("task.cancelled", run, Event{})
 	_ = r.Store.TaskStatus(task, "todo", "")
-	return r.Store.PutRun(run)
+	if err = r.Store.PutRun(run); err == nil { // an unsaved cancel leaves the run active: its processes stay
+		r.reapRun(run, "cancelled")
+	}
+	return err
 }
 
 // Status prints one line per run.

@@ -1,5 +1,7 @@
 # Review, QA and judge prompt rules
 
+> Historical rules for the unsupported old chat-agent roles. The native runner uses [planner](hivemill-planner.md), [task and judge instructions](option-b-runner.md), and mechanical gates instead. Retained rule text and test paths below record that earlier pipeline.
+
 `roles/reviewer.md`, `roles/qa.md` and `roles/judge.md` carry short rules that make verdicts evidence-based:
 
 - **Reviewer R1-R7:** severity by behaviour (nits never FAIL), RESOLVED/OPEN/DECLINED re-checks on retries, proof for negative claims, unexplained deletions, a security bypass pass, unannounced CI edits, verbatim third-party text.

@@ -1,12 +1,12 @@
 # hivemill observability: costs, traces, machines
 
-The Option B runner ([option-b-runner.md](option-b-runner.md)) writes one line per step to `state/hivemill/events.jsonl`. Observability reads that log and nothing else, so the views are the same whether it runs on one laptop or on several machines. It has three parts:
+The Option B runner ([option-b-runner.md](option-b-runner.md)) writes one line per step to `state/hivemill/events.jsonl`. The console combines that event history with native database state, transcript cost accounting and current machine readings. Remote factories expose their own state through their observability APIs. It has three parts:
 
-- `hivemill obs`: a read-only local page.
+- `hivemill obs`: a local console; reads need no sign-in, while owner actions require a console session.
 - `hivemill obs pull`: copies other machines' logs.
 - `hivemill otel export`: sends tasks as OpenTelemetry traces to any OTLP collector.
 
-None of it changes a run, and nothing is on by default except the `machine` field.
+The installer and native initialization configure the obs service by default. Pull and export collect evidence; authenticated console actions can change settings, answer questions and control supported task actions, as described below.
 
 Code: `go/internal/hm/obs.go` (the model), `obs_http.go` (the server), `obs_pages.go` and `assets/obs/` (the page shell, the Now, Spend, Flow and drill pages, and `app.css`), `obs_pull.go`, `otel.go`, `sessionend.go`. Tests: `go test ./internal/hm -run 'Obs|Otel|Portfolio|Pull|Emit|FailedRun'`.
 
@@ -66,7 +66,7 @@ hivemill obs sources             # the logs it reads
 - **Temporary listeners.** Explicit `--port 0` asks the OS for a free port, for both the factory and `--hub`. The first stdout line reports the actual URL only after binding succeeds. Omitting `--port` still uses `obs_port`; a configured zero remains invalid. For isolated checks, use a temporary factory home and stop the process in the same shell call. This does not change role permissions.
 - **Runs by default.** The installer and `hivemill init` set obs up as a service next to the daemon, and `hivemill health` reports when it does not answer: see [supervision](option-b-runner.md#supervision).
 - **Binding and requests.** The page binds to 127.0.0.1 by default and answers only GET and HEAD, except the console's POST routes (see [Console](#console-sign-in-and-settings)). A request whose `Host` is not a loopback name gets 403, which blocks DNS rebinding.
-- **Other machines.** `--listen HOST`, or the config key `obs_listen`, picks the bind address: an IP address or `localhost`. A host name is a usage error (exit 2). An IPv4 address, `0.0.0.0` included, is served over IPv4 only. When the address is not loopback, one `WARNING` line goes to stderr: the page is read-only but readable by anyone on that network. Reading needs no sign-in, so use a wide bind only on a network you trust; a change needs `hivemill console login` (see [Console](#console-sign-in-and-settings)). A `Host` that is an IP address is then answered too; a DNS name still gets 403.
+- **Other machines.** `--listen HOST`, or the config key `obs_listen`, picks the bind address: an IP address or `localhost`. A host name is a usage error (exit 2). An IPv4 address, `0.0.0.0` included, is served over IPv4 only. When the address is not loopback, one `WARNING` line goes to stderr: the console is readable by anyone on that network. Reading needs no sign-in, so use a wide bind only on a network you trust; a change needs `hivemill console login` (see [Console](#console-sign-in-and-settings)). A `Host` that is an IP address is then answered too; a DNS name still gets 403.
 - **Self-contained.** It is plain HTML from `html/template` with one embedded stylesheet (`app.css`). There is no script, and nothing is loaded from another origin; the CSP header starts with `default-src 'none'` and allows stylesheets only from its own origin, so inline styles are blocked. The only outbound links are the PRs' own `https://github.com/...` URLs.
 - **Custom dates.** Spend, Flow, Quality, Changelog and Tasks accept `from=YYYY-MM-DD&to=YYYY-MM-DD`: both UTC calendar dates are inclusive, ordered, and at most 366 days apart including both endpoints. Invalid or incomplete dates return HTTP 400 with correction controls in the page shell (JSON errors on the report APIs). Preset links keep the existing `days` ranges and clear custom dates. Tasks defaults to all activity; a range matches the latest recorded event, and tasks without a recorded event date remain available under All activity. Flow uses the same latest-activity selection for its full-history stage durations. Spend assigns whole sessions to their start date; merges and rejections use their event dates. Quality compares against the equally long preceding range and keeps its 12–52 week context ending at the chosen To date. Live usage, stuck runs, bouncing runs and waste reports retain their own windows. Date filters survive grouping, sorting, search, theme changes and task drill-down links; a task trace always shows its full history.
 - **Filters.** `machine`, `harness` and `days` are query parameters, and every link keeps them. `GET /api/portfolio` returns the same filters' portfolio as JSON.
@@ -126,7 +126,7 @@ hivemill obs --hub --peers http://HOST1:7461,http://HOST2:7461  # on a machine w
 
 - Every peer is asked at once, with a 3 second limit each, and at most every 15 seconds. `GET /api/obs/v1/factories` returns each factory's `summary` with `fetched_at`, `age_sec`, `stale` and `error`.
 - A factory that stops answering keeps its row and its last numbers, marked stale or unreachable with their age. Its needs are no longer listed; one line says it does not answer.
-- Peer addresses come only from this config or the command line, never from a request. The hub is read-only like the rest of obs, with the same headers and the same `Host` rule, so peers are named by IP address.
+- Peer addresses come only from this config or the command line, never from a request. The hub is read-only, with the same headers and the same `Host` rule, so peers are named by IP address.
 - The browser follows the links itself, so it must reach each factory's obs. Set `obs_listen` on each factory for that.
 - A factory that is not the hub shows an "All factories" link when its `obs_hub_url` names the hub.
 
@@ -206,7 +206,7 @@ Any OTLP/HTTP receiver works: an OpenTelemetry Collector (`otlphttp` receiver on
 ## Limits
 
 - **Pull is a snapshot.** Data from another machine is as fresh as its last pull.
-- **Active remote runs.** A run that is still active on another machine has no cost until its run ends, because its transcript is not read remotely.
+- **Remote cost freshness.** Pulled event logs alone do not read remote transcripts. Clone-mode runs copy transcripts for accounting; live peer APIs expose their own available readings. Missing or stale cost data must not be interpreted as zero spend.
 - **Large logs.** The page reads the logs on each request. That is fine for tens of thousands of lines, but a very large or hosted deployment would load them into a database instead, the Postgres store of [option-b-runner.md](option-b-runner.md#stage-2-hosted-design-notes-only).
 
 Every console page shows "As of HH:MM:SS (local) · Reload to update" under the top bar: the time its data was read on the server, and a plain link to the same URL with its query. With a project picked in the rail, Home shows that project's own counts, spend, merges and agents; what stays factory-wide (plan usage, the weekly cap, the boss and the planner, machines, the top bar's count) says "all projects". All factories and the rail never wait for another factory: they show each factory's last answer with its age (fresh, stale, failed, or refreshing while one background ask per factory runs, cut off after 3 s), and a stale or failed factory's old numbers are left out of the totals, which say so.

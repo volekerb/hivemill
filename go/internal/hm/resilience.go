@@ -72,8 +72,8 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 			fixed = append(fixed, "resume of "+name+" failed: "+firstLine(err.Error()))
 		} else {
 			run.Resumes++
-			if name == run.Agent { // the time the session was gone is not its fault: a new message and a new grace
-				run.LongResumed, run.LongSendFailed, run.HookStarted = "", "", ""
+			if name == run.Agent { // a relaunched session gets the working-limit message again; its deadline stays
+				run.LongResumed, run.HookStarted = "", ""
 			}
 			fixed = append(fixed, "session "+name+" resumed")
 		}
@@ -119,6 +119,7 @@ func (r *Runner) resumeSession(run *Run, name, text string) error {
 			machine = run.Machine // except for a clone-mode run: its worktree is only there
 		}
 		kick = "The factory restarted your session after it was lost. Finish your verdict with the JSON block."
+		env = judgeEnv(run)
 	} else {
 		env = r.taskEnv(run)
 	}
@@ -282,6 +283,8 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	defer r.reapWG.Wait()                                  // before the daemon lock is released: a reap in its grace ends with its SIGKILL
+	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
 	if err := r.WriteGuardExport(time.Now()); err != nil { // at start, even when another process holds the pass lock
 		r.printf("guard export: %v\n", err)

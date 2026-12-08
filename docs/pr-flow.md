@@ -44,7 +44,7 @@ Each happens at most once per state entry.
 
 ## 5. Stale PRs
 
-A flow state that has not changed for `stale_pr_min` (90) emits one `pr.stale` event with the reason (the merge hold, else the state). A **Stuck PRs** view on the obs Flow page is the owner's part and is not built here.
+A flow state that has not changed for `stale_pr_min` (90) emits one `pr.stale` event with the reason (the merge hold, else the state). The obs Flow page shows stuck work; see [the console guide](hivemill-observability.md).
 
 ## 6. Rate
 
@@ -166,7 +166,7 @@ Before/after measurement:
 cd go && go run ./cmd/pr-flow --repo volekerb/hivemill --since 7d --json
 ```
 
-## Daily run (director)
+## Daily read-only report
 
 Once a day, from the factory checkout:
 

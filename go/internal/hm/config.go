@@ -56,7 +56,7 @@ var Defaults = map[string]string{
 	"weekly_budget_usd":        "off",  // all runs, sessions started in the last 7 days; reached = no new run
 	"pass_interval_s":          "60",   // `hivemill daemon`: seconds between passes
 	"resume_max":               "3",    // lost sessions relaunched with claude --resume per run, then FAIL "session lost"
-	"run_max_working_min":      "180",  // minutes in working per round; then one resume, FAIL "timed out" 30 later; 0 or off = no limit
+	"run_max_working_min":      "120",  // minutes in working per round; then one resume, branch pushed and FAIL "timed out" 30 later; 0 or off = no limit
 	"health_max_age_s":         "300",  // `hivemill health` fails when the last good pass is older
 	"alert_every_s":            "3600", // at most one dead-man alert per this many seconds
 	"blocker_alert_s":          "1800", // no task could start for this long: one owner alert names the blocking tasks
@@ -95,6 +95,8 @@ var Defaults = map[string]string{
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
 	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
+	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
+	"proc_reap_grace_s": "10",
 	// PR sweep (prcontinue.go): hours a run that failed on a spec defect keeps its PR open for the planner's in-place retry;
 	// 0 = closed after the usual 30 minutes like any other failure
 	"spec_defect_grace": "72",
