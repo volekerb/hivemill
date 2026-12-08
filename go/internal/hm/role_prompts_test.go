@@ -1,6 +1,8 @@
 package hm
 
 import (
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,7 +44,30 @@ func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if scanned["roles"] < 50 {
-		t.Fatalf("scanned only %d prompt files under roles/; the walk missed them", scanned["roles"])
+	if scanned["roles"] < 50 || scanned[filepath.Join("go", "internal", "hm", "assets")] == 0 {
+		t.Fatalf("scanned only %v prompt files; the walk missed them", scanned)
+	}
+	// The native examples that replace them are proofs the gate accepts as written: a copied example is never refused.
+	b, err := os.ReadFile(filepath.Join(root, "roles", "hivemill", "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acceptance []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, `{"criteria"`) {
+			var ev struct{ Criteria []struct{ Proof string } }
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				t.Fatal(err)
+			}
+			for i, c := range ev.Criteria {
+				acceptance = append(acceptance, fmt.Sprintf("%d. %s", i+1, c.Proof))
+			}
+		}
+	}
+	if len(acceptance) < 2 || !strings.Contains(strings.Join(acceptance, "\n"), "-run TestX -count=1 -v 2>&1 | grep -F -- \"--- PASS: TestX (\"") {
+		t.Fatalf("task.md evidence example lost its Go test cmd: proof: %q", acceptance)
+	}
+	if probs := LiteralDollarProblems(strings.Join(acceptance, "\n")); len(probs) > 0 {
+		t.Errorf("task.md evidence examples would be refused: %v", probs)
 	}
 }
