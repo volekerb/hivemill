@@ -16,7 +16,9 @@ and `ProtectHome` found no limit being set. [SECURITY.md](../SECURITY.md) ("Know
 cap is in the optional remote gate script (below): a scheduling cap, not a boundary.
 
 Linux and macOS take the same launch code: the files below have no platform branch for isolation. They differ in how
-the runner reads the process table during cleanup (`/proc` on Linux, `ps` and `lsof` on macOS, `reap_unix.go:19-181`).
+the runner reads the process table during cleanup (`/proc` on Linux, `ps` and `lsof` on macOS, `reap_unix.go:19-181`),
+and in how it makes the task clone: macOS first tries a copy-on-write clone of a base checkout and falls back to the
+`git clone --shared` that Linux uses (`run.go:592-613`).
 
 **Cleanup, on the coordinator.** Local sessions, proofs, gate commands and run CI jobs carry a run marker. When the
 run ends the runner signals the recorded process groups, and processes whose working directory is in the run's clone,
@@ -25,17 +27,17 @@ that leaves both the recorded group and the clone, or drops the marker from its 
 session machine this does not apply:** remote proofs and CI jobs are started without the marker
 (`proofrun.go:179-181`, `localjob.go:255-259`), and the worktree scan is skipped (`reap.go:182-184`), so nothing looks
 for a background process they leave behind. Not every deadline reaches that machine either. Queued CI jobs are killed
-there (`localjob.go:359-370`), shared-home proofs run under `timeout` where it exists (`proofrun.go:30-37`) and
-base-commit re-runs under a bounded helper (`boundedproof.go:22-29`). On a clone-mode machine the other proofs, the
-`gate_cmd` and `affected --run` have a deadline only on the ssh client (`clonemachine.go:173-179`), so a hung command
-can keep running there.
+there (`localjob.go:359-370`), shared-home proofs run under `timeout` where it exists (`proofrun.go:30-37`), and
+base-commit re-runs and required checks under a bounded helper (`boundedproof.go:22-29`, `required_checks.go:169`). On
+a clone-mode machine the other proofs, the `gate_cmd` and `affected --run` have a deadline only on the ssh client
+(`clonemachine.go:173-179`), so a hung command can keep running there.
 
 ### Task session
 
 | Property | Effective today | Decided at |
 |---|---|---|
 | Identity | The runner's account. `hc run --bg ... sh <script>` starts `env -i ... claude`; no user change or wrapper that confines | `session.go:182-185`, `session.go:244-263` |
-| Filesystem and mounts | The host filesystem, with no mounts. The working directory is the task clone, made with `git clone --shared`, so it borrows objects from the project repository. `--add-dir` names the whole factory home | `run.go:601`, `session.go:150-152` |
+| Filesystem and mounts | The host filesystem, with no mounts. The working directory is the task clone, made with `git clone --shared`, so it borrows objects from the project repository (macOS tries a copy-on-write clone first). `--add-dir` names the whole factory home | `run.go:592-613`, `session.go:150-152` |
 | Credentials reachable | `HOME` is the account's real home, so its Claude login, `gh` login, ssh keys, factory token files and factory database are readable by any process the session starts | `session_env.go:17-23` |
 | Optional GitHub wrapper | Off unless config `worker_gh_roles` names the role. It redirects `gh` and git to a token file through environment variables; the same account can still read every other credential | `session_credentials.go:116-190`, `go/internal/workercred/setup.go:104-110` |
 | Network egress | Unrestricted | no code limits it |
@@ -104,10 +106,12 @@ They have the identity, files and network of the proofs above, with a time limit
 This queued job is used only when the project's CI gate is `none`.
 
 **Remote gate over ssh.** A `gate_cmd` may be `ci/remote_gate.sh` ([local-gate.md](local-gate.md)). It runs wherever
-the gate or job runs, so for a clone-mode run on the session machine, which then needs the key. It connects to another host with an ssh file key, ships the tree and runs the tests there
-as the ssh user, with no sandbox. It caps that run at 8 CPUs (`ci/remote_gate_driver.sh:139-142`). With
-`GATE_REMOTE_HOST=local` the tests run on the same machine. Either way the gate command needs network access and a
-credential, which a no-network, no-credential boundary around it would block.
+the gate or job runs, so for a clone-mode run on the session machine. In ssh mode it connects to another host with an
+ssh file key (which that machine then needs), ships the tree and runs the tests there as the ssh user, with no sandbox.
+It caps that run at 8 CPUs (`ci/remote_gate_driver.sh:139-142`). This mode needs network access and the key, which a
+no-network, no-credential boundary around the gate command would block. In local mode (`GATE_REMOTE_HOST=local`, or this
+machine's own host name) the tests run on the same machine with no ssh or key (`ci/remote_gate.sh:118-126`); only the
+module download step needs the network (`ci/remote_gate_driver.sh:249`).
 
 ### Recovery and resume
 
@@ -172,7 +176,7 @@ the coordinator login held by worker machines, and the machine's memory, CPU and
 | T4 | Escalation through a control socket or privileged group (`docker`, `sudo`, terminal socket, ssh agent) | Yes | Sockets not mounted; no setuid privilege inside | Kernel vulnerabilities |
 | T5 | Resource exhaustion starves the factory | Yes | cgroup memory, process and CPU limits; deadlines | Disk, unless the filesystem can bound it |
 | T6 | The run plants code that is later executed outside it: filters and other command settings in the clone's git config, hooks or `core.fsmonitor` where they are not overridden, poisoned build cache, settings files | Yes: the build cache is shared. The runner's local git disables hooks and `core.fsmonitor` (`go/internal/gitx/gitx.go:106-111`); its remote git (`clonemachine.go:158-165`) and the git for the base-commit checkout (`gate.go:434`, `gate.go:477`) disable only hooks; git started by gate scripts and proofs has neither override | The runner treats everything the run wrote as data: it never runs git there with the run's config, and caches are per run or read-only | Bugs in the parsers that read that data |
-| T7 | The task session influences its own judge through the shared clone | Yes | The judge gets a read-only view or a fresh checkout of the pushed commit | Content of the diff itself (prompt injection) |
+| T7 | The task session influences its own judge through the shared clone | Yes | The judge gets a fresh checkout of the pushed commit | Content of the diff itself (prompt injection) |
 | T8 | A resumed, remote or unsupported run silently executes on the host | Yes (host is the only mode) | Isolation is recorded per attempt; "required" fails closed | An explicit, visible unsandboxed mode |
 | T9 | Processes survive the run | Partly: on the coordinator, marked processes are reaped at run end and one that sheds the group, directory or marker survives; on session machines, leftovers of proofs and CI are not looked for, and some clone-mode commands outlive their deadline | Kill the whole cgroup | Nothing known |
 
@@ -260,7 +264,7 @@ are the existing drafts.
 | 2e | S2 | Claude authentication delivered to sessions only, from an owner-made worker token | 1e |
 | 2f | S2 | Egress proxy: allowlist per role and phase, denials logged | 1e |
 | 3a | S3, T-2397 | `bwrap` capability probe and argument builder; unsupported hosts and limits are reported | 1e, 2f |
-| 3b | S3 | Mount sets per role: writable clone for the task, read-only for the judge, read-only toolchain and shared objects, per-run cache | 2a, 3a |
+| 3b | S3 | Mount sets per role: writable clone for the task, a read-only fresh checkout of the pushed commit for the judge, read-only toolchain and shared objects, per-run cache | 2a, 3a |
 | 3c | S3 | Provisioning phase with registry access, then proofs and CI with no network and no credentials | 2f, 3b |
 | 3d | S3 | Sessions run inside the backend with the proxy and broker sockets; terminal visibility and cancel still work | 2c, 2d, 2e, 3b |
 | 3e | S3 | cgroup memory, process and CPU limits; limit hits are reported as such | 3a |
