@@ -376,3 +376,30 @@ func TestRequiredCheckPipelineFailure(t *testing.T) {
 		t.Fatalf("successful pipeline should pass: %+v", runs[1])
 	}
 }
+
+func TestRequiredChecksUseWorkerDeadline(t *testing.T) {
+	r, _ := testRunner(t, "")
+	head := strings.Repeat("a", 40)
+	checks := 0
+	r.SSH = func(_ string, _ string, limit time.Duration, script string) (int, string, string) {
+		if strings.Contains(script, "rev-parse") {
+			return 0, head, ""
+		}
+		if strings.Contains(script, "status") {
+			return 0, "", ""
+		}
+		checks++
+		if !strings.Contains(script, "gate exec") || !strings.Contains(script, "required") {
+			t.Errorf("check lacks native worker deadline: %s", script)
+		}
+		if limit > time.Minute {
+			t.Errorf("check transport outlives deadline: %s", limit)
+		}
+		return 124, "", ""
+	}
+	task := &Run{Task: "T-0001", Worktree: "/tmp/check-tree", RemoteHome: "/tmp/check-home"}
+	got := r.runRequiredChecks(place{r: r, machine: "w1"}, task, []string{"sleep 30"}, head, t.TempDir(), time.Now().Add(time.Minute), true, nil)
+	if checks != 1 || len(got) != 1 || got[0].OK == nil || *got[0].OK || got[0].RC != 124 {
+		t.Fatalf("worker timeout became success: checks=%d runs=%+v", checks, got)
+	}
+}

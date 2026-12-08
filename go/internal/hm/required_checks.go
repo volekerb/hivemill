@@ -164,12 +164,9 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		}
 		began := time.Now()
 		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
-		transportLimit := limit + time.Minute
-		if at.machine == "" {
-			// The native local executor enforces the deadline even on systems without timeout(1).
-			transportLimit = limit
-		}
-		rc, text := at.sh(run.Worktree, transportLimit, cleanEnv(), "bash", "-c", requiredSh, "required", secs, cmd)
+		// The native worker helper owns the process deadline on clone machines too,
+		// including macOS workers without GNU timeout. The local executor uses the same limit.
+		rc, text := r.boundedProofAt(at, run, run.Worktree, limit, "bash", "-c", requiredSh, "required", secs, cmd)
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)
