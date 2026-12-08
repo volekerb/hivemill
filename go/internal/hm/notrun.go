@@ -81,6 +81,9 @@ var (
 	clauseEndRe = regexp.MustCompile(`;|[.!?](?:\s|$)`)
 	critNumRe   = regexp.MustCompile(`\d+`)
 	walkNumRe   = regexp.MustCompile(`^\s*(?:[-*]\s*)?(?:\*\*)?(\d+)[.)](?:\*\*)?`)
+	// walkTitleRe follows the number of a walk line "N. TITLE - `COMMAND` -> RESULT": group 1 is the criterion's title,
+	// which is spec text ("accepted, not run"), not a result.
+	walkTitleRe = regexp.MustCompile("^(.*?)\\s-\\s+`[^`]*`\\s*->")
 )
 
 const countWords = `(?:tests?|cases?|subtests?|files?|items?|checks?)`
@@ -118,9 +121,13 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 	// a command in backticks is not prose (`go test -run X`): it is masked, keeping offsets, so clauses map to the line
 	masked := codeSpanRe.ReplaceAllStringFunc(line, func(s string) string { return strings.Repeat("x", len(s)) })
 	// an acceptance-walk line ("3. Not run: ...") numbers its criterion: the number is not a clause of its own
-	start, walk := 0, ""
+	start, walk, walkShape := 0, "", false
 	if m := walkNumRe.FindStringSubmatchIndex(masked); m != nil {
 		start, walk = m[1], masked[m[2]:m[3]]
+		if t := walkTitleRe.FindStringSubmatchIndex(line[start:]); t != nil {
+			walkShape = true
+			masked = masked[:start] + strings.Repeat("x", t[3]) + masked[start+t[3]:]
+		}
 	}
 	ends := clauseEndRe.FindAllStringIndex(masked[start:], -1)
 	ends = append(ends, []int{len(masked) - start, len(masked) - start})
@@ -132,7 +139,8 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 		if !admitsNotRun(prose, inDetails) {
 			continue
 		}
-		if c := notRunSubject(crit, walk, first, inDetails, prose, orig); c != "" {
+		// a line of the walk's shape is a walk line, in <details> or not: its number names its criterion
+		if c := notRunSubject(crit, walk, first, inDetails || walkShape, prose, orig); c != "" {
 			return c
 		}
 	}
