@@ -48,7 +48,7 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	}
 	run.Diverged = ""
 	// a conflicting head would be sent straight back by gated()
-	if pr.Mergeable == "CONFLICTING" ||run.LocalCI.blocked(head) || !r.sessionIdle(run, list) {
+	if pr.Mergeable == "CONFLICTING" || run.LocalCI.blocked(head) || !r.sessionIdle(run, list) {
 		return run.State != Working // backgroundBusy can hold the run
 	}
 	if started, err := time.Parse(time.RFC3339, run.HookStarted); err == nil && time.Since(started) < gateHookTimeout {
@@ -63,13 +63,17 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	if v, _, err := r.Store.LaneVerdict(run.Task, head); err != nil || v == "fail" {
 		return false
 	}
-	// the rejected change with only the base merged in is not a new change for the judge
+	// a blocked or rejected change with only the base merged in is not a new change
 	v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead)
 	if err != nil {
 		return false
 	}
+	rejectedHeads := []string{run.BlockHead}
 	if v == "fail" {
-		if covers, err := r.gateCovers(run, run.JudgeHead, head); covers || err != nil {
+		rejectedHeads = append(rejectedHeads, run.JudgeHead)
+	}
+	for _, old := range rejectedHeads {
+		if covers, err := r.gateCovers(run, old, head); covers || err != nil {
 			return false
 		}
 	}
