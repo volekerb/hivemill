@@ -54,7 +54,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	via := ""
+	via, spend := "", ""
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -67,9 +67,42 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
+		// an approving answer spends the quoted message, shared with `hivemill merge`: an "approved" said about one
+		// question never merges another PR. Only a held run's question refuses a spent message: no other one merges.
+		if approves(text) {
+			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
+			if one == nil {
+				return fmt.Errorf("%w: an owner merge is running; run it again", ErrRefused)
+			}
+			defer one.Close()
+			spend = r.ownerSaidID(r.OwnerWordsSHA)
+			if q, ok := r.openHeldAsk(id); ok {
+				ts, _, _ := strings.Cut(spend, " ")
+				at, _ := time.Parse(time.RFC3339, ts)
+				if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q, at) {
+					return fmt.Errorf("%w: that owner message already approved something; the owner must say it again", ErrRefused)
+				}
+			}
+		}
 		by, via, text = "owner", BossName, OwnerViaBoss(r.OwnerWords, text)
 	}
-	return r.closeAsk(id, answered, text, by, via)
+	if err := r.closeAsk(id, answered, text, by, via); err != nil {
+		return err
+	}
+	return r.useOwnerMessage(spend)
+}
+
+// openHeldAsk is the open question id when it asks about a held run.
+func (r *Runner) openHeldAsk(id int64) (Ask, bool) {
+	if s, err := r.sq(); err == nil {
+		asks, _ := s.Asks("open")
+		for _, a := range asks {
+			if int64(a.ID) == id && strings.HasPrefix(a.Ref, "held:") {
+				return a, true
+			}
+		}
+	}
+	return Ask{}, false
 }
 
 // ownerOnlyRefusal says why the owner words cannot settle question id ("" = they can, or it is not the held question
