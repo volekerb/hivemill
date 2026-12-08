@@ -154,7 +154,7 @@ Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-plan
 | Spec gate | Every criterion names its proof before dispatch (`hivemill task lint`) | [runner](docs/option-b-runner.md#flow) |
 | Stop-hook gate | Checks tree, PR body, findings and evidence; re-runs every `test:` and `cmd:` proof | [runner](docs/option-b-runner.md#flow) |
 | Judge | Fresh and read-only; maps every behaviour change to a criterion; MERGE, REJECT or HOLD | [runner](docs/option-b-runner.md#flow) |
-| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower (T3 only within hard limits or with your approval), main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
+| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower (T3 only when the automatic T3 rules allow it or with your approval), main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
 | **Control cost** | | |
 | Budgets | A cap per task, optional caps per project per day and per week | [config keys](docs/option-b-runner.md#config-keys) |
 | Usage caps | Holds new runs near the Claude plan's 5-hour and 7-day limits or when memory is low | [config keys](docs/option-b-runner.md#config-keys) |
@@ -213,7 +213,7 @@ The pages:
 The settings, under Settings in the sidebar:
 
 - **Limits**, **Projects**, **Agents**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
-- **Models**: a read-only view of the week's usage by role and model, with reference prices.
+- **Models**: a read-only view of the week's usage by model, the roles set to each model, and reference prices.
 - **Skills** and **MCP**: the installed skills and plugins, and the MCP servers.
 - **Guardrails**: they can only be tightened here. Loosening one stays in the boss chat or the CLI.
 - **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
