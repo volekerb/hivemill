@@ -20,7 +20,7 @@ var (
 	// The pattern characters are matched so that a glob or placeholder is not read as the file before it.
 	docsRolePath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(roles/[A-Za-z0-9_./<>{}*-]+)`)
 	// The output of `hivemill --version`, which is not a command.
-	docsVersionLine = regexp.MustCompile(`hivemill (?:dev|v[0-9][0-9.]*) \(git `)
+	docsVersionLine = regexp.MustCompile(`hivemill (?:dev|v[0-9]\S*) \(git `)
 )
 
 func docsHivemillCommands(text string) (words []string) {
@@ -66,7 +66,7 @@ func TestDocsCommandsAndRolesExist(t *testing.T) {
 	known = append(known, rolesHidden...) // dispatched, but left out of the usage text
 
 	// The scan must see what it is meant to see, and only that.
-	sample := "the hivemill repo\n`hivemill one`, `x/hivemill two|three`, `hivemill\nfour`\n```sh\nhivemill five # hivemill six\n```\n`hivemill dev (git unknown)` `hivemill v1.2.3 (git unknown)`\n"
+	sample := "the hivemill repo\n`hivemill one`, `x/hivemill two|three`, `hivemill\nfour`\n```sh\nhivemill five # hivemill six\n```\n`hivemill dev (git unknown)` `hivemill v1.2.3 (git unknown)` `hivemill v0.6.0-rc1+dirty (git unknown)`\n"
 	if got := docsHivemillCommands(sample); !slices.Equal(got, []string{"five", "six", "one", "two", "three", "four"}) {
 		t.Fatalf("command scan: %q", got)
 	}
