@@ -10,8 +10,8 @@ S7 needs a separate owner decision. If accepted, it replaces the runtime choice 
 ## Context
 
 Hivemill runs task sessions, judge sessions, proof commands and CI gate jobs as the account that runs the factory, or
-as the ssh user of a worker machine. There is no OS boundary, no network restriction and no resource limit; time
-limits and concurrency slots are the only bounds. Sessions may run `go test` and `go run`, and the runner re-runs
+as the ssh user of a worker machine. There is no OS boundary and no network restriction; time limits, concurrency
+slots and the CPU cap of the optional remote gate script are the only bounds. Sessions may run `go test` and `go run`, and the runner re-runs
 their proofs through `bash -c`, so code written by a run executes with everything that account can reach. The full
 inventory, threat model (T1 to T9) and measurements are in [the S0 audit](../sandbox-s0-audit.md).
 
@@ -35,9 +35,9 @@ The smallest option that meets the criteria is B1.
 
 Proposed:
 
-1. **Boundary (Linux, local and remote).** Each task session, judge session, proof and CI job runs in its own user,
-   mount, process, IPC and network namespaces started by `bwrap`, in a cgroup with memory, process and CPU limits.
-   Nothing of the host is visible unless the launch policy mounts it.
+1. **Boundary (Linux, local and remote).** Each task session, judge session, proof, Stop-hook gate command and CI job
+   runs in its own user, mount, process, IPC and network namespaces started by `bwrap`, in a cgroup with memory,
+   process and CPU limits. Nothing of the host is visible unless the launch policy mounts it.
 2. **One launch policy.** All paths, including resume and remote placement, build the same typed policy and go through
    one executor. The effective backend and policy are recorded per attempt.
 3. **Fail closed.** Where isolation is required and the backend or a limit is not available, the run does not start.
@@ -56,9 +56,10 @@ Proposed:
 |---|---|---|
 | Backend | B1: `bwrap` namespaces with cgroup v2. Prefer the distribution's `bwrap` package on each machine | Rootless containers if image-based toolchains become a need. VMs if the factory starts running code from untrusted outside contributors, or the shared kernel is not acceptable |
 | macOS route | No native backend. Required work goes to an isolated Linux worker or is refused; a Mac-only install runs explicitly unsandboxed | Wiring `go/internal/macbox` (Seatbelt) rests on a deprecated mechanism and is unfinished. A Linux VM on the Mac is the later option, running this same backend inside |
-| Credential delivery | Push and PR creation are done by the broker, so no GitHub write token enters a run. Where reading is needed, a per-project read-only token with an expiry. Proofs and CI get no credentials | Mounting a token file inside is simpler, but any code in the run can copy it |
+| Credential delivery | Push and PR creation are done by the broker, so no GitHub write token enters a run. Where reading is needed, a per-project read-only token with an expiry. Proofs, gate commands and CI get no credentials | Mounting a token file inside is simpler, but any code in the run can copy it |
 | Claude auth inside the boundary | A separate long-lived token that the owner creates for workers (`claude setup-token`), given only to session launches, never a copy of the owner's profile. S2 has to verify this works and whether child processes see the token | An auth-adding proxy would keep the token outside; it is unverified with subscription login. Mounting the owner's `~/.claude` is rejected |
-| Network policy | Deny by default. Sessions: the model API, plus GitHub read for the project. Provisioning phase: package registries. Proofs and CI: no network. Denials are logged | Open egress with logging keeps exfiltration trivial. A host allowlist alone does not prevent leaking through an allowed host, so it is not described as doing so |
+| Remote gate over ssh (`ci/remote_gate.sh`) | The trusted runner side ships the tree outside the boundary and the gate host runs the tests inside this backend. Until that exists, required isolation refuses a project that uses it | Giving the gate command the network and the ssh key puts both within reach of code from the run |
+| Network policy | Deny by default. Sessions: the model API, plus GitHub read for the project. Provisioning phase: package registries. Proofs, gate commands and CI: no network. Denials are logged | Open egress with logging keeps exfiltration trivial. A host allowlist alone does not prevent leaking through an allowed host, so it is not described as doing so |
 
 ## Consequences
 
