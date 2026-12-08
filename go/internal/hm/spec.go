@@ -431,14 +431,15 @@ func ExpectOK(expect string, rc int, out string) (bool, string) {
 }
 
 // PinnedTextProblems reports each path the spec forbids to edit whose _test.go files assert a string that a cmd:
-// criterion greps for: the task could then never pass its gate. repo is the project checkout ("" = no check).
+// criterion greps for: the task could then never pass its gate. repo is the project checkout ("" = no such check).
+// It also reports a FILES list that leaves out a doc's index entry (docIndexProblems), which needs no checkout.
 func PinnedTextProblems(spec, acceptance, repo string) []string {
-	if repo == "" {
-		return nil
-	}
 	excluded, allowed := specPaths(spec)
-	if len(excluded) == 0 {
-		return nil
+	// specPaths drops what follows a negation, so "a.md (no code), docs/README.md" would lose the index
+	_, listed := specPaths(negParenRe.ReplaceAllString(spec, ""))
+	probs := docIndexProblems(listed)
+	if repo == "" || len(excluded) == 0 {
+		return probs
 	}
 	var greps []grepProof
 	for _, c := range Criteria(acceptance) {
@@ -447,9 +448,8 @@ func PinnedTextProblems(spec, acceptance, repo string) []string {
 		}
 	}
 	if len(greps) == 0 {
-		return nil
+		return probs
 	}
-	var probs []string
 	seen := map[string]bool{}
 	for _, name := range excluded {
 		dir := resolveSpecPath(repo, name)
@@ -464,11 +464,27 @@ func PinnedTextProblems(spec, acceptance, repo string) []string {
 	return probs
 }
 
+// docIndexProblems reports FILES entries that name a doc under docs/ without allowing docs/README.md:
+// TestDocumentationIndexContracts requires every doc to be linked from that index.
+func docIndexProblems(files []string) []string {
+	const index = "docs/README.md"
+	if anyEntry(files, index) {
+		return nil
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f, "docs/") && strings.HasSuffix(f, ".md") {
+			return []string{"FILES adds a doc under docs/ but not docs/README.md: TestDocumentationIndexContracts needs its index entry; add docs/README.md to FILES"}
+		}
+	}
+	return nil
+}
+
 var (
-	excludeRe = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
-	passiveRe = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
-	filesNoRe = regexp.MustCompile(`(?i)(?:^|[\s(,])(?:not|never|excluding|exclude|except|no)\s`)
-	exceptRe  = regexp.MustCompile(`(?i)\b(?:except|other than|besides|unless)\b`)
+	excludeRe  = regexp.MustCompile(`(?i)\b(?:(?:do not|don't|never|must not|may not)\s+(?:edit|change|touch|modify)|no\s+(?:edits|changes)\s+(?:to|in|under))\b`)
+	passiveRe  = regexp.MustCompile(`(?i)\b(?:must|may|should)\s+not\s+be\s+(?:edited|changed|touched|modified)\b`)
+	filesNoRe  = regexp.MustCompile(`(?i)(?:^|[\s(,])(?:not|never|excluding|exclude|except|no)\s`)
+	negParenRe = regexp.MustCompile(`(?i)\((?:not|never|no|excluding|except)\b[^()]*\)`)
+	exceptRe   = regexp.MustCompile(`(?i)\b(?:except|other than|besides|unless)\b`)
 	// the list of paths and packages right before "must not be edited"
 	subjectRe = regexp.MustCompile(`(?:(?:[\w.*-]+(?:/[\w.*-]*)+|\w+\s+package)(?:\s*,\s*|\s+(?:and|or)\s+|\s+))+$`)
 	// after one of these words a clause names what may be edited
