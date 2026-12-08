@@ -249,10 +249,157 @@ func proseWords(words []string) bool {
 		strings.ToLower(first[1:]) == first[1:]
 }
 
-// GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in.
+// GoTestCmdForm is the cmd: proof that runs one Go test and checks it passed; PKG is for the author to fill in. It holds
+// no dollar sign (LiteralDollarProblems): the " (" after the name, which go test -v prints before the time, keeps a
+// prefix-named test (NameOther) from matching, and pipefail keeps a failing test process failed after its PASS line.
 func GoTestCmdForm(name string) string {
-	return fmt.Sprintf("cmd: set -o pipefail; cd go && go test ./PKG/ -run '%s$' -count=1 -v | grep -c -- '--- PASS: %s ' | grep -vx 0 => exit 0",
+	return fmt.Sprintf(`cmd: set -o pipefail; cd go && go test ./PKG/ -run %s -count=1 -v 2>&1 | grep -F -- "--- PASS: %s (" => exit 0`,
 		name, name)
+}
+
+// LiteralDollarProblems reports each cmd: proof, and each test: proof run as a shell command, that holds a literal
+// dollar sign: inside single quotes, a `$` in double quotes that starts no expansion ("^Name$"), an escaped `\$`, or a
+// bash-only `$'...'` / `$"..."` quote. Such a proof did not reach the gate shell as written on the worker transport
+// (T-2328 failed with no proof run), so it is a filing rule (task add, update and lint) and the refusal names the
+// grep -F form (GoTestCmdForm for a go test -run proof, a plain hint for others). Expansions ($HOME, "$1", $(cmd)) pass. Dispatch keeps to LintProblems, so a task filed before it runs.
+func LiteralDollarProblems(acceptance string) []string {
+	var probs []string
+	for _, c := range Criteria(acceptance) {
+		shell := c.Kind == "cmd" || c.Kind == "test" && strings.ContainsAny(strings.TrimSpace(c.Proof), " \t")
+		if !shell {
+			continue
+		}
+		word := literalDollar(c.Proof)
+		if word == "" {
+			continue
+		}
+		fix := "match fixed text with grep -F, or move the dollar sign into a script file the proof runs"
+		if name := dollarRunName(c.Proof); name != "" && runPattern(c.Proof, word) {
+			fix = "anchor with grep -F instead: use " + GoTestCmdForm(name)
+		}
+		probs = append(probs, fmt.Sprintf("criterion %d: %s:%s has a literal dollar sign (%s), which does not reach the gate "+
+			"shell as written: %s", c.ID, c.Kind, truncate(c.Proof, 80), word, fix))
+	}
+	return probs
+}
+
+// literalDollar returns the word of command that holds the first literal dollar sign ("" = none).
+func literalDollar(command string) string {
+	const none, single, double = 0, 1, 2
+	type level struct{ state, parens int }
+	var outer []level // the levels around each $( ... ), whose inside has its own quotes
+	state, parens := none, 0
+	at := -1
+	for i := 0; i < len(command) && at < 0; i++ {
+		c := command[i]
+		next := byte(0)
+		if i+1 < len(command) {
+			next = command[i+1]
+		}
+		switch {
+		case state == single && c == '\'':
+			state = none
+		case state == single && c == '$':
+			at = i
+		case state == single:
+		case c == '\\' && next == '$':
+			at = i
+		case c == '\\':
+			i++
+		case state == double && c == '"':
+			state = none
+		case state == none && c == '\'':
+			state = single
+		case state == none && c == '"':
+			state = double
+		case state == none && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", command[i-1]) >= 0):
+			for i < len(command) && command[i] != '\n' { // a comment: its text is no command
+				i++
+			}
+		case c == '$' && next == '(':
+			outer = append(outer, level{state, parens})
+			state, parens = none, 0
+			i++
+		case state == none && c == '(':
+			parens++
+		case state == none && c == ')' && parens > 0:
+			parens--
+		case state == none && c == ')' && len(outer) > 0:
+			state, parens = outer[len(outer)-1].state, outer[len(outer)-1].parens
+			outer = outer[:len(outer)-1]
+		case c == '$' && !expansionStart(next):
+			at = i
+		case c == '$' && strings.IndexByte("$@*#?!-", next) >= 0:
+			i++ // a special parameter ($$, $?): its second byte is no new dollar sign
+		}
+	}
+	if at < 0 {
+		return ""
+	}
+	start := strings.LastIndexAny(command[:at], " \t\n") + 1
+	end := len(command)
+	if j := strings.IndexAny(command[at:], " \t\n"); j >= 0 {
+		end = at + j
+	}
+	return command[start:end]
+}
+
+// expansionStart reports a byte after `$` that starts a parameter, command or arithmetic expansion.
+func expansionStart(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_{([@*#?!$-", c) >= 0
+}
+
+// runPattern reports whether word is the pattern of a -run flag in command (-run X or -run=X).
+func runPattern(command, word string) bool {
+	f := strings.Fields(command)
+	for i, w := range f {
+		if w == word && (strings.HasPrefix(w, "-run=") || i > 0 && f[i-1] == "-run") {
+			return true
+		}
+	}
+	return false
+}
+
+// goTestRe finds a go test command, also one with go flags before test (go -C dir test).
+var goTestRe = regexp.MustCompile(`\bgo(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+test\b`)
+
+// dollarRunName is the Go test name a `-run` pattern of a go test command anchors, "Name" for the author to fill in
+// when the pattern is no plain name, or "" when command runs no go test -run.
+func dollarRunName(command string) string {
+	if !goTestRe.MatchString(command) {
+		return ""
+	}
+	f := strings.Fields(command)
+	run, found := false, ""
+	for i, w := range f {
+		pat := ""
+		switch {
+		case w == "-run" && i+1 < len(f):
+			pat = f[i+1]
+		case strings.HasPrefix(w, "-run="):
+			pat = strings.TrimPrefix(w, "-run=")
+		default:
+			continue
+		}
+		run = true
+		if q := pat[:min(1, len(pat))]; q == "'" || q == `"` {
+			pat = strings.SplitN(pat[1:], q, 2)[0] // the quoted pattern, without what follows its closing quote
+		} else if j := strings.IndexAny(pat, "|;&)"); j >= 0 {
+			pat = pat[:j]
+		}
+		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(pat, "^"), "$"), `\`)
+		if !goTestNameRe.MatchString(name) || found != "" && found != name {
+			return "Name" // a pattern or several tests: the author picks what to name
+		}
+		found = name
+	}
+	switch {
+	case !run:
+		return ""
+	case found != "":
+		return found
+	}
+	return "Name"
 }
 
 var exitRe = regexp.MustCompile(`(?i)^(?:exit\s*|rc\s*=\s*)(\d+)$`)
