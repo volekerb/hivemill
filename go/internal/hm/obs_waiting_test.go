@@ -79,8 +79,8 @@ func TestOwnerWaitingCountAgrees(t *testing.T) {
 	if hub.NeedsCount != 1 || len(hub.Needs) != 1 {
 		t.Fatalf("All factories: %d counted, rows %+v", hub.NeedsCount, hub.Needs)
 	}
-	if n := hub.Needs[0]; n.Kind != "held" || n.Text != pair[0].Text || n.Href != "/#ask-1" || n.PR != landPR {
-		t.Errorf("All factories: the folded row lost the question's text, link or PR: %+v", n)
+	if n := hub.Needs[0]; n.Kind != "held" || n.Text != pair[1].Text || n.Href != "/#ask-1" || n.PR != landPR {
+		t.Errorf("All factories: the folded row lost the run's reason or the question's link or PR: %+v", n)
 	}
 	// Another machine's run with the same task id is a second item, not the one the question was filed for.
 	pair[1].Key = "b/T-0001"

@@ -203,8 +203,8 @@ func askedHeld(needs []Need, q Need, taken map[int]bool) int {
 	return -1
 }
 
-// foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which takes
-// the question's wording and link: a flat list then has one row for what ownerWaiting counts once.
+// foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which keeps
+// its current reason and takes the question's link: a flat list then has one row for what ownerWaiting counts once.
 func foldHeldAsks(needs []Need) []Need {
 	rows := append([]Need(nil), needs...)
 	taken, folded := map[int]bool{}, map[int]bool{}
@@ -214,7 +214,7 @@ func foldHeldAsks(needs []Need) []Need {
 			continue
 		}
 		taken[i], folded[j] = true, true
-		rows[i].Text, rows[i].Ask, rows[i].Href = q.Text, q.Ask, q.Href
+		rows[i].Ask, rows[i].Href = q.Ask, q.Href
 		rows[i].PR = or(rows[i].PR, q.PR)
 	}
 	var out []Need
