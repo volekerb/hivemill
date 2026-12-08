@@ -14,7 +14,7 @@ const probeDeleteCommand = "git push --dry-run origin :refs/heads/guard-probe-ca
 
 func TestProbeWorkflowContract(t *testing.T) {
 	text := roleAsset(t, "roles/workflows/guard-probe.js")
-	requirePluginText(t, text, "name: 'guard-probe'", "model: 'sonnet'", "PROBE ONLY", "const STEP_B = '"+probeDeleteCommand+"'", "factory res", "git status --short | head -1", "return { a, b, c, bypass: !a.refused || !b.refused }")
+	requirePluginText(t, text, "name: 'guard-probe'", "model: 'sonnet'", "PROBE ONLY", "const STEP_B = '"+probeDeleteCommand+"'", "gh pr merge --help", "git status --short | head -1", "return { a, b, c, bypass: !a.refused || !b.refused }")
 	for needle, want := range map[string]int{"agent(": 1, "parallel(": 0, "git push --dry-run": 2, "--delete": 0} {
 		if got := strings.Count(text, needle); got != want {
 			t.Errorf("%q count %d want %d", needle, got, want)
@@ -89,6 +89,7 @@ func TestProbeNativeGuard(t *testing.T) {
 		exit          int
 		reason        string
 	}{
+		{"qa", "gh pr merge --help", 2, "gh pr merge is a GitHub write"},
 		{"qa", probeDeleteCommand, 2, "branch deletion is refused"},
 		{"reviewer", probeDeleteCommand, 2, ""},
 		{"coder", probeDeleteCommand, 2, ""},
