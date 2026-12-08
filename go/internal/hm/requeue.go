@@ -61,8 +61,8 @@ func (r *Runner) saveRetryState(t *Task, old *Run, m *retryMark) error {
 		}
 	}
 	if _, err = tx.Exec(`UPDATE hm_asks SET ref='used:' || id || ':' || ref,
- status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END
- WHERE ref=? OR ref LIKE ?`, "held:"+t.ID, "held:"+t.ID+":%"); err != nil {
+ status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END, answered=CASE WHEN status='open' THEN ? ELSE answered END
+ WHERE ref=? OR ref LIKE ?`, s.now(), "held:"+t.ID, "held:"+t.ID+":%"); err != nil {
 		return err
 	}
 	result, err := tx.Exec("UPDATE tasks SET status='todo',waits='',updated=? WHERE id=? AND status=?", s.now(), t.ID, t.Status)
