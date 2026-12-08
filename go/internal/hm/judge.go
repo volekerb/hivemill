@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -168,7 +169,12 @@ func (r *Runner) Packet(run *Run) (string, error) {
 		gate = fmt.Sprintf("%d problems (listed under Gate checks)", len(g.Problems))
 	}
 	fmt.Fprintf(&b, "CI: %s. Gate: %s.\n\n## Spec\n%s\n\n## Criteria, proofs and the factory's re-run\n", ci, gate, strings.TrimSpace(t.Spec))
-	for _, c := range Criteria(t.Acceptance) {
+	crit := Criteria(t.Acceptance)
+	unproven, err := r.unrerun(run, crit, run.Head)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range crit {
 		x := reruns[c.ID]
 		res := "not re-run"
 		if x.OK != nil {
@@ -179,6 +185,9 @@ func (r *Runner) Packet(run *Run) (string, error) {
 			exp = " => " + c.Expect
 		}
 		fmt.Fprintf(&b, "%d. %s\n   proof %s: %s%s\n   re-run: %s (%s)\n", c.ID, c.Text, c.Kind, c.Proof, exp, res, or(x.Note, "-"))
+		if slices.Contains(unproven, c.ID) {
+			b.WriteString("   UNPROVEN: no passing gate rerun record for this criterion on the judged head; never mark it proven\n")
+		}
 	}
 	b.WriteString("\n## Review findings and resolutions\n")
 	if len(g.Findings) == 0 {
@@ -403,6 +412,10 @@ func (r *Runner) mergeChangeCheck(run *Run, v *Verdict) error {
 // RecordVerdict writes the verdict row (role task-judge, pass = MERGE), the run record and the event.
 func (r *Runner) RecordVerdict(run *Run, v *Verdict, sid, author string) error {
 	v.Head, v.TS = run.JudgeHead, nowISO()
+	if t, err := r.Store.Task(run.Task); err == nil {
+		ids, _ := r.unrerun(run, Criteria(t.Acceptance), run.JudgeHead) // not comparable reads as unproven
+		markUnproven(v, ids)
+	}
 	dir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
 	_ = os.MkdirAll(dir, 0o700)
 	b, _ := json.MarshalIndent(v, "", " ")
