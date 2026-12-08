@@ -11,7 +11,7 @@ import (
 
 // pythonProofExample matches a Python proof or test command shown as an example:
 // the factory runs Go, so prompts teach the native cmd: form instead.
-var pythonProofExample = regexp.MustCompile(`python3? -m (unittest|pytest)|python3? tests/|(^|[\s\x60"])pytest\s+(tests?/|-)|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
+var pythonProofExample = regexp.MustCompile(`\bpython3?(\.\d+)?\s+(-[mc]\s|\S*/|\S+\.py\b)|\bpy\.test\b|(^|[\s\x60"])pytest\s+(tests?/|-)|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
 
 // No role, planner, boss or skill prompt shows a python3 proof or command example.
 func TestRolePromptsNoPython3ProofExample(t *testing.T) {
