@@ -113,7 +113,8 @@ func TestTaskRoleHeavySpellingPassesGuard(t *testing.T) {
 		t.Fatal("task.md shows no `heavy <command>` example")
 	}
 	for _, m := range examples {
-		if err := guard.Check(m[1], t.TempDir(), "task", false); err != nil {
+		// task sessions run the guard as coder (task.json.in)
+		if err := guard.Check(m[1], t.TempDir(), "coder", false); err != nil {
 			t.Errorf("%q: %s", m[1], guard.Explain(err))
 		}
 	}

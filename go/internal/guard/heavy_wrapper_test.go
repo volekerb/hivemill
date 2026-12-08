@@ -25,14 +25,15 @@ func TestHeavyWrapperAllowsBuilds(t *testing.T) {
 }
 
 // T-2361: the bare name is the spelling task sessions are told to type; allowing it opens nothing else.
+// Task sessions run the guard as coder (roles/hivemill/task.json.in).
 func TestHeavyBareNameAllowedUnrelatedStillRefused(t *testing.T) {
 	clearTermsEnv(t)
 	cwd := t.TempDir()
-	if err := Check("heavy pnpm build", cwd, "task", false); err != nil {
+	if err := Check("heavy pnpm build", cwd, "coder", false); err != nil {
 		t.Errorf("heavy pnpm build: %s", Explain(err))
 	}
 	for _, cmd := range []string{"kill 123", "heavy kill 123"} {
-		if err := Check(cmd, cwd, "task", false); err == nil {
+		if err := Check(cmd, cwd, "coder", false); err == nil {
 			t.Errorf("%q: allowed", cmd)
 		}
 	}
