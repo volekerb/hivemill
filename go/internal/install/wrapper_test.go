@@ -33,6 +33,18 @@ func wrapperSource(t *testing.T) []byte {
 	return data
 }
 
+// isolatedWrapper redirects only system-wide Go candidates into the fixture.
+// This keeps fallback and missing-tool tests independent of the host installation;
+// wrapperSource still verifies the shipped script and its checked-in fixture match.
+func isolatedWrapper(t *testing.T, root string) []byte {
+	t.Helper()
+	src := string(wrapperSource(t))
+	for i, candidate := range goFallbacks {
+		src = strings.ReplaceAll(src, candidate, filepath.Join(root, "system-go", fmt.Sprint(i), "go"))
+	}
+	return []byte(src)
+}
+
 func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 	for _, route := range []string{"packaged", "source", "build failure", "missing Go"} {
 		for _, code := range []int{0, 1, 2, 3, 4} {
@@ -40,13 +52,6 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s/exit%d", route, code), func(t *testing.T) {
-				if route == "missing Go" {
-					for _, p := range []string{"/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"} {
-						if IsExecFile(p) {
-							t.Skipf("%s exists on this host, so install.sh finds a go", p)
-						}
-					}
-				}
 				root := t.TempDir()
 				scripts := filepath.Join(root, "plugins", "a plugin", "scripts")
 				tools := filepath.Join(root, "tools")
@@ -55,7 +60,7 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 					mustMkdir(t, dir)
 				}
 				wrapper := filepath.Join(scripts, "install.sh")
-				if err := os.WriteFile(wrapper, wrapperSource(t), 0755); err != nil {
+				if err := os.WriteFile(wrapper, isolatedWrapper(t, root), 0755); err != nil {
 					t.Fatal(err)
 				}
 				asset := filepath.Join(root, "asset")

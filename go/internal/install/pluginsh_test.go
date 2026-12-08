@@ -36,13 +36,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 		t.Errorf("install.sh does not check for go1.%d or newer", goMinMinor)
 	}
 
-	hostGo := func(t *testing.T) {
-		for _, p := range goFallbacks {
-			if IsExecFile(p) {
-				t.Skipf("%s exists on this host and is tried before ~/.local/go", p)
-			}
-		}
-	}
 	// fakeGo answers `version` with ver and logs a build as "<$0> <GOTOOLCHAIN> <GOROOT> build".
 	fakeGo := func(t *testing.T, path, ver, log string) {
 		mustMkdir(t, filepath.Dir(path))
@@ -62,7 +55,7 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 			mustMkdir(t, d)
 		}
 		wrapper := filepath.Join(scripts, "install.sh")
-		if err := os.WriteFile(wrapper, []byte(src), 0o755); err != nil {
+		if err := os.WriteFile(wrapper, isolatedWrapper(t, root), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		mustWrite(t, filepath.Join(root, "go", "cmd", "hivemill-install", "main.go"), "package main\n")
@@ -108,7 +101,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("blank HIVEMILL_GO is unset", func(t *testing.T) {
-		hostGo(t)
 		rc, _, errs := run(t, t.TempDir(), t.TempDir(), nil, "HIVEMILL_GO= ")
 		if rc != 1 || !strings.Contains(errs, "go not found") {
 			t.Fatalf("rc=%d stderr=%q", rc, errs)
@@ -143,7 +135,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("go only under HOME/.local/go", func(t *testing.T) {
-		hostGo(t)
 		home := t.TempDir()
 		log := filepath.Join(home, "go-log")
 		goBin := filepath.Join(home, ".local", "go", "bin", "go")
@@ -156,7 +147,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("old go on PATH is passed over", func(t *testing.T) {
-		hostGo(t)
 		home := t.TempDir()
 		log := filepath.Join(home, "go-log")
 		old := filepath.Join(home, "oldgo", "go")
@@ -171,7 +161,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("only an old go", func(t *testing.T) {
-		hostGo(t)
 		home := t.TempDir()
 		old := filepath.Join(home, ".local", "bin", "go")
 		fakeGo(t, old, "go1.22.5", filepath.Join(home, "go-log"))
@@ -182,7 +171,6 @@ func TestPluginInstallShGoLookup(t *testing.T) {
 	})
 
 	t.Run("no go anywhere", func(t *testing.T) {
-		hostGo(t)
 		rc, out, errs := run(t, t.TempDir(), t.TempDir(), nil)
 		if rc != 1 || out != "" || strings.Count(strings.TrimSpace(errs), "\n") != 0 || !strings.Contains(errs, "go not found") {
 			t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, errs)
