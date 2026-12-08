@@ -88,6 +88,10 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	}) {
 		return false
 	}
+	// as in rescueOpenPR: a keep-draft task reaches evaluation only by a gate pass and a handoff
+	if wait, err := r.needsHandoff(run, head); wait || err != nil {
+		return false
+	}
 	if held := r.notRunWhy(run, pr, ""); held != "" {
 		r.gateHold(run, held)
 		return true
