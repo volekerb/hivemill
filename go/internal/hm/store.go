@@ -34,6 +34,8 @@ type Run struct {
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
+	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`
+	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
