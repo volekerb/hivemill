@@ -65,11 +65,14 @@ type GateRecord struct {
 	Checks      map[string]string `json:"checks"`
 	Findings    []Finding         `json:"findings"`
 	Reruns      []Rerun           `json:"reruns"`
+	Required    []RequiredRun     `json:"required,omitempty"` // the project's required checks, run on Head (required_checks.go)
 	TestsBase   int               `json:"tests_base"`
 	TestsHead   int               `json:"tests_head"`
 	Problems    []string          `json:"problems"`
 	// Undecided: ssh to the run's clone-mode machine failed during the checks, so they say nothing about the work
 	Undecided bool `json:"undecided,omitempty"`
+	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
+	TaskDigest string `json:"task_digest,omitempty"`
 }
 
 var (
@@ -350,6 +353,9 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 				out = append(out, x)
 				continue
 			}
+		case "cmd":
+			// A successful output filter must not hide a command that never ran.
+			argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
 		default:
 			argv = []string{"bash", "-c", c.Proof}
 		}
@@ -374,6 +380,10 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
+			if ok && proofDidNotRun(c.Expect, rc, text) {
+				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
+					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
+			}
 		}
 		if rc == 124 {
 			ok, x.Note = false, timeoutNote(limit)
@@ -382,6 +392,24 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		out = append(out, x)
 	}
 	return out
+}
+
+// bashErrorRe is bash -c's (or eval's) message about its own command string: "bash: -c: line 1: syntax error ...".
+// The shell and its source ("bash: -c") are never translated; the rest may be in the shell's language ("Zeile 1:
+// Syntaxfehler"), and some languages put a space before the colon ("bash: -c : ligne 1 : "). It is not anchored to a
+// line start: the proof's own output without a trailing newline may come right before it.
+var bashErrorRe = regexp.MustCompile(`bash: (?:-c|eval) ?: \S+ \d+ ?: `)
+
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or a nonzero exit with bash's message about a
+// command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
+// output is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an
+// explicit `=> exit 126` or `=> exit 127` may accept the first two, and nothing accepts the syntax error. A proof that
+// ran a script whose own bash -c failed with a nonzero exit fails too: it cannot be told apart, and a failed proof is safe.
+func proofDidNotRun(expect string, rc int, text string) bool {
+	if rc != 0 && bashErrorRe.MatchString(text) {
+		return true
+	}
+	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
 }
 
 func baseCheckout(wt string) string { return wt + ".hivemill-base" }
@@ -626,6 +654,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		return rec
 	}
 	crit := Criteria(t.Acceptance)
+	rec.TaskDigest = taskDigest(t)
 	logdir := r.logDir(run)
 	_ = os.MkdirAll(logdir, 0o700)
 	add := func(name string, ok bool, note string) {
@@ -750,6 +779,19 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		}
 		ok, note = r.affectedAt(at, bin, wt, base)
 		add("affected", ok, note)
+	}
+	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes
+	// They share the Stop hook's time with the proof reruns after them: leave those a base-run budget and a margin.
+	if checks, src, err := r.requiredChecksAt(at, run); err != nil {
+		add("required", false, err.Error())
+	} else if len(checks) > 0 {
+		deadline := started.Add(gateHookTimeout - baseRunBudget - 5*time.Minute)
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "", priorRequired(run, logdir))
+		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
+			add("required", false, strings.Join(probs, "; "))
+		} else {
+			rec.Checks["required"] = fmt.Sprintf("%d required checks (%s) passed on %.12s", len(checks), src, rec.Head)
+		}
 	}
 	probs, findings, fhead := parseFindings(at.read(filepath.Join(wt, ".hivemill", "findings.json")))
 	rec.Findings = findings
@@ -888,9 +930,13 @@ func onlyNoPR(problems []string) bool {
 // so CI, the judge and the merge decide about the PR. It returns false, and the caller fails the run, for an eval run,
 // with no open non-draft PR, when the worktree is not at the PR head (the judge reads the diff there), for a head the
 // judge already rejected, with uncommitted tracked changes, and for a head that was rescued before or that the session
-// was resumed to change (resumeAs).
-func (r *Runner) rescueOpenPR(run *Run, why string) bool {
+// was resumed to change (resumeAs). ran is the record of a gate that just ran: its proof re-runs of that head count.
+func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if run.Eval {
+		return false
+	}
+	// a rescued head has no run of the project's required checks, so it could not reach the judge
+	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	url := r.openPR(run)
@@ -923,12 +969,28 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.State, run.PRURL, run.Head, run.RescuedHead, run.Gated = Gated, url, pr.HeadRefOid, pr.HeadRefOid, nowISO()
 	// the judge packet prints Checks (cut at 200 characters), so it must say there that nothing was verified
 	checks := map[string]string{
-		"gate":     "FAIL no pass on this head: no proof, test or review was verified; judge the PR on its diff",
+		"gate":     "FAIL no pass on this head: only the proof re-runs below, no test count or review was verified; judge the PR on its diff",
 		"gate-why": "the runner took the open PR to evaluation instead of failing the run: " + why,
 	}
 	run.Tier, run.Proven, run.Manual = tier, 0, 0
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
+	if t, err := r.Store.Task(run.Task); err == nil {
+		// without a record of each proof on this head (the clone is clean at it) the PR could never merge
+		run.LastGate.TaskDigest = taskDigest(t)
+		if len(ran) > 0 && ran[0].Head == pr.HeadRefOid && ran[0].TaskDigest == run.LastGate.TaskDigest && ran[0].Reruns != nil {
+			run.LastGate.Reruns = ran[0].Reruns // the Stop hook has no time to run them twice
+
+		}
+	}
+	for _, x := range run.LastGate.Reruns {
+		if x.OK != nil && *x.OK {
+			run.Proven++
+		}
+		if x.Kind == "manual" {
+			run.Manual++
+		}
+	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -1057,7 +1119,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if r.gateCapped(run, rec.Problems, limit) {
+	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil
 	}
 	if hold := r.gateHoldAt(run, limit); hold > 0 {
@@ -1071,7 +1133,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
 // An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
 // gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
-func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+func (r *Runner) gateCapped(run *Run, problems []string, limit int, ran ...*GateRecord) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
@@ -1080,7 +1142,7 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 		end = r.gateHold
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
-	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why, ran...) {
 		end(run, why)
 	}
 	return true

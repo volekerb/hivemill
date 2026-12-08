@@ -390,6 +390,19 @@ func (r *Runner) Start(id string) error {
 		State:     Working, Round: 1, Risky: risky, RiskWhy: why, Model: model, Effort: effort, Dispatched: nowISO(), RoundStart: nowISO(),
 		Criteria: len(Criteria(t.Acceptance)), CINone: ciNone, Machine: pl.Machine, WorkflowAgents: workflowAgents(r.Store, t),
 		Mirror: mirror, RemoteHome: remoteHome}
+	if retry {
+		run.PriorFail = priorFail(old)
+		if old.NotStarted != "" {
+			run.Unsent = old.Unsent
+			// Moving after an infrastructure failure is the same attempt, not a
+			// fresh allowance of gate, judge, CI, or guard rounds.
+			run.Round, run.GateBlocks, run.GateBlocksTotal = old.Round, old.GateBlocks, old.GateBlocksTotal
+			run.JudgeRounds, run.CIRounds, run.JudgeBlocks = old.JudgeRounds, old.CIRounds, old.JudgeBlocks
+			run.Refreshes, run.RerunFailures, run.BlockStops = old.Refreshes, old.RerunFailures, old.BlockStops
+			run.GuardBlocks, run.LastBlock, run.Resumes = old.GuardBlocks, old.LastBlock, old.Resumes
+			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
+		}
+	}
 	if err := r.saveStarted(run, t); err != nil {
 		return err
 	}
@@ -472,8 +485,10 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})
 	if err != nil {
-		r.fail(run, "the session did not start: "+err.Error())
-		_ = r.Store.PutRun(run)
+		if !r.requeueUnchecked(run, err, "") {
+			r.fail(run, "the session did not start: "+err.Error())
+			_ = r.Store.PutRun(run)
+		}
 		return err
 	}
 	return nil
@@ -663,7 +678,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	if defect != "" {
 		run.FailKind = reasonSpecDefect
 	}
-	run.HookStarted = ""
+	run.HookStarted, run.OwnerMerge = "", ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-fail", truncate(reason, 900))
 	if !run.Eval {
@@ -717,7 +732,9 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		send = func(name, text string) error { return r.resumeSession(run, name, text) }
 	}
 	if err := send(run.Agent, text); err != nil {
-		r.fail(run, "cannot reach the task session: "+err.Error())
+		if !r.requeueUnchecked(run, err, text) {
+			r.fail(run, "cannot reach the task session: "+err.Error())
+		}
 		return
 	}
 	if !relaunch {
@@ -956,6 +973,9 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	if r.poll != nil && (run.State == Gated || run.State == Merging) {
 		r.rerunPending(run)
 	}
+	if r.invalidateStaleGate(run) {
+		return run.State, nil
+	}
 	switch run.State {
 	case Working:
 		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
@@ -1014,6 +1034,9 @@ func (r *Runner) gated(run *Run) {
 	default:
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
+		if r.regateMovedHead(run, pr.HeadRefOid, now) {
+			return
+		}
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs
