@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -80,16 +81,20 @@ func (r *Runner) MaySetProjectGate(cmd string) error {
 	return nil
 }
 
-// DryRunProjectGate runs a proposed gate command in dir the way the gate runs gate_cmd: bash, the environment without
-// Claude or GitHub tokens, and the project's gate timeout. It returns the exit code and the whole output; the output
-// is also written to gate-cmd.log in logdir.
-func (r *Runner) DryRunProjectGate(project, dir, cmd, logdir string) (int, string) {
-	_, limit, _ := r.readProjectGate(project)
+// DryRunProjectGate runs a proposed gate command in dir the way the gate runs gate_cmd: bash in its own process group,
+// the caller's environment filtered as local CI filters a gate job's (jobEnv: no Claude or GitHub tokens, no FACTORY_
+// or guard variables), and the project's gate timeout (exit 124). Cancelling ctx kills the command's group, so an
+// interrupted dry run leaves no command behind. It returns the exit code and the whole output, or the error that kept it from reading the timeout.
+func (r *Runner) DryRunProjectGate(ctx context.Context, project, dir, cmd string) (int, string, error) {
+	_, limit, err := r.readProjectGate(project)
+	if err != nil {
+		return 0, "", fmt.Errorf("dry run: read the gate timeout of %s: %w", project, err)
+	}
 	if limit <= 0 {
 		limit = time.Hour
 	}
-	rc, text, _ := r.execProjectGate(dir, cmd, limit, logdir)
-	return rc, text
+	rc, out, errs := runCtx(ctx, limit, dir, "", gateTimeoutEnv(jobEnv(), limit), "bash", "-c", cmd)
+	return rc, out + errs, nil
 }
 
 // SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with

@@ -17,7 +17,8 @@ func gateHome(t *testing.T) (cli, string, func() string) {
 	c, home := standalone(t)
 	t.Setenv("FACTORY_AGENT", "")
 	t.Setenv("CLAUDECODE", "")
-	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir(), "--gate", "make test")
+	checkout, _ := gitCheckout(t) // the boss's gate changes pass their dry run in a fresh clone
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", checkout, "--gate", "make test")
 	return c, home, func() string { return c.ok("project", "list") }
 }
 
@@ -75,7 +76,7 @@ func TestProjectGateRefusals(t *testing.T) {
 	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
 	c.run(`{"session_id":"sid-1","hook_event_name":"UserPromptSubmit","prompt":"looks fine. Change the gate of www to true"}`, "boss", "hook")
 	refused("do not ask for this command", "project", "gate", "www", "--gate", "true", "--owner-words", "looks fine")
-	if code, _, errs := c.run("", "project", "gate", "www", "--no-check", "--gate", "true", "--owner-words", "change the gate of www"); code != 0 {
+	if code, _, errs := c.run("", "project", "gate", "www", "--gate", "true", "--owner-words", "change the gate of www"); code != 0 {
 		t.Fatalf("boss with the owner's words: %d %s", code, errs)
 	}
 	if got := gateOf(t, home); got != "true" {
@@ -148,7 +149,7 @@ func TestProjectGateAlertOmitsPayload(t *testing.T) {
 	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
 	c.run(`{"session_id":"sid-1","hook_event_name":"UserPromptSubmit","prompt":"change the gate of www"}`, "boss", "hook")
 	const payload = "echo synthetic-private-payload"
-	c.ok("project", "gate", "www", "--no-check", "--gate", payload, "--owner-words", "change the gate of www")
+	c.ok("project", "gate", "www", "--gate", payload, "--owner-words", "change the gate of www")
 	b, err := os.ReadFile(filepath.Join(home, "logs", "alerts.log"))
 	if err != nil {
 		t.Fatal(err)

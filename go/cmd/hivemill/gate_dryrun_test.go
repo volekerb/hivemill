@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"os/exec"
@@ -9,19 +10,15 @@ import (
 	"testing"
 )
 
-// dryRunHome is gateHome with a real checkout: a temp bare repo is its origin, and main holds tracked.txt. It returns
-// the checkout and a function that commits a file to origin main from another clone.
-func dryRunHome(t *testing.T) (cli, string, string, func(name string)) {
+// gitCheckout is a project checkout whose origin is a temp bare repo; main holds tracked.txt. push commits a file to
+// origin main from another clone, so the checkout falls behind.
+func gitCheckout(t *testing.T) (checkout string, push func(name string)) {
 	t.Helper()
-	c, home := standalone(t)
-	t.Setenv("FACTORY_AGENT", "")
-	t.Setenv("CLAUDECODE", "")
-	for _, kv := range []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"} {
+	for _, kv := range []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=1+t@users.noreply.github.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=1+t@users.noreply.github.com"} {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
 	root := t.TempDir()
-	origin := filepath.Join(root, "origin.git")
 	git := func(dir string, args ...string) {
 		t.Helper()
 		if dir != "" {
@@ -40,15 +37,27 @@ func dryRunHome(t *testing.T) (cli, string, string, func(name string)) {
 		git(dir, "commit", "-q", "-m", "add "+name)
 		git(dir, "push", "-q", "origin", "HEAD:main")
 	}
-	git("", "init", "-q", "--bare", "-b", "main", origin)
+	git(root, "init", "-q", "--bare", "-b", "main", "origin.git")
 	seed := filepath.Join(root, "seed")
 	git("", "init", "-q", "-b", "main", seed)
-	git(seed, "remote", "add", "origin", origin)
+	git(seed, "remote", "add", "origin", filepath.Join(root, "origin.git"))
 	commit(seed, "tracked.txt")
-	checkout := filepath.Join(root, "checkout")
-	git("", "clone", "-q", origin, checkout)
+	checkout = filepath.Join(root, "checkout")
+	// a relative origin URL, as `git clone ../origin.git` records it: the dry run resolves it from the checkout
+	git(root, "clone", "-q", "origin.git", "checkout")
+	git(checkout, "remote", "set-url", "origin", "../origin.git")
+	return checkout, func(name string) { commit(seed, name) }
+}
+
+// dryRunHome is gateHome with a real checkout (gitCheckout).
+func dryRunHome(t *testing.T) (cli, string, string, func(name string)) {
+	t.Helper()
+	c, home := standalone(t)
+	t.Setenv("FACTORY_AGENT", "")
+	t.Setenv("CLAUDECODE", "")
+	checkout, push := gitCheckout(t)
 	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", checkout, "--gate", "make test")
-	return c, home, checkout, func(name string) { commit(seed, name) }
+	return c, home, checkout, push
 }
 
 func TestProjectGateDryRunRefusesFailing(t *testing.T) {
@@ -72,6 +81,21 @@ func TestProjectGateDryRunSetsPassing(t *testing.T) {
 		t.Errorf("dry run output %q", out)
 	}
 	if got := gateOf(t, home); got != "test -f tracked.txt && echo all-good" {
+		t.Fatalf("gate %q", got)
+	}
+}
+
+func TestGateDryRunNoOrigin(t *testing.T) {
+	c, home, checkout, _ := dryRunHome(t)
+	t.Setenv("LANG", "de_DE.UTF-8")
+	if out, err := gitOut(context.Background(), checkout, "remote", "remove", "origin"); err != nil {
+		t.Fatal(err, out)
+	}
+	out := c.ok("project", "gate", "www", "--gate", "test -f tracked.txt")
+	if !strings.Contains(out, "has no origin") || !strings.Contains(out, "exit 0") {
+		t.Errorf("dry run output %q", out)
+	}
+	if got := gateOf(t, home); got != "test -f tracked.txt" {
 		t.Fatalf("gate %q", got)
 	}
 }
@@ -100,7 +124,7 @@ func TestProjectGateDryRunFreshClone(t *testing.T) {
 	}
 }
 
-// --no-check is a bypass: the owner may use it, the planner and task sessions may not.
+// --no-check is the owner's bypass: the planner, task sessions and the boss (even with the owner's words) may not use it.
 func TestProjectGateNoCheckBypass(t *testing.T) {
 	c, home, _, _ := dryRunHome(t)
 	c.ok("project", "gate", "www", "--no-check", "--gate", "exit 7")
@@ -112,17 +136,57 @@ func TestProjectGateNoCheckBypass(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, role := range []string{"planner", "task", "coder"} {
-		name := "agent-" + role
-		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", name, role); err != nil {
+	for _, role := range []string{"planner", "task", "coder", "boss"} {
+		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("FACTORY_AGENT", name)
+	}
+	for _, role := range []string{"planner", "task", "coder", "boss"} {
+		t.Setenv("FACTORY_AGENT", role)
+		if role == "boss" {
+			bossSays(c)
+		}
 		if code, _, errs := c.run("", "project", "gate", "www", "--no-check", "--gate", "true", "--owner-words", "change the gate of www"); code == 0 {
 			t.Errorf("%s set the gate with --no-check: %q", role, errs)
+		} else if role == "boss" && !strings.Contains(errs, "owner's bypass") {
+			t.Errorf("boss --no-check: %q", errs)
 		}
 		if got := gateOf(t, home); got != "exit 7" {
 			t.Fatalf("%s changed the gate to %q", role, got)
 		}
+	}
+	// the boss with the owner's words goes through the dry run instead
+	bossSays(c)
+	if code, out, errs := c.run("", "project", "gate", "www", "--gate", "true", "--owner-words", "change the gate of www"); code != 0 || !strings.Contains(out, "dry run: exit 0") {
+		t.Fatalf("boss dry run: %d %q %q", code, out, errs)
+	}
+	if got := gateOf(t, home); got != "true" {
+		t.Fatalf("gate %q", got)
+	}
+}
+
+// bossSays records the owner's words "change the gate of www" in the boss pane (FACTORY_AGENT is boss).
+func bossSays(c cli) {
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	c.run(`{"session_id":"sid-1","hook_event_name":"UserPromptSubmit","prompt":"change the gate of www"}`, "boss", "hook")
+}
+
+func TestGateDryRunRedactsOriginToken(t *testing.T) {
+	// the user info is built at run time, so the test holds no credential-shaped literal
+	cred := strings.Join([]string{"zz-user", "zz-pw"}, ":")
+	for in, want := range map[string]string{
+		"https://" + cred + "@host.invalid/o/r.git":         "https://host.invalid/o/r.git",
+		"git" + "@host.invalid:o/r.git":                     "git" + "@host.invalid:o/r.git",
+		"https://host.invalid/x.git?k=zz-pw":                "https://host.invalid/x.git",
+		"../origin.git":                                     "../origin.git",
+		"https://" + cred + "%zz" + "@host.invalid/o/r.git": "https://host.invalid/o/r.git",
+	} {
+		if got := redactURL(in); got != want || strings.Contains(got, "zz-pw") {
+			t.Errorf("redactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	msg := "fatal: unable to access 'https://" + cred + "/x" + "@host.invalid/o/r/': not found"
+	if got := redactText(msg); strings.Contains(got, "zz-pw") || !strings.Contains(got, "https://host.invalid/o/r/") {
+		t.Errorf("redactText(%q) = %q", msg, got)
 	}
 }

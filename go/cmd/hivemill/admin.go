@@ -191,7 +191,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fs := newFlags("project gate", stderr)
 		var gates multi
 		fs.Var(&gates, "gate", "local gate command (repeat for more; they run in order, joined with &&)")
-		noCheck := fs.Bool("no-check", false, "bypass: set the gate without the dry run on a fresh clone of the base branch (not for the planner or task sessions)")
+		noCheck := fs.Bool("no-check", false, "bypass: set the gate without the dry run on a fresh clone of the base branch (the owner's shell only)")
 		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, usage)
 			return 2
@@ -205,7 +205,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 		if *noCheck && noCheckRefused(r) {
-			return fail(stderr, fmt.Errorf("%w: --no-check is not for %s: the gate command must pass its dry run", hm.ErrRefused, r.Env.Actor))
+			return fail(stderr, fmt.Errorf("%w: --no-check is the owner's bypass from a plain shell: an agent's gate command must pass its dry run", hm.ErrRefused))
 		}
 		if !*noCheck {
 			ok, err := gateDryRun(r, s, args[1], cmd, stdout)

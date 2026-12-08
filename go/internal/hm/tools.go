@@ -70,7 +70,12 @@ func gitAs(e Env, email, repo string, args ...string) (int, string, string) {
 }
 
 func run(timeout time.Duration, dir, input string, env []string, argv ...string) (int, string, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return runCtx(context.Background(), timeout, dir, input, env, argv...)
+}
+
+// runCtx is run that also ends when parent is cancelled (the command's group is killed, as on a timeout).
+func runCtx(parent context.Context, timeout time.Duration, dir, input string, env []string, argv ...string) (int, string, string) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	// Proofs and other bounded commands can spawn descendants that retain pipes.
