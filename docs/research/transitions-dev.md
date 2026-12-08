@@ -39,10 +39,10 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 | P2 | Console `<details>` groups open instantly | [board.html](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/board.html) | By design: "Nothing else moves" ([obs-ui.md](https://github.com/volekerb/hivemill/blob/1e019c2ee/docs/design/obs-ui.md#L19)) |
 | P3 | Console table row hover snaps: the transition is on `tr`, the colour changes on `td` | [PR #1031](https://github.com/volekerb/hivemill/pull/1031) (deferred finding); still in [app.css line 88](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L88) and [line 296](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L296) | Open |
 | P4 | Demo film: fade timing left the end card readable only at about 58 s | [PR #668](https://github.com/volekerb/hivemill/pull/668) | Fixed. A review note there says one panel swap still leaves the frame almost empty for a moment |
-| P5 | hivemill.dev layout shift: font swap and late-appearing controls (Lighthouse CLS 0.073 on the install guide, 0.090 on the catalog) | [site PR #22](https://github.com/volekerb/hivemill-www/pull/22), [#25](https://github.com/volekerb/hivemill-www/pull/25), [#32](https://github.com/volekerb/hivemill-www/pull/32) | Fix PRs closed unmerged. At site commit `c78c57d` the install copy buttons still start `hidden` and the catalog search row has no reserved space; not re-measured |
+| P5 | hivemill.dev layout shift: font swap and late-appearing controls (Lighthouse CLS 0.073 on the install guide, 0.090 on the catalog) | Measurements: [site PR #22](https://github.com/volekerb/hivemill-www/pull/22). Latest fix attempts: [#31](https://github.com/volekerb/hivemill-www/pull/31) (install guide), [#32](https://github.com/volekerb/hivemill-www/pull/32) (catalog) | Fix PRs closed unmerged. At site commit `c78c57d` the install copy buttons still start `hidden` and the catalog search row has no reserved space; not re-measured |
 | P6 | hivemill.dev defines duration tokens in one stylesheet, but others write their own durations and sometimes the plain `ease` keyword; one early rule transitions `left`, a layout property, before a later rule replaces it | [v2.css tokens](https://github.com/volekerb/hivemill-www/blob/c78c57d4398d47a1a3441fa990655b1f78c30474/assets/css/v2.css#L32), [factory.css](https://github.com/volekerb/hivemill-www/blob/c78c57d4398d47a1a3441fa990655b1f78c30474/assets/css/factory.css#L224) | Open, cosmetic |
 
-**What we already have.** The console has one curve and three durations ([app.css](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L61)), and a [test](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/obs_design_test.go) holds the rules: all motion inside reduced-motion `no-preference`, exactly one `transition:` rule, no layout property. The demo scenes drive keyframe animations by seeking them to a frame time ([demo.js](https://github.com/volekerb/hivemill/blob/1e019c2ee/docs/demo/scenes/demo.js)). The kit already registers three UI skills by pinned commit ([kit/skills.json](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills.json), [licences](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills/THIRD_PARTY.md)).
+**What we already have.** The console has one curve and three duration tokens, plus a literal 120 ms fade-out ([app.css](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L61)), and a [test](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/obs_design_test.go) holds exactly one `transition:` rule and no layout property. It checks reduced motion only partly: no motion may come before the first `no-preference` block. The demo scenes drive keyframe animations by seeking them to a frame time ([demo.js](https://github.com/volekerb/hivemill/blob/1e019c2ee/docs/demo/scenes/demo.js)). The kit already registers three UI skills by pinned commit ([kit/skills.json](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills.json), [licences](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills/THIRD_PARTY.md)).
 
 ## Mapping
 
@@ -57,7 +57,7 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 
 ## Verdicts
 
-- Verdict: reject — the free agent skill and its add-ons: it overlaps the three UI skills we register, its recipes target in-page state changes the console does not have, and adding a third-party skill is an owner decision with no recorded problem to justify it.
+- Verdict: reject — the free agent skill and its add-ons: it overlaps the three UI skills we register, the console's one in-page state change, `<details>`, is deliberately left still, and adding a third-party skill is an owner decision with no recorded problem to justify it.
 - Verdict: reject — copied snippets and the CLI: they do not fix P1, P3, P4 or P5; pasted `transition:` rules fail the console test; the library may not be redistributed, and our repos are public.
 - Verdict: reject — Motion Agent: `fix` and `init-ci` write code and CI workflows, hosted fixes leave the machine, and the card resize page says the first run installs a skill into `~/.claude/skills` ([card resize](https://transitions.dev/detail.html?t=card-resize)).
 - Verdict: reject — Refine: it injects a script into the running app; the console allows none.
@@ -76,7 +76,7 @@ Owner decisions: whether the marketing site should feel as quick as the console 
 
 ### Adoption plan: our own motion check
 
-1. After the scale lands, add a test in the site repo's existing suite: no transition or animation of layout properties, durations and curves only from the variables, motion off under reduced motion.
+1. After the scale lands, add a test in the site repo's existing suite: no transition or animation of layout properties, durations and curves only from the variables (except `linear` on scroll-driven animations, which have no duration), and every motion rule checked for reduced motion, not only those before the first media block.
 2. Files: one test file in `volekerb/hivemill-www`.
 
 Owner decisions: whether a failing check blocks site merges. Licence: none, same condition.
@@ -85,7 +85,7 @@ Owner decisions: whether a failing check blocks site merges. Licence: none, same
 
 These address the recorded problems directly; each would be its own task.
 
-- P5: reopen the site layout-shift work from the closed PRs. This is likely the most visible gain.
+- P5: reopen the site layout-shift work, starting from #31 and #32. This is likely the most visible gain.
 - P3: add `td` to the console's one transition rule.
 
 Taking any third-party skill or code from transitions.dev, despite these verdicts, is an owner decision. It would need a licence entry and a pinned version, and the redistribution ban checked against a public repo.
