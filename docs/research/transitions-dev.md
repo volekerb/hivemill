@@ -2,7 +2,7 @@
 
 Research for the owner (G-087), read on 8 December 2026. Nothing was installed or added.
 
-**Short answer:** do not install anything from transitions.dev. Build two of its ideas ourselves on hivemill.dev: one motion token scale and a check that holds it. The repo records little evidence of smooth-transition problems, and the largest recorded UI movement problem (layout shift on the site) is not one transitions.dev says it solves.
+**Short answer:** do not install anything from transitions.dev. Build two ideas ourselves on hivemill.dev: hold all motion to one token scale, and add a check that keeps it there. The repo records little evidence of smooth-transition problems, and the largest recorded UI movement problem (layout shift on the site) is not one transitions.dev says it solves.
 
 ## What transitions.dev offers
 
@@ -39,8 +39,8 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 | P2 | Console `<details>` groups open instantly | [board.html](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/board.html) | By design: "Nothing else moves" ([obs-ui.md](https://github.com/volekerb/hivemill/blob/1e019c2ee/docs/design/obs-ui.md#L19)) |
 | P3 | Console table row hover snaps: the transition is on `tr`, the colour changes on `td` | [PR #1031](https://github.com/volekerb/hivemill/pull/1031) (deferred finding); still in [app.css line 88](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L88) and [line 296](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L296) | Open |
 | P4 | Demo film: fade timing left the end card readable only at about 58 s | [PR #668](https://github.com/volekerb/hivemill/pull/668) | Fixed. A review note there says one panel swap still leaves the frame almost empty for a moment |
-| P5 | hivemill.dev layout shift: font swap and late-appearing controls (Lighthouse CLS 0.073 on the install guide, 0.090 on the catalog) | [site PR #22](https://github.com/volekerb/hivemill-www/pull/22), [#25](https://github.com/volekerb/hivemill-www/pull/25), [#32](https://github.com/volekerb/hivemill-www/pull/32) | Fix PRs closed unmerged. The install copy buttons still start `hidden` at site commit `c78c57d`; not re-measured |
-| P6 | hivemill.dev uses several duration and easing sets across its stylesheets; one early rule transitions `left`, a layout property, before a later rule replaces it | [factory.css](https://github.com/volekerb/hivemill-www/blob/c78c57d4398d47a1a3441fa990655b1f78c30474/assets/css/factory.css#L224) | Open, cosmetic |
+| P5 | hivemill.dev layout shift: font swap and late-appearing controls (Lighthouse CLS 0.073 on the install guide, 0.090 on the catalog) | [site PR #22](https://github.com/volekerb/hivemill-www/pull/22), [#25](https://github.com/volekerb/hivemill-www/pull/25), [#32](https://github.com/volekerb/hivemill-www/pull/32) | Fix PRs closed unmerged. At site commit `c78c57d` the install copy buttons still start `hidden` and the catalog search row has no reserved space; not re-measured |
+| P6 | hivemill.dev defines duration tokens in one stylesheet, but others write their own durations and sometimes the plain `ease` keyword; one early rule transitions `left`, a layout property, before a later rule replaces it | [v2.css tokens](https://github.com/volekerb/hivemill-www/blob/c78c57d4398d47a1a3441fa990655b1f78c30474/assets/css/v2.css#L32), [factory.css](https://github.com/volekerb/hivemill-www/blob/c78c57d4398d47a1a3441fa990655b1f78c30474/assets/css/factory.css#L224) | Open, cosmetic |
 
 **What we already have.** The console has one curve and three durations ([app.css](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/assets/obs/app.css#L61)), and a [test](https://github.com/volekerb/hivemill/blob/1e019c2ee/go/internal/hm/obs_design_test.go) holds the rules: all motion inside reduced-motion `no-preference`, exactly one `transition:` rule, no layout property. The demo scenes drive keyframe animations by seeking them to a frame time ([demo.js](https://github.com/volekerb/hivemill/blob/1e019c2ee/docs/demo/scenes/demo.js)). The kit already registers three UI skills by pinned commit ([kit/skills.json](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills.json), [licences](https://github.com/volekerb/hivemill/blob/1e019c2ee/kit/skills/THIRD_PARTY.md)).
 
@@ -53,7 +53,7 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 | P3 row hover | No | A one-selector bug in our own CSS. |
 | P4 film timing | No | Film timing is scene choreography. State-triggered CSS transitions are also not driven by our frame seeking. |
 | P5 layout shift | No | Nothing read addresses font loading or reserving space. Our own closed PRs already hold the fixes. |
-| P6 mixed motion scales | The idea, yes | Its shared token file is the right shape ([tokens](https://raw.githubusercontent.com/Jakubantalik/transitions.dev/main/skills/transitions-dev/_root.css)). We can write our own, as the console did. |
+| P6 mixed motion scales | The idea, yes | Its shared token file is the right shape ([tokens](https://raw.githubusercontent.com/Jakubantalik/transitions.dev/main/skills/transitions-dev/_root.css)). The console and the site's `v2.css` already have one of our own to extend. |
 
 ## Verdicts
 
@@ -63,16 +63,16 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 - Verdict: reject — Refine: it injects a script into the running app; the console allows none.
 - Verdict: reject — Pro, Business, MCP and Builder: paid, hosted, and no problem above needs them.
 - Verdict: reject — accordion motion for console `<details>`: nobody reported it, and the design says nothing else moves.
-- Verdict: adapt — one motion token scale on hivemill.dev (our own values and code).
+- Verdict: adapt — the shared-token idea: make every hivemill.dev stylesheet use one scale (our own values and code).
 - Verdict: adapt — the idea behind `transitions review`: a read-only check for off-scale or layout-property motion, written as our own test.
 
 ### Adoption plan: one motion scale on hivemill.dev
 
-1. List the durations and curves in the site's stylesheets and pick three durations and one curve, starting from the console's 100, 160 and 220 ms. Page entrance animations may need a longer, separate step.
-2. Define them as CSS variables and replace the literals; drop the overridden `left` rule.
+1. Start from the tokens in `v2.css` (one curve; 160, 420 and 800 ms) and decide whether they are the scale. Page entrance animations run up to 1.4 s today and may need a separate step.
+2. Replace the literal durations and `ease` keywords with the variables; drop the overridden `left` rule.
 3. Files, in `volekerb/hivemill-www`: `assets/css/v2.css`, `editorial.css`, `factory.css`, `catalog.css`.
 
-Owner decisions: whether the marketing site should feel as quick as the console or keep slower entrances. Licence: none, if values and code are written by us and nothing is copied.
+Owner decisions: whether the marketing site should feel as quick as the console (100 to 220 ms) or keep slower motion. Licence: none, if values and code are written by us and nothing is copied.
 
 ### Adoption plan: our own motion check
 
