@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,20 +253,78 @@ func TestRoleFilesFallBackToTheBuiltInCopy(t *testing.T) {
 	}
 }
 
+// assetDrift lists, sorted by name, each embedded copy that differs from its source under root, with the fix for it.
+func assetDrift(root string) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(AssetNames)) {
+		src, dst := AssetNames[name], "go/internal/hm/assets/"+name
+		want, err := os.ReadFile(filepath.Join(root, src))
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s: cannot read its source %s: %v (restore it, or update go/internal/hm/assets.go)", dst, src, err))
+			continue
+		}
+		got, err := Asset(name)
+		if err != nil {
+			out = append(out, fmt.Sprintf("%s is not embedded: cp %s %s, then add it to a go:generate and a go:embed line in go/internal/hm/assets.go",
+				dst, src, dst))
+		} else if !bytes.Equal(got, want) {
+			out = append(out, fmt.Sprintf("%s is out of sync: cp %s %s", dst, src, dst))
+		}
+	}
+	return out
+}
+
 // assets/ is a copy of the repo files; `go generate ./internal/hm` refreshes it.
 func TestAssetsMatchTheRepo(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	if _, err := os.Stat(filepath.Join(root, "roles", "hivemill")); err != nil {
 		t.Skip("no repo checkout around this package")
 	}
-	for name, rel := range AssetNames {
-		want, err := os.ReadFile(filepath.Join(root, rel))
+	if drift := assetDrift(root); len(drift) > 0 {
+		t.Errorf("embedded assets differ from their sources. For an \"out of sync\" line, run its cp command from the repo root "+
+			"(or `cd go && go generate ./internal/hm`). This overwrites the copy: move any edit made there to the source first.\n%s",
+			strings.Join(drift, "\n"))
+	}
+}
+
+func TestAssetDriftNamesFile(t *testing.T) {
+	root := t.TempDir()
+	for name, src := range AssetNames {
+		b, err := Asset(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := Asset(name)
-		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("go/internal/hm/assets/%s differs from %s: run `cd go && go generate ./internal/hm`", name, rel)
+		p := filepath.Join(root, src)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if drift := assetDrift(root); len(drift) != 0 {
+		t.Fatalf("drift in a synced tree: %v", drift)
+	}
+	for _, name := range []string{"task.md", "tier_rules.json"} {
+		if err := os.WriteFile(filepath.Join(root, AssetNames[name]), []byte("drifted"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, AssetNames["boss.md"])); err != nil {
+		t.Fatal(err)
+	}
+	drift := assetDrift(root)
+	want := []string{
+		"go/internal/hm/assets/boss.md: cannot read its source roles/hivemill/boss.md: ",
+		"go/internal/hm/assets/task.md is out of sync: cp roles/hivemill/task.md go/internal/hm/assets/task.md",
+		"go/internal/hm/assets/tier_rules.json is out of sync: cp ci/tier_rules.json go/internal/hm/assets/tier_rules.json",
+	}
+	if len(drift) != len(want) {
+		t.Fatalf("drift = %q, want %d lines", drift, len(want))
+	}
+	for i := range want {
+		if !strings.HasPrefix(drift[i], want[i]) {
+			t.Errorf("drift[%d] = %q, want %q", i, drift[i], want[i])
 		}
 	}
 }
