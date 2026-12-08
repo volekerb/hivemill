@@ -201,6 +201,17 @@ func TestHandoffReleaseStartsGate(t *testing.T) {
 		t.Errorf("after release: %s (%s), handoff %q", got.State, got.MergeHold, got.Handoff)
 	}
 
+	// a cancelled task is not revived
+	f = newT3(t, t3Clean)
+	holdDraft(t, f, true)
+	parkedRun(t, f)
+	if err := f.s.TaskStatus("T-0001", "cancelled", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Handoff("T-0001"); err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Errorf("cancelled task: %v", err)
+	}
+
 	// a head that moved after the park is not released
 	f = newT3(t, t3Clean)
 	holdDraft(t, f, true)
@@ -284,7 +295,8 @@ func TestHandoffWaitEdges(t *testing.T) {
 }
 
 func TestKeepsDraft(t *testing.T) {
-	for _, spec := range []string{"keep-draft: yes", "- keep-draft: yes", "`keep-draft: true`", "x\r\nKeep-Draft: yes.\r\n"} {
+	for _, spec := range []string{"keep-draft: yes", "- keep-draft: yes", "`keep-draft: true`", "x\r\nKeep-Draft: yes.\r\n",
+		"1. keep-draft: yes", "**keep-draft: yes**", "`keep-draft: yes.`", "keep-draft: yes (security review)"} {
 		if !KeepDraft(spec) {
 			t.Errorf("not set by %q", spec)
 		}

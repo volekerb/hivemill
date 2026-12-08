@@ -14,8 +14,9 @@ import (
 )
 
 // keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it. The line may
-// be a list item, in backticks or end with a period: a near miss must not silently drop the hold.
-var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:[-*][ \t]+)?`?keep-draft:[ \t]*(yes|true)`?\\.?[ \t\r]*$")
+// be a list item, in backticks or bold, and end with a period or a note in parentheses: a near miss must not silently
+// drop the hold.
+var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:(?:[-*]|[0-9]+[.)])[ \t]+)?[`*]*keep-draft:[ \t]*(yes|true)[`*.]*(?:[ \t]*\\([^)\n]*\\)\\.?)?[ \t\r]*$")
 
 // KeepDraft reports the keep-draft setting of a task spec.
 func KeepDraft(spec string) bool { return keepDraftRe.MatchString(spec) }
@@ -181,6 +182,13 @@ func (r *Runner) Handoff(id string) error {
 	if run == nil || run.State != Held || run.Handoff == "" {
 		return fmt.Errorf("%w: %s is not waiting for a handoff", ErrRefused, id)
 	}
+	t, err := r.Store.Task(id)
+	if err != nil {
+		return err
+	}
+	if t.Status == "cancelled" || t.Status == "done" {
+		return fmt.Errorf("%w: %s is %s; a handoff does not reopen it", ErrRefused, id, t.Status)
+	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return err
@@ -191,10 +199,6 @@ func (r *Runner) Handoff(id string) error {
 			ErrRefused, head, pr.State, pr.HeadRefOid)
 	}
 	if run.cloned() && run.RemoteDone {
-		t, err := r.Store.Task(id)
-		if err != nil {
-			return err
-		}
 		wt, err := r.remoteWorktree(run.Machine, run.RemoteHome, t, run.Branch)
 		if err != nil {
 			return fmt.Errorf("cannot restore the held worktree: %w", err)

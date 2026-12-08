@@ -80,7 +80,7 @@ func (r *Runner) invalidateStaleGate(run *Run) bool {
 		r.Close(j)
 	}
 	run.LastGate, run.JudgeHead, run.HeldApproval, run.TierApproved, run.OwnerMerge = nil, "", nil, "", ""
-	run.Proven, run.Manual, run.MergeHold = 0, 0, ""
+	run.Proven, run.Manual, run.MergeHold, run.Released = 0, 0, "", "" // the reviewer saw the old text
 	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, staleGateWhy))
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-gate-invalidated", staleGateWhy)
 	_ = r.Log.Emit("gate.invalidated", run, Event{Data: map[string]any{"why": staleGateWhy, "pr": run.PRURL, "head": run.Head}})
