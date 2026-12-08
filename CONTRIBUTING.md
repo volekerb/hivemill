@@ -4,7 +4,7 @@
 
 The factory builds itself. Its own changes come from tasks run by the runner (`hivemill`, [docs/option-b-runner.md](docs/option-b-runner.md)): one Claude Code session per task, a gate that re-runs the task's proofs, and a fresh judge that decides the merge. Each task becomes one PR on a `factory/<task-id>` branch. Outside contributors do not need any of that: fork, branch, and open a normal pull request against `main`. A maintainer (GitHub handle `volekerb`) reviews it.
 
-A maintainer reads an external pull request before anything in it runs. [docs/contributor-flow.md](docs/contributor-flow.md) describes that read pass and the gate as the legacy pipeline ran them; the runner has no step for external PRs yet.
+A maintainer reads an external pull request before anything in it runs. [docs/contributor-flow.md](docs/contributor-flow.md) describes that read pass; the runner has no step for external PRs yet.
 
 Open an issue first for anything larger than a small fix, so the change is agreed before you build it. Security problems do not go in issues: see [SECURITY.md](SECURITY.md).
 
@@ -22,8 +22,8 @@ The Python `tests/` tree was deleted (T-2274); no Python test runs.
 
 Read these before opening a PR. They are linked, not copied, so they stay current:
 
-- [docs/coder-rules.md](docs/coder-rules.md): the quality bar for code changes, written for the legacy coder role and still the bar (deterministic outcome tests, no live-home paths, fail-closed errors, out-of-scope finds reported rather than fixed).
-- [docs/review-rules.md](docs/review-rules.md): what a review checks and what blocks a merge (legacy reviewer rules; the runner's judge is described in [docs/option-b-runner.md](docs/option-b-runner.md#flow)).
+- [docs/coder-rules.md](docs/coder-rules.md): the quality bar for code changes, written for the coder role (deterministic outcome tests, no live-home paths, fail-closed errors, out-of-scope finds reported rather than fixed).
+- [docs/review-rules.md](docs/review-rules.md): what a review checks and what blocks a merge (the reviewer role's rules; the runner's judge is described in [docs/option-b-runner.md](docs/option-b-runner.md#flow)).
 - [docs/tests-and-ci.md](docs/tests-and-ci.md): the test suite, the CI workflow and the test-count gate.
 - [docs/pr-descriptions.md](docs/pr-descriptions.md): the PR body standard; `.github/pull_request_template.md` carries it.
 
@@ -40,7 +40,7 @@ A guard is a hook rule, a settings deny rule, a CLI refusal or a CI check. Every
 
 ## Good first issues
 
-The `good first issue` label marks a small, self-contained gap: one file or one doc, acceptance you can check from the issue text, and no design decision left open. Pick one nobody has claimed, comment that you are taking it, and keep to the [One task, one PR](#one-task-one-pr) rule: one issue, one pull request, nothing extra. Run `cd go && go test ./...` before you push; your branch must not have fewer Go `func Test` functions than `main`. Drafts of the first issues are in [docs/STARTER_ISSUES.md](docs/STARTER_ISSUES.md); the repository is `https://github.com/volekerb/hivemill`.
+The `good first issue` label marks a small, self-contained gap: one file or one doc, acceptance you can check from the issue text, and no design decision left open. Pick one nobody has claimed, comment that you are taking it, and keep to the [One task, one PR](#one-task-one-pr) rule: one issue, one pull request, nothing extra. Run `cd go && go test ./...` before you push; your branch must not have fewer Go `func Test` functions than `main`. The repository is `https://github.com/volekerb/hivemill`.
 
 ## Licence
 

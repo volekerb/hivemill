@@ -63,9 +63,10 @@ if ((disable_resume)); then
   disable_herdr_resume
 fi
 
-if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)" != yes ]]; then
-  echo "WARNING: linger is not enabled for $USER; user units will not start at boot." >&2
-  echo "         enable it with: loginctl enable-linger $USER" >&2
+install_user=${USER:-$(id -un)}
+if [[ "$(loginctl show-user "$install_user" -p Linger --value 2>/dev/null || true)" != yes ]]; then
+  echo "WARNING: linger is not enabled for $install_user; user units will not start at boot." >&2
+  echo "         enable it with: loginctl enable-linger $install_user" >&2
 fi
 
 case "$src" in

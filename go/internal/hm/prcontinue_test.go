@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -185,6 +186,17 @@ func TestRefileReusesBranchAndPR(t *testing.T) {
 	if len(f.calls) != 1 || len(f.did("edit")) != 1 || !strings.Contains(f.inputs[0], "## Summary\ny") ||
 		!strings.Contains(f.inputs[0], "Re-filed as T-0002") {
 		t.Errorf("gh calls %v, body %q", f.calls, f.inputs)
+	}
+
+	var created, edited int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id=? AND action='pr-create'`, id).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id=? AND action='pr-edit'`, id).Scan(&edited); err != nil {
+		t.Fatal(err)
+	}
+	if created != 0 || edited != 1 {
+		t.Fatalf("adopted PR audit: create=%d edit=%d", created, edited)
 	}
 
 	// the old task's PR is the new run's now: no sweep closes it
@@ -989,5 +1001,35 @@ func TestPRSweepSpecDefectKindFromFail(t *testing.T) {
 	r.sweepPRs()
 	if len(f.did("close")) != 0 {
 		t.Fatalf("closed a spec-defect PR within the grace: %v", f.calls)
+	}
+}
+
+// draftBlocked is a failed run whose merge was blocked by a draft PR (a deliberate release hold), ended ago, on a
+// blocked task: the sweep closes its PR after prDropGrace unless an ask on the task holds it.
+func draftBlocked(t *testing.T, ago time.Duration) (*Runner, *SQLite, *fakePRs, *bytes.Buffer) {
+	t.Helper()
+	r, s := testRunner(t, "")
+	out := &bytes.Buffer{}
+	r.Out = out
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	run := endedRun("T-0001", Failed, pr.URL, ago)
+	run.FailReason = "merge blocked: the PR is a draft"
+	if heldForOwner(run) {
+		t.Fatal("a draft block is held for the owner: the test reads nothing")
+	}
+	putRuns(t, s, run)
+	setStatus(t, s, "T-0001", "blocked")
+	return r, s, f, out
+}
+
+// addRefile files task as a blocked re-file of origin.
+func addRefile(t *testing.T, s *SQLite, task, origin string) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES(?,'G-001','zz-test re-file','spec','1. x - cmd:true => 0','blocked')`, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hm_refile(task, refile_of) VALUES(?,?)`, task, origin); err != nil {
+		t.Fatal(err)
 	}
 }

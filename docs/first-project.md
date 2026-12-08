@@ -85,7 +85,8 @@ hivemill config projects
 The list should show the project ID, repository, checkout, base and exact gate.
 Registration does not add the ID to the enabled `projects` configuration. Leave
 the new project off while preparing its first task. If the ID already exists,
-inspect its recorded values; do not assume that `project add` updated it.
+inspect its recorded values; do not assume that `project add` updated it. To change
+only the gate of an existing project, use `hivemill project gate ID --gate CMD`.
 
 ## File the first goal and task
 
@@ -168,7 +169,7 @@ The factory also needs its noreply commit identity and applicable repository
 policies. For a public repository, include it in `public_text_repos` and configure
 the owner's `scrub_terms_file`; checks fail closed when required terms are
 missing. Review the existing lists before changing them so other projects keep
-their policies. See [standalone configuration](option-b-runner.md#standalone-install-no-old-factory-cli)
+their policies. See [standalone configuration](option-b-runner.md#standalone-install)
 and [public-text checks](public-text-guard.md).
 
 To edit supported settings, run `hivemill console login` on this coordinator and

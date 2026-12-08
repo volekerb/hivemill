@@ -1,5 +1,7 @@
 # ADR 0003: macOS support (worker sandbox mechanism and port plan)
 
+> Historical record: written while the old Python factory existed. That code has since been removed ([old-chain-deletion-map.md](../old-chain-deletion-map.md)).
+
 ## Status
 
 Proposed (2026-11-15). Goal G-049, success criterion SC1. Task T-1536. An Opus reviewer checks it; it becomes
@@ -277,27 +279,27 @@ summary below is this task's own `git grep` over non-test code, grouped by depen
 
 | dependency | where (file:line at `587491961`; later commits shift the lines) | macOS replacement |
 |---|---|---|
-| systemd user units, timer | `systemd/*.service`, `systemd/factory-tick.timer`, `systemd/install.sh:68,91,93` | launchd agents (4.2) |
+| systemd user units, timer | `systemd/*.service`, `systemd/old-tick.timer`, `systemd/install.sh:68,91,93` | launchd agents (4.2) |
 | `systemctl`, `loginctl` in the installer | `go/internal/install/install.go:242,710,715,893`; `plugins/hivemill/scripts/install.py:326,590,593,692` | `launchctl bootstrap`, `kickstart`, `print` `[doc D10]`; no linger (4.2) |
-| `systemd-run --user` for detached runs | `bin/factory_cli.py:6833,14483` | a detached child in its own session (the code already has that fallback at `:6835,14490`) |
-| serve unit pid from systemd and cgroup | `bin/factory_cli.py:8238,8246-8253` | a pid file written by `factory serve`; `launchctl print` output is not stable enough to parse `[doc D10]` |
+| `systemd-run --user` for detached runs | `old-cli.py:6833,14483` | a detached child in its own session (the code already has that fallback at `:6835,14490`) |
+| serve unit pid from systemd and cgroup | `old-cli.py:8238,8246-8253` | a pid file written by `factory serve`; `launchctl print` output is not stable enough to parse `[doc D10]` |
 | cgroup caps for tests | `scout/testcg.py`, `systemd/factory-tests.service`, `systemd/factory-tests.slice` | none; refused on macOS (3.2) |
-| memory gate, `/proc/meminfo` | `bin/factory_cli.py:2409,14578`; `go/internal/cli/cmd_res.go:175,418`; `go/internal/gate/proc.go:74,93`; `web/views/resources.py:146`; `go/internal/install/host.go:139` | `vm_stat`, `sysctl hw.memsize`, `sysctl vm.swapusage` (4.3) |
-| load gate, `/proc/loadavg`, CPU count from `/sys` | `go/internal/cli/cmd_res.go:38,204,216`; `go/internal/gate/proc.go:113,557` (Python uses `os.getloadavg`, `bin/factory_cli.py:2527`) | `sysctl vm.loadavg`, `runtime.NumCPU` (4.3) |
-| process scan, `/proc/<pid>/stat`, `cmdline` | `bin/factory_cli.py:935-1005,2009-2093,2246,2277,8193,8370`; `go/internal/gate/proc.go:437`; `go/internal/cli/worker.go:99-104`; `web/views/agents.py:60-108`; `scout/egress.py:32`; `go/internal/sandbox/egress.go:64` | one `ps` call or the `kern.proc` sysctls (4.3) |
-| process cwd, open files, environment, comm | `bin/factory_cli.py:8063-8086,8279-8326,8385,8428` | `lsof` (4.91, libproc, `/usr/sbin/lsof` `[fact M0 F10]`); arguments and cwd instead of the environment (4.3) |
-| user-namespace identity for escape detection | `bin/factory_cli.py:2265` | process user id (3.2) |
-| tmp gate file-system type, `/proc/mounts` | `bin/factory_cli.py:2447`; `go/internal/cli/cmd_res.go:200,1007`; `go/internal/gate/proc.go:146-173` | the type name from `statfs` (4.4) |
+| memory gate, `/proc/meminfo` | `old-cli.py:2409,14578`; `go/internal/cli/cmd_res.go:175,418`; `go/internal/gate/proc.go:74,93`; `web/views/resources.py:146`; `go/internal/install/host.go:139` | `vm_stat`, `sysctl hw.memsize`, `sysctl vm.swapusage` (4.3) |
+| load gate, `/proc/loadavg`, CPU count from `/sys` | `go/internal/cli/cmd_res.go:38,204,216`; `go/internal/gate/proc.go:113,557` (Python uses `os.getloadavg`, `old-cli.py:2527`) | `sysctl vm.loadavg`, `runtime.NumCPU` (4.3) |
+| process scan, `/proc/<pid>/stat`, `cmdline` | `old-cli.py:935-1005,2009-2093,2246,2277,8193,8370`; `go/internal/gate/proc.go:437`; `go/internal/cli/worker.go:99-104`; `web/views/agents.py:60-108`; `scout/egress.py:32`; `go/internal/sandbox/egress.go:64` | one `ps` call or the `kern.proc` sysctls (4.3) |
+| process cwd, open files, environment, comm | `old-cli.py:8063-8086,8279-8326,8385,8428` | `lsof` (4.91, libproc, `/usr/sbin/lsof` `[fact M0 F10]`); arguments and cwd instead of the environment (4.3) |
+| user-namespace identity for escape detection | `old-cli.py:2265` | process user id (3.2) |
+| tmp gate file-system type, `/proc/mounts` | `old-cli.py:2447`; `go/internal/cli/cmd_res.go:200,1007`; `go/internal/gate/proc.go:146-173` | the type name from `statfs` (4.4) |
 | path of an open file, `/proc/self/fd` | `web/tokens.py:133`; `go/internal/tokens/index.go:275` | `fcntl` with `F_GETPATH` `[untested]` |
 | namespaces: `unshare`, `setpriv`, `newuidmap`, tmpfs mounts, `/proc/self/fd` binds | `scout/nsbox.py`, `scout/workerbox.py`, `scout/gatebox.py`, `scout/testbox.py`, `scout/sandbox.py`; `go/internal/sandbox/*.go` (`run.go:118-129`, `launch.go:25-97`, `setup.go:21-33,249,456`, `gatebox.go:27-29,146-149`, `workerbox.go:158,587,635`) | macbox (3.2); Linux code stays behind a build tag |
-| runtime dir `/run/user/<uid>`, `/dev/shm` | runtime dir: `bin/factory_cli.py:13985,14330`, `scout/nsbox.py:33,167`, `scout/gatebox.py:74`; `/dev/shm`: `scout/gatebox.py:22`, `go/internal/sandbox/gatebox.go:27-29`, `go/internal/sandbox/workerbox.go:158` | do not exist on macOS; macbox does not use them |
+| runtime dir `/run/user/<uid>`, `/dev/shm` | runtime dir: `old-cli.py:13985,14330`, `scout/nsbox.py:33,167`, `scout/gatebox.py:74`; `/dev/shm`: `scout/gatebox.py:22`, `go/internal/sandbox/gatebox.go:27-29`, `go/internal/sandbox/workerbox.go:158` | do not exist on macOS; macbox does not use them |
 | herdr and gh pins are Linux builds | `go/internal/install/install.go:41-47,438`; `plugins/hivemill/scripts/install.py:39-41`; `ci/freshbox_test.py:39-41` | macOS assets (4.5) |
-| GNU `ps` flags | `bin/factory_cli.py:14635` (`--sort=-rss`) | BSD form, `ps -axo rss=,command= -m` `[untested]` |
+| GNU `ps` flags | `old-cli.py:14635` (`--sort=-rss`) | BSD form, `ps -axo rss=,command= -m` `[untested]` |
 | fresh-install test creates a Linux user | `ci/freshbox_test.py:265,347,615,630`; `ci/install_container_test.py:143,168` | a macOS variant with `sysadminctl`, `sudo -u`, `launchctl bootout` (stage M8) |
 | machine probe in the Herdr app mod | `plugins/hivemill/herdr-app/mods/hivemill/data.js:281-293` | already has a Darwin branch (`sysctl`, `vm_stat`); reuse its formulas |
 | installer shim platform switch | `plugins/hivemill/scripts/install:15-24` | already accepts `Darwin-arm64` and `shasum`; `.github/workflows/release.yml:31,38` already builds `darwin/arm64` |
 
-Needs no change: the dead-socket paths under `/proc/nonexistent` (`bin/factory_cli.py:927`,
+Needs no change: the dead-socket paths under `/proc/nonexistent` (`old-cli.py:927`,
 `go/internal/herdr/herdr.go:30`, `roles/settings/*.json.in`, `scout/sandbox.py:36`) only have to not exist, and `/proc` does not exist on macOS
 `[untested]`; `fcntl.flock` and `start_new_session` are POSIX and exist on macOS `[untested]`.
 
@@ -315,7 +317,7 @@ Per-user agents in `~/Library/LaunchAgents`, loaded with `launchctl bootstrap gu
 |---|---|---|
 | `herdr-server.service` | `hivemill.herdr-server` | `ProgramArguments`, `RunAtLoad`, `KeepAlive` `[doc D8]` |
 | `factory-up.service` | `hivemill.up` | `RunAtLoad`; the wait-for-herdr loop moves into `factory up` or a small wrapper |
-| `factory-tick.timer` + `.service` | `hivemill.tick` | `StartInterval` 60 `[doc D8]` |
+| `old-tick.timer` + `.service` | `hivemill.tick` | `StartInterval` 60 `[doc D8]` |
 | `factory-serve.service` | `hivemill.serve` | `RunAtLoad`, `KeepAlive` |
 
 Differences that need code or a written limit:

@@ -1,8 +1,10 @@
 # Roles
 
+`roles/`, `roles/plugins` and the skills are kept so people can try the old chat-agent roles. They are unsupported: the runner uses only `roles/hivemill/` and the guard hook, the Python CLI those files call has been removed, and some of them link to pages that are gone (git history has them).
+
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written `factory ...` or `bin/factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written as `factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
 
 How to read it:
 
@@ -94,19 +96,19 @@ How to read it:
 | `factory test <cmd>` | not supported in hivemill: there is no test sandbox command |
 | `factory clean`, `factory clean --dry-run` | `hivemill clean [--dry-run]` |
 | `factory clean --remote-branch factory/<x>` | not supported in hivemill: `clean` has no remote branch flag |
-| `python3 bin/factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
-| `python3 bin/factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
+| `factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
+| `factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
 
 ### Projects, settings and background jobs
 
 | Old call | hivemill |
 |---|---|
 | `factory project add` | `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME]` (`--repo` is now the GitHub name and `--path` the folder); then add `ID` to the `projects` list with `hivemill config projects`, keeping the entries already there |
-| `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | not supported in hivemill: there is no `project update` (`project profile` sets only sensitive paths, tier rules and the release command) |
+| `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | there is no `project update`: `hivemill project gate ID --gate CMD...` replaces the gate command (owner-reserved) and `project profile` sets sensitive paths, tier rules and the release command; the rest is not supported in hivemill |
 | `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` (limited for a planner session, see above) |
 | `factory config` with `max_live_agents`, `max_live_leads`, `reserved_worker_slots`, `lead_parking`, `nudge_cooldown_s`, `director_cycle_s`, `blocked_alert_s`, `hq_unblock_s`, `stop_timeout_s`, `judge_ci_wait_s`, `judge_max_refreshes`, `dispatch_max_per_tick`, `dispatch_max_team_workers`, `test_slots`, `gate_max_parallel`, `scout_triage_per_run`, `scout_max_minutes`, `recycle_context_tokens` | not supported in hivemill: these are not hivemill settings (the nearest are `max_concurrent`, `merge_refresh_max`, `ci_timeout_s` and `local_ci_jobs`) |
 | `factory scout fetch\|pending\|triage` | not supported in hivemill: there is no skill scout |
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
 | `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+`roles/` also names the removed Python CLI's files in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.

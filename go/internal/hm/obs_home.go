@@ -26,6 +26,8 @@ type HomePage struct {
 	FlashBad   bool
 	Inbox      []InboxRow
 	InboxUnset string // why the inbox could not be listed
+	Waiting    int    // what waits for the owner (ownerWaiting): the inbox's total
+	Unlisted   int    // of Waiting, what the inbox does not list
 	Agents     HomeAgents
 	Usage      []HomeMeter
 	SpentToday float64 // the project's under a filter, else the factory's
@@ -35,6 +37,17 @@ type HomePage struct {
 	Project    string  // the project filter ("" = all): what Home narrows to, and what stays factory-wide says so
 	Shipped    HomeShipped
 	Confirm    *HomeConfirm // the second step of an action that cannot be undone
+}
+
+// MoreLine says what the inbox leaves out ("" = it lists everything).
+func (h *HomePage) MoreLine() string {
+	switch h.Unlisted {
+	case 0:
+		return ""
+	case 1:
+		return "1 more waits for you and is not listed here."
+	}
+	return fmt.Sprintf("%d more wait for you and are not listed here.", h.Unlisted)
 }
 
 // InboxRow is one row of the inbox: a question, a held run, or a held run with its own question.
@@ -63,6 +76,7 @@ type InboxOpt struct{ Label, Answer string }
 // HomeAgents is the agents strip.
 type HomeAgents struct {
 	Boss, BossTone       string
+	BossWhy              string // why the boss is in that state (bossState)
 	Planner, PlannerTone string
 	Rows                 []AgentRow // live working and judging sessions (the project's under a filter)
 	Unread               string
@@ -320,14 +334,12 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 		t := o.Tasks[TaskKey(p.Me, r.Name)]
 		return t != nil && projectMatches(p.PFilter, t.Project)
 	}
-	bossLive, plannerLive := false, false
+	plannerLive := false
 	for _, r := range av.Rows {
 		if r.State != "Live" {
 			continue
 		}
 		switch r.Role {
-		case "boss":
-			bossLive = true
 		case "planner":
 			plannerLive = true
 		case "task": // as the rail counts: a gated run is in CI, a judged or merging one in Merge
@@ -340,14 +352,8 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 			}
 		}
 	}
-	switch {
-	case bossLive:
-		ha.Boss, ha.BossTone = "Live", "ok"
-	case s.r.bossOn():
-		ha.Boss, ha.BossTone = "On, no session", "warn"
-	default:
-		ha.Boss = "Off"
-	}
+	boss := s.bossState()
+	ha.Boss, ha.BossTone, ha.BossWhy = boss.Text, boss.Tone, boss.Reason
 	pl := SummaryPlanner{On: s.r.Store.Meta("planner") == "on"}
 	if sum != nil {
 		pl = sum.Planner
@@ -490,6 +496,10 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 		top = nowTop(sum, p.PFilter)
 	}
 	hp.Inbox = s.inbox(p, top)
+	if top != nil {
+		hp.Waiting = top.Needs
+		hp.Unlisted = max(0, top.Needs-len(hp.Inbox))
+	}
 	hp.Agents = s.homeAgents(o, p, sum)
 	hp.Usage = homeMeters(sum)
 	hp.Project = p.PFilter
