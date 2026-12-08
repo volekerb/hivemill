@@ -388,6 +388,22 @@ func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 	if got := baselineBlocked("--- FAIL: ghp_notatest\n"); got != baselineFails {
 		t.Errorf("a non-test name reached the hold: %q", got)
 	}
+	// a log the public-text guard withholds names no test in the hold either
+	p := newLocalCIFake(t, "none", "gate")
+	terms := filepath.Join(t.TempDir(), "terms.txt")
+	if err := os.WriteFile(terms, []byte("zz-example-term\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.factoryCfg(t, "scrub_terms_file", terms)
+	if err := p.s.PutRun(p.run); err != nil {
+		t.Fatal(err)
+	}
+	p.gateRC = 76
+	p.gateOut = "--- FAIL: TestDial/zz-example-term (0.01s)\n" + baselineMark + " 0123456789ab\n--- FAIL: TestDial/zz-example-term (0.01s)\n"
+	p.r.gated(p.run)
+	if !p.run.LocalCI.Private || p.run.State != Held || strings.Contains(p.run.MergeHold, "TestDial") || !strings.Contains(p.run.MergeHold, way) {
+		t.Errorf("private log: private %v, hold %q", p.run.LocalCI.Private, p.run.MergeHold)
+	}
 }
 
 // TestBaselineHoldGateRetryAllowed: gate retry accepts a held baseline failure; an ordinary gate failure stays refused.
