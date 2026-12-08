@@ -13,10 +13,9 @@ import (
 	"strings"
 )
 
-// keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it. The line may
-// be a list item, in backticks or bold, and end with a period or a note in parentheses: a near miss must not silently
-// drop the hold.
-var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:(?:[-*]|[0-9]+[.)])[ \t]+)?[`*]*keep-draft:[ \t]*(yes|true)[`*.]*(?:[ \t]*\\([^)\n]*\\)\\.?)?[ \t\r]*$")
+// keepDraftRe takes only a line that starts with the setting (after list and emphasis marks), so a spec that merely
+// writes about it mid-line does not set it. Whatever follows the value is ignored: a near miss must not drop the hold.
+var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:(?:[-*]|[0-9]+[.)])[ \t]+)?[`*]*keep-draft[`*]*:[ \t`*]*(?:yes|true)\\b")
 
 // KeepDraft reports the keep-draft setting of a task spec.
 func KeepDraft(spec string) bool { return keepDraftRe.MatchString(spec) }

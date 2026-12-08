@@ -296,7 +296,8 @@ func TestHandoffWaitEdges(t *testing.T) {
 
 func TestKeepsDraft(t *testing.T) {
 	for _, spec := range []string{"keep-draft: yes", "- keep-draft: yes", "`keep-draft: true`", "x\r\nKeep-Draft: yes.\r\n",
-		"1. keep-draft: yes", "**keep-draft: yes**", "`keep-draft: yes.`", "keep-draft: yes (security review)"} {
+		"1. keep-draft: yes", "**keep-draft: yes**", "`keep-draft: yes.`", "keep-draft: yes (security review)",
+		"**keep-draft:** yes", "keep-draft: `yes`", "keep-draft: yes, for the security review"} {
 		if !KeepDraft(spec) {
 			t.Errorf("not set by %q", spec)
 		}
