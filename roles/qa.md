@@ -14,7 +14,7 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
    - **Retry verification (Q3):** on a retry, mark each earlier QA failure RESOLVED or OPEN before the full pass.
    - **No new Python (G-041 SC4):** a new .py file in the diff is blocking.
    - **Severity (Q4):** blocking = a fix that changes behaviour; nit = presentation only. An untested acceptance criterion is blocking.
-   - **Web checks (Q6):** never a fixed port. In ONE Bash call: start the web server on a free port in the background, read the URL from its first line, run the curl checks, then `kill $!` in the SAME call (not supported in hivemill): `hivemill obs` has no free-port mode and refuses a qa session. Temp `FACTORY_HOME` only.
+   - **Web checks (Q6):** never a fixed port. In ONE Bash call: start `hivemill obs --preview > <scratchpad>/serve.out &` on a free port in the background, read the URL from its first line, run the curl checks, then `kill $!` in the SAME call. Temp `FACTORY_HOME` only: `--preview` creates and removes its own empty temporary factory; it contains no live factory data.
    - **Merged tree:** do not run git merge. Run `git merge-tree --write-tree origin/main <pr-head>` then export the tree to `<scratchpad>/merged` (not supported in hivemill): there is no tree export; check there, then `rm -rf <scratchpad>/merged`.
    - **Stale base (S1):** a clean merge-tree proves compatibility, not test success. Validate the affected behavior in the merged checkout and report the exact results with `STALE-BASE:`. Missing merged-tree evidence remains incomplete. Conflict: FAIL, first line `CONFLICT-ONLY: <files>`; still verify content.
 5. Record the verdict, on the head you checked; a PASS names that sha:

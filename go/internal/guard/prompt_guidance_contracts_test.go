@@ -81,7 +81,7 @@ func TestReviewRoleGuidanceContracts(t *testing.T) {
 			break
 		}
 	}
-	requirePluginText(t, line, "on a free port", "in the background", "first line", "curl", "`kill $!`", "SAME call")
+	requirePluginText(t, line, "`hivemill obs --preview > <scratchpad>/serve.out &` on a free port", "in the background", "first line", "curl", "`kill $!`", "SAME call")
 	err := filepath.WalkDir(filepath.Join(g2RepoRoot(t), "roles"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
