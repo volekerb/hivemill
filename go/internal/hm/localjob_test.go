@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -812,6 +813,72 @@ func TestFinalTimeoutSurvivesStaleCallerAndOwnerRetry(t *testing.T) {
 	}
 	if started(dir) != "T-0001 T-0001" {
 		t.Fatal("owner retry started work synchronously")
+	}
+}
+
+// TestGateRetryOtherAgentsRefused: gate retry is the owner's, or the boss's on accepted owner words; any other agent is
+// refused even when it carries owner words, and a boss without them is refused too.
+func TestGateRetryOtherAgentsRefused(t *testing.T) {
+	f, _ := jobFake(t)
+	f.run.State, f.run.LocalCI = Held, &LocalCI{Head: headA, TimedOut: true}
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"boss", "planner", "claude-coder-t-0002-a7", "judge-1"} {
+		role := map[string]string{"boss": BossName, "planner": "planner", "claude-coder-t-0002-a7": "coder", "judge-1": "judge"}[name]
+		if _, err := f.s.db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", name, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, actor := range []string{"planner", "claude-coder-t-0002-a7", "judge-1", "boss"} {
+		for _, sha := range []string{"", "sha-of-owner-words"} {
+			if actor == "boss" && sha != "" {
+				continue
+			}
+			f.r.Env.Actor, f.r.OwnerWords, f.r.OwnerWordsSHA = actor, "", sha
+			if sha != "" {
+				f.r.OwnerWords = "gate retry T-0001"
+			}
+			if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "owner-only") {
+				t.Fatalf("%s (owner words %q): %v", actor, sha, err)
+			}
+		}
+	}
+	if run, err := f.s.Run(f.run.Task); err != nil || run.State != Held {
+		t.Fatalf("a refused retry changed the run: %+v %v", run, err)
+	}
+	// the boss's quote was accepted from the owner's latest message, which asks for this retry
+	said, _ := json.Marshal([]ownerSaid{{SID: "sid-1", TS: time.Now().UTC().Format(time.RFC3339), SHA256: "sha-of-owner-words", Text: "OK, gate retry T-0001"}})
+	if err := f.s.SetMeta("boss_sid", "sid-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetMeta("boss_said", string(said)); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Env.Actor, f.r.OwnerWords, f.r.OwnerWordsSHA = "boss", "gate retry T-0001", "sha-of-owner-words"
+	// a task reserved for an outside owner is not the boss's to retry
+	if err := f.s.SetMeta(reservePrefix+f.run.Task, "done by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("boss retry of a reserved task: %v", err)
+	}
+	if err := f.s.SetMeta(reservePrefix+f.run.Task, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); err != nil {
+		t.Fatalf("boss on the owner's words: %v", err)
+	}
+	if run, err := f.s.Run(f.run.Task); err != nil || run.State != Gated || run.LocalCI != nil {
+		t.Fatalf("boss retry: %+v %v", run, err)
+	}
+	// the message is spent: put the run back on hold, and the same words retry nothing
+	f.run.State, f.run.LocalCI = Held, &LocalCI{Head: headA, TimedOut: true}
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "already used") {
+		t.Fatalf("boss retry on a spent message: %v", err)
 	}
 }
 

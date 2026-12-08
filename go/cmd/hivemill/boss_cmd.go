@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, gate retry of a task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -110,6 +110,10 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 	case "config":
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
 			return "config " + args[1]
+		}
+	case "gate":
+		if len(args) > 2 && args[1] == "retry" {
+			return "gate retry " + strings.ToUpper(args[2])
 		}
 	case "merge":
 		if len(args) >= 2 && !(len(args) >= 3 && args[2] == "--dry-run") {
@@ -176,11 +180,14 @@ func ownerWordsFit(args []string, words string) string {
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
 	case "merge":
 		ok = mergeWordsRe.MatchString(words)
+	case "gate":
+		// the words name this exact task and no other, ask for a retry and hold no negation
+		ok = len(args) > 2 && hm.GateRetryWords(args[2], words) == ""
 	}
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\" \"merge T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\", \"merge T-1234\", \"gate retry T-1234\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
@@ -225,10 +232,16 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 			return 3, nil
 		}
 	}
+	if need != "" && args[0] == "gate" { // the whole message, before the owner is told the boss ran it
+		if _, why := r.OwnerGateRetryWords(strings.ToUpper(args[2])); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that\n", need, why, strings.ToUpper(args[2]))
+			return 3, nil
+		}
+	}
 	return 0, func() {
 		cmd := strings.Join(args[:min(2, len(args))], " ")
-		if need != "" && args[0] == "project" {
-			cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
+		if need != "" && (args[0] == "project" || args[0] == "gate") {
+			cmd = strings.Join(args[:3], " ") // identify the project or task without copying shell payloads into alerts
 		}
 		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
 		if need != "" { // ask answer alerts by itself
