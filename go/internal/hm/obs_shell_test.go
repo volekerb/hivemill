@@ -30,6 +30,8 @@ func TestObsShellRailProjectsMachinesAndWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// This case expects absent readings, not the host's valid zero swap usage.
+	railReadings(t, h, 10240, -1, Load{}, -1, "")
 	_, body := obsGet(t, h, "/machines")
 	tree := shellSection(t, body, `<nav aria-label="Factories and projects">`, "</nav>")
 	waits := `<i class="dot"></i><span class="vh">Waits for you: </span>`
