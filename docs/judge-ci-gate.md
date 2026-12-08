@@ -32,7 +32,7 @@ After repairing infrastructure or main, the owner can run
 `hivemill gate retry T-1234`. It requires an open PR at the held head and queues
 only the gate on the next daemon pass; it does not resume a coding session or
 bypass the judge. The boss may run it too, with `--owner-words` quoting the
-owner's whole latest message, which must be just a gate retry of that task (for
+owner, whose whole latest message must be just a gate retry of that task (for
 example "gate retry T-1234"); each message works once and the audit event says
 `by: owner (via boss)`. Planner and worker sessions cannot invoke this recovery.
 

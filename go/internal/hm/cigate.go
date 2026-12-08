@@ -315,9 +315,6 @@ func (r *Runner) RetryGate(id string) error {
 			return fmt.Errorf("%w: %s: another owner command is running; run it again", ErrRefused, id)
 		}
 		defer one.Close()
-		if why := r.reservedWork(id); why != "" { // the owner's own command may still lift it; the boss's may not
-			return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
-		}
 		var err error
 		if said, err = r.ownerGateRetry(id); err != nil {
 			return err
@@ -328,6 +325,9 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
+	if why := r.reservedWork(id); boss && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
+	}
 	run, err := r.Store.Run(id)
 	if err != nil {
 		return err
