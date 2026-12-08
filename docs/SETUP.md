@@ -115,41 +115,63 @@ The planner files tasks for the goal ([hivemill-planner.md](hivemill-planner.md)
 
 ## Test a fresh install
 
-The native `ci-freshbox` command tests the installer from a new Linux account. It creates a temporary user and home and runs the installer there with `--no-systemd`; what it checks and what it leaves out is in [native-freshbox.md](native-freshbox.md). Build the harness from the repository you trust:
+Use the native `ci-freshbox` command for installation changes. It verifies native
+installation, planner/daemon/observability startup and cleanup under a disposable
+Linux account. **It does not prove that a task can reach merge.** This interactive
+owner test is not run in CI; a dry run is only a plan, not installation evidence.
+
+From the repository root:
 
 ```sh
 mkdir -p run
 go -C go build -o ../run/ci-freshbox ./cmd/ci-freshbox
 ./run/ci-freshbox --dry-run --go-bin "$(command -v go)"
+sudo ./run/ci-freshbox --go-bin "$(command -v go)" --repo https://github.com/volekerb/hivemill.git --ref main
 ```
 
-The dry run prints the plan and changes nothing. A real run needs `sudo` for the temporary account, working systemd lingering, and an interactive Claude login. Run it only on a disposable test host or with explicit permission for those account changes:
+Run the last command in your own Linux terminal. The selected Go binary and its
+parent directories must be accessible to the disposable account; pass a different
+absolute `--go-bin` path if your own home is private. Test the intended branch or
+commit with `--ref`, and your fork with `--repo`.
 
-```sh
-sudo ./run/ci-freshbox \
-  --go-bin "$(command -v go)" \
-  --repo https://github.com/volekerb/hivemill.git \
-  --ref main
-```
+1. Preflight requires Linux, root through sudo, a TTY, a free loopback port and an
+   absent disposable account, home and mailbox. Existing accounts are refused.
+2. The tool creates its account and private results file, stages its native
+   executable, and installs dependencies through the native installer.
+3. Complete isolated Claude login (`/login`, then `/exit`) and GitHub login.
+   Interactive login output is not recorded. `--gh-token-file PATH` supplies the
+   GitHub token on stdin; `-` requests hidden terminal input.
+4. The installer clones/builds the requested ref. Startup checks require live
+   owned processes, a planner terminal, daemon health, `/`, `/flow` and native
+   `/api/obs/now` data. Installed planner-hook probes check allowed and denied input.
+5. Cleanup logs out, stops owned processes/core, removes only the account created
+   by this run, verifies no processes remain for its UID, and removes owned scratch.
+   Failure or interruption still runs cleanup; cleanup failure prevents PASS.
 
-Options are:
+This starts real software and a planner session, so it consumes account usage.
+Do not revoke the shared GitHub CLI OAuth app afterward; the tool logs out its
+isolated account. The report defaults to `~/hivemill-freshbox-<UTC timestamp>.log`,
+mode 600 and owned by the invoking user. Share only reviewed, scrubbed evidence.
 
-- `--repo URL_OR_PATH`: a public HTTPS repository or an accessible local path.
-- `--ref REF`: the branch, tag or commit to test (default `main`).
-- `--user NAME`: a free account name beginning `fbtest` (default `fbtest`).
-- `--port N`: the temporary observability port (default 8799).
-- `--out PATH`: where to preserve the transcript and bounded failure diagnostics.
-- `--go-bin PATH`: the absolute Go compiler to copy into the temporary home.
-- `--gh-token-file PATH`: optionally provide a GitHub token through stdin.
-- `--login-timeout N`: seconds allowed for the interactive login (default 900).
-- `--dry-run`: print the plan without checking the host or changing it.
+A successful real run ends with `RESULT PASS native startup and cleanup`; failure
+ends with `RESULT FAIL native fresh-box test`. Exit 0 means success (or a plan when
+`--dry-run` was requested), 1 means trial failure, and 2 means usage/preflight
+refusal. Cancellation, including an interrupt arriving with the final successful
+probe, prevents PASS and still cleans up owned resources. The legacy
+`INCONCLUSIVE` result and legacy process-cap flags do not apply.
 
-The command prints `RESULT PASS native startup and cleanup` or
-`RESULT FAIL native fresh-box test`. A failure preserves redacted installer and
-service diagnostics in the output file. Exit 0 means startup and cleanup passed,
-1 means a safety check, test or cleanup failed, and 2 means invalid usage.
+| Flag | Default | Meaning |
+|---|---|---|
+| `--repo URL` | public Hivemill repository | Repository for native installation. |
+| `--ref REF` | `main` | Branch, tag or commit to install. |
+| `--user NAME` | `fbtest` | New disposable account. |
+| `--port N` | `8799` | Loopback observability port. |
+| `--out PATH` | invoking user's timestamped log | New private results file outside the disposable home. |
+| `--go-bin PATH` | `go` on PATH | Absolute Go executable accessible to the test account. |
+| `--gh-token-file PATH` | interactive login | Token file, or `-` for hidden terminal input. |
+| `--login-timeout N` | `900` | Seconds allowed for each interactive login. |
+| `--dry-run` | off | Print a plan without account creation, installs or logins. |
 
-It does not test a reboot, model-backed task execution or the macOS installation.
-The temporary account, user systemd session and unprivileged staging files are
-removed after success, failure or interruption. If cleanup fails, follow the
-reported condition before reusing that account name.
+The native lifecycle uses an isolated environment and the disposable factory home.
+The legacy Python fresh-box utility is retired; use this native command for
+installation acceptance.
