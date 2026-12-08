@@ -167,6 +167,24 @@ func TestBranchesAuditClassifies(t *testing.T) {
 		}
 	}
 
+	// a second project on the same repository with an older base: the squashed work is not on that base
+	zzGit(t, f.repo, "push", "-q", "origin", zzGit(t, f.repo, "rev-parse", "hm/local-old")+":refs/heads/release")
+	f.exec(t, `INSERT INTO projects (id,name,repo_path,gh_repo,base_branch)
+		SELECT 'www2','www2',repo_path,gh_repo,'release' FROM projects WHERE id='www'`)
+	two, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range two.Rows {
+		if row.Location == "remote" && row.Name == "hm/squashed" && (row.Class != BranchOwner || row.Unique != 2) {
+			t.Errorf("squashed against two bases: %s %q unique %d", row.Class, row.Reason, row.Unique)
+		}
+		if row.Location == "remote" && row.Name == "release" && row.Class != BranchKeep {
+			t.Errorf("second base: %s %q", row.Class, row.Reason)
+		}
+	}
+	f.exec(t, `DELETE FROM projects WHERE id='www2'`)
+
 	// a cancelled task whose clone holds work that is nowhere else: clean would save it first, so it is not deletable
 	f.exec(t, `UPDATE tasks SET status='cancelled', updated='2020-01-01T00:00:00Z' WHERE id='T-0001'`)
 	zzWrite(t, filepath.Join(f.wt, "unsaved.txt"), "unsaved\n")

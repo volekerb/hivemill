@@ -203,7 +203,16 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, bases 
 		return nil, err
 	}
 
-	cmp := &mainCompare{r: r, base: baseHead, counted: map[string]int{}, ids: map[string]string{}}
+	// two projects on one repository may have different bases: a branch is counted against each, and the highest
+	// count stands, so work that one base lacks is never reported as landed
+	cmps := []*mainCompare{{r: r, base: baseHead, counted: map[string]int{}, ids: map[string]string{}}}
+	seen := map[string]bool{baseHead: true}
+	for _, b := range bases {
+		if h := remote[b]; h != "" && !seen[h] {
+			seen[h] = true
+			cmps = append(cmps, &mainCompare{r: r, base: h, counted: map[string]int{}, ids: map[string]string{}})
+		}
+	}
 	for i := range rows {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -217,16 +226,28 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, bases 
 		if row.Location == atWorktree && row.Head != "" && !r.hasCommit(p.RepoPath, row.Head) {
 			if _, err := os.Stat(row.Path); err != nil {
 				uerr = fmt.Errorf("head %s is not in the repository and the worktree is missing", abbrev(row.Head))
-			} else if !r.hasCommit(row.Path, baseHead) {
-				uerr = fmt.Errorf("head %s is only in the worktree, which does not have the base commit %s", abbrev(row.Head), abbrev(baseHead))
 			} else {
 				dir = row.Path
+				for _, cmp := range cmps {
+					if !r.hasCommit(row.Path, cmp.base) {
+						uerr = fmt.Errorf("head %s is only in the worktree, which does not have the base commit %s",
+							abbrev(row.Head), abbrev(cmp.base))
+						break
+					}
+				}
 			}
 		}
-		if uerr != nil {
-			row.Unique = -1
-		} else {
-			row.Unique, uerr = cmp.unique(dir, row.Head)
+		row.Unique = -1
+		if uerr == nil {
+			row.Unique = 0
+			for _, cmp := range cmps {
+				n, err := cmp.unique(dir, row.Head)
+				if err != nil {
+					row.Unique, uerr = -1, err
+					break
+				}
+				row.Unique = max(row.Unique, n)
+			}
 		}
 		classify(row, prs[row.Name], keepName[row.Name], keepPath[row.Path], uerr)
 	}
