@@ -31,7 +31,10 @@ explicit gate command exit 124 remains a test result, not a runner timeout.
 After repairing infrastructure or main, the owner can run
 `hivemill gate retry T-1234`. It requires an open PR at the held head and queues
 only the gate on the next daemon pass; it does not resume a coding session or
-bypass the judge. Planner and worker sessions cannot invoke this recovery.
+bypass the judge. The boss may run it too, with `--owner-words` quoting the
+owner's whole latest message, which must be just a gate retry of that task (for
+example "gate retry T-1234"); each message works once and the audit event says
+`by: owner (via boss)`. Planner and worker sessions cannot invoke this recovery.
 
 The runner's queue time does not consume execution time. External gate scripts
 must not add their own slot-waiting queues inside the execution timeout.

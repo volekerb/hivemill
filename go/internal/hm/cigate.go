@@ -315,6 +315,9 @@ func (r *Runner) RetryGate(id string) error {
 			return fmt.Errorf("%w: %s: another owner command is running; run it again", ErrRefused, id)
 		}
 		defer one.Close()
+		if why := r.reservedWork(id); why != "" { // the owner's own command may still lift it; the boss's may not
+			return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
+		}
 		var err error
 		if said, err = r.ownerGateRetry(id); err != nil {
 			return err
@@ -371,6 +374,9 @@ func (r *Runner) RetryGate(id string) error {
 var gateRetryRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|ok|okay)[,.!]?\s+)?(?:please\s+)?(?:gate\s+)?(?:retry|rerun)` +
 	`(?:[\s,.!]+(?:the|its|gate|ci|checks?|of|for|on|it|now|please|T-\d+(?:['’]s)?))*\s*[.!]?\s*$`)
 
+// gateWordRe names the gate: a bare "retry T-1" asks for a new coding session (task retry), not a gate retry.
+var gateWordRe = regexp.MustCompile(`(?i)\b(?:gate|ci|checks?)\b`)
+
 // GateRetryWords says why owner words do not ask to retry the gate of task ("" = they do): they name this task and no
 // other (a whole id: "T-12" is not in "T-123" or "x-t-12-a7") and are nothing but a gate retry request.
 func GateRetryWords(task, words string) string {
@@ -387,7 +393,7 @@ func GateRetryWords(task, words string) string {
 	switch {
 	case named == 0:
 		return "the words do not name " + task
-	case !gateRetryRe.MatchString(words):
+	case !gateRetryRe.MatchString(words) || !gateWordRe.MatchString(words):
 		return "the words are not just a request to retry the gate"
 	}
 	return ""

@@ -253,6 +253,7 @@ func TestBossGateRetryWordsNameTask(t *testing.T) {
 		{"t-0001", "OK, please retry the gate of t-0001.", true},
 		{"T-0001", "rerun T-0001's checks", true},
 		{"T-0001", "please requeue T-0001", false},
+		{"T-0001", "retry T-0001", false},
 		{"T-0001", "cancel the gate retry of T-0001", false},
 		{"T-0001", "the gate retry of T-0001 failed again", false},
 		{"T-0001", "T-0001: retry or drop it?", false},

@@ -856,6 +856,16 @@ func TestGateRetryOtherAgentsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.r.Env.Actor, f.r.OwnerWords, f.r.OwnerWordsSHA = "boss", "gate retry T-0001", "sha-of-owner-words"
+	// a task reserved for an outside owner is not the boss's to retry
+	if err := f.s.SetMeta(reservePrefix+f.run.Task, "done by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("boss retry of a reserved task: %v", err)
+	}
+	if err := f.s.SetMeta(reservePrefix+f.run.Task, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.r.RetryGate(f.run.Task); err != nil {
 		t.Fatalf("boss on the owner's words: %v", err)
 	}
