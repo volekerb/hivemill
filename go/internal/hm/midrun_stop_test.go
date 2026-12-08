@@ -234,8 +234,8 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pushed the branch of a closed PR: %v", *calls)
 	}
-	// a PR state gh cannot read does not hold the stop: the read error is logged, the branch is pushed first and the
-	// run fails as timed out
+	// a PR state gh cannot read does not hold the stop: the read error is logged, the branch is not pushed (the PR
+	// may be merged with its branch deleted) and the run fails as timed out
 	ghErr := true
 	gh := r.Tools.GH
 	r.Tools.GH = func(dir string, args ...string) (int, string, string) {
@@ -248,7 +248,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	r.Out = &out
 	_, _, deadline, _ := r.workDeadline(run)
 	if !r.workingExpired(run, deadline.Add(3*time.Hour)) || run.State != Failed || len(*calls) == 0 ||
-		!strings.HasPrefix((*calls)[0], "push") || !strings.HasPrefix(run.FailReason, "timed out: ") {
+		strings.HasPrefix((*calls)[0], "push") || !strings.HasPrefix(run.FailReason, "timed out: ") {
 		t.Fatalf("an unreadable PR past the deadline: %s %q %v", run.State, run.FailReason, *calls)
 	}
 	if !strings.Contains(out.String(), "cannot be read") {
@@ -276,8 +276,8 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 	}
 	listRC, listOut, *calls = 1, "", nil
 	r.pushRunBranch(run)
-	if len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "push") {
-		t.Fatalf("not pushed while gh could not list the branch's PRs: %v", *calls)
+	if len(*calls) != 0 {
+		t.Fatalf("pushed while gh could not list the branch's PRs: %v", *calls)
 	}
 
 	r2, s2, run2 := spentBeforeRetry(t)

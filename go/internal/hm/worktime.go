@@ -189,7 +189,7 @@ var stopPushCheck = func(r *Runner, run *Run) (bool, string) {
 // the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
 // run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
 // nor one whose PR is merged or closed (the push could bring back a deleted branch), nor commits the public-text guard
-// does not pass. A PR state that cannot be read is logged, and the branch is pushed.
+// does not pass. A PR state that cannot be read is logged and the branch is not pushed (the work stays in the clone).
 func (r *Runner) pushRunBranch(run *Run) {
 	if run.Worktree == "" || run.Branch == "" || run.Eval {
 		return
@@ -204,8 +204,9 @@ func (r *Runner) pushRunBranch(run *Run) {
 		return
 	}
 	settled, err := r.prSettled(run, true)
-	if err != nil {
-		r.printf("%s: the PR state of %s cannot be read before the stop: %v\n", run.Task, run.Branch, err)
+	if err != nil { // the PR may be merged with its branch deleted: a push would bring the branch back
+		r.printf("%s: %s not pushed before the stop: its PR state cannot be read: %v\n", run.Task, run.Branch, err)
+		return
 	}
 	if settled {
 		r.printf("%s: %s not pushed before the stop: its PR is merged or closed\n", run.Task, run.Branch)
