@@ -81,7 +81,8 @@ func TestReviewRoleGuidanceContracts(t *testing.T) {
 			break
 		}
 	}
-	requirePluginText(t, line, "--port 0", "in the background", "first line", "curl", "`kill $!`", "SAME call")
+	// Q6 checks pages through the obs handler tests: QA may not start `hivemill obs`, and prompts show no python3 command.
+	requirePluginText(t, line, "no live server and no port", "obs handler tests", "on the head under review", "httptest", "go test ./internal/hm/", "a changed page with no test covering it is a finding")
 	err := filepath.WalkDir(filepath.Join(g2RepoRoot(t), "roles"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
