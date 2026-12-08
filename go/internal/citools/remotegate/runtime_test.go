@@ -89,6 +89,21 @@ func TestDriverRuntimeEnvironment(t *testing.T) {
 	for _, host := range []string{"gate-host", "local"} {
 		t.Run(host, func(t *testing.T) {
 			f := runtimeFixture(t)
+			if host == "local" {
+				// Make the interval between a driver's directory removal and exit observable.
+				// The supervisor must own that removal: otherwise it mistakes normal cleanup
+				// for cancellation and replaces the actual check result with exit 143.
+				driver := filepath.Join(f.root, "ci/remote_gate_driver.sh")
+				b, err := os.ReadFile(driver)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.write(driver, strings.Replace(string(b), "real_home=$HOME", `rm() {
+  command rm "$@"
+  if [[ ${!#} == "$run" ]]; then sleep 0.3; fi
+}
+real_home=$HOME`, 1), 0700)
+			}
 			f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
 case "$*" in
  *gate-supervisor*) %sexec %q "$@" ;;
