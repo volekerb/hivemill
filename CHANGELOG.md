@@ -204,9 +204,9 @@ This is a pre-release, so interfaces may change before 1.0.
 
 1. Stop the v0.5.0 factory, including its tick. Its live checkout fast-forwards to main by itself.
 2. Pin the old home to v0.5.0, which is the rollback target (the last release with the Python installer): `git -C <old home> switch -C main v0.5.0`, then `git -C <old home> branch --unset-upstream main`. A plain checkout of the tag is not enough: v0.5.0 switches back to main.
-3. Set `FACTORY_HOME` to a path that does not exist yet, such as `export FACTORY_HOME=~/hivemill-home`. The default `~/factory` is the old home.
+3. The v0.6.0 installer always clones into `~/factory`, whatever `FACTORY_HOME` says. If the old home is there, move it aside: `mv ~/factory ~/factory-v0.5.0`. To roll back, move the new home aside and the old one back.
 4. Install as [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) describes. The installer clones the newest tag.
-5. On Linux, build the worker guard before the first session: `cd "$FACTORY_HOME"`, then `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there. The build replaces the guard in `~/.local/lib/factory`: if v0.5.0 used the Go guard, rebuild it from the old home after a rollback.
+5. On Linux, build the worker guard before the first session: `cd ~/factory`, then `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there. The build replaces the guard in `~/.local/lib/factory`: if v0.5.0 used the Go guard, rebuild it from the old home after a rollback.
 
 ## [0.5.0] - Unreleased
 

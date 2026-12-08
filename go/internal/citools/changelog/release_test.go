@@ -127,6 +127,11 @@ func TestReleaseNotesAndWorkflow(t *testing.T) {
 	if !(strings.Index(log, "## [0.6.0]") < strings.Index(log, "### Highlights") && strings.Index(log, "### Highlights") < strings.Index(log, "## [0.5.0]")) {
 		t.Fatal("curated notes order")
 	}
+	_, older, _ := strings.Cut(log, "## [0.5.0]")
+	older, _, _ = strings.Cut(older, "## [0.4.0]")
+	if !strings.Contains(older, "### Highlights\n") {
+		t.Fatal("0.5.0 lost its curated notes")
+	}
 	workflow := read(".github/workflows/release.yml")
 	build := strings.Index(workflow, `-o "$RUNNER_TEMP/ci-changelog" ./cmd/ci-changelog`)
 	check := strings.Index(workflow, `ci-changelog" --check-version "${GITHUB_REF_NAME#v}"`)
