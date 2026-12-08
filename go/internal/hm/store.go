@@ -38,6 +38,7 @@ type Run struct {
 	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
 	Handoff                                                   string        `json:",omitempty"` // head a held keep-draft run waits to have released
 	Released                                                  string        `json:",omitempty"` // head `run handoff` released
+	ReleasedTaskDigest                                        string        `json:",omitempty"` // task contract checked by the outside reviewer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string

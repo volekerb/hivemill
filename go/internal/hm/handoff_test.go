@@ -243,6 +243,11 @@ func TestGateAcceptsPendingExternalEvidence(t *testing.T) {
 
 	// after the handoff of this head it is no longer pending
 	f.run.Released = f.run.Head
+	task, err := f.s.Task(f.run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run.ReleasedTaskDigest = taskDigest(task)
 	if packet, err = f.r.Packet(f.run); err != nil || strings.Contains(packet, "PENDING external") {
 		t.Errorf("still pending after the release: %v", err)
 	}

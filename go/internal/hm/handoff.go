@@ -52,9 +52,17 @@ func externalCriterion(c Criterion) bool {
 	return c.Kind == "manual" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Proof)), "[external]")
 }
 
-// released reports whether the external handoff covers head: the released commit, or only merges of the base on it.
+// released reports whether the external handoff covers the current task contract and head: the released commit,
+// or only merges of the base on it. Legacy releases without the task contract cannot satisfy new external checks.
 func (r *Runner) released(run *Run, head string) (bool, error) {
-	if run.Released == "" {
+	if run.Released == "" || run.ReleasedTaskDigest == "" {
+		return false, nil
+	}
+	t, err := r.Store.Task(run.Task)
+	if err != nil {
+		return false, err
+	}
+	if taskDigest(t) != run.ReleasedTaskDigest {
 		return false, nil
 	}
 	return r.gateCovers(run, run.Released, head)
@@ -120,6 +128,7 @@ func (r *Runner) parkHandoff(run *Run, head string) {
 	r.hold(run, why)
 	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
 	run.Outcome, run.Head, run.Handoff, run.Released = handoffOutcome, head, head, ""
+	run.ReleasedTaskDigest = ""
 	if err := r.Store.PutRun(run); err != nil {
 		r.printf("%s: cannot save the handoff wait: %v\n", run.Task, err)
 		return
@@ -181,6 +190,13 @@ func (r *Runner) Handoff(id string) error {
 	if run == nil || run.State != Held || run.Handoff == "" {
 		return fmt.Errorf("%w: %s is not waiting for a handoff", ErrRefused, id)
 	}
+	task, err := r.Store.Task(id)
+	if err != nil {
+		return err
+	}
+	if run.LastGate == nil || len(run.LastGate.Problems) != 0 || run.LastGate.TaskDigest == "" || staleGate(run, task) {
+		return fmt.Errorf("%w: the task contract changed or has no passing gate; gate it again before handoff", ErrRefused)
+	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return err
@@ -207,6 +223,7 @@ func (r *Runner) Handoff(id string) error {
 		}
 	}
 	run.State, run.Outcome, run.MergeHold, run.Handoff, run.Released = Gated, "", "", "", head
+	run.ReleasedTaskDigest = taskDigest(task)
 	run.CI, run.OwnerMerge, run.Gated = nil, "", nowISO()
 	if err := r.Store.PutRun(run); err != nil {
 		return err
