@@ -196,7 +196,7 @@ func askedHeld(needs []Need, q Need, taken map[int]bool) int {
 		return -1
 	}
 	for i, n := range needs {
-		if n.Kind == "held" && !taken[i] && n.Task == q.Task && (q.Key == "" || n.Key == q.Key) {
+		if n.Kind == "held" && !taken[i] && n.Task == q.Task && n.Key == q.Key {
 			return i
 		}
 	}

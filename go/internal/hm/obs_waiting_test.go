@@ -87,4 +87,9 @@ func TestOwnerWaitingCountAgrees(t *testing.T) {
 	if n, rows := ownerWaiting(pair, ""), foldHeldAsks(pair); n != 2 || len(rows) != 2 {
 		t.Errorf("another machine's T-0001: %d counted, %d rows", n, len(rows))
 	}
+	// A question with no key has no task in this ledger, so a keyed run is never the one it was filed for.
+	pair[0].Key = ""
+	if n, rows := ownerWaiting(pair, ""), foldHeldAsks(pair); n != 2 || len(rows) != 2 {
+		t.Errorf("a question with no key: %d counted, %d rows", n, len(rows))
+	}
 }
