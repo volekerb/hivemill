@@ -238,6 +238,16 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 			t.Fatalf("a file the passed gate had blocked the promised re-judge: %s %q", f.run.State, out)
 		}
 	})
+	t.Run("body file under .hivemill", func(t *testing.T) {
+		f := rejected(t)
+		f.body = rejectedBody("evidence: zz link")
+		if err := os.WriteFile(filepath.Join(f.run.Worktree, ".hivemill", "pr-body.md"), []byte(f.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out := f.stop(t); out != "" || f.run.State != Gated {
+			t.Fatalf("the body file where the prompt puts it blocked the re-judge: %s %q", f.run.State, out)
+		}
+	})
 	t.Run("idle with a bad body after a nudge of an earlier round", func(t *testing.T) {
 		f := rejectedAfter(t, func(f *rejectedFake) { f.run.IdleNudges = 1 })
 		if f.run.IdleNudges != 0 {

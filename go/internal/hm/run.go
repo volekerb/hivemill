@@ -1136,8 +1136,8 @@ func (r *Runner) judged(run *Run) {
 	}
 	textOnly := ""
 	if again { // promised only when the runner can do it
-		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file and write " +
-			"no new .hivemill/findings.json, and the same head goes to the judge again."
+		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file (put a body file under " +
+			".hivemill/ or outside the worktree) and write no new .hivemill/findings.json, and the same head goes to the judge again."
 	}
 	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
 		strings.Join(v.Reasons, "\n- "))

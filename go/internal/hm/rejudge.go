@@ -80,15 +80,14 @@ func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	} else {
 		add("body", true, "follows docs/pr-descriptions.md")
 	}
-	ok, note := false, ""
 	if run.cloned() {
-		err = r.syncMirror(run, head)
+		if err := r.syncMirror(run, head); err != nil {
+			// undecided, not a fault of the text: the session is not told to edit it, a later stop or pass retries
+			r.printf("%s: body-only re-judge: %v\n", run.Task, err)
+			return nil
+		}
 	}
-	if err != nil {
-		note = err.Error()
-	} else {
-		ok, note = r.publicText(run.Repo, run.coordWT(), run.Base, pr)
-	}
+	ok, note := r.publicText(run.Repo, run.coordWT(), run.Base, pr)
 	add("public-text", ok, note)
 	return &rec
 }
