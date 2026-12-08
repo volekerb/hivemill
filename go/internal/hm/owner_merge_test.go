@@ -147,6 +147,17 @@ func TestBossMerge(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a changed task drops the owner's words", func(t *testing.T) {
+		f := gatedOn(t, Merging)
+		f.run.OwnerMerge = "approved, merge it"
+		if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
+			t.Fatal(err)
+		}
+		f.r.Merge(f.run)
+		if f.run.State != Working || f.run.OwnerMerge != "" || len(f.merges) != 0 {
+			t.Fatalf("state %s (%s), words %q, merges %v", f.run.State, f.run.MergeHold, f.run.OwnerMerge, f.merges)
+		}
+	})
 	t.Run("a message older than the hold refused", func(t *testing.T) {
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
