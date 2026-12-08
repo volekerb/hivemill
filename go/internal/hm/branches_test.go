@@ -310,3 +310,35 @@ func TestBranchesAuditLockedTask(t *testing.T) {
 		l.Close()
 	}
 }
+
+// a project with no base of its own works on the default branch: a branch landed only on the other project's base
+// still has unique commits for it
+func TestBranchesAuditDefaultBase(t *testing.T) {
+	f := newBranchesFix(t)
+	other := filepath.Join(t.TempDir(), "rel")
+	zzGit(t, f.repo, "clone", "-q", f.origin, other)
+	zzGit(t, other, "checkout", "-q", "-B", "release", "origin/main")
+	zzWrite(t, filepath.Join(other, "rel.txt"), "rel\n")
+	zzGit(t, other, "add", "rel.txt")
+	zzGit(t, other, "commit", "-q", "-m", "rel")
+	zzGit(t, other, "push", "-q", "origin", "release", "release:refs/heads/hm/relcopy")
+	f.exec(t, `UPDATE projects SET base_branch='' WHERE id='www'`)
+	f.exec(t, `INSERT INTO projects (id,name,repo_path,gh_repo,base_branch)
+		SELECT 'www2','www2',repo_path,gh_repo,'release' FROM projects WHERE id='www'`)
+	got, err := f.r.BranchesAudit(context.Background(), "www2", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range got.Rows {
+		if row.Location == "remote" && row.Name == "hm/relcopy" {
+			found = true
+			if row.Class != BranchOwner || row.Unique != 1 {
+				t.Errorf("work only on release: %s %q unique %d", row.Class, row.Reason, row.Unique)
+			}
+		}
+	}
+	if !found {
+		t.Error("no hm/relcopy row")
+	}
+}

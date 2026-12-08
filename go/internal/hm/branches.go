@@ -109,8 +109,8 @@ func (r *Runner) BranchesAudit(ctx context.Context, project string, now time.Tim
 		audited[repo] = true
 		var bases []string
 		for _, other := range all {
-			if other.GHRepo == p.GHRepo && other.Base != "" {
-				bases = append(bases, other.Base)
+			if other.GHRepo == p.GHRepo {
+				bases = append(bases, other.Base) // "" is the default branch of origin
 			}
 		}
 		rows, err := r.auditProject(ctx, sq, p, bases, clean)
@@ -153,18 +153,25 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, bases 
 	if out, err = git("ls-remote", "--symref", "origin", "HEAD"); err != nil {
 		return nil, err
 	}
-	base := p.Base
+	base, def := p.Base, ""
 	for _, line := range strings.Split(out, "\n") {
 		if f := strings.Fields(line); len(f) == 3 && f[0] == "ref:" {
-			def := strings.TrimPrefix(f[1], "refs/heads/")
+			def = strings.TrimPrefix(f[1], "refs/heads/")
 			keepName[def] = "default branch"
 			if base == "" {
 				base = def
 			}
 		}
 	}
+	for i, b := range bases {
+		if b == "" {
+			bases[i] = def
+		}
+	}
 	for _, b := range append(bases, base) {
-		keepName[b] = "base branch"
+		if b != "" {
+			keepName[b] = "base branch"
+		}
 	}
 	baseHead := remote[base]
 	if baseHead == "" {
@@ -322,7 +329,7 @@ func (r *Runner) fetchHeads(repo string, heads map[string]string) error {
 		"--no-recurse-submodules", "--refmap=", "origin"}
 	for try := 0; ; try++ {
 		rc, _, errs := r.Tools.Git(repo, append(args, missing...)...)
-		if rc == 0 || len(missing) == 0 {
+		if rc == 0 {
 			return nil
 		}
 		if try == 2 {
@@ -341,6 +348,9 @@ func (r *Runner) fetchHeads(repo string, heads map[string]string) error {
 			}
 		}
 		missing = slices.DeleteFunc(missing, func(ref string) bool { return !still[ref] })
+		if len(missing) == 0 { // a fetch with no refspec would update the tracking refs
+			return nil
+		}
 	}
 }
 
