@@ -130,10 +130,10 @@ func needRow(n Need) NeedRow {
 // the oldest first). The question the runner filed for a held run joins that run's row.
 func needList(acts []Need, href func(key string) string) NeedList {
 	var held, asks []NeedRow
-	at := map[string]int{}
-	for _, n := range acts {
+	at, taken := map[int]int{}, map[int]bool{} // at: a held run's index in acts to its index in held
+	for i, n := range acts {
 		if n.Kind == "held" {
-			at[n.Task] = len(held)
+			at[i] = len(held)
 			held = append(held, needRow(n))
 		}
 	}
@@ -142,8 +142,9 @@ func needList(acts []Need, href func(key string) string) NeedList {
 			continue
 		}
 		row := needRow(n)
-		if i, ok := at[n.Task]; ok && n.Task != "" && held[i].Ask == 0 && heldAskRe.MatchString(n.Text) {
-			h := &held[i]
+		if i := askedHeld(acts, n, taken); i >= 0 {
+			taken[i] = true
+			h := &held[at[i]]
 			h.Ask, h.Full, h.Cut = n.Ask, n.Text, row.Cut
 			if h.PR == "" {
 				h.PR, h.PRN = row.PR, row.PRN
@@ -173,6 +174,61 @@ func needList(acts []Need, href func(key string) string) NeedList {
 		}
 	}
 	return out
+}
+
+// ownerWaiting is the owner-waiting total of one project ("" = all): the one number Home, the header and the board
+// show. It counts every open question and every held run once, so a held run and the question filed for it are one.
+// needs must be the rows before the display cut. A row without a project counts under every project.
+func ownerWaiting(needs []Need, project string) int {
+	var acts []Need
+	for _, n := range needs {
+		if n.Act && needInProject(n, project) {
+			acts = append(acts, n)
+		}
+	}
+	return needList(acts, func(string) string { return "" }).Rows
+}
+
+// askedHeld is the index in needs of the held run that question q was filed for, or -1. A held run takes one question,
+// and another machine's run with the same task id is not it.
+func askedHeld(needs []Need, q Need, taken map[int]bool) int {
+	if q.Kind != "question" || q.Task == "" || !heldAskRe.MatchString(q.Text) {
+		return -1
+	}
+	for i, n := range needs {
+		if n.Kind == "held" && !taken[i] && n.Task == q.Task && n.Key == q.Key {
+			return i
+		}
+	}
+	return -1
+}
+
+// foldHeldAsks is one factory's rows with the question filed for a held run folded into that run's row, which keeps
+// its current reason and takes the question's link: a flat list then has one row for what ownerWaiting counts once.
+func foldHeldAsks(needs []Need) []Need {
+	rows := append([]Need(nil), needs...)
+	taken, folded := map[int]bool{}, map[int]bool{}
+	for j, q := range needs {
+		i := askedHeld(needs, q, taken)
+		if i < 0 {
+			continue
+		}
+		taken[i], folded[j] = true, true
+		rows[i].Ask, rows[i].Href = q.Ask, q.Href
+		rows[i].PR = or(rows[i].PR, q.PR)
+	}
+	var out []Need
+	for i, n := range rows {
+		if !folded[i] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// needInProject says whether a page narrowed to project ("" = all) shows the row.
+func needInProject(n Need, project string) bool {
+	return project == "" || n.Project == "" || or(n.Project, NoProject) == project
 }
 
 // NeedList is the first tab's rows, with task links that keep the page's filters.
