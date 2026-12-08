@@ -28,7 +28,7 @@ baseline. Invalid configuration or corrupted saved accounting blocks dispatch.
 This setting is independent of model-priced dollar budget estimates and actual
 billing. It uses the native runner's existing local/remote usage reader. It does
 not enable Python delegation, change deployed configuration, or migrate legacy
-`factory config` values automatically.
+`config` table values automatically.
 
 Before enabling the cap, update every dispatching runner, including pinned
 stable-channel binaries. Older binaries do not enforce this new setting.

@@ -49,4 +49,4 @@ with `dst is a directory`.
 
 Exit codes: 0 ok, 1 ssh/copy/mode failure, 2 refused or bad usage.
 
-Installation of the machines themselves is described in `docs/multi-machine.md` (owned by another task).
+Adding machines: [hivemill-machines.md](hivemill-machines.md).

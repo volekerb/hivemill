@@ -43,6 +43,9 @@ type MergeInput struct {
 	StaleGate      bool     `json:"stale_gate,omitempty"`    // the task text changed after the gate (staleGate)
 	Unrerun        []int    `json:"unrerun,omitempty"`       // cmd:/test: criteria with no passing gate rerun on Head
 	FactoryDraft   bool     `json:"factory_draft,omitempty"` // the draft PR was opened by the factory for this run (prOpenedByRun)
+	Standing       int64    `json:"standing,omitempty"`      // the owner's standing approval that covers the tier hold of this head
+
+	standing *StandingApproval // the record Standing names
 }
 
 // MergeDecision is what to do now.
@@ -58,7 +61,8 @@ const MaxMechTier = "T2"
 // Decide reproduces the safety checks of the old mechanical merger: open, not draft, not frozen, a judge MERGE on this
 // exact head on an unchanged task with a gate rerun of every cmd:/test: criterion, no conflict, fresh against main, green and complete checks, tier at most T2, main not red (unless this is
 // the fix task), main's own push run finished green (or the merge train allows a pending one), noreply identity and clean
-// public text. T3Auto lets T3 through.
+// public text. T3Auto, an owner approval of the tier hold or a standing approval lets T3 through (Check's hard limits
+// still apply).
 func Decide(in MergeInput) MergeDecision {
 	switch {
 	case in.PRState == "MERGED":
@@ -91,7 +95,7 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"hold", "required checks missing: " + strings.Join(in.MissingChecks, ", ")}
 	case in.Tier == "":
 		return MergeDecision{"block", "the risk tier cannot be decided; the owner merges"}
-	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved)):
+	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved || in.Standing != 0)):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
 		if in.MainCI {
@@ -201,6 +205,12 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	}
 	if rc, out, _ := r.Tools.Git(wt, "diff", "--name-only", "--no-renames", "origin/"+base+"..."+pr.HeadRefOid); rc == 0 {
 		in.Files = strings.Fields(out)
+		// a T3 tier hold the owner's standing approval covers: listed task, judge MERGE on this head, own diff in FILES
+		if in.Tier == "T3" && !in.T3Auto && !in.TierApproved {
+			if sa := r.standingCovers(t, in.LaneVerdict, in.Files); sa != nil {
+				in.Standing, in.standing = sa.ID, sa
+			}
+		}
 	}
 	_, mainHead, _ := r.Tools.Git(wt, "rev-parse", "origin/"+base)
 	in.MainRun, in.Train = r.trainState(run.Repo, base, strings.TrimSpace(mainHead), r.mainRun(slug, wt, base), in.Files)
@@ -505,6 +515,10 @@ func (r *Runner) Merge(run *Run) {
 	case "merge":
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
+		if in.standing != nil && guarded && len(limits) == 0 {
+			r.standingApproved(run, in.Head, in.standing)
+			approved = true // the owner approved it beforehand: not a T3 merge without them
+		}
 		r.mergeNow(run, in.Head, guarded && !approved && run.OwnerMerge == "") // an approved hold is merged with the owner
 		if run.State == Merged {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
@@ -577,7 +591,10 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return false, nil, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
-	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
+	// a standing approval covers a merge only: a red CI or a conflict goes back to the coder as it would without it. A
+	// missing required check is guarded too, so a removed required job reaches limit c and the owner.
+	standing := in.Standing != 0 && (d.Action == "merge" || missing)
+	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved || standing) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
 		return false, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}

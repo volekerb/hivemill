@@ -1,5 +1,7 @@
 # Old-chain deletion map
 
+**Status: done.** All steps are complete; step 7 (removing the roles and settings templates) was dropped by owner decision on 2026-12-01, so they are kept. The text below is the plan as written before the deletion.
+
 What depends on the old chain, and the order in which it can be deleted. This is a map, not a change: nothing here deletes a file. It answers one question for each unit of the old chain: what imports it, executes it or tests it, and which part of the kept set needs it.
 
 **Old chain** (to delete): the Python `bin/factory` CLI and tick, the Python web UI (`web/`), `scout/`, `skilleval/`, `retro/`, the Go port of the CLI (`go/cmd/factory`, `go/internal/cli`, `go/internal/tick`, `go/internal/factorytest/*` and the packages only they use), the `factory-*` systemd units, and the chat-agent files in `roles/`.
@@ -1937,3 +1939,16 @@ paused `bin/factory_cli.py` still names `ci/affected.py`: its pre-check reports
 n/a when `origin/main` has no such file, and its fast gate command
 (`gate_fast_projects`) compiles the file by path, so that mode fails until
 `bin/` is deleted.
+
+## No Python left outside `roles/` (T-2289, G-048 final)
+
+Owner 2026-12-07: "all python code gone and moved to go". After the deletion
+chain, `git ls-files` finds no tracked `*.py` file and no file whose first line
+is a Python shebang anywhere in the repository, `ci/` and `docs/` included.
+`roles/` holds none either; the owner keeps that tree as it is, so the rule
+does not cover it.
+
+`TestNoPythonInRepo` in `go/internal/citools/langshare` keeps it so: it lists
+the tracked files at the repository root and fails on any Python extension (`.py`, `.pyi`, `.pyw`, `.pyx`, the same set `internal/nonewpy` uses) or
+Python-shebang first line outside `roles/`. A new Python tool must be written
+in Go instead.
