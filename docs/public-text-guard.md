@@ -28,8 +28,8 @@ never trusts the current directory or an environment override. Missing policy
 fails closed. Building into the checkout's ignored `go/bin/` keeps the shipped
 policy discoverable.
 
-The legacy Python entry point remains for old CLI callers. Some native help and
-error strings retain its name for compatibility; the examples above run Go.
+The legacy Python entry point is retired. Some native help and error strings
+retain its name for compatibility; the examples above run Go.
 
 Output is one line per hit, `<pattern-id> <location> <masked>`, then `N hits`. Locations: `line N` (text),
 `ref:<name>`, `commit:<sha8>:message|author|committer|path`, `<path>:<line>` (added diff line). Hits are masked with
@@ -83,7 +83,7 @@ run time, or private data that has no fixed shape. Review is still the last line
 
 ## Tests
 
-`go/internal/guard/public_text_corpus_test.go` runs `tests/fixtures/public_text_corpus.json`
+`go/internal/guard/public_text_corpus_test.go` runs `go/internal/guard/testdata/public_text_corpus.json`
 through the native command entry point and scanner API. The corpus
 holds templates (for example `{HOME}`, `{GHP}`) that the test expands, so the repo itself adds no scrub hits.
 Image push contracts run natively in `go/internal/guard/image_push_contract_test.go`,

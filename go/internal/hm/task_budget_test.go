@@ -62,6 +62,9 @@ func TestTaskBudgetOverrideAllowsOnlyThatTask(t *testing.T) {
 	if _, err := r.Retry("T-0001", "again"); err != nil {
 		t.Fatal("the raised task may not retry", err)
 	}
+	if r.overBudget(&Run{Task: "T-0001", State: Working}) {
+		t.Fatal("the mid-run stop ignored the task's own budget")
+	}
 	if _, err := r.Retry("T-0002", "again"); err == nil || !strings.Contains(err.Error(), "$18.30, over task_budget_usd $18.00") {
 		t.Fatal("another task was not stopped", err)
 	}

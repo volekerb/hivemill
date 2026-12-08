@@ -24,6 +24,9 @@ func longRun(t *testing.T, now time.Time, ago time.Duration) (*Runner, *SQLite, 
 	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
 		RoundStart: now.Add(-ago).Format(time.RFC3339)}
 	putRuns(t, s, run)
+	if err := s.SetCfg("run_max_working_min", "180"); err != nil {
+		t.Fatal(err)
+	}
 	return r, s, run, &sent
 }
 
@@ -192,29 +195,34 @@ func TestTaskPromptNoForeignWaitLoop(t *testing.T) {
 	}
 }
 
-// A late first check, a failed send and a relaunched session each leave the session a full grace.
-func TestRunMaxWorkingKeepsTheGrace(t *testing.T) {
+// The deadline is the limit plus the grace, fixed: failed sends, a relaunched session and a late first check never move it.
+func TestRunMaxWorkingDeadlineIsFixed(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	r, _, run, sent := longRun(t, now, 400*time.Minute)
+	r, _, run, sent := longRun(t, now, 180*time.Minute)
 	up := r.Tools.HC
 	down := func(...string) (int, string, string) { return 1, "", "not up" }
 	r.Tools.HC = down
-	if r.workingLimit(run, now) || r.workingLimit(run, now.Add(29*time.Minute)) || run.State != Working {
+	if r.workingLimit(run, now) || r.workingLimit(run, now.Add(10*time.Minute)) || run.State != Working {
 		t.Fatalf("failed sends inside the grace: %s", run.State)
 	}
 	r.Tools.HC = up
 	run.IdleSince, run.IdleNudges = now.Format(time.RFC3339), 1
-	if !r.workingLimit(run, now.Add(40*time.Minute)) || run.State != Working || len(*sent) != 1 || run.IdleSince != "" ||
+	if !r.workingLimit(run, now.Add(20*time.Minute)) || run.State != Working || len(*sent) != 1 || run.IdleSince != "" ||
 		run.IdleNudges != 0 {
 		t.Fatalf("send works again: %s %v %q %d", run.State, *sent, run.IdleSince, run.IdleNudges)
 	}
-	r.Tools.HC = down
-	run.LongResumed, run.LongSendFailed = "", "" // as after a relaunch
-	if r.workingLimit(run, now.Add(70*time.Minute)) || run.State != Working {
-		t.Fatalf("first failed send: %s", run.State)
+	run.LongResumed = "" // as after a relaunch: the message goes again, the deadline stays
+	if !r.workingLimit(run, now.Add(25*time.Minute)) || run.State != Working || len(*sent) != 2 {
+		t.Fatalf("relaunched: %s %v", run.State, *sent)
 	}
-	if !r.workingLimit(run, now.Add(100*time.Minute)) || run.State != Failed {
-		t.Fatalf("unreachable for the whole grace: %s", run.State)
+	if !r.workingLimit(run, now.Add(30*time.Minute)) || run.State != Failed || len(*sent) != 2 {
+		t.Fatalf("at the deadline: %s %v", run.State, *sent)
+	}
+
+	// a first check long after the deadline (the runner was down) fails at once, with no resume first
+	r, _, run, sent = longRun(t, now, 400*time.Minute)
+	if !r.workingLimit(run, now) || run.State != Failed || len(*sent) != 0 || !strings.Contains(run.FailReason, "400 minutes") {
+		t.Fatalf("late check: %s %v %q", run.State, *sent, run.FailReason)
 	}
 }
 

@@ -1,12 +1,12 @@
 # Token discipline: what agents cost, and how to keep it down
 
-An agent pays for its whole context on every turn. A reply of "ok" from an agent holding 600k tokens costs as much to read as a reply that writes a feature. In a team of agents, most of the spend therefore comes from context size, the number of turns that do nothing, and how often new agents start. It does not come from the code they write.
+Even a status-only turn incurs input and cache costs. Large contexts, unproductive turns and repeated session starts can dominate model-priced estimates; output tokens and the actual cache behavior also matter.
 
 This page gives the measurements, the limits Hivemill sets, and the rules agents follow. The `hm-spend` command measures it all on any machine that runs Claude Code. Two skills apply it outside a factory: [`token-spend-audit`](../plugins/kit-spend/skills/token-spend-audit/SKILL.md) and [`agent-context-limits`](../plugins/kit-spend/skills/agent-context-limits/SKILL.md).
 
 ## What one day showed
 
-Measured on 2026-11-17 on two machines: a factory box and a Mac running a 21-agent app team. Costs are at API prices; on a subscription they are the share of the plan's limits.
+Measured on 2026-11-17 on two machines: a factory box and a Mac running a 21-agent app team. Costs are model-priced API estimates, not invoices or a conversion to subscription quota.
 
 | Driver | Factory box | App team on the Mac |
 |---|---|---|
@@ -17,11 +17,11 @@ Measured on 2026-11-17 on two machines: a factory box and a Mac running a 21-age
 | Model mix | Opus for judges, reviewers and pms | three agents on Fable, at twice the Opus price |
 | Tool output read into the context, median per session | 10k | 154k (build logs, test runs, simulator) |
 
-That one day used a week's subscription budget. The app team merged little code that day.
+These estimates do not establish how much subscription quota was consumed. Merge volume alone also does not measure productivity or the value of the work.
 
 ## The limits
 
-Every agent except the boss starts with these Claude Code settings (`env` in its settings file):
+The native role templates set these context and output limits (`env` in `roles/hivemill/*.json.in`); check the installed settings when diagnosing a running session:
 
 | Setting | Value | Effect |
 |---|---|---|
@@ -32,9 +32,9 @@ Every agent except the boss starts with these Claude Code settings (`env` in its
 | `MAX_MCP_OUTPUT_TOKENS` | `8000` | an MCP tool result is cut at 8k tokens |
 | `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` | `1` | no advisor calls: each one sends the whole transcript to a larger model |
 
-The boss is the one agent that holds the whole picture, so it keeps the 1M window. It is summarized at 40%, about 400k, and allowed larger output (`BASH_MAX_OUTPUT_LENGTH` 40000, file reads 25000). Its advisor setting is left as it is.
+The native boss template also disables the 1M window, compacts at 60%, and uses the 20000/15000/8000 output limits above. It also disables the advisor tool. Cache settings are described separately below.
 
-In the factory these values are in `roles/settings/<role>.json.in` (boss: `boss.json.in`), and `go/internal/kit/spend` tests that they match. Outside a factory, `hm-spend limits --apply` writes the worker values into `~/.claude/settings.json` and the boss values into a separate file. The boss then starts with `claude --settings <that file>`, which outranks the user file. A setting applies when a session starts; a running agent keeps its old window until it restarts.
+The legacy `roles/settings/<role>.json.in` files and the standalone spend-kit presets are separate from the native templates. Outside a factory, `hm-spend limits --apply` writes the worker values into `~/.claude/settings.json` and the boss values into a separate file. The boss then starts with `claude --settings <that file>`, which outranks the user file. A setting applies when a session starts; a running agent keeps its old window until it restarts.
 
 ### Prompt cache lifetime
 
@@ -45,7 +45,7 @@ Claude Code 2.1.331 has two settings for how long a prompt cache entry lives. Ea
 
 A cache write costs more than plain input: 1.25x the input price for a 5-minute entry, 2x for a 1-hour entry. Reads cost the same for both. A short session that uses its cache for minutes pays the 2x write price for nothing.
 
-The Option B task and judge settings (`roles/hivemill/*.json.in`) set both to `5m`. Keep `1h` for a long-lived session that idles more than 5 minutes between turns: there a 5-minute entry expires before the next turn and is written again each time. With `5m` the session pays 1.25x for the first write and 1.25x for each rewrite, 1.25 * (gaps + 1) in total, against 2x once for `1h`. One gap already gives 2.5x, so `1h` wins once a session has even one idle gap longer than 5 minutes within the hour.
+The native templates (`roles/hivemill/*.json.in`) set both JSON fields to `5m`, but also export `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`. Those declarations alone do not prove which setting a particular Claude Code version uses; verify actual cache writes in its transcripts before claiming the shorter TTL is effective. Keep `1h` for a long-lived session that idles more than 5 minutes between turns: there a 5-minute entry expires before the next turn and is written again each time. With `5m` the session pays 1.25x for the first write and 1.25x for each rewrite, 1.25 * (gaps + 1) in total, against 2x once for `1h`. One gap already gives 2.5x, so `1h` wins once a session has even one idle gap longer than 5 minutes within the hour.
 
 ## The rules
 
@@ -78,7 +78,7 @@ Every request falls in exactly one cost bucket, and the three add up to the tota
 
 `--json` gives the same data to a script. `--check` exits 3 when a high finding exists, so a scheduled job can alert on it.
 
-Prices come from `go/internal/tokens/prices.go`, the same table as the factory's token view, `web/prices.py`. Fable 5.2 was missing from both until 2026-11-17, so the factory view showed its cost as "n/a".
+Prices come from `go/internal/tokens/prices.go`. The old `web/prices.py` implementation is retired. Pricing estimates depend on that table and the available transcripts; missing usage is not zero spend.
 
 Building it until the kit release ships it (ADR 0007): `cd go && go build -o ~/.local/share/hivemill/bin/hm-spend ./cmd/hm-spend` with Go 1.27, or cross-build with `GOOS=darwin GOARCH=arm64`. The command reads only transcripts and settings files: no factory DB, no network.
 
