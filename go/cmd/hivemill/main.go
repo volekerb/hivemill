@@ -96,7 +96,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
 	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|handoff T-1234|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
+		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel|budget | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
 		"project add|list|gate|checks | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +

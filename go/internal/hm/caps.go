@@ -292,7 +292,7 @@ func (c Caps) Header(s Store) string {
 // taskBudgetReason counts every recorded session of the task, including earlier
 // attempts. These are transcript costs at model prices, not an invoice total.
 func (r *Runner) taskBudgetReason(task string) string {
-	limit, ok := cfgFloat(r.Store, "task_budget_usd")
+	limit, own, ok := r.taskLimit(task)
 	if !ok {
 		return ""
 	}
@@ -311,11 +311,15 @@ func (r *Runner) taskBudgetReason(task string) string {
 	if total <= limit {
 		return ""
 	}
-	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over task_budget_usd $%.2f", total, limit)
+	source := "task_budget_usd"
+	if own != nil {
+		source = "the task's own budget"
+	}
+	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over %s $%.2f", total, source, limit)
 }
 
 // overBudget stops a task that exceeded its cumulative budget across attempts. The runner checks it on every pass of an
-// active run, so a session is stopped mid-run once the task's spend passes task_budget_usd: a run in working has its
+// active run, so a session is stopped mid-run once the task's spend passes its limit (taskLimit): a run in working has its
 // branch pushed first (the work stays on the branch and its PR), then the session is stopped and the run fails "budget".
 // A run past working is not pushed: its PR holds the head the gate and the judge read.
 func (r *Runner) overBudget(run *Run) bool {
