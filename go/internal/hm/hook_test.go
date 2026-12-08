@@ -59,6 +59,8 @@ func testRunner(t *testing.T, actor string) (*Runner, *SQLite) {
 				return 0, " M index.html", ""
 			case "rev-parse":
 				return 0, strings.Repeat("a", 40), ""
+			case "ls-tree": // like git for a file the base branch lacks: no required-checks file
+				return 0, "", ""
 			}
 			return 1, "", "no"
 		},

@@ -65,6 +65,7 @@ type GateRecord struct {
 	Checks      map[string]string `json:"checks"`
 	Findings    []Finding         `json:"findings"`
 	Reruns      []Rerun           `json:"reruns"`
+	Required    []RequiredRun     `json:"required,omitempty"` // the project's required checks, run on Head (required_checks.go)
 	TestsBase   int               `json:"tests_base"`
 	TestsHead   int               `json:"tests_head"`
 	Problems    []string          `json:"problems"`
@@ -779,6 +780,19 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		ok, note = r.affectedAt(at, bin, wt, base)
 		add("affected", ok, note)
 	}
+	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes
+	// They share the Stop hook's time with the proof reruns after them: leave those a base-run budget and a margin.
+	if checks, src, err := r.requiredChecksAt(at, run); err != nil {
+		add("required", false, err.Error())
+	} else if len(checks) > 0 {
+		deadline := started.Add(gateHookTimeout - baseRunBudget - 5*time.Minute)
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "", priorRequired(run, logdir))
+		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
+			add("required", false, strings.Join(probs, "; "))
+		} else {
+			rec.Checks["required"] = fmt.Sprintf("%d required checks (%s) passed on %.12s", len(checks), src, rec.Head)
+		}
+	}
 	probs, findings, fhead := parseFindings(at.read(filepath.Join(wt, ".hivemill", "findings.json")))
 	rec.Findings = findings
 	for _, p := range probs {
@@ -919,6 +933,10 @@ func onlyNoPR(problems []string) bool {
 // was resumed to change (resumeAs). ran is the record of a gate that just ran: its proof re-runs of that head count.
 func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if run.Eval {
+		return false
+	}
+	// a rescued head has no run of the project's required checks, so it could not reach the judge
+	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	url := r.openPR(run)

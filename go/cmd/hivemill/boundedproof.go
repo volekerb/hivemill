@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// A machine-local diagnostic helper, not a worker command. It needs no DB on a
+// A machine-local proof helper, not a worker command. It needs no DB on a
 // clone machine, and never starts a session or changes factory configuration.
 func cmdBoundedProof(args []string, out, errs io.Writer) int {
 	if actor := os.Getenv("FACTORY_AGENT"); actor != "" && actor != "owner" {
@@ -20,7 +20,7 @@ func cmdBoundedProof(args []string, out, errs io.Writer) int {
 		return 2
 	}
 	limit, err := time.ParseDuration(args[0])
-	if err != nil || limit <= 0 || limit > 8*time.Minute {
+	if err != nil || limit <= 0 {
 		fmt.Fprintln(errs, "invalid proof duration")
 		return 2
 	}
