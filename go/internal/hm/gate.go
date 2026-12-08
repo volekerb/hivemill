@@ -352,6 +352,9 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 				out = append(out, x)
 				continue
 			}
+		case "cmd":
+			// A successful output filter must not hide a command that never ran.
+			argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
 		default:
 			argv = []string{"bash", "-c", c.Proof}
 		}
@@ -376,6 +379,10 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
+			if ok && proofDidNotRun(c.Expect, rc, text) {
+				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
+					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
+			}
 		}
 		if rc == 124 {
 			ok, x.Note = false, timeoutNote(limit)
@@ -384,6 +391,24 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		out = append(out, x)
 	}
 	return out
+}
+
+// bashErrorRe is bash -c's (or eval's) message about its own command string: "bash: -c: line 1: syntax error ...".
+// The shell and its source ("bash: -c") are never translated; the rest may be in the shell's language ("Zeile 1:
+// Syntaxfehler"), and some languages put a space before the colon ("bash: -c : ligne 1 : "). It is not anchored to a
+// line start: the proof's own output without a trailing newline may come right before it.
+var bashErrorRe = regexp.MustCompile(`bash: (?:-c|eval) ?: \S+ \d+ ?: `)
+
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or a nonzero exit with bash's message about a
+// command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
+// output is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an
+// explicit `=> exit 126` or `=> exit 127` may accept the first two, and nothing accepts the syntax error. A proof that
+// ran a script whose own bash -c failed with a nonzero exit fails too: it cannot be told apart, and a failed proof is safe.
+func proofDidNotRun(expect string, rc int, text string) bool {
+	if rc != 0 && bashErrorRe.MatchString(text) {
+		return true
+	}
+	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
 }
 
 func baseCheckout(wt string) string { return wt + ".hivemill-base" }

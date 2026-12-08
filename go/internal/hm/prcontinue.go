@@ -354,7 +354,19 @@ type prSweep struct {
 	runs      map[string]*Run
 	status    map[string]string
 	refiledBy map[string][]string
-	specGrace time.Duration // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
+	specGrace time.Duration        // spec_defect_grace: how long a spec-defect failure keeps its PR; 0 = prDropGrace
+	openAsk   map[string]int64     // task: its oldest open ask, which keeps the PR of its failed run open (a deliberate hold)
+	askClosed map[string]time.Time // task: when its last answered or withdrawn ask closed; the drop grace counts from then
+	prAsk     map[string]askHold   // PR url or branch: the open ask of a task with that PR; a re-file shares its origin's PR
+	prClosed  map[string]time.Time // PR url or branch: when the last ask of a task with that PR closed
+	prHeldTo  map[string]time.Time // PR url or branch: when the grace after that close ends, in its task's own grace
+	taskPR    map[string]string    // task: its recorded PR url, for a run that has none (as closePR finds it)
+}
+
+// askHold is an open ask that keeps a PR from the failed-run sweep.
+type askHold struct {
+	task string
+	id   int64
 }
 
 func (r *Runner) readSweep() (*prSweep, error) {
@@ -371,7 +383,11 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		return nil, err
 	}
 	w := &prSweep{runs: map[string]*Run{}, status: map[string]string{}, refiledBy: map[string][]string{},
-		specGrace: specDefectGrace(r.Store)}
+		specGrace: specDefectGrace(r.Store), openAsk: map[string]int64{}, askClosed: map[string]time.Time{},
+		prAsk: map[string]askHold{}, prClosed: map[string]time.Time{}, prHeldTo: map[string]time.Time{}, taskPR: map[string]string{}}
+	if err := s.sweepAsks(w); err != nil {
+		return nil, err
+	}
 	for i := range runs {
 		w.runs[runs[i].Task] = &runs[i]
 	}
@@ -380,6 +396,25 @@ func (r *Runner) readSweep() (*prSweep, error) {
 		w.status[t.id] = t.status
 		if o := origin[t.id]; o != "" {
 			w.refiledBy[o] = append(w.refiledBy[o], t.id)
+		}
+	}
+	for task := range w.runs {
+		// a cancelled task's PR closes anyway, and a merged or reverted one's work is done: their asks hold no PR
+		if run := w.runs[task]; w.status[task] == "cancelled" || run.State == Merged || run.State == Reverted {
+			continue
+		}
+		for _, key := range w.prKeys(task) {
+			if id := w.openAsk[task]; id != 0 {
+				if h, ok := w.prAsk[key]; !ok || id < h.id {
+					w.prAsk[key] = askHold{task, id}
+				}
+			}
+			if at := w.askClosed[task]; at.After(w.prClosed[key]) {
+				w.prClosed[key] = at
+			}
+			if to := w.askClosed[task].Add(w.dropGrace(w.runs[task])); to.After(w.prHeldTo[key]) {
+				w.prHeldTo[key] = to
+			}
 		}
 	}
 	return w, nil
@@ -409,22 +444,151 @@ func (w *prSweep) dropGrace(run *Run) time.Duration {
 	return prDropGrace
 }
 
-// gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace.
+// sweepAsks reads, in one query, each task's oldest open ask and when its last closed ask closed. The close times
+// carry the local offset of when they were written, so they are compared as instants, not as text. It also reads
+// the PR url recorded on each task, which a run without one shares.
+func (s *SQLite) sweepAsks(w *prSweep) error {
+	prs, err := s.db.Query(`SELECT id, pr_url FROM tasks WHERE COALESCE(pr_url,'')!=''`)
+	if err != nil {
+		return err
+	}
+	defer prs.Close()
+	for prs.Next() {
+		var task, url string
+		if err := prs.Scan(&task, &url); err != nil {
+			return err
+		}
+		w.taskPR[task] = url
+	}
+	if err := prs.Err(); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`SELECT task, id, status, answered FROM hm_asks WHERE task!='' AND (status='open' OR answered!='')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var task, status, closed string
+		var id int64
+		if err := rows.Scan(&task, &id, &status, &closed); err != nil {
+			return err
+		}
+		if status == "open" {
+			if old := w.openAsk[task]; old == 0 || id < old {
+				w.openAsk[task] = id
+			}
+		} else if at, err := time.Parse(time.RFC3339, closed); err == nil && at.After(w.askClosed[task]) {
+			w.askClosed[task] = at
+		}
+	}
+	return rows.Err()
+}
+
+// gone: nothing will finish this task: it is cancelled, or its run failed longer ago than the grace and no open ask
+// on the task holds it.
 func (w *prSweep) gone(task string) bool {
+	return w.ended(task) && (w.status[task] == "cancelled" || w.hold(task).id == 0)
+}
+
+// hold is the open ask that keeps the task's PR: one on the task, else one on a task whose run has the same PR, as a
+// re-file and its origin do (zero: none).
+func (w *prSweep) hold(task string) askHold {
+	if id := w.openAsk[task]; id != 0 {
+		return askHold{task, id}
+	}
+	for _, key := range w.prKeys(task) {
+		if h := w.prAsk[key]; h.id != 0 {
+			return h
+		}
+	}
+	return askHold{}
+}
+
+// prKeys name the PR closePR would close for the task: its url (prOf) and its run's branch, on which closePR looks
+// the PR up when the url is missing or stale, so a re-file that has not recorded the PR it shares still holds it.
+func (w *prSweep) prKeys(task string) []string {
+	var keys []string
+	if url := w.prOf(task); url != "" {
+		keys = append(keys, url)
+	}
+	if run := w.runs[task]; run != nil && run.Branch != "" {
+		keys = append(keys, branchKey(run.Repo, run.Branch))
+	}
+	return keys
+}
+
+func branchKey(repo, branch string) string { return "branch:" + repo + ":" + branch }
+
+// heldPR: an open ask holds url, the PR closePR found for the task, which may not be the one the task records, or
+// one that closed within the grace.
+// The task's own keys count too: a holder that never recorded the PR url is keyed by the branch.
+func (w *prSweep) heldPR(task, url string) bool {
+	if w.status[task] == "cancelled" {
+		return false
+	}
+	for _, key := range append(w.prKeys(task), url) {
+		if w.prAsk[key].id != 0 || time.Now().Before(w.prHeldTo[key]) {
+			return true
+		}
+	}
+	return false
+}
+
+// prOf is the task's PR url: its run's, else the one recorded on the task, as closePR finds it.
+func (w *prSweep) prOf(task string) string {
+	if run := w.runs[task]; run != nil && run.PRURL != "" {
+		return run.PRURL
+	}
+	return w.taskPR[task]
+}
+
+// askClosedAt is when the last ask holding the task's PR closed: one on the task, or one on a task sharing its PR.
+func (w *prSweep) askClosedAt(task string) time.Time {
+	at := w.askClosed[task]
+	for _, key := range w.prKeys(task) {
+		if w.prClosed[key].After(at) {
+			at = w.prClosed[key]
+		}
+	}
+	return at
+}
+
+// ended is gone without the ask hold: an open ask keeps its own PR, not a separate PR of the task it re-files.
+func (w *prSweep) ended(task string) bool {
 	run := w.runs[task]
 	if w.status[task] == "cancelled" {
 		return run == nil || !Active(run.State)
 	}
+	return w.dropDue(task)
+}
+
+// dropDue: the task's failed run has waited out its grace, counted from when it ended or when the task's last ask
+// closed (or one on a task sharing its PR), whichever is later, so a long hold does not close the PR the moment its ask
+// is answered.
+func (w *prSweep) dropDue(task string) bool {
+	run := w.runs[task]
 	if run == nil || run.State != Failed || heldForOwner(run) || w.status[task] != "blocked" {
 		return false
 	}
 	ended, err := time.Parse(time.RFC3339, run.Ended)
-	return err == nil && time.Since(ended) >= w.dropGrace(run)
+	if err != nil {
+		return false
+	}
+	if closed := w.askClosedAt(task); closed.After(ended) {
+		ended = closed
+	}
+	for _, key := range w.prKeys(task) { // a task sharing the PR whose ask closed keeps it for that task's own grace
+		if time.Now().Before(w.prHeldTo[key]) {
+			return false
+		}
+	}
+	return time.Since(ended) >= w.dropGrace(run)
 }
 
 // carried: a re-file of the task, or a re-file of that one, may still finish the work.
 func (w *prSweep) carried(task string) bool {
-	return slices.ContainsFunc(w.refiledBy[task], func(id string) bool { return !w.gone(id) || w.carried(id) })
+	return slices.ContainsFunc(w.refiledBy[task], func(id string) bool { return !w.ended(id) || w.carried(id) })
 }
 
 // landed is the merged run of a re-file of the task; nil = none.
@@ -474,14 +638,21 @@ func (r *Runner) sweepPRs() {
 			if w.status[id] == "cancelled" {
 				why = id + " was cancelled."
 			} else {
-				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes.\n\nReason: %s", id,
-					int(prDropGrace.Minutes()), truncate(firstLine(run.FailReason), 300))
+				since := ""
+				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosedAt(id).After(ended) {
+					since = " after the last ask holding this PR closed"
+				}
+				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes%s.\n\nReason: %s", id,
+					int(prDropGrace.Minutes()), since, truncate(firstLine(run.FailReason), 300))
 				if g := w.dropGrace(run); g != prDropGrace {
-					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours.\n\nReason: %s",
-						id, int(g.Hours()), truncate(firstLine(run.FailReason), 300))
+					why = fmt.Sprintf("the run of %s failed on a spec defect and no retry or re-file took it over within %d hours%s.\n\nReason: %s",
+						id, int(g.Hours()), since, truncate(firstLine(run.FailReason), 300))
 				}
 			}
 		} else {
+			if h := w.hold(id); h.id != 0 && w.prOf(id) != "" && w.status[id] != "cancelled" && w.dropDue(id) && !w.carried(id) {
+				r.printf("%s: kept its PR: open ask #%d on %s holds it from the failed-run sweep\n", id, h.id, h.task)
+			}
 			continue
 		}
 		if called, _, _ := r.closePR(run, why, landedPR); called {
@@ -619,6 +790,10 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 			return called, "", readErr
 		}
 		if !fresh.gone(run.Task) || fresh.carried(run.Task) {
+			return called, "", nil
+		}
+		if fresh.heldPR(run.Task, url) {
+			_ = r.Store.SetMeta(prTriedKey+run.Task, nowISO()) // an ask holds the PR found by branch: look again later
 			return called, "", nil
 		}
 	}

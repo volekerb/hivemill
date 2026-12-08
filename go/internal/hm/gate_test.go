@@ -329,3 +329,75 @@ func TestGateHoldFallsBackToFail(t *testing.T) {
 		t.Errorf("saved run %s pr %q agent %q judged %q", got.State, got.PRURL, got.Agent, got.JudgeHead)
 	}
 }
+
+// T-2341: a cmd: proof the shell cannot run (a quote a mangled dollar sign leaves, a command that does not exist) fails
+// the gate, even when its error message holds the expected text; one that ran still passes, and `=> exit N` is kept.
+func TestCmdProofDollarNotSilentPass(t *testing.T) {
+	r, _ := testRunner(t, "claude-task-t-0001")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	run := &Run{Task: "T-0001", Worktree: t.TempDir()}
+	crit := []Criterion{
+		{ID: 1, Kind: "cmd", Proof: `go test ./x/ -run (^TestX$) -count=1`, Expect: "TestX"},
+		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-cmd -run TestX`, Expect: "zz-no-such-proof-cmd"},
+		{ID: 3, Kind: "cmd", Proof: `go test ./x/ -run '^TestX$'' -count=1`, Expect: "exit 0"},
+		{ID: 4, Kind: "cmd", Proof: `zz-no-such-proof-cmd`, Expect: "empty"},
+		{ID: 5, Kind: "cmd", Proof: `echo '--- PASS: TestX'`, Expect: "--- PASS: TestX"},
+		{ID: 6, Kind: "cmd", Proof: `zz-no-such-proof-cmd`, Expect: "exit 127"},
+	}
+	got := r.rerunProofs(r.at(run), run, crit, t.TempDir())
+	if len(got) != len(crit) {
+		t.Fatalf("%+v", got)
+	}
+	for i, x := range got {
+		want := crit[i].ID >= 5
+		if x.OK == nil || *x.OK != want {
+			t.Errorf("criterion %d: ok %v, want %v (%s)", x.ID, x.OK != nil && *x.OK, want, x.Note)
+		}
+	}
+	for _, i := range []int{0, 1} {
+		if !strings.Contains(got[i].Note, "did not run") {
+			t.Errorf("criterion %d: %q", got[i].ID, got[i].Note)
+		}
+	}
+	// The proof as the remote shell got it may differ from the one filed (T-2328), and its bash may speak another
+	// language or follow a transport banner: the untranslated "bash: -c: <line> N:" shape alone counts.
+	localized := "bash: -c: Zeile 1: Syntaxfehler beim unerwarteten Symbol\nbash: -c: Zeile 1: `go test -run (^TestX)'\n"
+	banner := "Warning: Permanently added the host key\n/usr/bin/bash: -c: line 1: syntax error near unexpected token `('\n" +
+		"/usr/bin/bash: -c: line 1: `go test -run (^TestX)'\n"
+	french := "bash: -c : ligne 1 : erreur de syntaxe\nbash: -c : ligne 1 : `go test -run (^TestX)'\n"
+	eval := "bash: eval: line 1: syntax error near unexpected token `('\nbash: eval: line 1: `go test -run (^TestX)'\n"
+	glued := "TestXbash: eval: line 1: syntax error near unexpected token `('\n"
+	for _, text := range []string{localized, banner, french, eval, glued} {
+		if !proofDidNotRun("TestX", 2, text) {
+			t.Errorf("a syntax error passed: %q", text)
+		}
+		if !proofDidNotRun("exit 2", 2, text) {
+			t.Errorf("a syntax error passed an exit 2 expectation: %q", text)
+		}
+	}
+	if proofDidNotRun("exit 2", 2, "usage: hivemill") || proofDidNotRun("exit 127", 127, "") || proofDidNotRun("TestX", 2, "TestX") ||
+		proofDidNotRun("usage", 2, "bash: line 1: cd: nope: No such file or directory\nusage: x\n") {
+		t.Error("a proof that ran was counted as not run")
+	}
+	// Fail-closed: a script whose own bash -c fails with exit 2 cannot be told apart from the proof's shell.
+	if !proofDidNotRun("3 problems", 2, "bash: -c: line 1: syntax error near unexpected token `('\n3 problems\n") {
+		t.Error("a nested bash -c syntax error with exit 2 passed")
+	}
+}
+
+func TestCmdProofPipelineCannotHideShellFailure(t *testing.T) {
+	r, _ := testRunner(t, "claude-task-t-0001")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	run := &Run{Task: "T-0001", Worktree: t.TempDir()}
+	crit := []Criterion{
+		{ID: 1, Kind: "cmd", Proof: `eval 'echo (' 2>&1 | cat`, Expect: "syntax error"},
+		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-command 2>&1 | cat`, Expect: "zz-no-such-proof-command"},
+		{ID: 3, Kind: "cmd", Proof: `printf 'verified\n' | grep -F verified`, Expect: "verified"},
+	}
+	for _, x := range r.rerunProofs(r.at(run), run, crit, t.TempDir()) {
+		want := x.ID == 3
+		if x.OK == nil || *x.OK != want {
+			t.Errorf("criterion %d accepted=%v, want %v (%s)", x.ID, x.OK != nil && *x.OK, want, x.Note)
+		}
+	}
+}
