@@ -34,6 +34,7 @@ func gatedOn(t *testing.T, state string) *t3Fixture {
 }
 
 func TestAcceptanceChangeInvalidatesGate(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ state, field, value string }{
 		{Gated, "acceptance", twoCriteria},
 		{Judging, "acceptance", twoCriteria},
@@ -102,6 +103,7 @@ func TestAcceptanceChangeInvalidatesGate(t *testing.T) {
 }
 
 func TestJudgeBlocksUnrerunCriterion(t *testing.T) {
+	t.Parallel()
 	// A current task record is still insufficient when only criterion 1 was rerun.
 	f := newT3(t, t3Clean)
 	if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
@@ -157,6 +159,7 @@ func TestJudgeBlocksUnrerunCriterion(t *testing.T) {
 }
 
 func TestUnprovenAroundTheGate(t *testing.T) {
+	t.Parallel()
 	// a head the gate record does not cover goes back to the session before the judge
 	f := gatedOn(t, Gated)
 	if !f.r.regateMovedHead(f.run, strings.Repeat("c", 40), time.Now()) || f.run.State != Working {
@@ -231,6 +234,7 @@ func TestUnprovenAroundTheGate(t *testing.T) {
 }
 
 func TestRescueDefersMissingProofsBeforeJudge(t *testing.T) {
+	t.Parallel()
 	r, _, run := landRunner(t, "OPEN", landHead)
 	if err := r.Store.(*SQLite).UpdateTask(run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
 		t.Fatal(err)
@@ -256,6 +260,7 @@ func TestRescueDefersMissingProofsBeforeJudge(t *testing.T) {
 }
 
 func TestLegacyGateCannotAdoptChangedAcceptance(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	f.run.LastGate.TaskDigest = ""
 	if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": "1. changed check - cmd:false => exit 0"}); err != nil {
@@ -285,6 +290,7 @@ func currentGateFixture(t *testing.T, s *SQLite, run *Run) {
 }
 
 func TestLegacyGateInvalidatesEveryEvaluatedState(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{Gated, Judging, Judged, Merging} {
 		t.Run(state, func(t *testing.T) {
 			f := gatedOn(t, state)
@@ -298,6 +304,7 @@ func TestLegacyGateInvalidatesEveryEvaluatedState(t *testing.T) {
 }
 
 func TestGateInvalidationRevokesStoredVerdict(t *testing.T) {
+	t.Parallel()
 	f := gatedOn(t, Merging)
 	if err := f.s.UpdateTask(f.run.Task, map[string]any{"spec": "changed task contract"}); err != nil {
 		t.Fatal(err)
