@@ -183,6 +183,9 @@ func (r *Runner) Handoff(id string) error {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
+	if why := r.reservedWork(id); why != "" {
+		return fmt.Errorf("%w: %s; unreserve before handoff", ErrRefused, why)
+	}
 	run, err := r.Store.Run(id)
 	if err != nil {
 		return err

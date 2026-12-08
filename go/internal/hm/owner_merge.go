@@ -154,6 +154,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 		return nil, fmt.Errorf("%w: %s: another step of the task is running", ErrRefused, task)
 	}
 	defer l.Close()
+	if why := r.reservedWork(task); why != "" {
+		return nil, fmt.Errorf("%w: %s; unreserve before a runner-assisted merge", ErrRefused, why)
+	}
 	run, err := r.Store.Run(task)
 	if err != nil || run == nil {
 		return nil, fmt.Errorf("no run for %s", task)

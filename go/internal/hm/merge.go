@@ -1107,6 +1107,9 @@ func (r *Runner) checkHeld(run *Run) {
 	case "CLOSED":
 		r.fail(run, "the owner closed the held PR")
 	case "OPEN":
+		if r.reservedWork(run.Task) != "" { // outside ownership suspends approval and handoff automation
+			return
+		}
 		if run.Handoff != "" {
 			r.waitHandoff(run, pr)
 			return
