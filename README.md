@@ -47,7 +47,7 @@ Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep runni
 
 You write a task with acceptance criteria. Each criterion names its proof. Hivemill starts one Claude Code session for the task, checks the work with code before the session may stop, asks a fresh read-only judge whether the diff does what was asked and nothing else, and merges mechanically when every check passes.
 
-There are four AI roles. A deterministic Go runner, `hivemill`, does everything else.
+There are five roles: four are Claude Code sessions, and the fifth, the runner, is deterministic Go code.
 
 | Role | What it does |
 |---|---|
@@ -55,8 +55,9 @@ There are four AI roles. A deterministic Go runner, `hivemill`, does everything 
 | **Planner** | One long-running session. It keeps each project's queue of ready tasks full, splits tasks that are too big, turns failures into new tasks, and files a question in the owner queue when it needs your decision; the boss shows it to you. |
 | **Task session** | One Claude Code session per task. It implements the task, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR. |
 | **Judge** | A fresh, read-only session that never wrote the code. It lists every behaviour change in the diff and maps each one to a criterion. It answers MERGE, REJECT or HOLD. |
+| **Runner** | The Go binary `hivemill`, with no model in the loop. It starts the sessions, runs the gate and CI rounds, asks for the judge and merges. |
 
-The runner does the rest, with no model in the loop: the spec gate, the Stop-hook gate that re-runs the proofs, CI rounds, the mechanical merge, budgets and usage caps, the daemon with reconcile and backups, the owner question queue and the morning digest. Each is listed under [Features](#features).
+The runner also keeps budgets and usage caps, reconcile and backups, the owner question queue and the morning digest. Each is listed under [Features](#features).
 
 ## One change, five steps
 
@@ -125,11 +126,21 @@ flowchart LR
     merge --> main["merged to main"]
 ```
 
+**The parts.** All of them are in one Go binary, `hivemill` ([source](go/cmd/hivemill)).
+
+| Part | What it is |
+|---|---|
+| **Runner** | Moves each task through spec gate, session, Stop-hook gate, CI, judge and merge. State is one SQLite file in the factory home. |
+| **Daemon** | `hivemill daemon` runs the runner's pass in a loop, repairs lost sessions, takes backups and wakes the planner. |
+| **Gate** | The Stop hook of a task session: checks the work and re-runs the proofs before the session may stop. |
+| **Judge** | A separate read-only session that reads a packet of the task and diff (`hivemill judge packet`) and returns a verdict. |
+| **Merge** | Plain code that rechecks the head, checks, risk tier and main, then merges. |
+
 **Who talks to whom.** You talk only to the boss. It answers from the factory's state, records your decisions with your exact words (`hivemill ask answer N --owner-words '...'`), passes requests to the planner (`hivemill planner wake 'owner: ...'`) and code changes to tasks. The planner plans and is woken by factory events; task sessions and judges do the work. The daemon wakes the planner but never types into the boss.
 
 **Why the judge matters.** The judge does not only check that the asked-for change is there. It must also list every behaviour change in the diff (failure paths, defaults, limits, timers, shared functions) and quote the criterion that asks for each one. A change with no criterion turns a MERGE into a REJECT, unless the judge marks it plausibly fine and says why: then it merges and is listed for you. In a risk-tier path, or where the judge cannot tell safe from unsafe, it is a HOLD for you. The judge packet also flags files changed outside the task's declared scope. This rule exists because the first version missed things: in the second pilot the judge passed three side effects that no criterion asked for. The fix shipped in [#904](https://github.com/volekerb/hivemill/pull/904) ([ADR 0009](docs/adr/0009-option-b-runner.md#pilot-results)).
 
-**Model choice comes from files, not words.** Sessions run Sonnet 5.5 at medium effort. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
+**Model choice comes from files, not words.** Task and judge sessions run Sonnet 5.5 at medium effort; the boss and the planner run Opus 5.5 by default. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
 
 **The old chat-agent roles.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)) and the code that drove it is gone. `roles/`, `roles/plugins` and the skills are kept so you can try the old chat-agent roles; they are unsupported ([docs/roles.md](docs/roles.md)). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
 
@@ -143,7 +154,7 @@ Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-plan
 | Spec gate | Every criterion names its proof before dispatch (`hivemill task lint`) | [runner](docs/option-b-runner.md#flow) |
 | Stop-hook gate | Checks tree, PR body, findings and evidence; re-runs every `test:` and `cmd:` proof | [runner](docs/option-b-runner.md#flow) |
 | Judge | Fresh and read-only; maps every behaviour change to a criterion; MERGE, REJECT or HOLD | [runner](docs/option-b-runner.md#flow) |
-| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower, main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
+| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower (T3 only within hard limits or with your approval), main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
 | **Control cost** | | |
 | Budgets | A cap per task, optional caps per project per day and per week | [config keys](docs/option-b-runner.md#config-keys) |
 | Usage caps | Holds new runs near the Claude plan's 5-hour and 7-day limits or when memory is low | [config keys](docs/option-b-runner.md#config-keys) |
@@ -189,7 +200,7 @@ Works with: Claude Code, `gh`, [herdr-core](https://herdr.dev), systemd or launc
 
 The console is the runner's own web page. `hivemill obs` serves it at `http://127.0.0.1:7461/` (the port is the config key `obs_port`), and the installer runs it as a service next to the daemon. It reads the runner's event log and database, so it shows the runner's state on every machine. Details: [docs/hivemill-observability.md](docs/hivemill-observability.md) and the design in [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
-Anyone who can reach the port can read the pages. To act on them, sign in: run `hivemill console login` on the factory's machine and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. `hivemill console logout` signs every browser out. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
+Anyone who can reach the port can read the pages. To act on them, sign in: run the `console login` subcommand of `hivemill` on the factory's machine and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. `console logout` signs every browser out. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
 
 The pages:
 
@@ -201,7 +212,7 @@ The pages:
 
 The settings, under Settings in the sidebar:
 
-- **Limits**, **Projects**, **Agents**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
+- **Limits**, **Projects**, **Agents**, **Models**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
 - **Skills** and **MCP**: the installed skills and plugins, and the MCP servers.
 - **Guardrails**: they can only be tightened here. Loosening one stays in the boss chat or the CLI.
 - **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
