@@ -3,7 +3,7 @@
 The native scanner lives in `go/internal/guard` and is exposed by
 `go/cmd/ci-scrub-scan`. It scans owner-specific and sensitive data without network
 calls or writes beyond stdout/stderr. Third-party scanners are not required.
-The Python implementation remains for legacy callers while they are migrated.
+The Python implementation is retired; these commands run the native scanner.
 
 ## Usage
 
@@ -96,7 +96,7 @@ One line per hit: `<pattern-id> <path>:<line> <masked>` (`<masked>` is `owner-te
 path:pattern-id:regex-of-line  # reason
 ```
 
-`path` is exact and relative to the scanned directory. `pattern-id` is one of the ids in the table above. `regex` is a Python regex searched in the full source line, so keep it as narrow as the hit. The `# reason` comment is required; a line without one is a usage error. Adding or widening a line changes what the public repository may contain, so it needs a reviewer's explicit approval in the PR.
+`path` is exact and relative to the scanned directory. `pattern-id` is one of the ids in the table above. `regex` is searched in the full source line by the native Go scanner, so keep it as narrow as the hit. Its compatibility translator preserves Python-style Unicode character classes; unsupported constructs (including Unicode word boundaries, lookarounds and backreferences) fail closed instead of loading Python. The `# reason` comment is required; a line without one is a usage error. Adding or widening a line changes what the public repository may contain, so it needs a reviewer's explicit approval in the PR.
 
 An entry suppresses only hits of its own pattern id on the lines its regex matches. A line holding an allowlisted email and a token is still reported for the token.
 

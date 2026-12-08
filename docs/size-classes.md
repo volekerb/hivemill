@@ -5,7 +5,7 @@
 | class | when | budget | checks |
 |---|---|---|---|
 | small | 40 changed lines or fewer, not risky | 10 min | `smoke`; `docs` when the ci-tier mode is docs |
-| medium | 41 to 300 changed lines, not risky | 30 min | the ci-tier mode (`affected`, `docs` or `full`) |
+| medium | 41 to 300 changed lines, not risky | 30 min | the ci-tier mode (`docs` or `full`) |
 | large | more than 300 lines, or risky, or undecidable | 40 min | the ci-tier mode; `full` for a risky diff |
 
 A diff over 600 changed lines is risky in `tier.Classify` (its own cutoff), so it gets `full`; 301 to 600 lines keep the ci-tier mode.
@@ -30,4 +30,4 @@ cd go && go build -o ci-size-class ./cmd/ci-size-class
 
 Any git or classify error (bad ref, malformed numstat) prints `class=large`, `budget_min=40`, `checks=full` and exits 0. A usage error (no `--base`, unknown flag, extra argument) exits 2. An empty diff is small.
 
-A push to main still runs the full suite whatever this tool says.
+The budgets and `checks` output are classification metadata, not permission to skip the configured project gate. Hosted main runs execute the Go suite regardless of this output; local main validation uses the project's `gate_cmd`.

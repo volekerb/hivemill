@@ -5,9 +5,8 @@ The active worker guard is Go-only. The Python implementation and comparison too
 **Since T-2255 the tests workflow and remote gate invoke Go checks instead of Python unittest shards.**
 Go guard tests remain mandatory. Repository conflict-marker and role-budget checks run through `ci-hygiene`;
 generic secret/public-text scanning runs through `ci-scrub-scan` with the committed allowlist, including docs-only changes.
-The Python docs-index and legacy runner-policy tests are no longer gates in this workflow. The separate install workflow
-still contains legacy Python smoke tooling until the installer migration lands. Some Go parity tests still invoke Python
-reference scripts when available; removing those references is a separate G-048 deletion step.
+The Python docs-index and legacy runner-policy tests are no longer gates in this workflow. The separate install workflow also uses native Go installer smoke tooling. Guard parity contracts
+use recorded reference results and native executable checks; they no longer launch Python.
 
 `.github/workflows/tests.yml` has these jobs:
 
@@ -24,7 +23,7 @@ These jobs are gone: `unittest-shard (1)` to `(10)`, `guard-unittest-shard (1)` 
 still requires one of them waits forever: the owner removes them from the required checks. `ci/publish_metadata.json`
 `required_checks` now lists only existing aggregate checks. Changing that file does not itself change live GitHub protection.
 
-The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; The Python sharder was deleted in T-2269. `ci/affected.py` remains only while guard tests reference it; it cannot run without `tests/`. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
+The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; The Python sharder was deleted in T-2269. The legacy `ci/affected.py` is also removed. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
 
 ### Repo hygiene (`ci-hygiene`)
 
@@ -40,7 +39,7 @@ The native scrub step in `.github/workflows/tests.yml` runs `ci-scrub-scan --tre
 
 ### Running tests locally
 
-Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). The Python sharder is retired (T-2269). The remaining `ci/affected.py` selects Python test modules only and fails with `tests/` gone; do not use it as a native Go gate.
+Run the Go tests of the packages your change touches from `go/`, e.g. `go test ./internal/hm/`. There is no Python suite to run (T-2274). The Python sharder is retired (T-2269). Use `hivemill affected --base origin/main --run` for native validation; the old Python selector is removed.
 
 ### CI tiers: native Go classifier
 
@@ -64,7 +63,7 @@ The `go` job in `tests.yml` (`actions/setup-go@v7`, `go-version-file: go/go.mod`
 cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... && go build ./...
 ```
 
-Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything.
+Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` verifies that the Go job succeeded; it performs no differential guard run.
 Cost and fork-safety policy for these workflows (free runners only, `go/internal/citools/cipolicy`): [ci-cost.md](ci-cost.md).
 
 ### Run budget: deep run (owner 2026-11-17, T-2255)
