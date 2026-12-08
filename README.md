@@ -25,11 +25,6 @@
   <a href="https://github.com/volekerb/hivemill/discussions">Discussions</a>
 </p>
 
-<!-- SLOT:VIDEO (T-0708): replace only the bare user-attachments URL on the next line and keep the links below it. -->
-https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
-
-<p align="center"><a href="docs/demo/README.md">how it was made</a> · seeded demo data only · the film shows the <a href="#how-it-works">legacy pipeline</a>; the screenshots show <a href="#the-console">the console</a></p>
-
 <!-- SLOT:HERO (T-0480): one big screenshot. Swap the two paths (light in img src, dark in source srcset) and the alt text. -->
 <p align="center">
   <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
@@ -52,7 +47,7 @@ Sessions run in [herdr-core](https://herdr.dev) (`hc`) terminals that keep runni
 
 You write a task with acceptance criteria. Each criterion names its proof. Hivemill starts one Claude Code session for the task, checks the work with code before the session may stop, asks a fresh read-only judge whether the diff does what was asked and nothing else, and merges mechanically when every check passes.
 
-There are four AI roles. A deterministic Go runner, `hivemill`, does everything else.
+There are five roles: four are Claude Code sessions, and the fifth, the runner, is deterministic Go code.
 
 | Role | What it does |
 |---|---|
@@ -60,8 +55,9 @@ There are four AI roles. A deterministic Go runner, `hivemill`, does everything 
 | **Planner** | One long-running session. It keeps each project's queue of ready tasks full, splits tasks that are too big, turns failures into new tasks, and files a question in the owner queue when it needs your decision; the boss shows it to you. |
 | **Task session** | One Claude Code session per task. It implements the task, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR. |
 | **Judge** | A fresh, read-only session that never wrote the code. It lists every behaviour change in the diff and maps each one to a criterion. It answers MERGE, REJECT or HOLD. |
+| **Runner** | The Go binary `hivemill`, with no model in the loop. It starts the sessions, runs the gate and CI rounds, asks for the judge and merges. |
 
-The runner does the rest, with no model in the loop: the spec gate, the Stop-hook gate that re-runs the proofs, CI rounds, the mechanical merge, budgets and usage caps, the daemon with reconcile and backups, the owner question queue and the morning digest. Each is listed under [Features](#features).
+The runner also keeps budgets and usage caps, reconcile and backups, the owner question queue and the morning digest. Each is listed under [Features](#features).
 
 ## One change, five steps
 
@@ -69,11 +65,11 @@ The runner does the rest, with no model in the loop: the spec gate, the Stop-hoo
 2. **One session builds it.** The task session implements the change in its own clone, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR.
 3. **Code checks the work.** Before the session may stop, the Stop-hook gate checks the tree, the PR body, the findings and the evidence, and re-runs every `test:` and `cmd:` proof itself. Red CI goes back to the same session.
 4. **A fresh judge reads it.** It maps every behaviour change in the diff to a criterion. MERGE, REJECT (back to the same session, two rounds at most) or HOLD (parked for you). A plausibly fine unasked change merges and is listed for you afterwards (a PR comment and the digest); an unasked change in a risk-tier path, or one the judge cannot call safe or unsafe, is a HOLD.
-5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff waits for you.
+5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff runs additional hard-limit checks; unresolved holds wait for your approval.
 
 ## Quickstart
 
-Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions. The home is any empty directory; it needs no checkout of this repository. Python 3 is needed only for Python unittest proofs.
+Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions ([how to install it](docs/SETUP.md#install-herdr-core)). The home is any empty directory; it needs no checkout of this repository. Hivemill itself needs no Python runtime; a project’s proof commands may need their own language tools.
 
 Go is needed only to build from source: a built `hivemill` binary, its daemon and the launchd or systemd jobs that run it need no Go. On macOS, Homebrew puts go in `/opt/homebrew/bin` (Apple silicon), which may not be on PATH; build with `GOTOOLCHAIN=local` so go never downloads another toolchain. The installer uses `HIVEMILL_GO=/path/to/go` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin`, `/usr/local/go/bin`, `/usr/local/bin` or `~/.local/go/bin`, and takes the first that is Go 1.27 or newer.
 
@@ -85,7 +81,7 @@ export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
 ```
 
-To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
+To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the newest release, which does not ship `hivemill` yet ([setup](docs/SETUP.md)).
 
 ## A task's life in commands
 
@@ -126,17 +122,27 @@ flowchart LR
     judge -->|"REJECT"| task
     judge -->|"HOLD"| asks
     judge -->|"MERGE"| merge["mechanical merge checks"]
-    merge -->|"T3"| asks
+    merge -->|"owner approval needed"| asks
     merge --> main["merged to main"]
 ```
+
+**The parts.** The runner, daemon, gate and merge are in one Go binary, `hivemill` ([source](go/cmd/hivemill)), which also starts the judge session.
+
+| Part | What it is |
+|---|---|
+| **Runner** | Moves each task through spec gate, session, Stop-hook gate, CI, judge and merge. State is one SQLite file in the factory home. |
+| **Daemon** | `hivemill daemon` runs the runner's pass in a loop, repairs lost sessions, takes backups and wakes the planner. |
+| **Gate** | The Stop hook of a task session: checks the work and re-runs the proofs before the session may stop. |
+| **Judge** | A separate read-only session that reads a packet of the task and diff (`hivemill judge packet`) and returns a verdict. |
+| **Merge** | Plain code that rechecks the head, checks, risk tier and main, then merges. |
 
 **Who talks to whom.** You talk only to the boss. It answers from the factory's state, records your decisions with your exact words (`hivemill ask answer N --owner-words '...'`), passes requests to the planner (`hivemill planner wake 'owner: ...'`) and code changes to tasks. The planner plans and is woken by factory events; task sessions and judges do the work. The daemon wakes the planner but never types into the boss.
 
 **Why the judge matters.** The judge does not only check that the asked-for change is there. It must also list every behaviour change in the diff (failure paths, defaults, limits, timers, shared functions) and quote the criterion that asks for each one. A change with no criterion turns a MERGE into a REJECT, unless the judge marks it plausibly fine and says why: then it merges and is listed for you. In a risk-tier path, or where the judge cannot tell safe from unsafe, it is a HOLD for you. The judge packet also flags files changed outside the task's declared scope. This rule exists because the first version missed things: in the second pilot the judge passed three side effects that no criterion asked for. The fix shipped in [#904](https://github.com/volekerb/hivemill/pull/904) ([ADR 0009](docs/adr/0009-option-b-runner.md#pilot-results)).
 
-**Model choice comes from files, not words.** Sessions run Sonnet 5.5 at medium effort. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
+**Model choice comes from files, not words.** Task and judge sessions run Sonnet 5.5 at medium effort; the boss and the planner run Opus 5.5 by default. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
 
-**The legacy pipeline.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge, run by the Python `factory` CLI and a tick. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)). The legacy pipeline is paused, kept as the rollback, and will be removed in its own PR. Its pages are kept and marked legacy in [docs/README.md](docs/README.md). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
+**The old chat-agent roles.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)) and the code that drove it is gone. `roles/`, `roles/plugins` and the skills are kept so you can try the old chat-agent roles; they are unsupported ([docs/roles.md](docs/roles.md)). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
 
 Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-planner.md](docs/hivemill-planner.md).
 
@@ -148,7 +154,7 @@ Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-plan
 | Spec gate | Every criterion names its proof before dispatch (`hivemill task lint`) | [runner](docs/option-b-runner.md#flow) |
 | Stop-hook gate | Checks tree, PR body, findings and evidence; re-runs every `test:` and `cmd:` proof | [runner](docs/option-b-runner.md#flow) |
 | Judge | Fresh and read-only; maps every behaviour change to a criterion; MERGE, REJECT or HOLD | [runner](docs/option-b-runner.md#flow) |
-| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower, main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
+| Mechanical merge | Judge MERGE on the exact head, green checks, tier T2 or lower (T3 only when the automatic T3 rules allow it or with your approval), main green, noreply, public text | [runner](docs/option-b-runner.md#flow) |
 | **Control cost** | | |
 | Budgets | A cap per task, optional caps per project per day and per week | [config keys](docs/option-b-runner.md#config-keys) |
 | Usage caps | Holds new runs near the Claude plan's 5-hour and 7-day limits or when memory is low | [config keys](docs/option-b-runner.md#config-keys) |
@@ -207,14 +213,13 @@ The pages:
 The settings, under Settings in the sidebar:
 
 - **Limits**, **Projects**, **Agents**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
+- **Models**: a read-only view of the week's usage by model, the roles set to each model, and reference prices.
 - **Skills** and **MCP**: the installed skills and plugins, and the MCP servers.
 - **Guardrails**: they can only be tightened here. Loosening one stays in the boss chat or the CLI.
 - **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
 - **Notifications** and **Audit**: where alerts go, and who changed what.
 
 The console is not the chat. You talk to the factory in the boss chat, in the Herdr tab `hivemill/boss` (it opens when the daemon starts). The console shows the state and takes the decisions that sit next to it.
-
-The old web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables and does not show runner state.
 
 The screenshots come from fictional demo data only; click one for the full-size light image.
 
@@ -286,7 +291,7 @@ The Herdr desktop dashboard ([docs/herdr-app-dashboard.md](docs/herdr-app-dashbo
 
 - **Claude Code only.** Every session is Claude Code. A Codex harness is planned.
 - **Model judgement remains.** `/code-review` and the judge are model judgement. The gate and the proof re-runs are the deterministic part. `flow:` and `manual:` criteria are not re-run; the report marks those tasks "needs owner check".
-- **Not every PR merges by itself.** T3 (high-risk) diffs are never merged mechanically; they wait for you.
+- **Not every PR merges by itself.** T3 diffs face additional hard limits. Eligible tasks can merge automatically or under a recorded standing approval; unresolved holds require the owner. See [merge rules](docs/option-b-runner.md#flow).
 - **Sandbox.** The worker guard hook is the security policy. Claude Code's own sandbox is not on yet: on Linux it needs bubblewrap, and macOS support is planned. Isolation is a tripwire, not a boundary. Read [SECURITY.md](SECURITY.md) before you point it at anything you cannot afford to lose.
 - **One machine.** State is one SQLite file behind a `Store` interface. Hosted Postgres is planned, not built.
 - **Your usage.** Sessions use your Claude plan or API usage. Dollar figures are estimates at API list prices.

@@ -163,11 +163,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project gate ID --gate CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
-		"project gate ID --gate CMD [--gate CMD]... | " +
+		"project gate ID --gate CMD [--gate CMD]... | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -206,6 +206,24 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "project %s: gate %q\n", args[1], cmd)
 		if prGate {
 			fmt.Fprintln(stdout, "note: this project sets pr_gate_cmd: PR heads still run that; the new gate runs on main")
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "checks":
+		fs := newFlags("project checks", stderr)
+		var checks multi
+		fs.Var(&checks, "check", "required check command (repeat for more; each must pass on every head)")
+		clearFlag := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectChecks(args[1], checks); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
 		}
 		return 0
 	case len(args) >= 2 && args[0] == "add":
@@ -467,7 +485,7 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
 	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002]"
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve"
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -476,6 +494,7 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	if run == nil {
+		printReservation(stdout, r, id)
 		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
 		return 2
 	}
@@ -491,7 +510,14 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
 	}
 	printFail(stdout, run)
+	printReservation(stdout, r, run.Task)
 	return 0
+}
+
+func printReservation(w io.Writer, r *hm.Runner, id string) {
+	if why := r.ReservationReason(id); why != "" {
+		fmt.Fprintln(w, why)
+	}
 }
 
 // printFail prints why the run failed, when it recorded a reason.
@@ -887,6 +913,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		fmt.Fprintf(stdout, "%s %s (goal %s, project %s, priority %s, depends %s)\n%s\n", t.ID, t.Status, t.Goal, or(t.Project, "-"),
 			prio(t), t.DependsOn, t.Title)
 		printGoalDeps(stdout, s, t.DependsOn)
+		printReservation(stdout, r, t.ID)
 		if t.PRURL != "" {
 			fmt.Fprintf(stdout, "PR %s tier %s\n", t.PRURL, or(t.Tier, "-"))
 		}
@@ -933,9 +960,31 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		status := fs.String("status", "", "new status (draft, todo, blocked, done, cancelled, ...)")
 		pr := fs.Int("priority", -1, "new priority")
 		depends := fs.String("depends", "\x00", "new comma-separated dependencies (empty = none)")
+		reserve := fs.String("reserve", "", "reserve the task for an outside owner, with the reason: the factory keeps its PR and worktree and starts nothing")
+		unreserve := fs.Bool("unreserve", false, "give a reserved task back to the factory")
 		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
+		}
+		reserving := false
+		fs.Visit(func(f *flag.Flag) { reserving = reserving || f.Name == "reserve" || f.Name == "unreserve" })
+		if reserving { // stands alone: no other change rides along with it
+			if fs.NFlag() != 1 {
+				fmt.Fprintln(stderr, taskUsage)
+				return 2
+			}
+			var err error
+			done := "reserved"
+			if *unreserve {
+				done, err = "unreserved", r.Unreserve(id)
+			} else {
+				err = r.Reserve(id, *reserve)
+			}
+			if err != nil {
+				return fail(stderr, err)
+			}
+			fmt.Fprintf(stdout, "%s %s\n", id, done)
+			return 0
 		}
 		t, err := s.Task(id)
 		if err != nil {

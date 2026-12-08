@@ -344,7 +344,7 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 				}
 			}
 			if row.State == "" {
-				for _, n := range f.Summary.NeedsYou {
+				for _, n := range foldHeldAsks(f.Summary.NeedsYou) {
 					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL, DataNote: row.Note})
 				}
 				p.NeedsCount += f.Summary.NeedsCount
@@ -440,9 +440,14 @@ func writeFactories(w http.ResponseWriter, peers []HubPeer, now time.Time) {
 
 // ServeHub serves a hub with no factory behind it on addr until ctx ends.
 func ServeHub(ctx context.Context, addr string, peers []string) error {
+	return ServeHubReady(ctx, addr, peers, nil)
+}
+
+// ServeHubReady reports the actual bound address before accepting requests.
+func ServeHubReady(ctx context.Context, addr string, peers []string, ready func(string) error) error {
 	h, err := HubHandler(NewHub(peers), CheckLoopback(addr) != nil)
 	if err != nil {
 		return err
 	}
-	return serveObs(ctx, addr, h)
+	return serveObsReady(ctx, addr, h, ready)
 }

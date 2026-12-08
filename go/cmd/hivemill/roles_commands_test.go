@@ -32,11 +32,11 @@ var rolesCommandTree = map[string][]string{
 	"otel":     {"export"},
 	"planner":  {"start", "stop", "status", "wake", "done", "hook"},
 	"pr":       {"create", "ready"},
-	"project":  {"add", "gate", "list", "profile"},
+	"project":  {"add", "gate", "checks", "list", "profile"},
 	"proofs":   {"touched"},
 	"redmain":  {"fix"},
 	"release":  {"promote"},
-	"run":      {"status", "stop", "repair", "hook-session"},
+	"run":      {"status", "handoff", "stop", "repair", "hook-session"},
 	"spend":    {"polling"},
 	"standby":  {"check"},
 	"task":     {"lint", "add", "list", "show", "update", "cancel", "retry", "requeue"},
@@ -153,5 +153,70 @@ func TestRolesNameOnlyExistingHivemillCommands(t *testing.T) {
 	}
 	if total == 0 {
 		t.Fatal("found no hivemill command under roles/")
+	}
+}
+
+// Match legacy command words even inside shell wrappers and permission templates.
+// A finite verb list distinguishes commands from prose such as "factory state".
+// Explicit code spans also catch unknown legacy verbs. Broad deny rules are
+// retained: denying the removed executable is not an instruction to run it.
+var pythonRoleCLI = regexp.MustCompile("(?m)bin/factory|factory_cli|\\bfactory[ \t]+(?:--help|agents|ask|clean|config|dequeue|digest|done|eval|gate|goal|inbox|judge|lesson|msg|park|plan|pr|prcheck|project|reap-agent|refresh|relaunch|report|res|retro|scorecard|scout|serve|skilleval|spawn|src|stop|task|team|test|tick|unblock|up|verdict|whoami)\\b|`factory[ \t]+[a-z-]+")
+
+func TestRolesNameNoPythonCLI(t *testing.T) {
+	for _, text := range []string{
+		"bin/factory", "./bin/factory_cli.py", "python3 -m factory_cli",
+		"env X=y factory task show T-1", "timeout 5 factory scout pending",
+		"a. factory res", "`factory unknown`",
+		"factory --help", "factory tick", "sh -c 'factory retro packet'",
+	} {
+		if !pythonRoleCLI.MatchString(text) {
+			t.Errorf("legacy scan missed %q", text)
+		}
+	}
+	for _, text := range []string{
+		"factory state", "factory inboxes", "factory tasks", "factory commands", "Bash(factory:*)",
+		"~/factory/roles", "factory/<task>", "hivemill task show T-1",
+	} {
+		if pythonRoleCLI.MatchString(text) {
+			t.Errorf("legacy scan rejected non-command %q", text)
+		}
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", "roles"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := 0
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			target, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, target)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				t.Errorf("role link leaves audited tree: %s", path)
+				return nil
+			}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files++
+		for i, line := range strings.Split(string(data), "\n") {
+			if pythonRoleCLI.MatchString(line) {
+				t.Errorf("%s:%d names the removed Python CLI: %s", path, i+1, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 {
+		t.Fatal("found no files under roles/")
 	}
 }

@@ -49,20 +49,16 @@
       "Bash(docker:*)"
     ],
     "allow": [
-      "Bash(factory:*)",
+      "Bash(hivemill:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr diff:*)",
       "Bash(gh pr checks:*)",
       "Bash(git status:*)",
       "Bash(git log:*)",
       "Bash(git diff:*)",
-      "Bash(factory judge * --merge *)",
-      "Bash(factory judge * --reject *)",
-      "Bash(factory task show *)",
-      "Bash(factory inbox)",
-      "Bash(factory inbox *)",
-      "Bash(factory done *)",
-      "Bash(factory gate show *)",
+      "Bash(hivemill task show *)",
+      "Bash(hivemill inbox)",
+      "Bash(hivemill inbox *)",
       "Bash(git merge-base --is-ancestor origin/main *)",
       "Bash(git fetch origin)"
     ]
@@ -71,11 +67,11 @@
     "environment": [
       "$defaults",
       "Organization: single-owner AI agent factory on one Proxmox VM; agents run unattended overnight while the owner sleeps.",
-      "Org-specific CLIs: `factory` (~/factory/bin/factory) is the factory's trusted orchestration CLI. It enforces role permissions, owner caps, the resource spawn gate and the head-SHA merge gate itself. `factory spawn` is the only sanctioned way to start agents."
+      "Org-specific CLIs: `hivemill` is the factory's trusted orchestration CLI. It checks which commands each session's role may run itself. The runner (`hivemill daemon`) starts task sessions; `hivemill run T-<n>` starts one by hand."
     ],
     "allow": [
       "$defaults",
-      "Factory merge gate: the judge running `factory judge <task> --merge|--reject --reason \u2026` is routine and allowed; the CLI performs the squash-merge with its own checks."
+      "Factory merge gate: the judge gives its verdict in its own session; the runner starts the judge and performs the squash-merge with its own checks. Merging or rejecting through a CLI is NOT covered."
     ]
   },
   "enabledPlugins": {

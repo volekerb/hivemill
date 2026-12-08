@@ -169,6 +169,7 @@ func (f *t3Fixture) held(t *testing.T, want ...string) {
 }
 
 func TestT3AutoMerge(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	f.r.Merge(f.run)
 	if f.run.State != Merged || len(f.merges) != 1 {
@@ -198,11 +199,13 @@ func TestT3AutoMerge(t *testing.T) {
 }
 
 func TestT3DenyRemovalHeld(t *testing.T) {
+	t.Parallel()
 	newT3(t, map[string]string{"roles/settings/zz.json.in": `{"permissions":{"allow":["Read","Bash(gh pr:*)"],"deny":["Bash(rm:*)"]}}`}).
 		held(t, "a) roles/settings/zz.json.in: removes or edits deny entry", "d) roles/settings/zz.json.in: adds an allow")
 }
 
 func TestT3GuardTestDeletionHeld(t *testing.T) {
+	t.Parallel()
 	t.Run("file", func(t *testing.T) {
 		newT3(t, map[string]string{"go/internal/guard/zz_test.go": ""}).held(t, "b) go/internal/guard/zz_test.go: deletes a guard test file")
 	})
@@ -213,6 +216,7 @@ func TestT3GuardTestDeletionHeld(t *testing.T) {
 }
 
 func TestT3WorkflowSkipHeld(t *testing.T) {
+	t.Parallel()
 	skip := "on: push\njobs:\n  unit:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n"
 	newT3(t, map[string]string{".github/workflows/tests.yml": skip}).held(t, "c) .github/workflows/tests.yml: adds if: false")
 
@@ -227,12 +231,14 @@ func TestT3WorkflowSkipHeld(t *testing.T) {
 }
 
 func TestT3RedCIHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	f.ci = "FAILURE"
 	f.held(t, "e) CI is not all green (red)")
 }
 
 func TestT3ConfigOff(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	if err := f.s.SetCfg("t3_auto_merge", "off"); err != nil {
 		t.Fatal(err)
@@ -244,6 +250,7 @@ func TestT3ConfigOff(t *testing.T) {
 }
 
 func TestT3ConfigReadErrorHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	if v, err := f.s.CfgErr("t3_auto_merge"); err != nil || v != "on" {
 		t.Fatalf("no row in a readable DB is the default: %q, %v", v, err)
@@ -261,11 +268,13 @@ func TestT3ConfigReadErrorHeld(t *testing.T) {
 }
 
 func TestT3TierRulesJSONEditHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"ci/tier_rules.json": "{}\n"})
 	f.held(t, "f) ci/tier_rules.json: changes the tier classification")
 }
 
 func TestT3StoreGoEditHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"go/internal/hm/store.go": "package hm\n\n// zz\n"})
 	f.held(t, "f) go/internal/hm/store.go: changes the merge step")
 }
@@ -276,6 +285,7 @@ func limitsOf(f DiffFile) string {
 }
 
 func TestT3GoGuardEditHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"})
 	f.held(t, "d) go/internal/guard/zz_guard.go: changes the Go guard")
 	if got := limitsOf(DiffFile{Path: "go/cmd/worker-guard/main.go", New: "package main\n", Added: true}); !strings.Contains(got, "d)") {
@@ -287,6 +297,7 @@ func TestT3GoGuardEditHeld(t *testing.T) {
 }
 
 func TestT3MerguardEditHeld(t *testing.T) {
+	t.Parallel()
 	// below T3 by the tier rules, still held
 	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
 	f.held(t, "f) go/internal/hm/merguard.go: changes the merge guard")
@@ -306,6 +317,7 @@ func TestT3MerguardEditHeld(t *testing.T) {
 }
 
 func TestT3HookRemovalHeld(t *testing.T) {
+	t.Parallel()
 	settings := func(mode, hooks string) string {
 		return `{"permissions":{"defaultMode":"` + mode + `"}` + hooks + `}`
 	}
@@ -334,6 +346,7 @@ func TestT3HookRemovalHeld(t *testing.T) {
 }
 
 func TestT3GuardSkipAddedHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{
 		"go/internal/guard/zz_test.go": "//go:build !zz\n\npackage guard\n\nfunc TestZZ(t *testing.T) {\n\tt.SkipNow()\n\tcheck(\"zz one\")\n}\n",
 	})
@@ -349,6 +362,7 @@ func TestT3GuardSkipAddedHeld(t *testing.T) {
 }
 
 func TestT3RiskTierEditHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"ci/tier_rules.json": "{}\n"})
 	f.held(t, "f) ci/tier_rules.json: changes the tier classification")
 	for _, p := range []string{"go/internal/citools/risktier/zz.go", "go/internal/citools/risktier/testdata/zz.json"} {
@@ -359,11 +373,13 @@ func TestT3RiskTierEditHeld(t *testing.T) {
 }
 
 func TestT3MergeGoEditHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"go/internal/hm/merge.go": "package hm\n"})
 	f.held(t, "f) go/internal/hm/merge.go: changes the merge step")
 }
 
 func TestT3DisableAllHooksHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"roles/settings/zz.json.in": `{"disableAllHooks":true,"permissions":{"allow":["Read"],"deny":["Bash(rm:*)","Bash(sudo:*)"]}}`})
 	f.held(t, "a) roles/settings/zz.json.in: changes disableAllHooks")
 	const on, off = `{"disableAllHooks":true}`, `{"disableAllHooks":false}`
@@ -383,6 +399,7 @@ func TestT3DisableAllHooksHeld(t *testing.T) {
 }
 
 func TestT3GuardHookAddedLineHeld(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, map[string]string{"roles/hooks/worker-guard.py": "sys.exit(0)\n"})
 	f.held(t, "d) roles/hooks/worker-guard.py: adds 1 guard line(s)")
 	got := limitsOf(DiffFile{Path: "roles/hooks/worker-guard.py", Old: "deny(a)\n", New: "sys.exit(0)\ndeny(a)\n"})
@@ -393,6 +410,7 @@ func TestT3GuardHookAddedLineHeld(t *testing.T) {
 
 // a PR that renames away a required job never gets that check:the owner is asked instead of waiting for ever
 func TestMergeGuardMissingRequiredCheck(t *testing.T) {
+	t.Parallel()
 	require := func(f *t3Fixture) {
 		if _, err := f.s.db.Exec(`INSERT OR REPLACE INTO config(key,value) VALUES('required_checks','unit')`); err != nil {
 			t.Fatal(err)
@@ -412,6 +430,7 @@ func TestMergeGuardMissingRequiredCheck(t *testing.T) {
 }
 
 func TestMergeGuardFailedMergeIsNotUnattended(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	f.mergeFails = true
 	f.r.Merge(f.run)
@@ -421,6 +440,7 @@ func TestMergeGuardFailedMergeIsNotUnattended(t *testing.T) {
 }
 
 func TestMergeGuardAllowEntries(t *testing.T) {
+	t.Parallel()
 	for entry, want := range map[string]bool{
 		"Bash": true, "Bash(*)": true, "Bash(gh*)": true, "Bash(gh pr:*)": true, "Bash(gh pr merge*)": true,
 		"Bash(gh pr merge --squash:*)": true, "Bash(gh pr merge 1 --admin)": true,
@@ -434,6 +454,7 @@ func TestMergeGuardAllowEntries(t *testing.T) {
 }
 
 func TestMergeGuardOtherLimits(t *testing.T) {
+	t.Parallel()
 	ok := PRStatus{CI: "green", Mergeable: "MERGEABLE"}
 	for _, c := range []struct {
 		f    DiffFile

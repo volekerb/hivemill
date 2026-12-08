@@ -38,7 +38,7 @@ func cmdObsHub(args []string, cfg func(string) string, stdout, stderr io.Writer)
 	_ = fs.Bool("hub", true, "serve only the All factories page")
 	peersFlag := fs.String("peers", "", "the factories' obs URLs, comma-separated (default: config obs_peers)")
 	listen := fs.String("listen", "", "bind IP address or localhost (default: config obs_listen, 127.0.0.1)")
-	port := fs.Int("port", 0, "port (default: config obs_port, 7461)")
+	port := fs.Int("port", 0, "port (0 chooses a free port; default: config obs_port, 7461)")
 	if fs.Parse(args) != nil || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, obsUsage)
 		return 2
@@ -57,10 +57,10 @@ func cmdObsHub(args []string, cfg func(string) string, stdout, stderr io.Writer)
 		fmt.Fprintln(stderr, "hivemill: obs --hub:", err)
 		return 2
 	}
-	if *port == 0 {
+	if !obsPortProvided(fs) {
 		*port, _ = strconv.Atoi(strings.TrimSpace(or(get("obs_port"), "7461")))
 	}
-	if *port <= 0 || *port > 65535 {
+	if *port < 0 || *port > 65535 || (*port == 0 && !obsPortProvided(fs)) {
 		fmt.Fprintln(stderr, "hivemill: obs: bad port (config obs_port)")
 		return 2
 	}
@@ -72,8 +72,11 @@ func cmdObsHub(args []string, cfg func(string) string, stdout, stderr io.Writer)
 	addr := hm.ObsAddr(host, *port)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	fmt.Fprintf(stdout, "hivemill obs hub: http://%s/ over %d factor%s (read-only; Ctrl-C stops)\n", addr, len(peers), map[bool]string{true: "y", false: "ies"}[len(peers) == 1])
-	if err := hm.ServeHub(ctx, addr, peers); err != nil {
+	ready := func(bound string) error {
+		_, err := fmt.Fprintf(stdout, "hivemill obs hub: http://%s/ over %d factor%s (read-only; Ctrl-C stops)\n", bound, len(peers), map[bool]string{true: "y", false: "ies"}[len(peers) == 1])
+		return err
+	}
+	if err := hm.ServeHubReady(ctx, addr, peers, ready); err != nil {
 		fmt.Fprintln(stderr, "hivemill: obs:", err)
 		return 1
 	}
@@ -120,7 +123,7 @@ func cmdObs(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("obs", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "", "bind IP address or localhost (default: config obs_listen, 127.0.0.1)")
-	port := fs.Int("port", 0, "port (default: config obs_port)")
+	port := fs.Int("port", 0, "port (0 chooses a free port; default: config obs_port)")
 	asJSON := fs.Bool("json", false, "print the portfolio as JSON and exit")
 	days := fs.Int("days", 30, "outcome window in days")
 	machine := fs.String("machine", "", "only this machine")
@@ -142,10 +145,10 @@ func cmdObs(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s\n", b)
 		return 0
 	}
-	if *port == 0 {
+	if !obsPortProvided(fs) {
 		*port, _ = strconv.Atoi(strings.TrimSpace(r.Store.Cfg("obs_port")))
 	}
-	if *port <= 0 || *port > 65535 {
+	if *port < 0 || *port > 65535 || (*port == 0 && !obsPortProvided(fs)) {
 		fmt.Fprintln(stderr, "hivemill: obs: bad port (config obs_port)")
 		return 2
 	}
@@ -157,8 +160,11 @@ func cmdObs(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	addr := hm.ObsAddr(host, *port)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	fmt.Fprintf(stdout, "hivemill obs: http://%s/ (read-only without sign-in; /settings and /act need `hivemill console login`; Ctrl-C stops)\n", addr)
-	if err := r.ServeObs(ctx, addr); err != nil {
+	ready := func(bound string) error {
+		_, err := fmt.Fprintf(stdout, "hivemill obs: http://%s/ (read-only without sign-in; /settings and /act need `hivemill console login`; Ctrl-C stops)\n", bound)
+		return err
+	}
+	if err := r.ServeObsReady(ctx, addr, ready); err != nil {
 		fmt.Fprintln(stderr, "hivemill: obs:", err)
 		return 1
 	}
@@ -224,4 +230,15 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("--since %q: use a duration (24h) or a date (YYYY-MM-DD)", s)
+}
+
+// Explicit zero requests an ephemeral listener; omission retains the configured port.
+func obsPortProvided(fs *flag.FlagSet) bool {
+	provided := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			provided = true
+		}
+	})
+	return provided
 }

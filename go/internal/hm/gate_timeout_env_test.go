@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,17 +20,37 @@ func TestProjectGateExportsRecordedTimeout(t *testing.T) {
 }
 
 func TestLocalCIExportsRecordedTimeout(t *testing.T) {
-	f, _ := jobFake(t)
-	t.Setenv("GATE_TIMEOUT_S", "1")
-	if _, err := f.s.db.Exec(`UPDATE projects SET gate_cmd='printf "%s" "$GATE_TIMEOUT_S"',gate_timeout_s=7200`); err != nil {
-		t.Fatal(err)
-	}
-	_ = f.r.localCI(f.run, headA)
-	j := theJob(t, f.r, f.run.Task)
-	waitFor(t, "job exit", ended(f.r, j))
-	b, err := os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
-	if err != nil || strings.TrimSpace(string(b)) != "7200" {
-		t.Fatalf("timeout env: %q %v", b, err)
+	for _, immediate := range []bool{false, true} {
+		name := "background"
+		if immediate {
+			name = "immediate"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, _ := jobFake(t)
+			t.Setenv("GATE_TIMEOUT_S", "1")
+			if immediate {
+				f.r.Tools.Detach = nil
+				f.r.Tools.Sh = RealTools(f.r.Env).Sh
+			}
+			if _, err := f.s.db.Exec(`UPDATE projects SET gate_cmd='printf "%s" "$GATE_TIMEOUT_S"',gate_timeout_s=7200`); err != nil {
+				t.Fatal(err)
+			}
+			// Fast commands may be adopted and removed during the first poll.
+			waitFor(t, "recorded gate result", func() bool {
+				err := f.r.localCI(f.run, headA)
+				if err != nil && !errors.Is(err, errLocalCIRunning) {
+					t.Fatal(err)
+				}
+				return f.run.LocalCI != nil
+			})
+			if f.run.LocalCI.RC != 0 || f.run.LocalCI.LimitS != 7200 {
+				t.Fatalf("recorded gate: %+v", f.run.LocalCI)
+			}
+			b, err := os.ReadFile(filepath.Join(f.r.logDir(f.run), "gate-cmd.log"))
+			if err != nil || strings.TrimSpace(string(b)) != "7200" {
+				t.Fatalf("timeout env: %q %v", b, err)
+			}
+		})
 	}
 }
 

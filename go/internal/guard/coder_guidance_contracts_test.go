@@ -50,14 +50,14 @@ func TestSelfReviewSkillContracts(t *testing.T) {
 		t.Fatal("read-only bar missing")
 	}
 	bar, _, _ = strings.Cut(bar, "\n")
-	requirePluginText(t, bar, "never edit files", "never run git writes (commit, push, merge, checkout, reset, stash)", "gh pr merge", "gh pr review", "gh pr comment", "gh pr edit", "never run any `factory` command")
+	requirePluginText(t, bar, "never edit files", "never run git writes (commit, push, merge, checkout, reset, stash)", "gh pr merge", "gh pr review", "gh pr comment", "gh pr edit", "never run any `hivemill` command")
 	_, step, ok := strings.Cut(text, "\n6. ")
 	if !ok {
 		t.Fatal("gated review step missing")
 	}
 	step, _, _ = strings.Cut(step, "\n\n")
-	requirePluginText(t, step, `Workflow(name="coder-skills:multi-angle-review"`, "sonnet", "3 agents", "no verifiers", "(3-angle)", `"mode": "coder"`, "must already be open", "before `factory task update <T> --status in_review`")
-	for _, item := range []string{"roles/hooks/", "roles/settings/", "ci/", ".github/", "scout/nsbox.py", "scout/workerbox.py", "500", "def cmd_judge", "def refresh_branch", "def cmd_refresh", "def head_has_main", "def verdict_carries"} {
+	requirePluginText(t, step, `Workflow(name="coder-skills:multi-angle-review"`, "sonnet", "3 agents", "no verifiers", "(3-angle)", `"mode": "coder"`, "must already be open", "before you stop")
+	for _, item := range []string{"roles/hooks/", "roles/settings/", "ci/", ".github/", "scout/nsbox.py", "scout/workerbox.py", "500", "StartJudge", "refresh,", "refreshConflicts", "behindOK", "mainMergeOnly"} {
 		requirePluginText(t, step, item)
 		if strings.Count(text, item) != 1 {
 			t.Errorf("gate marker %s repeated", item)

@@ -4,6 +4,7 @@
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
 //	hivemill run status --peers [--json]  what the obs_peers runners have open, read only
+//	hivemill run handoff T-1234    release a keep-draft run that waits for handoff: PR ready, run gated
 //	hivemill run stop T-1234
 //	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
@@ -20,7 +21,7 @@
 //	hivemill upstream add|status      file and follow a factory task on the factory runner over ssh (config upstream, upstream_goal)
 //	hivemill upstream serve           the command= of an upstream ssh key: runs only what upstream add|status sends
 //	hivemill goal new|list|show|close|approve          goals
-//	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project gate ID --gate CMD... | project profile ID [--sensitive GLOB]...
+//	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project gate ID --gate CMD... | project checks ID --check CMD...|--clear | project profile ID [--sensitive GLOB]...
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
 //	hivemill launchd daemon|digest|health|obs   print one of this home's LaunchAgents
 //	hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]   set up a session machine without a shared home
@@ -94,14 +95,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
-	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|handoff T-1234|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
-		"project add|list|gate | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
+		"project add|list|gate|checks | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
-		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
+		"obs --preview | obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
 		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
 		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
@@ -145,6 +146,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "console": // sign-in for the obs console (console_cmd.go), owner only
 		return cmdConsole(args[1:], stdout, stderr)
 	case "obs": // a hub over the peers named on the command line: read-only, no runner, so no factory is needed here
+		for _, a := range args[1:] {
+			if a == "--preview" {
+				return cmdObsPreview(args[1:], stdout, stderr)
+			}
+		}
 		if hubWithoutRunner(args[1:]) {
 			return cmdObsHub(args[1:], nil, stdout, stderr)
 		}
@@ -200,7 +206,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		taskReport := (role == "task" || role == "coder") && taskReadOnly(args) // T-2307: the forms the worker guard admits
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || taskReport || args[0] == "report" || args[0] == "health") {
@@ -208,19 +214,28 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			return 3
 		}
 	}
+	var announce func()
 	if !hook {
-		if code := ownerWordsGate(r, env.Actor, args, words, stderr); code != 0 {
+		var code int
+		if code, announce = ownerWordsGate(r, env.Actor, args, words, stderr); code != 0 {
 			return code
 		}
 	}
 	if bin := stableStep(r, args, env.Actor); bin != "" {
-		if code, started := runStable(bin, env.Home, args, stdin, stdout, stderr); started {
+		passed := args
+		if r.OwnerWords != "" { // takeOwnerWords removed the quote; the stable binary checks it again
+			passed = append(slices.Clone(args), "--owner-words="+r.OwnerWords)
+		}
+		if code, started := runStable(bin, env.Home, passed, stdin, stdout, stderr); started {
 			if hook && code != 0 { // a hook blocks by its output; a crash (a Go panic exits 2) must not block the session
 				hookLog(env, fmt.Sprintf("stable binary: exit %d", code))
 				return 0
 			}
 			return code
 		}
+	}
+	if announce != nil { // here and not before: a delegated call announces itself once
+		announce()
 	}
 	switch args[0] {
 	case "release-run": // the detached job of a release task (hm.startRelease)
@@ -274,6 +289,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			err = r.Status()
 		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
 			return runStatus(r, strings.ToUpper(arg(2)), stdout, stderr)
+		case a == "handoff" && taskRe.MatchString(arg(2)):
+			err = r.Handoff(strings.ToUpper(arg(2)))
 		case a == "stop" && taskRe.MatchString(arg(2)):
 			err = r.Stop(strings.ToUpper(arg(2)))
 		case taskRe.MatchString(a):
@@ -345,12 +362,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintf(stdout, "%s\n", b)
 			return 0
 		}
-		if run.State != hm.Merging {
+		merge := r.MergeTask
+		if r.OwnerWords != "" { // the boss on the owner's words: a held run too
+			merge = r.OwnerMergeTask
+		} else if run.State != hm.Merging {
 			fmt.Fprintf(stderr, "hivemill: %s is %s, not merging\n", run.Task, run.State)
 			return 2
 		}
 		var merged *hm.Run
-		if merged, err = r.MergeTask(run.Task); merged != nil {
+		if merged, err = merge(run.Task); merged != nil {
 			fmt.Fprintf(stdout, "%s: %s %s\n", merged.Task, merged.State, merged.MergeHold)
 		}
 	case "eval":

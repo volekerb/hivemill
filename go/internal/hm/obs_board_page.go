@@ -15,7 +15,7 @@ var boardEmpty = map[string]string{
 	"working": "No session is building.",
 	"ci":      "Nothing waits for CI.",
 	"merge":   "Nothing waits to merge.",
-	"held":    "Nothing waits for you.",
+	"held":    "No task is held.",
 }
 
 // causeName is the heading of a group: its cause, or what "trouble without a named cause" means on the board.
@@ -34,28 +34,27 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// boardLine is the sentence above the columns: how much is open and how much of it is trouble.
-func boardLine(b *Board) string {
-	open, bad, held := 0, 0, 0
+// boardLine is the sentence above the columns: how much is open, what waits for the owner (ownerWaiting, which also
+// counts questions that hold no card) and how much is trouble.
+func boardLine(b *Board, waiting int) string {
+	open, bad := 0, 0
 	for _, c := range b.Columns {
 		if c.ID == "done" {
 			continue
 		}
 		open += c.Count
 		for _, g := range c.Groups {
-			if c.ID == "held" {
-				held += g.Count
-			} else if g.Bad {
+			if c.ID != "held" && g.Bad {
 				bad += g.Count
 			}
 		}
 	}
-	if open == 0 {
-		return "No open task."
+	out := "No open task."
+	if open > 0 {
+		out = plural(open, "open task", "open tasks") + "."
 	}
-	out := plural(open, "open task", "open tasks") + "."
-	if held > 0 {
-		out += " " + plural(held, "waits", "wait") + " for you."
+	if waiting > 0 {
+		out += " " + waitsLine(waiting) + "."
 	}
 	if bad > 0 {
 		out += " " + plural(bad, "is", "are") + " in trouble."

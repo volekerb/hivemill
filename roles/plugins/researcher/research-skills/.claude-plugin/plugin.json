@@ -1,7 +1,7 @@
 {
   "name": "research-skills",
   "description": "Text-only factory skills for the researcher: research-brief, source-evaluation, tool-comparison, benchmark-protocol, plugin-evaluation, report-writing, evidence-review",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "factory"
   }

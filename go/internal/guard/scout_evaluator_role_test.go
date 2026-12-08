@@ -44,7 +44,7 @@ func TestScoutEvaluatorRoleAssets(t *testing.T) {
 		}
 		if role == "scout" {
 			deny = append(deny, "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Bash(gh pr:*)", "Bash(gh issue:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git merge:*)")
-			for _, a := range []string{"Bash(gh api:*)", "Bash(factory:*)"} {
+			for _, a := range []string{"Bash(gh api:*)", "Bash(hivemill:*)"} {
 				if !slices.Contains(s.Permissions.Allow, a) {
 					t.Error("missing allow", role, a)
 				}

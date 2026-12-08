@@ -56,7 +56,7 @@ func TestStaffRolePromptContract(t *testing.T) {
 	if strings.Contains(text, "gh pr comment") {
 		t.Fatal("PR comment instruction")
 	}
-	for _, need := range []string{"factory msg", "factory report", "Respect the requested length/format; put extra findings in a factory report, not the reply"} {
+	for _, need := range []string{"request message", "ADR-style report", "Respect the requested length/format; put extra findings in a separate report, not the reply"} {
 		if !strings.Contains(text, need) {
 			t.Errorf("missing %s", need)
 		}

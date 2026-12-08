@@ -1,5 +1,7 @@
 # Coder self-review
 
+> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
+
 Skill `coder-skills:self-review` (roles/plugins/coder/coder-skills/skills/self-review/SKILL.md).
 
 ## `<factory-root>`
@@ -30,7 +32,7 @@ the judge's merge decision are unchanged and still required.
 Step 6 of the skill replaces the single subagent with the Workflow tool on the one
 workflow `coder-skills:multi-angle-review` (`roles/workflows/multi-angle-review.js`, run by its namespaced name)
 (`args.mode = "coder"`). It applies when the diff touches roles/hooks/, roles/settings/,
-ci/, .github/, scout/nsbox.py, scout/workerbox.py, has a `bin/factory` hunk in
+ci/, .github/, scout/nsbox.py, scout/workerbox.py, has an old-CLI hunk in
 cmd_judge, refresh_branch, cmd_refresh, head_has_main or verdict_carries, or is over 500 lines.
 Rule: exactly 3 agents (security, spec, tests), all Sonnet, no verifiers, never Opus or Fable.
 Findings come back as `unverified`; the coder checks each one (steps 3-5).

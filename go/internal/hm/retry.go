@@ -97,6 +97,9 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if why := r.reservedWork(id); why != "" {
+		return "", fmt.Errorf("%w: %s: %s; `hivemill task update T --unreserve` on the reserved task gives it back", ErrRefused, id, why)
+	}
 	if t.Kind == KindRelease {
 		return "", fmt.Errorf("%w: %s is a release task; first check for an existing upload, then explicitly use `hivemill task update %s --status todo` if another attempt is safe", ErrRefused, id, id)
 	}
@@ -115,7 +118,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		return "", fmt.Errorf("%w: %s was repaired; an explicit owner retry is required", ErrRefused, id)
 	}
 	if reopen && old == nil {
-		if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+		if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 			return "", fmt.Errorf("%w: task fails the spec gate", ErrRefused)
 		}
 		if _, err := r.requeuePR(t); err != nil {
@@ -147,7 +150,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	case old.State == Cancelled && t.Status != "todo" && !reopen:
 		return "", fmt.Errorf("%w: %s's run is stopped but the task is %s, not todo", ErrRefused, id, t.Status)
 	}
-	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+	if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`): fix it with `hivemill task update` first",
 			ErrRefused, id, id)
 	}
@@ -292,6 +295,12 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	}
 	defer l.Close()
 	if user, err := r.branchUser(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || user != "" {
+		return "", err
+	}
+	if by, err := r.reservedPR(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || by != "" {
+		if by != "" {
+			r.printf("%s: kept its PR: %s is reserved for an outside owner\n", t.ID, by)
+		}
 		return "", err
 	}
 	view, err := PRView(r.Tools, pr)

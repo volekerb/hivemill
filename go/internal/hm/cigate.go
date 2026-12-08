@@ -325,6 +325,7 @@ func (r *Runner) RetryGate(id string) error {
 	}
 	head := run.LocalCI.Head
 	run.LocalCI, run.CI, run.State, run.Outcome, run.MergeHold = nil, nil, Gated, "", ""
+	run.OwnerMerge = ""
 	if err := r.Store.PutRun(run); err != nil {
 		return err
 	}

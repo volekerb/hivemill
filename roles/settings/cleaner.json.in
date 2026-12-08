@@ -45,7 +45,7 @@
       "Bash(docker:*)"
     ],
     "allow": [
-      "Bash(factory:*)",
+      "Bash(hivemill:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr diff:*)",
       "Bash(gh pr checks:*)",
@@ -54,13 +54,9 @@
       "Bash(git diff:*)",
       "Bash(git branch -D factory/*)",
       "Bash(git push origin --delete factory/*)",
-      "Bash(factory clean)",
-      "Bash(factory clean --dry-run)",
-      "Bash(factory clean --remote-branch factory/*)",
-      "Bash(factory agents)",
-      "Bash(factory agents *)",
-      "Bash(factory task show *)",
-      "Bash(factory done *)",
+      "Bash(hivemill clean)",
+      "Bash(hivemill clean --dry-run)",
+      "Bash(hivemill task show *)",
       "Bash(git worktree list)",
       "Bash(df -h *)",
       "Bash(du -sh *)"
@@ -70,11 +66,11 @@
     "environment": [
       "$defaults",
       "Organization: single-owner AI agent factory on one Proxmox VM; agents run unattended overnight while the owner sleeps.",
-      "Org-specific CLIs: `factory` (~/factory/bin/factory) is the factory's trusted orchestration CLI. It enforces role permissions, owner caps, the resource spawn gate and the head-SHA merge gate itself. `factory spawn` is the only sanctioned way to start agents."
+      "Org-specific CLIs: `hivemill` is the factory's trusted orchestration CLI. It checks which commands each session's role may run itself. The runner (`hivemill daemon`) starts task sessions; `hivemill run T-<n>` starts one by hand."
     ],
     "allow": [
       "$defaults",
-      "Factory housekeeping: the cleaner running `factory clean` and deleting /tmp/qa-* directories and /tmp/claude-<uid>/ scratchpads of agents that `factory agents` shows as exited or lost is routine and allowed. Anything under ~/factory other than through `factory clean` is NOT covered."
+      "Factory housekeeping: the cleaner running `hivemill clean` and deleting /tmp/qa-* directories is routine and allowed. Deleting /tmp/claude-<uid>/ scratchpads is NOT covered: no command the cleaner may run lists every live session. Anything under ~/factory other than through `hivemill clean` is NOT covered."
     ]
   },
   "enabledPlugins": {

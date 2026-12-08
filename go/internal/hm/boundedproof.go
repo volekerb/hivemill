@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// BoundedProof is the remote diagnostic executor. Its local process group owns
+// BoundedProof is the remote proof executor. Its local process group owns
 // the command lifetime even if the SSH client disappears.
 func BoundedProof(limit time.Duration, argv []string) (int, string) {
-	if limit <= 0 || limit > 8*time.Minute || len(argv) == 0 {
+	if limit <= 0 || limit > proofTimeout || len(argv) == 0 {
 		return 2, "invalid bounded proof arguments\n"
 	}
 	dir, err := os.Getwd()
