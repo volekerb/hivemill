@@ -281,3 +281,32 @@ func TestBranchesAuditBranchGone(t *testing.T) {
 		}
 	}
 }
+
+// a task whose lock another hivemill process holds keeps its worktree and branch, and the audit leaves the lock free
+func TestBranchesAuditLockedTask(t *testing.T) {
+	f := newBranchesFix(t)
+	f.exec(t, `UPDATE tasks SET status='done' WHERE id='T-0001'`)
+	l := f.r.lock("T-0001", false)
+	if l == nil {
+		t.Fatal("no lock")
+	}
+	got, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+	l.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range got.Rows {
+		if row.Location == "worktree" && row.Name == "factory/t-0001" &&
+			(row.Class != BranchKeep || !strings.Contains(row.Reason, "locked by another hivemill process")) {
+			t.Errorf("locked task: %s %q", row.Class, row.Reason)
+		}
+	}
+	if _, err := f.r.BranchesAudit(context.Background(), "www", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if l := f.r.lock("T-0001", false); l == nil {
+		t.Error("the audit left the task locked")
+	} else {
+		l.Close()
+	}
+}
