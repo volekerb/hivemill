@@ -186,10 +186,16 @@ func (r *Runner) reapRun(run *Run, why string) {
 	if err := os.MkdirAll(r.procDir(), 0o700); err != nil {
 		return
 	}
-	if _, busy := r.reaping.LoadOrStore(run.Task, true); busy {
-		return // this process reaps the task already; the next pass takes what it left
+	attempt := why == reapNewAttempt // a new attempt waits for a reap in flight and for its own grace
+	for wait := time.Now().Add(reapWaitMax); ; time.Sleep(reapPoll) {
+		if _, busy := r.reaping.LoadOrStore(run.Task, true); !busy {
+			break
+		}
+		if !attempt || time.Now().After(wait) {
+			return // this process reaps the task already; the next pass takes what it left
+		}
 	}
-	unlock, locked := lockReap(r.procDir(), run.Task)
+	unlock, locked := lockReap(r.procDir(), run.Task, attempt)
 	if !locked {
 		r.reaping.Delete(run.Task)
 		return // another process (a command run by hand, the daemon) reaps the task; the next pass takes what it left
@@ -257,7 +263,7 @@ func (r *Runner) reapRun(run *Run, why string) {
 		}
 		done()
 	}
-	if r.inDaemon && len(found) > 0 {
+	if r.inDaemon && len(found) > 0 && !attempt {
 		r.reapWG.Add(1)
 		go func() { defer r.reapWG.Done(); finish() }()
 		return
@@ -268,16 +274,23 @@ func (r *Runner) reapRun(run *Run, why string) {
 // reapAttempt reaps every round of the earlier attempt old before a new attempt of the task starts. The new attempt
 // starts at round 1 again in the same worktree, so once it runs, its markers and the old attempt's leftovers (a group
 // line or process of round 3, or of round 1) could no longer be told apart. A held or owner-blocked old run is over
-// too: the new attempt replaces it.
+// too: the new attempt replaces it. It waits for a reap of the task in flight and for the grace, so the old processes
+// are gone when it returns.
 func (r *Runner) reapAttempt(old *Run) {
-	if old == nil || old.Task == "" || !reapable(old) {
+	if old == nil || old.Task == "" || Active(old.State) {
 		return
 	}
 	cp := *old
 	cp.State, cp.FailReason = Cancelled, ""
 	cp.Round = 1 << 30 // above every recorded round: none is put back, the worktree scan takes every round
-	r.reapRun(&cp, "new attempt")
+	r.reapRun(&cp, reapNewAttempt)
 }
+
+const reapNewAttempt = "new attempt"
+
+// reapWaitMax bounds how long a new attempt waits for a reap of its task in flight in this process: the longest grace
+// and its scans.
+const reapWaitMax = 150 * time.Second
 
 // putBackLate records again the lines written to the taken file after its first size bytes were read: their groups
 // were not reaped by this take, so the next reap of the task takes them.
@@ -485,12 +498,16 @@ const reapPoll = 250 * time.Millisecond
 
 // lockReap takes the task's reap lock (procs/<task>.lock), so two processes never reap one task at once. It returns
 // false when another process holds it. The returned func releases it.
-func lockReap(dir, task string) (func(), bool) {
+func lockReap(dir, task string, wait bool) (func(), bool) {
 	f, err := os.OpenFile(filepath.Join(dir, task+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, false
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	how := syscall.LOCK_EX | syscall.LOCK_NB
+	if wait { // another process's reap holds it at most for its grace and scans
+		how = syscall.LOCK_EX
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		_ = f.Close()
 		return nil, false
 	}

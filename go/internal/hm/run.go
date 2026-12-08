@@ -377,6 +377,9 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: memory: %d MB available, floor %d MB, and no session machine took it (%s)", ErrRefused, caps.MemMB,
 			caps.MemMin, strings.Join(pl.Skipped, "; "))
 	}
+	// every refusal is past: the old attempt's processes go before the new attempt, whose rounds start at 1 again,
+	// starts anything, and before its files in the clone are cleared
+	r.reapAttempt(old)
 	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
 	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
 	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
@@ -405,8 +408,6 @@ func (r *Runner) Start(id string) error {
 			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
 		}
 	}
-	// every refusal is past: before the new attempt, whose rounds start at 1 again, starts anything, the old one's go
-	r.reapAttempt(old)
 	if err := r.saveStarted(run, t); err != nil {
 		return err
 	}
