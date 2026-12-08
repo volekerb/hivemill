@@ -9,8 +9,8 @@ import (
 )
 
 // Scope is the set of files a task declares it may touch. It is read from two places the specs already use:
-//   - a scope criterion, a cmd: proof `git diff --name-only ... | grep -v[xE] '<allowed>' => empty` (allow-list), or
-//     `... | grep -E '<forbidden>' => empty` (deny-list);
+//   - a scope criterion, a cmd: proof `git diff --name-only ... | grep -v[xE] '<allowed>' => exit 1` (allow-list), or
+//     `... | grep -E '<forbidden>' => exit 1` (deny-list); an older `=> empty` reads the same;
 //   - the spec's `FILES:` line, a prose list of paths, globs and directories.
 //
 // A file is out of scope when it matches a deny pattern, when allow patterns exist and it matches none, or when a
@@ -39,7 +39,7 @@ var (
 func DeclaredScope(t *Task) Scope {
 	var s Scope
 	for _, c := range Criteria(t.Acceptance) {
-		if c.Kind != "cmd" || !strings.Contains(c.Proof, "git diff --name-only") || !emptyExpect(c.Expect) {
+		if c.Kind != "cmd" || !strings.Contains(c.Proof, "git diff --name-only") || !noMatchExpect(c.Expect) {
 			continue
 		}
 		i := strings.Index(c.Proof, "git diff --name-only")
@@ -90,7 +90,11 @@ func DeclaredScope(t *Task) Scope {
 	return s
 }
 
-func emptyExpect(e string) bool {
+// noMatchExpect reports an expectation that the last grep matched nothing: exit 1, or no output.
+func noMatchExpect(e string) bool {
+	if m := exitRe.FindStringSubmatch(strings.TrimSpace(e)); m != nil {
+		return m[1] == "1"
+	}
 	switch strings.ToLower(strings.TrimSpace(e)) {
 	case "empty", "no output", "nothing":
 		return true
