@@ -1,5 +1,7 @@
 # ADR 0007: Hivemill Kit: standalone skills (marketplace + npx), three levels, evals and a catalog
 
+> Historical record: written while the old Python factory existed. That code has since been removed ([old-chain-deletion-map.md](../old-chain-deletion-map.md)).
+
 ## Status
 
 Proposed, 2026-11-17. Goal: G-059. Task: T-1658. It becomes Accepted only with the owner's approving message id recorded here. Accepting this ADR also accepts the Node ESM exception in section D (the npx front end), the same kind of exception ADR 0004 made for the iOS release script.
@@ -8,7 +10,7 @@ Proposed, 2026-11-17. Goal: G-059. Task: T-1658. It becomes Accepted only with t
 
 Owner, 2026-11-17: Hivemill must install properly in 1-2 commands, and its pieces must be shareable with people who have no server: "modularize my setup ... provide skills for each piece like: pipeline for coding with review, skill for monitoring resources, skill and plugin for herdr core to get same dashboard with a wizard to configure it with claude, skill for clean up resources ... each piece ... as a skill with a go script provided and commands so people can download it and use it through npx", with evals, more skills later, and a website (hivemill.dev) with free open-source things and a consulting contact.
 
-Today every factory piece reads or writes the factory DB (db/factory.db) through bin/factory or go/internal/factorydb. Only one piece is already standalone: the iOS TestFlight release skill (plugins/hivemill/skills/ios-testflight-release, ADR 0004). The marketplace (.claude-plugin/marketplace.json) lists one plugin, `hivemill`, whose setup skill runs a sha256-pinned installer shim (plugins/hivemill/scripts/install -> hivemill-install release asset).
+Today every factory piece reads or writes the factory DB (db/factory.db) through the old CLI or go/internal/factorydb. Only one piece is already standalone: the iOS TestFlight release skill (plugins/hivemill/skills/ios-testflight-release, ADR 0004). The marketplace (.claude-plugin/marketplace.json) lists one plugin, `hivemill`, whose setup skill runs a sha256-pinned installer shim (plugins/hivemill/scripts/install -> hivemill-install release asset).
 
 Measured on origin/main 5e981a0b8 with `go list -deps`: go/internal/gate, herdr, install, prflow, guard, holdexpiry and lanecheck import neither go/internal/factorydb nor modernc.org/sqlite. go/internal/skilleval does. So the resource gate, the herdr client and the guard can be reused by standalone binaries as they are.
 
@@ -22,7 +24,7 @@ Ranked by value x shareability (H=3, M=2, L=1). "DB today" = needs the factory D
 
 | # | Piece | Where today | Value | Share | DB today | Standalone needs | Level |
 |---|---|---|---|---|---|---|---|
-| 1 | Review pipeline: coder -> reviewer -> QA -> judge merge gate | roles/coder.md, reviewer.md, qa.md, judge.md; `factory verdict`/`factory judge` in bin/factory_cli.py | H | H | yes (tasks, verdicts) | verdicts as marked PR comments at a head SHA; `hm-review gate` decides from gh data | SOLO (skill 1) |
+| 1 | Review pipeline: coder -> reviewer -> QA -> judge merge gate | roles/coder.md, reviewer.md, qa.md, judge.md; `factory verdict`/`factory judge` in old-cli.py | H | H | yes (tasks, verdicts) | verdicts as marked PR comments at a head SHA; `hm-review gate` decides from gh data | SOLO (skill 1) |
 | 2 | Resource monitor + spawn gate | go/internal/gate (Decide is pure), `factory res` | H | H | yes (config table, agents rows) | JSON config; live agents counted from the host process scan | HOMELAB (skill 2) |
 | 3 | Herdr dashboard + setup wizard | plugins/hivemill/herdr-app (JS mod), go/internal/install/herdrapp.go | H | H | yes (reads factory serve /api) | `hm-dash snapshot` from herdr + host readers; wizard writes a validated config | HOMELAB (skill 3) |
 | 4 | Worker guard hook | roles/hooks/worker-guard.py, go/cmd/worker-guard, go/internal/guard | H | H | partly (guard export) | static rules file instead of the export | SOLO (next) |
@@ -40,8 +42,8 @@ Ranked by value x shareability (H=3, M=2, L=1). "DB today" = needs the factory D
 | 16 | Skill eval harness | scout/skilleval.py, go/internal/skilleval, skilleval/ | M | L | yes | used internally for model evals only | FULL (internal) |
 | 17 | Scout (third-party skill triage) | scout/*.py | M | L | yes | Linux namespaces sandbox | FULL |
 | 18 | Sandbox (nsbox, workerbox, testbox) | scout/nsbox.py, go/internal/sandbox | H | L | yes | Linux only, root setup | FULL |
-| 19 | Tick, staffing, lead/director/boss org | go/internal/tick, bin/factory_cli.py, roles/*.md | H | L | yes | is the factory | FULL |
-| 20 | Web UI (factory serve) | web/, bin/factory_cli.py | M | L | yes | is the factory | FULL |
+| 19 | Tick, staffing, lead/director/boss org | go/internal/tick, old-cli.py, roles/*.md | H | L | yes | is the factory | FULL |
+| 20 | Web UI (factory serve) | web/, old-cli.py | M | L | yes | is the factory | FULL |
 | 21 | Retro (daily rejection report) | go/internal/retro | L | L | yes | is the factory | FULL |
 | 22 | CI tools (risk tier, test-count gate, shard, affected, changelog, scrub) | ci/*, go/cmd/ci-* | M | L | mostly no | factory-repo specific | FULL (internal) |
 | 23 | macOS port tools, demo/film tools | go/cmd/macbox-setup, macos-facts, film-render, ci/demo_* | L | L | no | internal | FULL (internal) |
