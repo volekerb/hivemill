@@ -2,6 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,5 +132,122 @@ func TestBossOwnerWordsBoundToCommand(t *testing.T) {
 	c.run(`{"session_id":"sid-1","prompt":"set max_seven_day_pct to 90"}`, "boss", "hook")
 	if code, _, errs := c.run("", "config", "max_seven_day_pct", "90", "--owner-words", "set max_seven_day_pct to 90"); code != 0 {
 		t.Fatalf("config on the owner's words: %d %s", code, errs)
+	}
+}
+
+// gateRetryFixture is a factory with T-0001 held on a timed-out local gate at an open PR's head, a boss agent and the
+// owner's words typed in the boss pane. It returns the cli, the db and the run state of T-0001.
+func gateRetryFixture(t *testing.T, ownerSaid ...string) (cli, *sql.DB, func() string) {
+	t.Helper()
+	c, home := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "gate retry fixture")
+	c.ok("task", "add", "--goal", "G-001", "--title", "gate retry fixture", "--spec", "s", "--acceptance", "1. works - cmd:true => exit 0")
+	c.ok("task", "add", "--goal", "G-001", "--title", "another task", "--spec", "s", "--acceptance", "1. works - cmd:true => exit 0")
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, role := range []string{"boss", "planner"} {
+		if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES(?,?,'live')", role, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := strings.Repeat("a", 40)
+	held := `{"Task":"T-0001","Project":"www","State":"held","PRURL":"https://github.com/zz-test/www/pull/1","LocalCI":{"head":"` + head + `","rc":124,"tail":"","timed_out":true}}`
+	if _, err := db.Exec("INSERT INTO hm_runs(task,state,data,updated) VALUES('T-0001','held',?,'now')", held); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	gh := "#!/bin/sh\n[ \"$1 $2\" = 'pr view' ] || exit 99\nprintf '{\"number\":1,\"state\":\"OPEN\",\"headRefOid\":\"" + head + "\"}\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FACTORY_AGENT", "boss")
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	for _, said := range ownerSaid {
+		in, _ := json.Marshal(map[string]string{"session_id": "sid-1", "hook_event_name": "UserPromptSubmit", "prompt": said})
+		if code, out, _ := c.run(string(in), "boss", "hook"); code != 0 || !strings.Contains(out, "additionalContext") {
+			t.Fatalf("boss hook: %d %s", code, out)
+		}
+	}
+	state := func() string {
+		var v string
+		_ = db.QueryRow("SELECT state FROM hm_runs WHERE task='T-0001'").Scan(&v)
+		return v
+	}
+	reset := func() {
+		if _, err := db.Exec("UPDATE hm_runs SET state='held', data=? WHERE task='T-0001'", held); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(reset)
+	return c, db, func() string {
+		s := state()
+		if s == "gated" {
+			reset()
+		}
+		return s
+	}
+}
+
+func TestBossGateRetryWithOwnerWords(t *testing.T) {
+	c, db, take := gateRetryFixture(t, "OK, gate retry T-0001", "please retry the gate of t-0001.")
+	for _, words := range []string{"gate retry T-0001", "please retry the gate of t-0001."} {
+		if code, _, errs := c.run("", "gate", "retry", "t-0001", "--owner-words", words); code != 0 {
+			t.Fatalf("boss gate retry on %q: %d %s", words, code, errs)
+		}
+		var status string
+		if err := db.QueryRow("SELECT status FROM tasks WHERE id='T-0001'").Scan(&status); err != nil || status != "in_review" {
+			t.Fatalf("on %q the task is %q: %v", words, status, err)
+		}
+		if s := take(); s != "gated" {
+			t.Fatalf("on %q the gate was not retried: %s", words, s)
+		}
+	}
+}
+
+func TestBossGateRetryNeedsOwnerWords(t *testing.T) {
+	c, _, take := gateRetryFixture(t, "gate retry T-0001")
+	if code, _, errs := c.run("", "gate", "retry", "T-0001"); code != 3 || !strings.Contains(errs, "gate retry T-0001 is the owner's") {
+		t.Fatalf("boss gate retry without the owner's words: %d %s", code, errs)
+	}
+	if code, _, errs := c.run("", "gate", "retry", "T-0001", "--owner-words", "retry the gate of T-0001 now"); code != 3 || !strings.Contains(errs, "not in what the owner typed") {
+		t.Fatalf("boss gate retry on words the owner never typed: %d %s", code, errs)
+	}
+	if s := take(); s != "held" {
+		t.Fatalf("a refused retry changed the run: %s", s)
+	}
+}
+
+func TestBossGateRetryWordsNameTask(t *testing.T) {
+	c, _, take := gateRetryFixture(t, "gate retry T-0002", "gate retry T-00012", "look at the gate of T-0001", "the gate of T-0001 timed out, retry T-0002")
+	for _, words := range []string{"gate retry T-0002", "gate retry T-00012", "look at the gate of T-0001", "the gate of T-0001 timed out, retry T-0002"} {
+		if code, _, errs := c.run("", "gate", "retry", "T-0001", "--owner-words", words); code != 3 || !strings.Contains(errs, "do not ask for this command") {
+			t.Fatalf("boss gate retry of T-0001 on %q: %d %s", words, code, errs)
+		}
+	}
+	if s := take(); s != "held" {
+		t.Fatalf("a refused retry changed the run: %s", s)
+	}
+	for _, c := range []struct {
+		id, words string
+		ok        bool
+	}{
+		{"T-0001", "gate retry T-0001", true},
+		{"T-0001", "retry the gate of T-0001", true},
+		{"t-0001", "Gate retry t-0001.", true},
+		{"T-0001", "gate retry T-0002", false},
+		{"T-0001", "gate retry T-00012", false},
+		{"T-0001", "gate retry XT-0001", false},
+		{"T-0001", "gate retry T-0001 and T-0002", false},
+		{"T-0001", "gate retry", false},
+		{"T-0001", "what happened to the gate of T-0001?", false},
+	} {
+		if got := ownerWordsFit([]string{"gate", "retry", c.id}, c.words) == ""; got != c.ok {
+			t.Errorf("gate retry %s on %q: fits %v, want %v", c.id, c.words, got, c.ok)
+		}
 	}
 }

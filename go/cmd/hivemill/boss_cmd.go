@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, gate retry of a task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -111,6 +111,10 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
 			return "config " + args[1]
 		}
+	case "gate":
+		if len(args) > 2 && args[1] == "retry" {
+			return "gate retry " + strings.ToUpper(args[2])
+		}
 	case "merge":
 		if len(args) >= 2 && !(len(args) >= 3 && args[2] == "--dry-run") {
 			return "merge " + strings.ToUpper(args[1])
@@ -124,6 +128,7 @@ var (
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
+	taskWordsRe    = regexp.MustCompile(`(?i)(^|[^\w-])(T-\d+)($|[^\w-])`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 	// the required checks are only changed on words that ask for this change, not a complaint about them: a verb that
 	// opens a clause ("clear the required checks of app", "OK, add ..."), never one used as a noun or an adjective
@@ -176,6 +181,14 @@ func ownerWordsFit(args []string, words string) string {
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
 	case "merge":
 		ok = mergeWordsRe.MatchString(words)
+	case "gate":
+		// the words name this exact task ("T-12" is not in "T-123"), no other task, and ask for a retry
+		ok = len(args) > 2 && requeueWordsRe.MatchString(words)
+		named := taskWordsRe.FindAllStringSubmatch(words, -1)
+		for _, m := range named {
+			ok = ok && strings.EqualFold(m[2], args[2])
+		}
+		ok = ok && len(named) > 0
 	}
 	if ok {
 		return ""

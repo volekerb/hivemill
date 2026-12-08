@@ -301,7 +301,9 @@ const pushAndStop = "push and stop; the runner watches CI"
 
 // RetryGate retries only the gate after owner repair, without starting a coding session.
 func (r *Runner) RetryGate(id string) error {
-	if r.Env.Actor != "" && r.Env.Actor != "owner" {
+	// The boss acts here only on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA).
+	boss := r.OwnerWordsSHA != "" && r.Store.AgentRole(r.Env.Actor) == BossName
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss {
 		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
 	}
 	l := r.lock(id, false)
