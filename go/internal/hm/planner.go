@@ -1301,7 +1301,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		}
 		repair := "Repair the gate infrastructure, then run hivemill gate retry for this task to test the same head without a coding session."
 		if c.baseline() {
-			repair = "No coding session can fix this head: " + baselineWayOut + ". Run hivemill gate retry for this task once main passes, to test the same head without a coding session."
+			repair = "No coding session can fix this head: " + baselineWayOut + ". Run hivemill gate retry for this task once main passes; if the head still fails then, the gate sends it to a coding session as an ordinary failure."
 		}
 		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
 			x.Task, why, pr, repair, tail)

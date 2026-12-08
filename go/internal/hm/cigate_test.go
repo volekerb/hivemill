@@ -349,7 +349,8 @@ func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.gateRC = 76
-	f.gateOut = "--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestOther/sub (0.00s)\n" +
+	f.gateOut = "--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestOther/sub (0.00s)\n" + baselineMark + " 0123456789ab\n" +
+		"--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestOther/sub (0.00s)\n--- FAIL: TestOnlyOnMain (0.00s)\n" +
 		"gate: same named tests fail on main; no coder repair round\n"
 	f.r.gated(f.run)
 	if f.run.State != Held {
@@ -360,6 +361,9 @@ func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 		if !strings.Contains(f.run.MergeHold, name) {
 			t.Errorf("hold reason %q lacks %q", f.run.MergeHold, name)
 		}
+	}
+	if strings.Contains(f.run.MergeHold, "TestOnlyOnMain") {
+		t.Errorf("hold reason names a test the head passes: %q", f.run.MergeHold)
 	}
 	if strings.Count(f.run.MergeHold, "TestMainBroken") != 1 {
 		t.Errorf("hold reason repeats a test name: %q", f.run.MergeHold)
@@ -380,6 +384,9 @@ func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 	// a log without test names still reads as a baseline failure
 	if got := baselineBlocked("no test names here"); got != baselineFails {
 		t.Errorf("baseline without names: %q", got)
+	}
+	if got := baselineBlocked("--- FAIL: ghp_notatest\n"); got != baselineFails {
+		t.Errorf("a non-test name reached the hold: %q", got)
 	}
 }
 

@@ -42,17 +42,38 @@ const baselineFails = "main baseline fails the same tests"
 // baselineWayOut is how a baseline hold ends: main is fixed elsewhere, and the gate of this same head runs again.
 const baselineWayOut = "main fails the same tests: fix main in its own task, then gate retry once (the gate fetches the new main)"
 
-// failedTestRe finds a failing test's name in go test output.
-var failedTestRe = regexp.MustCompile(`--- FAIL: (\S+)`)
+// failedTestRe finds a failing test's name in go test output; only a test name's own characters are taken.
+var failedTestRe = regexp.MustCompile(`--- FAIL: ((?:Test|Example|Fuzz)[\w/.+=-]*)`)
 
-// baselineBlocked is the Blocked text of a baseline failure: it names the failing tests the gate log shows (at most 10).
-func baselineBlocked(log string) string {
+// baselineMark starts the main run in the gate log (ci-go-baseline): failures before it are the head's.
+const baselineMark = "gate: checking failing packages on main"
+
+func failedTests(log string) []string {
 	var names []string
 	seen := map[string]bool{}
 	for _, m := range failedTestRe.FindAllStringSubmatch(log, -1) {
 		if !seen[m[1]] {
 			seen[m[1]] = true
 			names = append(names, m[1])
+		}
+	}
+	return names
+}
+
+// baselineBlocked is the Blocked text of a baseline failure: it names the tests that fail on the head and on main alike
+// (at most 10), read from the scrubbed gate log.
+func baselineBlocked(log string) string {
+	names := failedTests(log)
+	if head, main, ok := strings.Cut(log, baselineMark); ok {
+		onMain := map[string]bool{}
+		for _, n := range failedTests(main) {
+			onMain[n] = true
+		}
+		names = nil
+		for _, n := range failedTests(head) {
+			if onMain[n] {
+				names = append(names, n)
+			}
 		}
 	}
 	if len(names) == 0 {
