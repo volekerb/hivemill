@@ -3,7 +3,7 @@
 {{define "board"}}{{with .BoardPg}}
 <div class="bwrap{{if $.Panel}} has-panel{{end}}">
 <div class="bmain">
-<div class="phead"><p class="summary">{{boardLine .}}</p>
+<div class="phead"><p class="summary">{{boardLine . $.Waiting}}</p>
 <div class="acts">{{if $.BoardAll}}<a class="btn" href="{{$.Q "/board"}}">Fold empty stages</a>{{else}}<a class="btn" href="{{$.Q "/board" "view" "all"}}">Show all stages</a>{{end}}</div></div>
 <div class="board{{if not $.BoardAll}} compact{{end}}" tabindex="0" role="region" aria-label="task board">
 {{range $c := $.BoardColumns}}<section class="col{{if not .Groups}} is-empty{{end}}" aria-labelledby="col-{{.ID}}">

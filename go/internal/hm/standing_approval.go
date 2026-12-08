@@ -1,9 +1,12 @@
 package hm
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -95,6 +98,7 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		return StandingApproval{}, fmt.Errorf("%w: %s is %s", ErrRefused, goal, status)
 	}
 	var ids []string
+	snaps := map[string]string{} // task id: standingDigest of the task the owner approves
 	for _, id := range tasks {
 		id = strings.ToUpper(strings.TrimSpace(id))
 		if id == "" || slices.Contains(ids, id) {
@@ -116,6 +120,11 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		if taskStatus == "done" || taskStatus == "cancelled" {
 			return StandingApproval{}, fmt.Errorf("%w: %s is %s: a standing approval covers planned work", ErrRefused, id, taskStatus)
 		}
+		t, err := s.Task(id)
+		if err != nil {
+			return StandingApproval{}, err
+		}
+		snaps[id] = standingDigest(t)
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
@@ -157,6 +166,14 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 	}
 	if sa.ID, err = res.LastInsertId(); err != nil {
 		return StandingApproval{}, err
+	}
+	if _, err := tx.Exec(standingSnapshotSchema); err != nil {
+		return StandingApproval{}, err
+	}
+	for _, id := range sa.Tasks {
+		if _, err := tx.Exec(`INSERT INTO hm_standing_snapshots(approval,task,digest) VALUES(?,?,?)`, sa.ID, id, snaps[id]); err != nil {
+			return StandingApproval{}, err
+		}
 	}
 	detail := fmt.Sprintf("standing approval #%d %s by %s: %q", sa.ID, strings.Join(sa.Tasks, ","), sa.By, sa.OwnerWords)
 	if _, err := tx.Exec("INSERT INTO events(ts,actor,entity,entity_id,action,detail) VALUES(?,?,'goal',?,'standing-approval',?)",
@@ -228,4 +245,81 @@ func (s *SQLite) StandingApprovalFor(taskID string) (*StandingApproval, error) {
 		return nil, err
 	}
 	return &sa, nil
+}
+
+// standingCovers returns the standing approval that lets a T3 tier hold of task t merge, or nil when none does. It
+// covers the tier hold only, never a T3 hard limit (Check still runs) and never a release: the task is on the owner's
+// list, the judge said MERGE on head (verdict "pass"), the task's spec has a FILES: line, every file of the PR's own
+// diff against its merge base (files, non-empty) is named on it and inside the spec's whole declared scope, and the
+// task does not ask for a release ("release build N" stays the owner's own words).
+func (r *Runner) standingCovers(t *Task, verdict string, files []string) *StandingApproval {
+	if t == nil || verdict != "pass" || len(files) == 0 {
+		return nil
+	}
+	if t.Kind == KindRelease || releaseOf(t.Title) != "" || releaseOf(t.Spec) != "" || releaseOf(t.Acceptance) != "" {
+		return nil
+	}
+	sc := DeclaredScope(t)
+	if len(sc.Files) == 0 || len(sc.Bad) > 0 || len(sc.OutOfScope(files)) > 0 {
+		return nil
+	}
+	for _, f := range files {
+		if !slices.ContainsFunc(sc.Files, func(e string) bool { return standingFileMatch(f, e) }) {
+			return nil
+		}
+	}
+	s, err := r.sq()
+	if err != nil {
+		return nil
+	}
+	sa, err := s.StandingApprovalFor(t.ID)
+	if err != nil || sa == nil {
+		return nil // an unreadable record holds the run for the owner
+	}
+	// the owner approved the task as it read then: a title, spec, acceptance or kind changed since (hivemill task
+	// update), or a record without a snapshot, is the owner's to look at again
+	var digest string
+	if err := s.db.QueryRow(`SELECT digest FROM hm_standing_snapshots WHERE approval=? AND task=?`, sa.ID, t.ID).Scan(&digest); err != nil || digest != standingDigest(t) {
+		return nil
+	}
+	return sa
+}
+
+// standingSnapshotSchema holds what each task of a standing approval read when the owner approved it.
+const standingSnapshotSchema = `CREATE TABLE IF NOT EXISTS hm_standing_snapshots (approval INTEGER NOT NULL, task TEXT NOT NULL,
+  digest TEXT NOT NULL, PRIMARY KEY(approval, task))`
+
+// standingDigest is the hash of what the owner approves of a task: its title, spec, acceptance and kind.
+func standingDigest(t *Task) string {
+	h := sha256.New()
+	for _, f := range []string{t.Title, t.Spec, t.Acceptance, t.Kind} {
+		fmt.Fprintf(h, "%d:%s\x00", len(f), f)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// standingFileMatch is the strict FILES: match a standing approval needs: the entry is the path, or a glob whose `*`, `?`
+// and `[...]` never cross a `/` (path.Match). A bare directory entry covers nothing, so the owner's approval never
+// reaches further than the files and single-level globs the spec names.
+func standingFileMatch(file, entry string) bool {
+	if file == entry {
+		return true
+	}
+	ok, err := path.Match(entry, file)
+	return ok && err == nil
+}
+
+// standingApproved records that a standing approval lets the T3 run merge at head: the task event and run.approved
+// name the record and quote the owner's words, and the owner is told it is cleared to merge, like other approvals.
+// Once per head. The alert says "cleared", not "merged": the merge itself may fail or be confirmed on a later pass.
+func (r *Runner) standingApproved(run *Run, head string, sa *StandingApproval) {
+	detail := fmt.Sprintf("T3 tier hold approved by standing approval #%d (%s, %s) at %.12s: %q", sa.ID, sa.Goal, sa.By, head, sa.OwnerWords)
+	if r.Store.LastEvent(run.Task, "run-approved") == detail {
+		return
+	}
+	_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", detail)
+	_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "standing_approval": sa.ID,
+		"goal": sa.Goal, "by": sa.By, "owner_words": sa.OwnerWords, "why": "standing approval: judge MERGE, diff inside FILES"}})
+	r.ownerAlert("hivemill-standing-approval", fmt.Sprintf("%s is cleared to merge under your standing approval #%d of %s (%q): judge MERGE at %.12s, diff inside FILES; merging now. PR %s",
+		run.Task, sa.ID, sa.Goal, sa.OwnerWords, head, run.PRURL))
 }
