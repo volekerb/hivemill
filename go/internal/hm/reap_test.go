@@ -3,6 +3,7 @@ package hm
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-// fakeProc is a sleep child of the test; done closes when it has ended.
+// fakeProc is a child of the test; done closes when it has ended.
 type fakeProc struct {
 	cmd  *exec.Cmd
 	done chan struct{}
@@ -19,8 +20,14 @@ type fakeProc struct {
 
 func startFake(t *testing.T, dir string, attr *syscall.SysProcAttr, env []string) *fakeProc {
 	t.Helper()
-	cmd := exec.Command("sleep", "300")
-	cmd.Dir, cmd.SysProcAttr, cmd.Env = dir, attr, env
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Platform sleep binaries can hide their environment on macOS. A Go helper
+	// keeps the marker observable, so the test exercises cleanup, not refusal.
+	cmd := exec.Command(exe, "-test.run=^TestReapProcessHelper$")
+	cmd.Dir, cmd.SysProcAttr, cmd.Env = dir, attr, append(append([]string{}, env...), "HIVEMILL_REAP_TEST_HELPER=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +35,20 @@ func startFake(t *testing.T, dir string, attr *syscall.SysProcAttr, env []string
 	go func() { _ = cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill(); <-p.done })
 	return p
+}
+
+func TestReapProcessHelper(t *testing.T) {
+	if os.Getenv("HIVEMILL_REAP_TEST_HELPER") != "1" {
+		return
+	}
+	if ready := os.Getenv("HIVEMILL_REAP_IGNORE_TERM_READY"); ready != "" {
+		signal.Ignore(syscall.SIGTERM)
+		if err := os.WriteFile(ready, []byte("ready"), 0600); err != nil {
+			os.Exit(1)
+		}
+	}
+	time.Sleep(300 * time.Second)
+	os.Exit(0)
 }
 
 func (p *fakeProc) ended(wait time.Duration) bool {
@@ -184,7 +205,12 @@ func TestReapProofLeftoverRecordedByRun(t *testing.T) {
 }
 
 func startLeftover(r *Runner, x *Run) (int, string, string) {
-	return run(10*time.Second, "", "", r.markEnv(x, os.Environ()), "sh", "-c", "sleep 300 >/dev/null 2>&1 </dev/null & echo $!")
+	exe, err := os.Executable()
+	if err != nil {
+		return 1, "", err.Error()
+	}
+	env := append(r.markEnv(x, os.Environ()), "HIVEMILL_REAP_TEST_HELPER=1")
+	return run(10*time.Second, "", "", env, "sh", "-c", `"$1" -test.run=^TestReapProcessHelper$ >/dev/null 2>&1 </dev/null & echo $!`, "reap-helper", exe)
 }
 
 func TestReapMarkEnvReplacesInherited(t *testing.T) {
@@ -210,15 +236,10 @@ func TestReapDaemonGraceInBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.inDaemon = true
-	cmd := exec.Command("sh", "-c", `trap "" TERM; exec sleep 300`)
-	cmd.SysProcAttr, cmd.Env = &syscall.SysProcAttr{Setpgid: true}, marked("T-0001")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stubborn := &fakeProc{cmd: cmd, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(stubborn.done) }()
-	t.Cleanup(func() { _ = cmd.Process.Kill(); <-stubborn.done })
-	time.Sleep(100 * time.Millisecond) // the trap is set before sleep runs
+	ready := filepath.Join(t.TempDir(), "ready")
+	stubborn := startFake(t, t.TempDir(), &syscall.SysProcAttr{Setpgid: true}, append(marked("T-0001"), "HIVEMILL_REAP_IGNORE_TERM_READY="+ready))
+	cmd := stubborn.cmd
+	waitFor(t, "helper ignores SIGTERM", func() bool { _, err := os.Stat(ready); return err == nil })
 	_ = os.MkdirAll(r.procDir(), 0o700)
 	_ = recordGroup(r.procFile("T-0001"), cmd.Process.Pid, "T-0001/1")
 	start := time.Now()
