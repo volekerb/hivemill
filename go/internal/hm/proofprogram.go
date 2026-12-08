@@ -59,8 +59,12 @@ func unresolvedProgram(command, repo string) string {
 			return "" // arithmetic, a function definition or a leading redirect
 		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&") == "":
 		case assignRe.MatchString(w):
-			if strings.ContainsAny(w, "`") || strings.Contains(w, "${") || strings.HasSuffix(w, "$") && strings.HasPrefix(next, "(") {
-				return "" // VAR=$(...), `...` or ${...}: the substitution's words are not the program
+			if strings.ContainsAny(w, "`") || strings.Contains(w, "${") ||
+				(strings.HasSuffix(w, "$") || strings.HasSuffix(w, "=")) && strings.HasPrefix(next, "(") {
+				return "" // VAR=$(...), `...`, ${...} or an array: their words are not the program
+			}
+			if strings.HasPrefix(w, "PATH=") || strings.HasPrefix(w, "PATH+=") {
+				return "" // the proof sets its own PATH, which only the shell can search
 			}
 		case strings.ContainsAny(w, "$`<>") || slices.Contains(shellWords, w):
 			return ""

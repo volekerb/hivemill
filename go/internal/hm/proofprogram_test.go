@@ -56,6 +56,8 @@ func TestLintAcceptsResolvableProof(t *testing.T) {
 		"(( 1 + 1 == 2 )) => exit 0",
 		"f() { true; }; f => exit 0",
 		"X=${Y:-a b} true => exit 0",
+		"arr=(one two); test ${#arr[@]} -eq 2 => exit 0",
+		"PATH=/opt/zz/bin zz-tool => exit 0",
 	} {
 		if p := ProofProgramProblems("1. x - cmd:"+proof, repo); len(p) != 0 {
 			t.Errorf("%q: %q", proof, p)
@@ -77,8 +79,10 @@ func TestScopeCriterionWithExitCode(t *testing.T) {
 			t.Errorf("%q: allow %v", expect, s.Allow)
 		}
 	}
-	negated := DeclaredScope(&Task{Acceptance: "1. x - cmd:! git diff --name-only origin/main | grep -q '^go/' => exit 1"})
-	if negated.Declared() {
-		t.Errorf("negated proof declares %v", negated.Sources)
+	for _, guard := range []string{"", "git diff --name-only origin/main >/dev/null && "} {
+		negated := DeclaredScope(&Task{Acceptance: "1. x - cmd:" + guard + "! git diff --name-only origin/main | grep -q '^go/' => exit 1"})
+		if negated.Declared() {
+			t.Errorf("negated proof declares %v", negated.Sources)
+		}
 	}
 }

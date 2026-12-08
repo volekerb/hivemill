@@ -43,6 +43,9 @@ func DeclaredScope(t *Task) Scope {
 			continue
 		}
 		i := strings.Index(c.Proof, "git diff --name-only")
+		if loc := grepRe.FindStringIndex(c.Proof[i:]); loc != nil {
+			i = strings.LastIndex(c.Proof[:i+loc[0]], "git diff --name-only") // the one feeding grep, not a guard before it
+		}
 		if strings.HasSuffix(strings.TrimRight(c.Proof[:i], " ({"), "!") {
 			continue // negated: the status means the opposite, so it declares nothing
 		}
