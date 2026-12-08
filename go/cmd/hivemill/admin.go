@@ -854,6 +854,11 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			if err != nil {
 				return fail(stderr, fmt.Errorf("--refile-of: %w", err))
 			}
+			if r.MayHavePR(old) {
+				if err := r.RefuseMergedPR(old); err != nil {
+					return fail(stderr, err)
+				}
+			}
 			if g, err := s.Goal(strings.ToUpper(*goal)); err == nil && g.Project != old.Project {
 				return fail(stderr, fmt.Errorf("%w: --refile-of %s is a task of another project", hm.ErrRefused, of))
 			}

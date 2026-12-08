@@ -242,13 +242,22 @@ func TestRunRepairKeepsAskAndPRUntilOwnerRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Env.Actor = "planner"
+	r.Tools.GH = func(_ string, args ...string) (int, string, string) { // retry first reads whether the PR merged
+		if len(args) < 2 || args[0] != "pr" || args[1] != "view" {
+			t.Fatalf("refused retry changed GitHub: %v", args)
+		}
+		return 0, `{"number":1,"state":"OPEN"}`, ""
+	}
 	if _, err := r.Retry(run.Task, ""); !errors.Is(err, ErrRefused) {
 		t.Fatal("planner retried repaired run", err)
 	}
 	r.Env.Actor = "owner"
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
-		if len(args) < 2 || args[0] != "pr" || args[1] != "list" {
+		if len(args) < 2 || args[0] != "pr" || (args[1] != "list" && args[1] != "view") {
 			t.Fatalf("owner retry changed GitHub: %v", args)
+		}
+		if args[1] == "view" {
+			return 0, `{"number":1,"state":"CLOSED"}`, ""
 		}
 		return 0, "CLOSED", ""
 	}

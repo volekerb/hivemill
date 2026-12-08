@@ -78,6 +78,38 @@ func stoppedOwnerHold(x *Run) bool {
 		(strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))))
 }
 
+// RefuseMergedPR refuses more work on a task whose PR already merged, also one merged outside the factory (L-060). The PR
+// is the one the run or task recorded, else the newest of the work branch. When gh cannot say, it only warns and the
+// caller's own checks decide.
+func (r *Runner) RefuseMergedPR(t *Task) error {
+	url := t.PRURL
+	if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval && run.PRURL != "" {
+		url = run.PRURL
+	}
+	warn := func(why string) {
+		r.printf("warning: %s: cannot check whether its PR merged: %s\n", t.ID, why)
+	}
+	if url == "" {
+		rc, out, errs := r.listPR(t.GHRepo, r.workBranch(t), "all")
+		if rc != 0 {
+			warn(fmt.Sprintf("gh pr list: exit %d: %s", rc, firstLine(errs)))
+			return nil
+		}
+		if url = strings.TrimSpace(out); !strings.HasPrefix(url, "https://") {
+			return nil
+		}
+	}
+	pr, err := PRView(r.Tools, url)
+	if err != nil {
+		warn(err.Error())
+		return nil
+	}
+	if pr.State == "MERGED" {
+		return fmt.Errorf("%w: PR #%d already merged: reconcile the task to done, do not retry", ErrRefused, pr.Number)
+	}
+	return nil
+}
+
 // Retry sets a failed task back to todo, or restarts a stopped run of a todo task, so the next pass starts it again on
 // its branch and PR. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
 // held run, a PR the owner closed, a failed run past retry_max retries, and criteria that fail the spec gate.
@@ -95,6 +127,9 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 
 	t, err := r.Store.Task(id)
 	if err != nil {
+		return "", err
+	}
+	if err := r.RefuseMergedPR(t); err != nil {
 		return "", err
 	}
 	if why := r.reservedWork(id); why != "" {
