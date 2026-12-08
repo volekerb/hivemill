@@ -23,8 +23,12 @@ run ends the runner signals the recorded process groups, and processes whose wor
 if they carry that marker (`reap.go:15-22`, `reap.go:176-276`). This is lifetime management, not confinement: a process
 that leaves both the recorded group and the clone, or drops the marker from its environment, is not found. **On a
 session machine this does not apply:** remote proofs and CI jobs are started without the marker
-(`proofrun.go:179-181`, `localjob.go:255-259`), and the worktree scan is skipped (`reap.go:182-184`). Their deadlines
-remain, but nothing looks for a background process they leave behind.
+(`proofrun.go:179-181`, `localjob.go:255-259`), and the worktree scan is skipped (`reap.go:182-184`), so nothing looks
+for a background process they leave behind. Not every deadline reaches that machine either. Queued CI jobs are killed
+there (`localjob.go:359-370`), shared-home proofs run under `timeout` where it exists (`proofrun.go:30-37`) and
+base-commit re-runs under a bounded helper (`boundedproof.go:22-29`). On a clone-mode machine the other proofs, the
+`gate_cmd` and `affected --run` have a deadline only on the ssh client (`clonemachine.go:173-179`), so a hung command
+can keep running there.
 
 ### Task session
 
@@ -41,7 +45,8 @@ remain, but nothing looks for a background process they leave behind.
 The permission rules allow `go test` and `go run` (`roles/hivemill/task.json.in:130-147`). Either executes arbitrary
 code that the session wrote, and no permission rule or hook sees what that code does.
 
-The session environment shares `GOCACHE` and `GOTMPDIR` between all sessions (`session_env.go:17-23`).
+Sessions on the coordinator share `GOCACHE` and `GOTMPDIR`; for a session placed on another machine those variables
+are removed, so it uses that user's defaults (`session_env.go:17-41`).
 
 ### Judge session
 
@@ -64,7 +69,7 @@ The `test:` and `cmd:` proofs are re-run by the runner, not by a Claude session,
 | Filesystem and mounts | `bash -c` in the run clone, with the whole filesystem of that account | `gate.go:339-409` |
 | Credentials reachable | Local: the runner's environment minus `CLAUDE*`, `GH_TOKEN` and `GITHUB_TOKEN`, so other variables and agent sockets pass through, and all files stay readable | `gate.go:320-329`, `proofrun.go:173` |
 | Network egress | Unrestricted | no code limits it |
-| Process and resource limits | Time only: 15 minutes, 10 on a shared-home worker | `proofrun.go:15-21`, `proofrun.go:30-37` |
+| Process and resource limits | Time only: 15 minutes, 10 on a shared-home worker; see Cleanup for what reaches a remote machine | `proofrun.go:15-21`, `proofrun.go:30-37` |
 
 A proof can change machines. For a shared-home run, one that cannot run on its worker moves to another session machine
 or to the coordinator, and one cut at the 10-minute worker limit is run again on the coordinator
@@ -72,8 +77,9 @@ or to the coordinator, and one cut at the 10-minute worker limit is run again on
 
 ### Gate commands in the Stop hook
 
-When a session stops, the gate runs code from the run's clone on the run's machine. These are launch paths of their
-own, separate from the queued CI job below.
+When a session stops, the gate runs code from the run's clone: on the coordinator, or on the session machine for a
+clone-mode run (`clonemachine.go:151-156`). These are launch paths of their own, separate from the queued CI job
+below.
 
 | Command | When | Decided at |
 |---|---|---|
@@ -97,8 +103,8 @@ They have the identity, files and network of the proofs above, with a time limit
 
 This queued job is used only when the project's CI gate is `none`.
 
-**Remote gate over ssh.** A `gate_cmd` may be `ci/remote_gate.sh` ([local-gate.md](local-gate.md)). It runs in the
-clone on the coordinator side, connects to another host with an ssh file key, ships the tree and runs the tests there
+**Remote gate over ssh.** A `gate_cmd` may be `ci/remote_gate.sh` ([local-gate.md](local-gate.md)). It runs wherever
+the gate or job runs, so for a clone-mode run on the session machine, which then needs the key. It connects to another host with an ssh file key, ships the tree and runs the tests there
 as the ssh user, with no sandbox. It caps that run at 8 CPUs (`ci/remote_gate_driver.sh:139-142`). With
 `GATE_REMOTE_HOST=local` the tests run on the same machine. Either way the gate command needs network access and a
 credential, which a no-network, no-credential boundary around it would block.
@@ -165,10 +171,10 @@ the coordinator login held by worker machines, and the machine's memory, CPU and
 | T3 | Data leaves over the network | Yes | No network by default; a host-side proxy with an allowlist | Exfiltration through an allowed destination (model API, GitHub, package mirror) |
 | T4 | Escalation through a control socket or privileged group (`docker`, `sudo`, terminal socket, ssh agent) | Yes | Sockets not mounted; no setuid privilege inside | Kernel vulnerabilities |
 | T5 | Resource exhaustion starves the factory | Yes | cgroup memory, process and CPU limits; deadlines | Disk, unless the filesystem can bound it |
-| T6 | The run plants code that is later executed outside it: filters and other command settings in the clone's git config, hooks or `core.fsmonitor` where they are not overridden, poisoned build cache, settings files | Yes: the build cache is shared. The runner's local git disables hooks and `core.fsmonitor` (`go/internal/gitx/gitx.go:106-111`); its remote git disables only hooks (`clonemachine.go:158-165`); git started by gate scripts and proofs has neither override | The runner treats everything the run wrote as data: it never runs git there with the run's config, and caches are per run or read-only | Bugs in the parsers that read that data |
+| T6 | The run plants code that is later executed outside it: filters and other command settings in the clone's git config, hooks or `core.fsmonitor` where they are not overridden, poisoned build cache, settings files | Yes: the build cache is shared. The runner's local git disables hooks and `core.fsmonitor` (`go/internal/gitx/gitx.go:106-111`); its remote git (`clonemachine.go:158-165`) and the git for the base-commit checkout (`gate.go:434`, `gate.go:477`) disable only hooks; git started by gate scripts and proofs has neither override | The runner treats everything the run wrote as data: it never runs git there with the run's config, and caches are per run or read-only | Bugs in the parsers that read that data |
 | T7 | The task session influences its own judge through the shared clone | Yes | The judge gets a read-only view or a fresh checkout of the pushed commit | Content of the diff itself (prompt injection) |
 | T8 | A resumed, remote or unsupported run silently executes on the host | Yes (host is the only mode) | Isolation is recorded per attempt; "required" fails closed | An explicit, visible unsandboxed mode |
-| T9 | Processes survive the run | Partly: on the coordinator, marked processes are reaped at run end and one that sheds the group, directory or marker survives; on session machines, leftovers of proofs and CI are not looked for | Kill the whole cgroup | Nothing known |
+| T9 | Processes survive the run | Partly: on the coordinator, marked processes are reaped at run end and one that sheds the group, directory or marker survives; on session machines, leftovers of proofs and CI are not looked for, and some clone-mode commands outlive their deadline | Kill the whole cgroup | Nothing known |
 
 **Out of scope:** a hostile owner account, a compromised kernel or hardware, the model provider, and review quality
 (whether the judge accepts a bad change is not an isolation question).
@@ -261,13 +267,13 @@ are the existing drafts.
 | 4a | S4, T-2399 | Evidence written outside the boundary, keyed by task, attempt, commit, policy and instance | 3c, 3d |
 | 4b | S4 | Console shows start, stop, denials, timeouts, limit hits and cleanup; fix the `test_sandbox` note and retire the setting | 4a |
 | 4c | S4 | Redaction and retention for boundary logs; replay with synthetic inputs | 4a |
-| 5a | S5, T-2400 | Completion, cancel and timeout kill the whole cgroup | 3d, 3e |
+| 5a | S5, T-2400 | Completion, cancel and timeout kill the whole cgroup, with the deadline enforced on the machine that runs it | 3d, 3e |
 | 5b | S5 | Ownership record per instance; idempotent removal of only owned scratch, mounts and temporary credentials | 5a |
 | 5c | S5 | After a restart or a lost worker, find and clean orphans, keeping logs and unmerged work | 5b |
 | 6a | S6, T-2401 | Each machine reports its capabilities; neither placement nor a proof fallback puts required work on one that lacks them | 1e, 5c |
 | 6b | S6 | The Linux backend on remote clone-mode machines, with broker and proxy reachable from there | 3d, 6a |
 | 6c | S6 | macOS route: required work goes to a Linux worker or is refused with the reason | 6a, 6b |
-| 6d | S6 | Remote gate under required isolation: the transport runs outside the boundary, the tests inside the backend on the gate host | 6b |
+| 6d | S6 | Remote gate under required isolation: the transport runs outside the boundary (on a clone-mode machine too), the tests inside the backend on the gate host | 6b |
 | 7a | S7, T-2403 | Boundary canaries with disposable fixtures and canary credentials (T1 to T9) | 3e, 4a, 5c, 6c, 6d |
 | 7b | S7 | Measure start time, task wall time, CI and merge turnaround, resource use and cleanup residue | 7a |
 | 7c | S7 | Opt-in per project, then per worker; rollback holds required jobs instead of running them on the host | 7a |
