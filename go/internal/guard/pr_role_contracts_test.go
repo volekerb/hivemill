@@ -50,7 +50,7 @@ func TestPRDescriptionSkillContract(t *testing.T) {
 	if len(strings.Split(strings.TrimSuffix(text, "\n"), "\n")) > 60 {
 		t.Fatal("PR skill exceeds line budget")
 	}
-	requirePluginText(t, text, "## Summary", "## Why", "## Changes", "## Test evidence", "## Risk / rollback", "150-250 words", "## Gates", "factory verdict", "Co-Authored-By", "marketing tone", "last section of the body", "list only commands actually run, their exact arguments, and key output")
+	requirePluginText(t, text, "## Summary", "## Why", "## Changes", "## Test evidence", "## Risk / rollback", "150-250 words", "## Gates", "verdicts are not supported in hivemill", "Co-Authored-By", "marketing tone", "last section of the body", "list only commands actually run, their exact arguments, and key output")
 	absentPluginText(t, text, "🤖 Generated with [Claude Code](https://claude.com/claude-code)")
 }
 

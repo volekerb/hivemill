@@ -3,7 +3,7 @@ name: pre-pr-check
 description: Checks acceptance evidence, targeted tests and PR-body requirements before review. Use when preparing a PR, changing it after review, or completing a legacy coder handoff.
 ---
 
-Find defects before another review round. Native task sessions follow `roles/hivemill/task.md`: the runner owns the full project gate, CI watching and merge. Do not start a parallel watcher or use legacy `factory done` in that lane.
+Find defects before another review round. Native task sessions follow `roles/hivemill/task.md`: the runner owns the full project gate, CI watching and merge. Do not start a parallel watcher or use the legacy done call in that lane (not supported in hivemill: the task session pushes, opens its PR and stops).
 
 1. For every spec and acceptance item, record `N. <how met> - <command> -> <key output>` under `## Acceptance walk` inside a details block. Evidence must describe the current changes; fix an unmet item or report why it cannot be met.
 2. Measure the spec's numeric limits and include its required PR-body evidence. Follow `docs/pr-descriptions.md`: five sections, 150–250 words outside details, exact validation commands, risks and rollback.
