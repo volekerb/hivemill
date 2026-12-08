@@ -49,10 +49,28 @@ func TestTaskBudgetOverrideRequiresOwnerWords(t *testing.T) {
 	}
 	say("do not raise T-0001's budget to $25")
 	refused("whole latest message", "25", "--owner-words", ask)
+	say(ask + strings.Repeat(" ", 2000) + "no, wait")
+	refused("too long", "25", "--owner-words", ask)
+	const low = "raise T-0001's budget to $18" // not a raise: refused before the owner is told anything
+	say(low)
+	if code, _, errs := c.run("", "task", "budget", "T-0001", "18", "--owner-words", low); code != 1 || !strings.Contains(errs, "only raises") {
+		t.Fatal("not a raise", code, errs)
+	}
 	say(ask)
 	out := c.ok("task", "budget", "T-0001", "25", "--owner-words", ask)
 	if !strings.Contains(out, "T-0001 budget: $25.00 per-task, set by owner (via boss)") {
 		t.Fatal(out)
+	}
+	// one message sets one budget, also after the owner's own later raise
+	t.Setenv("FACTORY_AGENT", "")
+	c.ok("task", "budget", "T-0001", "40", "--owner-words", "raise it to 40")
+	if code, _, errs := c.run("", "task", "budget", "T-0001", "30", "--owner-words", "x"); code != 1 || !strings.Contains(errs, "only raises") {
+		t.Fatal("a raise lowered the limit", code, errs)
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	code, _, errs := c.run("", "task", "budget", "T-0001", "25", "--owner-words", ask)
+	if code != 3 || !strings.Contains(errs, "already used") {
+		t.Fatal("a spent message was used again", code, errs)
 	}
 }
 

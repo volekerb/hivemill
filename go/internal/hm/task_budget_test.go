@@ -83,10 +83,13 @@ func TestTaskBudgetOverrideAllowsOnlyThatTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.OwnerWords = "owner decision"
-	if err := r.SetTaskBudget("T-0001", 18.2); err != nil {
+	if err := r.SetTaskBudget("T-0001", 20); err == nil {
+		t.Fatal("a second budget lowered the first")
+	}
+	if err := r.SetTaskBudget("T-0002", 18.2); err != nil {
 		t.Fatal(err)
 	}
-	if why := r.taskBudgetReason("T-0001"); !strings.Contains(why, "the task's own budget $18.20") {
+	if why := r.taskBudgetReason("T-0002"); !strings.Contains(why, "the task's own budget $18.20") {
 		t.Fatal("spend over the task's own budget not stopped", why)
 	}
 }

@@ -125,7 +125,7 @@ For an individual held run, the boss can use `hivemill merge T-NNNN --owner-word
 | `mem_floor_mb` | `1024` | MemAvailable below this holds new runs |
 | `usage_max_age_s` | `600` | a usage reading older than this is unknown and holds new runs |
 | `usage_require_5h` | `on` | an empty 5-hour field is unknown and holds new runs; `off` accepts a plan that reports no 5-hour window |
-| `task_budget_usd` | `5` | a run whose sessions cost more at API prices is stopped and marked FAIL `budget: ...`; `off` = no cap. The owner can raise it for one task (see Task budget) |
+| `task_budget_usd` | `5` | a run whose sessions cost more at API prices is stopped and marked FAIL `budget: ...`; `off` = no cap. The owner can raise it for one task (see [Task budget](#task-budget)) |
 | `project_daily_budget_usd` | `off` | per project, sessions started today; once reached, no new run in that project and one `budget.reached` event |
 | `weekly_budget_usd` | `off` | all runs, sessions started in the last 7 days; once reached, no new run and one `budget.reached` event |
 | `alert_cmd` | empty | owner alerts run `sh -c "$alert_cmd" hivemill-alert TITLE TEXT` (also `HIVEMILL_ALERT_TITLE`/`_TEXT`); empty = the alert log only, plus a notification on macOS (see Health and alerts) |
@@ -476,7 +476,9 @@ Owner answers used to approve a held head must belong to questions created durin
 
 `task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. Admission checks this estimate before launching another session, and active-run checks use the same total. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
 
-The owner can raise the limit of one task with `hivemill task budget T-1234 25 --owner-words "raise T-1234's budget to $25"`. A boss may run it only when the quote is the owner's whole latest message and names that task and amount; planner and task sessions are refused. The value only raises: it must be above `task_budget_usd`, and a later higher `task_budget_usd` wins. It changes no other task and resets no cost, so the check still compares the spend of all attempts. Setting it writes a `task.budget` event and one owner alert line. `hivemill task show` and `hivemill run status T` print the effective limit and its source. The usage halts ignore it.
+### Task budget
+
+The owner can raise the limit of one task with `hivemill task budget T-1234 25 --owner-words 'raise the budget of T-1234 to $25'` (single quotes keep the shell from expanding `$25`). A boss may run it only when the quote is the owner's whole latest message and names that task and amount, and each message is used once; planner and task sessions are refused. The value only raises: it must be above the task's current limit, and a later higher `task_budget_usd` wins. It changes no other task and resets no cost, so the check still compares the spend of all attempts. Setting it writes a `task.budget` event and one owner alert line. `hivemill task show` and `hivemill run status T` print the effective limit and its source. The usage halts ignore it.
 
 ### Answers requesting changes to held work
 

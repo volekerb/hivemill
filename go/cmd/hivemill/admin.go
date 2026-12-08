@@ -722,7 +722,7 @@ func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, p
 	return id, goal, err
 }
 
-// cmdTask is `hivemill task lint|add|list|show|update|cancel`.
+// cmdTask is `hivemill task lint|add|list|show|update|cancel|budget`.
 func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, taskUsage)

@@ -243,9 +243,12 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	if need != "" && budget && len(args) > 3 {
 		id := strings.ToUpper(args[2])
 		usd, _ := parseUSD(args[3])
-		if why := r.TaskBudgetWords(id, usd); why != "" {
+		if _, why := r.TaskBudgetWords(id, usd); why != "" {
 			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"raise %s's budget to $25\"), then quote all of it\n", need, why, id)
 			return 3, nil
+		}
+		if err := r.TaskBudgetRaise(id, usd); err != nil {
+			return fail(stderr, err), nil
 		}
 	}
 	if need != "" && args[0] == "gate" { // the whole message, before the owner is told the boss ran it
@@ -260,7 +263,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 			cmd = strings.Join(args[:3], " ") // identify the project or task without copying shell payloads into alerts
 		}
 		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
-		if need != "" { // ask answer alerts by itself
+		if need != "" && !budget { // ask answer and task budget alert by themselves
 			if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
 				fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
 			}
