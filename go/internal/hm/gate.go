@@ -73,6 +73,8 @@ type GateRecord struct {
 	Undecided bool `json:"undecided,omitempty"`
 	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
 	TaskDigest string `json:"task_digest,omitempty"`
+	// WorktreeDigest pins the files observed by a passing gate for PR-text-only reuse.
+	WorktreeDigest string `json:"worktree_digest,omitempty"`
 }
 
 var (
@@ -848,6 +850,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		}
 		rec.Problems = append(first, rec.Problems...)
 	}
+	if len(rec.Problems) == 0 {
+		rec.WorktreeDigest, _ = at.treeDigest(wt)
+	}
 	if lost {
 		rec.Undecided, rec.Problems = true, []string{"machine: ssh to " + run.Machine + " failed during the checks; the gate is not decided"}
 	}
@@ -1071,7 +1076,24 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
 		}
-		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no findings.json yet"}})
+		why := "no findings.json yet"
+		if run.RejectedHead != "" && !r.stoppedBusy(run) {
+			rec, undecided := r.bodyOnlyGate(run)
+			if undecided {
+				why = "PR-text-only fix undecided: a read failed"
+			}
+			if rec != nil {
+				switch {
+				case r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)):
+				case len(rec.Problems) == 0:
+					r.rejudge(run, rec, h.SessionID)
+				default:
+					return r.blockGate(run, rec, h.SessionID, out)
+				}
+				return nil
+			}
+		}
+		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": why}})
 		return nil
 	}
 	rec := r.Gate(run)
@@ -1116,6 +1138,11 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
+	return r.blockGate(run, rec, h.SessionID, out)
+}
+
+// blockGate counts a gate with problems against the caps and, below them, keeps the session going with the problems.
+func (r *Runner) blockGate(run *Run, rec *GateRecord, sid string, out io.Writer) error {
 	// A block counts toward the cap only when it repeats the last block's problems: a session that fixes one problem and
 	// stops again (T-1858 fixed three PR-body problems in 35 s) is making progress. BlockStops bounds a loop anyway.
 	probs := strings.Join(rec.Problems, "\n")
@@ -1138,7 +1165,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 	}
 	limit := cfgInt(r.Store, "gate_max_blocks")
-	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
+	_ = r.Log.Emit("gate.blocked", run, Event{Session: sid, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
 	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil

@@ -736,7 +736,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
-	run.HookStarted = ""
+	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
 	}
@@ -1153,7 +1153,30 @@ func (r *Runner) judged(run *Run) {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
 		return
 	}
-	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
+	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
+	head := run.JudgeHead
+	again := err == nil && pr.HeadRefOid == head && rejudgeable(run, head)
+	tree := ""
+	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
+		tree, again = r.at(run).treeDigest(run.Worktree)
+		again = again && tree == run.LastGate.WorktreeDigest
+	}
+	textOnly := ""
+	if again { // promised only when the runner can do it
+		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file (put a body file under " +
+			".hivemill/ or outside the worktree) and write no new .hivemill/findings.json, and the same head goes to the judge again."
+	}
+	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
+		strings.Join(v.Reasons, "\n- "))
+	run.IdleNudges = 0 // a new round: a nudge of an earlier one must not fail this one at its first idle
+	switch {
+	case again && run.State == Working:
+		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
+	case textOnly != "" && strings.Contains(run.Unsent, textOnly):
+		// requeued unsent: the retried run has no rejected head, so it must not get the promise
+		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
+		_ = r.Store.PutRun(run)
+	}
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -1317,13 +1340,36 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		}
 		return
 	}
+	moved, undecided, textProblems := r.rejudgeFinished(run)
+	if moved {
+		return
+	}
+	failed := ""
+	switch {
+	case len(textProblems) > 0:
+		failed = "the new PR title or body still fails: " + strings.Join(textProblems, "; ")
+	}
 	if run.IdleNudges >= 1 {
-		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
+		why := "stalled: the task session stayed idle without a passing gate after a nudge"
+		if failed != "" {
+			why += "; " + failed
+		} else if undecided {
+			why += "; the runner could not decide on a PR-text-only fix (a read of the worktree, the task, the PR or its " +
+				"mirror failed, or the public-text check of the commits did; see the runner log)"
+		}
+		r.failUnlessRescued(run, why)
 		return
 	}
 	run.IdleNudges++
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
+	switch {
+	case failed != "":
+		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
+	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
+		nudge = "You stopped, but the runner could not yet decide whether only the PR title or body changed. If that " +
+			"was your whole fix, stop again; otherwise continue your role steps: commit, write the .hivemill files, push and stop."
+	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}

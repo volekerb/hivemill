@@ -63,11 +63,14 @@ func (r *Runner) backgroundObserved(run *Run, t, oldest time.Time) (busy, observ
 			continue
 		}
 		if run.cloned() {
+			fresh := ""
+			if !t.IsZero() { // zero: only the open jobs count, not a recent write
+				fresh = fmt.Sprintf(`[ -n "$(find "$f" -mmin -%d)" ] && { echo fresh; break; }; `, max(int(time.Since(t).Minutes()+0.5), 1))
+			}
 			rc, out, _ := r.rsh(run.Machine, "", 30*time.Second, fmt.Sprintf(
-				`{ sid=%s; for f in "$HOME"/.claude/projects/*/"$sid".jsonl; do [ -f "$f" ] || continue; `+
-					`[ -n "$(find "$f" -mmin -%d)" ] && { echo fresh; break; }; `+
+				`{ sid=%s; for f in "$HOME"/.claude/projects/*/"$sid".jsonl; do [ -f "$f" ] || continue; %s`+
 					`grep -F%s "$f"; rc=$?; [ "$rc" -le 1 ] || echo observation-error; done; echo observation-end; } | head -c %d`,
-				shlex.Quote(s.SID), max(int(time.Since(t).Minutes()+0.5), 1), grep.String(), backgroundReadLimit+1))
+				shlex.Quote(s.SID), fresh, grep.String(), backgroundReadLimit+1))
 			if strings.HasPrefix(out, "fresh\n") {
 				return true, true
 			}
@@ -85,7 +88,7 @@ func (r *Runner) backgroundObserved(run *Run, t, oldest time.Time) (busy, observ
 			if err != nil {
 				return false, false
 			}
-			if fi.ModTime().After(t) {
+			if !t.IsZero() && fi.ModTime().After(t) {
 				return true, true
 			}
 			f, err := os.Open(path)
