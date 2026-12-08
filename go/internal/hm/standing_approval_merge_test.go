@@ -24,8 +24,22 @@ func newStandingT3(t *testing.T, change map[string]string, spec string, tasks ..
 			t.Fatal(err)
 		}
 	}
+	standingFreshGate(t, f)
 	f.alerts = 0 // the record's own alert
 	return f
+}
+
+// standingFreshGate supplies gate evidence for the current spec. These tests
+// isolate standing approval freshness after a fresh gate, rather than exercising
+// the separate stale-gate rejection before the approval can be considered.
+func standingFreshGate(t *testing.T, f *t3Fixture) {
+	t.Helper()
+	task, err := f.s.Task(f.run.Task)
+	if err != nil || task == nil {
+		t.Fatalf("current task: %v, %v", task, err)
+	}
+	f.run.LastGate.TaskDigest = taskDigest(task)
+	putRuns(t, f.s, f.run)
 }
 
 const standingSpec = "Change the zz file.\nFILES: go/internal/shlex/*.go, go/internal/hm/assets/boss.md.\n" +
@@ -64,6 +78,7 @@ func TestStandingApprovalMerges(t *testing.T) {
 func TestStandingApprovalStillAsks(t *testing.T) {
 	heldForOwner := func(t *testing.T, f *t3Fixture) {
 		t.Helper()
+		standingFreshGate(t, f)
 		f.r.Merge(f.run)
 		if f.run.State != Held || len(f.merges) != 0 {
 			t.Fatalf("state %s (%s), merges %v", f.run.State, f.run.MergeHold, f.merges)
@@ -139,6 +154,10 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 			if _, err := f.s.db.Exec(`UPDATE tasks SET `+col+`=? WHERE id='T-0001'`, val); err != nil {
 				t.Fatal(err)
 			}
+			if col == "acceptance" { // the fresh gate also verified the added criterion
+				ok := true
+				f.run.LastGate.Reruns = append(f.run.LastGate.Reruns, Rerun{ID: 2, Kind: "cmd", OK: &ok})
+			}
 			heldForOwner(t, f)
 		}
 		// a record without a snapshot (one stored before snapshots existed) never covers
@@ -171,4 +190,15 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 			t.Fatalf("run.approved events %+v", ev)
 		}
 	})
+}
+
+func TestStandingApprovalDoesNotReplaceFreshGate(t *testing.T) {
+	f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
+	if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. updated proof - cmd:true => 0"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Merge(f.run)
+	if f.run.State != Working || f.run.LastGate != nil || len(f.merges) != 0 || len(f.events(t, "run.approved")) != 0 {
+		t.Fatalf("stale gate under standing approval: state %s, gate %+v, merges %v", f.run.State, f.run.LastGate, f.merges)
+	}
 }
