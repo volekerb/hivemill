@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"factory/go/internal/guard"
 )
@@ -301,14 +303,31 @@ const pushAndStop = "push and stop; the runner watches CI"
 
 // RetryGate retries only the gate after owner repair, without starting a coding session.
 func (r *Runner) RetryGate(id string) error {
-	if r.Env.Actor != "" && r.Env.Actor != "owner" {
+	// The boss acts here only on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA).
+	boss := r.OwnerWordsSHA != "" && r.Store.AgentRole(r.Env.Actor) == BossName
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss {
 		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+	}
+	said := ""
+	if boss {
+		one := r.lock("owner-merge", false) // owner messages are spent one command at a time (OwnerMergeTask)
+		if one == nil {
+			return fmt.Errorf("%w: %s: another owner command is running; run it again", ErrRefused, id)
+		}
+		defer one.Close()
+		var err error
+		if said, err = r.ownerGateRetry(id); err != nil {
+			return err
+		}
 	}
 	l := r.lock(id, false)
 	if l == nil {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
+	if why := r.reservedWork(id); boss && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
+	}
 	run, err := r.Store.Run(id)
 	if err != nil {
 		return err
@@ -324,6 +343,14 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: PR must still be open at the timed-out head", ErrRefused)
 	}
 	head := run.LocalCI.Head
+	if boss { // spent before the run changes, and only while it is still the owner's latest message ("wait")
+		if r.ownerSaidID("") != said {
+			return fmt.Errorf("%w: %s: the owner typed again while the gate retry ran; read that message first", ErrRefused, id)
+		}
+		if err := r.useOwnerMessage(said); err != nil {
+			return err
+		}
+	}
 	run.LocalCI, run.CI, run.State, run.Outcome, run.MergeHold = nil, nil, Gated, "", ""
 	run.OwnerMerge = ""
 	if err := r.Store.PutRun(run); err != nil {
@@ -332,8 +359,80 @@ func (r *Runner) RetryGate(id string) error {
 	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
 		return err
 	}
-	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: map[string]any{"head": head}})
+	data := map[string]any{"head": head, "by": "owner"}
+	if boss {
+		data["by"], data["sha256"] = ownerViaBoss, r.OwnerWordsSHA
+	}
+	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: data})
 	return nil
+}
+
+// gateRetryRe is the whole of owner words that ask to retry a task's gate: "gate retry" or "retry"/"rerun", after at
+// most a "yes" or "ok", then only words that point at the gate and the task ("retry the gate of T-1"). It is an
+// allow-list like mergeMessageRe, so no refusal, question, report or other request ("don't retry it", "cancel the gate
+// retry", "the gate retry failed", "requeue T-1") ever reads as a gate retry.
+var gateRetryRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|ok|okay)[,.!]?\s+)?(?:please\s+)?(?:gate\s+)?(?:retry|rerun)` +
+	`(?:[\s,.!]+(?:the|its|gate|ci|checks?|of|for|on|it|now|please|T-\d+(?:['’]s)?))*\s*[.!]?\s*$`)
+
+// gateWordRe names the gate: a bare "retry T-1" asks for a new coding session (task retry), not a gate retry.
+var gateWordRe = regexp.MustCompile(`(?i)\b(?:gate|ci|checks?)\b`)
+
+// GateRetryWords says why owner words do not ask to retry the gate of task ("" = they do): they name this task and no
+// other (a whole id: "T-12" is not in "T-123" or "x-t-12-a7") and are nothing but a gate retry request.
+func GateRetryWords(task, words string) string {
+	named := 0
+	for _, m := range taskNameRe.FindAllStringIndex(words, -1) {
+		if (m[0] > 0 && words[m[0]-1] == '-') || (m[1] < len(words) && words[m[1]] == '-') {
+			continue // part of a longer name
+		}
+		if !strings.EqualFold(words[m[0]:m[1]], task) {
+			return "the words name " + words[m[0]:m[1]] + ", not only " + task
+		}
+		named++
+	}
+	switch {
+	case named == 0:
+		return "the words do not name " + task
+	case !gateRetryRe.MatchString(words) || !gateWordRe.MatchString(words):
+		return "the words are not just a request to retry the gate"
+	}
+	return ""
+}
+
+// OwnerGateRetryWords says why the owner's latest message does not ask to retry the gate of task ("" = it does), and
+// gives the id of that message, to spend once. The boss's quote is a part of the message, so the message itself must
+// ask for this retry: a "retry T-1" cut out of "don't retry T-1" asks for nothing.
+func (r *Runner) OwnerGateRetryWords(task string) (said, why string) {
+	sid := r.Store.Meta("boss_sid")
+	var last *ownerSaid
+	all := r.ownerSaid() // read once: the id spent and the text checked are of one message
+	for i := len(all) - 1; i >= 0; i-- {
+		if sid != "" && all[i].SID == sid {
+			last = &all[i]
+			break
+		}
+	}
+	switch {
+	case last == nil || last.SHA256 != r.OwnerWordsSHA:
+		return "", "the owner typed again after the quoted words; read that message first"
+	case r.ownerMessageUsed(last.TS + " " + last.SHA256):
+		return "", "that owner message was already used; the owner must say it again"
+	case utf8.RuneCountInString(last.Text) >= ownerSaidMax:
+		return "", "the message is too long to be read whole"
+	}
+	if why := GateRetryWords(task, last.Text); why != "" {
+		return "", "in the owner's whole message " + why
+	}
+	return last.TS + " " + last.SHA256, ""
+}
+
+// ownerGateRetry is OwnerGateRetryWords as a refusal.
+func (r *Runner) ownerGateRetry(task string) (string, error) {
+	said, why := r.OwnerGateRetryWords(task)
+	if why != "" {
+		return "", fmt.Errorf("%w: gate retry %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that", ErrRefused, task, why, task)
+	}
+	return said, nil
 }
 
 // Older results without command provenance must be tested again. Blocked
