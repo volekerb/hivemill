@@ -29,7 +29,7 @@
 <p align="center">
   <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/home-dark-desktop.png">
-    <img src="docs/images/obs-v2/home-light-desktop.png" width="860" alt="The console's Home page: the needs-you inbox with Approve merge and answer buttons, live agents, usage and what shipped">
+    <img src="docs/images/obs-v2/home-light-desktop.png" width="860" alt="The console's Home page: the needs-you inbox with Approve merge and answer buttons, current work and usage">
   </picture></a>
 </p>
 
@@ -221,7 +221,11 @@ The settings, under Settings in the sidebar:
 
 The console is not the chat. You talk to the factory in the boss chat, in the Herdr tab `hivemill/boss` (it opens when the daemon starts). The console shows the state and takes the decisions that sit next to it.
 
-The screenshots come from fictional demo data only; click one for the full-size light image.
+The tour and the screenshots come from fictional demo data only; click a screenshot for the full-size light image.
+
+<p align="center">
+  <img src="docs/images/obs-v2/console-tour.gif" width="860" alt="A 28-second tour of the console in its light theme: Home with the needs-you inbox, then Tasks, Goals, Spend and tokens, Machines, Quality and the Agents settings">
+</p>
 
 <!-- SLOT:GALLERY (T-0480): seven page shots in a 3-column table; swap paths and alt text only. -->
 <table>
@@ -229,7 +233,7 @@ The screenshots come from fictional demo data only; click one for the full-size 
     <td align="center" width="33%">
       <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/home-dark-desktop.png">
-        <img src="docs/images/obs-v2/home-light-desktop.png" width="280" alt="The Home page: the needs-you inbox with Approve merge and answer buttons, agents, usage and what shipped">
+        <img src="docs/images/obs-v2/home-light-desktop.png" width="280" alt="The Home page: the needs-you inbox with Approve merge and answer buttons, current work and usage">
       </picture></a><br>
       <sub><a href="docs/hivemill-observability.md">Home</a>: what needs you, with the buttons</sub>
     </td>
@@ -266,9 +270,9 @@ The screenshots come from fictional demo data only; click one for the full-size 
     <td align="center" width="33%">
       <a href="docs/images/obs-v2/quality-light-desktop.png"><picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/quality-dark-desktop.png">
-        <img src="docs/images/obs-v2/quality-light-desktop.png" width="280" alt="The Quality page: first-try merge rate, rejections per merged PR, CI-blocked merges and merged per week">
+        <img src="docs/images/obs-v2/quality-light-desktop.png" width="280" alt="The Quality page: the share merged without a judge rejection, activity per merge, time to merge and rejections by source and per week">
       </picture></a><br>
-      <sub><a href="docs/hivemill-observability.md">Quality</a>: first-try merges and rejections</sub>
+      <sub><a href="docs/hivemill-observability.md">Quality</a>: merges without a judge rejection</sub>
     </td>
   </tr>
   <tr>
