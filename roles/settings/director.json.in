@@ -76,6 +76,7 @@
     ],
     "ask": [
       "Bash(hivemill project * --gate*)",
+      "Bash(hivemill project * -gate*)",
       "Bash(hivemill project * --rep*)",
       "Bash(hivemill project * --path*)",
       "Bash(hivemill project add *)",

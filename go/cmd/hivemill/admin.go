@@ -163,11 +163,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project gate ID --gate CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
-		"project gate ID --gate CMD [--gate CMD]... | " +
+		"project gate ID --gate CMD [--gate CMD]... | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -206,6 +206,24 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "project %s: gate %q\n", args[1], cmd)
 		if prGate {
 			fmt.Fprintln(stdout, "note: this project sets pr_gate_cmd: PR heads still run that; the new gate runs on main")
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "checks":
+		fs := newFlags("project checks", stderr)
+		var checks multi
+		fs.Var(&checks, "check", "required check command (repeat for more; each must pass on every head)")
+		clearFlag := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectChecks(args[1], checks); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
 		}
 		return 0
 	case len(args) >= 2 && args[0] == "add":
@@ -553,6 +571,7 @@ func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 	}
 	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
+	probs = append(probs, hm.LiteralDollarProblems(acceptance)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
 	} else {
@@ -580,6 +599,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 			checked++
 			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.LiteralDollarProblems(t.Acceptance)...)
 			if len(probs) > 0 {
 				failed++
 			}
@@ -616,45 +636,35 @@ func goalRepo(s *hm.SQLite, goal string) string {
 // depsJSON is the stored form of --depends: task ids and ids of existing goals. own is the goal of the task itself and
 // task its id ("" = not yet known). A dependency that waits on either through a goal is refused.
 func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
-	deps := []string{}
-	for _, d := range strings.Split(v, ",") {
-		if d = strings.ToUpper(strings.TrimSpace(d)); d == "" {
-			continue
-		}
-		switch {
-		case goalRe.MatchString(d):
-			if _, err := s.Goal(d); err != nil {
-				return "", fmt.Errorf("%w: --depends: %v", hm.ErrRefused, err)
-			}
-		case !taskRe.MatchString(d):
-			return "", fmt.Errorf("--depends: %q is not a task or goal id", d)
-		}
-		one, _ := json.Marshal([]string{d})
-		if own != "" && waitsOn(s, string(one), own) {
-			return "", fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
-		}
-		if task != "" && goalRe.MatchString(d) && waitsOn(s, string(one), task) {
-			return "", fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
-		}
-		deps = append(deps, d)
+	deps, err := hm.ParseDepends(s, v)
+	if err != nil {
+		return "", err
+	}
+	if err := depsCycle(s, deps, own, task); err != nil {
+		return "", err
 	}
 	b, _ := json.Marshal(deps)
 	return string(b), nil
 }
 
-// printGoalDeps prints one line per goal in a depends list, with the goal's status.
-func printGoalDeps(w io.Writer, s *hm.SQLite, depends string) {
-	var deps []string
-	_ = json.Unmarshal([]byte(depends), &deps)
+// depsCycle refuses a depends list that waits on the task's own goal or on the task itself.
+func depsCycle(s *hm.SQLite, deps []string, own, task string) error {
 	for _, d := range deps {
-		if !hm.IsGoalDep(d) {
-			continue
+		one, _ := json.Marshal([]string{d})
+		if own != "" && waitsOn(s, string(one), own) {
+			return fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
 		}
-		if g, err := s.Goal(d); err != nil {
-			fmt.Fprintf(w, "depends on goal %s (missing)\n", d)
-		} else {
-			fmt.Fprintf(w, "depends on goal %s (%s): %s\n", d, g.Status, g.Title)
+		if task != "" && waitsOn(s, string(one), task) {
+			return fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
 		}
+	}
+	return nil
+}
+
+// printGoalDeps prints one line per goal in a depends list, with the goal's status.
+func printGoalDeps(w io.Writer, s hm.Store, depends string) {
+	for _, l := range hm.GoalDepLines(s, depends) {
+		fmt.Fprintln(w, l)
 	}
 }
 
@@ -1120,7 +1130,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 }
 
 // waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
-// goal that is not done waits on its open tasks.
+// goal waits on all its tasks except `on` itself when `on` is cancelled: a task inside a goal it waits on is caught as
+// waiting on its own goal, and a cancelled task no longer holds its goal open (a failed one still does). A done goal, or a done or cancelled task, can be reopened,
+// so its edges still count.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1135,12 +1147,9 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 		}
 		seen[id] = true
 		if hm.IsGoalDep(id) {
-			if g, err := s.Goal(id); err != nil || g.Status == "done" {
-				continue
-			}
 			ts, _ := s.Tasks(id, "")
 			for _, t := range ts {
-				if t.Status != "done" && t.Status != "cancelled" {
+				if t.ID != on || t.Status != "cancelled" {
 					queue = append(queue, t.ID)
 				}
 			}

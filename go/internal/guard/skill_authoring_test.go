@@ -165,7 +165,7 @@ func TestSkillAuthoringRepository(t *testing.T) {
 
 func TestSkillAuthoringGuide(t *testing.T) {
 	text := roleAsset(t, "roles/plugins/AUTHORING.md")
-	for _, phrase := range []string{"Use when", "bin/factory", "12000", "TestSkillAuthoring", "steps in order"} {
+	for _, phrase := range []string{"Use when", "go/cmd/hivemill", "12000", "TestSkillAuthoring", "steps in order"} {
 		if !strings.Contains(text, phrase) {
 			t.Errorf("guide missing %q", phrase)
 		}

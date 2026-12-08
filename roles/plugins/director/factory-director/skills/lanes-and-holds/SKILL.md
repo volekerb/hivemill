@@ -5,12 +5,14 @@ description: Rules L1-L4 for file lanes and H1-H5 for judge holds (G-058, owner 
 
 # Lanes and holds (director)
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 File lanes and judge holds were the two largest waits that are decisions, not machinery (diagnosis M37505). Apply these rules before you block a task or hold a PR.
 
 ## Lanes
 
 L1 No lane by file name. Two tasks that edit the same file run in parallel unless `lane-check` shows a real conflict (docs/lanes.md).
-Why: the single-writer lane on bin/factory_cli.py was set by message (M33724, M35023, M37042); PR 629 sat blocked 25.8 h.
+Why: the single-writer lane on the old Python CLI's main file was set by message (M33724, M35023, M37042); PR 629 sat blocked 25.8 h.
 
 L2 Before blocking a task for a file, run `lane-check plan <branch> --against-open`. CLEAN: start it. CONFLICT: order only the conflicting pair; the later task merges origin/main after the earlier PR merges.
 Why: 30 tasks and 505 task-hours waited in 3 days behind the lane, PR 629 among them, decided by file name, not by a conflict check.
@@ -41,7 +43,7 @@ Why: PRs 627, 630, 631 and 632 were PASS/PASS and still waited 22 h each; a late
 ## Check
 
 - `cd go && go run ./cmd/lane-check plan <branch> --against-open` (CLEAN or CONFLICT per pair).
-- `factory task show <T>` for the hold text and its age (`judge-hold-set` event).
-- `factory task update <T> --judge-hold-clear` to clear a hold that breaks H1-H5.
+- `hivemill task show <T>` for the task's state (the hold text and its `judge-hold-set` age are not supported in hivemill: there is no judge hold flag).
+- Clear a hold that breaks H1-H5 (not supported in hivemill: there is no judge hold flag to clear).
 
 Judge, reviewer PASS, QA PASS and green CI on the merged head stay required; no rule here waives them. A conflicting PR still cannot merge until it is refreshed and green.

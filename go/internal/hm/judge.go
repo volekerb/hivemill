@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -168,7 +169,12 @@ func (r *Runner) Packet(run *Run) (string, error) {
 		gate = fmt.Sprintf("%d problems (listed under Gate checks)", len(g.Problems))
 	}
 	fmt.Fprintf(&b, "CI: %s. Gate: %s.\n\n## Spec\n%s\n\n## Criteria, proofs and the factory's re-run\n", ci, gate, strings.TrimSpace(t.Spec))
-	for _, c := range Criteria(t.Acceptance) {
+	crit := Criteria(t.Acceptance)
+	unproven, err := r.unrerun(run, crit, run.Head)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range crit {
 		x := reruns[c.ID]
 		res := "not re-run"
 		if x.OK != nil {
@@ -179,7 +185,11 @@ func (r *Runner) Packet(run *Run) (string, error) {
 			exp = " => " + c.Expect
 		}
 		fmt.Fprintf(&b, "%d. %s\n   proof %s: %s%s\n   re-run: %s (%s)\n", c.ID, c.Text, c.Kind, c.Proof, exp, res, or(x.Note, "-"))
+		if slices.Contains(unproven, c.ID) {
+			b.WriteString("   UNPROVEN: no passing gate rerun record for this criterion on the judged head; never mark it proven\n")
+		}
 	}
+	b.WriteString(r.requiredSection(run, g))
 	b.WriteString("\n## Review findings and resolutions\n")
 	if len(g.Findings) == 0 {
 		b.WriteString("- none reported\n")
@@ -244,10 +254,52 @@ func or(a, b string) string {
 	return a
 }
 
-// StartJudge launches a fresh, read-only judge session on the run's PR.
+// StartJudge launches a fresh, read-only judge session on the run's PR. It refuses a head that lacks a passing
+// record of a required check of the project.
 func (r *Runner) StartJudge(run *Run) error {
+	if p := notRunGate(run.LastGate); p != "" { // a run that admits a required check was not run is held, never judged
+		if run.Eval {
+			return fmt.Errorf("not judged: %s", p)
+		}
+		if run.State != Held { // held, not failed: the caller fails a run whose judge does not start
+			r.gateHold(run, strings.TrimPrefix(p, notRunProblem))
+		}
+		return nil
+	}
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
+	// A head without a passing record of every required check never reaches the judge. When the head moved after the
+	// gate, or the list changed since, the session stops again so the gate runs them there. While the list cannot be
+	// read the run waits and the next pass tries again (a clone-mode run through startJudge's counted retries, as its
+	// machine may be away). An eval run (never merged) still gets its judge, whose packet shows each check's result.
+	if err := r.judgeRequiredChecks(run); err != nil && !run.Eval {
+		if errors.Is(err, errRequiredRead) {
+			if run.cloned() {
+				return err
+			}
+			run.MergeHold = "the judge waits: " + firstLine(strings.TrimPrefix(err.Error(), errRequiredChecks.Error()+": "+errRequiredRead.Error()+": "))
+			return nil
+		}
+		// a head the session never stopped on (a refresh or a push by someone else, rejudged) with no session to send it
+		// back to, or an approved held run, which gets no coding session here, is held for a decision: never judged
+		if ha := run.HeldApproval; ha != nil {
+			if run.State != Held {
+				r.reholdApproved(run, run.Head, ha, fmt.Sprintf("no passing run of every required check on head %.12s", run.Head))
+			}
+			return nil
+		}
+		if run.Agent == "" {
+			if run.State != Held {
+				r.gateHold(run, "the judge did not start: "+firstLine(err.Error()))
+			}
+			return nil
+		}
+		run.History = append(run.History, fmt.Sprintf("round %d: back to the session before the judge: %s", run.Round, truncate(err.Error(), 300)))
+		r.resume(run, fmt.Sprintf("The factory has no passing run of every required check on head %.12s, so the judge did not start: %s. "+
+			"Make each required check pass on your head. This is a new round: run /code-review and write .hivemill/findings.json "+
+			"for your head again, then %s.", run.Head, truncate(err.Error(), 1500), pushAndStop))
+		return nil
+	}
 	packet, err := r.Packet(run)
 	if err != nil {
 		return err
@@ -394,6 +446,10 @@ func (r *Runner) mergeChangeCheck(run *Run, v *Verdict) error {
 // RecordVerdict writes the verdict row (role task-judge, pass = MERGE), the run record and the event.
 func (r *Runner) RecordVerdict(run *Run, v *Verdict, sid, author string) error {
 	v.Head, v.TS = run.JudgeHead, nowISO()
+	if t, err := r.Store.Task(run.Task); err == nil {
+		ids, _ := r.unrerun(run, Criteria(t.Acceptance), run.JudgeHead) // not comparable reads as unproven
+		markUnproven(v, ids)
+	}
 	dir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
 	_ = os.MkdirAll(dir, 0o700)
 	b, _ := json.MarshalIndent(v, "", " ")

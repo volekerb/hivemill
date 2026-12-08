@@ -1,7 +1,7 @@
 # Coder plugin
 
-`coder-skills` is loaded (via `--plugin-dir roles/plugins/coder`) only for agents with role `coder`.
-`factory spawn` passes the directory when `roles/plugins/<role>/` exists.
+`coder-skills` was loaded (via `--plugin-dir roles/plugins/coder`) only for agents with role `coder`.
+The old spawn call passed the directory when `roles/plugins/<role>/` existed (not supported in hivemill: there is no spawn call; the runner starts each task session).
 
 Native task sessions do not automatically load this legacy role plugin; their role prompt links the checklist file directly for Hivemill changes.
 

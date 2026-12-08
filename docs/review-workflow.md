@@ -1,12 +1,12 @@
 # Multi-angle review workflow
 
-> **Legacy pipeline.** This page describes the paused chain of agents, kept as the rollback. The current flow is the runner: [option-b-runner.md](option-b-runner.md).
+> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
 
 Risky PRs get a deterministic multi-angle review through the Workflow tool before the reviewer writes its verdict. Other PRs keep the single-pass review.
 
 ## Gate
 
-The workflow runs only when the PR diff touches `roles/hooks/`, `roles/settings/`, `ci/` or `.github/`, or has more than 500 changed lines (additions + deletions). `bin/factory` alone does not gate. The lead puts this line into the reviewer brief of a gated PR (lead skill `worker-brief`), because the Workflow tool only runs when asked:
+The workflow runs only when the PR diff touches `roles/hooks/`, `roles/settings/`, `ci/` or `.github/`, or has more than 500 changed lines (additions + deletions). The lead puts this line into the reviewer brief of a gated PR (lead skill `worker-brief`), because the Workflow tool only runs when asked:
 
 `Gated PR: run the multi-angle-review workflow (reviewer skill multi-angle-review) before your verdict.`
 
