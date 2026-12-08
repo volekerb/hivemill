@@ -3,13 +3,14 @@ package guard
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
 // T-2328: `heavy` is the build-slot wrapper on the worker PATH. The command it runs gets the same analysis as the
 // command nohup runs.
 
-var heavyRoles = []string{"worker", "task"}
+var heavyRoles = []string{"worker", "task", "coder"}
 
 func TestHeavyWrapperAllowsBuilds(t *testing.T) {
 	clearTermsEnv(t)
@@ -35,6 +36,27 @@ func TestHeavyBareNameAllowedUnrelatedStillRefused(t *testing.T) {
 	for _, cmd := range []string{"kill 123", "heavy kill 123"} {
 		if err := Check(cmd, cwd, "coder", false); err == nil {
 			t.Errorf("%q: allowed", cmd)
+		}
+	}
+}
+
+// T-2361: the task instructions name the wrapper only in the spelling the guard allows.
+func TestTaskRoleHeavySpellingPassesGuard(t *testing.T) {
+	clearTermsEnv(t)
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "roles", "hivemill", "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`\S*/heavy\b`).FindString(string(b)); m != "" {
+		t.Errorf("task.md names the wrapper by a path (%q), which the guard refuses", m)
+	}
+	examples := regexp.MustCompile("`(heavy [^`]+)`").FindAllStringSubmatch(string(b), -1)
+	if len(examples) == 0 {
+		t.Fatal("task.md shows no `heavy <command>` example")
+	}
+	for _, m := range examples {
+		if err := Check(m[1], t.TempDir(), "coder", false); err != nil {
+			t.Errorf("%q: %s", m[1], Explain(err))
 		}
 	}
 }
