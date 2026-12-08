@@ -371,7 +371,7 @@ func TestCmdProofDollarAnchor(t *testing.T) {
 	if p := append(FilingProblems(want), LiteralDollarProblems(want)...); len(p) != 0 || !strings.Contains(want, form) {
 		t.Errorf("the suggestion: %v", p)
 	}
-	// A filing rule: dispatch (LintProblems) still runs a task filed before it.
+	// Structural lint alone permits this syntax; DispatchProblems adds the transport check.
 	if p := LintProblems(`1. a - cmd: go test ./x/ -run '^TestX$' => exit 0`); len(p) != 0 {
 		t.Errorf("dispatch: %v", p)
 	}

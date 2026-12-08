@@ -115,7 +115,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		return "", fmt.Errorf("%w: %s was repaired; an explicit owner retry is required", ErrRefused, id)
 	}
 	if reopen && old == nil {
-		if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+		if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 			return "", fmt.Errorf("%w: task fails the spec gate", ErrRefused)
 		}
 		if _, err := r.requeuePR(t); err != nil {
@@ -147,7 +147,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	case old.State == Cancelled && t.Status != "todo" && !reopen:
 		return "", fmt.Errorf("%w: %s's run is stopped but the task is %s, not todo", ErrRefused, id, t.Status)
 	}
-	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+	if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 		return "", fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`): fix it with `hivemill task update` first",
 			ErrRefused, id, id)
 	}
