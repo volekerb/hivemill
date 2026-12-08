@@ -82,7 +82,7 @@ func TestReviewRoleGuidanceContracts(t *testing.T) {
 		}
 	}
 	// Q6 checks pages through the obs handler tests: QA may not start `hivemill obs`, and prompts show no python3 command.
-	requirePluginText(t, line, "no live server and no port", "obs handler tests", "on the head under review", "httptest", "go test ./internal/hm/", "a changed page with no test covering it is a finding")
+	requirePluginText(t, line, "no live server and no port", "obs handler tests", "on the head under review and in the merged checkout", "httptest", "go test ./internal/hm/", "a changed obs page with no test covering it is a finding", "list it as unverified, never as checked")
 	err := filepath.WalkDir(filepath.Join(g2RepoRoot(t), "roles"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

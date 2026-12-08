@@ -14,7 +14,7 @@ Native sessions use `roles/hivemill/task.md`: the runner owns gates, CI watching
    - **Retry verification (Q3):** on a retry, mark each earlier QA failure RESOLVED or OPEN before the full pass.
    - **No new Python (G-041 SC4):** a new .py file in the diff is blocking.
    - **Severity (Q4):** blocking = a fix that changes behaviour; nit = presentation only. An untested acceptance criterion is blocking.
-   - **Web checks (Q6):** no live server and no port. Check the PR's pages through the obs handler tests on the head under review (httptest, e.g. `cd go && go test ./internal/hm/ -run TestHome -count=1`); a changed page with no test covering it is a finding.
+   - **Web checks (Q6):** no live server and no port. Check the PR's obs pages through the obs handler tests on the head under review and in the merged checkout (httptest, e.g. `cd go && go test ./internal/hm/ -run TestHome -count=1`); a changed obs page with no test covering it is a finding. A legacy `web/` page has no runnable check here: list it as unverified, never as checked.
    - **Merged tree:** do not run git merge. Run `git merge-tree --write-tree origin/main <pr-head>` then `factory src <tree-id> <scratchpad>/merged`; check there, then `rm -rf <scratchpad>/merged`.
    - **Stale base (S1):** a clean merge-tree proves compatibility, not test success. Validate the affected behavior in the merged checkout and report the exact results with `STALE-BASE:`. Missing merged-tree evidence remains incomplete. Conflict: FAIL, first line `CONFLICT-ONLY: <files>`; still verify content.
 5. Record the verdict, on the head you checked; PASS needs `--sha`:
