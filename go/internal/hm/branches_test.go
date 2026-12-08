@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -178,6 +179,35 @@ func TestBranchesAuditClassifies(t *testing.T) {
 			(row.Class != BranchKeep || !strings.Contains(row.Reason, "unsaved work")) {
 			t.Errorf("unsaved worktree: %s %q", row.Class, row.Reason)
 		}
+	}
+
+	// a clone commit that only the clone has: compared in the clone once the clone has the newest base commit
+	zzGit(t, f.wt, "repack", "-q", "-a", "-d") // the clone stops sharing the objects of the repository
+	if err := os.Remove(filepath.Join(f.wt, ".git", "objects", "info", "alternates")); err != nil {
+		t.Fatal(err)
+	}
+	zzGit(t, f.wt, "add", "unsaved.txt")
+	zzGit(t, f.wt, "commit", "-q", "-m", "clone only")
+	stale := func() BranchRow {
+		t.Helper()
+		got, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range got.Rows {
+			if row.Location == "worktree" && row.Name == "factory/t-0001" {
+				return row
+			}
+		}
+		t.Fatal("no worktree row")
+		return BranchRow{}
+	}
+	if row := stale(); row.Unique != -1 || row.Class != BranchKeep { // kept for its unsaved work, and not counted against a stale base
+		t.Errorf("stale clone: unique %d %s %q", row.Unique, row.Class, row.Reason)
+	}
+	zzGit(t, f.wt, "fetch", "-q", "origin")
+	if row := stale(); row.Unique != 2 {
+		t.Errorf("fetched clone: unique %d %s %q", row.Unique, row.Class, row.Reason)
 	}
 
 	// an incomplete PR list must not turn into a report

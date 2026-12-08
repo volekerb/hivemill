@@ -58,6 +58,7 @@
       "Bash(hivemill run handoff:*)",
       "Bash(hivemill planner done:*)",
       "Bash(hivemill report:*)",
+      "Bash(hivemill branches audit:*)",
       "Bash(hivemill health)",
       "Bash(hivemill upstream add:*)",
       "Bash(hivemill upstream status:*)",

@@ -211,13 +211,23 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, bases 
 		row := &rows[i]
 		row.Project = p.ID
 		dir := p.RepoPath
-		if row.Location == atWorktree { // a clone's own commits are only in the clone
-			if _, err := os.Stat(row.Path); err == nil {
+		var uerr error
+		// a clone's own commits may be only in the clone, but the clone may not have the newest base commit:
+		// compare in the repository when it has the head, else in the clone when it has the base
+		if row.Location == atWorktree && row.Head != "" && !r.hasCommit(p.RepoPath, row.Head) {
+			if _, err := os.Stat(row.Path); err != nil {
+				uerr = fmt.Errorf("head %s is not in the repository and the worktree is missing", abbrev(row.Head))
+			} else if !r.hasCommit(row.Path, baseHead) {
+				uerr = fmt.Errorf("head %s is only in the worktree, which does not have the base commit %s", abbrev(row.Head), abbrev(baseHead))
+			} else {
 				dir = row.Path
 			}
 		}
-		var uerr error
-		row.Unique, uerr = cmp.unique(dir, row.Head)
+		if uerr != nil {
+			row.Unique = -1
+		} else {
+			row.Unique, uerr = cmp.unique(dir, row.Head)
+		}
 		classify(row, prs[row.Name], keepName[row.Name], keepPath[row.Path], uerr)
 	}
 	slices.SortStableFunc(rows, func(a, b BranchRow) int { return strings.Compare(a.Name, b.Name) })
@@ -268,12 +278,18 @@ func classify(row *BranchRow, prs []auditPR, keptName, keptPath string, uerr err
 	}
 }
 
+// hasCommit reports whether the repository at dir has the commit sha.
+func (r *Runner) hasCommit(dir, sha string) bool {
+	rc, _, _ := r.Tools.Git(dir, "cat-file", "-e", sha+"^{commit}")
+	return rc == 0
+}
+
 // fetchHeads brings in the objects of the origin heads that the repository does not have, without writing any ref:
 // the empty refmap stops the update of the tracking refs.
 func (r *Runner) fetchHeads(repo string, heads map[string]string) error {
 	var missing []string
 	for name, sha := range heads {
-		if rc, _, _ := r.Tools.Git(repo, "cat-file", "-e", sha+"^{commit}"); rc != 0 {
+		if !r.hasCommit(repo, sha) {
 			missing = append(missing, "refs/heads/"+name)
 		}
 	}
@@ -656,4 +672,12 @@ func (a *BranchAudit) Print(w io.Writer) {
 		a.Classes[BranchDeletable], BranchOwner, a.Classes[BranchOwner])
 	fmt.Fprintf(w, "by location: %s %d, %s %d, %s %d\n", atRemote, a.Locations[atRemote], atLocal, a.Locations[atLocal],
 		atWorktree, a.Locations[atWorktree])
+}
+
+// abbrev shortens a commit hash for a reason text.
+func abbrev(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
 }
