@@ -126,12 +126,40 @@ func LintProblems(acceptance string) []string {
 		case c.Kind == "cmd" && proseExpectRe.MatchString(c.Expect):
 			probs = append(probs, fmt.Sprintf("criterion %d: `=> %s` is prose and is matched literally, so it can never pass: "+
 				"use an exact value, `exit 0` with grep -q, or `empty`", c.ID, c.Expect))
+		case c.Kind == "test" && jsTestFileProblem(c.Proof) != "":
+			probs = append(probs, fmt.Sprintf("criterion %d: %s", c.ID, jsTestFileProblem(c.Proof)))
 		case c.Kind == "test" && proseTestProof(c.Proof):
 			probs = append(probs, fmt.Sprintf("criterion %d: test:%s has prose after the test name or file: "+
 				"use cmd:<the exact test command> => exit 0", c.ID, c.Proof))
 		}
 	}
 	return probs
+}
+
+// jsTestFileRe is a JavaScript or TypeScript test file by its name.
+var jsTestFileRe = regexp.MustCompile(`\.(?:test|spec)\.[cm]?[jt]sx?$`)
+
+// jsTestFileProblem refuses a test: proof that starts with a JavaScript or TypeScript test file ("" = it does not):
+// the gate would execute the file itself (exit 126), because only the project knows its test runner.
+func jsTestFileProblem(proof string) string {
+	f := strings.Fields(proof)
+	if len(f) == 0 {
+		return ""
+	}
+	file, _, _ := strings.Cut(f[0], ":") // a line number or test selector: x.test.ts:12, x.test.ts::name
+	file = strings.TrimRight(file, "`,.")
+	if !jsTestFileRe.MatchString(file) {
+		return ""
+	}
+	form := "cmd:pnpm --dir PKG test FILE => exit 0 (FILE is the path inside the package PKG)"
+	if pkg, inner, ok := strings.Cut(file, "/src/"); ok && pkg != "" {
+		form = fmt.Sprintf("cmd:pnpm --dir %s test %s => exit 0", shlex.Quote(pkg), shlex.Quote("src/"+inner))
+	}
+	if strings.Contains(file, "$") { // quoted or escaped, LiteralDollarProblems refuses it
+		form = "cmd:<a script file that runs the package's test command on it> => exit 0"
+	}
+	return fmt.Sprintf("test:%s names a test file, not a command, so the gate cannot run it: "+
+		"use the package's test command, such as %s", strings.TrimSpace(proof), form)
 }
 
 // proseExpectRe matches an expectation that starts with a comparison phrase: ExpectOK would match it literally.
@@ -162,7 +190,8 @@ func proseTestProof(proof string) bool {
 func RunnableTestProblems(acceptance, repo string) []string {
 	var probs []string
 	for _, c := range Criteria(acceptance) {
-		if c.Kind != "test" || c.Proof == "" || proseTestProof(c.Proof) || wholeModuleGoTest(c.Proof) {
+		if c.Kind != "test" || c.Proof == "" || proseTestProof(c.Proof) || jsTestFileProblem(c.Proof) != "" ||
+			wholeModuleGoTest(c.Proof) {
 			continue
 		}
 		pyTests := -1 // a checkout not on this host is unknown, not a repo without tests/
@@ -198,6 +227,9 @@ func testProofProblem(proof string, pyTests int) string {
 	f := strings.Fields(p)
 	if len(f) == 0 {
 		return ""
+	}
+	if why := jsTestFileProblem(p); why != "" {
+		return why
 	}
 	suggest := "use cmd:<the exact test command> => exit 0"
 	if name := strings.TrimRight(f[0], ":,"); goTestNameRe.MatchString(name) {

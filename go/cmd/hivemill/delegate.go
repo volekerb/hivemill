@@ -33,7 +33,7 @@ func stableStep(r *hm.Runner, args []string, actor string) string {
 			return r.Delegate(arg(2))
 		case "hook-session":
 			return r.DelegateAgent(actor)
-		case "stop":
+		case "stop", "handoff":
 			return task(arg(2))
 		}
 		return task(arg(1))

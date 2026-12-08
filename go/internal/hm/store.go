@@ -36,6 +36,9 @@ type Run struct {
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`
 	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
+	Handoff                                                   string        `json:",omitempty"` // head a held keep-draft run waits to have released
+	Released                                                  string        `json:",omitempty"` // head `run handoff` released
+	ReleasedTaskDigest                                        string        `json:",omitempty"` // task contract checked by the outside reviewer
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
@@ -91,6 +94,11 @@ type Run struct {
 	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
 	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	BlockHead         string `json:",omitempty"` // the head the gate last blocked: followPushedHead leaves it
+	Diverged          string `json:",omitempty"` // why a working run's worktree does not hold its new PR head
+	RejectedHead      string `json:",omitempty"` // the head of the judge REJECT the session works on (rejudge.go)
+	RejectedText      string `json:",omitempty"` // digest of the PR title and body at that REJECT
+	RejectedTree      string `json:",omitempty"` // digest of the worktree status at that REJECT (untracked files it already had)
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
