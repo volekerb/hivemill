@@ -15,14 +15,14 @@ func TestPlanningGuidanceContracts(t *testing.T) {
 	for path, phrases := range map[string][]string{
 		"roles/plugins/pm/pm-skills/skills/plan-quality/SKILL.md":        {"the spec must list every consumer", "a case that gets blocked and a case that is let through", "Tasks that edit the same file run in sequence", "never only a note, a message or a reviewer nit", "lists every code path that reads that column", "restate the whole rule with at least one input -> expected output example", "never edit the same docs page or page list", "Never compress existing rule wording to fit", "against P1-P8 before you report the plan ready"},
 		"roles/plugins/pm/pm-skills/skills/acceptance-template/SKILL.md": {"Every acceptance item is `N. <claim> - <runnable command> -> <expected result>`", "checked with `grep -nF '<exact text>' <file>`", "git diff origin/main -- <file> | grep '^-' | grep -v '^--- a/'", "A role prompt delta states the headroom (plan-quality P8)", "A spec without RISKS is not ready.", "see plan-quality P2; do not restate it", "never call the 'advisor' tool.\""},
-		"roles/plugins/lead/factory-lead/skills/worker-brief/SKILL.md":   {"numbered acceptance items in the DB before spawn (P4)", "Spawn the judge only after `gh pr checks <url>` shows no pending check"},
+		"roles/plugins/lead/factory-lead/skills/worker-brief/SKILL.md":   {"numbered acceptance items in the DB before spawn (P4)", "The runner starts the judge only after required project CI passes"},
 		"roles/plugins/lead/factory-lead/skills/fix-loop/SKILL.md":       {"it produced nothing (L1)", "\"attempt N of 3\"", "Diagnose before the third attempt (L3)", "do not respawn a coder (L4)", "Respawn the same verifier, not a coder (L6)"},
 	} {
 		requirePluginText(t, roleAsset(t, path), phrases...)
 	}
 	requirePluginText(t, roleAsset(t, "roles/pm.md"), "pm-skills:acceptance-template")
 	requirePluginText(t, roleAsset(t, "roles/lead.md"), "Retries, stalls and the third attempt: follow the fix-loop skill.", "`hivemill run T` starts one by hand", "spawn a reviewer and a qa for T", "a qa for T (not supported in hivemill)", "spawn the judge for T (not supported in hivemill)", "Spawn a pm for the planning task", "**Three attempts", "status report (not supported in hivemill")
-	requirePluginText(t, roleAsset(t, "roles/plugins/lead/factory-lead/skills/fix-loop/SKILL.md"), "factory msg staff-engineer", "--kind request", "spec-change skill")
+	requirePluginText(t, roleAsset(t, "roles/plugins/lead/factory-lead/skills/fix-loop/SKILL.md"), "ask the staff-engineer", "with the question, task id, verdicts and diffs", "spec-change skill")
 }
 func TestAcceptanceDeletionPipeline(t *testing.T) {
 	text := roleAsset(t, "roles/plugins/pm/pm-skills/skills/acceptance-template/SKILL.md")
@@ -120,6 +120,6 @@ func TestDriftAndStalenessGuidance(t *testing.T) {
 			}
 		}
 	}
-	requirePluginText(t, roleAsset(t, "roles/plugins/lead/factory-lead/skills/fix-loop/SKILL.md"), "merge-only", "not an attempt", "factory refresh T", "git pull", "delta re-verdict", "STALE-BASE", "CONFLICT-ONLY")
+	requirePluginText(t, roleAsset(t, "roles/plugins/lead/factory-lead/skills/fix-loop/SKILL.md"), "merge-only", "not an attempt", "the runner brings a stale branch up to date itself", "git pull", "delta re-verdict", "STALE-BASE", "CONFLICT-ONLY")
 	requirePluginText(t, roleAsset(t, "docs/staleness.md"), "docs/refresh.md", "docs/verdict-carry-over.md", "E2276", "STALE-ONLY", "cmd_judge", "not weakened")
 }
