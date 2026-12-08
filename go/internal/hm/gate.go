@@ -70,6 +70,8 @@ type GateRecord struct {
 	Problems    []string          `json:"problems"`
 	// Undecided: ssh to the run's clone-mode machine failed during the checks, so they say nothing about the work
 	Undecided bool `json:"undecided,omitempty"`
+	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
+	TaskDigest string `json:"task_digest,omitempty"`
 }
 
 var (
@@ -626,6 +628,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		return rec
 	}
 	crit := Criteria(t.Acceptance)
+	rec.TaskDigest = taskDigest(t)
 	logdir := r.logDir(run)
 	_ = os.MkdirAll(logdir, 0o700)
 	add := func(name string, ok bool, note string) {
@@ -888,8 +891,8 @@ func onlyNoPR(problems []string) bool {
 // so CI, the judge and the merge decide about the PR. It returns false, and the caller fails the run, for an eval run,
 // with no open non-draft PR, when the worktree is not at the PR head (the judge reads the diff there), for a head the
 // judge already rejected, with uncommitted tracked changes, and for a head that was rescued before or that the session
-// was resumed to change (resumeAs).
-func (r *Runner) rescueOpenPR(run *Run, why string) bool {
+// was resumed to change (resumeAs). ran is the record of a gate that just ran: its proof re-runs of that head count.
+func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if run.Eval {
 		return false
 	}
@@ -911,6 +914,11 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	if rc, dirty, _ := r.at(run).git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
 		return false
 	}
+	// a PR that admits a required check was not run is held for the planner, never taken to the judge
+	if held := r.notRunWhy(run, pr, ""); held != "" {
+		r.gateHold(run, held)
+		return true
+	}
 	tier := run.Tier
 	if !run.cloned() || r.syncMirror(run, pr.HeadRefOid) == nil {
 		tier = or(r.tierOf(run.Project, run.coordWT(), run.Base, pr.HeadRefOid), tier)
@@ -918,12 +926,28 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.State, run.PRURL, run.Head, run.RescuedHead, run.Gated = Gated, url, pr.HeadRefOid, pr.HeadRefOid, nowISO()
 	// the judge packet prints Checks (cut at 200 characters), so it must say there that nothing was verified
 	checks := map[string]string{
-		"gate":     "FAIL no pass on this head: no proof, test or review was verified; judge the PR on its diff",
+		"gate":     "FAIL no pass on this head: only the proof re-runs below, no test count or review was verified; judge the PR on its diff",
 		"gate-why": "the runner took the open PR to evaluation instead of failing the run: " + why,
 	}
 	run.Tier, run.Proven, run.Manual = tier, 0, 0
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
+	if t, err := r.Store.Task(run.Task); err == nil {
+		// without a record of each proof on this head (the clone is clean at it) the PR could never merge
+		run.LastGate.TaskDigest = taskDigest(t)
+		if len(ran) > 0 && ran[0].Head == pr.HeadRefOid && ran[0].TaskDigest == run.LastGate.TaskDigest && ran[0].Reruns != nil {
+			run.LastGate.Reruns = ran[0].Reruns // the Stop hook has no time to run them twice
+
+		}
+	}
+	for _, x := range run.LastGate.Reruns {
+		if x.OK != nil && *x.OK {
+			run.Proven++
+		}
+		if x.Kind == "manual" {
+			run.Manual++
+		}
+	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -994,6 +1018,11 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
 		return nil
 	}
+	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
+	// held for the planner with the admitted text, never judged, nudged again or failed (notrun.go).
+	if r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)) {
+		return nil
+	}
 	if len(rec.Problems) == 0 {
 		run.State, run.Head, run.PRURL, run.Tier, run.Gated, run.LastGate = Gated, rec.Head, rec.PRURL, rec.Tier, nowISO(), rec
 		run.LastBlock = "" // a later failure is not about an earlier block
@@ -1047,7 +1076,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	limit := cfgInt(r.Store, "gate_max_blocks")
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if r.gateCapped(run, rec.Problems, limit) {
+	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil
 	}
 	if hold := r.gateHoldAt(run, limit); hold > 0 {
@@ -1061,7 +1090,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 // run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
 // An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
 // gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
-func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
+func (r *Runner) gateCapped(run *Run, problems []string, limit int, ran ...*GateRecord) bool {
 	end := r.fail
 	if run.GateBlocks < limit {
 		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
@@ -1070,7 +1099,7 @@ func (r *Runner) gateCapped(run *Run, problems []string, limit int) bool {
 		end = r.gateHold
 	}
 	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
-	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why) {
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why, ran...) {
 		end(run, why)
 	}
 	return true
