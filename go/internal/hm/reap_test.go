@@ -285,7 +285,7 @@ func TestReapLockedByOtherProcessKeepsGroups(t *testing.T) {
 	if err := recordGroup(r.procFile("T-0001"), 999999, "T-0001/1"); err != nil {
 		t.Fatal(err)
 	}
-	unlock, ok := lockReap(r.procDir(), "T-0001", false) // another process reaping the task holds its lock
+	unlock, ok := lockReap(r.procDir(), "T-0001") // another process reaping the task holds its lock
 	if !ok {
 		t.Fatal("lock not taken")
 	}
@@ -412,8 +412,21 @@ func TestReapNewAttemptTakesEarlierRounds(t *testing.T) {
 	if grouped.ended(300*time.Millisecond) || stray.ended(0) {
 		t.Fatal("the reap before a new attempt signalled an active run's processes")
 	}
+	// while another process reaps the task, the new attempt waits up to reapWaitMax, then reports the reap not over
+	unlockOther, ok := lockReap(r.procDir(), "T-24")
+	if !ok {
+		t.Fatal("lock")
+	}
+	defer func(w time.Duration) { reapWaitMax = w }(reapWaitMax)
+	reapWaitMax = 200 * time.Millisecond
+	if r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Failed}) || grouped.ended(0) {
+		t.Fatal("the attempt reap reported over, or signalled, while another process held the task's reap")
+	}
+	unlockOther()
 	r.inDaemon = true
-	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Held})
+	if !r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Held}) {
+		t.Fatal("the attempt reap did not report over")
+	}
 	if ev := reapEvents(t, r); len(ev) != 1 {
 		t.Fatalf("the reap of the old attempt was not over when reapAttempt returned: %v", ev)
 	}

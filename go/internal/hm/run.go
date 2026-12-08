@@ -345,6 +345,11 @@ func (r *Runner) Start(id string) error {
 		}
 	}
 	defer unlock()
+	// the old attempt's processes go before the new attempt, whose rounds start at 1 again, checks out its branch in
+	// the same worktree or starts anything; a reap that is not over refuses the start, and the next pass tries again
+	if !r.reapAttempt(old) {
+		return fmt.Errorf("%w: %s: the processes of its earlier attempt are still being stopped; try again", ErrRefused, id)
+	}
 	var pl Placement
 	if caps.Probe { // the probe refreshes the local reading, which needs no remote read to be seen
 		pl.Skipped = []string{"the usage probe runs only on the local core"}
@@ -377,9 +382,6 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: memory: %d MB available, floor %d MB, and no session machine took it (%s)", ErrRefused, caps.MemMB,
 			caps.MemMin, strings.Join(pl.Skipped, "; "))
 	}
-	// every refusal is past: the old attempt's processes go before the new attempt, whose rounds start at 1 again,
-	// starts anything, and before its files in the clone are cleared
-	r.reapAttempt(old)
 	// A reused clone may hold the review files of an earlier run of this task: they would make the gate treat the new
 	// session's first mid-work stop as a gate attempt, and they describe another head. An old blocked.md would end its /goal.
 	for _, f := range []string{"findings.json", "evidence.json", "blocked.md", "status.json"} {
