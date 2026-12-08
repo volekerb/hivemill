@@ -1314,12 +1314,15 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	moved, undecided, textProblems := r.rejudgeFinished(run)
-	if moved || undecided { // undecided: the text is not at fault, so no nudge and no stall; the next pass decides
+	if moved {
 		return
 	}
 	failed := ""
-	if len(textProblems) > 0 {
+	switch {
+	case len(textProblems) > 0:
 		failed = "the new PR title or body still fails: " + strings.Join(textProblems, "; ")
+	case undecided: // the text is not at fault: one nudge to stop again, then the usual stall
+		failed = "the runner could not read what decides a PR-text-only fix yet (the worktree, the task, the PR or its mirror)"
 	}
 	if run.IdleNudges >= 1 {
 		why := "stalled: the task session stayed idle without a passing gate after a nudge"
@@ -1333,7 +1336,7 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
 	if failed != "" {
-		nudge = "You stopped, but " + failed + ". Edit it and stop: make no commit."
+		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
 	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)

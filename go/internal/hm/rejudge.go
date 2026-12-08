@@ -37,34 +37,43 @@ func rejudgeable(run *Run, head string) bool {
 // the new text (Problems empty = pass). It is nil when anything else holds: the session wrote findings or blocked.md,
 // the head or the files changed since the REJECT (untracked ones count), the task text changed, the PR is not open on
 // the rejected head, or its title and body are the ones the judge rejected (the same submission never gets a second
-// verdict). undecided: a body-only change whose public-text check could not run (the mirror did not sync); a later stop
-// or pass decides it.
+// verdict). undecided: what decides it could not be read (the worktree, the task, the PR or the mirror); a later stop or
+// pass decides it.
 func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 	g := run.LastGate
 	if run.State != Working || !rejudgeable(run, run.RejectedHead) {
 		return nil, false
 	}
+	// a read that fails is undecided, not a mismatch: a network blip must not turn a valid text fix into a stall
 	at := r.at(run)
 	for _, f := range []string{"findings.json", "blocked.md"} {
 		// only a file that is surely absent counts as absent: a failed read of another machine must not hide one
-		if _, err := at.read(filepath.Join(run.Worktree, ".hivemill", f)); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := at.read(filepath.Join(run.Worktree, ".hivemill", f)); err == nil {
 			return nil, false
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, true
 		}
 	}
 	rc, head, _ := at.git(run.Worktree, "rev-parse", "HEAD")
 	if rc != 0 || head != run.RejectedHead {
-		return nil, false
+		return nil, rc != 0
 	}
 	// a new untracked file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
 	if rc, tree, _ := at.git(run.Worktree, worktreeStatus...); rc != 0 || treeDigest(tree) != run.RejectedTree {
-		return nil, false
+		return nil, rc != 0
 	}
 	t, err := r.Store.Task(run.Task)
-	if err != nil || g.TaskDigest != taskDigest(t) {
+	if err != nil {
+		return nil, true
+	}
+	if g.TaskDigest != taskDigest(t) {
 		return nil, false
 	}
 	pr, err := PRView(r.Tools, run.PRURL)
-	if err != nil || pr.State != "OPEN" || pr.HeadRefOid != head || prTextDigest(pr) == run.RejectedText {
+	if err != nil {
+		return nil, true
+	}
+	if pr.State != "OPEN" || pr.HeadRefOid != head || prTextDigest(pr) == run.RejectedText {
 		return nil, false
 	}
 	if run.cloned() {

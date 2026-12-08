@@ -1053,8 +1053,13 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
 		}
+		why := "no findings.json yet"
 		if run.RejectedHead != "" && !r.stoppedBusy(run) {
-			if rec, _ := r.bodyOnlyGate(run); rec != nil {
+			rec, undecided := r.bodyOnlyGate(run)
+			if undecided {
+				why = "PR-text-only fix undecided: a read failed"
+			}
+			if rec != nil {
 				switch {
 				case r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)):
 				case len(rec.Problems) == 0:
@@ -1065,7 +1070,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 				return nil
 			}
 		}
-		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no findings.json yet"}})
+		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": why}})
 		return nil
 	}
 	rec := r.Gate(run)

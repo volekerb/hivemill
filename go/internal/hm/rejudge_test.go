@@ -238,6 +238,22 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 			t.Fatalf("a file the passed gate had blocked the promised re-judge: %s %q", f.run.State, out)
 		}
 	})
+	t.Run("a PR read that fails is undecided", func(t *testing.T) {
+		f := rejected(t)
+		f.body = rejectedBody("evidence: zz link")
+		gh := f.r.Tools.GH
+		f.r.Tools.GH = func(in string, args ...string) (int, string, string) {
+			if len(args) > 1 && args[0] == "pr" && args[1] == "view" {
+				return 1, "", "zz rate limit"
+			}
+			return gh(in, args...)
+		}
+		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		f.r.idleWatch(f.run, []Terminal{{Name: f.run.Agent, Status: "idle"}})
+		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "could not read") {
+			t.Fatalf("a failed read was not undecided: %s (%s) %v", f.run.State, f.run.FailReason, f.prompts)
+		}
+	})
 	t.Run("body file under .hivemill", func(t *testing.T) {
 		f := rejected(t)
 		f.body = rejectedBody("evidence: zz link")
