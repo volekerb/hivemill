@@ -217,6 +217,7 @@ func TestNotRunIgnoresCriterionTitle(t *testing.T) {
 		title,
 		"<details>\n" + title + "\n</details>",
 		"<details>\n2. Criterion 1 skipped proofs are listed - `cmd` -> exit 0\n</details>",
+		"2. Title - `cmd` -> skipped the cache warm-up, passed",
 	} {
 		if c, q := notRunAdmission(crit, text); c != "" {
 			t.Errorf("false positive %q on %q", c+": "+q, text)
@@ -228,10 +229,14 @@ func TestNotRunIgnoresCriterionTitle(t *testing.T) {
 		"<details>\n2. Resolvable proofs accepted, not run - `go test ...` -> not run: go missing\n</details>",
 		"2. Lint runs when asked - `make lint` -> skipped (guard refusal)",
 		"Criterion 2 not run - see below",
+		"<details>\n2. Lint - `make lint` could not be run; fallback - `go vet` -> ok",
 	} {
 		if c, _ := notRunAdmission(crit, text); c != "criterion 2" {
 			t.Errorf("%q: got %q, want criterion 2", text, c)
 		}
+	}
+	if c, _ := notRunAdmission(crit, "5. Required check lint - `make lint` -> could not be run"); c != "required check" {
+		t.Errorf("a subject named only in the title: got %q, want required check", c)
 	}
 }
 

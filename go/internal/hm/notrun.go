@@ -121,11 +121,13 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 	// a command in backticks is not prose (`go test -run X`): it is masked, keeping offsets, so clauses map to the line
 	masked := codeSpanRe.ReplaceAllStringFunc(line, func(s string) string { return strings.Repeat("x", len(s)) })
 	// an acceptance-walk line ("3. Not run: ...") numbers its criterion: the number is not a clause of its own
-	start, walk, walkShape := 0, "", false
+	start, walk, subjects := 0, "", masked
 	if m := walkNumRe.FindStringSubmatchIndex(masked); m != nil {
 		start, walk = m[1], masked[m[2]:m[3]]
-		if t := walkTitleRe.FindStringSubmatchIndex(line[start:]); t != nil {
-			walkShape = true
+		// a title that holds a " - `command`" of its own is a report on that command, not a title
+		if t := walkTitleRe.FindStringSubmatchIndex(line[start:]); t != nil && !strings.Contains(line[start:start+t[3]], " - `") {
+			// a line of the walk's shape is a walk line, in <details> or not; its title can still name what was not run
+			inDetails = true
 			masked = masked[:start] + strings.Repeat("x", t[3]) + masked[start+t[3]:]
 		}
 	}
@@ -133,14 +135,13 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 	ends = append(ends, []int{len(masked) - start, len(masked) - start})
 	base := start
 	for i, end := range ends {
-		prose, orig := masked[start:base+end[0]], line[start:base+end[0]]
+		prose, named, orig := masked[start:base+end[0]], subjects[start:base+end[0]], line[start:base+end[0]]
 		first := i == 0
 		start = base + end[1]
 		if !admitsNotRun(prose, inDetails) {
 			continue
 		}
-		// a line of the walk's shape is a walk line, in <details> or not: its number names its criterion
-		if c := notRunSubject(crit, walk, first, inDetails || walkShape, prose, orig); c != "" {
+		if c := notRunSubject(crit, walk, first, inDetails, named, orig); c != "" {
 			return c
 		}
 	}
