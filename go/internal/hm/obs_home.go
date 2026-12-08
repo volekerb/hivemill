@@ -225,6 +225,9 @@ func (s *obsServer) heldApproval(run *Run) (bool, string) {
 	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
 		return false, "the gate holds it: repair the gate, then run hivemill gate retry for it"
 	}
+	if run.Handoff != "" {
+		return false, "it waits for a handoff: run hivemill run handoff " + run.Task
+	}
 	if run.JudgeHead == "" {
 		return false, "no judged head to approve: merge or close its PR by hand"
 	}

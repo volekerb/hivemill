@@ -174,6 +174,10 @@ func (r *Runner) Packet(run *Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	pending, err := r.externalPending(run, crit, run.Head)
+	if err != nil {
+		return "", err
+	}
 	for _, c := range crit {
 		x := reruns[c.ID]
 		res := "not re-run"
@@ -187,6 +191,13 @@ func (r *Runner) Packet(run *Run) (string, error) {
 		fmt.Fprintf(&b, "%d. %s\n   proof %s: %s%s\n   re-run: %s (%s)\n", c.ID, c.Text, c.Kind, c.Proof, exp, res, or(x.Note, "-"))
 		if slices.Contains(unproven, c.ID) {
 			b.WriteString("   UNPROVEN: no passing gate rerun record for this criterion on the judged head; never mark it proven\n")
+		}
+		switch {
+		case !externalCriterion(c):
+		case slices.Contains(pending, c.ID):
+			b.WriteString("   PENDING external reviewer: not met; never mark it proven. It is not the author's defect: never REJECT for it, give HOLD when nothing else is wrong\n")
+		default:
+			b.WriteString("   external reviewer: `hivemill run handoff` released this head, which records the external check\n")
 		}
 	}
 	b.WriteString(r.requiredSection(run, g))
@@ -449,6 +460,10 @@ func (r *Runner) RecordVerdict(run *Run, v *Verdict, sid, author string) error {
 	if t, err := r.Store.Task(run.Task); err == nil {
 		ids, _ := r.unrerun(run, Criteria(t.Acceptance), run.JudgeHead) // not comparable reads as unproven
 		markUnproven(v, ids)
+		if !run.Eval {
+			pending, _ := r.externalPending(run, Criteria(t.Acceptance), run.JudgeHead) // not comparable reads as pending
+			holdPending(v, pending)
+		}
 	}
 	dir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
 	_ = os.MkdirAll(dir, 0o700)

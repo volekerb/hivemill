@@ -96,6 +96,18 @@ func TestWorkingRunWaitsForABusySessionAndAGateBlock(t *testing.T) {
 	}
 }
 
+// a released keep-draft PR is ready, but a head pushed after the release has had no handoff
+func TestWorkingRunKeepDraftHeadNotFollowed(t *testing.T) {
+	headB := strings.Repeat("b", 40)
+	f, list := externalHeadRejected(t, headB, headB)
+	if _, err := f.s.db.Exec(`UPDATE tasks SET spec=? WHERE id=?`, "keep-draft: yes", f.run.Task); err != nil {
+		t.Fatal(err)
+	}
+	if run := advance(t, f, list); run.State != Working || len(f.gateAt) != 0 {
+		t.Fatalf("run %s, local CI %v", run.State, f.gateAt)
+	}
+}
+
 // regateMovedHead would not send such a head back, so it would reach the judge with no gate or review on it
 func TestWorkingRunManualOnlyTaskNotFollowed(t *testing.T) {
 	headB := strings.Repeat("b", 40)
