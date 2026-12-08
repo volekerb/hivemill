@@ -201,6 +201,18 @@ func TestHandoffReleaseStartsGate(t *testing.T) {
 		t.Errorf("after release: %s (%s), handoff %q", got.State, got.MergeHold, got.Handoff)
 	}
 
+	// a task text changed since the gate pass is not released, and the PR is not marked ready
+	f = newT3(t, t3Clean)
+	readies = holdDraft(t, f, true)
+	parkedRun(t, f)
+	f.run.LastGate.TaskDigest = "of another text"
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Handoff("T-0001"); err == nil || !strings.Contains(err.Error(), "task text changed") || len(*readies) != 0 {
+		t.Errorf("stale text: %v, ready calls %v", err, *readies)
+	}
+
 	// a cancelled task is not revived
 	f = newT3(t, t3Clean)
 	holdDraft(t, f, true)

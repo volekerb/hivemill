@@ -188,6 +188,9 @@ func (r *Runner) Handoff(id string) error {
 	if t.Status == "cancelled" || t.Status == "done" {
 		return fmt.Errorf("%w: %s is %s; a handoff does not reopen it", ErrRefused, id, t.Status)
 	}
+	if staleGate(run, t) {
+		return fmt.Errorf("%w: the task text changed after the gate passed; answer the held question to gate it again", ErrRefused)
+	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return err
