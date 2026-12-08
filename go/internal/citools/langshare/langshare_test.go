@@ -22,11 +22,15 @@ func TestNoPythonInRepo(t *testing.T) {
 		t.Fatalf("git rev-parse: unexpected output %q", out)
 	}
 	root, index := lines[0], lines[1]
-	if !filepath.IsAbs(index) {
-		index = filepath.Join(".", index)
+	index, err = filepath.Abs(index)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Opening the index puts it in go test's cache key, so staging a new
-	// Python file invalidates a cached pass.
+	// The index lives outside this Go module, so go test ignores an open
+	// dependency on it. Chdir is tracked even outside the module. Git writes
+	// the index by renaming index.lock, changing the containing directory's
+	// metadata and invalidating the cached result (also in linked worktrees).
+	t.Chdir(filepath.Dir(index))
 	if _, err := os.ReadFile(index); err != nil {
 		t.Fatal(err)
 	}
