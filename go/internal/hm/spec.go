@@ -257,11 +257,18 @@ func GoTestCmdForm(name string) string {
 		name, name)
 }
 
+// DispatchProblems rejects proofs that cannot execute before a session is started,
+// including tasks filed before the transport validation existed. Cost-only filing
+// rules remain separate: an older full-module test proof can still run.
+func DispatchProblems(acceptance string) []string {
+	return append(LintProblems(acceptance), LiteralDollarProblems(acceptance)...)
+}
+
 // LiteralDollarProblems reports each cmd: proof, and each test: proof run as a shell command, that holds a literal
 // dollar sign: inside single quotes, a `$` in double quotes that starts no expansion ("^Name$"), an escaped `\$`, or a
 // bash-only `$'...'` / `$"..."` quote. Such a proof did not reach the gate shell as written on the worker transport
-// (T-2328 failed with no proof run), so it is a filing rule (task add, update and lint) and the refusal names the
-// grep -F form (GoTestCmdForm for a go test -run proof, a plain hint for others). Expansions ($HOME, "$1", $(cmd)) pass. Dispatch keeps to LintProblems, so a task filed before it runs.
+// (T-2328 failed with no proof run), so filing and dispatch both refuse it and the refusal names the
+// grep -F form (GoTestCmdForm for a go test -run proof, a plain hint for others). Expansions ($HOME, "$1", $(cmd)) pass.
 func LiteralDollarProblems(acceptance string) []string {
 	var probs []string
 	for _, c := range Criteria(acceptance) {
