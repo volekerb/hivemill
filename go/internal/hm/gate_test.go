@@ -384,3 +384,20 @@ func TestCmdProofDollarNotSilentPass(t *testing.T) {
 		t.Error("a nested bash -c syntax error with exit 2 passed")
 	}
 }
+
+func TestCmdProofPipelineCannotHideShellFailure(t *testing.T) {
+	r, _ := testRunner(t, "claude-task-t-0001")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	run := &Run{Task: "T-0001", Worktree: t.TempDir()}
+	crit := []Criterion{
+		{ID: 1, Kind: "cmd", Proof: `eval 'echo (' 2>&1 | cat`, Expect: "syntax error"},
+		{ID: 2, Kind: "cmd", Proof: `zz-no-such-proof-command 2>&1 | cat`, Expect: "zz-no-such-proof-command"},
+		{ID: 3, Kind: "cmd", Proof: `printf 'verified\n' | grep -F verified`, Expect: "verified"},
+	}
+	for _, x := range r.rerunProofs(r.at(run), run, crit, t.TempDir()) {
+		want := x.ID == 3
+		if x.OK == nil || *x.OK != want {
+			t.Errorf("criterion %d accepted=%v, want %v (%s)", x.ID, x.OK != nil && *x.OK, want, x.Note)
+		}
+	}
+}

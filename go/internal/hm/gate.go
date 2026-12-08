@@ -352,6 +352,9 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 				out = append(out, x)
 				continue
 			}
+		case "cmd":
+			// A successful output filter must not hide a command that never ran.
+			argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
 		default:
 			argv = []string{"bash", "-c", c.Proof}
 		}
@@ -396,13 +399,13 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 // line start: the proof's own output without a trailing newline may come right before it.
 var bashErrorRe = regexp.MustCompile(`bash: (?:-c|eval) ?: \S+ \d+ ?: `)
 
-// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or exit 2 with bash's message about a
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or a nonzero exit with bash's message about a
 // command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
 // output is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an
 // explicit `=> exit 126` or `=> exit 127` may accept the first two, and nothing accepts the syntax error. A proof that
-// ran a script whose own bash -c failed with exit 2 fails too: it cannot be told apart, and a failed proof is safe.
+// ran a script whose own bash -c failed with a nonzero exit fails too: it cannot be told apart, and a failed proof is safe.
 func proofDidNotRun(expect string, rc int, text string) bool {
-	if rc == 2 && bashErrorRe.MatchString(text) {
+	if rc != 0 && bashErrorRe.MatchString(text) {
 		return true
 	}
 	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
