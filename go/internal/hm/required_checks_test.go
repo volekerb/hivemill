@@ -438,3 +438,15 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
+	f := gatedOn(t, Merging)
+	f.run.Agent = "claude-task-t-0001"
+	if err := f.r.SetProjectChecks(f.run.Project, []string{"make required-build"}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Merge(f.run)
+	if len(f.merges) != 0 || f.run.State != Working || f.run.LastGate != nil || f.run.JudgeHead != "" {
+		t.Fatalf("missing evidence did not return to a fresh gate: state=%s merges=%v gate=%+v judge=%s", f.run.State, f.merges, f.run.LastGate, f.run.JudgeHead)
+	}
+}
