@@ -53,7 +53,7 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
 	// time-out. A PR state that cannot be read does not hold the stop: the error is logged and the run stops.
-	settled, err := r.prSettled(run, false)
+	settled, err := r.prSettled(run, false, "")
 	if err != nil {
 		r.printf("%s: time-out: the state of %s cannot be read: %v\n", run.Task, run.PRURL, err)
 	}
@@ -126,8 +126,8 @@ func (r *Runner) workingLimit(run *Run, now time.Time) bool {
 // one whose head the clone's head continues while the branch is gone from origin (a PR merged by hand with the branch
 // deleted, then more commits). An old PR of a branch that is still on origin, at another head, does not count: a retry
 // in place continues the branch. Without lookup an unrecorded PR counts as not settled, since reconcile settles only a
-// recorded one.
-func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
+// recorded one. head is the commit the lookup matches against (the one a push would send); empty reads the clone's HEAD.
+func (r *Runner) prSettled(run *Run, lookup bool, head string) (settled bool, err error) {
 	if run.PRURL != "" {
 		pr, err := r.prView(run)
 		if err != nil {
@@ -139,11 +139,13 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
 		return false, nil
 	}
 	g := r.at(run).git
-	rc, head, errs := g(run.Worktree, "rev-parse", "HEAD")
-	if rc != 0 {
-		return false, fmt.Errorf("rev-parse HEAD: %s", firstLine(errs))
+	if head == "" {
+		rc, out, errs := g(run.Worktree, "rev-parse", "HEAD")
+		if rc != 0 {
+			return false, fmt.Errorf("rev-parse HEAD: %s", firstLine(errs))
+		}
+		head = strings.TrimSpace(out)
 	}
-	head = strings.TrimSpace(head)
 	rc, out, errs := r.Tools.GH("", "pr", "list", "-R", run.Repo, "--head", run.Branch, "--state", "all", "--json",
 		"state,headRefOid,isCrossRepository", "-q", `.[] | select(.isCrossRepository|not) | "\(.state) \(.headRefOid)"`)
 	if rc != 0 {
@@ -172,7 +174,7 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
 		return false, fmt.Errorf("ls-remote: %s", firstLine(errs))
 	}
 	for _, oid := range older {
-		switch rc, _, errs := g(run.Worktree, "merge-base", "--is-ancestor", oid, "HEAD"); rc {
+		switch rc, _, errs := g(run.Worktree, "merge-base", "--is-ancestor", oid, head); rc {
 		case 0:
 			return true, nil
 		case 1:
@@ -286,7 +288,7 @@ func (r *Runner) pushRunBranch(run *Run) string {
 	if !ok {
 		return skip("public-text guard: " + note)
 	}
-	settled, err := r.prSettled(run, true)
+	settled, err := r.prSettled(run, true, oid)
 	if err != nil { // the PR may be merged with its branch deleted: a push would bring the branch back
 		return skip("its PR state cannot be read: " + err.Error())
 	}

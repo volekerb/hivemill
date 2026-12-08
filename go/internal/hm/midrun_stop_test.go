@@ -490,12 +490,34 @@ func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 			query = strings.Join(args, " ")
 			return 0, c.out + "\n", ""
 		}
-		if settled, err := r.prSettled(run, true); settled != c.settled || (err == nil) != c.known {
+		if settled, err := r.prSettled(run, true, ""); settled != c.settled || (err == nil) != c.known {
 			t.Errorf("%q ls-remote %d ancestor %d: settled %v err %v", c.out, c.ls, c.anc, settled, err)
 		}
 	}
 	if !strings.Contains(query, "isCrossRepository|not") {
 		t.Errorf("the lookup keeps fork PRs: %s", query)
+	}
+	// a given head (the checked commit a push sends) is matched as is: HEAD is not read again
+	checked := strings.Repeat("c", 40)
+	var calls []string
+	r.Tools.Git = func(_ string, args ...string) (int, string, string) {
+		calls = append(calls, strings.Join(args, " "))
+		switch args[0] {
+		case "ls-remote":
+			return 2, "", ""
+		case "merge-base":
+			return 0, "", ""
+		}
+		return 1, "", "no"
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "MERGED " + checked + "\n", "" }
+	if settled, err := r.prSettled(run, true, checked); !settled || err != nil || len(calls) != 0 {
+		t.Errorf("the checked head: settled %v err %v calls %q", settled, err, calls)
+	}
+	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "MERGED " + old + "\n", "" }
+	if settled, err := r.prSettled(run, true, checked); !settled || err != nil ||
+		calls[len(calls)-1] != "merge-base --is-ancestor "+old+" "+checked {
+		t.Errorf("ancestry of the checked head: settled %v err %v calls %q", settled, err, calls)
 	}
 }
 
