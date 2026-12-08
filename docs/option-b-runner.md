@@ -492,7 +492,7 @@ not an atomic executable-file lock against concurrent owner replacement.
 
 ## Suspected specification defects
 
-Failed proofs with exit 2, 126 or 127, or the same exit and output on the merge base, can carry a `spec_defect` diagnostic. This is a hint for the planner to inspect the proof, not evidence that the requested behavior is wrong. A missing implementation can fail identically on both commits. Correct malformed commands without weakening valid acceptance criteria; update, lint and retry the same task and PR within the existing retry limit. A run with such a diagnostic is not held at `gate_hold_blocks`: it fails at `gate_max_blocks`, so the planner or boss can retry it without an owner merge or close.
+Failed proofs with exit 2, 126 or 127, a `test:` name the gate has no command for, or the same exit and output on the merge base, can carry a `spec_defect` diagnostic. This is a hint for the planner to inspect the proof, not evidence that the requested behavior is wrong. A missing implementation can fail identically on both commits. Correct malformed commands without weakening valid acceptance criteria; update, lint and retry the same task and PR within the existing retry limit. A run with such a diagnostic is not held at `gate_hold_blocks`: it fails at `gate_max_blocks`, so the planner or boss can retry it without an owner merge or close.
 
 A `test:` proof that starts with a JavaScript or TypeScript test file (`x.test.ts`, `x.spec.tsx`) fails the spec gate, since the gate would execute the file itself. Write the package's test command as `cmd:`, such as `cmd:pnpm --dir apps/web test src/lib/x.test.ts => exit 0`.
 

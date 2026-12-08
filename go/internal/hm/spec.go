@@ -146,16 +146,20 @@ func jsTestFileProblem(proof string) string {
 	if len(f) == 0 {
 		return ""
 	}
-	file := strings.TrimRight(f[0], "`:,.")
+	file, _, _ := strings.Cut(f[0], ":") // a line number or test selector: x.test.ts:12, x.test.ts::name
+	file = strings.TrimRight(file, "`,.")
 	if !jsTestFileRe.MatchString(file) {
 		return ""
 	}
-	pkg, inner := "PKG", file
-	if i := strings.Index(file, "/src/"); i > 0 {
-		pkg, inner = file[:i], file[i+1:]
+	form := "cmd:pnpm --dir PKG test FILE => exit 0 (FILE is the path inside the package PKG)"
+	if pkg, inner, ok := strings.Cut(file, "/src/"); ok && pkg != "" {
+		form = fmt.Sprintf("cmd:pnpm --dir %s test %s => exit 0", shlex.Quote(pkg), shlex.Quote("src/"+inner))
+	}
+	if strings.Contains(file, "$") { // quoted or escaped, LiteralDollarProblems refuses it
+		form = "cmd:<a script file that runs the package's test command on it> => exit 0"
 	}
 	return fmt.Sprintf("test:%s names a test file, not a command, so the gate cannot run it: "+
-		"use the package's test command, such as cmd:pnpm --dir %s test %s => exit 0", strings.TrimSpace(proof), pkg, inner)
+		"use the package's test command, such as %s", strings.TrimSpace(proof), form)
 }
 
 // proseExpectRe matches an expectation that starts with a comparison phrase: ExpectOK would match it literally.

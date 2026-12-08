@@ -25,8 +25,15 @@ func TestSpecGateRejectsTSTestFileProof(t *testing.T) {
 			t.Errorf("gate note of %q: %q", proof, p)
 		}
 	}
-	for _, proof := range []string{"web.spec.tsx", "web/a.test.mjs --run"} {
-		if p := LintProblems("1. x - test:" + proof); len(p) != 1 || !strings.Contains(p[0], "cmd:pnpm --dir PKG test ") {
+	for proof, form := range map[string]string{
+		"web.spec.tsx":                             "cmd:pnpm --dir PKG test FILE => exit 0",
+		"apps/web/tests/a.test.mjs --run":          "cmd:pnpm --dir PKG test FILE => exit 0",
+		"apps/web/src/lib/x.test.ts::sum works":    "cmd:pnpm --dir apps/web test src/lib/x.test.ts => exit 0",
+		"apps/web/src/lib/x.test.ts:12":            "cmd:pnpm --dir apps/web test src/lib/x.test.ts => exit 0",
+		"apps/web/src/app/(auth)/page.test.tsx":    "cmd:pnpm --dir apps/web test 'src/app/(auth)/page.test.tsx' => exit 0",
+		"apps/web/src/routes/user.$id.test.tsx ok": "cmd:<a script file ",
+	} {
+		if p := LintProblems("1. x - test:" + proof); len(p) != 1 || !strings.Contains(p[0], form) {
 			t.Errorf("%q: %v", proof, p)
 		}
 	}
@@ -37,14 +44,16 @@ func TestSpecGateRejectsTSTestFileProof(t *testing.T) {
 	}
 }
 
-// T-2362: a proof the shell cannot run (exit 126 or 127) never holds the run for the owner: it fails at the cap as a
+// T-2362: a proof the gate or its shell cannot run (no command, exit 126 or 127) never holds the run for the owner: it fails at the cap as a
 // spec defect, and the planner or the boss retries it once the acceptance is fixed.
 func TestUnrunnableProofIsRetriedNotHeld(t *testing.T) {
-	for actor, proof := range map[string]string{
-		"planner": "test:apps/web/src/lib/x.test.ts proves the sum", // exit 126
-		"boss":    "cmd:zz-no-such-proof-cmd => exit 0",             // exit 127
+	for _, c := range []struct{ actor, proof string }{
+		{"planner", "test:apps/web/src/lib/x.test.ts proves the sum"}, // exit 126
+		{"planner", "test:apps/web/src/lib/x.test.ts"},                // no tests/ dir: the gate has no command
+		{"boss", "cmd:zz-no-such-proof-cmd => exit 0"},                // exit 127
 	} {
-		t.Run(actor, func(t *testing.T) {
+		actor, proof := c.actor, c.proof
+		t.Run(proof, func(t *testing.T) {
 			r, s := testRunner(t, "claude-task-t-0001")
 			// The real shell must not run the test binary as the affected CLI.
 			for _, query := range []string{

@@ -425,7 +425,7 @@ func dropBaseCheckout(at place, task *Run, deadline time.Time) {
 }
 
 // specDefects says which failed proofs are the spec's fault, by criterion id, and why: the command exits 2, 126 or 127
-// (usage error, command not executable or not found), or it fails with the same exit code and output on the base commit mb, checked out under
+// (usage error, command not executable or not found), the gate has no command for it, or it fails with the same exit code and output on the base commit mb, checked out under
 // a sibling checkout for this. A proof that timed out, never ran or is over baseRunBudget is not run on the base.
 func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Rerun, mb, logdir string) map[int]string {
 	out := map[int]string{}
@@ -438,7 +438,9 @@ func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Reru
 	for i, x := range reruns { // reruns[i] is the run of crit[i]
 		limit := 2*x.took + baseSlack
 		switch {
-		case x.OK == nil || *x.OK || x.Log == "" || x.rc == 124:
+		case x.OK == nil || *x.OK || x.rc == 124:
+		case x.Log == "": // testArgv has no command for it
+			out[x.ID] = "the gate has no way to run it"
 		case x.rc == 2 || x.rc == 126 || x.rc == 127:
 			out[x.ID] = fmt.Sprintf("exit %d: a usage error or a command that cannot run", x.rc)
 		case spent+limit <= baseRunBudget:
