@@ -4,7 +4,7 @@
 
 Scene 7: Herdr app panel. The stills in `docs/film/herdr/` are crops of the owner's demo-mode capture of the Hivemill dashboard tab in the Herdr desktop app (source file `hivemill-dashboard-clean.png`, 1920x960, Mac mini, taken 2026-11-14 about 20:33, sha256 `a3b86dc1733e3ac8fd52207011f4053962262051625c63efee9678b6488efb74`). The full frame is not committed because it holds a live request list and the most expensive tasks list. It is from an open pull request and is not part of v0.4.0. The scene composes the crops at 1920x1080 with no upscaling beyond native size.
 
-Several claims below cite pages that were removed with the old chain; re-source them before another render.
+Several claims below cite pages that were removed with the old chain, and the line numbers refer to the pages as they were before; re-source them before another render.
 
 | File | Crop | Frame rectangle | Content |
 |---|---|---|---|
