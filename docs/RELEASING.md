@@ -65,7 +65,7 @@ not launch a Cursor agent or prove an authenticated task-to-merge lifecycle. A
 
 ## Cursor runtime owner step
 
-After a fresh install, validating a real Cursor agent session (`cursor-pilot run` or a live pm spawn) may require `agent login` or `CURSOR_API_KEY`. That is normal: the owner performs it when they want Cursor on the box. It is not part of native `ci-freshbox` and does not block release when the probe and release gate pass.
+After a fresh install, validating a real Cursor agent session (`cursor-pilot run` or a live pm spawn) may require `agent login` or `CURSOR_API_KEY`. That is normal: the owner performs it when they want Cursor on the box. It is not part of native `ci-freshbox` and does not block release when the release gate passes.
 
 Later merges to main do not invalidate the candidate: the tag points at the SHA.
 
