@@ -260,12 +260,13 @@ func assetDrift(root string) []string {
 		src, dst := AssetNames[name], "go/internal/hm/assets/"+name
 		want, err := os.ReadFile(filepath.Join(root, src))
 		if err != nil {
-			out = append(out, fmt.Sprintf("%s: cannot read its source %s: %v", dst, src, err))
+			out = append(out, fmt.Sprintf("%s: cannot read its source %s: %v (restore it, or update go/internal/hm/assets.go)", dst, src, err))
 			continue
 		}
 		got, err := Asset(name)
 		if err != nil {
-			out = append(out, fmt.Sprintf("%s is not embedded: add it to a go:embed line in go/internal/hm/assets.go", dst))
+			out = append(out, fmt.Sprintf("%s is not embedded: cp %s %s, then add it to a go:generate and a go:embed line in go/internal/hm/assets.go",
+				dst, src, dst))
 		} else if !bytes.Equal(got, want) {
 			out = append(out, fmt.Sprintf("%s is out of sync: cp %s %s", dst, src, dst))
 		}
@@ -280,8 +281,8 @@ func TestAssetsMatchTheRepo(t *testing.T) {
 		t.Skip("no repo checkout around this package")
 	}
 	if drift := assetDrift(root); len(drift) > 0 {
-		t.Errorf("embedded assets differ from their sources. From the repo root, run the cp commands below, or "+
-			"`cd go && go generate ./internal/hm`. Both overwrite the copy: move any edit made there to the source first.\n%s",
+		t.Errorf("embedded assets differ from their sources. For an \"out of sync\" line, run its cp command from the repo root "+
+			"(or `cd go && go generate ./internal/hm`). This overwrites the copy: move any edit made there to the source first.\n%s",
 			strings.Join(drift, "\n"))
 	}
 }
