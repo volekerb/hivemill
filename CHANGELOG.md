@@ -9,6 +9,30 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+## [0.6.0] - Unreleased
+
+See [What's new in v0.6.0](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-announcement.md) for a short plain-English summary of this release.
+
+Hivemill v0.6.0 is a pre-release. The runtime is now Go only: the `hivemill` runner replaces the `factory` command and the old chain of role agents, and the Go guard is the only guard.
+
+### Highlights
+
+- **Go-only runtime.** The `hivemill` runner takes a task from the queue to a merged pull request. The Python tools and tests are gone.
+- **The old chain is removed.** One session owns a task; a separate judge reads its pull request before the factory merges. `roles/` and its skills stay for people who want to try the old roles.
+- **The Go guard is the only guard.** A missing or stale binary blocks every tool call.
+- **A planner and a boss chat.** The planner fills the queue and handles failures; you talk to the boss chat.
+- **A web console.** Goals, the board, task story pages, settings, and a hub over several factories.
+
+### New and changed
+
+The entries after this list were written as each change merged. Some describe the old Python chain, which was removed later in this release.
+
+- **The planner takes boss authority.** It answers asks and approves held merges and judge holds, with an owner alert for each.
+- **Owner words and standing approvals.** A held run can merge on verified owner words, and a listed T3 task that has not changed can use a standing approval. Hard limits and releases still ask.
+- **Outside handoffs.** A task can keep its pull request a draft until `hivemill run handoff`, or be reserved for an outside owner with its pull request and worktree kept.
+- **Release tasks.** A release is its own task, with owner approval, cancel and recovery.
+- **Project gates.** `hivemill project gate` sets the command the runner uses as CI.
+
 - `plugins/hivemill/scripts/install.sh` and `hivemill machine add`'s cross build find go as the installer does (`HIVEMILL_GO`, `~/.local/bin`, PATH, Homebrew, `/usr/local/go`, `~/.local/go`) and run it by absolute path with `GOTOOLCHAIN=local`, so a source checkout builds on a machine whose go is not on PATH (T-2355). With no usable go they stop with the installer's one fix line.
 - The spec gate (`task add`, `task lint`, `task update`) refuses a spec whose `FILES:` line names a markdown file under `docs/` without `docs/README.md`: the documentation index test needs a link for every doc, so such a task could never pass (T-2354).
 - `hivemill health` lists every queued or running local CI job under its first line, with machine, state, age and, for a queued job, why it has not started: slots full (with the tasks that hold them), machine down, main job busy, or start failed (only until the error is read and the job dropped).
@@ -152,6 +176,36 @@ v0.1.0 summarises the changes merged during private development.
 - **The tests workflow uses the Go `ci-shard` and `ci-test-count-gate`.** `tests.yml` builds `go/cmd/ci-shard` and `go/cmd/ci-test-count-gate` once per job and runs them for shard `run` and `verify` and the test-count `count` (with `--python-only`, so the gate compares the same numbers) and `check`, instead of the Python sharder and `ci/test_count_gate.py`, which stay for now (the sharder was deleted in T-2269). Until `ci-shard` ports the `SHARD_DEEP`/`SHARD_BASE` scoping and parallel module runs, every shard runs all its modules one at a time (T-1927).
 
 - **The release workflow uses the Go `ci-changelog`.** `release.yml` builds `go/cmd/ci-changelog` once and runs it for `--check-version`, `--release-notes` and `--prerelease` instead of `ci/changelog.py`, which stays for now (T-1948).
+
+### Security
+
+- The Go guard is the only guard, and it fails closed.
+- The guard refuses an App Store release without the owner's answer, and only a human owner answer approves a release.
+- The App Store Connect key is scrubbed from output, including background CI logs.
+- The planner can now answer asks and approve held merges. Each such answer is recorded as the planner's and alerts the owner. Release approvals, T3 hard limits, owner-merge holds and reserved config keys stay with the owner.
+
+### Known limits
+
+This is a pre-release, so interfaces may change before 1.0.
+
+- The [readiness check](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-readiness.md) says "not ready": no full unattended flow was verified on an install of the main it checked.
+- No speed-up of the tests is shown: see [test time](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-test-time.md).
+- On Linux the worker guard is built by hand after an install.
+
+### Upgrade
+
+**Database.** `hivemill` is a different runner from the v0.5.0 `factory` command. There is no documented migration of a v0.5.0 database: install into a new, empty factory home and add your projects and goals there.
+
+**Config.** Runner settings live in the new factory's own database (`hivemill config`). The v0.5.0 flags and caps are not read. `max_concurrent` defaults to 2.
+
+**Flags.** None carry over. The Go opt-in switches of v0.5.0 are gone, and a `guard_impl` other than `go` is refused.
+
+**Steps.**
+
+1. Stop the v0.5.0 factory, including its tick. Its live checkout fast-forwards to main by itself.
+2. Keep the old factory home. v0.5.0 is the rollback target: it is the last release with the Python installer.
+3. Follow [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) with a new, empty factory home.
+4. On Linux, build the worker guard before the first session: `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there.
 
 ## [0.5.0] - Unreleased
 

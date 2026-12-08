@@ -38,7 +38,7 @@ func TestReleaseVersionRequirements(t *testing.T) {
 		})
 	}
 	root := repoRoot(t)
-	if r := runGo(t, root, "--check-version", "0.5.0"); r.rc != 0 {
+	if r := runGo(t, root, "--check-version", "0.6.0"); r.rc != 0 {
 		t.Fatalf("current release: %+v", r)
 	}
 	if r := runGo(t, root, "--check-version"); r.rc != 2 {
@@ -121,10 +121,10 @@ func TestReleaseNotesAndWorkflow(t *testing.T) {
 		}
 	}
 	log := read("CHANGELOG.md")
-	if strings.Count(log, "### Highlights\n") != 5 {
+	if strings.Count(log, "### Highlights\n") != 6 {
 		t.Fatal("curated release blocks missing")
 	}
-	if !(strings.Index(log, "## [0.5.0]") < strings.Index(log, "### Highlights") && strings.Index(log, "### Highlights") < strings.Index(log, "## [0.4.0]")) {
+	if !(strings.Index(log, "## [0.6.0]") < strings.Index(log, "### Highlights") && strings.Index(log, "### Highlights") < strings.Index(log, "## [0.5.0]")) {
 		t.Fatal("curated notes order")
 	}
 	workflow := read(".github/workflows/release.yml")
