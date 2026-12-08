@@ -88,10 +88,11 @@ type Run struct {
 	Mirror, RemoteHome string `json:",omitempty"`
 	RemoteDone         bool   `json:",omitempty"` // the remote worktree was removed, or kept for the clean's attic
 	RemoteGone         bool   `json:",omitempty"` // the remote worktree is known to be off the machine
-	// working time limit (worktime.go), per round: the highest run.long_working percent sent and the one resume
+	// working time limit (worktime.go), per round: the highest run.long_working percent sent, the one resume, and the
+	// last time the worker was seen disconnected past the limit (it moves the deadline)
 	LongPct           int    `json:",omitempty"`
 	LongResumed       string `json:",omitempty"`
-	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
+	LongOutage        string `json:",omitempty"`
 	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
 	BlockHead         string `json:",omitempty"` // the head the gate last blocked: followPushedHead leaves it
