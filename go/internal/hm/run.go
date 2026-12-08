@@ -1199,7 +1199,7 @@ func (r *Runner) Status() error {
 	}
 	for _, x := range runs {
 		hold := ""
-		if (x.State == Merging || x.State == Gated) && x.MergeHold != "" {
+		if (x.State == Merging || x.State == Gated || (x.State == Held && x.Handoff != "")) && x.MergeHold != "" {
 			hold = " hold: " + truncate(x.MergeHold, 100)
 		}
 		flow := ""

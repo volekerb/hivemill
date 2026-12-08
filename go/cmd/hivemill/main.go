@@ -4,6 +4,7 @@
 //	hivemill run [T-1234]          one pass (advance every run, revert check, start ready tasks), or start one task
 //	hivemill run status [T-1234]   one line per run, or one run with its fail reason
 //	hivemill run status --peers [--json]  what the obs_peers runners have open, read only
+//	hivemill run handoff T-1234    release a keep-draft run that waits for handoff: PR ready, run gated
 //	hivemill run stop T-1234
 //	hivemill run repair T-1234 [--dry-run]   preserve and salvage a damaged saved run while the daemon is stopped
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
@@ -94,7 +95,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) >= 2 && args[0] == "gate" && args[1] == "exec" {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
-	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
+	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|handoff T-1234|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
 		"project add|list|gate|checks | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
@@ -205,7 +206,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		taskReport := (role == "task" || role == "coder") && taskReadOnly(args) // T-2307: the forms the worker guard admits
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || taskReport || args[0] == "report" || args[0] == "health") {
@@ -288,6 +289,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			err = r.Status()
 		case a == "status" && len(args) == 3 && taskRe.MatchString(arg(2)):
 			return runStatus(r, strings.ToUpper(arg(2)), stdout, stderr)
+		case a == "handoff" && taskRe.MatchString(arg(2)):
+			err = r.Handoff(strings.ToUpper(arg(2)))
 		case a == "stop" && taskRe.MatchString(arg(2)):
 			err = r.Stop(strings.ToUpper(arg(2)))
 		case taskRe.MatchString(a):

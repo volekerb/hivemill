@@ -137,7 +137,14 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 				updated = url
 			}
 		}
+		if updated == "" && KeepDraft(t.Spec) {
+			argv = append(argv, "--draft")
+		}
 	case "ready":
+		if KeepDraft(t.Spec) { // success, so the role's closing steps go on; only `run handoff` marks it ready
+			_ = r.Store.Event(actor, "task", tid, "pr-ready-skipped", repo+" "+branch)
+			return "keep-draft: the PR stays a draft until an external handoff. Do not mark it ready: push and stop\n", nil
+		}
 		argv = []string{"pr", "ready", branch, "--repo", repo}
 	default:
 		return "", fmt.Errorf("%w: hivemill pr create --title TITLE --body - | pr ready", ErrUsage)

@@ -255,28 +255,40 @@ func parseEvidence(b []byte, err error, crit []Criterion) []string {
 	}
 	var doc struct {
 		Criteria []struct {
-			ID json.Number `json:"id"`
+			ID     json.Number `json:"id"`
+			Status any         `json:"status"`
 		} `json:"criteria"`
 	}
 	if err != nil || json.Unmarshal(b, &doc) != nil {
 		return []string{`.hivemill/evidence.json must be valid JSON: {"criteria": [...]}`}
 	}
-	have := map[int]bool{}
+	have, pending := map[int]bool{}, map[int]bool{}
 	for _, c := range doc.Criteria {
 		if n, err := strconv.Atoi(string(c.ID)); err == nil {
 			have[n] = true
+			if s, _ := c.Status.(string); strings.EqualFold(strings.TrimSpace(s), pendingExternal) {
+				pending[n] = true
+			}
 		}
 	}
-	var missing []string
+	var missing, internal []string
 	for _, c := range crit {
 		if !have[c.ID] {
 			missing = append(missing, strconv.Itoa(c.ID))
 		}
+		if pending[c.ID] && !externalCriterion(c) {
+			internal = append(internal, strconv.Itoa(c.ID))
+		}
 	}
+	var problems []string
 	if len(missing) > 0 {
-		return []string{".hivemill/evidence.json has no entry for criteria " + strings.Join(missing, ", ")}
+		problems = append(problems, ".hivemill/evidence.json has no entry for criteria "+strings.Join(missing, ", "))
 	}
-	return nil
+	if len(internal) > 0 {
+		problems = append(problems, `.hivemill/evidence.json: only a "manual: [external]" criterion can be "`+pendingExternal+
+			`", not criteria `+strings.Join(internal, ", "))
+	}
+	return problems
 }
 
 // TestArgv is how a test: proof runs. A proof with a space in it is a shell command run in the clone, passing on
@@ -947,6 +959,10 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if err != nil || pr.State != "OPEN" || pr.IsDraft || pr.HeadRefOid == run.RescuedHead {
 		return false
 	}
+	// a keep-draft task reaches evaluation only by a gate pass and a handoff
+	if t, err := r.Store.Task(run.Task); err != nil || (KeepDraft(t.Spec) && pr.HeadRefOid != run.Released) {
+		return false
+	}
 	if v, _, err := r.Store.LaneVerdict(run.Task, pr.HeadRefOid); err != nil || v == "fail" {
 		return false
 	}
@@ -1093,6 +1109,9 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 			"fixed": fixed, "findings": rec.Findings}})
 		_ = r.Log.Emit("gate.passed", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"head": rec.Head,
 			"round": run.Round, "reruns": rec.Reruns, "tier": rec.Tier}})
+		if t, err := r.Store.Task(run.Task); !run.Eval && run.Released != rec.Head && (err != nil || KeepDraft(t.Spec)) {
+			r.parkHandoff(run, rec.Head) // never Gated: only `run handoff` starts CI and the judge
+		}
 		return nil
 	}
 	// A block counts toward the cap only when it repeats the last block's problems: a session that fixes one problem and

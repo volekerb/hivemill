@@ -13,7 +13,7 @@ import (
 )
 
 // The planner's PreToolUse hook (`hivemill planner hook`) is an allow-list: the planner plans, it never changes code or
-// the machine. Bash may run only `hivemill goal|task|run status|report|health|upstream add|status|ask add|list|withdraw`, read-only git and
+// the machine. Bash may run only `hivemill goal|task|run status|handoff|report|health|upstream add|status|ask add|list|withdraw`, read-only git and
 // gh reads, optionally piped into a read-only filter; Edit, Write and NotebookEdit are refused; Read, Grep and Glob are
 // refused under hidden directories of the user's home (credentials).
 
@@ -282,7 +282,7 @@ var (
 	ghRead = map[string]map[string]bool{"pr": {"list": true, "view": true, "diff": true, "checks": true, "status": true},
 		"issue": {"list": true, "view": true}, "run": {"list": true, "view": true}, "repo": {"view": true}}
 	hmPlanner = map[string]map[string]bool{"goal": nil, "task": nil, "report": nil, "health": nil,
-		"lesson": {"list": true, "show": true}, "run": {"status": true}, "planner": {"done": true, "wake": true}, "ask": {"add": true, "list": true, "answer": true, "withdraw": true},
+		"lesson": {"list": true, "show": true}, "run": {"status": true, "handoff": true}, "planner": {"done": true, "wake": true}, "ask": {"add": true, "list": true, "answer": true, "withdraw": true},
 		"upstream": {"add": true, "status": true}, "config": nil, "drain": nil}
 )
 
@@ -298,7 +298,7 @@ func plannerCommand(argv []string) string {
 		}
 		subs, ok := hmPlanner[argv[1]]
 		if !ok {
-			return fmt.Sprintf("the planner may run hivemill goal, task, run status, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %q", argv[1])
+			return fmt.Sprintf("the planner may run hivemill goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %q", argv[1])
 		}
 		if argv[1] == "config" {
 			return PlannerConfigRefused(argv[2:])

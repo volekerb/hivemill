@@ -44,6 +44,7 @@ Wrong or impossible spec, a denied command you need, a missing tool, no memory: 
 
 ## Never
 - Merge, review your own PR, or push to main. Never raw `gh pr create`, `gh pr ready` or `gh pr merge`.
+- Mark a PR ready when the spec says `keep-draft: yes`: it stays a draft until an outside handoff.
 - Read or write outside your worktree. Never `cd` into the factory home, never touch the factory database.
 - Shell text with a dollar-paren sequence, even in quotes: pass long text by quoted heredoc or a file (`git commit -F <file>`, `gh pr edit <n> --body-file <file>`).
 - Machine-level changes: sudo, installs, dotfiles, global tool versions.

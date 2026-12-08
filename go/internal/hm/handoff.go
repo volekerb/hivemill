@@ -1,0 +1,167 @@
+package hm
+
+// The keep-draft handoff. A task whose spec has the line `keep-draft: yes` keeps its PR a draft until an outside
+// reviewer hands it off: a passing gate parks the run as held, waiting for handoff, and `hivemill run handoff` releases
+// that one head to CI, the judge and the merge. A `manual: [external]` criterion is such a reviewer's to check: until
+// the head is released it is pending, never met, and the runner holds a judge MERGE.
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it.
+var keepDraftRe = regexp.MustCompile(`(?mi)^[ \t]*keep-draft:[ \t]*(yes|true)[ \t\r]*$`)
+
+// KeepDraft reports the keep-draft setting of a task spec.
+func KeepDraft(spec string) bool { return keepDraftRe.MatchString(spec) }
+
+const (
+	pendingExternal = "pending external reviewer" // the evidence.json status of an external criterion
+	handoffOutcome  = "waiting for handoff"
+)
+
+// externalCriterion reports a `manual: [external] ...` criterion: only an outside reviewer can satisfy it.
+func externalCriterion(c Criterion) bool {
+	return c.Kind == "manual" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Proof)), "[external]")
+}
+
+// released reports whether the external handoff covers head: the released commit, or only merges of the base on it.
+func (r *Runner) released(run *Run, head string) (bool, error) {
+	if run.Released == "" {
+		return false, nil
+	}
+	return r.gateCovers(run, run.Released, head)
+}
+
+// externalPending lists the external criteria no handoff of head covers.
+func (r *Runner) externalPending(run *Run, crit []Criterion, head string) ([]int, error) {
+	var ids []int
+	for _, c := range crit {
+		if externalCriterion(c) {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ok, err := r.released(run, head)
+	if ok {
+		return nil, nil
+	}
+	return ids, err
+}
+
+// holdPending overrides the judge on pending external criteria: none of them is proven, and a MERGE becomes a HOLD.
+func holdPending(v *Verdict, ids []int) {
+	if len(ids) == 0 {
+		return
+	}
+	seen := map[int]bool{}
+	for _, a := range v.CriteriaAssessed {
+		if n, err := strconv.Atoi(criterionNo.FindString(fmt.Sprint(a["id"]))); err == nil && slices.Contains(ids, n) {
+			a["proven"], a["note"], seen[n] = false, pendingExternal, true
+		}
+	}
+	var list []string
+	for _, n := range ids {
+		list = append(list, strconv.Itoa(n))
+		if !seen[n] {
+			v.CriteriaAssessed = append(v.CriteriaAssessed, map[string]any{"id": n, "proven": false, "note": pendingExternal})
+		}
+	}
+	if v.Verdict == VerdictMerge {
+		v.JudgeVerdict, v.Verdict = v.Verdict, VerdictHold
+		v.Reasons = append([]string{"the judge said MERGE, but criteria " + strings.Join(list, ", ") + " are " + pendingExternal}, v.Reasons...)
+	}
+}
+
+// parkHandoff holds a keep-draft run until `hivemill run handoff` releases head. It is called from the Stop hook, inside
+// the session it closes, so the held state is saved before the sessions are ended (as gateHold does). A PR that is not a
+// draft (a refile of a ready one, a release the head moved past) is turned back, which only the runner may do.
+func (r *Runner) parkHandoff(run *Run, head string) {
+	why := fmt.Sprintf("%s: head %.12s stays a draft until `hivemill run handoff %s` releases it", handoffOutcome, head, run.Task)
+	if pr, err := r.prView(run); err != nil {
+		why += fmt.Sprintf(" (cannot check that the PR is a draft: %s)", firstLine(err.Error()))
+	} else if pr.State == "OPEN" && !pr.IsDraft {
+		if rc, _, errs := r.Tools.GH("", "pr", "ready", run.PRURL, "--undo"); rc != 0 {
+			why += " (the PR is NOT a draft and could not be turned back: " + firstLine(errs) + ")"
+		}
+	}
+	agent, judges := run.Agent, run.Judges
+	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
+	run.JudgeHead = ""              // nothing to approve: only the handoff releases the run
+	r.hold(run, why)
+	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
+	run.Outcome, run.Head, run.Handoff, run.Released = handoffOutcome, head, head, ""
+	if err := r.Store.PutRun(run); err != nil {
+		r.printf("%s: cannot save the handoff wait: %v\n", run.Task, err)
+		return
+	}
+	if s, err := r.sq(); err == nil {
+		r.fileHeldAsk(s, run, why)
+	}
+	r.ownerAlert("hivemill-handoff", fmt.Sprintf("%s: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	r.endSessions(run)
+	r.closeSessions(run)
+}
+
+// Handoff is `hivemill run handoff`: the outside reviewer is done with the parked head, so the PR is marked ready and
+// that run, and no other, goes to CI and the judge. The planner and the boss may run it, a worker may not.
+func (r *Runner) Handoff(id string) error {
+	if a := r.Env.Actor; a != "" && a != "owner" && !actsForOwner(a) {
+		return fmt.Errorf("%w: run handoff is for the owner, the planner or the boss, not %q", ErrRefused, a)
+	}
+	l := r.lock(id, false)
+	if l == nil {
+		return fmt.Errorf("%w: task is busy", ErrRefused)
+	}
+	defer l.Close()
+	run, err := r.Store.Run(id)
+	if err != nil {
+		return err
+	}
+	if run == nil || run.State != Held || run.Handoff == "" {
+		return fmt.Errorf("%w: %s is not waiting for a handoff", ErrRefused, id)
+	}
+	pr, err := r.prView(run)
+	if err != nil {
+		return err
+	}
+	head := run.Handoff
+	if pr.State != "OPEN" || pr.HeadRefOid != head {
+		return fmt.Errorf("%w: the PR must still be open at the parked head %.12s (it is %s at %.12s); answer the held question to gate a new head",
+			ErrRefused, head, pr.State, pr.HeadRefOid)
+	}
+	if run.cloned() && run.RemoteDone {
+		t, err := r.Store.Task(id)
+		if err != nil {
+			return err
+		}
+		wt, err := r.remoteWorktree(run.Machine, run.RemoteHome, t, run.Branch)
+		if err != nil {
+			return fmt.Errorf("cannot restore the held worktree: %w", err)
+		}
+		run.Worktree, run.RemoteDone, run.RemoteGone = wt, false, false
+	}
+	if pr.IsDraft {
+		if err := prReady(r.Tools, run.PRURL); err != nil {
+			return err
+		}
+	}
+	run.State, run.Outcome, run.MergeHold, run.Handoff, run.Released = Gated, "", "", "", head
+	run.CI, run.OwnerMerge, run.Gated = nil, "", nowISO()
+	if err := r.Store.PutRun(run); err != nil {
+		return err
+	}
+	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
+		return err
+	}
+	_ = r.Store.Event(r.actor(), "task", id, "run-handoff", head)
+	_ = r.Log.Emit("run.handoff", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL}})
+	r.printf("%s: released %.12s; the PR is ready and the run is gated\n", id, head)
+	return nil
+}

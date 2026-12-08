@@ -30,7 +30,11 @@ Write `{"head": "<sha>", "findings": []}` when the review found nothing.
 ```json
 {"criteria": [{"id": 1, "proof": "cmd: set -o pipefail; cd go && go test ./internal/hm/ -run TestX -count=1 -v 2>&1 | grep -F -- \"--- PASS: TestX (\" => exit 0", "command": "set -o pipefail; cd go && go test ./internal/hm/ -run TestX -count=1 -v 2>&1 | grep -F -- \"--- PASS: TestX (\"", "exit_code": 0}, {"id": 2, "proof": "cmd: git grep -q 'old text' -- docs; test $? -eq 1 => exit 0", "command": "git grep -q 'old text' -- docs; test $? -eq 1", "exit_code": 0}]}
 ```
-Use the criterion numbers from the kickoff. A `manual:` criterion gets `"command": null` and a note in `"note"`.
+Use the criterion numbers from the kickoff. A `manual:` criterion gets `"command": null` and a note in `"note"`. A `manual: [external]` criterion is for an outside reviewer: write `"command": null` and `"status": "pending external reviewer"`, and never claim it is met.
+
+## Keep-draft tasks
+
+A spec with a `keep-draft: yes` line keeps its PR a draft until an outside handoff. `hivemill pr create` opens it as a draft. Never mark such a PR ready: `hivemill pr ready` does nothing for it. Push and stop; the run waits for handoff instead of gating, and `hivemill run handoff` (planner, boss or owner, never a worker) releases it.
 
 ## Rules
 

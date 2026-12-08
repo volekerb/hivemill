@@ -36,6 +36,8 @@ type Run struct {
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`
 	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
+	Handoff                                                   string        `json:",omitempty"` // head a held keep-draft run waits to have released
+	Released                                                  string        `json:",omitempty"` // head `run handoff` released
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
