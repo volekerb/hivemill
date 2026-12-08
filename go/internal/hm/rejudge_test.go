@@ -165,7 +165,8 @@ func TestBodyOnlyFixAfterRejectIsJudgedAgain(t *testing.T) {
 	}
 }
 
-// a session that went idle, or is gone, without a Stop hook result is judged again too
+// a session that went idle without a Stop hook result is judged again too; a lost one may have died mid-fix, so it is
+// resumed and its own stop decides
 func TestBodyOnlyFixOfAFinishedSession(t *testing.T) {
 	t.Run("idle", func(t *testing.T) {
 		f := rejected(t)
@@ -182,8 +183,12 @@ func TestBodyOnlyFixOfAFinishedSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.reload(t)
+		if f.run.State != Working || f.run.RejectedHead != f.head {
+			t.Fatalf("a lost session was judged instead of resumed: %s (%s) %v", f.run.State, f.run.FailReason, f.run.History)
+		}
+		f.stop(t)
 		if f.run.State != Gated || f.run.Head != f.head {
-			t.Fatalf("%s (%s) %v", f.run.State, f.run.FailReason, f.run.History)
+			t.Fatalf("the resumed session's stop: %s (%s)", f.run.State, f.run.FailReason)
 		}
 	})
 }
@@ -227,6 +232,29 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 			t.Fatalf("judged with an uncommitted new file: %s", f.run.State)
 		}
 	})
+	t.Run("new file in an untracked folder from before the REJECT", func(t *testing.T) {
+		dir := ""
+		f := rejectedAfter(t, func(f *rejectedFake) {
+			dir = filepath.Join(f.run.Worktree, "zz")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "a.out"), []byte("zz\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.body = rejectedBody("evidence: zz link")
+		if err := os.WriteFile(filepath.Join(dir, "a.out"), []byte("zz edited\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "fix.go"), []byte("package zz\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.stop(t)
+		if f.run.State != Working {
+			t.Fatalf("judged with uncommitted files in an untracked folder: %s", f.run.State)
+		}
+	})
 	t.Run("untracked file from before the REJECT", func(t *testing.T) {
 		f := rejectedAfter(t, func(f *rejectedFake) {
 			if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz.out"), []byte("zz\n"), 0o600); err != nil {
@@ -250,7 +278,7 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 		}
 		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
 		f.r.idleWatch(f.run, []Terminal{{Name: f.run.Agent, Status: "idle"}})
-		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "could not read") {
+		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "could not yet read") || strings.Contains(f.prompts[1], "make no commit") {
 			t.Fatalf("a failed read was not undecided: %s (%s) %v", f.run.State, f.run.FailReason, f.prompts)
 		}
 	})

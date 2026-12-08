@@ -15,11 +15,33 @@ import (
 // runs and the run would stay working. Here the gate record of the unchanged head is reused, the checks that read the PR
 // text run again, and the head goes back to a judge. Anything else takes the full gate as before.
 
-// worktreeStatus lists the changed and untracked files of a worktree, without the factory's own folder.
-var worktreeStatus = []string{"status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).hivemill"}
-
-// treeDigest identifies a worktree status (worktreeStatus) without storing it.
-func treeDigest(status string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(status))) }
+// treeDigest identifies what a worktree holds beyond its HEAD, without the factory's own folder: the changed and
+// untracked files by name and content, so an edit or a new file inside an untracked folder changes it too. ok is false
+// when git could not tell.
+func (p place) treeDigest(dir string) (digest string, ok bool) {
+	paths := []string{"--", ".", ":(exclude).hivemill"}
+	rc, status, _ := p.git(dir, append([]string{"status", "--porcelain", "-z", "--untracked-files=all"}, paths...)...)
+	if rc != 0 {
+		return "", false
+	}
+	rc, diff, _ := p.git(dir, append([]string{"diff", "--binary", "HEAD"}, paths...)...)
+	if rc != 0 {
+		return "", false
+	}
+	var untracked []string
+	for _, e := range strings.Split(status, "\x00") {
+		if name, ok := strings.CutPrefix(e, "?? "); ok {
+			untracked = append(untracked, name)
+		}
+	}
+	blobs := ""
+	if len(untracked) > 0 {
+		if rc, blobs, _ = p.git(dir, append([]string{"hash-object", "--"}, untracked...)...); rc != 0 {
+			return "", false
+		}
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(status+"\x00"+diff+"\x00"+blobs))), true
+}
 
 // prTextDigest identifies the PR text a judge read.
 func prTextDigest(pr *PR) string {
@@ -58,9 +80,9 @@ func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 	if rc != 0 || head != run.RejectedHead {
 		return nil, rc != 0
 	}
-	// a new untracked file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
-	if rc, tree, _ := at.git(run.Worktree, worktreeStatus...); rc != 0 || treeDigest(tree) != run.RejectedTree {
-		return nil, rc != 0
+	// a new or edited file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
+	if tree, ok := at.treeDigest(run.Worktree); !ok || tree != run.RejectedTree {
+		return nil, !ok
 	}
 	t, err := r.Store.Task(run.Task)
 	if err != nil {
@@ -122,7 +144,7 @@ func (r *Runner) rejudge(run *Run, rec *GateRecord, sid string) {
 		"round": run.Round, "reruns": rec.Reruns, "tier": rec.Tier, "body_only": true}})
 }
 
-// rejudgeFinished is the same for a session that finished without a Stop hook result (idle, or gone): it reports
+// rejudgeFinished is the same for a session that went idle without a Stop hook result: it reports
 // whether it moved the run on, whether a body-only change waits for a check that could not run, and what the new PR
 // text still fails. Failing text is left to the nudge or the relaunch.
 func (r *Runner) rejudgeFinished(run *Run) (moved, undecided bool, problems []string) {

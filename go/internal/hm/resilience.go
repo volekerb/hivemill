@@ -65,8 +65,6 @@ func (r *Runner) reconcile(run *Run, list []Terminal, listed bool) bool {
 		if c := run.LocalCI; run.State == Working && c != nil && c.TimedOut && r.atHead(run, c.Head) {
 			r.holdGateTimeout(run) // a head that timed out twice sends no session back, a lost one included
 			fixed = append(fixed, "session lost after a second gate timeout, run held")
-		} else if moved, _, _ := r.rejudgeFinished(run); moved { // only a working run can move
-			fixed = append(fixed, "session finished with a PR text change only, same head to the judge")
 		} else if run.Resumes >= cfgInt(r.Store, "resume_max") {
 			r.fail(run, fmt.Sprintf("session lost: %s is gone after %d resumes", name, run.Resumes))
 			fixed = append(fixed, "session lost, run failed")

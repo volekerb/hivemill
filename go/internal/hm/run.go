@@ -1128,11 +1128,10 @@ func (r *Runner) judged(run *Run) {
 	}
 	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
 	head := run.JudgeHead
-	again := err == nil && rejudgeable(run, head)
+	again := err == nil && pr.HeadRefOid == head && rejudgeable(run, head)
 	tree := ""
 	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
-		rc, out, _ := r.at(run).git(run.Worktree, worktreeStatus...)
-		again, tree = rc == 0, treeDigest(out)
+		tree, again = r.at(run).treeDigest(run.Worktree)
 	}
 	textOnly := ""
 	if again { // promised only when the runner can do it
@@ -1141,10 +1140,10 @@ func (r *Runner) judged(run *Run) {
 	}
 	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
 		strings.Join(v.Reasons, "\n- "))
+	run.IdleNudges = 0 // a new round: a nudge of an earlier one must not fail this one at its first idle
 	switch {
 	case again && run.State == Working:
 		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
-		run.IdleNudges = 0 // a new round: a nudge of an earlier one must not fail this one at its first idle
 	case textOnly != "" && strings.Contains(run.Unsent, textOnly):
 		// requeued unsent: the retried run has no rejected head, so it must not get the promise
 		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
@@ -1321,13 +1320,13 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	switch {
 	case len(textProblems) > 0:
 		failed = "the new PR title or body still fails: " + strings.Join(textProblems, "; ")
-	case undecided: // the text is not at fault: one nudge to stop again, then the usual stall
-		failed = "the runner could not read what decides a PR-text-only fix yet (the worktree, the task, the PR or its mirror)"
 	}
 	if run.IdleNudges >= 1 {
 		why := "stalled: the task session stayed idle without a passing gate after a nudge"
 		if failed != "" {
 			why += "; " + failed
+		} else if undecided {
+			why += "; the runner could not read what decides a PR-text-only fix (the worktree, the task, the PR or its mirror)"
 		}
 		r.failUnlessRescued(run, why)
 		return
@@ -1335,8 +1334,12 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	run.IdleNudges++
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
-	if failed != "" {
+	switch {
+	case failed != "":
 		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
+	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
+		nudge = "You stopped, but the runner could not yet read whether only the PR title or body changed. If that " +
+			"was your whole fix, stop again; otherwise continue your role steps: commit, write the .hivemill files, push and stop."
 	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
