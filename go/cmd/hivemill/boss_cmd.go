@@ -232,10 +232,16 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 			return 3, nil
 		}
 	}
+	if need != "" && args[0] == "gate" { // the whole message, before the owner is told the boss ran it
+		if _, why := r.OwnerGateRetryWords(strings.ToUpper(args[2])); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that\n", need, why, strings.ToUpper(args[2]))
+			return 3, nil
+		}
+	}
 	return 0, func() {
 		cmd := strings.Join(args[:min(2, len(args))], " ")
-		if need != "" && args[0] == "project" {
-			cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
+		if need != "" && (args[0] == "project" || args[0] == "gate") {
+			cmd = strings.Join(args[:3], " ") // identify the project or task without copying shell payloads into alerts
 		}
 		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
 		if need != "" { // ask answer alerts by itself
