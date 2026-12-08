@@ -195,18 +195,34 @@ func obsSocket(addr string) (net.Listener, error) {
 
 // ServeObs serves the page on addr (an IP address or localhost, with a port) until ctx ends.
 func (r *Runner) ServeObs(ctx context.Context, addr string) error {
+	return r.ServeObsReady(ctx, addr, nil)
+}
+
+// ServeObsReady reports the actual bound address before accepting requests.
+// A reporting error closes the listener without leaving a background server.
+func (r *Runner) ServeObsReady(ctx context.Context, addr string, ready func(string) error) error {
 	h, err := r.obsHandler(CheckLoopback(addr) != nil)
 	if err != nil {
 		return err
 	}
-	return serveObs(ctx, addr, h)
+	return serveObsReady(ctx, addr, h, ready)
 }
 
 // serveObs serves h on addr until ctx ends.
 func serveObs(ctx context.Context, addr string, h http.Handler) error {
+	return serveObsReady(ctx, addr, h, nil)
+}
+
+func serveObsReady(ctx context.Context, addr string, h http.Handler, ready func(string) error) error {
 	l, err := obsSocket(addr)
 	if err != nil {
 		return err
+	}
+	defer l.Close()
+	if ready != nil {
+		if err := ready(l.Addr().String()); err != nil {
+			return err
+		}
 	}
 	if s, ok := h.(*obsServer); ok {
 		s.warmUsages()
