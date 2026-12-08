@@ -113,7 +113,7 @@ func (r *runState) seed(bin string, env []string) (string, error) {
 		_, err = db.ExecContext(r.ctx, `BEGIN;
 INSERT INTO projects(id,name,repo_path,gh_repo,created) VALUES('demo','Demo','','example/demo','2026-01-01T00:00:00Z');
 INSERT INTO goals(id,project_id,title,created,updated) VALUES('G-001','demo','Demo goal','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
-INSERT INTO tasks(id,goal_id,title,spec,acceptance,created,updated) VALUES('T-0001','G-001','Demo task','A local verification fixture','1. Verify the fixture - cmd:true => 0','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+INSERT INTO tasks(id,goal_id,title,spec,acceptance,created,updated) VALUES('T-0001','G-001','Demo task','A local verification fixture','1. Verify the fixture - cmd:true => exit 0','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
 COMMIT;`)
 		if err != nil {
 			return "", couldNotRun("seed demo DB: %w", err)

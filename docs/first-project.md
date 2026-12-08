@@ -109,7 +109,7 @@ cat > first-acceptance.md <<'ACCEPTANCE'
 1. The guide has a Local checks section - cmd:grep -Fq '## Local checks' CONTRIBUTING.md => exit 0
 2. The guide names the verified command - cmd:grep -Fq 'make test' CONTRIBUTING.md => exit 0
 3. Existing checks still pass - test:make test
-4. The change stays in the contributor guide - cmd:git diff --name-only origin/main...HEAD | grep -v '^CONTRIBUTING.md$' => exit 1
+4. The change stays in the contributor guide - cmd:git diff --name-only origin/main...HEAD >/dev/null && git diff --name-only origin/main...HEAD | grep -v '^CONTRIBUTING.md$' => exit 1
 ACCEPTANCE
 
 hivemill goal new --project "$hm_project" --title 'Document local checks' \

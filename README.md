@@ -97,9 +97,9 @@ hivemill report                # cost, rounds and verdicts per task
 Acceptance criteria with proofs look like this. A `test:` proof with a space is a shell command that must exit 0; without one it is a Python unittest. A `cmd:` expectation is an exit code (`=> exit N`):
 
 ```
-1. one header row and one row per order - cmd:./app export --format csv --fixture tests/orders.json | wc -l | grep -qx 4 => exit 0
+1. one header row and one row per order - cmd:test "$(./app export --format csv --fixture tests/orders.json | wc -l)" -eq 4 => exit 0
 2. an account sees only its own orders - test:pnpm --filter app test
-3. only the export code changes - cmd:git diff --name-only origin/main...HEAD | grep -vE '^(app/export/|tests/)' => exit 1
+3. only the export code changes - cmd:git diff --name-only origin/main...HEAD >/dev/null && git diff --name-only origin/main...HEAD | grep -vE '^(app/export/|tests/)' => exit 1
 ```
 
 ## How it works

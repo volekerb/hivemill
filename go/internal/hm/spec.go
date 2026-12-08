@@ -125,7 +125,7 @@ func LintProblems(acceptance string) []string {
 			probs = append(probs, fmt.Sprintf("criterion %d: cmd: needs `=> exit N`", c.ID))
 		case c.Kind == "cmd" && proseExpectRe.MatchString(c.Expect):
 			probs = append(probs, fmt.Sprintf("criterion %d: `=> %s` is prose and is matched literally, so it can never pass: "+
-				"use `exit 0` with grep -q", c.ID, c.Expect))
+				"use `exit 0` with grep ... >/dev/null", c.ID, c.Expect))
 		case c.Kind == "test" && jsTestFileProblem(c.Proof) != "":
 			probs = append(probs, fmt.Sprintf("criterion %d: %s", c.ID, jsTestFileProblem(c.Proof)))
 		case c.Kind == "test" && proseTestProof(c.Proof):

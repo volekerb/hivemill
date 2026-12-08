@@ -51,6 +51,11 @@ func TestLintAcceptsResolvableProof(t *testing.T) {
 		`"$HOME/bin/zz" => exit 0`,
 		"N=$(ls | wc -l) test 1 = 1 => exit 0",
 		"touch " + marker + " => exit 0",
+		"2>/dev/null grep -q x check.sh => exit 0",
+		"X=`git rev-parse HEAD`; test -n x => exit 0",
+		"(( 1 + 1 == 2 )) => exit 0",
+		"f() { true; }; f => exit 0",
+		"X=${Y:-a b} true => exit 0",
 	} {
 		if p := ProofProgramProblems("1. x - cmd:"+proof, repo); len(p) != 0 {
 			t.Errorf("%q: %q", proof, p)
@@ -71,5 +76,9 @@ func TestScopeCriterionWithExitCode(t *testing.T) {
 		if len(s.Allow) != want {
 			t.Errorf("%q: allow %v", expect, s.Allow)
 		}
+	}
+	negated := DeclaredScope(&Task{Acceptance: "1. x - cmd:! git diff --name-only origin/main | grep -q '^go/' => exit 1"})
+	if negated.Declared() {
+		t.Errorf("negated proof declares %v", negated.Sources)
 	}
 }

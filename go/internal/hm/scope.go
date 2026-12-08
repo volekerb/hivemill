@@ -9,7 +9,7 @@ import (
 )
 
 // Scope is the set of files a task declares it may touch. It is read from two places the specs already use:
-//   - a scope criterion, a cmd: proof `git diff --name-only ... | grep -v[xE] '<allowed>' => exit 1` (allow-list), or
+//   - a scope criterion, a cmd: proof `git diff --name-only ... >/dev/null && git diff --name-only ... | grep -v[xE] '<allowed>' => exit 1` (allow-list), or
 //     `... | grep -E '<forbidden>' => exit 1` (deny-list); an older `=> empty` reads the same;
 //   - the spec's `FILES:` line, a prose list of paths, globs and directories.
 //
@@ -43,6 +43,9 @@ func DeclaredScope(t *Task) Scope {
 			continue
 		}
 		i := strings.Index(c.Proof, "git diff --name-only")
+		if strings.HasSuffix(strings.TrimRight(c.Proof[:i], " ({"), "!") {
+			continue // negated: the status means the opposite, so it declares nothing
+		}
 		for _, m := range grepRe.FindAllStringSubmatch(c.Proof[i:], -1) {
 			flags := strings.Join(strings.Fields(strings.ReplaceAll(m[1], "-", " ")), "")
 			pat := m[2] + m[3]

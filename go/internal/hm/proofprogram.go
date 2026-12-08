@@ -28,7 +28,7 @@ func ProofProgramProblems(acceptance, repo string) []string {
 				"or existing path: write the exact command, not prose", c.ID, truncate(word, 60)))
 		} else if !exitRe.MatchString(c.Expect) {
 			probs = append(probs, fmt.Sprintf("criterion %d: `=> %s` names no exit code: write `=> exit N` and make the "+
-				"command test its output (grep -q)", c.ID, truncate(c.Expect, 60)))
+				"command test its output (grep ... >/dev/null)", c.ID, truncate(c.Expect, 60)))
 		}
 	}
 	return probs
@@ -50,12 +50,17 @@ func unresolvedProgram(command, repo string) string {
 		words = strings.Fields(command)
 	}
 	for i := 0; i < len(words); i++ {
-		w := words[i]
+		w, next := words[i], ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
 		switch {
+		case strings.HasPrefix(w, "((") || strings.HasPrefix(next, "()") || strings.ContainsAny(next, "<>") && numRe.MatchString(w):
+			return "" // arithmetic, a function definition or a leading redirect
 		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&") == "":
 		case assignRe.MatchString(w):
-			if strings.HasSuffix(w, "$") && i+1 < len(words) && strings.HasPrefix(words[i+1], "(") {
-				return "" // VAR=$(...): the substitution's words are not the program
+			if strings.ContainsAny(w, "`") || strings.Contains(w, "${") || strings.HasSuffix(w, "$") && strings.HasPrefix(next, "(") {
+				return "" // VAR=$(...), `...` or ${...}: the substitution's words are not the program
 			}
 		case strings.ContainsAny(w, "$`<>") || slices.Contains(shellWords, w):
 			return ""
