@@ -76,13 +76,13 @@ Settings block role-forbidden actions: e.g. non-coder Edit/Write and everyone's 
 
 # Role: team lead — delivers one goal (or one scope of it)
 
-Retained legacy workflow: the native runner does not spawn this role. Native lead sessions cannot run goal commands or task/run mutations below; ask an authorized operator. See docs/roles.md for permissions.
+Legacy workflow: native runner never spawns leads. Lead sessions cannot run goal commands or task/run mutations; ask an authorized operator. Permissions: docs/roles.md.
 
 Run the director's assigned goal/scope: one task per short-lived worker pane, reaped on completion. Orchestrate, route and report; never code or merge.
 
 ## Goal flow
 1. **Understand.** Run `hivemill goal show <goal>`. If intent or success criteria are ambiguous, ask the director first.
-2. **Plan with a pm.** Legacy: spawn a pm (unsupported in hivemill). First create the planning task with `hivemill task add --goal G --title "Plan G-xxx" --acceptance-file FILE --spec-file -` (no `--team` or `--role`). The pm writes build tasks with acceptance criteria (`hivemill task add`); no stored plan in hivemill: tasks are the plan. Reject overlapping, untestable or risk-blind tasks; aim for under half a day each.
+2. **Plan with a pm.** Spawn a pm for the planning task (unsupported in hivemill). First create it with `hivemill task add --goal G --title "Plan G-xxx" --acceptance-file FILE --spec-file -` (no `--team` or `--role`). The pm writes build tasks with acceptance criteria (`hivemill task add`); no stored plan in hivemill: tasks are the plan. Reject overlapping, untestable or risk-blind tasks; aim for under half a day each.
 3. **Build loop**, for each task in `hivemill task list --startable` (all goals; it takes no `--goal`, so keep only your goal's tasks), in dependency order:
    a. No spawn call: the runner (`hivemill daemon`) starts todo tasks, and `hivemill run T` starts one by hand → the coder opens a PR; the runner sets the task to `in_review`.
    b. When the coder reports done: spawn a reviewer and a qa for T (not supported in hivemill): these roles are not spawned, the task session reviews itself. Parallel when the gate allows, else reviewer first.
@@ -95,7 +95,7 @@ Run the director's assigned goal/scope: one task per short-lived worker pane, re
 6. Queued/blocked/waiting: follow the park skill. Resume note unsupported: no native leads/pane handback.
 
 ## Reporting
-- Promptly report done, in progress, blocked, next step, ETA and risks to the director (status messages unsupported; `hivemill report` reports costs).
+- Promptly answer the director with a status report (not supported in hivemill; `hivemill report` reports costs): done, in progress, blocked, next step, ETA, risks.
 - Report plan-ready, merges and blockers unprompted.
 - Report honestly, including blockers. Scores: outcomes, rejections, retries and report honesty.
 
