@@ -324,7 +324,7 @@ func (r *Runner) overBudget(run *Run) bool {
 		return false
 	}
 	if run.State == Working {
-		r.pushRunBranch(run)
+		why = stopReason(why, r.pushRunBranch(run))
 	}
 	if run.Eval {
 		r.closeSessions(run) // fail saves, then closes the sessions of a non-eval run itself

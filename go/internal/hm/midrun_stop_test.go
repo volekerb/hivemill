@@ -14,7 +14,7 @@ import (
 // (TestStopPushRunsPublicTextGuard runs the real one).
 func stopCalls(t *testing.T, r *Runner, agent string, alive *bool) *[]string {
 	check := stopPushCheck
-	stopPushCheck = func(*Runner, *Run) (bool, string) { return true, "" }
+	stopPushCheck = func(_ *Runner, run *Run) (string, bool, string) { return run.Worktree, true, "" }
 	t.Cleanup(func() { stopPushCheck = check })
 	var calls []string
 	git, hc, gh := r.Tools.Git, r.Tools.HC, r.Tools.GH
@@ -169,7 +169,7 @@ func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
 		RoundStart:  now.Add(-140 * time.Minute).Format(time.RFC3339)}
 	putRuns(t, s, run)
 	check := stopPushCheck
-	stopPushCheck = func(*Runner, *Run) (bool, string) { return true, "" }
+	stopPushCheck = func(_ *Runner, run *Run) (string, bool, string) { return run.Worktree, true, "" }
 	t.Cleanup(func() { stopPushCheck = check })
 	down := true
 	var calls []string
@@ -297,7 +297,7 @@ func TestStopSkipsSettledPRAndPastWorking(t *testing.T) {
 }
 
 // The stop's push runs with hooks off, over commits no gate passed: the public-text guard runs first, and a commit it
-// does not pass stays unpushed. A clone on a worker, where the guard does not run, is not pushed either.
+// does not pass stays unpushed.
 func TestStopPushRunsPublicTextGuard(t *testing.T) {
 	for _, c := range []struct {
 		content string
@@ -320,12 +320,80 @@ func TestStopPushRunsPublicTextGuard(t *testing.T) {
 			t.Fatalf("%q: pushes %v, want push %v", c.content, pushes, c.push)
 		}
 	}
-	r, _ := testRunner(t, "")
-	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" }
-	r.Tools.HC = func(...string) (int, string, string) { return 0, `{"terminals": []}`, "" }
-	if ok, note := stopPushCheck(r, &Run{Machine: "m1", Mirror: t.TempDir(), Worktree: "/w", Branch: "b"}); ok ||
-		!strings.Contains(note, "worker m1") {
-		t.Fatalf("a worker's clone: %v %q", ok, note)
+}
+
+// A worker's clone (T-2282 item 5): its head comes to the run's mirror on the coordinator, the public-text guard reads it
+// there, and the mirror pushes it before the stop. A disconnected or unreachable worker, or commits the guard does not
+// pass, are not pushed, and the fail reason says why.
+func TestStopPushRemoteClone(t *testing.T) {
+	setup := func(t *testing.T, content string) (*Runner, *Run, string, *string) {
+		r, _ := publicTextCase(t, "", "cfg.txt", "clean") // the guard's terms on the coordinator
+		r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+			rc, out, errs := run(time.Minute, "", "", nil, append([]string{"git", "-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+			return rc, strings.TrimSpace(out), strings.TrimSpace(errs)
+		}
+		r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "", "" } // the branch has no PR yet
+		state := "connected"
+		r.Tools.HC = func(args ...string) (int, string, string) {
+			if args[0] == "ls" {
+				return 0, `{"machines": [{"name": "w1", "state": "` + state + `"}], "terminals": []}`, ""
+			}
+			return 0, "{}", ""
+		}
+		m := newFakeRemote(t, r)
+		root := t.TempDir()
+		origin, seed, mirror := filepath.Join(root, "origin.git"), filepath.Join(root, "seed"), filepath.Join(root, "mirror")
+		mustGit(t, root, "init", "-q", "--bare", "-b", "main", origin)
+		mustGit(t, root, "clone", "-q", origin, seed)
+		mustGit(t, seed, "commit", "-q", "--allow-empty", "-m", "base")
+		mustGit(t, seed, "push", "-q", "origin", "HEAD:main")
+		mustGit(t, root, "clone", "-q", origin, mirror)
+		wt := filepath.Join(m.home, "wt")
+		mustGit(t, root, "clone", "-q", origin, wt)
+		m.put("wt/cfg.txt", content+"\n", 0o644)
+		mustGit(t, wt, "add", "-A")
+		mustGit(t, wt, "commit", "-q", "-m", "change")
+		run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
+			Repo: "acme/app", Base: "main", Machine: "w1", Mirror: mirror, Worktree: wt, Branch: "factory/t-0001",
+			RoundStart: time.Now().Add(-200 * time.Minute).Format(time.RFC3339)}
+		return r, run, origin, &state
+	}
+	branch := func(t *testing.T, origin string) string {
+		rc, out, _ := run(time.Minute, "", "", nil, "git", "-C", origin, "rev-parse", "-q", "--verify", "refs/heads/factory/t-0001")
+		if rc != 0 {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+
+	r, run, origin, _ := setup(t, "clean")
+	head := mustGit(t, run.Worktree, "rev-parse", "HEAD")
+	if !r.workingExpired(run, time.Now()) || run.State != Failed || !strings.HasPrefix(run.FailReason, "timed out: ") ||
+		strings.Contains(run.FailReason, "not pushed") {
+		t.Fatalf("a reachable worker's run: %s %q", run.State, run.FailReason)
+	}
+	if got := branch(t, origin); got != head {
+		t.Fatalf("origin's branch is at %q, want the worker's head %s", got, head)
+	}
+
+	r, run, origin, _ = setup(t, "id "+ptKey)
+	if !r.workingExpired(run, time.Now()) || run.State != Failed || !strings.HasPrefix(run.FailReason, "timed out: ") ||
+		!strings.Contains(run.FailReason, "branch not pushed: public-text guard") || branch(t, origin) != "" {
+		t.Fatalf("commits the guard does not pass: %s %q %q", run.State, run.FailReason, branch(t, origin))
+	}
+
+	r, run, origin, state := setup(t, "clean")
+	*state = "disconnected"
+	if note := r.pushRunBranch(run); !strings.Contains(note, "worker w1 is disconnected") || branch(t, origin) != "" {
+		t.Fatalf("a disconnected worker: %q", note)
+	}
+	*state = "connected"
+	run.Machine = "w2" // ssh to it fails
+	if note := r.pushRunBranch(run); !strings.Contains(note, "cannot be copied from worker w2") || branch(t, origin) != "" {
+		t.Fatalf("an unreachable worker: %q", note)
+	}
+	if got := stopReason("budget: over", "worker w1 is disconnected"); got != "budget: over; branch not pushed: worker w1 is disconnected" {
+		t.Fatalf("stopReason: %q", got)
 	}
 }
 

@@ -1,10 +1,14 @@
 package hm
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
+
+	"factory/go/internal/shlex"
 )
 
 // A run is bounded in wall time too: a session that waits forever costs almost nothing, so no budget ever stops it.
@@ -58,8 +62,7 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 		r.Close(run.Agent)
 		return true
 	}
-	r.pushRunBranch(run)
-	r.fail(run, reason)
+	r.fail(run, stopReason(reason, r.pushRunBranch(run)))
 	return true
 }
 
@@ -176,45 +179,128 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
 }
 
 // stopPushCheck runs the public-text guard over the commits a stop would push: the runner's git runs with hooks off,
-// and these commits passed no gate. A clone on a worker is not checked here (its commits are not on the coordinator),
-// so it is not pushed.
-var stopPushCheck = func(r *Runner, run *Run) (bool, string) {
-	if run.cloned() {
-		return false, "its clone is on worker " + run.Machine + ", where the public-text guard does not run"
+// and these commits passed no gate. The guard and its terms stay on the coordinator: a worker's clone has its head
+// copied into the run's mirror first (mirrorWorkerHead), and the guard reads the mirror. dir is the clone the push
+// goes from.
+var stopPushCheck = func(r *Runner, run *Run) (dir string, ok bool, note string) {
+	if !run.cloned() {
+		ok, note = r.publicText(run.Repo, run.Worktree, run.Base, nil)
+		return run.Worktree, ok, note
 	}
-	return r.publicText(run.Repo, run.Worktree, run.Base, nil)
+	if err := r.mirrorWorkerHead(run); err != nil {
+		return "", false, "its head cannot be copied from worker " + run.Machine + ": " + err.Error()
+	}
+	ok, note = r.publicText(run.Repo, run.Mirror, run.Base, nil)
+	return run.Mirror, ok, note
+}
+
+// mirrorWorkerHead checks out the committed head of a worker's clone, detached, in the run's mirror on the coordinator.
+// Commits the mirror lacks come over ssh as a git bundle of HEAD past origin/<base>; nothing is pushed for it.
+func (r *Runner) mirrorWorkerHead(run *Run) error {
+	g := r.Tools.Git
+	if rc, _, errs := g(run.Mirror, "fetch", "-q", "origin", run.Base); rc != 0 {
+		return fmt.Errorf("git fetch in the mirror: %s", firstLine(errs))
+	}
+	w := r.at(run)
+	rc, head, errs := w.git(run.Worktree, "rev-parse", "--verify", "HEAD^{commit}")
+	if rc != 0 || !isOID(head) {
+		return fmt.Errorf("rev-parse HEAD: %s", firstLine(errs+" "+head))
+	}
+	if rc, _, _ := g(run.Mirror, "cat-file", "-e", head+"^{commit}"); rc != 0 {
+		rc, out, errs := w.rsh("", 180*time.Second, `t=$(mktemp) || exit 1; GIT_TERMINAL_PROMPT=0 git -C `+
+			shlex.Quote(run.Worktree)+` -c core.hooksPath=/dev/null bundle create -q "$t" HEAD `+
+			shlex.Quote("^refs/remotes/origin/"+run.Base)+` >/dev/null && base64 < "$t"; rc=$?; rm -f "$t"; exit $rc`)
+		if rc != 0 {
+			return fmt.Errorf("git bundle on the worker: %s", firstLine(strings.TrimSpace(errs)))
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(out), ""))
+		if err != nil {
+			return fmt.Errorf("the bundle from the worker: %v", err)
+		}
+		f, err := os.CreateTemp("", "hm-stop-*.bundle")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+		if rc, _, errs := g(run.Mirror, "fetch", "-q", f.Name(), "HEAD"); rc != 0 {
+			return fmt.Errorf("git fetch of the bundle: %s", firstLine(errs))
+		}
+		if rc, _, _ := g(run.Mirror, "cat-file", "-e", head+"^{commit}"); rc != 0 { // HEAD moved to another line
+			return fmt.Errorf("the bundle from the worker lacks %.12s", head)
+		}
+	}
+	if rc, _, errs := g(run.Mirror, "checkout", "-q", "-f", "--detach", head); rc != 0 {
+		return fmt.Errorf("git checkout in the mirror: %s", firstLine(errs))
+	}
+	return nil
 }
 
 // pushRunBranch pushes the committed head of the run's clone to its branch (never a force push), so the work of a run
-// the runner stops stays on the branch and its PR. A failed push is logged and does not keep the run going. An eval
-// run's branch is not pushed (nothing would delete it), nor one on a disconnected worker (the push would hang the pass),
-// nor one whose PR is merged or closed (the push could bring back a deleted branch), nor commits the public-text guard
-// does not pass. A PR state that cannot be read is logged and the branch is not pushed (the work stays in the clone).
-func (r *Runner) pushRunBranch(run *Run) {
+// the runner stops stays on the branch and its PR. A worker's clone is pushed from the run's mirror, where the guard read
+// it. It returns why the branch was not pushed ("" when it was, or when nothing applies), for the fail reason; a failed
+// push does not keep the run going. An eval run's branch is not pushed (nothing would delete it), nor one on a
+// disconnected worker (the push would hang the pass), nor one whose PR is merged or closed (the push could bring back a
+// deleted branch), nor commits the public-text guard does not pass or cannot read. A PR state that cannot be read is
+// not pushed either (the work stays in the clone).
+func (r *Runner) pushRunBranch(run *Run) string {
 	if run.Worktree == "" || run.Branch == "" || run.Eval {
-		return
+		return ""
+	}
+	skip := func(note string) string {
+		r.printf("%s: %s not pushed before the stop: %s\n", run.Task, run.Branch, note)
+		return note
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
-		r.printf("%s: %s not pushed before the stop: worker %s is disconnected\n", run.Task, run.Branch, run.Machine)
-		return
+		return skip("worker " + run.Machine + " is disconnected")
 	}
-	// the guard first: it refuses a worker's clone before any git or gh call goes to the worker
-	if ok, note := stopPushCheck(r, run); !ok {
-		r.printf("%s: %s not pushed before the stop: %s\n", run.Task, run.Branch, note)
-		return
+	// the guard first: no gh call and no push for commits it does not pass
+	dir, ok, note := stopPushCheck(r, run)
+	if !ok {
+		return skip("public-text guard: " + note)
 	}
 	settled, err := r.prSettled(run, true)
 	if err != nil { // the PR may be merged with its branch deleted: a push would bring the branch back
-		r.printf("%s: %s not pushed before the stop: its PR state cannot be read: %v\n", run.Task, run.Branch, err)
-		return
+		return skip("its PR state cannot be read: " + err.Error())
 	}
 	if settled {
-		r.printf("%s: %s not pushed before the stop: its PR is merged or closed\n", run.Task, run.Branch)
-		return
+		return skip("its PR is merged or closed")
 	}
-	if rc, _, errs := r.at(run).git(run.Worktree, "push", "-q", "origin", "HEAD:"+run.Branch); rc != 0 {
-		r.printf("%s: push %s before the stop: %s\n", run.Task, run.Branch, firstLine(errs))
+	dst := run.Branch
+	if run.cloned() { // the mirror's HEAD is detached: a branch new on origin needs its full name
+		dst = "refs/heads/" + dst
 	}
+	if rc, _, errs := r.Tools.Git(dir, "push", "-q", "origin", "HEAD:"+dst); rc != 0 {
+		return skip("push failed: " + firstLine(errs))
+	}
+	return ""
+}
+
+// isOID is true for a full hex object id (SHA-1 or SHA-256), the only head a stop copies or checks out.
+func isOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// stopReason is a stop's fail reason with why the branch was not pushed, if it was not.
+func stopReason(reason, skipped string) string {
+	if skipped == "" {
+		return reason
+	}
+	return reason + "; branch not pushed: " + skipped
 }
 
 // deadDeps lists the dependencies of t that can never be done, as id -> "cancelled" or "failed", in the order of the
