@@ -17,6 +17,9 @@ const reservePrefix = "reserve:"
 // Reservation is why task id is reserved for an outside owner; "" = it is not.
 func (r *Runner) Reservation(id string) string { return r.Store.Meta(reservePrefix + id) }
 
+// ReservationReason includes reservations inherited through a re-file, with their source task.
+func (r *Runner) ReservationReason(id string) string { return r.reservedWork(id) }
+
 // Reserve reserves task id for an outside owner. It is refused while a run works on the same work: a session of the
 // task, of a re-file or on its branch or PR.
 func (r *Runner) Reserve(id, reason string) error {
@@ -49,6 +52,19 @@ func (r *Runner) Reserve(id, reason string) error {
 	origin, err := r.refileMap()
 	if err != nil {
 		return err
+	}
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	live, err := s.LiveReleases()
+	if err != nil {
+		return err
+	}
+	for _, other := range live {
+		if sameWork(origin, id, other) {
+			return fmt.Errorf("%w: %s has a live release; wait until it ends before reserving", ErrRefused, other)
+		}
 	}
 	repo, branch, url := t.GHRepo, taskBranch(t), t.PRURL
 	for _, x := range runs {
@@ -120,7 +136,18 @@ func refiles(origin map[string]string, later, earlier string) bool {
 }
 
 func sameWork(origin map[string]string, a, b string) bool {
-	return a == b || refiles(origin, a, b) || refiles(origin, b, a)
+	ancestors := map[string]bool{}
+	for at := a; at != "" && !ancestors[at]; at = origin[at] {
+		ancestors[at] = true
+	}
+	seen := map[string]bool{}
+	for at := b; at != "" && !seen[at]; at = origin[at] {
+		if ancestors[at] {
+			return true
+		}
+		seen[at] = true
+	}
+	return false
 }
 
 // reservedIDs lists the reserved tasks.
@@ -168,6 +195,8 @@ func (r *Runner) reservedWork(id string) string {
 			return "re-files " + o + ", which is reserved for an outside owner: " + r.Reservation(o)
 		case refiles(origin, o, id):
 			return "re-filed as " + o + ", which is reserved for an outside owner: " + r.Reservation(o)
+		case sameWork(origin, id, o):
+			return "shares a re-file origin with " + o + ", which is reserved for an outside owner: " + r.Reservation(o)
 		}
 	}
 	return ""
@@ -197,6 +226,9 @@ func (r *Runner) reservedPR(id, repo, branch, url string) (string, error) {
 			return "", err
 		}
 		if url != "" && t.PRURL == url {
+			return other, nil
+		}
+		if branch != "" && t.GHRepo == repo && taskBranch(t) == branch {
 			return other, nil
 		}
 		if run != nil && ((url != "" && run.PRURL == url) || (branch != "" && run.Repo == repo && run.Branch == branch)) {

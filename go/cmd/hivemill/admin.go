@@ -515,8 +515,8 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 }
 
 func printReservation(w io.Writer, r *hm.Runner, id string) {
-	if why := r.Reservation(id); why != "" {
-		fmt.Fprintf(w, "reserved for an outside owner: %s\n", why)
+	if why := r.ReservationReason(id); why != "" {
+		fmt.Fprintln(w, why)
 	}
 }
 

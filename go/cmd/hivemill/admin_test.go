@@ -670,3 +670,18 @@ func TestLiteralDollarProofAtTaskFilingBoundaries(t *testing.T) {
 		t.Fatalf("update: %d %s", code, errs)
 	}
 }
+
+func TestInheritedReservationShown(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "review")
+	c.ok("task", "add", "--goal", "G-001", "--title", "original", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0")
+	c.ok("task", "add", "--goal", "G-001", "--title", "refile", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0", "--refile-of", "T-0001")
+	c.ok("task", "update", "T-0002", "--reserve", "outside review")
+	for _, args := range [][]string{{"task", "show", "T-0001"}, {"run", "status", "T-0001"}} {
+		_, out, errs := c.run("", args...)
+		if !strings.Contains(out, "T-0002") || !strings.Contains(out, "reserved for an outside owner: outside review") {
+			t.Fatalf("%v: missing inherited reservation: %s %s", args, out, errs)
+		}
+	}
+}

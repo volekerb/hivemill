@@ -770,6 +770,9 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 			return called, "", uerr
 		}
 		url = other
+		if by, err := r.reservedPR(run.Task, run.Repo, run.Branch, url); err != nil || by != "" {
+			return called, "", err
+		}
 		if pr, perr = PRView(r.Tools, url); perr != nil {
 			failed("%v", perr)
 			return

@@ -1257,8 +1257,8 @@ func (r *Runner) Status() error {
 		}
 		r.printf("%s %-9s round %d blocks %d judge %d ci %d on %s %s%s%s\n", x.Task, x.State, x.Round, x.GateBlocksTotal, len(x.Verdicts),
 			x.CIRounds, machineLabel(x.Machine), x.PRURL, flow, hold)
-		if why := r.Reservation(x.Task); why != "" {
-			r.printf("  reserved for an outside owner: %s\n", why)
+		if why := r.reservedWork(x.Task); why != "" {
+			r.printf("  %s\n", why)
 		}
 	}
 	return nil
