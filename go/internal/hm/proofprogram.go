@@ -57,7 +57,7 @@ func unresolvedProgram(command, repo string) string {
 		switch {
 		case strings.HasPrefix(w, "((") || strings.HasPrefix(next, "()") || strings.ContainsAny(next, "<>") && numRe.MatchString(w):
 			return "" // arithmetic, a function definition or a leading redirect
-		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&") == "":
+		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&|") == "":
 		case assignRe.MatchString(w):
 			if strings.ContainsAny(w, "`") || strings.Contains(w, "${") ||
 				(strings.HasSuffix(w, "$") || strings.HasSuffix(w, "=")) && strings.HasPrefix(next, "(") {

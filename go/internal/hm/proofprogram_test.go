@@ -58,6 +58,7 @@ func TestLintAcceptsResolvableProof(t *testing.T) {
 		"X=${Y:-a b} true => exit 0",
 		"arr=(one two); test ${#arr[@]} -eq 2 => exit 0",
 		"PATH=/opt/zz/bin zz-tool => exit 0",
+		"X=1 || true => exit 0",
 	} {
 		if p := ProofProgramProblems("1. x - cmd:"+proof, repo); len(p) != 0 {
 			t.Errorf("%q: %q", proof, p)
