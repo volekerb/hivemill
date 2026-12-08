@@ -21,7 +21,7 @@ func BoundedProof(limit time.Duration, argv []string) (int, string) {
 
 func (r *Runner) boundedProofAt(at place, task *Run, dir string, limit time.Duration, argv ...string) (int, string) {
 	if at.machine == "" {
-		return at.sh(dir, limit, cleanEnv(), argv...)
+		return at.sh(dir, limit, r.markEnv(task, cleanEnv()), argv...)
 	}
 	// Leave time for the helper's deadline result to travel back over SSH.
 	inner := limit - min(500*time.Millisecond, limit/2)
