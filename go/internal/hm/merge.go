@@ -341,6 +341,9 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	run.pr, run.prRead = pr, true
+	if pr.State == "OPEN" && r.blockMissingRequiredChecks(run, in.Head) {
+		return
+	}
 	if in.StaleGate && r.invalidateStaleGate(run) { // `hivemill merge T` has no Advance around it
 		return
 	}

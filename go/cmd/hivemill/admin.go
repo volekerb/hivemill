@@ -163,11 +163,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project gate ID --gate CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
-		"project gate ID --gate CMD [--gate CMD]... | " +
+		"project gate ID --gate CMD [--gate CMD]... | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -206,6 +206,24 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "project %s: gate %q\n", args[1], cmd)
 		if prGate {
 			fmt.Fprintln(stdout, "note: this project sets pr_gate_cmd: PR heads still run that; the new gate runs on main")
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "checks":
+		fs := newFlags("project checks", stderr)
+		var checks multi
+		fs.Var(&checks, "check", "required check command (repeat for more; each must pass on every head)")
+		clearFlag := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectChecks(args[1], checks); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
 		}
 		return 0
 	case len(args) >= 2 && args[0] == "add":
