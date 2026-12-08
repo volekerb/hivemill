@@ -120,6 +120,24 @@ func TestWorkingRunSameHeadNoGateRetry(t *testing.T) {
 	}
 }
 
+func TestWorkingRunFollowStillRequiresGate(t *testing.T) {
+	headB := strings.Repeat("b", 40)
+	f, list := externalHeadRejected(t, headB, headB)
+	run := advance(t, f, list)
+	if run.State != Gated || run.LastGate == nil || len(run.LastGate.Problems) == 0 || len(run.LastGate.Reruns) != 0 {
+		t.Fatalf("following the head invented a passing gate: %+v", run.LastGate)
+	}
+	// Even successful local CI cannot stand in for the missing per-task gate.
+	run.CI = nil
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	run = advance(t, f, list)
+	if run.State != Working || run.Round != 3 || len(run.Judges) != 0 {
+		t.Fatalf("missing gate did not return to the worker before judging: state %s round %d judges %v", run.State, run.Round, run.Judges)
+	}
+}
+
 func TestWorkingRunDivergedHeadReported(t *testing.T) {
 	headB, headC := strings.Repeat("b", 40), strings.Repeat("c", 40)
 	f, list := externalHeadRejected(t, headC, headB)
