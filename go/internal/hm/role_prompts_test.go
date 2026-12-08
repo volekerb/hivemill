@@ -13,9 +13,10 @@ import (
 
 // pythonProofExample matches a Python proof or test command shown as an example:
 // the factory runs Go, so prompts teach the native cmd: form instead.
-var pythonProofExample = regexp.MustCompile(`\bpython3?(\.\d+)?\s+(-[mc]\s|\S*/|\S+\.py\b)|\bpy\.test\b|(^|[\s\x60"])pytest\s+(tests?/|-)|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
+var pythonProofExample = regexp.MustCompile(`\bpython3?(\.\d+)?\s+-m\s+(unittest|pytest)\b|\bpy\.test\b|(^|[\s\x60"])pytest\s+(tests?/|-)|test:tests[./]|test:\S+\.py\b|"command":\s*"python`)
 
-// No role, planner, boss or skill prompt shows a python3 proof or command example.
+// No role, planner, boss or skill prompt shows a Python test-proof example.
+// Operational commands are migrated separately, without changing QA policy here.
 func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	scanned := map[string]int{}
@@ -69,5 +70,29 @@ func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 	}
 	if probs := LiteralDollarProblems(strings.Join(acceptance, "\n")); len(probs) > 0 {
 		t.Errorf("task.md evidence examples would be refused: %v", probs)
+	}
+}
+
+func TestPythonProofExampleScope(t *testing.T) {
+	for _, text := range []string{
+		"python3 -m unittest tests.test_x",
+		"python -m pytest tests/",
+		"python3.12 -m unittest discover",
+		"test:tests.test_x.TestY.test_z",
+		"test:tests/test_x.py",
+		`{"command": "python3 check.py"}`,
+	} {
+		if !pythonProofExample.MatchString(text) {
+			t.Errorf("missed proof %q", text)
+		}
+	}
+	for _, text := range []string{
+		"python3 bin/factory serve --bind 127.0.0.1 --port 0",
+		"go test ./internal/hm/ -run TestX -count=1 -v",
+		"git grep -q 'old text' -- docs",
+	} {
+		if pythonProofExample.MatchString(text) {
+			t.Errorf("unrelated command rejected %q", text)
+		}
 	}
 }
