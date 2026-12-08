@@ -1298,12 +1298,19 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		return
 	}
 	if run.IdleNudges >= 1 {
-		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
+		why := "stalled: the task session stayed idle without a passing gate after a nudge"
+		if run.Diverged != "" {
+			why += "; " + run.Diverged
+		}
+		r.failUnlessRescued(run, why)
 		return
 	}
 	run.IdleNudges++
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
+	if run.Diverged != "" {
+		nudge += " Note: " + run.Diverged + "; merge the PR branch into your worktree first."
+	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}

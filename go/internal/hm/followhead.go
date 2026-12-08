@@ -51,10 +51,25 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	if pr.Mergeable == "CONFLICTING" || run.LocalCI.blocked(head) || !r.sessionIdle(run, list) {
 		return run.State != Working // backgroundBusy can hold the run
 	}
+	if started, err := time.Parse(time.RFC3339, run.HookStarted); err == nil && time.Since(started) < gateHookTimeout {
+		return false // the session's own gate is running on it
+	}
+	if r.failBlocked(run) {
+		return true
+	}
 	if rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
 		return false
 	}
 	if v, _, err := r.Store.LaneVerdict(run.Task, head); err != nil || v == "fail" {
+		return false
+	}
+	// the rejected change with only the base merged in is not a new change for the judge
+	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil ||
+		v == "fail" && onlyBaseMerges(at, run.Worktree, run.Base, run.JudgeHead, head) {
+		return false
+	}
+	// as in rescueOpenPR: with no run of the required checks the head could not reach the judge
+	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	t, err := r.Store.Task(run.Task)
@@ -95,6 +110,7 @@ func (r *Runner) sessionIdle(run *Run, list []Terminal) bool {
 	idle := slices.ContainsFunc(list, func(t Terminal) bool {
 		return t.Name == run.Agent && (t.Status == "idle" || t.Status == "done")
 	})
-	quiet := time.Now().Add(-15 * time.Minute)
-	return idle && !r.workflowBusy(run, quiet) && !r.backgroundBusy(run, quiet)
+	// not idleWatch's 15 minutes: a session that just stopped must not delay its head. Open jobs still count
+	settled := time.Now().Add(-time.Minute)
+	return idle && !r.workflowBusy(run, settled) && !r.backgroundBusy(run, settled)
 }

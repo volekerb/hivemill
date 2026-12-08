@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rejected is a working run sent back after a REJECT of headA, whose idle session's clone is at clone and PR at prHead.
@@ -42,6 +43,21 @@ func advance(t *testing.T, f *localCIFake, list []Terminal) *Run {
 func TestWorkingRunFollowsExternallyPushedHead(t *testing.T) {
 	headB := strings.Repeat("b", 40)
 	f, list := rejected(t, headB, headB)
+	// the session stopped minutes ago: its recent transcript must not hold the head back
+	if err := f.s.AddSession(Session{Task: f.run.Task, Role: "task", SID: "sid-1", Agent: f.run.Agent}); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(f.r.Env.UserHome, ".claude", "projects", "p", "sid-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopped := time.Now().Add(-3 * time.Minute)
+	if err := os.Chtimes(log, stopped, stopped); err != nil {
+		t.Fatal(err)
+	}
 	run := advance(t, f, list)
 	if run.State != Gated || run.Head != headB || run.LastGate == nil || run.LastGate.Head != headB {
 		t.Fatalf("run %s head %.9s gate %+v (%s)", run.State, run.Head, run.LastGate, run.FailReason)
@@ -63,6 +79,14 @@ func TestWorkingRunWaitsForABusySessionAndAGateBlock(t *testing.T) {
 	}
 	list[0].Status = "idle"
 	run, _ := f.s.Run(f.run.Task)
+	run.HookStarted = nowISO()
+	if err := f.s.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if run = advance(t, f, list); run.State != Working || len(f.gateAt) != 0 {
+		t.Fatalf("running gate hook: run %s, local CI %v", run.State, f.gateAt)
+	}
+	run.HookStarted = ""
 	run.BlockHead = headB
 	if err := f.s.PutRun(run); err != nil {
 		t.Fatal(err)
