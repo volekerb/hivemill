@@ -14,7 +14,7 @@ import (
 // (TestStopPushRunsPublicTextGuard runs the real one).
 func stopCalls(t *testing.T, r *Runner, agent string, alive *bool) *[]string {
 	check := stopPushCheck
-	stopPushCheck = func(_ *Runner, run *Run) (string, bool, string) { return run.Worktree, true, "" }
+	stopPushCheck = func(_ *Runner, run *Run) (string, string, bool, string) { return run.Worktree, stubOID, true, "" }
 	t.Cleanup(func() { stopPushCheck = check })
 	var calls []string
 	git, hc, gh := r.Tools.Git, r.Tools.HC, r.Tools.GH
@@ -44,6 +44,9 @@ func stopCalls(t *testing.T, r *Runner, agent string, alive *bool) *[]string {
 	}
 	return &calls
 }
+
+// stubOID is the commit stopCalls' public-text check passes.
+var stubOID = strings.Repeat("c", 40)
 
 func liveList(agent string) []Terminal {
 	return []Terminal{{Name: agent, State: "live", Status: "working"}}
@@ -84,7 +87,7 @@ func TestMidRunBudgetStop(t *testing.T) {
 		!strings.Contains(got.FailReason, "over task_budget_usd") {
 		t.Fatalf("run: %s %q", got.State, got.FailReason)
 	}
-	if len(*calls) < 2 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
+	if len(*calls) < 2 || (*calls)[0] != "push -q origin "+stubOID+":refs/heads/factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
 		t.Fatalf("want the push, then the kill: %v", *calls)
 	}
 }
@@ -124,7 +127,7 @@ func TestWorkingLimitT2223(t *testing.T) {
 	if !strings.HasPrefix(got.FailReason, "timed out: 150 minutes in working") {
 		t.Fatalf("reason: %q", got.FailReason)
 	}
-	if len(*calls) < 2 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
+	if len(*calls) < 2 || (*calls)[0] != "push -q origin "+stubOID+":refs/heads/factory/t-0001" || (*calls)[1] != "kill zz-test-agent" {
 		t.Fatalf("want the push, then the kill: %v", *calls)
 	}
 
@@ -141,7 +144,7 @@ func TestWorkingLimitT2223(t *testing.T) {
 	if !strings.HasPrefix(got.FailReason, "timed out: 783 minutes in working") || got.Resumes != 1 {
 		t.Fatalf("run: %q resumes %d", got.FailReason, got.Resumes)
 	}
-	if len(*calls) == 0 || (*calls)[0] != "push -q origin HEAD:factory/t-0001" {
+	if len(*calls) == 0 || (*calls)[0] != "push -q origin "+stubOID+":refs/heads/factory/t-0001" {
 		t.Fatalf("want the push first: %v", *calls)
 	}
 	for _, c := range *calls {
@@ -169,7 +172,7 @@ func TestRunMaxWorkingOutageAfterMessage(t *testing.T) {
 		RoundStart:  now.Add(-140 * time.Minute).Format(time.RFC3339)}
 	putRuns(t, s, run)
 	check := stopPushCheck
-	stopPushCheck = func(_ *Runner, run *Run) (string, bool, string) { return run.Worktree, true, "" }
+	stopPushCheck = func(_ *Runner, run *Run) (string, string, bool, string) { return run.Worktree, stubOID, true, "" }
 	t.Cleanup(func() { stopPushCheck = check })
 	down := true
 	var calls []string
@@ -322,6 +325,54 @@ func TestStopPushRunsPublicTextGuard(t *testing.T) {
 	}
 }
 
+// A session that commits while the stop checks and pushes its branch: the push sends the commit the public-text guard
+// read, never a later HEAD, and a HEAD that moves during the guard fails the check.
+func TestStopPushSendsTheCheckedCommit(t *testing.T) {
+	for _, during := range []string{"guard", "pr"} {
+		r, wt := publicTextCase(t, "", "cfg.txt", "clean")
+		origin := filepath.Join(t.TempDir(), "origin.git")
+		mustGit(t, wt, "init", "-q", "--bare", origin)
+		mustGit(t, wt, "remote", "add", "origin", origin)
+		checked := mustGit(t, wt, "rev-parse", "HEAD")
+		commit := func() { // an unchecked commit the guard would refuse
+			if err := os.WriteFile(filepath.Join(wt, "late.txt"), []byte("id "+ptKey+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, wt, "add", "-A")
+			mustGit(t, wt, "commit", "-q", "-m", "late")
+		}
+		heads := 0
+		r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+			if args[0] == "rev-parse" && args[len(args)-1] == "HEAD^{commit}" {
+				if heads++; heads == 2 && during == "guard" {
+					commit()
+				}
+			}
+			rc, out, errs := run(time.Minute, "", "", nil, append([]string{"git", "-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+			return rc, strings.TrimSpace(out), strings.TrimSpace(errs)
+		}
+		r.Tools.GH = func(string, ...string) (int, string, string) { // the branch has no PR yet
+			if during == "pr" {
+				commit()
+			}
+			return 0, "", ""
+		}
+		run := &Run{Task: "T-0001", Repo: "acme/app", Base: "main", Worktree: wt, Branch: "factory/t-0001"}
+		note := r.pushRunBranch(run)
+		rc, pushed, _ := runCmd(origin, "rev-parse", "-q", "--verify", "refs/heads/factory/t-0001")
+		switch during {
+		case "guard":
+			if !strings.Contains(note, "HEAD moved") || rc == 0 {
+				t.Fatalf("HEAD moved during the guard: note %q, pushed %q", note, pushed)
+			}
+		case "pr":
+			if note != "" || pushed != checked {
+				t.Fatalf("HEAD moved after the guard: note %q, pushed %q, want the checked %s", note, pushed, checked)
+			}
+		}
+	}
+}
+
 // A worker's clone (T-2282 item 5): its head comes to the run's mirror on the coordinator, the public-text guard reads it
 // there, and the mirror pushes it before the stop. A disconnected or unreachable worker, or commits the guard does not
 // pass, are not pushed, and the fail reason says why.
@@ -359,11 +410,11 @@ func TestStopPushRemoteClone(t *testing.T) {
 		return r, run, origin, &state
 	}
 	branch := func(t *testing.T, origin string) string {
-		rc, out, _ := run(time.Minute, "", "", nil, "git", "-C", origin, "rev-parse", "-q", "--verify", "refs/heads/factory/t-0001")
+		rc, out, _ := runCmd(origin, "rev-parse", "-q", "--verify", "refs/heads/factory/t-0001")
 		if rc != 0 {
 			return ""
 		}
-		return strings.TrimSpace(out)
+		return out
 	}
 
 	r, run, origin, _ := setup(t, "clean")
@@ -445,5 +496,30 @@ func TestPRSettledReadsEveryBranchPR(t *testing.T) {
 	}
 	if !strings.Contains(query, "isCrossRepository|not") {
 		t.Errorf("the lookup keeps fork PRs: %s", query)
+	}
+}
+
+// runCmd runs git in dir and returns its exit code and trimmed output.
+func runCmd(dir string, args ...string) (int, string, string) {
+	rc, out, errs := run(time.Minute, "", "", nil, append([]string{"git", "-C", dir}, args...)...)
+	return rc, strings.TrimSpace(out), strings.TrimSpace(errs)
+}
+
+// A session whose gate is running when the deadline passes is not timed out while the gate can still finish
+// (gateHookTimeout); a gate hook older than that holds nothing.
+func TestTimeOutWaitsForRunningGate(t *testing.T) {
+	r, _ := testRunner(t, "")
+	now := time.Now()
+	run := &Run{Task: "T-0001", Goal: "G-001", Project: "www", Agent: "zz-test-agent", State: Working, Round: 1,
+		Worktree: t.TempDir(), Branch: "factory/t-0001", HookStarted: now.Add(-10 * time.Minute).Format(time.RFC3339),
+		RoundStart: now.Add(-200 * time.Minute).Format(time.RFC3339)}
+	alive := true
+	calls := stopCalls(t, r, run.Agent, &alive)
+	if r.workingExpired(run, now) || run.State != Working || len(*calls) != 0 {
+		t.Fatalf("timed out a run whose gate is running: %s %q %v", run.State, run.FailReason, *calls)
+	}
+	if !r.workingExpired(run, now.Add(gateHookTimeout)) || run.State != Failed ||
+		!strings.HasPrefix(run.FailReason, "timed out: ") {
+		t.Fatalf("a gate hook past gateHookTimeout: %s %q", run.State, run.FailReason)
 	}
 }

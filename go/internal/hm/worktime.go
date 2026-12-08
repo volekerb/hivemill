@@ -35,7 +35,8 @@ func (r *Runner) workDeadline(run *Run) (start time.Time, limit int, deadline ti
 
 // workingExpired fails a run in working whose workDeadline has passed: it pushes the run branch first, so the work stays
 // on the branch and its PR, then fails the run "timed out" (fail, which stops the session). A session on a disconnected
-// worker is kept: it may be finishing, and its outage moves the deadline. It returns true when it failed the run. The
+// worker is kept: it may be finishing, and its outage moves the deadline; so is one whose gate is running (it ends within
+// gateHookTimeout). It returns true when it failed the run. The
 // runner checks it before it repairs or resumes a lost session: a run past its deadline is not resumed.
 func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	start, _, deadline, ok := r.workDeadline(run)
@@ -44,6 +45,10 @@ func (r *Runner) workingExpired(run *Run, now time.Time) bool {
 	}
 	if run.Machine != "" && machineDown(r.Tools, run.Machine) {
 		run.LongOutage = now.Format(time.RFC3339)
+		return false
+	}
+	// the session's gate is running on its head: it ends within gateHookTimeout, and its result decides the round
+	if started, err := time.Parse(time.RFC3339, run.HookStarted); err == nil && now.Sub(started) < gateHookTimeout {
 		return false
 	}
 	// a recorded PR merged or closed by hand is reconcile's to settle (finished, or failed "closed by hand"), not a
@@ -180,18 +185,34 @@ func (r *Runner) prSettled(run *Run, lookup bool) (settled bool, err error) {
 
 // stopPushCheck runs the public-text guard over the commits a stop would push: the runner's git runs with hooks off,
 // and these commits passed no gate. The guard and its terms stay on the coordinator: a worker's clone has its head
-// copied into the run's mirror first (mirrorWorkerHead), and the guard reads the mirror. dir is the clone the push
-// goes from.
-var stopPushCheck = func(r *Runner, run *Run) (dir string, ok bool, note string) {
-	if !run.cloned() {
-		ok, note = r.publicText(run.Repo, run.Worktree, run.Base, nil)
-		return run.Worktree, ok, note
+// copied into the run's mirror first (mirrorWorkerHead), and the guard reads the mirror. It returns the clone the push
+// goes from and the commit the guard read; the push sends that commit, never HEAD, so a session that commits during the
+// check cannot get an unchecked commit pushed. A HEAD that moved during the check fails it.
+var stopPushCheck = func(r *Runner, run *Run) (dir, oid string, ok bool, note string) {
+	dir = run.Worktree
+	if run.cloned() {
+		if err := r.mirrorWorkerHead(run); err != nil {
+			return "", "", false, "its head cannot be copied from worker " + run.Machine + ": " + err.Error()
+		}
+		dir = run.Mirror
 	}
-	if err := r.mirrorWorkerHead(run); err != nil {
-		return "", false, "its head cannot be copied from worker " + run.Machine + ": " + err.Error()
+	head := func() string {
+		rc, out, _ := r.Tools.Git(dir, "rev-parse", "--verify", "HEAD^{commit}")
+		if out = strings.TrimSpace(out); rc != 0 || !isOID(out) {
+			return ""
+		}
+		return out
 	}
-	ok, note = r.publicText(run.Repo, run.Mirror, run.Base, nil)
-	return run.Mirror, ok, note
+	if oid = head(); oid == "" {
+		return "", "", false, "HEAD cannot be read in " + dir
+	}
+	if ok, note = r.publicText(run.Repo, dir, run.Base, nil); !ok {
+		return "", "", false, note
+	}
+	if after := head(); after != oid {
+		return "", "", false, fmt.Sprintf("HEAD moved from %.12s during the check", oid)
+	}
+	return dir, oid, true, ""
 }
 
 // mirrorWorkerHead checks out the committed head of a worker's clone, detached, in the run's mirror on the coordinator.
@@ -208,7 +229,7 @@ func (r *Runner) mirrorWorkerHead(run *Run) error {
 	}
 	if rc, _, _ := g(run.Mirror, "cat-file", "-e", head+"^{commit}"); rc != 0 {
 		rc, out, errs := w.rsh("", 180*time.Second, `t=$(mktemp) || exit 1; GIT_TERMINAL_PROMPT=0 git -C `+
-			shlex.Quote(run.Worktree)+` -c core.hooksPath=/dev/null bundle create -q "$t" HEAD `+
+			shlex.Quote(run.Worktree)+` -c core.hooksPath=/dev/null bundle create "$t" HEAD `+
 			shlex.Quote("^refs/remotes/origin/"+run.Base)+` >/dev/null && base64 < "$t"; rc=$?; rm -f "$t"; exit $rc`)
 		if rc != 0 {
 			return fmt.Errorf("git bundle on the worker: %s", firstLine(strings.TrimSpace(errs)))
@@ -261,7 +282,7 @@ func (r *Runner) pushRunBranch(run *Run) string {
 		return skip("worker " + run.Machine + " is disconnected")
 	}
 	// the guard first: no gh call and no push for commits it does not pass
-	dir, ok, note := stopPushCheck(r, run)
+	dir, oid, ok, note := stopPushCheck(r, run)
 	if !ok {
 		return skip("public-text guard: " + note)
 	}
@@ -272,11 +293,8 @@ func (r *Runner) pushRunBranch(run *Run) string {
 	if settled {
 		return skip("its PR is merged or closed")
 	}
-	dst := run.Branch
-	if run.cloned() { // the mirror's HEAD is detached: a branch new on origin needs its full name
-		dst = "refs/heads/" + dst
-	}
-	if rc, _, errs := r.Tools.Git(dir, "push", "-q", "origin", "HEAD:"+dst); rc != 0 {
+	// the checked commit, not HEAD: the session may have committed since the check
+	if rc, _, errs := r.Tools.Git(dir, "push", "-q", "origin", oid+":refs/heads/"+run.Branch); rc != 0 {
 		return skip("push failed: " + firstLine(errs))
 	}
 	return ""
