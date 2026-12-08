@@ -55,11 +55,13 @@ Spend also attributes estimated tiny-output request cost by tool for ended runs,
 ```
 hivemill obs                     # http://127.0.0.1:7461/ (config obs_port), Ctrl-C stops
 hivemill obs --port 7470
+hivemill obs --listen 127.0.0.1 --port 0   # choose a free port; prints the bound URL
 hivemill obs --listen 0.0.0.0   # reachable from other machines (config obs_listen); prints a WARNING
 hivemill obs --json [--days N] [--machine M] [--harness H]   # the portfolio as JSON
 hivemill obs sources             # the logs it reads
 ```
 
+- **Temporary listeners.** Explicit `--port 0` asks the OS for a free port, for both the factory and `--hub`. The first stdout line reports the actual URL only after binding succeeds. Omitting `--port` still uses `obs_port`; a configured zero remains invalid. For isolated checks, use a temporary factory home and stop the process in the same shell call. This does not change role permissions.
 - **Runs by default.** The installer and `hivemill init` set obs up as a service next to the daemon, and `hivemill health` reports when it does not answer: see [supervision](option-b-runner.md#supervision).
 - **Binding and requests.** The page binds to 127.0.0.1 by default and answers only GET and HEAD, except the console's POST routes (see [Console](#console-sign-in-and-settings)). A request whose `Host` is not a loopback name gets 403, which blocks DNS rebinding.
 - **Other machines.** `--listen HOST`, or the config key `obs_listen`, picks the bind address: an IP address or `localhost`. A host name is a usage error (exit 2). An IPv4 address, `0.0.0.0` included, is served over IPv4 only. When the address is not loopback, one `WARNING` line goes to stderr: the page is read-only but readable by anyone on that network. Reading needs no sign-in, so use a wide bind only on a network you trust; a change needs `hivemill console login` (see [Console](#console-sign-in-and-settings)). A `Host` that is an IP address is then answered too; a DNS name still gets 403.
