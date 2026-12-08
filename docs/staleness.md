@@ -1,5 +1,7 @@
 # Staleness protocol (G-013 B)
 
+> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
+
 Main moves while review and QA run. A head that is only *behind* `origin/main`, or that conflicts with a PR merged
 meanwhile, used to get a full FAIL -> coder -> reviewer -> QA loop even when its content was approved. This
 protocol handles staleness with a mechanical merge and the verdict carry-over instead.
@@ -73,7 +75,7 @@ skips none: the merge gate (T-0152 STALE-ONLY, CI green, verdict carry-over) is 
 
 ## stale_policy (G-022, T-1000)
 
-Config key `stale_policy` (`behind_ok` default, `strict` = rollback); details in [stale-policy.md](stale-policy.md). With
+Config key `stale_policy` (`behind_ok` default, `strict` = rollback); what the runner does with it: [option-b-runner.md](option-b-runner.md). With
 `behind_ok` and GitHub's `required_status_checks.strict == false`, a clean BEHIND head is merged by `factory judge --merge`
 and the mechanical merger without a refresh, so the J4 "origin/main is an ancestor" rule above is waived for it. The
 verdict reason then says `merged behind main by stale_policy=behind_ok (strict=false on GitHub); tests.yml unchanged on

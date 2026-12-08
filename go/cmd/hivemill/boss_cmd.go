@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task, a project's gate command and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -104,12 +104,16 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 			}
 		}
 	case "project":
-		if len(args) > 2 && args[1] == "gate" {
-			return "project gate " + args[2]
+		if len(args) > 2 && (args[1] == "gate" || args[1] == "checks") {
+			return "project " + args[1] + " " + args[2]
 		}
 	case "config":
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
 			return "config " + args[1]
+		}
+	case "merge":
+		if len(args) >= 2 && !(len(args) >= 3 && args[2] == "--dry-run") {
+			return "merge " + strings.ToUpper(args[1])
 		}
 	}
 	return ""
@@ -118,7 +122,16 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
+	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
+	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
+	// the required checks are only changed on words that ask for this change, not a complaint about them: a verb that
+	// opens a clause ("clear the required checks of app", "OK, add ..."), never one used as a noun or an adjective
+	// ("it's clear the ...", "the last update to ..."); --clear needs a removing verb, a new list a setting one
+	checksClearRe = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s*|\bplease\s+)(?:clear|remove|drop)\b`)
+	checksSetRe   = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s*|\bplease\s+)(?:set|change|add|update|replace)\b`)
+	// a negation asks for no change ("don't remove the required checks of app")
+	negationRe = regexp.MustCompile(`(?i)\b(don['’]?t|do\s+not|never|not|no)\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -143,61 +156,85 @@ func ownerWordsFit(args []string, words string) string {
 				rest = cut // a match eats the separator after it, so ids side by side need another pass
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
+			if args[1] == "checks" {
+				// the verb is chosen from the flags as `project checks` itself parses them, so "--check --clear" (a check
+				// named "--clear") or "--clear=false" cannot pass a set under words that ask to clear
+				fs := newFlags("project checks", io.Discard)
+				var checks multi
+				fs.Var(&checks, "check", "")
+				clearFlag := fs.Bool("clear", false, "")
+				parsed := fs.Parse(args[3:]) == nil && fs.NArg() == 0 && (len(checks) == 0) == *clearFlag
+				verbRe := checksSetRe
+				if *clearFlag {
+					verbRe = checksClearRe
+				}
+				ok = parsed && idRe.MatchString(words) && checksWordsRe.MatchString(rest) && verbRe.MatchString(rest) && !negationRe.MatchString(rest)
+			}
 		}
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
+	case "merge":
+		ok = mergeWordsRe.MatchString(words)
 	}
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\" \"merge T-1234\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
-// it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on).
-func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) int {
+// it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on)
+// and, for a quoted command, the record and owner alert that the process running the command sends.
+func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) (int, func()) {
 	if actor == "" || actor == "owner" {
-		return 0 // the owner's own command needs no quote; a given one is ignored
+		return 0, nil // the owner's own command needs no quote; a given one is ignored
 	}
 	role := r.Store.AgentRole(actor)
 	if role != hm.BossName {
 		if words != "" {
 			fmt.Fprintln(stderr, "hivemill: --owner-words is the boss's: it records what the owner typed in the boss pane")
-			return 3
+			return 3, nil
 		}
-		return 0
+		return 0, nil
 	}
 	if args[0] == "boss" {
 		fmt.Fprintln(stderr, "hivemill: boss start|stop|status is for the owner")
-		return 3
+		return 3, nil
 	}
 	need := bossOwnerOnly(r, args)
 	if words == "" {
 		if need != "" {
 			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message\n", need)
-			return 3
+			return 3, nil
 		}
-		return 0
+		return 0, nil
 	}
 	if err := r.AcceptOwnerWords(words, time.Now()); err != nil {
-		return fail(stderr, err)
+		return fail(stderr, err), nil
 	}
 	if need != "" {
 		if why := ownerWordsFit(args, words); why != "" {
 			fmt.Fprintf(stderr, "hivemill: %s: %s\n", need, why)
-			return 3
+			return 3, nil
 		}
 	}
-	cmd := strings.Join(args[:min(2, len(args))], " ")
-	if need != "" && args[0] == "project" {
-		cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
-	}
-	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
-	if need != "" { // ask answer alerts by itself
-		if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
-			fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
+	if need != "" && args[0] == "merge" {
+		if why := r.OwnerMergeWords(strings.ToUpper(args[1])); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"merge T-1234\"), then quote all of it\n", need, why)
+			return 3, nil
 		}
 	}
-	return 0
+	return 0, func() {
+		cmd := strings.Join(args[:min(2, len(args))], " ")
+		if need != "" && args[0] == "project" {
+			cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
+		}
+		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
+		if need != "" { // ask answer alerts by itself
+			if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {
+				fmt.Fprintln(os.Stderr, "hivemill: alert:", err)
+			}
+		}
+	}
 }

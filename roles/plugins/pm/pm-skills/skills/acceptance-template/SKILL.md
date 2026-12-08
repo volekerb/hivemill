@@ -8,7 +8,7 @@ description: Make every acceptance item a runnable command with an expected resu
 Prose acceptance ("works", "is documented") makes QA guess. Each rule below adds a requirement; none loosens plan-quality.
 
 A1 Every acceptance item is `N. <claim> - <runnable command> -> <expected result>`; the result is an exit code, an exact output line, a count, or "empty". A judgement item names the exact file:line or diff hunk to read.
-   Good: `3. tests pass - python3 -m unittest discover -s tests -p test_x.py -> exit 0, "OK"`. Bad: `3. tests pass`.
+   Good: `3. lint test passes - set -o pipefail; cd go && go test ./PKG/ -run TestLint -count=1 -v 2>&1 | grep -F -- "--- PASS: TestLint (" -> exit 0`. Bad: `3. tests pass`.
 
 A2 Wording that must survive (rule text, messages, markers) is quoted exactly and checked with `grep -nF '<exact text>' <file>`.
    Good: `grep -nF 'never call the advisor tool' roles/x.md` -> one hit. Bad: "the advisor rule is kept".

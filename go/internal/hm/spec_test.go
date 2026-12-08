@@ -251,8 +251,8 @@ func TestLintKeepsRunnerTestProof(t *testing.T) {
 }
 
 func TestLintSuggestsCmdForm(t *testing.T) {
-	want := "cmd: set -o pipefail; cd go && go test ./PKG/ -run 'TestHeavyWrapperAllowsBuilds$' -count=1 -v | " +
-		"grep -c -- '--- PASS: TestHeavyWrapperAllowsBuilds ' | grep -vx 0 => exit 0"
+	want := `cmd: set -o pipefail; cd go && go test ./PKG/ -run TestHeavyWrapperAllowsBuilds -count=1 -v 2>&1 | ` +
+		`grep -F -- "--- PASS: TestHeavyWrapperAllowsBuilds (" => exit 0`
 	p := RunnableTestProblems("1. a - cmd:true => 0\n2. b - cmd:true => 0\n3. c - test:TestHeavyWrapperAllowsBuilds", goRepo(t))
 	if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 3: ") || !strings.HasSuffix(p[0], "use "+want) {
 		t.Fatalf("%v", p)
@@ -263,7 +263,7 @@ func TestLintSuggestsCmdForm(t *testing.T) {
 	}
 	// Parenthesised text after a Go name gets the same form; other prose the generic cmd: form.
 	p = RunnableTestProblems("1. x - test:TestBossMerge (subtests): boss merge refused", goRepo(t))
-	if len(p) != 1 || !strings.Contains(p[0], "-run 'TestBossMerge$'") {
+	if len(p) != 1 || !strings.Contains(p[0], "-run TestBossMerge -count=1") {
 		t.Errorf("%v", p)
 	}
 	p = RunnableTestProblems("1. x - test:Merge refused, review needed", goRepo(t))
@@ -290,6 +290,7 @@ func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
 		{"passes", "package proof\nimport \"testing\"\nfunc TestProof(t *testing.T) {}\n", true},
 		{"fails after pass line", "package proof\nimport (\"testing\"; \"os\")\nfunc TestProof(t *testing.T) {}\nfunc TestMain(m *testing.M) {m.Run(); os.Exit(1)}\n", false},
 		{"no matching test", "package proof\nimport \"testing\"\nfunc TestOther(t *testing.T) {}\n", false},
+		{"prefix-named test only", "package proof\nimport \"testing\"\nfunc TestProofOther(t *testing.T) {}\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(pkg, "proof_test.go"), []byte(tc.source), 0o600); err != nil {
@@ -302,5 +303,104 @@ func TestSuggestedGoProofRequiresSuccessfulTestProcess(t *testing.T) {
 				t.Fatalf("pass=%v want %v: %v\n%s", err == nil, tc.pass, err, out)
 			}
 		})
+	}
+}
+
+// T-2341: a literal dollar sign in a cmd: proof (the anchored -run '^Name$' of T-2328) is refused at filing, naming the
+// criterion and the grep -F form; expansions pass, and the suggested form is itself a proof that files.
+func TestCmdProofDollarAnchor(t *testing.T) {
+	form := `go test ./PKG/ -run TestX -count=1 -v 2>&1 | grep -F -- "--- PASS: TestX ("`
+	for _, proof := range []string{
+		`cmd: cd go && go test ./internal/hm/ -run '^TestX$' -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run "^TestX$" -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run ^TestX$ -count=1 -v => exit 0`,
+		`cmd: cd go && go test ./internal/hm/ -run=TestX\$ -count=1 -v => exit 0`,
+		`test:go test ./internal/hm/ -run 'TestX$' -count=1`,
+		`cmd: echo "$(cd go && go test ./internal/hm/ -run '^TestX$')" => ok`,
+	} {
+		p := LiteralDollarProblems("1. a - cmd:true => exit 0\n2. b - " + proof)
+		if len(p) != 1 || !strings.HasPrefix(p[0], "criterion 2: ") || !strings.Contains(p[0], form) ||
+			!strings.Contains(p[0], "literal dollar sign") {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	// A go test whose -run pattern is no plain name gets the form with Name to fill in; a proof that runs no go test
+	// gets the grep -F hint, not a Go form.
+	for _, proof := range []string{`cmd: go test ./x/ -run 'Test(A|B)$' => exit 0`, `cmd: go test ./x/ -run '^TestA$|^TestB$' => exit 0`,
+		`cmd: go test ./x/ -run= -run "^TestA$|^TestB$" => exit 0`,
+		`cmd: go test ./x -run '^TestA$' && go test ./y -run '^TestB$' => exit 0`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], "-run Name -count=1") {
+			t.Errorf("regex -run %s: %v", proof, p)
+		}
+	}
+	// go flags before test and a pipe right after the pattern still name the test.
+	for _, proof := range []string{`cmd: go -C go test ./x/ -run '^TestX$' => exit 0`, `cmd: go test ./x/ -run '^TestX$'|grep ok => ok`,
+		`cmd: (cd go && go test ./x/ -run '^TestX$') => exit 0`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || !strings.Contains(p[0], form) {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	for _, proof := range []string{`cmd: grep -c 'x$' f => 1`, `cmd: go test ./x/ -run TestA -v | grep -c 'ok$' => 1`, `cmd: echo $'a' => a`, `cmd: printf '%s' "cost $ 3" => cost`,
+		`cmd: awk '{print $1}' f => x`} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 1 || strings.Contains(p[0], "use cmd:") ||
+			!strings.Contains(p[0], "match fixed text with grep -F") || strings.Contains(p[0], "anchor") {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	for _, proof := range []string{
+		`cmd: test -d "$HOME" => exit 0`,
+		`cmd: sh -c 'exit 3'; echo "$?" => 3`,
+		`cmd: test "$(git rev-parse HEAD)" = "${REF:-x}" => exit 0`,
+		`cmd: echo $((1+1)) $1 $@ => 2`,
+		`cmd: kill -0 $$ => exit 0`,
+		`cmd: test -d "$HOME" # don't touch $HOME => exit 0`,
+		"cmd: cd go\n# check $5 pricing text\ngo test ./x/ -run TestX => exit 0",
+		`cmd: echo "$(printf "it's")" "$HOME" "$( (cd /; pwd) )" "$((1+2))" '(' => it`,
+		`cmd: echo "$$" "$?" $[1+1] => 2`,
+		`cmd: cd go && go test ./internal/hm/ -run '^TestX' -count=1 => exit 0`,
+		`test:tests.test_x.T.test_dollar`,
+		"manual: the owner reads '$5' on the page",
+		GoTestCmdForm("TestX"),
+	} {
+		if p := LiteralDollarProblems("1. a - " + proof); len(p) != 0 {
+			t.Errorf("%s: %v", proof, p)
+		}
+	}
+	// The suggestion files: it passes the dispatch gate and the filing rules (it runs: TestSuggestedGoProofRequires...).
+	want := "1. a - " + GoTestCmdForm("TestX")
+	if p := append(FilingProblems(want), LiteralDollarProblems(want)...); len(p) != 0 || !strings.Contains(want, form) {
+		t.Errorf("the suggestion: %v", p)
+	}
+	// A filing rule: dispatch (LintProblems) still runs a task filed before it.
+	if p := LintProblems(`1. a - cmd: go test ./x/ -run '^TestX$' => exit 0`); len(p) != 0 {
+		t.Errorf("dispatch: %v", p)
+	}
+}
+
+const docIndexWant = "FILES adds a doc under docs/ but not docs/README.md: TestDocumentationIndexContracts needs its index entry; add docs/README.md to FILES"
+
+func TestDocsOnlySpecNeedsIndex(t *testing.T) {
+	const spec = "Write the canary release notes.\nFILES: docs/releases/v0.6.0-canary.md. Change no other file."
+	for _, repo := range []string{"", "testdata/pinned"} {
+		if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", repo); len(p) != 1 || p[0] != docIndexWant {
+			t.Errorf("repo %q: got %v", repo, p)
+		}
+	}
+}
+
+func TestDocsSpecWithIndexPasses(t *testing.T) {
+	for _, spec := range []string{
+		"FILES: docs/releases/v0.6.0-canary.md, docs/README.md",
+		"FILES: docs/releases/v0.6.0-canary.md (no code), docs/README.md",
+	} {
+		if p := PinnedTextProblems(spec, "1. x - cmd:true => exit 0", ""); len(p) != 0 {
+			t.Errorf("%s: got %v", spec, p)
+		}
+	}
+}
+
+func TestNonDocsSpecUnaffected(t *testing.T) {
+	if p := PinnedTextProblems("FILES: go/internal/hm/spec.go", "1. x - cmd:true => exit 0", ""); len(p) != 0 {
+		t.Errorf("got %v", p)
 	}
 }

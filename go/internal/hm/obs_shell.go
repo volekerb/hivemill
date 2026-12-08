@@ -114,7 +114,7 @@ func (s *obsServer) rail(p *obsPage) *obsRail {
 		p.includeRead(sum.Now)
 		c := sum.Counts
 		rl.Open, rl.Needs, rl.Machines, rl.Cap = c.Working+c.CI+c.Merge+c.Held, sum.NeedsCount, sum.Machines, sum.Cap
-		for _, n := range sum.NeedsYou {
+		for _, n := range sum.waitingRows() {
 			if n.Act {
 				waits[or(n.Project, NoProject)] = true
 			}
