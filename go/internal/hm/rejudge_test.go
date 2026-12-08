@@ -319,6 +319,15 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 			t.Fatalf("the stop's own write read as busy: %s", f.run.State)
 		}
 	})
+	t.Run("the old CI wait ends", func(t *testing.T) {
+		f := rejected(t)
+		f.run.CI = &CIWait{Head: f.head, Since: 1, Green: 1, Alerted: true}
+		f.body = rejectedBody("evidence: zz link")
+		f.stop(t)
+		if f.run.State != Gated || f.run.CI != nil {
+			t.Fatalf("the new judge round kept the old CI wait: %s %+v", f.run.State, f.run.CI)
+		}
+	})
 	t.Run("idle with a bad body", func(t *testing.T) {
 		f := rejected(t)
 		f.body = "zz"

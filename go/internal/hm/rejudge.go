@@ -108,6 +108,12 @@ func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 			return nil, true
 		}
 	}
+	// the commits passed this check at the gate: a failure now (the config, the terms, the scan) is not the text's fault,
+	// so the session is not told to edit it
+	if ok, note := r.publicText(run.Repo, run.coordWT(), run.Base, nil); !ok {
+		r.printf("%s: body-only re-judge: public-text without the PR text: %s\n", run.Task, note)
+		return nil, true
+	}
 	run.pr, run.prRead = pr, true
 	rec = new(GateRecord)
 	*rec = *g
@@ -135,6 +141,7 @@ func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 // rejudge passes a body-only record: the run is gated on the same head, so the normal path reads CI and starts a new
 // judge, whose verdict supersedes the REJECT.
 func (r *Runner) rejudge(run *Run, rec *GateRecord, sid string) {
+	r.endCIWait(run) // a new wait for the new judge: the old one's start and alert must not carry over
 	run.State, run.Head, run.Gated, run.LastGate = Gated, rec.Head, nowISO(), rec
 	run.LastBlock, run.IdleSince, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", "", ""
 	run.History = append(run.History, fmt.Sprintf("round %d: only the PR text changed after the REJECT: same head to the judge", run.Round))
