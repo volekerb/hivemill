@@ -25,6 +25,9 @@ Hivemill v0.6.0 is a pre-release. The runtime is now Go only: the `hivemill` run
 
 ### New and changed
 
+- **Bounded task work.** Mid-run budget and working-time stops preserve checked branch work before ending a session; owner-only per-task increases retain cumulative costs and do not lift usage halts.
+- **Verified native deployment.** The readiness record now includes a deployed boss-to-runner-merge flow with one automatic spec correction, fresh-home checks and refreshed console captures. This is not a clean-first-pass or performance claim.
+
 The entries under "Changes as merged" were written as each change merged. Some describe the old Python chain, which was removed later in this release.
 
 - **The planner takes boss authority.** It answers asks and approves held merges and judge holds, with an owner alert for each.
