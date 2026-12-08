@@ -103,22 +103,11 @@ The dashboard rereads this file every minute. A file it cannot parse shows up as
 | merged per day | merged PRs per UTC day, 14 days |
 | spend, per merged PR, time to merge | the factory's totals over all its projects |
 
-### What each button does
+### Navigation and actions
 
-No button needs a browser address to act, and none does nothing without saying so.
+Home shows attention and activity; Work contains Board and Tasks; Insights contains Spend and Machines. Settings opens the selected factory's existing web editors. The factory/project scope remains selected while moving between destinations.
 
-| Button | What it does |
-|---|---|
-| Overview, Board, Traces, Spend | Switch the tab. |
-| Refresh | Asks every factory again; the header reads "refreshing…" until the next 15 s poll. |
-| Show them | Opens the Traces tab on that factory's list (needs a look, or failed today). A down machine has no button: it is named under Resources. |
-| All N runs | Opens the Traces tab on the Running list. |
-| Spend by day and task | Opens the Spend tab. |
-| A run, a Spend row, Open trace | Focuses the task's terminal when one is open, else shows its trace in the tab. |
-| The factory's name | Opens its page in the browser when the factory has an address, else its Board. |
-| Open PR | Opens the pull request in the browser. The PR address is absolute, so a factory with only `machine` set works. If the browser does not start, a notice names the address. |
-| Open (a planner question) | Selects the planner space (`space`); else opens the page when `web_url` is set. With neither, the button is disabled and reads "Open: set space or web_url". |
-| Open the Spend page, All of today, Open the full page | Page links in the browser, shown only when the factory has a `web_url` (or no `machine`). |
+Task rows open a terminal only when one matching terminal belongs to the factory; otherwise they open the trace. PR links open GitHub. Full-page and settings links need a browser-reachable factory address; unavailable destinations explain the missing configuration. Refresh asks the factories for new readings.
 
 ### No stale numbers
 
@@ -162,10 +151,10 @@ Turn it off again after the pictures. The Herdr app draws only while its window 
 
 ## Limits
 
-- An open question shows as a count per project. Its text is not in the obs API yet.
+- This mod groups open questions by project. Open the factory console for the full question and answer controls.
 - A failed run that the planner already re-filed still counts in "failed today".
-- The runner's dollar caps (`weekly_budget_usd`, `project_daily_budget_usd`) are not in the obs API yet, so the card shows spend without a cap.
+- The mod's spend presentation does not establish remaining budget. Inspect the selected factory's budget settings and limits separately.
 - A task row shows its title when the factory's API gives one, else the name of its worker tab in the app ("T-1234 · title"). A task with neither shows its id only.
 - The status bar replaces Herdr's own status bar in the Hivemill layout. It keeps where you are, the branch and the commands hint, but not the agent count, which the agents list shows.
 
-[design/multi-factory.md](design/multi-factory.md) lists these as the API's next step.
+[design/multi-factory.md](design/multi-factory.md) records the original multi-factory design; implemented behavior is described above.
