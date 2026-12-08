@@ -105,14 +105,32 @@ func (r *Runner) printf(f string, a ...any) {
 	fmt.Fprintf(r.Out, f, a...)
 }
 
+// runnerLock belongs to this runner call, not to child processes. A child
+// forked while it is held may retain the file description until exec, so closing
+// only our descriptor can leave the lock briefly held after the call returns.
+// Background-job locks deliberately inherited by children use a separate path.
+type runnerLock struct {
+	*os.File
+	once sync.Once
+	err  error
+}
+
+func (l *runnerLock) Close() error {
+	l.once.Do(func() {
+		unlockErr := syscall.Flock(int(l.File.Fd()), syscall.LOCK_UN)
+		l.err = errors.Join(unlockErr, l.File.Close())
+	})
+	return l.err
+}
+
 // lock takes the per-task lock file; wait=false returns nil while another process (a gate hook) holds it.
-func (r *Runner) lock(task string, wait bool) *os.File {
+func (r *Runner) lock(task string, wait bool) *runnerLock {
 	f, _ := r.lockErr(task, wait)
 	return f
 }
 
 // lockErr is lock with the reason: errLockBusy when another holder has it, else the open or flock error.
-func (r *Runner) lockErr(task string, wait bool) (*os.File, error) {
+func (r *Runner) lockErr(task string, wait bool) (*runnerLock, error) {
 	dir := filepath.Join(r.Env.StateDir(), "locks")
 	_ = os.MkdirAll(dir, 0o700)
 	f, err := os.OpenFile(filepath.Join(dir, task+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -130,7 +148,7 @@ func (r *Runner) lockErr(task string, wait bool) (*os.File, error) {
 		}
 		return nil, err
 	}
-	return f, nil
+	return &runnerLock{File: f}, nil
 }
 
 var errLockBusy = errors.New("lock held by another process")
