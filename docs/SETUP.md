@@ -47,13 +47,13 @@ Do not install the binary unless `sha256sum` prints `OK`. On ARM, download `herd
 
 ## Install hivemill
 
-**No release ships `hivemill` yet.** The newest published prerelease, 0.5.0, holds the old chat-agent pipeline, and the plugin and the script below install the newest release. To run `hivemill` today, build it from source and use any empty directory as its home, as in the [README quickstart](../README.md#quickstart). That works on Linux and macOS and needs no installer.
+**[v0.6.0](https://github.com/volekerb/hivemill/releases/tag/v0.6.0) is the Go-only runner pre-release.** The plugin and script below install the newest release. You can also build from the `v0.6.0` tag and use any empty directory as its home, as in the [README quickstart](../README.md#quickstart). That works on Linux and macOS and needs no installer. Upgrading from the v0.5.0 chat-agent pipeline requires a new factory home; keep the old home for rollback and follow the release upgrade notes.
 
 To have the installer set up a checkout and the services from unreleased source, build it from a checkout and give it `--ref main` (see below).
 
 From the repository root, use `plugins/hivemill/scripts/install.sh --dry-run --ref main` to review that source-install plan, then `plugins/hivemill/scripts/install.sh --yes --ref main` to apply it.
 
-The plugin and script commands, for when a release ships `hivemill`. From Claude Code:
+Install the release from Claude Code:
 
 ```
 /plugin marketplace add volekerb/hivemill
