@@ -193,7 +193,8 @@ func testLocalCIJobCap(t *testing.T, auto bool) {
 			t.Fatal(err)
 		}
 	}
-	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	base := time.Now().Add(-10 * time.Minute) // recent: no job here has aged
+	at := func(n int) string { return base.Add(time.Duration(n) * time.Minute).Format(time.RFC3339) }
 	add := func(task, state, gated, judged string) *Run {
 		run := *f.run
 		run.Task, run.State, run.Gated = task, state, gated
@@ -241,6 +242,105 @@ func testLocalCIJobCap(t *testing.T, auto bool) {
 	}
 	if err := f.r.localCI(add("T-0006", Gated, at(4), ""), headA); err == nil || !strings.HasPrefix(err.Error(), "local CI running") {
 		t.Fatalf("a higher cap: %v", err)
+	}
+}
+
+// queueRun puts a second run beside the fake's own and asks for its job.
+func queueRun(t *testing.T, f *localCIFake, task string) {
+	t.Helper()
+	run := *f.run
+	run.Task, run.State = task, Gated
+	if err := f.s.PutRun(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(&run, headA); !errors.Is(err, errLocalCIRunning) {
+		t.Fatalf("%s: %v", task, err)
+	}
+}
+
+func TestQueuedCIJobReasonSlotsFull(t *testing.T) {
+	f, _ := jobFake(t)
+	if err := f.s.SetCfg("local_ci_jobs", "2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{"T-0001", "T-0002", "T-0003"} {
+		queueRun(t, f, task)
+	}
+	want := "slots full on this machine: 2/2 running (T-0001, T-0002)"
+	if j := theJob(t, f.r, "T-0003"); !j.Started.IsZero() || j.Reason != want {
+		t.Fatalf("started %v, reason %q, want %q", j.Started, j.Reason, want)
+	}
+	lines := f.r.CIQueue(time.Now())
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "local CI: T-0001 on this machine running ") ||
+		!strings.HasPrefix(lines[2], "local CI: T-0003 on this machine queued ") || !strings.HasSuffix(lines[2], ": "+want) {
+		t.Errorf("lines %q", lines)
+	}
+}
+
+func TestQueuedCIJobReasonMachineDown(t *testing.T) {
+	r, _ := testRunner(t, "")
+	m := newFakeRemote(t, r)
+	repo := filepath.Join(m.home, "clone")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "init", "-q")
+	mustGit(t, repo, "commit", "-q", "--allow-empty", "-m", "zz")
+	head := mustGit(t, repo, "rev-parse", "HEAD")
+	run := &Run{Task: "T-0001", State: Gated, Round: 1, Machine: "w1", Mirror: t.TempDir(), RemoteHome: m.home, Worktree: repo}
+	request := func(run *Run) error {
+		_, err := r.requestCIJob(run, head, "sleep 60", time.Minute, r.logDir(run), false)
+		return err
+	}
+	up := r.SSH
+	down := func(string, string, time.Duration, string) (int, string, string) { return sshFailed, "", "no route" }
+	t.Cleanup(func() {
+		r.SSH = up
+		for _, j := range r.ciJobs() {
+			r.dropCIJob(j)
+		}
+	})
+	r.SSH = down
+	if err := request(run); !errors.Is(err, errLocalCIMachine) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, r, "T-0001"); !strings.HasPrefix(j.Reason, "machine down: ") || !strings.Contains(j.Reason, "no route") {
+		t.Fatalf("reason %q", j.Reason)
+	}
+
+	// a running job that cannot be read holds its slot and is named as unknown
+	r.SSH = up
+	if err := request(run); !errors.Is(err, errLocalCIRunning) {
+		t.Fatal(err)
+	}
+	second := *run
+	second.Task = "T-0002"
+	r.SSH = down
+	if err := request(&second); !errors.Is(err, errLocalCIMachine) {
+		t.Fatal(err)
+	}
+	if j := theJob(t, r, "T-0002"); !strings.HasPrefix(j.Reason, "machine down: ") {
+		t.Fatalf("reason %q", j.Reason)
+	}
+	lines := strings.Join(r.CIQueue(time.Now()), "\n")
+	if !strings.Contains(lines, "T-0001 on w1 unknown (counted as running) ") || !strings.Contains(lines, "T-0002 on w1 queued ") {
+		t.Errorf("lines %q", lines)
+	}
+}
+
+func TestQueuedCIJobReasonClearedOnStart(t *testing.T) {
+	f, dir := jobFake(t)
+	queueRun(t, f, "T-0001")
+	queueRun(t, f, "T-0002")
+	if j := theJob(t, f.r, "T-0002"); j.Reason != "slots full on this machine: 1/1 running (T-0001)" {
+		t.Fatalf("reason %q", j.Reason)
+	}
+	j := theJob(t, f.r, "T-0001")
+	release(t, dir, "T-0001", 0)
+	waitFor(t, "the first result", ended(f.r, j))
+	f.r.sweepLocalCI()
+	if j := theJob(t, f.r, "T-0002"); j.Started.IsZero() || j.Reason != "" {
+		t.Fatalf("started %v, reason %q", j.Started, j.Reason)
 	}
 }
 
@@ -794,7 +894,8 @@ func TestLocalCIJobDefaultLimit(t *testing.T) {
 func ciQueueSecond(t *testing.T, third, dep string) string {
 	t.Helper()
 	f, dir := jobFake(t)
-	at := func(n int) string { return time.Date(2026, 1, 1, 0, n, 0, 0, time.UTC).Format(time.RFC3339) }
+	base := time.Now().Add(-10 * time.Minute) // recent: no job here has aged
+	at := func(n int) string { return base.Add(time.Duration(n) * time.Minute).Format(time.RFC3339) }
 	add := func(task, state, gated string) *Run {
 		run := *f.run
 		run.Task, run.State, run.Gated = task, state, gated
@@ -887,6 +988,73 @@ func TestCIQueueRankAndStableTies(t *testing.T) {
 		if queued[i] != want {
 			t.Fatalf("position %d: %s, want %s", i, queued[i].Task, want.Task)
 		}
+	}
+}
+
+// ciDependents makes n todo tasks depend on a task.
+func ciDependents(t *testing.T, f *localCIFake, task string, n int) {
+	t.Helper()
+	for i := range n {
+		if _, err := f.s.db.Exec(`INSERT INTO tasks(id,goal_id,title,status,depends_on) VALUES(?,'G-001','dependency','todo',?)`,
+			fmt.Sprintf("%s-dep%d", task, i), fmt.Sprintf(`["%s"]`, task)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func ciSortedTasks(f *localCIFake, queued ...*ciJob) string {
+	f.r.sortQueuedCIJobs(queued)
+	var ids []string
+	for _, j := range queued {
+		ids = append(ids, j.Task)
+	}
+	return strings.Join(ids, " ")
+}
+
+func TestLocalCIOrderAgedJobGoesFirst(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	queued := []*ciJob{}
+	for n := 1; n <= 6; n++ {
+		task := fmt.Sprintf("T-010%d", n)
+		ciDependents(t, f, task, n)
+		queued = append(queued, &ciJob{Task: task, Rank: 0, Order: now.Add(-time.Duration(n) * time.Minute)})
+	}
+	queued = append(queued,
+		&ciJob{Task: "T-0200", Rank: 1, Order: now.Add(-25 * time.Minute)},
+		&ciJob{Task: "main", Main: "factory", Rank: 1, Order: now.Add(-30 * time.Minute)})
+	want := "main T-0200 T-0106 T-0105 T-0104 T-0103 T-0102 T-0101"
+	if got := ciSortedTasks(f, queued...); got != want {
+		t.Fatalf("order %s, want %s", got, want)
+	}
+}
+
+func TestLocalCIOrderYoungJobsUnchanged(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	ciDependents(t, f, "T-0101", 1)
+	ciDependents(t, f, "T-0102", 3)
+	got := ciSortedTasks(f,
+		&ciJob{Task: "T-0100", Rank: 1, Order: now.Add(-19 * time.Minute)},
+		&ciJob{Task: "T-0101", Rank: 1, Order: now.Add(-10 * time.Minute)},
+		&ciJob{Task: "T-0102", Rank: 1, Order: now.Add(-time.Minute)},
+		&ciJob{Task: "T-0103", Rank: 0, Order: now})
+	if want := "T-0103 T-0102 T-0101 T-0100"; got != want {
+		t.Fatalf("order %s, want %s", got, want)
+	}
+}
+
+func TestLocalCIOrderMergingBeforeAged(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	now := time.Now()
+	if err := f.s.PutRun(&Run{Task: "T-0101", State: Merging}); err != nil {
+		t.Fatal(err)
+	}
+	got := ciSortedTasks(f,
+		&ciJob{Task: "T-0100", Rank: 1, Order: now.Add(-time.Hour)},
+		&ciJob{Task: "T-0101", Rank: 0, Order: now})
+	if want := "T-0101 T-0100"; got != want {
+		t.Fatalf("order %s, want %s", got, want)
 	}
 }
 
@@ -1021,5 +1189,62 @@ func TestJobEnvDropsFactoryAndGuardVars(t *testing.T) {
 	}
 	if !got["UNRELATED_VAR=kept"] {
 		t.Error("jobEnv dropped UNRELATED_VAR")
+	}
+}
+
+// A down machine makes all previously started jobs on it conservative slot
+// holders, even a record with an earlier failure. Health must list every holder
+// named by the scheduler and must not probe or mutate the job while reading it.
+func TestCIQueueListsUnknownFailedSlotHolder(t *testing.T) {
+	r, _ := testRunner(t, "")
+	now := time.Now()
+	for _, j := range []*ciJob{
+		{Task: "T-0001", Machine: "w1", Started: now, Queued: now, LimitS: 60},
+		{Task: "T-0002", Machine: "w1", Started: now, Queued: now, LimitS: 60, Failed: "old failure"},
+		{Task: "T-0003", Machine: "w1", Queued: now, LimitS: 60},
+	} {
+		if err := r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probes := 0
+	r.SSH = func(string, string, time.Duration, string) (int, string, string) {
+		probes++
+		return sshFailed, "", "no route"
+	}
+	r.scheduleCIJobs()
+	before := probes
+	lines := strings.Join(r.CIQueue(now), "\n")
+	for _, task := range []string{"T-0001", "T-0002"} {
+		if !strings.Contains(lines, task+" on w1 unknown (counted as running)") {
+			t.Errorf("missing slot holder %s: %s", task, lines)
+		}
+	}
+	if !strings.Contains(lines, "T-0003 on w1 queued") || !strings.Contains(lines, "machine down:") {
+		t.Errorf("missing queued reason: %s", lines)
+	}
+	if probes != before {
+		t.Fatal("health probed the remote machine")
+	}
+	// Once the machine is reachable, confirmed failures no longer hold a slot.
+	if err := os.Remove(filepath.Join(r.ciJobDir(), "T-0003-.json")); err != nil {
+		t.Fatal(err)
+	}
+	r.SSH = func(string, string, time.Duration, string) (int, string, string) { return 0, "done 0", "" }
+	r.scheduleCIJobs()
+	if lines := r.CIQueue(now); len(lines) != 0 {
+		t.Fatalf("stale unknown holder after recovery: %v", lines)
+	}
+}
+
+func TestCIQueueLegacyStartFailureReason(t *testing.T) {
+	r, _ := testRunner(t, "")
+	j := &ciJob{Task: "T-0001", Queued: time.Now(), StartFailed: true, Failed: "clone failed\nno checkout"}
+	if err := r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join(r.CIQueue(time.Now()), "\n")
+	if !strings.Contains(lines, ": start failed: clone failed no checkout") {
+		t.Fatalf("lost recorded start failure: %s", lines)
 	}
 }

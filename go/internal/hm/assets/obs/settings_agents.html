@@ -13,13 +13,13 @@
 {{with .Err}}<div class="flash bad" role="alert"><p>{{.}}</p></div>{{end}}
 <nav class="toc" aria-label="Roles"><span>Jump to</span>{{range .Roles}}<a href="#agent-{{.ID}}">{{.Name}}</a>{{end}}</nav>
 {{range .Roles}}{{$r := .}}<section aria-labelledby="agent-{{.ID}}">
-<h2 id="agent-{{.ID}}">{{.Name}}{{if .Session}} <span class="chip{{if .On}} ok{{end}}">{{if .On}}on{{else}}off{{end}}</span>{{end}}</h2>
+<h2 id="agent-{{.ID}}">{{.Name}}{{if .Boss}} <span class="chip{{with .Boss.Tone}} {{.}}{{end}}">{{.Boss.Text}}</span>{{else if .Session}} <span class="chip{{if .On}} ok{{end}}">{{if .On}}on{{else}}off{{end}}</span>{{end}}</h2>
 <p class="note">{{.Purpose}}</p>
 {{if and .Session $signed}}<form id="sess-{{.ID}}" method="post" action="{{$.Navigation.Q "/settings/agents/session"}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="who" value="{{.ID}}"></form>{{end}}
 {{if .Edit}}<form method="post" action="{{$.Navigation.Q "/settings/agents"}}" class="rows"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="role" value="{{.ID}}">{{else}}<div class="rows">{{end}}
 {{if .Session}}<div class="frow">
-<div><span class="lbl">Session</span><span class="help">{{if .On}}On: {{if eq .ID "planner"}}the daemon keeps it alive.{{else}}it waits for you in its Herdr tab.{{end}}{{else}}Off: nothing starts it until you do.{{end}} Terminal: {{.Term}}.</span></div>
-<div class="ctl">{{if $signed}}{{if .On}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="stop">Stop the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{else}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="start">Start the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{end}}{{else}}<span class="val">{{if .On}}on{{else}}off{{end}}</span>{{end}}<span class="src set" title="Where this value comes from">state</span></div>
+<div><span class="lbl">Session</span><span class="help">{{if .Boss}}{{.Boss.Reason}}{{else}}{{if .On}}On: the daemon keeps it alive.{{else}}Off: nothing starts it until you do.{{end}} Terminal: {{.Term}}.{{end}}</span></div>
+<div class="ctl">{{if $signed}}{{if .On}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="stop">Stop the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{else}}<button type="submit" class="btn" form="sess-{{.ID}}" name="op" value="start">Start the {{if eq .ID "boss"}}boss{{else}}planner{{end}}</button>{{end}}{{else}}<span class="val">{{if .Boss}}{{.Boss.Text}}{{else if .On}}on{{else}}off{{end}}</span>{{end}}<span class="src set" title="Where this value comes from">state</span></div>
 </div>
 {{end}}{{range .Rows}}{{template "setrow" .}}
 {{end}}<div class="frow">

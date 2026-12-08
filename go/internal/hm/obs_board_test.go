@@ -220,7 +220,7 @@ func TestBoardPageWording(t *testing.T) {
 		{ID: "held", Count: 1, Groups: []BoardGroup{{Bad: true, Count: 1}}},
 		{ID: "done", Count: 9},
 	}}
-	if got := boardLine(b); got != "4 open tasks. 1 waits for you. 1 is in trouble." {
+	if got := boardLine(b, 1); got != "4 open tasks. 1 thing waits for you. 1 is in trouble." {
 		t.Errorf("boardLine: %q", got)
 	}
 	if got := doneLine(BoardDone{Merged: 2, Failed: 1}); got != "2 merged, 1 failed, not re-filed." {

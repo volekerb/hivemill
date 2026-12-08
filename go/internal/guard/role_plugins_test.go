@@ -174,7 +174,7 @@ func TestRolePluginStaffContracts(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := strings.Join(texts, "\n")
-		requirePluginText(t, text, "factory report")
+		requirePluginText(t, text, "report in the reply")
 		if badMarkup.MatchString(text) {
 			t.Errorf("%s: forbidden output format", name)
 		}
@@ -193,7 +193,7 @@ func TestRolePluginStaffContracts(t *testing.T) {
 			t.Errorf("missing tool %s", tool)
 		}
 	}
-	requirePluginText(t, roleAsset(t, base+"/staff-engineer-skills/LICENSE-trailofbits")+da, "github.com/trailofbits/skills", "196a9073ab10d35bacf111f945e02c00b2c6883a", "CC-BY-SA-4.0", "output rewired to factory report; Write removed")
+	requirePluginText(t, roleAsset(t, base+"/staff-engineer-skills/LICENSE-trailofbits")+da, "github.com/trailofbits/skills", "196a9073ab10d35bacf111f945e02c00b2c6883a", "CC-BY-SA-4.0", "output rewired to the reply; Write removed")
 	entries, err := os.ReadDir(filepath.Join(g2RepoRoot(t), skills, "systematic-debugging"))
 	if err != nil {
 		t.Fatal(err)

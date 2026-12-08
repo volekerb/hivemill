@@ -56,11 +56,17 @@ results path outside the disposable home.
 Run `hivemill --version` before initializing a factory or after installing a
 replacement binary. It reads embedded Go build metadata without opening the
 factory database or invoking Git, Python, or Go. Checkout builds report `dev`
-and the first twelve characters of the embedded Git revision when available;
-modified source builds also report `modified`. Module builds report their
-embedded module version. A build without metadata reports `hivemill dev`;
-this is not evidence of a particular release. The command does not read the
-current checkout's `VERSION` file, which may differ from the installed binary.
+and the first twelve characters of the embedded Git revision; modified source
+builds also report `modified`. Module builds report their embedded module
+version. A build without a Git revision reports `(git unknown)`:
+`hivemill dev (git unknown)` identifies no release, while
+`hivemill v1.2.3 (git unknown)` still names its module version. Build from
+the `go/` directory of a checkout (`cd go && go build ./cmd/hivemill`) to
+embed a revision. The revision comes only from the executable's build info
+(as `go version -m` shows it), never from the current checkout's HEAD or
+`VERSION` file, which may differ from the installed binary. On a worker,
+`--version` never forwards to the coordinator: it reports the local
+executable. To see the coordinator's build, run `hivemill --version` there.
 
 ## Validation limits
 
@@ -71,9 +77,8 @@ GitHub checks and merge. Those require a separate controlled live task.
 During development, Mac and Linux tests cover refusal paths and orchestration
 with fixtures. A disposable Debian run installed real dependencies, deliberately
 timed out login, and verified account, process, home and scratch cleanup. An
-interactive authenticated success run has not yet been recorded. The Python
-fresh-box tool remains available until its remaining contract coverage is
-mapped and the replacement is approved for release validation.
+interactive authenticated success run has not yet been recorded. The old
+Python fresh-box tool is retired.
 
 ## Migration contract review
 
@@ -94,10 +99,7 @@ probe does not create GitHub work.
 | Token stdin, hidden prompt, redaction, private file | Native token reader, runuser clean environment, exact/generic redaction and results-file tests. Interactive output is not captured. |
 | Legacy role probe and live boss/director | Installed native planner-hook probes and planner/daemon/obs checks replace the removed roles. A live terminal is not evidence of a completed planning round. |
 | Legacy host-busy cap/load classification | Not copied: the native planner startup path does not use the legacy spawn gate. Native startup failures remain failures; they are not relabeled inconclusive. |
-| Existing legacy binary override | Not ported; the new account installs verified official dependencies through the native installer. Review this deliberate interface change before retiring the legacy command. |
+| Existing legacy binary override | Not ported; the new account installs verified official dependencies through the native installer. |
 | Legacy Python syntax and placeholder repository | Obsolete for the native executable; the default is the project's public repository. |
 
-Remaining before retiring the legacy tool: finish the per-test coverage review,
-record authenticated startup, and switch release validation documentation and
-callers to the native command. Keep live task-to-merge verification separate and
-required for the broader factory transition.
+Keep live task-to-merge verification separate: this tool does not cover it.

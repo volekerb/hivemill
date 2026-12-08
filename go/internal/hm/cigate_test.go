@@ -91,8 +91,9 @@ func newLocalCIFake(t *testing.T, ciGate, gateCmd string) *localCIFake {
 	wt := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(wt, ".hivemill"), 0o755)
 	f.run = &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: wt,
-		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Gated, Round: 1, Head: headA,
+		Branch: "factory/t-0001", Agent: "claude-task-t-0001", State: Gated, Round: 1, Head: headA, LastGate: gatePassed(headA),
 		PRURL: "https://github.com/zz-test/www/pull/1"}
+	currentGateFixture(t, f.s, f.run)
 	return f
 }
 
@@ -135,7 +136,8 @@ func TestCIGateNoneRerunsOnNewHead(t *testing.T) {
 	f := newLocalCIFake(t, "none", "make test")
 	f.run.LocalCI = &LocalCI{Head: headA}
 	// before the judge: the PR head moved after the gate ran
-	f.prHead = headC
+	f.prHead, f.run.LastGate = headC, gatePassed(headC)
+	currentGateFixture(t, f.s, f.run)
 	f.r.gated(f.run)
 	if strings.Join(f.gateAt, ",") != headC || f.run.LocalCI.Head != headC || f.run.JudgeHead != headC {
 		t.Fatalf("gate runs %v, result %+v, judge head %q", f.gateAt, f.run.LocalCI, f.run.JudgeHead)
@@ -335,5 +337,32 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 				t.Fatalf("infrastructure reached coder/judge/merge: %+v", f.run)
 			}
 		})
+	}
+}
+
+func TestLocalCIUsesUpdatedGate(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	var ran []string // "<head> <command>" of each gate run
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, limit time.Duration, env []string, a ...string) (int, string) {
+		if len(a) == 3 && a[0] == "bash" && dir == f.gateDir {
+			ran = append(ran, f.gateHead+" "+a[2])
+		}
+		return sh(dir, limit, env, a...)
+	}
+	f.r.Env.Actor, f.r.Env.AgentSession = "", false
+	// a result of the old gate on this head
+	f.run.LocalCI = &LocalCI{Head: headA, Cmd: "make test", LimitS: 3600}
+	if err := f.r.localCI(f.run, headA); err != nil || len(ran) != 0 {
+		t.Fatalf("%v %v", ran, err)
+	}
+	if _, err := f.r.SetProjectGate("www", "make test && make build"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.localCI(f.run, headA); err != nil {
+		t.Fatal(err)
+	}
+	if want := headA + " make test && make build"; len(ran) != 1 || ran[0] != want || f.run.LocalCI.Cmd != "make test && make build" {
+		t.Fatalf("gate runs %q, want %q; result %+v", ran, want, f.run.LocalCI)
 	}
 }

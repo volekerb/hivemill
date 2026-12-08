@@ -817,6 +817,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if err := a.factoryUnit(name, rest, assigns); err != nil {
 		return err
 	}
+	if err := a.taskHivemill(w, name, rest, assigns, inLoose); err != nil {
+		return err
+	}
 	if a.Role == researcherRole && !a.HQ {
 		if err := a.researcherCmd(name, rest); err != nil {
 			return err
@@ -959,7 +962,11 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 	if name == "find" {
 		for j, x := range rest {
 			if in(FindExec, x) {
-				if err := a.loose(rest[j+1:], depth, nil, nil, -1); err != nil {
+				prev := a.dataWrap
+				a.dataWrap = false
+				err := a.loose(rest[j+1:], depth, nil, nil, -1)
+				a.dataWrap = prev
+				if err != nil {
 					return err
 				}
 			}
@@ -974,6 +981,9 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 		if w == name { // a wrapper called by path (./nohup) may be any program: no option model applies
 			argsFrom = wrapperArgsFrom(name, rest)
 		}
+		prev := a.dataWrap
+		a.dataWrap = w == name && in(WrapData, name) // a path-named ./cp may be any program
+		defer func() { a.dataWrap = prev }()
 		return a.loose(rest, depth, assigns, stdin, argsFrom)
 	}
 	return nil
@@ -1193,6 +1203,7 @@ var wrapOptModels = map[string]wrapOptModel{
 	"env":   {value: set("-u", "-C", "--unset", "--chdir"), flag: set("-i", "-0", "--ignore-environment", "--null")},
 	"exec":  {value: set("-a"), flag: set("-c", "-l")},
 	"nohup": {value: set(), flag: set()},
+	"heavy": {value: set(), flag: set()},
 	"timeout": {value: set("-s", "-k", "--signal", "--kill-after"),
 		flag: set("-v", "--foreground", "--preserve-status", "--verbose")},
 	"nice":   {value: set("-n", "--adjustment"), flag: set()},

@@ -8,12 +8,14 @@
 <h3 align="center">Every merged PR proven against its spec, at a known cost.<br>A self-hosted runner for Claude Code: one session per task, a gate that re-runs the proofs, and a fresh judge.</h3>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/written%20in-Go-00ADD8.svg" alt="written in Go">
   <a href="https://github.com/volekerb/hivemill/actions/workflows/tests.yml"><img src="https://github.com/volekerb/hivemill/actions/workflows/tests.yml/badge.svg?branch=main&event=push" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="docs/go-toolchain.md"><img src="https://img.shields.io/badge/go-runner-00ADD8.svg" alt="Go (the runner)"></a>
-  <a href="docs/SETUP.md"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+"></a>
   <a href="https://github.com/volekerb/hivemill/releases"><img src="https://img.shields.io/github/v/release/volekerb/hivemill?include_prereleases&sort=semver" alt="Release"></a>
 </p>
+
+<p align="center">Go accounts for 100.0% of Go/Python nonblank lines (lang-share, 2026-12-07); other languages are not included.</p>
 
 <p align="center">
   <a href="#quickstart"><b>Quickstart</b></a> ·
@@ -22,11 +24,6 @@
   <a href="SECURITY.md">Security</a> ·
   <a href="https://github.com/volekerb/hivemill/discussions">Discussions</a>
 </p>
-
-<!-- SLOT:VIDEO (T-0708): replace only the bare user-attachments URL on the next line and keep the links below it. -->
-https://github.com/user-attachments/assets/dfec91f4-de05-4592-aaec-3662ce674c4a
-
-<p align="center"><a href="docs/demo/README.md">how it was made</a> · seeded demo data only · the film shows the <a href="#how-it-works">legacy pipeline</a>; the screenshots show <a href="#the-console">the console</a></p>
 
 <!-- SLOT:HERO (T-0480): one big screenshot. Swap the two paths (light in img src, dark in source srcset) and the alt text. -->
 <p align="center">
@@ -67,21 +64,23 @@ The runner does the rest, with no model in the loop: the spec gate, the Stop-hoo
 2. **One session builds it.** The task session implements the change in its own clone, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR.
 3. **Code checks the work.** Before the session may stop, the Stop-hook gate checks the tree, the PR body, the findings and the evidence, and re-runs every `test:` and `cmd:` proof itself. Red CI goes back to the same session.
 4. **A fresh judge reads it.** It maps every behaviour change in the diff to a criterion. MERGE, REJECT (back to the same session, two rounds at most) or HOLD (parked for you). A plausibly fine unasked change merges and is listed for you afterwards (a PR comment and the digest); an unasked change in a risk-tier path, or one the judge cannot call safe or unsafe, is a HOLD.
-5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff waits for you.
+5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff runs additional hard-limit checks; unresolved holds wait for your approval.
 
 ## Quickstart
 
-Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions. The home is any empty directory; it needs no checkout of this repository. Python 3 is needed only for Python unittest proofs.
+Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions ([how to install it](docs/SETUP.md#install-herdr-core)). The home is any empty directory; it needs no checkout of this repository. Hivemill itself needs no Python runtime; a project’s proof commands may need their own language tools.
+
+Go is needed only to build from source: a built `hivemill` binary, its daemon and the launchd or systemd jobs that run it need no Go. On macOS, Homebrew puts go in `/opt/homebrew/bin` (Apple silicon), which may not be on PATH; build with `GOTOOLCHAIN=local` so go never downloads another toolchain. The installer uses `HIVEMILL_GO=/path/to/go` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin`, `/usr/local/go/bin`, `/usr/local/bin` or `~/.local/go/bin`, and takes the first that is Go 1.27 or newer.
 
 ```
 git clone https://github.com/volekerb/hivemill && cd hivemill/go
-go build -o ~/.local/bin/hivemill ./cmd/hivemill
+GOTOOLCHAIN=local go build -o ~/.local/bin/hivemill ./cmd/hivemill   # macOS Homebrew: /opt/homebrew/bin/go
 hivemill init --home ~/hivemill-home --noreply-email YOU@users.noreply.github.com
 export FACTORY_HOME=~/hivemill-home
 hivemill project add app --repo OWNER/NAME --path ~/src/app --gate 'make test'
 ```
 
-To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the legacy pipeline, not the runner.
+To run unattended, start `hivemill daemon` under systemd or launchd ([steps](docs/option-b-runner.md#supervision)), turn on the planner with `hivemill planner start`, then type in the Herdr tab `hivemill/boss` (the daemon opens your boss chat there by default), and let `hivemill config projects app` pick ready tasks. The plugin installer (`/hivemill:setup`) installs the newest release, which does not ship `hivemill` yet ([setup](docs/SETUP.md)).
 
 ## A task's life in commands
 
@@ -122,7 +121,7 @@ flowchart LR
     judge -->|"REJECT"| task
     judge -->|"HOLD"| asks
     judge -->|"MERGE"| merge["mechanical merge checks"]
-    merge -->|"T3"| asks
+    merge -->|"owner approval needed"| asks
     merge --> main["merged to main"]
 ```
 
@@ -132,7 +131,7 @@ flowchart LR
 
 **Model choice comes from files, not words.** Sessions run Sonnet 5.5 at medium effort. A task whose declared files, or for the judge whose changed files, match a sensitive path runs Opus 5.5, as does an explicit T3 task.
 
-**The legacy pipeline.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge, run by the Python `factory` CLI and a tick. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)). The legacy pipeline is paused, kept as the rollback, and will be removed in its own PR. Its pages are kept and marked legacy in [docs/README.md](docs/README.md). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
+**The old chat-agent roles.** Before the runner, Hivemill was a chain of chat agents: a boss, a director, team leads, pm, coder, reviewer, QA and a judge. The runner replaced it ([ADR 0009](docs/adr/0009-option-b-runner.md)) and the code that drove it is gone. `roles/`, `roles/plugins` and the skills are kept so you can try the old chat-agent roles; they are unsupported ([docs/roles.md](docs/roles.md)). Teams are now projects (`hivemill project add`). Research and design as task kinds are planned.
 
 Details: [docs/option-b-runner.md](docs/option-b-runner.md), [docs/hivemill-planner.md](docs/hivemill-planner.md).
 
@@ -210,8 +209,6 @@ The settings, under Settings in the sidebar:
 
 The console is not the chat. You talk to the factory in the boss chat, in the Herdr tab `hivemill/boss` (it opens when the daemon starts). The console shows the state and takes the decisions that sit next to it.
 
-The old web UI (`factory serve`, [docs/web-ui.md](docs/web-ui.md)) belongs to the legacy pipeline. It reads the legacy tables and does not show runner state.
-
 The screenshots come from fictional demo data only; click one for the full-size light image.
 
 <!-- SLOT:GALLERY (T-0480): seven page shots in a 3-column table; swap paths and alt text only. -->
@@ -282,7 +279,7 @@ The Herdr desktop dashboard ([docs/herdr-app-dashboard.md](docs/herdr-app-dashbo
 
 - **Claude Code only.** Every session is Claude Code. A Codex harness is planned.
 - **Model judgement remains.** `/code-review` and the judge are model judgement. The gate and the proof re-runs are the deterministic part. `flow:` and `manual:` criteria are not re-run; the report marks those tasks "needs owner check".
-- **Not every PR merges by itself.** T3 (high-risk) diffs are never merged mechanically; they wait for you.
+- **Not every PR merges by itself.** T3 diffs face additional hard limits. Eligible tasks can merge automatically or under a recorded standing approval; unresolved holds require the owner. See [merge rules](docs/option-b-runner.md#flow).
 - **Sandbox.** The worker guard hook is the security policy. Claude Code's own sandbox is not on yet: on Linux it needs bubblewrap, and macOS support is planned. Isolation is a tripwire, not a boundary. Read [SECURITY.md](SECURITY.md) before you point it at anything you cannot afford to lose.
 - **One machine.** State is one SQLite file behind a `Store` interface. Hosted Postgres is planned, not built.
 - **Your usage.** Sessions use your Claude plan or API usage. Dollar figures are estimates at API list prices.
