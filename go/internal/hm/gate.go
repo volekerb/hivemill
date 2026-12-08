@@ -1054,7 +1054,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 			return err
 		}
 		if run.RejectedHead != "" && !r.stoppedBusy(run) {
-			if rec := r.bodyOnlyGate(run); rec != nil {
+			if rec, _ := r.bodyOnlyGate(run); rec != nil {
 				switch {
 				case r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)):
 				case len(rec.Problems) == 0:

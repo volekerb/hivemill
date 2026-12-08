@@ -18,6 +18,9 @@ import (
 // worktreeStatus lists the changed and untracked files of a worktree, without the factory's own folder.
 var worktreeStatus = []string{"status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).hivemill"}
 
+// treeDigest identifies a worktree status (worktreeStatus) without storing it.
+func treeDigest(status string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(status))) }
+
 // prTextDigest identifies the PR text a judge read.
 func prTextDigest(pr *PR) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(pr.Title+"\x00"+pr.Body)))
@@ -32,38 +35,51 @@ func rejudgeable(run *Run, head string) bool {
 
 // bodyOnlyGate is the gate record of a rejected round whose only change is the PR text, with the PR-text checks run on
 // the new text (Problems empty = pass). It is nil when anything else holds: the session wrote findings or blocked.md,
-// the head or the files changed since the REJECT (untracked ones count), the task text changed, the PR is not open on the rejected head, or its title
-// and body are the ones the judge rejected (the same submission never gets a second verdict).
-func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
+// the head or the files changed since the REJECT (untracked ones count), the task text changed, the PR is not open on
+// the rejected head, or its title and body are the ones the judge rejected (the same submission never gets a second
+// verdict). undecided: a body-only change whose public-text check could not run (the mirror did not sync); a later stop
+// or pass decides it.
+func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 	g := run.LastGate
 	if run.State != Working || !rejudgeable(run, run.RejectedHead) {
-		return nil
+		return nil, false
 	}
 	at := r.at(run)
 	for _, f := range []string{"findings.json", "blocked.md"} {
 		// only a file that is surely absent counts as absent: a failed read of another machine must not hide one
 		if _, err := at.read(filepath.Join(run.Worktree, ".hivemill", f)); !errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return nil, false
 		}
 	}
 	rc, head, _ := at.git(run.Worktree, "rev-parse", "HEAD")
 	if rc != 0 || head != run.RejectedHead {
-		return nil
+		return nil, false
 	}
 	// a new untracked file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
-	if rc, tree, _ := at.git(run.Worktree, worktreeStatus...); rc != 0 || tree != run.RejectedTree {
-		return nil
+	if rc, tree, _ := at.git(run.Worktree, worktreeStatus...); rc != 0 || treeDigest(tree) != run.RejectedTree {
+		return nil, false
 	}
 	t, err := r.Store.Task(run.Task)
 	if err != nil || g.TaskDigest != taskDigest(t) {
-		return nil
+		return nil, false
 	}
 	pr, err := PRView(r.Tools, run.PRURL)
 	if err != nil || pr.State != "OPEN" || pr.HeadRefOid != head || prTextDigest(pr) == run.RejectedText {
-		return nil
+		return nil, false
+	}
+	if run.cloned() {
+		release := r.holdGate(run) // the mirror is busy, as during a gate
+		err := r.syncMirror(run, head)
+		defer release()
+		if err != nil {
+			// undecided, not a fault of the text: the session is not told to edit it
+			r.printf("%s: body-only re-judge: %v\n", run.Task, err)
+			return nil, true
+		}
 	}
 	run.pr, run.prRead = pr, true
-	rec := *g
+	rec = new(GateRecord)
+	*rec = *g
 	rec.Checks = maps.Clone(g.Checks)
 	if rec.Checks == nil {
 		rec.Checks = map[string]string{}
@@ -80,16 +96,9 @@ func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	} else {
 		add("body", true, "follows docs/pr-descriptions.md")
 	}
-	if run.cloned() {
-		if err := r.syncMirror(run, head); err != nil {
-			// undecided, not a fault of the text: the session is not told to edit it, a later stop or pass retries
-			r.printf("%s: body-only re-judge: %v\n", run.Task, err)
-			return nil
-		}
-	}
 	ok, note := r.publicText(run.Repo, run.coordWT(), run.Base, pr)
 	add("public-text", ok, note)
-	return &rec
+	return rec, false
 }
 
 // rejudge passes a body-only record: the run is gated on the same head, so the normal path reads CI and starts a new
@@ -105,20 +114,21 @@ func (r *Runner) rejudge(run *Run, rec *GateRecord, sid string) {
 }
 
 // rejudgeFinished is the same for a session that finished without a Stop hook result (idle, or gone): it reports
-// whether it moved the run on, and what the new PR text still fails. Failing text is left to the nudge or the relaunch.
-func (r *Runner) rejudgeFinished(run *Run) (bool, []string) {
-	rec := r.bodyOnlyGate(run)
+// whether it moved the run on, whether a body-only change waits for a check that could not run, and what the new PR
+// text still fails. Failing text is left to the nudge or the relaunch.
+func (r *Runner) rejudgeFinished(run *Run) (moved, undecided bool, problems []string) {
+	rec, undecided := r.bodyOnlyGate(run)
 	if rec == nil {
-		return false, nil
+		return false, undecided, nil
 	}
 	if r.holdNotRun(run, rec, "", "") {
-		return true, nil
+		return true, false, nil
 	}
 	if len(rec.Problems) > 0 {
-		return false, rec.Problems
+		return false, false, rec.Problems
 	}
 	r.rejudge(run, rec, "")
-	return true, nil
+	return true, false, nil
 }
 
 // stoppedBusy reports whether a session that just stopped still waits for a background job or an agent of its own, or

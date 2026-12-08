@@ -1132,7 +1132,7 @@ func (r *Runner) judged(run *Run) {
 	tree := ""
 	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
 		rc, out, _ := r.at(run).git(run.Worktree, worktreeStatus...)
-		again, tree = rc == 0, out
+		again, tree = rc == 0, treeDigest(out)
 	}
 	textOnly := ""
 	if again { // promised only when the runner can do it
@@ -1313,8 +1313,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		}
 		return
 	}
-	moved, textProblems := r.rejudgeFinished(run)
-	if moved {
+	moved, undecided, textProblems := r.rejudgeFinished(run)
+	if moved || undecided { // undecided: the text is not at fault, so no nudge and no stall; the next pass decides
 		return
 	}
 	failed := ""
