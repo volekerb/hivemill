@@ -53,7 +53,6 @@ Or, from G-048 P5c: `go run ./cmd/ci-release-check <sha> [--version X.Y.Z] [--re
 5. `fresh-install-smoke`: build the Go runner from the detached candidate checkout, initialize a temporary `HOME` and `FACTORY_HOME` with `hivemill init --no-service`, validate `hivemill obs --json`, then require HTTP 200 from loopback `hivemill obs`. The test server is stopped afterward. The separate version check verifies `VERSION`; no live factory or service is changed.
 6. `public-text`: build `ci-public-text-guard` from the candidate and check the release notes with that Go binary. Without owner terms the guard exits 2 and the check fails; it is never skipped.
 7. `tag-free`: `v<version>` is not on origin yet.
-8. `cursor-runtime`: `scout/cursor_harness.py`, `roles/hooks/cursor-guard-adapter.py` and `scout/agent_runtime.py` exist at the SHA, and runtime resolution matches the contract (empty `agent_runtimes` → pm is Claude; `*=cursor` → coder is Cursor; evaluator stays Claude).
 
 Exit 0: all checks passed, and the script prints the exact owner commands (fetch, `git tag -a`, `git push` of the tag). Exit 1: a check failed, no commands are printed. Exit 2: usage error or the SHA does not resolve. The script only reads; it never tags, pushes or creates a release.
 
