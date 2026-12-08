@@ -98,7 +98,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 		return "", err
 	}
 	if why := r.reservedWork(id); why != "" {
-		return "", fmt.Errorf("%w: %s is %s; `hivemill task update %s --unreserve` gives it back", ErrRefused, id, why, id)
+		return "", fmt.Errorf("%w: %s: %s; `hivemill task update T --unreserve` on the reserved task gives it back", ErrRefused, id, why)
 	}
 	if t.Kind == KindRelease {
 		return "", fmt.Errorf("%w: %s is a release task; first check for an existing upload, then explicitly use `hivemill task update %s --status todo` if another attempt is safe", ErrRefused, id, id)

@@ -620,7 +620,7 @@ func (r *Runner) sweepPRs() {
 	left := prSweepCap
 	for _, id := range ids {
 		run := w.runs[id]
-		if run.Eval || run.RepairPending || run.State == Merged || Active(run.State) || r.Store.Meta(prSweptKey+id) == run.Dispatched {
+		if run.Eval || run.RepairPending || run.State == Merged || Active(run.State) || r.Store.Meta(prSweptKey+id) == run.Dispatched || r.reservedWork(id) != "" {
 			continue
 		}
 		if tried, err := time.Parse(time.RFC3339, r.Store.Meta(prTriedKey+id)); err == nil && time.Since(tried) < prDropGrace {

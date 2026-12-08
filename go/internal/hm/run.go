@@ -364,6 +364,9 @@ func (r *Runner) Start(id string) error {
 		}
 	}
 	defer unlock()
+	if why := r.reservedWork(id); why != "" { // reserved since the check above: Reserve takes this lock
+		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
+	}
 	var pl Placement
 	if caps.Probe { // the probe refreshes the local reading, which needs no remote read to be seen
 		pl.Skipped = []string{"the usage probe runs only on the local core"}
@@ -466,6 +469,9 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 		return fmt.Errorf("%w: cannot acquire PR coordination lock; run not started", ErrRefused)
 	}
 	defer l.Close()
+	if why := r.reservedWork(run.Task); why != "" { // a re-file or origin may have been reserved during this start
+		return fmt.Errorf("%w: %s: %s", ErrRefused, run.Task, why)
+	}
 	user, err := r.branchUser(run.Task, run.Repo, run.Branch, "")
 	if err != nil {
 		return err

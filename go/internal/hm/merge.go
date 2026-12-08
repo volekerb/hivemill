@@ -1091,7 +1091,9 @@ func (r *Runner) checkHeld(run *Run) {
 	case "CLOSED":
 		r.fail(run, "the owner closed the held PR")
 	case "OPEN":
-		r.approveHeld(run, pr.HeadRefOid)
+		if r.reservedWork(run.Task) == "" { // an approval resumes nothing that an outside owner finishes
+			r.approveHeld(run, pr.HeadRefOid)
+		}
 	}
 }
 

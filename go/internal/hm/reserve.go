@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 )
@@ -10,10 +11,14 @@ import (
 
 const reservePrefix = "reserve:"
 
+// A task, the tasks it files again and the tasks that file it again share one reservation: they share the branch and
+// the PR.
+
 // Reservation is why task id is reserved for an outside owner; "" = it is not.
 func (r *Runner) Reservation(id string) string { return r.Store.Meta(reservePrefix + id) }
 
-// Reserve reserves task id for an outside owner. A task with an active run is refused: its session is still at work.
+// Reserve reserves task id for an outside owner. It is refused while a run works on the same work: a session of the
+// task, of a re-file or on its branch or PR.
 func (r *Runner) Reserve(id, reason string) error {
 	reason = truncate(strings.Join(strings.Fields(reason), " "), 300)
 	if reason == "" {
@@ -24,6 +29,12 @@ func (r *Runner) Reserve(id, reason string) error {
 		return fmt.Errorf("%w: %s is locked by another hivemill process; try again", ErrRefused, id)
 	}
 	defer l.Close()
+	// a start saves its run and the sweep closes a PR under this lock, so neither crosses the reservation
+	prs := r.lock(prLock, true)
+	if prs == nil {
+		return fmt.Errorf("%w: cannot acquire PR coordination lock; %s not reserved", ErrRefused, id)
+	}
+	defer prs.Close()
 	t, err := r.Store.Task(id)
 	if err != nil {
 		return err
@@ -31,12 +42,24 @@ func (r *Runner) Reserve(id, reason string) error {
 	if t.Status == "done" || t.Status == "cancelled" {
 		return fmt.Errorf("%w: %s is %s", ErrRefused, id, t.Status)
 	}
-	run, err := r.Store.Run(id)
+	runs, err := r.Store.Runs()
 	if err != nil {
 		return err
 	}
-	if run != nil && Active(run.State) {
-		return fmt.Errorf("%w: %s has an active run (%s); `hivemill run stop %s` first", ErrRefused, id, run.State, id)
+	origin, err := r.refileMap()
+	if err != nil {
+		return err
+	}
+	repo, branch, url := t.GHRepo, taskBranch(t), t.PRURL
+	for _, x := range runs {
+		if x.Task == id {
+			repo, branch, url = x.Repo, x.Branch, cmp.Or(x.PRURL, url)
+		}
+	}
+	for _, x := range runs {
+		if Active(x.State) && (sameWork(origin, id, x.Task) || (x.Repo == repo && (x.Branch == branch || (url != "" && x.PRURL == url)))) {
+			return fmt.Errorf("%w: %s has an active run (%s); `hivemill run stop %s` first", ErrRefused, x.Task, x.State, x.Task)
+		}
 	}
 	if err := r.Store.SetMeta(reservePrefix+id, reason); err != nil {
 		return err
@@ -52,50 +75,119 @@ func (r *Runner) Unreserve(id string) error {
 	if err := r.Store.SetMeta(reservePrefix+id, ""); err != nil {
 		return err
 	}
-	return r.Store.Event(r.actor(), "task", id, "unreserve", "")
-}
-
-// reservedWork says why nothing may be started for task id ("" = it may): it, or a task it files again, is reserved.
-func (r *Runner) reservedWork(id string) string {
-	if why := r.Reservation(id); why != "" {
-		return "reserved for an outside owner: " + why
+	if err := r.Store.Event(r.actor(), "task", id, "unreserve", ""); err != nil {
+		return err
 	}
-	for _, o := range r.refileChain(id) {
-		if why := r.Reservation(o); why != "" {
-			return "re-files " + o + ", which is reserved for an outside owner: " + why
+	// cancelled while reserved and never run: no sweep reads it, so close its PR now
+	t, err := r.Store.Task(id)
+	if err != nil {
+		return err
+	}
+	run, err := r.Store.Run(id)
+	if err != nil {
+		return err
+	}
+	if t.Status == "cancelled" && run == nil && r.MayHavePR(t) {
+		if pr, err := r.CloseTaskPR(t); err != nil {
+			r.printf("%s: close its PR: %v\n", id, err)
+		} else if pr != "" {
+			r.printf("%s closed (branch kept)\n", pr)
 		}
 	}
-	return ""
+	return nil
 }
 
-// reservedPR is the reserved task that keeps the PR url of task id ("" = none): id itself, or one with the same PR or
-// the same branch, as a re-file and its origin have. A list that cannot be read keeps the PR.
-func (r *Runner) reservedPR(id, repo, branch, url string) (string, error) {
-	if r.Reservation(id) != "" {
-		return id, nil
-	}
+func (r *Runner) refileMap() (map[string]string, error) {
 	s, err := r.sq()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT key FROM hm_config WHERE key LIKE ? AND value!=''`, "meta:"+reservePrefix+"%")
+	rows, err := s.refileRows()
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	return refileOrigins(rows), nil
+}
+
+// refiles reports whether task later files task earlier again, directly or through other re-files.
+func refiles(origin map[string]string, later, earlier string) bool {
+	for o := origin[later]; o != ""; o = origin[o] {
+		if o == earlier {
+			return true
+		}
+	}
+	return false
+}
+
+func sameWork(origin map[string]string, a, b string) bool {
+	return a == b || refiles(origin, a, b) || refiles(origin, b, a)
+}
+
+// reservedIDs lists the reserved tasks.
+func (r *Runner) reservedIDs() ([]string, error) {
+	s, err := r.sq()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT key FROM hm_config WHERE key LIKE ? AND value!='' ORDER BY key`, "meta:"+reservePrefix+"%")
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			return "", err
+			return nil, err
 		}
 		ids = append(ids, strings.TrimPrefix(key, "meta:"+reservePrefix))
 	}
-	if err := rows.Err(); err != nil {
+	return ids, rows.Err()
+}
+
+// reservedWork says why task id is left to an outside owner ("" = it is not): it, a task it files again or a re-file of
+// it is reserved. Reservations that cannot be read count as one.
+func (r *Runner) reservedWork(id string) string {
+	if why := r.Reservation(id); why != "" {
+		return "reserved for an outside owner: " + why
+	}
+	ids, err := r.reservedIDs()
+	if err == nil && len(ids) == 0 {
+		return ""
+	}
+	var origin map[string]string
+	if err == nil {
+		origin, err = r.refileMap()
+	}
+	if err != nil {
+		return "cannot check reservations: " + err.Error()
+	}
+	for _, o := range ids {
+		switch {
+		case refiles(origin, id, o):
+			return "re-files " + o + ", which is reserved for an outside owner: " + r.Reservation(o)
+		case refiles(origin, o, id):
+			return "re-filed as " + o + ", which is reserved for an outside owner: " + r.Reservation(o)
+		}
+	}
+	return ""
+}
+
+// reservedPR is the reserved task that keeps the PR url of task id ("" = none): id itself, a re-file or origin of it, or
+// one with the same PR or branch. A list that cannot be read keeps the PR.
+func (r *Runner) reservedPR(id, repo, branch, url string) (string, error) {
+	ids, err := r.reservedIDs()
+	if err != nil || len(ids) == 0 {
 		return "", err
 	}
-	rows.Close()
+	origin, err := r.refileMap()
+	if err != nil {
+		return "", err
+	}
 	for _, other := range ids {
+		if sameWork(origin, id, other) {
+			return other, nil
+		}
 		t, err := r.Store.Task(other)
 		if err != nil {
 			return "", err

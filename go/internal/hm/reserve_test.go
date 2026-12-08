@@ -134,3 +134,73 @@ func TestUnreserveRestoresCleanup(t *testing.T) {
 		t.Fatal("worktree kept after unreserve")
 	}
 }
+
+// A reservation covers the origin and the re-files of the reserved task, and no run of them may be at work.
+func TestReservationCoversRefiles(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	refile, err := s.AddTask("G-001", "zz-test task again", "spec", "1. works - cmd:true => exit 0", "todo", "[]", 1, "T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goal, err := r.Store.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putRuns(t, s, &Run{Task: refile, State: Working, Repo: goal.GHRepo, Branch: "factory/t-0001"})
+	if err := r.Reserve("T-0001", "by hand"); err == nil || !strings.Contains(err.Error(), "active run") {
+		t.Fatalf("reserve while the re-file runs: %v", err)
+	}
+	putRuns(t, s, &Run{Task: refile, State: Failed, Repo: goal.GHRepo, Branch: "factory/t-0001"})
+	for _, reserved := range []string{"T-0001", refile} {
+		if err := r.Reserve(reserved, "by hand"); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"T-0001", refile} {
+			if r.reservedWork(id) == "" {
+				t.Errorf("%s reserved: %s is not covered", reserved, id)
+			}
+		}
+		if err := r.Unreserve(reserved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if why := r.reservedWork(refile); why != "" {
+		t.Errorf("after unreserve: %s", why)
+	}
+}
+
+func TestReservedHeldRunIgnoresAnswers(t *testing.T) {
+	r, _, run, sent, list := answerFixture(t, "change the title")
+	if err := r.Reserve(run.Task, "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	r.answerHeld(run, list, true)
+	if run.State != Held || len(*sent) != 0 {
+		t.Fatal(run.State, *sent)
+	}
+	if err := r.Unreserve(run.Task); err != nil {
+		t.Fatal(err)
+	}
+	r.answerHeld(run, list, true)
+	if run.State != Working || len(*sent) != 1 {
+		t.Fatal(run.State, *sent)
+	}
+}
+
+func TestReservedHeldRunIsNotMergedOnApproval(t *testing.T) {
+	r, _, run := held(t, landHead, "Approved, ship it")
+	if err := r.Reserve(run.Task, "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	r.checkHeld(run)
+	if run.State != Held {
+		t.Fatal(run.State)
+	}
+	if err := r.Unreserve(run.Task); err != nil {
+		t.Fatal(err)
+	}
+	r.checkHeld(run)
+	if run.State != Merging {
+		t.Fatal(run.State)
+	}
+}

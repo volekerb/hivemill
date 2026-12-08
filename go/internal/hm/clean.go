@@ -296,8 +296,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	defer l.Close()
-	if why := r.Reservation(id); why != "" {
-		keep("reserved for an outside owner: " + why)
+	if why := r.reservedWork(id); why != "" {
+		keep(why)
 		return
 	}
 	t, err := r.Store.Task(id)
@@ -1256,7 +1256,7 @@ func (r *Runner) endedTasks(now time.Time) ([]string, error) {
 	var out []string
 	for _, x := range all {
 		run, err := r.Store.Run(x[0])
-		if err != nil || (run != nil && Active(run.State)) || r.Reservation(x[0]) != "" {
+		if err != nil || (run != nil && Active(run.State)) || r.reservedWork(x[0]) != "" {
 			continue
 		}
 		if x[1] != "blocked" || (failedTask(x[1], run) && r.atticAged(run, x[2], now)) {
@@ -2076,7 +2076,7 @@ func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineS
 		locks = append(locks, l)
 		run, err := r.Store.Run(x.Task)
 		status, updated, serr := r.Store.TaskState(x.Task)
-		if err != nil || serr != nil || run == nil || Active(run.State) || run.RemoteGone || run.Worktree != under || r.Reservation(x.Task) != "" ||
+		if err != nil || serr != nil || run == nil || Active(run.State) || run.RemoteGone || run.Worktree != under || r.reservedWork(x.Task) != "" ||
 			(status != "done" && status != "cancelled" && !failedTask(status, run)) || !r.atticAged(run, updated, now) {
 			continue
 		}
