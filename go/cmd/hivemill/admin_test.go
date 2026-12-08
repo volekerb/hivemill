@@ -595,7 +595,7 @@ func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
 	var b strings.Builder
 	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
 	if len(probs) != 1 || !strings.Contains(b.String(), "spec gate FAIL") ||
-		!strings.Contains(probs[0], "-run 'TestHeavyWrapperAllowsBuilds$'") {
+		!strings.Contains(probs[0], "-run TestHeavyWrapperAllowsBuilds -count=1") {
 		t.Fatalf("%v\n%s", probs, b.String())
 	}
 }
@@ -628,5 +628,30 @@ func TestUnrunnableProofAtTaskFilingBoundaries(t *testing.T) {
 	}
 	if out := c.ok("task", "show", "T-0001"); !strings.Contains(out, "test:pnpm test") {
 		t.Fatalf("failed update changed criteria: %s", out)
+	}
+}
+
+// T-2341: a literal dollar sign in a cmd: proof is refused at task add, update and lint, with the grep -F form.
+func TestLiteralDollarProofAtTaskFilingBoundaries(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	bad := `1. works - cmd: cd go && go test ./internal/hm/ -run '^TestProof$' -count=1 -v => exit 0`
+	form := `go test ./PKG/ -run TestProof -count=1 -v 2>&1 | grep -F -- "--- PASS: TestProof ("`
+	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
+	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, form) {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	c.ok(append(add, "--draft")...)
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code == 0 || !strings.Contains(out, "literal dollar sign") {
+		t.Fatalf("lint: %d %s", code, out)
+	}
+	if code, out, _ := c.run("", "task", "lint", "--all"); code == 0 || !strings.Contains(out, "T-0001 draft: criterion 1") {
+		t.Fatalf("lint all: %d %s", code, out)
+	}
+	good := "1. works - cmd: " + strings.Replace(form, "./PKG/", "./internal/hm/", 1) + " => exit 0"
+	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", good)
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 || !strings.Contains(errs, form) {
+		t.Fatalf("update: %d %s", code, errs)
 	}
 }

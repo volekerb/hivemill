@@ -44,6 +44,8 @@ The packet's "Scope check" section lists the scope the task declares and flags e
 - `REJECT`: a wrong or missing behaviour, a proof that does not prove its criterion, an unresolved high-severity finding, or an unasked change that is risky or wrong. Write each reason as an instruction the author can act on, for example "revert the cooldown on a failed nudge, it was not asked".
 - `HOLD`: the only problem is an unasked change that you cannot judge safe or unsafe, for example one that changes a guard, a permission, a merge rule or a public API contract, or one in a risk-tier path. The owner decides whether it stays. Name the change in the reasons.
 
+A criterion the packet marks `UNPROVEN` has no gate rerun on this head: set `proven` to false for it, whatever the diff suggests. The runner does not merge until the gate has rerun it.
+
 Read more of the code in your cwd when the packet leaves a real doubt, and always for the shared-user search above.
 
 A stale branch is never a reason to reject: the factory brings the branch up to date and re-runs CI on its own. Style preferences are not a reason either.
