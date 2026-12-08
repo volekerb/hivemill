@@ -17,7 +17,7 @@ hivemill run T-1234
   judge session (fresh, read-only, same model rule) → verdict JSON → MERGE, REJECT or HOLD
      HOLD → held for the owner (an unasked change that cannot be judged safe or unsafe)
      REJECT → reasons sent to the same task session (warm), at most judge_rounds_max rounds, then FAIL
-        (a fix of the PR title or body alone, no commit: the gate record of the head is reused, the checks that read the PR text run again, and a new judge reads the same head)
+        (a fix of the PR title or body alone, no commit: reuse requires the same head, task text and files recorded by the passing gate; PR-text checks run again before a new judge reads the same head)
      MERGE → merge decision: tier ≤ T2, judge MERGE on this head, green and complete PR checks, main push run green,
              public text, noreply, then gh pr merge --squash --match-head-commit
   stale at merge time → clean merge of origin/main, the verdict is carried to the new head, CI re-runs

@@ -74,6 +74,12 @@ func rejectedAfter(t *testing.T, before func(*rejectedFake)) *rejectedFake {
 	if before != nil {
 		before(f)
 	}
+	// This fixture represents the files present at its successful gate.
+	var observed bool
+	f.run.LastGate.WorktreeDigest, observed = f.r.at(f.run).treeDigest(f.run.Worktree)
+	if !observed {
+		t.Fatal("could not snapshot the passing gate's worktree")
+	}
 	putRuns(t, f.s, f.run)
 	f.verdict(t, VerdictReject)
 	f.advance(t)
@@ -177,6 +183,36 @@ func TestBodyOnlyTreeDigestRequiresReadableContents(t *testing.T) {
 	// from the identity used to reuse a passed gate.
 	if digest, ok := f.r.at(f.run).treeDigest(f.run.Worktree); ok {
 		t.Fatalf("unhashable contents were accepted as a stable tree: %q", digest)
+	}
+}
+
+func TestBodyOnlyRejudgeRequiresGateTimeFiles(t *testing.T) {
+	for _, kind := range []string{"legacy record", "changed after gate"} {
+		t.Run(kind, func(t *testing.T) {
+			f := gatedOn(t, Judged)
+			var sent string
+			f.r.Tools.HC = func(args ...string) (int, string, string) {
+				if args[0] == "send" {
+					sent = args[2]
+				}
+				return 0, `{"terminals":[]}`, ""
+			}
+			if kind == "changed after gate" {
+				var ok bool
+				f.run.LastGate.WorktreeDigest, ok = f.r.at(f.run).treeDigest(f.run.Worktree)
+				if !ok {
+					t.Fatal("could not snapshot the gate")
+				}
+				if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz-after-gate.go"), []byte("package zz\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.run.Verdicts = []Verdict{{Verdict: VerdictReject, Reasons: []string{"zz body"}}}
+			f.r.judged(f.run)
+			if f.run.RejectedHead != "" || sent == "" || strings.Contains(sent, "title or body") {
+				t.Fatalf("unverified gate-time files permitted reuse: %q %q", f.run.RejectedHead, sent)
+			}
+		})
 	}
 }
 

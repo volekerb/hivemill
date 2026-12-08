@@ -1150,6 +1150,7 @@ func (r *Runner) judged(run *Run) {
 	tree := ""
 	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
 		tree, again = r.at(run).treeDigest(run.Worktree)
+		again = again && tree == run.LastGate.WorktreeDigest
 	}
 	textOnly := ""
 	if again { // promised only when the runner can do it

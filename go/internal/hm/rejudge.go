@@ -64,7 +64,7 @@ func prTextDigest(pr *PR) string {
 // exactly that head. Not after a base refresh moved the head past its record, and never for an eval run.
 func rejudgeable(run *Run, head string) bool {
 	g := run.LastGate
-	return !run.Eval && head != "" && g != nil && g.Head == head && len(g.Problems) == 0
+	return !run.Eval && head != "" && g != nil && g.Head == head && g.WorktreeDigest != "" && len(g.Problems) == 0
 }
 
 // bodyOnlyGate is the gate record of a rejected round whose only change is the PR text, with the PR-text checks run on
@@ -93,7 +93,7 @@ func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 		return nil, rc != 0
 	}
 	// a new or edited file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
-	if tree, ok := at.treeDigest(run.Worktree); !ok || tree != run.RejectedTree {
+	if tree, ok := at.treeDigest(run.Worktree); !ok || tree != run.RejectedTree || tree != g.WorktreeDigest {
 		return nil, !ok
 	}
 	t, err := r.Store.Task(run.Task)

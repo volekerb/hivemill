@@ -73,6 +73,8 @@ type GateRecord struct {
 	Undecided bool `json:"undecided,omitempty"`
 	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
 	TaskDigest string `json:"task_digest,omitempty"`
+	// WorktreeDigest pins the files observed by a passing gate for PR-text-only reuse.
+	WorktreeDigest string `json:"worktree_digest,omitempty"`
 }
 
 var (
@@ -835,6 +837,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 			}
 		}
 		rec.Problems = append(first, rec.Problems...)
+	}
+	if len(rec.Problems) == 0 {
+		rec.WorktreeDigest, _ = at.treeDigest(wt)
 	}
 	if lost {
 		rec.Undecided, rec.Problems = true, []string{"machine: ssh to " + run.Machine + " failed during the checks; the gate is not decided"}
