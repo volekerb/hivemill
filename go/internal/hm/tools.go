@@ -85,7 +85,11 @@ func run(timeout time.Duration, dir, input string, env []string, argv ...string)
 	cmd.WaitDelay = 30 * time.Second // a child left holding the output pipe must not block past the command
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		recordGroupFromEnv(env, cmd.Process.Pid) // a run's command: its group is reaped when the run ends (reap.go)
+		err = cmd.Wait()
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return 124, out.String(), errb.String() + fmt.Sprintf("\ntimed out after %s", timeout)
 	}
