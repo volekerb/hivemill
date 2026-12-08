@@ -270,12 +270,22 @@ func (r *Runner) startCIJob(j *ciJob) error {
 			return fail("%v", err)
 		}
 	default:
-		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(jobEnv(), time.Duration(j.LimitS)*time.Second),
+		env, run := jobEnv(), (*Run)(nil)
+		if j.Main == "" && j.Task != "" { // a run's job carries its marker; its session (its own group) is reaped when the run ends
+			if stored, err := r.Store.Run(j.Task); err == nil && stored != nil && !reapable(stored) {
+				run = stored // a job of a run that has ended, or has no row, is not marked: no reap would wait for it
+				env = r.markEnv(run, env)
+			}
+		}
+		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)
 		if err != nil {
 			return fail("%v", err)
 		}
 		j.PID = pid
+		if run != nil {
+			_ = recordGroup(r.procFile(run.Task), pid, runMarker(run))
+		}
 	}
 	return nil
 }
@@ -331,8 +341,9 @@ func (r *Runner) killCIOrphans(j *ciJob) error {
 // jobEnv is cleanEnv without the caller's factory and guard variables (session identity, push task): a queued job is
 // started by whichever process looks next, another task's gate included.
 func jobEnv() []string {
-	return slices.DeleteFunc(cleanEnv(), func(kv string) bool {
-		return strings.HasPrefix(kv, "FACTORY_") || strings.HasPrefix(kv, "WORKER_GUARD_")
+	return slices.DeleteFunc(cleanEnv(), func(kv string) bool { // a run's marker is set by markEnv only, never inherited
+		return strings.HasPrefix(kv, "FACTORY_") || strings.HasPrefix(kv, "WORKER_GUARD_") ||
+			strings.HasPrefix(kv, runMarkerVar+"=") || strings.HasPrefix(kv, runGroupsVar+"=")
 	})
 }
 

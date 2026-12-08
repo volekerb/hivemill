@@ -119,6 +119,7 @@ func (r *Runner) resumeSession(run *Run, name, text string) error {
 			machine = run.Machine // except for a clone-mode run: its worktree is only there
 		}
 		kick = "The factory restarted your session after it was lost. Finish your verdict with the JSON block."
+		env = judgeEnv(run)
 	} else {
 		env = r.taskEnv(run)
 	}
@@ -282,6 +283,8 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	defer r.reapWG.Wait()                                  // before the daemon lock is released: a reap in its grace ends with its SIGKILL
+	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
 	if err := r.WriteGuardExport(time.Now()); err != nil { // at start, even when another process holds the pass lock
 		r.printf("guard export: %v\n", err)
