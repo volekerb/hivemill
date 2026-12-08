@@ -55,3 +55,4 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [releases/v0.6.0-canary-3.md](releases/v0.6.0-canary-3.md): the full-flow canary for the runtime deployed at 2026-12-08T01:12:13Z.
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
+- [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
