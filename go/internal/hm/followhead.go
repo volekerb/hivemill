@@ -29,7 +29,6 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	if run.LastGate != nil {
 		seen = append(seen, run.LastGate.Head)
 	}
-	// a conflicting head would be sent straight back by gated()
 	if pr.State != "OPEN" || pr.IsDraft || head == "" || slices.Contains(seen, head) {
 		run.Diverged = ""
 		return false
@@ -48,7 +47,8 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 		return false
 	}
 	run.Diverged = ""
-	if pr.Mergeable == "CONFLICTING" || run.LocalCI.blocked(head) || !r.sessionIdle(run, list) {
+	// a conflicting head would be sent straight back by gated()
+	if pr.Mergeable == "CONFLICTING" ||run.LocalCI.blocked(head) || !r.sessionIdle(run, list) {
 		return run.State != Working // backgroundBusy can hold the run
 	}
 	if started, err := time.Parse(time.RFC3339, run.HookStarted); err == nil && time.Since(started) < gateHookTimeout {
@@ -84,11 +84,7 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	}) {
 		return false
 	}
-	full, err := PRView(r.Tools, run.PRURL) // the poll has no PR body
-	if err != nil || full.HeadRefOid != head {
-		return false
-	}
-	if held := r.notRunWhy(run, full, ""); held != "" {
+	if held := r.notRunWhy(run, pr, ""); held != "" {
 		r.gateHold(run, held)
 		return true
 	}
