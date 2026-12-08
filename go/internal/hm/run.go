@@ -1128,10 +1128,15 @@ func (r *Runner) judged(run *Run) {
 	}
 	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
 	head := run.JudgeHead
-	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". If only the PR title or body has to "+
-		"change, edit it and stop: make no commit and write no new .hivemill/findings.json, and the same head goes to the "+
-		"judge again. The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
-	if err == nil && run.State == Working {
+	again := err == nil && rejudgeable(run, head)
+	textOnly := ""
+	if again { // promised only when the runner can do it
+		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file and write " +
+			"no new .hivemill/findings.json, and the same head goes to the judge again."
+	}
+	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
+		strings.Join(v.Reasons, "\n- "))
+	if again && run.State == Working {
 		run.RejectedHead, run.RejectedText = head, prTextDigest(pr)
 	}
 }
@@ -1297,16 +1302,28 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		}
 		return
 	}
-	if r.rejudgeFinished(run) {
+	moved, textProblems := r.rejudgeFinished(run)
+	if moved {
 		return
 	}
+	failed := ""
+	if len(textProblems) > 0 {
+		failed = "the new PR title or body still fails: " + strings.Join(textProblems, "; ")
+	}
 	if run.IdleNudges >= 1 {
-		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
+		why := "stalled: the task session stayed idle without a passing gate after a nudge"
+		if failed != "" {
+			why += "; " + failed
+		}
+		r.failUnlessRescued(run, why)
 		return
 	}
 	run.IdleNudges++
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
+	if failed != "" {
+		nudge = "You stopped, but " + failed + ". Edit it and stop: make no commit."
+	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}

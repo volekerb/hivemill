@@ -209,6 +209,55 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 			t.Fatalf("%s: %q", f.run.State, out)
 		}
 	})
+	t.Run("untracked file", func(t *testing.T) {
+		f := rejected(t)
+		f.body = rejectedBody("evidence: zz link")
+		if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz_test.go"), []byte("package zz\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.stop(t)
+		if f.run.State != Working {
+			t.Fatalf("judged with an uncommitted new file: %s", f.run.State)
+		}
+	})
+	t.Run("stop right after a transcript write", func(t *testing.T) {
+		f := rejected(t)
+		dir := filepath.Join(f.r.Env.UserHome, ".claude", "projects", "zz")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "zz-task.jsonl"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.body = rejectedBody("evidence: zz link")
+		f.stop(t)
+		if f.run.State != Gated {
+			t.Fatalf("the stop's own write read as busy: %s", f.run.State)
+		}
+	})
+	t.Run("idle with a bad body", func(t *testing.T) {
+		f := rejected(t)
+		f.body = "zz"
+		stall(f.r, f.run)
+		if f.run.State != Failed || !strings.Contains(f.run.FailReason, "body:") {
+			t.Fatalf("%s: %q", f.run.State, f.run.FailReason)
+		}
+	})
+	t.Run("no record of the judged head", func(t *testing.T) {
+		f := gatedOn(t, Judged)
+		var sent string
+		f.r.Tools.HC = func(args ...string) (int, string, string) {
+			if args[0] == "send" {
+				sent = args[2]
+			}
+			return 0, `{"terminals":[]}`, ""
+		}
+		f.run.JudgeHead, f.run.Verdicts = strings.Repeat("c", 40), []Verdict{{Verdict: VerdictReject, Reasons: []string{"zz"}}}
+		f.r.judged(f.run)
+		if f.run.RejectedHead != "" || sent == "" || strings.Contains(sent, "title or body") {
+			t.Fatalf("promised a re-judge it cannot do: %q %q", f.run.RejectedHead, sent)
+		}
+	})
 	t.Run("task text changed", func(t *testing.T) {
 		f := rejected(t)
 		f.body = rejectedBody("evidence: zz link")

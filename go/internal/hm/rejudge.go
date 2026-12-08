@@ -2,7 +2,9 @@ package hm
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -18,18 +20,26 @@ func prTextDigest(pr *PR) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(pr.Title+"\x00"+pr.Body)))
 }
 
+// rejudgeable reports whether a REJECT of head can be answered by a new PR text alone: the run's gate record passed
+// exactly that head. Not after a base refresh moved the head past its record, and never for an eval run.
+func rejudgeable(run *Run, head string) bool {
+	g := run.LastGate
+	return !run.Eval && head != "" && g != nil && g.Head == head && len(g.Problems) == 0
+}
+
 // bodyOnlyGate is the gate record of a rejected round whose only change is the PR text, with the PR-text checks run on
 // the new text (Problems empty = pass). It is nil when anything else holds: the session wrote findings or blocked.md,
-// the head or the tracked files changed, the task text changed, the PR is not open on the rejected head, or its title
+// the head or the files changed (untracked ones count), the task text changed, the PR is not open on the rejected head, or its title
 // and body are the ones the judge rejected (the same submission never gets a second verdict).
 func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	g := run.LastGate
-	if run.Eval || run.State != Working || run.RejectedHead == "" || g == nil || g.Head != run.RejectedHead || len(g.Problems) > 0 {
+	if run.State != Working || !rejudgeable(run, run.RejectedHead) {
 		return nil
 	}
 	at := r.at(run)
 	for _, f := range []string{"findings.json", "blocked.md"} {
-		if _, err := at.read(filepath.Join(run.Worktree, ".hivemill", f)); err == nil {
+		// only a file that is surely absent counts as absent: a failed read of another machine must not hide one
+		if _, err := at.read(filepath.Join(run.Worktree, ".hivemill", f)); !errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 	}
@@ -37,7 +47,8 @@ func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	if rc != 0 || head != run.RejectedHead {
 		return nil
 	}
-	if rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
+	// an untracked file may be a fix that is not committed yet
+	if rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).hivemill"); rc != 0 || dirty != "" {
 		return nil
 	}
 	t, err := r.Store.Task(run.Task)
@@ -92,24 +103,30 @@ func (r *Runner) rejudge(run *Run, rec *GateRecord, sid string) {
 }
 
 // rejudgeFinished is the same for a session that finished without a Stop hook result (idle, or gone): it reports
-// whether it moved the run on. A record with problems is left to the nudge or the relaunch, whose stop blocks on them.
-func (r *Runner) rejudgeFinished(run *Run) bool {
+// whether it moved the run on, and what the new PR text still fails. Failing text is left to the nudge or the relaunch.
+func (r *Runner) rejudgeFinished(run *Run) (bool, []string) {
 	rec := r.bodyOnlyGate(run)
 	if rec == nil {
-		return false
+		return false, nil
 	}
 	if r.holdNotRun(run, rec, "", "") {
-		return true
+		return true, nil
 	}
 	if len(rec.Problems) > 0 {
-		return false
+		return false, rec.Problems
 	}
 	r.rejudge(run, rec, "")
-	return true
+	return true, nil
 }
 
-// stoppedBusy reports whether a session that just stopped still waits for a background job or an agent of its own. The
-// stop itself wrote the transcript, so only writes after now count as activity.
+// stoppedBusy reports whether a session that just stopped still waits for a background job or an agent of its own, or
+// that cannot be read. The stop itself wrote the transcript, so its own recent write does not count; nothing is held
+// from inside the hook.
 func (r *Runner) stoppedBusy(run *Run) bool {
-	return r.backgroundBusy(run, time.Now()) || r.workflowBusy(run, time.Now().Add(-time.Minute))
+	_, limit := r.projectGate(run.Project)
+	if limit <= 0 {
+		limit = time.Hour
+	}
+	busy, observed := r.backgroundObserved(run, time.Time{}, time.Now().Add(-limit))
+	return busy || !observed || r.workflowBusy(run, time.Now().Add(-time.Minute))
 }
