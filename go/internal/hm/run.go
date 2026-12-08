@@ -105,14 +105,32 @@ func (r *Runner) printf(f string, a ...any) {
 	fmt.Fprintf(r.Out, f, a...)
 }
 
+// runnerLock belongs to this runner call, not to child processes. A child
+// forked while it is held may retain the file description until exec, so closing
+// only our descriptor can leave the lock briefly held after the call returns.
+// Background-job locks deliberately inherited by children use a separate path.
+type runnerLock struct {
+	*os.File
+	once sync.Once
+	err  error
+}
+
+func (l *runnerLock) Close() error {
+	l.once.Do(func() {
+		unlockErr := syscall.Flock(int(l.File.Fd()), syscall.LOCK_UN)
+		l.err = errors.Join(unlockErr, l.File.Close())
+	})
+	return l.err
+}
+
 // lock takes the per-task lock file; wait=false returns nil while another process (a gate hook) holds it.
-func (r *Runner) lock(task string, wait bool) *os.File {
+func (r *Runner) lock(task string, wait bool) *runnerLock {
 	f, _ := r.lockErr(task, wait)
 	return f
 }
 
 // lockErr is lock with the reason: errLockBusy when another holder has it, else the open or flock error.
-func (r *Runner) lockErr(task string, wait bool) (*os.File, error) {
+func (r *Runner) lockErr(task string, wait bool) (*runnerLock, error) {
 	dir := filepath.Join(r.Env.StateDir(), "locks")
 	_ = os.MkdirAll(dir, 0o700)
 	f, err := os.OpenFile(filepath.Join(dir, task+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -130,7 +148,7 @@ func (r *Runner) lockErr(task string, wait bool) (*os.File, error) {
 		}
 		return nil, err
 	}
-	return f, nil
+	return &runnerLock{File: f}, nil
 }
 
 var errLockBusy = errors.New("lock held by another process")
@@ -230,6 +248,9 @@ func (r *Runner) Start(id string) error {
 	t, err := r.Store.Task(id)
 	if err != nil {
 		return err
+	}
+	if why := r.reservedWork(id); why != "" {
+		return fmt.Errorf("%w: %s is %s", ErrRefused, id, why)
 	}
 	if old, err := r.Store.Run(id); err != nil {
 		return err
@@ -343,6 +364,9 @@ func (r *Runner) Start(id string) error {
 		}
 	}
 	defer unlock()
+	if why := r.reservedWork(id); why != "" { // reserved since the check above: Reserve takes this lock
+		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
+	}
 	var pl Placement
 	if caps.Probe { // the probe refreshes the local reading, which needs no remote read to be seen
 		pl.Skipped = []string{"the usage probe runs only on the local core"}
@@ -445,6 +469,9 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 		return fmt.Errorf("%w: cannot acquire PR coordination lock; run not started", ErrRefused)
 	}
 	defer l.Close()
+	if why := r.reservedWork(run.Task); why != "" { // a re-file or origin may have been reserved during this start
+		return fmt.Errorf("%w: %s: %s", ErrRefused, run.Task, why)
+	}
 	user, err := r.branchUser(run.Task, run.Repo, run.Branch, "")
 	if err != nil {
 		return err
@@ -716,9 +743,11 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
+	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
+	run.Handoff = ""  // the wait is over; the next gate pass parks again
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
-	run.HookStarted = ""
+	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
 	}
@@ -978,6 +1007,9 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	}
 	switch run.State {
 	case Working:
+		if r.followPushedHead(run, list) {
+			break
+		}
 		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
 			r.idleWatch(run, list)
 		}
@@ -1035,6 +1067,15 @@ func (r *Runner) gated(run *Run) {
 		run.Head, run.MergeHold = pr.HeadRefOid, ""
 		r.ciPolled(run, now)
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
+			return
+		}
+		// a head pushed after the handoff waits for its own, before CI or the judge sees it
+		if wait, err := r.needsHandoff(run, pr.HeadRefOid); err != nil {
+			run.MergeHold = "cannot check the handoff: " + err.Error()
+			r.ciOverdue(run, now)
+			return
+		} else if wait {
+			r.parkHandoff(run, pr.HeadRefOid)
 			return
 		}
 		var verdict string
@@ -1126,7 +1167,30 @@ func (r *Runner) judged(run *Run) {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
 		return
 	}
-	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
+	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
+	head := run.JudgeHead
+	again := err == nil && pr.HeadRefOid == head && rejudgeable(run, head)
+	tree := ""
+	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
+		tree, again = r.at(run).treeDigest(run.Worktree)
+		again = again && tree == run.LastGate.WorktreeDigest
+	}
+	textOnly := ""
+	if again { // promised only when the runner can do it
+		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file (put a body file under " +
+			".hivemill/ or outside the worktree) and write no new .hivemill/findings.json, and the same head goes to the judge again."
+	}
+	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
+		strings.Join(v.Reasons, "\n- "))
+	run.IdleNudges = 0 // a new round: a nudge of an earlier one must not fail this one at its first idle
+	switch {
+	case again && run.State == Working:
+		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
+	case textOnly != "" && strings.Contains(run.Unsent, textOnly):
+		// requeued unsent: the retried run has no rejected head, so it must not get the promise
+		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
+		_ = r.Store.PutRun(run)
+	}
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -1181,8 +1245,11 @@ func (r *Runner) Status() error {
 	}
 	for _, x := range runs {
 		hold := ""
-		if (x.State == Merging || x.State == Gated) && x.MergeHold != "" {
+		if (x.State == Merging || x.State == Gated || (x.State == Held && x.Handoff != "")) && x.MergeHold != "" {
 			hold = " hold: " + truncate(x.MergeHold, 100)
+		}
+		if x.State == Working && x.Diverged != "" {
+			hold = " " + x.Diverged
 		}
 		flow := ""
 		if x.Flow != nil && (Active(x.State) || heldForOwner(&x)) {
@@ -1190,6 +1257,9 @@ func (r *Runner) Status() error {
 		}
 		r.printf("%s %-9s round %d blocks %d judge %d ci %d on %s %s%s%s\n", x.Task, x.State, x.Round, x.GateBlocksTotal, len(x.Verdicts),
 			x.CIRounds, machineLabel(x.Machine), x.PRURL, flow, hold)
+		if why := r.reservedWork(x.Task); why != "" {
+			r.printf("  %s\n", why)
+		}
 	}
 	return nil
 }
@@ -1290,13 +1360,43 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		}
 		return
 	}
+	moved, undecided, textProblems := r.rejudgeFinished(run)
+	if moved {
+		return
+	}
+	failed := ""
+	switch {
+	case len(textProblems) > 0:
+		failed = "the new PR title or body still fails: " + strings.Join(textProblems, "; ")
+	}
 	if run.IdleNudges >= 1 {
-		r.failUnlessRescued(run, "stalled: the task session stayed idle without a passing gate after a nudge")
+		why := "stalled: the task session stayed idle without a passing gate after a nudge"
+		if run.Diverged != "" {
+			why += "; " + run.Diverged
+		}
+		if failed != "" {
+			why += "; " + failed
+		} else if undecided {
+			why += "; the runner could not decide on a PR-text-only fix (a read of the worktree, the task, the PR or its " +
+				"mirror failed, or the public-text check of the commits did; see the runner log)"
+		}
+		r.failUnlessRescued(run, why)
 		return
 	}
 	run.IdleNudges++
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
+	switch {
+	case failed != "":
+		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
+	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
+		nudge = "You stopped, but the runner could not yet decide whether only the PR title or body changed. If that " +
+			"was your whole fix, stop again; otherwise continue your role steps: commit, write the .hivemill files, push and stop."
+	}
+	if run.Diverged != "" {
+		nudge += " Note: " + run.Diverged + ". First run `git fetch origin && git merge --ff-only origin/" + run.Branch +
+			"`. If that fails, do not merge or push over the branch: say so in .hivemill/blocked.md and stop."
+	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}

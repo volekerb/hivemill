@@ -97,6 +97,9 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if why := r.reservedWork(id); why != "" {
+		return "", fmt.Errorf("%w: %s: %s; `hivemill task update T --unreserve` on the reserved task gives it back", ErrRefused, id, why)
+	}
 	if t.Kind == KindRelease {
 		return "", fmt.Errorf("%w: %s is a release task; first check for an existing upload, then explicitly use `hivemill task update %s --status todo` if another attempt is safe", ErrRefused, id, id)
 	}
@@ -292,6 +295,12 @@ func (r *Runner) CloseTaskPR(t *Task) (string, error) {
 	}
 	defer l.Close()
 	if user, err := r.branchUser(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || user != "" {
+		return "", err
+	}
+	if by, err := r.reservedPR(t.ID, t.GHRepo, taskBranch(t), pr); err != nil || by != "" {
+		if by != "" {
+			r.printf("%s: kept its PR: %s is reserved for an outside owner\n", t.ID, by)
+		}
 		return "", err
 	}
 	view, err := PRView(r.Tools, pr)

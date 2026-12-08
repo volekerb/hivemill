@@ -46,6 +46,7 @@ const standingSpec = "Change the zz file.\nFILES: go/internal/shlex/*.go, go/int
 	"Rules: run go as ~/.local/go/bin/go; one command per call, never chain with && or ;. Do not loosen any hard limit.\n"
 
 func TestStandingApprovalMerges(t *testing.T) {
+	t.Parallel()
 	f := newStandingT3(t, t3Clean, standingSpec, "T-0001", "T-0002")
 	f.r.Merge(f.run)
 	if f.run.State != Merged || len(f.merges) != 1 {
@@ -76,6 +77,7 @@ func TestStandingApprovalMerges(t *testing.T) {
 }
 
 func TestStandingApprovalStillAsks(t *testing.T) {
+	t.Parallel()
 	heldForOwner := func(t *testing.T, f *t3Fixture) {
 		t.Helper()
 		standingFreshGate(t, f)
@@ -88,6 +90,7 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	}
 	t.Run("unlisted task", func(t *testing.T) {
+		t.Parallel()
 		f := newStandingT3(t, t3Clean, standingSpec, "T-0002")
 		heldForOwner(t, f)
 		if !OwnerMerges(f.run.MergeHold) {
@@ -95,16 +98,20 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	})
 	t.Run("no standing approval", func(t *testing.T) {
+		t.Parallel()
 		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec))
 	})
 	t.Run("file outside FILES", func(t *testing.T) {
+		t.Parallel()
 		change := map[string]string{"go/internal/shlex/zz.go": "package shlex\n\n// zz\n", "go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"}
 		heldForOwner(t, newStandingT3(t, change, standingSpec, "T-0001"))
 	})
 	t.Run("no FILES line", func(t *testing.T) {
+		t.Parallel()
 		heldForOwner(t, newStandingT3(t, t3Clean, "Change go/internal/shlex/zz.go.\n", "T-0001"))
 	})
 	t.Run("judge HOLD", func(t *testing.T) {
+		t.Parallel()
 		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
 		if err := f.s.Verdict("T-0001", f.run.PRURL, f.run.Head, "fail", "HOLD", "zz-judge"); err != nil {
 			t.Fatal(err)
@@ -119,6 +126,7 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	})
 	t.Run("release never covered", func(t *testing.T) {
+		t.Parallel()
 		heldForOwner(t, newStandingT3(t, t3Clean, standingSpec+"Then release build 12.\n", "T-0001"))
 		f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
 		if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. ship - cmd: hivemill release build 12 => 0"); err != nil {
@@ -141,10 +149,12 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	})
 	t.Run("glob crosses a directory", func(t *testing.T) {
+		t.Parallel()
 		change := map[string]string{"go/internal/shlex/sub/zz.go": "package sub\n\n// zz\n"}
 		heldForOwner(t, newStandingT3(t, change, standingSpec, "T-0001"))
 	})
 	t.Run("task changed after approval", func(t *testing.T) {
+		t.Parallel()
 		for col, val := range map[string]string{
 			"spec":       "FILES: go/internal/shlex/*.go, roles/*/*.md\n", // FILES widened
 			"acceptance": "1. x - cmd:true => 0\n2. y - cmd:true => 0",
@@ -180,9 +190,11 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 		}
 	})
 	t.Run("directory entry", func(t *testing.T) {
+		t.Parallel()
 		heldForOwner(t, newStandingT3(t, t3Clean, "FILES: go/internal/shlex/\n", "T-0001"))
 	})
 	t.Run("hard limit", func(t *testing.T) {
+		t.Parallel()
 		change := map[string]string{"roles/settings/zz.json.in": `{"permissions":{"allow":["Read","Bash(gh pr:*)"],"deny":["Bash(rm:*)"]}}`}
 		f := newStandingT3(t, change, "FILES: roles/settings/zz.json.in\n", "T-0001")
 		f.held(t, "a) roles/settings/zz.json.in: removes or edits deny entry")
@@ -193,6 +205,7 @@ func TestStandingApprovalStillAsks(t *testing.T) {
 }
 
 func TestStandingApprovalDoesNotReplaceFreshGate(t *testing.T) {
+	t.Parallel()
 	f := newStandingT3(t, t3Clean, standingSpec, "T-0001")
 	if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`, "1. updated proof - cmd:true => 0"); err != nil {
 		t.Fatal(err)

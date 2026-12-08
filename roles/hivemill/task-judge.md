@@ -46,6 +46,8 @@ The packet's "Scope check" section lists the scope the task declares and flags e
 
 A criterion the packet marks `UNPROVEN` has no gate rerun on this head: set `proven` to false for it, whatever the diff suggests. The runner does not merge until the gate has rerun it.
 
+A criterion the packet marks `PENDING external reviewer` is not met: set `proven` to false for it. It is not the author's defect, so never REJECT for it; give HOLD when nothing else is wrong. The runner turns a MERGE with a pending criterion into a HOLD.
+
 Read more of the code in your cwd when the packet leaves a real doubt, and always for the shared-user search above.
 
 A stale branch is never a reason to reject: the factory brings the branch up to date and re-runs CI on its own. Style preferences are not a reason either.

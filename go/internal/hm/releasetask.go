@@ -178,6 +178,14 @@ func (r *Runner) startRelease(t *Task) error {
 		return fmt.Errorf("%w: %s is busy; try again", ErrRefused, t.ID)
 	}
 	defer l.Close()
+	prs := r.lock(prLock, true) // serialize release claims with reservations of this task or its re-files
+	if prs == nil {
+		return fmt.Errorf("%w: cannot acquire reservation coordination lock", ErrRefused)
+	}
+	defer prs.Close()
+	if why := r.reservedWork(t.ID); why != "" {
+		return fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	if status, _, err := s.TaskState(t.ID); err != nil {
 		return err
 	} else if status != "todo" {
@@ -207,6 +215,7 @@ func (r *Runner) startRelease(t *Task) error {
 	if err := s.TaskStatus(t.ID, "in_progress", ""); err != nil {
 		return err
 	}
+	prs.Close() // the queued release now prevents reservation; do not hold PR coordination while it executes
 	r.releaseEvent(t, "release.started", nil)
 	r.printf("%s: release of %s started; log %s\n", t.ID, t.Project, r.ReleaseLog(t.ID))
 	if r.Tools.Detach == nil { // tests: run it here
