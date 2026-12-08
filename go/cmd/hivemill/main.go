@@ -206,7 +206,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		taskReport := (role == "task" || role == "coder") && taskReadOnly(args) // T-2307: the forms the worker guard admits
 		if role == "planner" {
 			if !plannerMay(args) {
-				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
+				fmt.Fprintf(stderr, "hivemill: the planner may run goal, task, run status|handoff, report, branches audit, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %s\n", args[0])
 				return 3
 			}
 		} else if role != "director" && role != "boss" && !(readTask || (args[0] == "lesson" && role == "lead" && (arg(1) == "add" || arg(1) == "edit" || arg(1) == "reopen" || arg(1) == "link" || arg(1) == "apply")) || ownPR || taskReport || args[0] == "report" || args[0] == "health" || (args[0] == "branches" && arg(1) == "audit")) {

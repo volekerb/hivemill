@@ -59,6 +59,7 @@ type auditPR struct {
 	State             string `json:"state"`
 	HeadRefName       string `json:"headRefName"`
 	HeadRefOid        string `json:"headRefOid"`
+	BaseRefName       string `json:"baseRefName"`
 	IsCrossRepository bool   `json:"isCrossRepository"`
 }
 
@@ -93,14 +94,26 @@ func (r *Runner) BranchesAudit(ctx context.Context, project string, now time.Tim
 		return nil, errors.New("no project has a repository to audit")
 	}
 	// clean's own decision, as a dry run: it removes and records nothing
-	clean := &CleanReport{DryRun: true}
+	clean := &CleanReport{DryRun: true, noLock: true}
 	if err := r.cleanWorktreeDirs(ctx, clean, now); err != nil {
 		return nil, fmt.Errorf("worktrees: %w", err)
 	}
 	out := &BranchAudit{Rows: []BranchRow{}, Classes: map[string]int{BranchKeep: 0, BranchDeletable: 0, BranchOwner: 0},
 		Locations: map[string]int{atRemote: 0, atLocal: 0, atWorktree: 0}}
+	audited := map[[2]string]bool{}
 	for _, p := range projects {
-		rows, err := r.auditProject(ctx, sq, p, clean)
+		repo := [2]string{p.GHRepo, p.RepoPath}
+		if audited[repo] { // two projects on one repository: its branches are listed once
+			continue
+		}
+		audited[repo] = true
+		var bases []string
+		for _, other := range all {
+			if other.GHRepo == p.GHRepo && other.Base != "" {
+				bases = append(bases, other.Base)
+			}
+		}
+		rows, err := r.auditProject(ctx, sq, p, bases, clean)
 		if err != nil {
 			return nil, fmt.Errorf("project %s: %w", p.ID, err)
 		}
@@ -113,7 +126,7 @@ func (r *Runner) BranchesAudit(ctx context.Context, project string, now time.Tim
 	return out, nil
 }
 
-func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, clean *CleanReport) ([]BranchRow, error) {
+func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, bases []string, clean *CleanReport) ([]BranchRow, error) {
 	git := func(args ...string) (string, error) {
 		rc, out, errs := r.Tools.Git(p.RepoPath, args...)
 		if rc != 0 {
@@ -150,7 +163,9 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, clean 
 			}
 		}
 	}
-	keepName[base] = "base branch"
+	for _, b := range append(bases, base) {
+		keepName[b] = "base branch"
+	}
 	baseHead := remote[base]
 	if baseHead == "" {
 		return nil, fmt.Errorf("origin has no base branch %q", base)
@@ -175,15 +190,20 @@ func (r *Runner) auditProject(ctx context.Context, sq *SQLite, p Project, clean 
 	}
 	rows = append(rows, wts...)
 
-	prs, err := r.auditPRs(p.GHRepo)
+	prs, targets, err := r.auditPRs(p.GHRepo)
 	if err != nil {
 		return nil, err
+	}
+	for name, pr := range targets {
+		if keepName[name] == "" {
+			keepName[name] = fmt.Sprintf("open PR #%d targets it", pr)
+		}
 	}
 	if err := r.auditTaskKeeps(sq, p, keepName); err != nil {
 		return nil, err
 	}
 
-	cmp := &mainCompare{r: r, base: baseHead, counted: map[string]int{}}
+	cmp := &mainCompare{r: r, base: baseHead, counted: map[string]int{}, ids: map[string]string{}}
 	for i := range rows {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -298,11 +318,18 @@ func (r *Runner) auditWorktrees(sq *SQLite, p Project, clean *CleanReport, keepN
 	}
 	kept := map[string]string{}
 	for _, it := range clean.Kept {
-		kept[it.Path] = it.Reason
+		kept[it.Path] = "hivemill clean keeps worktree " + filepath.Base(it.Path) + ": " + it.Reason
 	}
 	managed := map[string]bool{}
 	for _, it := range clean.Removed {
 		managed[it.Path] = true
+		if it.Kind == cleanAttic { // it holds work that is nowhere else
+			kept[it.Path] = "worktree " + filepath.Base(it.Path) + " holds unsaved work: " + it.Reason
+		}
+	}
+	origin := func(dir string) string {
+		_, url, _ := r.Tools.Git(dir, "config", "--get", "remote.origin.url")
+		return url
 	}
 	dirs := slices.Clone(clean.Removed)
 	dirs = append(dirs, clean.Kept...)
@@ -312,7 +339,10 @@ func (r *Runner) auditWorktrees(sq *SQLite, p Project, clean *CleanReport, keepN
 			continue
 		}
 		t := byID[m[2]]
-		if t != nil && t.Project != p.ID {
+		if t != nil && t.Project != p.ID && t.GHRepo != p.GHRepo {
+			continue
+		}
+		if t == nil && origin(it.Path) != origin(p.RepoPath) { // no task: the clone's origin says whose it is
 			continue
 		}
 		row := BranchRow{Location: atWorktree, Path: it.Path}
@@ -323,7 +353,6 @@ func (r *Runner) auditWorktrees(sq *SQLite, p Project, clean *CleanReport, keepN
 			row.Name = name
 		}
 		if why, ok := kept[it.Path]; ok {
-			why = "hivemill clean keeps worktree " + m[0] + ": " + why
 			keep(row, why)
 			if t != nil && keepName[taskBranch(t)] == "" {
 				keepName[taskBranch(t)] = why
@@ -364,8 +393,9 @@ func (r *Runner) auditWorktrees(sq *SQLite, p Project, clean *CleanReport, keepN
 	return rows, keepPath, nil
 }
 
-// auditTaskKeeps keeps the branches of reserved tasks and of tasks whose run is not over. These reasons replace a
-// worktree's: they say more.
+// auditTaskKeeps keeps the branches of reserved tasks, of tasks whose run is not over and of unfinished tasks (a retry
+// continues on the branch). A failed task is finished here, as it is for clean. A run or a reservation replaces a
+// worktree's reason, because it says more; a task's status does not.
 func (r *Runner) auditTaskKeeps(sq *SQLite, p Project, keepName map[string]string) error {
 	tasks, err := sq.Tasks("", "")
 	if err != nil {
@@ -380,8 +410,10 @@ func (r *Runner) auditTaskKeeps(sq *SQLite, p Project, keepName map[string]strin
 		return err
 	}
 	branches := map[string][]string{}
-	for _, run := range runs {
+	last := map[string]*Run{}
+	for i, run := range runs {
 		branches[run.Task] = append(branches[run.Task], run.Branch)
+		last[run.Task] = &runs[i]
 	}
 	state := map[string]string{}
 	for _, run := range open {
@@ -393,15 +425,23 @@ func (r *Runner) auditTaskKeeps(sq *SQLite, p Project, keepName map[string]strin
 			continue
 		}
 		var why string
+		unfinished := false
 		if s := state[t.ID]; s != "" {
 			why = "task " + t.ID + " has a run that is not over (" + s + ")"
 		} else if held := r.reservedWork(t.ID); held != "" {
 			why = "task " + t.ID + ": " + firstLine(held)
 		} else {
-			continue
+			status, _, err := r.Store.TaskState(t.ID)
+			if err != nil {
+				return err
+			}
+			if status == "done" || status == "cancelled" || failedTask(status, last[t.ID]) {
+				continue
+			}
+			why, unfinished = "task "+t.ID+" is "+status, true
 		}
 		for _, b := range append(branches[t.ID], taskBranch(t), "factory/"+strings.ToLower(t.ID)) {
-			if b != "" && b != p.Base && b != "main" {
+			if b != "" && b != p.Base && b != "main" && (!unfinished || keepName[b] == "") {
 				keepName[b] = why
 			}
 		}
@@ -409,27 +449,32 @@ func (r *Runner) auditTaskKeeps(sq *SQLite, p Project, keepName map[string]strin
 	return nil
 }
 
-// auditPRs is one list of every PR of repo, by head branch. PRs from forks are not about this repository's branches.
-func (r *Runner) auditPRs(repo string) (map[string][]auditPR, error) {
+// auditPRs is one list of every PR of repo, by head branch, and the branches that an open PR targets (with its number).
+// The head of a PR from a fork is not about this repository's branches; its base is.
+func (r *Runner) auditPRs(repo string) (map[string][]auditPR, map[string]int, error) {
 	rc, out, errs := r.Tools.GH("", "pr", "list", "--repo", repo, "--state", "all",
-		"--json", "number,state,headRefName,headRefOid,isCrossRepository", "--limit", strconv.Itoa(auditPRLimit))
+		"--json", "number,state,headRefName,headRefOid,baseRefName,isCrossRepository", "--limit", strconv.Itoa(auditPRLimit))
 	if rc != 0 {
-		return nil, fmt.Errorf("gh pr list: %s", firstLine(errs))
+		return nil, nil, fmt.Errorf("gh pr list: %s", firstLine(errs))
 	}
 	var list []auditPR
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return nil, fmt.Errorf("gh pr list: %w", err)
+		return nil, nil, fmt.Errorf("gh pr list: %w", err)
 	}
 	if len(list) >= auditPRLimit {
-		return nil, fmt.Errorf("gh pr list: more than %d PRs, the list is not complete", auditPRLimit-1)
+		return nil, nil, fmt.Errorf("gh pr list: more than %d PRs, the list is not complete", auditPRLimit-1)
 	}
 	byHead := map[string][]auditPR{}
+	targets := map[string]int{}
 	for _, pr := range list {
+		if pr.State == "OPEN" {
+			targets[pr.BaseRefName] = max(targets[pr.BaseRefName], pr.Number)
+		}
 		if !pr.IsCrossRepository {
 			byHead[pr.HeadRefName] = append(byHead[pr.HeadRefName], pr)
 		}
 	}
-	return byHead, nil
+	return byHead, targets, nil
 }
 
 // mainCompare counts the commits of a head whose patch is not on the base branch. PRs are squash-merged, so beside each
@@ -438,10 +483,13 @@ type mainCompare struct {
 	r       *Runner
 	base    string
 	counted map[string]int
-	onBase  map[string][]string // patch-id -> the base commits with that patch
+	ids     map[string]string // base commit -> its patch-id ("" = a merge or empty), read when a head first needs it
 }
 
-var diffArgs = []string{"--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index"}
+// --no-prefix gives a reversed diff the same file names as the commit that reverts it.
+var diffArgs = []string{"--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-prefix", "--full-index"}
+
+var logArgs = append([]string{"log", "-p", "--no-merges", "--no-show-signature", "--format=commit %H"}, diffArgs...)
 
 func (c *mainCompare) git(dir string, args ...string) (string, error) {
 	rc, out, errs := c.r.Tools.Git(dir, args...)
@@ -451,15 +499,24 @@ func (c *mainCompare) git(dir string, args ...string) (string, error) {
 	return out, nil
 }
 
-// patchIDs maps each commit of a `log -p` text (a plain diff counts as one commit) to its patch-id.
-func (c *mainCompare) patchIDs(dir, patch string) (map[string]string, error) {
+// patchIDs maps each commit of the patch text that args print (a plain diff counts as one commit) to its patch-id.
+// The text is not trimmed and the ids are verbatim: a change of indentation only is another change.
+func (c *mainCompare) patchIDs(dir, input string, args ...string) (map[string]string, error) {
+	o := gitOptions(c.r.Env)
+	o.Input = input
+	patch, err := gitx.Run(dir, o, args...)
+	if err == nil && patch.ExitCode != 0 {
+		err = errors.New(firstLine(patch.Stderr))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
 	ids := map[string]string{}
-	if patch == "" {
+	if patch.Stdout == "" {
 		return ids, nil
 	}
-	o := gitOptions(c.r.Env)
-	o.Input = patch + "\n"
-	rc, out, errs := gitx.RC(dir, o, "patch-id", "--stable")
+	o.Input = patch.Stdout
+	rc, out, errs := gitx.RC(dir, o, "patch-id", "--verbatim")
 	if rc != 0 {
 		return nil, fmt.Errorf("git patch-id: %s", firstLine(errs))
 	}
@@ -471,13 +528,29 @@ func (c *mainCompare) patchIDs(dir, patch string) (map[string]string, error) {
 	return ids, nil
 }
 
-func (c *mainCompare) log(dir, revs string) (map[string]string, error) {
-	args := append([]string{"log", "-p", "--no-merges", "--no-show-signature", "--format=commit %H"}, diffArgs...)
-	out, err := c.git(dir, append(args, revs, "--")...)
-	if err != nil {
-		return nil, err
+// basePatches is the set of patch-ids of the given base commits.
+func (c *mainCompare) basePatches(dir string, commits []string) (map[string]bool, error) {
+	var missing []string
+	for _, sha := range commits {
+		if _, ok := c.ids[sha]; !ok {
+			missing = append(missing, sha)
+		}
 	}
-	return c.patchIDs(dir, out)
+	for batch := range slices.Chunk(missing, 200) { // each call stays well inside the git timeout
+		ids, err := c.patchIDs(dir, strings.Join(batch, "\n")+"\n", append(slices.Clone(logArgs), "--no-walk", "--stdin")...)
+		if err != nil {
+			return nil, err
+		}
+		for _, sha := range batch {
+			c.ids[sha] = ids[sha]
+		}
+	}
+	set := map[string]bool{}
+	for _, sha := range commits {
+		set[c.ids[sha]] = true
+	}
+	delete(set, "")
+	return set, nil
 }
 
 func (c *mainCompare) unique(dir, head string) (int, error) {
@@ -513,37 +586,36 @@ func (c *mainCompare) count(dir, head string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	behind := map[string]bool{}
-	for _, sha := range strings.Fields(out) {
-		behind[sha] = true
-	}
-	if c.onBase == nil {
-		ids, err := c.log(dir, c.base)
-		if err != nil {
-			return 0, err
-		}
-		c.onBase = map[string][]string{}
-		for sha, id := range ids {
-			c.onBase[id] = append(c.onBase[id], sha)
-		}
-	}
-	landed := func(id string) bool {
-		return slices.ContainsFunc(c.onBase[id], func(sha string) bool { return behind[sha] })
-	}
-	whole, err := c.git(dir, append(append([]string{"diff"}, diffArgs...), fork, head, "--")...)
+	onBase, err := c.basePatches(dir, strings.Fields(out))
 	if err != nil {
 		return 0, err
 	}
-	ids, err := c.patchIDs(dir, whole)
+	// landed: the base has the patch and not its reverse (a change taken back is not on the base)
+	landed := func(id, reverse string) bool { return onBase[id] && !onBase[reverse] }
+	one := func(from, to string) (string, error) {
+		ids, err := c.patchIDs(dir, "", append(append([]string{"diff"}, diffArgs...), from, to, "--")...)
+		for _, id := range ids {
+			return id, err
+		}
+		return "", err
+	}
+	whole, err := one(fork, head)
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
-		if landed(id) {
-			return 0, nil
-		}
+	reverse, err := one(head, fork)
+	if err != nil {
+		return 0, err
 	}
-	if ids, err = c.log(dir, c.base+".."+head); err != nil {
+	if landed(whole, reverse) {
+		return 0, nil
+	}
+	ids, err := c.patchIDs(dir, "", append(slices.Clone(logArgs), c.base+".."+head, "--")...)
+	if err != nil {
+		return 0, err
+	}
+	reversed, err := c.patchIDs(dir, "", append(slices.Clone(logArgs), "-R", c.base+".."+head, "--")...)
+	if err != nil {
 		return 0, err
 	}
 	unique, merges := 0, 0
@@ -551,7 +623,7 @@ func (c *mainCompare) count(dir, head string) (int, error) {
 		switch f := strings.Fields(line); {
 		case len(f) > 2:
 			merges++
-		case !landed(ids[f[0]]):
+		case !landed(ids[f[0]], reversed[f[0]]):
 			unique++
 		}
 	}

@@ -28,10 +28,10 @@ This describes the legacy Python command. Native `hivemill clean [--dry-run]` cl
 
 This section describes the current `hivemill`, not the legacy command above. `hivemill branches audit [--project ID] [--json]` reports every `origin` branch, local branch and worktree of each project repo (those with a repo path and a GitHub repo), or of one project. It deletes nothing, and it does not push, prune or write refs; its only write is fetching commit objects the local repo does not have yet. If a git or `gh` listing fails, it reports an error instead of a partial result.
 
-Each row has the name, location (`remote`, `local` or `worktree`), short head hash, PR number and state (same-repo PRs only), count of commits unique against the base branch, class and reason; totals by class and location follow. A commit whose patch, or a branch whose whole diff, is already on the base branch is not unique, so squash-merged work counts as merged. `?` (`-1` in JSON) means the count is unknown.
+Each row has the name, location (`remote`, `local` or `worktree`), short head hash, PR number and state (same-repo PRs only), count of commits unique against the base branch, class and reason; totals by class and location follow. A commit whose patch, or a branch whose whole diff, landed on the base branch after the branch forked is not unique, so squash-merged work counts as merged. Whitespace counts, and a change that the base branch took back does not count as landed. Projects that share a repository are audited once. `?` (`-1` in JSON) means the count is unknown.
 
 | Class | When |
 |---|---|
-| `KEEP` | The main, default or base branch; an OPEN PR; the branch of a reserved task or of a task with a run that is not over; a worktree that `hivemill clean` keeps or does not manage, and its branch. |
+| `KEEP` | The main, default or base branch; the head or base of an OPEN PR; the branch of a reserved task, of a task with a run that is not over, or of an unfinished task; a worktree that `hivemill clean` keeps, would save to the attic first or does not manage, and its branch. |
 | `DELETABLE` | Not kept, and the PR whose head equals the branch head is MERGED or CLOSED, or the branch has no unique commits. |
 | `OWNER` | Not kept or deletable: unique commits with no PR for this head, or the commits could not be compared. For the owner to decide; never to delete automatically. |

@@ -43,12 +43,21 @@ func newBranchesFix(t *testing.T) *cleanFix {
 	branch("pr/moved", "moved.txt")
 	branch("pr/fork", "fork.txt")
 	branch("factory/t-0002", "reserved.txt")
+	branch("factory/t-0003", "retry.txt") // T-0003 waits for a retry
+	branch("hm/target")                   // an open PR targets it
+	branch("hm/reverted", "undone.txt")
+	branch("hm/indent", "code.py")
 	zzGit(t, other, "checkout", "-q", "-B", "main", "origin/main")
 	zzGit(t, other, "merge", "-q", "--squash", "hm/squashed")
 	zzGit(t, other, "commit", "-q", "-m", "squashed")
 	zzWrite(t, filepath.Join(other, "later.txt"), "later\n")
 	zzGit(t, other, "add", "later.txt")
 	zzGit(t, other, "commit", "-q", "-m", "later")
+	zzGit(t, other, "cherry-pick", "hm/reverted") // main takes the change and then takes it back
+	zzGit(t, other, "revert", "--no-edit", "HEAD")
+	zzWrite(t, filepath.Join(other, "code.py"), "    code.py\n") // the same words, indented otherwise
+	zzGit(t, other, "add", "code.py")
+	zzGit(t, other, "commit", "-q", "-m", "indented")
 	zzGit(t, other, "push", "-q", "origin", "main")
 	zzGit(t, f.repo, "branch", "hm/local-old", "main")
 
@@ -57,6 +66,8 @@ func newBranchesFix(t *testing.T) *cleanFix {
 	if err := f.r.Reserve("T-0002", "held for a person"); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(t, `INSERT INTO tasks (id,goal_id,title,spec,acceptance,status,created,updated)
+		SELECT 'T-0003',goal_id,'zz-test','spec','[]','queued',created,updated FROM tasks WHERE id='T-0001'`)
 
 	pr := func(n int, state, name, head string, fork bool) map[string]any {
 		return map[string]any{"number": n, "state": state, "headRefName": name, "headRefOid": head, "isCrossRepository": fork}
@@ -67,6 +78,7 @@ func newBranchesFix(t *testing.T) *cleanFix {
 		pr(3, "OPEN", "pr/open", heads["pr/open"], false),
 		pr(4, "MERGED", "pr/moved", strings.Repeat("1", 40), false),
 		pr(5, "MERGED", "pr/fork", heads["pr/fork"], true),
+		{"number": 6, "state": "OPEN", "headRefName": "elsewhere", "baseRefName": "hm/target", "isCrossRepository": true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +133,10 @@ func TestBranchesAuditClassifies(t *testing.T) {
 		{"remote factory/t-0002", BranchKeep, "task T-0002: reserved for an outside owner: held for a person", 0, 1},
 		{"local hm/local-old", BranchDeletable, "no unique commits vs the base branch", 0, 0},
 		{"local main", BranchKeep, "base branch", 0, 0},
+		{"remote factory/t-0003", BranchKeep, "task T-0003 is queued", 0, 1},
+		{"remote hm/target", BranchKeep, "open PR #6 targets it", 0, 0},
+		{"remote hm/reverted", BranchOwner, "unique commits and no PR", 0, 1},
+		{"remote hm/indent", BranchOwner, "unique commits and no PR", 0, 1},
 		{"worktree main", BranchKeep, "base branch", 0, 0},
 	} {
 		row, ok := rows[c.key]
@@ -147,6 +163,20 @@ func TestBranchesAuditClassifies(t *testing.T) {
 	for _, want := range []string{"UNIQUE", "#3 OPEN", "by class: KEEP ", "by location: remote "} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("table lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	// a cancelled task whose clone holds work that is nowhere else: clean would save it first, so it is not deletable
+	f.exec(t, `UPDATE tasks SET status='cancelled', updated='2020-01-01T00:00:00Z' WHERE id='T-0001'`)
+	zzWrite(t, filepath.Join(f.wt, "unsaved.txt"), "unsaved\n")
+	dirty, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range dirty.Rows {
+		if row.Location == "worktree" && row.Name == "factory/t-0001" &&
+			(row.Class != BranchKeep || !strings.Contains(row.Reason, "unsaved work")) {
+			t.Errorf("unsaved worktree: %s %q", row.Class, row.Reason)
 		}
 	}
 
