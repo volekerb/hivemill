@@ -90,7 +90,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 }
 
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
-// task and the owner-reserved config keys. The boss runs them only with the owner's words.
+// task, a project's gate command and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
 	switch args[0] {
 	case "resume":
@@ -103,6 +103,10 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 				return "requeue of the cancelled task " + strings.ToUpper(args[2])
 			}
 		}
+	case "project":
+		if len(args) > 2 && args[1] == "gate" {
+			return "project gate " + args[2]
+		}
 	case "config":
 		if len(args) >= 3 && hm.BossConfigReserved(args[1]) {
 			return "config " + args[1]
@@ -114,6 +118,7 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 var (
 	resumeWordsRe  = regexp.MustCompile(`(?i)\b(resume|unpause|restart|continue|start|go)\b`)
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
+	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
 )
 
 // ownerWordsFit says why the owner's words do not ask for this owner-only command ("" = they do): a quote must be the
@@ -127,6 +132,18 @@ func ownerWordsFit(args []string, words string) string {
 		ok = strings.Contains(strings.ToLower(words), "release")
 	case "task":
 		ok = requeueWordsRe.MatchString(words)
+	case "project":
+		// whole words: "investigate" asks for no gate, "app" is not in "happy", and since ids may hold '.', "app" is
+		// not in "app.web" (a sentence's closing period still ends the id)
+		// The id is cut out before looking for "gate", so "gate-svc" alone does not ask to change gate-svc's gate.
+		if len(args) >= 3 {
+			idRe := regexp.MustCompile(`(?i)(^|[^\w.-])` + regexp.QuoteMeta(args[2]) + `($|[^\w.-]|\.($|[^\w-]))`)
+			rest := words
+			for cut := idRe.ReplaceAllString(rest, " "); cut != rest; cut = idRe.ReplaceAllString(rest, " ") {
+				rest = cut // a match eats the separator after it, so ids side by side need another pass
+			}
+			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
+		}
 	case "config":
 		low := strings.ToLower(words)
 		ok = len(args) >= 3 && (strings.Contains(low, strings.ToLower(args[1])) || strings.Contains(low, strings.ToLower(args[2])))
@@ -134,7 +151,7 @@ func ownerWordsFit(args []string, words string) string {
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
@@ -173,6 +190,9 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 		}
 	}
 	cmd := strings.Join(args[:min(2, len(args))], " ")
+	if need != "" && args[0] == "project" {
+		cmd = strings.Join(args[:3], " ") // identify the project without copying shell payloads into alerts
+	}
 	_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})
 	if need != "" { // ask answer alerts by itself
 		if _, err := r.Alert("hivemill-boss-owner", fmt.Sprintf("boss ran `hivemill %s` on your words: %q", cmd, r.OwnerWords)); err != nil {

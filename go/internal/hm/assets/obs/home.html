@@ -34,12 +34,12 @@
 <section class="home-work" aria-labelledby="current-work-h">
 <div class="shh"><h2 id="current-work-h">Current work{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.TabQ "activity"}}#home-sections">Agent details</a></div>
 <dl class="work-counts"><div><dt>Working</dt><dd>{{.Counts.Working}}</dd></div><div><dt>In CI</dt><dd>{{.Counts.CI}}</dd></div><div><dt>To merge</dt><dd>{{.Counts.Merge}}</dd></div></dl>
-{{with $.HomePg}}{{with .Agents}}<dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}{{end}}{{end}}
+{{with $.HomePg}}{{with .Agents}}<dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl><p class="note">Boss: {{.BossWhy}}</p>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}{{end}}{{end}}
 </section>{{end}}{{end}}
 
 {{define "homeagents"}}{{with .HomePg}}{{with .Agents}}<section class="panel hagents" aria-labelledby="agents-h">
 <div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging{{with .Project}} in {{.}}{{end}}</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
-<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
+<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl><p class="note">Boss: {{.BossWhy}}</p>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
 {{if .Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Working and judging sessions"><table>
 <thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Machine</th><th scope="col" class="num">Time</th><th scope="col">Doing now</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><span class="chip">{{.Role}}</span></td><td>{{.Machine}}</td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}{{if .Href}}<span class="trace-link"><a href="{{.Href}}#steps">Prompts &amp; actions</a></span>{{end}}</td></tr>
