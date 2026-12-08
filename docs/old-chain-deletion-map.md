@@ -1,5 +1,7 @@
 # Old-chain deletion map
 
+**Status: done.** All steps are complete; step 7 (removing the roles and settings templates) was dropped by owner decision on 2026-12-01, so they are kept. The text below is the plan as written before the deletion.
+
 What depends on the old chain, and the order in which it can be deleted. This is a map, not a change: nothing here deletes a file. It answers one question for each unit of the old chain: what imports it, executes it or tests it, and which part of the kept set needs it.
 
 **Old chain** (to delete): the Python `bin/factory` CLI and tick, the Python web UI (`web/`), `scout/`, `skilleval/`, `retro/`, the Go port of the CLI (`go/cmd/factory`, `go/internal/cli`, `go/internal/tick`, `go/internal/factorytest/*` and the packages only they use), the `factory-*` systemd units, and the chat-agent files in `roles/`.

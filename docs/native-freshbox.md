@@ -77,9 +77,8 @@ GitHub checks and merge. Those require a separate controlled live task.
 During development, Mac and Linux tests cover refusal paths and orchestration
 with fixtures. A disposable Debian run installed real dependencies, deliberately
 timed out login, and verified account, process, home and scratch cleanup. An
-interactive authenticated success run has not yet been recorded. The Python
-fresh-box tool remains available until its remaining contract coverage is
-mapped and the replacement is approved for release validation.
+interactive authenticated success run has not yet been recorded. The old
+Python fresh-box tool is retired.
 
 ## Migration contract review
 
@@ -100,10 +99,7 @@ probe does not create GitHub work.
 | Token stdin, hidden prompt, redaction, private file | Native token reader, runuser clean environment, exact/generic redaction and results-file tests. Interactive output is not captured. |
 | Legacy role probe and live boss/director | Installed native planner-hook probes and planner/daemon/obs checks replace the removed roles. A live terminal is not evidence of a completed planning round. |
 | Legacy host-busy cap/load classification | Not copied: the native planner startup path does not use the legacy spawn gate. Native startup failures remain failures; they are not relabeled inconclusive. |
-| Existing legacy binary override | Not ported; the new account installs verified official dependencies through the native installer. Review this deliberate interface change before retiring the legacy command. |
+| Existing legacy binary override | Not ported; the new account installs verified official dependencies through the native installer. |
 | Legacy Python syntax and placeholder repository | Obsolete for the native executable; the default is the project's public repository. |
 
-Remaining before retiring the legacy tool: finish the per-test coverage review,
-record authenticated startup, and switch release validation documentation and
-callers to the native command. Keep live task-to-merge verification separate and
-required for the broader factory transition.
+Keep live task-to-merge verification separate: this tool does not cover it.

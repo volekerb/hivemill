@@ -40,7 +40,7 @@ Each happens at most once per state entry.
 
 - Runs ready to merge go in FIFO order by the time the judge gave its verdict.
 - **Merge train.** While main's push run for the previous runner merge is pending, up to `merge_train` (3) more merges may go out, as long as no two merges of the train change the same file. Nothing rides behind a merge whose file list could not be read, or on a main head whose push run was cancelled. The train empties when the push run of main's head is green. A pending head that is not a runner merge (someone else pushed) holds as before.
-- A red push run of any commit of the train stops it. With `auto_revert=on` the culprit is reverted; merges that rode the train after it do not block that revert, since they share no file with it. When an earlier merge's push run was cancelled and no green run follows it before the red one, nobody is auto-reverted: the red-main bisect task finds the culprit. A base commit with more workflow runs than the poll reads counts as pending when `tests.yml` is not among them. A merge confirmed by a later pass joins the train then.
+- A red push run of any commit of the train stops it. With `auto_revert=on` the culprit is reverted; merges that rode the train after it do not block that revert, since they share no file with it. When an earlier merge's push run was cancelled and no green run follows it before the red one, nobody is auto-reverted: the red-main bisect task finds the culprit. A base commit with more workflow runs than the poll reads counts as pending when `tests.yml` is not among them. A merge confirmed by a later pass joins the train then. `auto_revert` does not act today ([step 9](option-b-runner.md)).
 
 ## 5. Stale PRs
 
@@ -67,6 +67,8 @@ At most one GraphQL call per pass, plus the actions above and the disabled-workf
 Read-only measurement of how fast pull requests move through the pipeline: merges per day, open-to-merge time,
 PRs open too long, and the hours spent in each stage, split by org. Built for G-058 SC3/SC5 so every pipeline
 fix is judged by the same numbers.
+
+> The stage map and the Red main section below read event names that the removed old chain wrote. `hivemill` does not write most of them, so on a `hivemill` factory do not rely on the stage hours, review counts or red-main counts. Merges per day, open-to-merge time and the open PR lists come from GitHub and still hold.
 
 ```
 cd go && go run ./cmd/pr-flow --repo <owner>/<repo> [--since 72h] [--events <path>] [--json] [--red-main-all]
@@ -137,9 +139,9 @@ The last section of the text output and the `red_main` object of `--json` count 
 window (G-063 SC4: red-main events per day before and after the quarantine). Keys and lines are only ever added; the
 lines above the section and the other JSON keys are unchanged.
 
-Where it comes from: the tick hook `red_main_check` (in the factory CLI, flag `red_main_freeze`) writes the event
+Where the old events came from: the removed old chain wrote the event
 `red-main` (entity `redmain`, entity_id `<owner>/<name>`) once per failed `tests.yml` push run id on main, and
-`red-main-clear` when a green push run ends the window. The DB events table is exported to
+`red-main-clear` when a green push run ended the window. Its events table was exported to
 `$FACTORY_HOME/state/events.jsonl`, which is `--events`. `red-main-unknown` (a `gh` error) is not a red event and
 is ignored, like unknown and malformed lines.
 
@@ -170,11 +172,9 @@ Once a day, from the factory checkout:
 
 ```
 cd go && go run ./cmd/pr-flow --repo <owner>/<repo> --since 24h > /tmp/pr-flow.txt
-factory report --goal G-058 --to boss "PR flow <date>: <merged> merged, median <h> h, <n> open over 6 h" - < /tmp/pr-flow.txt
 ```
 
-Compare the merged count, the open-to-merge median and the `open over 6 h` count with the day before, and name
-the largest row of `stage hours` in the headline when it changed.
+Compare the merged count, the open-to-merge median and the `open over 6 h` count with the day before.
 
 ### Bounded base refreshes
 
