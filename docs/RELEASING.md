@@ -13,7 +13,7 @@ While the version is 0.x:
 
 Every 0.x tag is a GitHub pre-release; `GOTOOLCHAIN=local go run ./cmd/ci-changelog --prerelease 0.3.0`, run from `go/`, prints `true`.
 
-The `VERSION` file at the repo root holds the version of the last release PR (added by T-0792). `factory --version` prints it.
+The `VERSION` file at the repo root holds the version of the last release PR (added by T-0792). `hivemill --version` reports the executable's build version and revision; it does not read this file or the current checkout.
 
 ## Cadence
 
@@ -22,7 +22,7 @@ Releases are on demand: there is no fixed release train.
 A release happens in one of two cases:
 
 - the owner asks for one;
-- the boss proposes one because notable user-visible changes have landed. The director flags release candidates in its reports.
+- the boss proposes one because notable user-visible changes have landed. The planner prepares the release tasks.
 
 Patch releases for urgent fixes happen at any time.
 
@@ -36,7 +36,7 @@ A release candidate is a full 40-character SHA on origin/main (first-parent hist
 2. contains the release PR for that version;
 3. passes `go -C go run ./cmd/ci-release-check <sha>` with exit 0.
 
-Usage, run by the director from the factory checkout:
+Usage, run by the owner or an authorized operator from the factory checkout:
 
 ```
 go -C go run ./cmd/ci-release-check <sha> [--version X.Y.Z] [--repo OWNER/NAME]
@@ -71,16 +71,16 @@ Later merges to main do not invalidate the candidate: the tag points at the SHA.
 
 ## Release steps
 
-1. The director files the release PR task. The coder bumps `VERSION`, writes `ci/release-notes/<version>.md` from `ci/release-notes/TEMPLATE.md`, updates the CHANGELOG header constants in `go/internal/citools/changelog/changelog.go`, and runs `GOTOOLCHAIN=local go run ./cmd/ci-changelog --write --file ../CHANGELOG.md` from `go/`.
+1. The planner files the release PR task. The task session bumps `VERSION`, writes `ci/release-notes/<version>.md` from `ci/release-notes/TEMPLATE.md`, updates the CHANGELOG header constants in `go/internal/citools/changelog/changelog.go`, and runs `GOTOOLCHAIN=local go run ./cmd/ci-changelog --write --file ../CHANGELOG.md` from `go/`.
    The same PR pins the installer build (`hivemill-install`, see [Installer binaries](#installer-binaries)): the coder builds the three binaries, writes their sha256 into the `SHA_*` lines of `plugins/hivemill/scripts/install` and sets `VERSION` there to the release version. The release notes `### Upgrade` section names the previous release tag, the rollback target (v0.5.0 is the last release that carries the Python installer).
 2. The release PR goes through the normal review, QA and judge merge.
-3. The director runs `go -C go run ./cmd/ci-release-check <merge sha>`.
+3. The operator runs `go -C go run ./cmd/ci-release-check <merge sha>`.
    Or, from G-048 P5c: `go run ./cmd/ci-release-check <merge sha>` from `go/`.
 4. The boss sends the owner the exact commands the check printed.
 5. The owner pushes the tag (see the next section).
 6. `.github/workflows/release.yml` runs on the `v*` tag push, creates the GitHub release from the notes and attaches the `hivemill-install` binaries.
-7. The director checks the release page and tells the boss.
-8. The owner closes the released milestone and creates the next one, with the commands the director sends (see [ISSUES.md](ISSUES.md)).
+7. The operator checks the release page and tells the boss.
+8. The owner closes the released milestone and creates the next one, with the commands the operator sends (see [ISSUES.md](ISSUES.md)).
 
 ## Installer binaries
 
@@ -99,7 +99,7 @@ sha256sum ../dist/hivemill-install-*
 
 1. In the release PR, run the loop above and write the three hashes into `SHA_LINUX_AMD64`, `SHA_LINUX_ARM64` and `SHA_DARWIN_ARM64` of `plugins/hivemill/scripts/install`, and the version into its `VERSION` line. Between releases, retain the hashes of the last published assets; do not replace them with hashes of unpublished development builds. Run `HIVEMILL_VERIFY_RELEASE_PINS=1 go test ./cmd/hivemill-install -run TestShimPinsMatchReproducibleBuild` from `go/` when preparing the release. The release workflow independently enforces the comparison before uploading binaries.
 2. `release.yml` builds the same three binaries with the same flags, prints their sha256, fails if one differs from the value in the shim, and attaches them to the release as `hivemill-install-<os>-<arch>`.
-3. After the tag push, the director checks that the three assets are on the release page and that `sha256sum` of a downloaded asset equals the shim's value.
+3. After the tag push, the operator checks that the three assets are on the release page and that `sha256sum` of a downloaded asset equals the shim's value.
 
 Nothing in the shim trusts the download location: a different hash is a stop, whoever served the file.
 
@@ -121,7 +121,7 @@ Do not run `gh release create`: the tag push makes release.yml create the releas
 
 The fix lands on main through the normal PR flow. A release PR then bumps PATCH, and the same gate and the same owner tag step apply.
 
-Main is releasable at any time because unfinished features sit behind default-off flags. If main holds an unreleased change that is not behind a flag and must not ship, the director escalates to the boss. A branch from the previous tag is an owner decision, never a default.
+Main is releasable at any time because unfinished features sit behind default-off flags. If main holds an unreleased change that is not behind a flag and must not ship, the planner asks the boss to raise the issue with the owner. A branch from the previous tag is an owner decision, never a default.
 
 ## Feature flags
 
@@ -146,7 +146,7 @@ Users install and upgrade from the latest tag (`docs/SETUP.md`, T-0795). The G-0
 
 ## Publishing tools (Go ports, G-048 P5c)
 
-The other release-side scripts have Go ports; the Python scripts stay until stage P5e. Run them from `go/`; the flags, output and exit codes are the same.
+The release-side tools are Go commands; the Python implementations have been removed. Run them from `go/`.
 
 - Apply the public-repository metadata: from `go/`, `go run ./cmd/ci-publish-repo --repo OWNER/NAME [--apply]`. The default is a dry run that prints the `gh api` calls.
 - Export a ref as one commit and scan it: from `go/`, `go run ./cmd/ci-fresh-export --repo .. --out DIR --author "Name <email>"`.
