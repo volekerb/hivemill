@@ -7,7 +7,7 @@ import (
 )
 
 // T-2363: task sessions run the guard as coder (roles/hivemill/task.json.in). The bare wrapper name is allowed there;
-// a refusal of a call that holds it comes from another command in the same call.
+// when a call with an allowed build such as `heavy pnpm build` is refused, another command in the call is the cause.
 
 func heavyTaskProject(t *testing.T) string {
 	t.Helper()
@@ -39,8 +39,9 @@ func TestHeavyBuildChainRefusedForTheOtherCommand(t *testing.T) {
 	if want == nil {
 		t.Fatal("factory res: allowed")
 	}
-	got := Check("factory res; heavy pnpm build", cwd, "coder", false)
-	if got == nil || Explain(got) != Explain(want) {
-		t.Errorf("chained call: %v, want: %s", got, Explain(want))
+	for _, cmd := range []string{"factory res; heavy pnpm build", "heavy pnpm build; factory res"} {
+		if got := Check(cmd, cwd, "coder", false); got == nil || Explain(got) != Explain(want) {
+			t.Errorf("%q: %v, want: %s", cmd, got, Explain(want))
+		}
 	}
 }

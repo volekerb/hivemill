@@ -9,7 +9,7 @@ import (
 // T-2328: `heavy` is the build-slot wrapper on the worker PATH. The command it runs gets the same analysis as the
 // command nohup runs.
 
-var heavyRoles = []string{"worker", "task"}
+var heavyRoles = []string{"worker", "task", "coder"}
 
 func TestHeavyWrapperAllowsBuilds(t *testing.T) {
 	clearTermsEnv(t)
