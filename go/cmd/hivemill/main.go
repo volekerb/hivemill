@@ -101,7 +101,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
-		"obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
+		"obs --preview | obs [--listen HOST] [--port N] [--json] | obs --hub [--peers URL,URL] | obs pull --from HOST:PATH [--as NAME] | obs sources | " +
 		"otel export [--since D] [--endpoint URL] [--pulled] [--dry-run] | " +
 		"waste [--since 24h] [--json] [--alert]"
 	if len(args) > 0 && args[0] == "guard" && !isGuardExport(args) { // a hook: its arguments and stdin are the guard's, never a help request
@@ -145,6 +145,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "console": // sign-in for the obs console (console_cmd.go), owner only
 		return cmdConsole(args[1:], stdout, stderr)
 	case "obs": // a hub over the peers named on the command line: read-only, no runner, so no factory is needed here
+		for _, a := range args[1:] {
+			if a == "--preview" {
+				return cmdObsPreview(args[1:], stdout, stderr)
+			}
+		}
 		if hubWithoutRunner(args[1:]) {
 			return cmdObsHub(args[1:], nil, stdout, stderr)
 		}
