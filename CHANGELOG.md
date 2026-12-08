@@ -202,7 +202,7 @@ This is a pre-release, so interfaces may change before 1.0.
 
 **Flags.** None carry over. The Go opt-in switches of v0.5.0 are gone, and a `guard_impl` other than `go` is refused.
 
-**Steps.**
+**Steps.** The service commands are for Linux. On a Mac, remove the v0.5.0 launchd agents instead (`hivemill.up`, `hivemill.tick`, `hivemill.serve`, `hivemill.herdr-server`), and install from source as SETUP describes, not with step 5. If you used the v0.5.0 web page, a rollback needs `--with-serve` on its `install.sh`.
 
 1. Stop the v0.5.0 factory and keep it from starting at boot: `systemctl --user disable --now factory-tick.timer factory-up.service`, then `systemctl --user disable herdr-server.service`. Also disable `factory-serve.service` if you enabled it. Then close every terminal that still runs a v0.5.0 agent.
 2. Pin the old home to v0.5.0, which is the rollback target (the last release with the Python installer), because its live checkout fast-forwards to main by itself. These commands assume it is `~/factory`. First run `git -C ~/factory log origin/main..main` and back up anything it lists, because the next command resets `main`: `git -C ~/factory switch -C main v0.5.0`, then `git -C ~/factory branch --unset-upstream main`. A plain checkout of the tag is not enough: v0.5.0 switches back to main.
