@@ -1344,7 +1344,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		if failed != "" {
 			why += "; " + failed
 		} else if undecided {
-			why += "; the runner could not read what decides a PR-text-only fix (the worktree, the task, the PR or its mirror)"
+			why += "; the runner could not decide on a PR-text-only fix (a read of the worktree, the task, the PR or its " +
+				"mirror failed, or the public-text check of the commits did; see the runner log)"
 		}
 		r.failUnlessRescued(run, why)
 		return
@@ -1356,7 +1357,7 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	case failed != "":
 		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
 	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
-		nudge = "You stopped, but the runner could not yet read whether only the PR title or body changed. If that " +
+		nudge = "You stopped, but the runner could not yet decide whether only the PR title or body changed. If that " +
 			"was your whole fix, stop again; otherwise continue your role steps: commit, write the .hivemill files, push and stop."
 	}
 	if r.Prompt(run.Agent, nudge) == nil {

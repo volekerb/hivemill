@@ -36,8 +36,10 @@ func (p place) treeDigest(dir string) (digest string, ok bool) {
 	}
 	blobs := ""
 	if len(untracked) > 0 {
+		// a file git cannot hash (a dangling symlink, a nested checkout, a list too long) leaves the names only: the
+		// same worktree must keep one digest, not stay undecided for good
 		if rc, blobs, _ = p.git(dir, append([]string{"hash-object", "--"}, untracked...)...); rc != 0 {
-			return "", false
+			blobs = "names only"
 		}
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(status+"\x00"+diff+"\x00"+blobs))), true
@@ -59,7 +61,7 @@ func rejudgeable(run *Run, head string) bool {
 // the new text (Problems empty = pass). It is nil when anything else holds: the session wrote findings or blocked.md,
 // the head or the files changed since the REJECT (untracked ones count), the task text changed, the PR is not open on
 // the rejected head, or its title and body are the ones the judge rejected (the same submission never gets a second
-// verdict). undecided: what decides it could not be read (the worktree, the task, the PR or the mirror); a later stop or
+// verdict). undecided: what decides it could not be read (the worktree, the task, the PR or the mirror), or the commits fail the public-text check that passed at the gate; a later stop or
 // pass decides it.
 func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 	g := run.LastGate

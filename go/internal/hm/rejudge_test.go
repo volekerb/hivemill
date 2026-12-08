@@ -278,7 +278,7 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 		}
 		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
 		f.r.idleWatch(f.run, []Terminal{{Name: f.run.Agent, Status: "idle"}})
-		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "could not yet read") || strings.Contains(f.prompts[1], "make no commit") {
+		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "could not yet decide") || strings.Contains(f.prompts[1], "make no commit") {
 			t.Fatalf("a failed read was not undecided: %s (%s) %v", f.run.State, f.run.FailReason, f.prompts)
 		}
 	})
