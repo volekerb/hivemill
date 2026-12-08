@@ -320,10 +320,28 @@ func (r *Runner) fetchHeads(repo string, heads map[string]string) error {
 	slices.Sort(missing)
 	args := []string{"fetch", "--quiet", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-auto-maintenance",
 		"--no-recurse-submodules", "--refmap=", "origin"}
-	if rc, _, errs := r.Tools.Git(repo, append(args, missing...)...); rc != 0 {
-		return fmt.Errorf("git fetch: %s", firstLine(errs))
+	for try := 0; ; try++ {
+		rc, _, errs := r.Tools.Git(repo, append(args, missing...)...)
+		if rc == 0 || len(missing) == 0 {
+			return nil
+		}
+		if try == 2 {
+			return fmt.Errorf("git fetch: %s", firstLine(errs))
+		}
+		// a branch deleted on origin since the listing fails the whole fetch: fetch again the ones still there; the
+		// row of a gone branch keeps its listed head, which then cannot be compared and is never deletable
+		rc, out, lerrs := r.Tools.Git(repo, "ls-remote", "--heads", "origin")
+		if rc != 0 {
+			return fmt.Errorf("git ls-remote: %s", firstLine(lerrs))
+		}
+		still := map[string]bool{}
+		for _, line := range strings.Split(out, "\n") {
+			if f := strings.Fields(line); len(f) == 2 {
+				still[f[1]] = true
+			}
+		}
+		missing = slices.DeleteFunc(missing, func(ref string) bool { return !still[ref] })
 	}
-	return nil
 }
 
 // auditWorktrees lists the repository's worktrees and the runner's clones of the project's tasks. A worktree that

@@ -253,3 +253,31 @@ func TestBranchesAuditReadOnly(t *testing.T) {
 		t.Errorf("the audit changed refs:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
+
+// a branch deleted on origin after the listing must not fail the audit, and is never deletable
+func TestBranchesAuditBranchGone(t *testing.T) {
+	f := newBranchesFix(t)
+	git, gone := f.r.Tools.Git, false
+	f.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if len(args) > 0 && args[0] == "fetch" && !gone {
+			gone = true
+			zzGit(t, f.origin, "update-ref", "-d", "refs/heads/hm/no-pr")
+		}
+		return git(repo, args...)
+	}
+	got, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gone {
+		t.Fatal("the audit fetched nothing")
+	}
+	for _, row := range got.Rows {
+		if row.Name == "hm/no-pr" && (row.Class != BranchOwner || row.Unique != -1) {
+			t.Errorf("gone branch: %s %q unique %d", row.Class, row.Reason, row.Unique)
+		}
+		if row.Name == "pr/open" && row.Unique != 1 {
+			t.Errorf("a branch still there was not fetched: unique %d %q", row.Unique, row.Reason)
+		}
+	}
+}
