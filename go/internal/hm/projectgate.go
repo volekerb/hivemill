@@ -68,16 +68,37 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 	return cmd, time.Duration(secs) * time.Second, nil
 }
 
+// MaySetProjectGate is SetProjectGate's refusals that need no DB: the caller and an empty command. `hivemill project
+// gate` asks it before the dry run, so a refused caller never runs the proposed command.
+func (r *Runner) MaySetProjectGate(cmd string) error {
+	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return fmt.Errorf("%w: empty gate: a project's gate is replaced, never removed", ErrRefused)
+	}
+	return nil
+}
+
+// DryRunProjectGate runs a proposed gate command in dir the way the gate runs gate_cmd: bash, the environment without
+// Claude or GitHub tokens, and the project's gate timeout. It returns the exit code and the whole output; the output
+// is also written to gate-cmd.log in logdir.
+func (r *Runner) DryRunProjectGate(project, dir, cmd, logdir string) (int, string) {
+	_, limit, _ := r.readProjectGate(project)
+	if limit <= 0 {
+		limit = time.Hour
+	}
+	rc, text, _ := r.execProjectGate(dir, cmd, limit, logdir)
+	return rc, text
+}
+
 // SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with
 // the old and new value. The gate is a merge key: an agent needs the owner's words. An empty gate is refused, so a
 // ci_gate none project never loses its only CI. prGate reports that PR heads of a ci_gate none
 // project run pr_gate_cmd instead of the new value.
 func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
-	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
-		return false, fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
-	}
-	if strings.TrimSpace(cmd) == "" {
-		return false, fmt.Errorf("%w: empty gate: a project's gate is replaced, never removed", ErrRefused)
+	if err := r.MaySetProjectGate(cmd); err != nil {
+		return false, err
 	}
 	s, err := r.sq()
 	if err != nil {

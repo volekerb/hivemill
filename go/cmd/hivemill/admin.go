@@ -164,11 +164,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project gate ID --gate CMD... | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... [--no-check] | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
-		"project gate ID --gate CMD [--gate CMD]... | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
+		"project gate ID --gate CMD [--gate CMD]... [--no-check] | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -191,6 +191,7 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fs := newFlags("project gate", stderr)
 		var gates multi
 		fs.Var(&gates, "gate", "local gate command (repeat for more; they run in order, joined with &&)")
+		noCheck := fs.Bool("no-check", false, "bypass: set the gate without the dry run on a fresh clone of the base branch (not for the planner or task sessions)")
 		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, usage)
 			return 2
@@ -199,6 +200,21 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		cmd := gates.String()
 		if slices.ContainsFunc(gates, func(g string) bool { return strings.TrimSpace(g) == "" }) {
 			cmd = ""
+		}
+		if err := r.MaySetProjectGate(cmd); err != nil {
+			return fail(stderr, err)
+		}
+		if *noCheck && noCheckRefused(r) {
+			return fail(stderr, fmt.Errorf("%w: --no-check is not for %s: the gate command must pass its dry run", hm.ErrRefused, r.Env.Actor))
+		}
+		if !*noCheck {
+			ok, err := gateDryRun(r, s, args[1], cmd, stdout)
+			if err != nil {
+				return fail(stderr, err)
+			}
+			if !ok {
+				return fail(stderr, fmt.Errorf("%w: the gate command failed its dry run on a fresh clone; the gate of %s is unchanged", hm.ErrRefused, args[1]))
+			}
 		}
 		prGate, err := r.SetProjectGate(args[1], cmd)
 		if err != nil {

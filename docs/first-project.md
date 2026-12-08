@@ -87,6 +87,8 @@ Registration does not add the ID to the enabled `projects` configuration. Leave
 the new project off while preparing its first task. If the ID already exists,
 inspect its recorded values; do not assume that `project add` updated it. To change
 only the gate of an existing project, use `hivemill project gate ID --gate CMD`.
+It first runs the command in a fresh clone of the base branch and refuses one that
+fails there; `--no-check` skips that check.
 
 ## File the first goal and task
 
