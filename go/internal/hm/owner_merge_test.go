@@ -23,7 +23,6 @@ func bossMerge(c *carryFixture) (*Run, error) {
 }
 
 func TestBossMerge(t *testing.T) {
-	t.Parallel()
 	merged := func(t *testing.T, c *carryFixture, run *Run, head string) {
 		t.Helper()
 		if run.State != Merged || len(c.merges) != 1 || run.Unattended {
@@ -51,7 +50,6 @@ func TestBossMerge(t *testing.T) {
 	}
 
 	t.Run("T3 limit hold merges", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		run, err := bossMerge(c)
 		if err != nil {
@@ -60,7 +58,6 @@ func TestBossMerge(t *testing.T) {
 		merged(t, c, run, c.approved)
 	})
 	t.Run("judge HOLD merges", func(t *testing.T) {
-		t.Parallel()
 		f := newT3(t, t3Clean)
 		f.run.State, f.run.JudgeHead, f.run.MergeHold = Held, f.run.Head, "judge HOLD: check the error text"
 		f.run.Dispatched = time.Now().Add(-time.Hour).Format(time.RFC3339)
@@ -77,7 +74,6 @@ func TestBossMerge(t *testing.T) {
 		merged(t, c, run, c.approved)
 	})
 	t.Run("approved behind run is refreshed and merged without a new ask", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		c.mainCommit(t, "zz-main.md", "main moved\n")
 		run, err := bossMerge(c)
@@ -96,7 +92,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a hold the owner has not seen takes a second command", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t) // as an older runner left it: failed on the tier, the limits never asked
 		c.run.State, c.run.FailReason, c.run.MergeHold = Failed, "merge blocked: tier T3 is above "+MaxMechTier+"; the owner merges", ""
 		putRuns(t, c.s, c.run)
@@ -124,7 +119,6 @@ func TestBossMerge(t *testing.T) {
 		merged(t, c, run, c.approved)
 	})
 	t.Run("refresh limit hold of a passed T3 run merges at once", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		c.run.MergeHold = "refresh limit reached (4 successful refreshes); the owner merges"
 		putRuns(t, c.s, c.run)
@@ -148,7 +142,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("merge confirmed by a later pass keeps the owner's words", func(t *testing.T) {
-		t.Parallel()
 		for name, car := range map[string]*trainCar{"runner": {}, "another hand": nil} {
 			c := newLimitHold(t)
 			c.run.State, c.run.OwnerMerge, c.run.Car = Merging, "approved, merge it", car
@@ -164,7 +157,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a changed task drops the owner's words", func(t *testing.T) {
-		t.Parallel()
 		f := gatedOn(t, Merging)
 		f.run.OwnerMerge = "approved, merge it"
 		if err := f.s.UpdateTask(f.run.Task, map[string]any{"acceptance": twoCriteria}); err != nil {
@@ -176,7 +168,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a message older than the hold refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -187,7 +178,6 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "newer than the owner's message")
 	})
 	t.Run("an earlier question does not date a later hold", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -201,7 +191,6 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "newer than the owner's message")
 	})
 	t.Run("a hold not asked about yet takes a new message", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -214,7 +203,6 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "has not been asked")
 	})
 	t.Run("a spent message answers no other question", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -238,7 +226,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a message naming two questions answers each", func(t *testing.T) {
-		t.Parallel()
 		now := time.Now()
 		q := Ask{ID: 13, Task: "T-9", Asked: now.Add(-time.Minute).Format(time.RFC3339)}
 		for text, want := range map[string]bool{
@@ -254,7 +241,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("approved for another question merges nothing", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -276,7 +262,6 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "already used")
 	})
 	t.Run("an old failed tier hold keeps its question", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -292,7 +277,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("a message typed after the words were checked refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {
 			t.Fatal(err)
@@ -307,7 +291,6 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "typed again")
 	})
 	t.Run("DIRTY PR refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		c.mainCommit(t, "go/internal/guard/zz_test.go", "package guard\n\n// main changed the file the PR deletes\n")
 		_, err := bossMerge(c)
@@ -317,7 +300,6 @@ func TestBossMerge(t *testing.T) {
 		}
 	})
 	t.Run("head mismatch refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		c.write(t, "zz-new.md", "pushed after the hold\n")
 		sh(t, c.run.Worktree, "add", "-A")
@@ -327,14 +309,12 @@ func TestBossMerge(t *testing.T) {
 		refused(t, c, err, "head mismatch")
 	})
 	t.Run("red CI refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		c.ci = "FAILURE"
 		_, err := bossMerge(c)
 		refused(t, c, err, "not merged")
 	})
 	t.Run("frozen repo refused", func(t *testing.T) {
-		t.Parallel()
 		c := newLimitHold(t)
 		if err := c.s.SetFactoryCfg("frozen_repos", c.run.Repo); err != nil {
 			t.Fatal(err)
