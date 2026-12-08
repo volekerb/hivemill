@@ -13,7 +13,7 @@ import (
 // NowTop is the Overview's status header and the rows of its first two tabs.
 type NowTop struct {
 	Lead       string        // one sentence: what waits for the owner and how much is in progress
-	Needs      int           // what waits for the owner
+	Needs      int           // what waits for the owner, before any cut (ownerWaiting)
 	Counts     SummaryCounts // runs per stage
 	Planner    string        // "on, woke 3m ago", "off" or "session lost"
 	PlannerBad bool          // the planner is off or lost
@@ -154,20 +154,17 @@ func nowTop(sum *Summary, project string) *NowTop {
 		c, spent, mergedToday = sc.Counts, sc.TodayUSD, sc.Merged.Today
 	}
 	t := &NowTop{Counts: c, Spent: spent, Project: project}
-	for _, n := range sum.NeedsYou {
-		if project != "" && n.Project != "" && or(n.Project, NoProject) != project {
-			continue
-		}
-		if n.Act {
+	for _, n := range sum.waitingRows() { // cut after the project filter, so a narrowed page still lists its own
+		if n.Act && needInProject(n, project) && len(t.Acts) < maxNeeds {
 			t.Acts = append(t.Acts, n)
-		} else {
+		}
+	}
+	for _, n := range sum.NeedsYou {
+		if !n.Act && needInProject(n, project) {
 			t.Look = append(t.Look, n)
 		}
 	}
-	t.Needs = len(t.Acts)
-	if project == "" && sum.NeedsCount > t.Needs {
-		t.Needs = sum.NeedsCount
-	}
+	t.Needs = sum.waiting(project)
 	switch t.Needs {
 	case 0:
 		t.Lead = "Nothing waits for you"
