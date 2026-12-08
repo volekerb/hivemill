@@ -54,6 +54,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [releases/v0.6.0-canary.md](releases/v0.6.0-canary.md): a readiness-flow canary for one installed runner commit.
 - [releases/v0.6.0-canary-2.md](releases/v0.6.0-canary-2.md): the full-flow canary for the runtime deployed at 2026-12-08T00:33:35Z.
 - [releases/v0.6.0-canary-3.md](releases/v0.6.0-canary-3.md): the full-flow canary for the runtime deployed at 2026-12-08T01:12:13Z.
+- [releases/v0.6.0-final-canary.md](releases/v0.6.0-final-canary.md): the final readiness-flow canary for one installed runner commit.
 - [releases/v0.6.0-test-time.md](releases/v0.6.0-test-time.md): CI job time of v0.5.0 and main, and what v0.6.0 still lacks.
 - [releases/v0.6.0-docs-audit.md](releases/v0.6.0-docs-audit.md): which architecture, role, runner, guard and CLI pages were checked against main.
 - [releases/v0.6.0-validation.md](releases/v0.6.0-validation.md): the docs and site refresh checked against main, with the gaps that remain.
