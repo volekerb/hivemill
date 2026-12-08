@@ -42,6 +42,7 @@ func TestInstallWrapper(t *testing.T) {
 				write(filepath.Join(root, "go/go.mod"), "module example.test/installer\n")
 			}
 			goStub := `#!/bin/sh
+[ "$1" = version ] && { echo 'go version go1.27.0 linux/amd64'; exit 0; }
 [ "$GOWORK" = off ] && [ -z "$GOFLAGS" ] || exit 92
 [ "$1" = build ] && [ "$2" = -buildvcs=false ] && [ "$3" = -o ] && [ "$5" = ./cmd/hivemill-install ] || exit 93
 cat > "$4" <<'BIN'
@@ -53,11 +54,11 @@ BIN
 chmod 700 "$4"
 `
 			if mode == "build-fails" {
-				goStub = "#!/bin/sh\nexit 23\n"
+				goStub = "#!/bin/sh\n[ \"$1\" = version ] && { echo 'go version go1.27.0 linux/amd64'; exit 0; }\nexit 23\n"
 			}
 			write(filepath.Join(bin, "go"), goStub)
 			cmd := exec.Command("/bin/sh", entry, "one argument", "--check")
-			cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "TMPDIR="+tmp, "GOWORK=invalid", "GOFLAGS=-invalid")
+			cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "HOME="+root, "HIVEMILL_GO=", "TMPDIR="+tmp, "GOWORK=invalid", "GOFLAGS=-invalid")
 			out, err := cmd.CombinedOutput()
 			want := 17
 			if mode == "packaged" {

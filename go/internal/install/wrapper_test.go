@@ -33,6 +33,18 @@ func wrapperSource(t *testing.T) []byte {
 	return data
 }
 
+// isolatedWrapper redirects only system-wide Go candidates into the fixture.
+// This keeps fallback and missing-tool tests independent of the host installation;
+// wrapperSource still verifies the shipped script and its checked-in fixture match.
+func isolatedWrapper(t *testing.T, root string) []byte {
+	t.Helper()
+	src := string(wrapperSource(t))
+	for i, candidate := range goFallbacks {
+		src = strings.ReplaceAll(src, candidate, filepath.Join(root, "system-go", fmt.Sprint(i), "go"))
+	}
+	return []byte(src)
+}
+
 func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 	for _, route := range []string{"packaged", "source", "build failure", "missing Go"} {
 		for _, code := range []int{0, 1, 2, 3, 4} {
@@ -48,7 +60,7 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 					mustMkdir(t, dir)
 				}
 				wrapper := filepath.Join(scripts, "install.sh")
-				if err := os.WriteFile(wrapper, wrapperSource(t), 0755); err != nil {
+				if err := os.WriteFile(wrapper, isolatedWrapper(t, root), 0755); err != nil {
 					t.Fatal(err)
 				}
 				asset := filepath.Join(root, "asset")
@@ -73,6 +85,7 @@ func TestInstallerWrapperRoutesArgumentsAndFailures(t *testing.T) {
 				if route != "missing Go" {
 					fakeGo := `#!/bin/sh
 [ "$GOWORK" = off ] && [ -z "$GOFLAGS" ] || exit 91
+[ "$1" = version ] && { echo "go version go1.27.0 linux/amd64"; exit 0; }
 [ "$1" = build ] && [ "$2" = -buildvcs=false ] && [ "$3" = -o ] && [ "$5" = ./cmd/hivemill-install ] || exit 92
 pwd > "$BUILD_LOG"
 umask >> "$BUILD_LOG"
@@ -93,7 +106,7 @@ chmod 700 "$4"
 				cmd := exec.CommandContext(ctx, wrapper, "--yes", "--ref", "v1 2", "", "*")
 				cmd.Dir = root
 				log := filepath.Join(root, "build-log")
-				cmd.Env = []string{"PATH=" + tools, "TMPDIR=" + scratch, "ASSET=" + asset, fmt.Sprintf("ASSET_RC=%d", code), fmt.Sprintf("BUILD_RC=%d", buildRC), "BUILD_LOG=" + log, "GOWORK=untrusted", "GOFLAGS=untrusted"}
+				cmd.Env = []string{"PATH=" + tools, "HOME=" + filepath.Join(root, "home"), "TMPDIR=" + scratch, "ASSET=" + asset, fmt.Sprintf("ASSET_RC=%d", code), fmt.Sprintf("BUILD_RC=%d", buildRC), "BUILD_LOG=" + log, "GOWORK=untrusted", "GOFLAGS=untrusted"}
 				var out, errs bytes.Buffer
 				cmd.Stdout = &out
 				cmd.Stderr = &errs
@@ -138,7 +151,7 @@ chmod 700 "$4"
 				} else if !os.IsNotExist(err) {
 					t.Fatal("unexpected Go build", err)
 				}
-				if route == "missing Go" && !strings.Contains(errs.String(), "needs Go on PATH") {
+				if route == "missing Go" && !strings.Contains(errs.String(), "go not found") {
 					t.Fatal("missing actionable Go diagnostic")
 				}
 			})

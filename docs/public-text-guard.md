@@ -54,10 +54,6 @@ skipped, because random bytes can match an owner term by chance. Its text-bearin
 metadata chunks. The decision comes from the content, never the extension; anything malformed, unknown or not an image
 is scanned as text, as before. Hits name the path and the part, never the term.
 
-Legacy Python importable API (still used by `bin/factory_cli.py`): `check_text(text, terms)` and `check_ref(name, terms)`
-return `[(pattern_id, masked)]`; `check_push(repo, base, head, terms, allowlist=None)` returns
-`[(pattern_id, location, masked)]`; `load_terms_or_fail(env, config_path)` returns the terms or raises `NoTermsError`.
-
 ## Fail-closed rule
 
 Owner terms (owner name, handle, host names, private project names, real email) come only from the terms file

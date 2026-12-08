@@ -192,6 +192,10 @@ func (r *Runner) PickMachine() Placement {
 			}
 			c = cand{name: localMachine, load: r.cachedLoad(localMachine, LocalLoad())}
 		} else {
+			if line := r.failedCredentialCheck(m); line != "" {
+				pl.Skipped = append(pl.Skipped, m+": worker credential check failed: "+line)
+				continue
+			}
 			load, why := r.eligibleFor(m, floor)
 			if why != "" {
 				pl.Skipped = append(pl.Skipped, m+": "+why)

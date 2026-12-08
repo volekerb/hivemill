@@ -34,6 +34,8 @@ type Run struct {
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
+	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`
+	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
 	Task, Goal, Project, Repo, Base, Worktree, Branch, Agent  string
 	Continues                                                 string // lower-case id of the re-filed task whose branch it pushes
 	Judges                                                    []string
@@ -92,6 +94,9 @@ type Run struct {
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
+	NotStarted        string `json:",omitempty"` // why no session started (a failed credential check): the run is requeued
+	PriorFail         string `json:",omitempty"` // the failure this run retries, kept for the brief if it does not start
+	Unsent            string `json:",omitempty"` // a resume message no session got: the brief of the run after a NotStarted one carries it
 }
 
 // Session is one Claude session of a run (task, judge).
