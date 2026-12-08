@@ -54,7 +54,7 @@
       "Bash(docker:*)"
     ],
     "allow": [
-      "Bash(factory:*)",
+      "Bash(hivemill:*)",
       "Bash(gh api:*)"
     ]
   },

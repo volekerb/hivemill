@@ -1,10 +1,10 @@
 # Roles
 
-`roles/`, `roles/plugins` and the skills are kept so people can try the old chat-agent roles. They are unsupported: the runner uses only `roles/hivemill/` and the guard hook, the Python CLI those files call has been removed, and some of them link to pages that are gone (git history has them).
+`roles/`, `roles/plugins` and the skills are kept so people can try the old chat-agent roles. They are unsupported: the runner uses only `roles/hivemill/` and the guard hook, the Python CLI they originally called has been removed, and some of them link to pages that are gone (git history has them).
 
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written as `factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps every call form they use to hivemill. It is the source for rewriting those files.
 
 How to read it:
 
@@ -111,4 +111,23 @@ How to read it:
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
 | `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the removed Python CLI's files in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. The permission patterns in `roles/settings/` are already converted (next section).
+
+### Permission rules in roles/settings/
+
+The rules in `roles/settings/*.json.in` now name hivemill. Each old rule became the rule for its row above, with the same scope: `Bash(factory:*)` became `Bash(hivemill:*)` (the whole CLI; its role check limits the worker roles, but it lets a `director` run every command, so the director's ask rules below stand in for the owner caps), and an exact rule stays exact. Deny and ask rules were never dropped, only renamed or made stricter:
+
+- The deny rules of `researcher` and `staff-engineer` for `factory judge:*`, `factory spawn:*` and `factory config:*` became `Bash(hivemill judge:*)`, `Bash(hivemill merge:*)`, `Bash(hivemill run:*)`, `Bash(hivemill task retry:*)`, `Bash(hivemill planner start:*)`, `Bash(hivemill boss start:*)` and `Bash(hivemill config:*)`. Because hivemill starts work in more ways than one spawn command, `Bash(hivemill daemon:*)`, `Bash(hivemill eval:*)`, `Bash(hivemill release:*)` and `Bash(hivemill redmain:*)` are denied too, as are `task requeue`, `task add`, `gate retry`, `resume`, `planner wake`, `release-run` and a leading `--owner-words` flag. The CLI takes `--owner-words` from any position, so a later one is stopped only by the CLI's own owner-words check.
+- The `director` ask rules for `--gate-cmd`, `--gate-count-cmd` and `--gate-c` became one `Bash(hivemill project * --gate*)`, which matches all three. `--rep*` stays, and `Bash(hivemill project * --path*)` asks too, since `--path` now names the folder that `--repo` used to. hivemill's flags also take one dash (`-gate`), so `Bash(hivemill project * -gate*)`, `Bash(hivemill project add *)`, `Bash(hivemill project gate:*)` and `Bash(hivemill project profile *)` ask as well (`profile` sets the release command and tier rules). `Bash(hivemill config * *)` asks before any setting changes, since the broad allow would otherwise let a director set owner limits such as `max_concurrent`; reading with `hivemill config` or `config KEY` is still allowed. The owner-level commands `resume`, `drain` (but not `drain --status`), `merge`, `restore`, `release` and `release-run`, `daemon`, `redmain`, `boss`, `planner`, `run repair`, `backup`, `eval`, `task requeue`, `ask answer|withdraw`, `otel`, `digest --send`, `obs --listen`, `upstream add`, status changes through `task update --status`, `task add --kind` (a release kind runs release_cmd), the whole-queue passes `run` and `run --project` and a leading `--owner-words` flag ask too.
+
+`hivemill clean` and `hivemill run status` are refused for a `cleaner` session by the CLI's own role check, so the `cleaner` rules for them only matter if that role is given those commands. The cleaner's auto-mode text no longer covers deleting `/tmp/claude-<uid>/` scratchpads, since no command it may run lists every live session.
+
+These allow rules were removed, because their row says not supported in hivemill:
+
+| Role | Removed allow rules |
+|---|---|
+| `cleaner` | `factory clean --remote-branch factory/*`, `factory agents`, `factory agents *`, `factory done *` |
+| `judge` | `factory judge * --merge *`, `factory judge * --reject *`, `factory done *`, `factory gate show *` |
+| `director` | `factory spawn cleaner`, `factory spawn cleaner *`, `factory spawn pm\|qa\|reviewer\|judge *`, `factory project update * --gh *`, `factory config KEY *` for the 14 tuning keys (`nudge_cooldown_s` to `recycle_context_tokens`), `factory reap-agent *`, `factory task note *`, `factory task reopen *`, `factory relaunch *`, `factory dequeue *`, `factory unblock *`, `factory team *`, `factory goal signoff *`, `factory clean --remote-branch factory/*`, `factory judge * --record-merged *`, `factory res`, `factory agents`, `factory agents *`, `factory scorecard *` |
+
+The `director` rule `factory spawn coder *` became `Bash(hivemill run T-*)` and `Bash(hivemill task retry *)`, `factory msg *` became `Bash(hivemill ask add *)`, and `factory task ready *` became `Bash(hivemill task list --startable)`. `factory eval *` is covered by the broad allow but asks first (`Bash(hivemill eval *)`), since an eval starts sessions.

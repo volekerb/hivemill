@@ -68,7 +68,7 @@ func TestResearcherRoleRenderedSettings(t *testing.T) {
 	if live == "" {
 		t.Fatal("rendered live bin edit deny missing")
 	}
-	for _, need := range []string{"Edit(" + live + "**)", "NotebookEdit", "Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr merge:*)", "Bash(factory spawn:*)", "Bash(factory judge:*)", "Bash(sqlite3:*)", "Bash(docker:*)", "Bash(gh issue create:*)", "Bash(gh api --method:*)"} {
+	for _, need := range []string{"Edit(" + live + "**)", "NotebookEdit", "Bash(git push:*)", "Bash(git commit:*)", "Bash(gh pr merge:*)", "Bash(hivemill run:*)", "Bash(hivemill judge:*)", "Bash(sqlite3:*)", "Bash(docker:*)", "Bash(gh issue create:*)", "Bash(gh api --method:*)"} {
 		if !slices.Contains(deny, need) {
 			t.Errorf("missing deny %s", need)
 		}
