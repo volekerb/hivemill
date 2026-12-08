@@ -43,7 +43,7 @@ func TestReviewWorkflowSourceContracts(t *testing.T) {
 
 func TestReviewWorkflowGuidanceContracts(t *testing.T) {
 	skill := roleAsset(t, "roles/plugins/reviewer/reviewer-skills/skills/multi-angle-review/SKILL.md")
-	requirePluginText(t, skill, "roles/hooks/", "roles/settings/", "ci/", ".github/", "> 500", `Workflow(name="reviewer-skills:multi-angle-review"`, "write your own `factory verdict", "do not run the workflow", "never a bare string")
+	requirePluginText(t, skill, "roles/hooks/", "roles/settings/", "ci/", ".github/", "> 500", `Workflow(name="reviewer-skills:multi-angle-review"`, "write your own verdict (not supported in hivemill", "do not run the workflow", "never a bare string")
 	for _, m := range regexp.MustCompile(`args\s*=\s*(\S)`).FindAllStringSubmatch(skill, -1) {
 		if m[1] != "{" {
 			t.Error("workflow arguments must be objects")
