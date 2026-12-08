@@ -403,3 +403,38 @@ func TestRequiredChecksUseWorkerDeadline(t *testing.T) {
 		t.Fatalf("worker timeout became success: checks=%d runs=%+v", checks, got)
 	}
 }
+
+func TestMergeCannotSkipNewRequiredCheck(t *testing.T) {
+	f := gatedOn(t, Merging)
+	f.run.TierApproved = f.run.Head
+	if err := f.r.SetProjectChecks(f.run.Project, []string{"make newly-required-build"}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Merge(f.run)
+	if len(f.merges) != 0 {
+		t.Fatalf("merged without executing the current required check: %v", f.merges)
+	}
+}
+
+func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
+	for _, current := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stale head", true: "current head"}[current], func(t *testing.T) {
+			f := gatedOn(t, Merging)
+			f.run.TierApproved = f.run.Head
+			command := "make required-build"
+			if err := f.r.SetProjectChecks(f.run.Project, []string{command}); err != nil {
+				t.Fatal(err)
+			}
+			head := strings.Repeat("b", 40)
+			if current {
+				head = f.run.Head
+			}
+			passed := true
+			f.run.LastGate.Required = []RequiredRun{{Cmd: command, Head: head, OK: &passed, RC: 0}}
+			f.r.Merge(f.run)
+			if (len(f.merges) == 1) != current {
+				t.Fatalf("current=%v merges=%v hold=%s", current, f.merges, f.run.MergeHold)
+			}
+		})
+	}
+}

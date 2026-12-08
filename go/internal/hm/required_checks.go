@@ -279,6 +279,38 @@ func (r *Runner) judgeRequiredChecks(run *Run) error {
 	return nil
 }
 
+// blockMissingRequiredChecks protects the final merge as well as the initial judge.
+// A clean base refresh may carry a verdict, but cannot carry required-command results
+// to a different head. Configuration changes after judging also need fresh evidence.
+func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
+	checks, _, err := r.RequiredChecks(run)
+	if err != nil {
+		run.MergeHold = "required checks unreadable: " + err.Error()
+		return true
+	}
+	var records []RequiredRun
+	if run.LastGate != nil {
+		records = run.LastGate.Required
+	}
+	problems := requiredProblems(checks, records, head)
+	if len(problems) == 0 {
+		return false
+	}
+	why := "required checks before merge: " + strings.Join(problems, "; ")
+	if approval := run.HeldApproval; approval != nil {
+		r.reholdApproved(run, head, approval, why)
+		return true
+	}
+	if run.OwnerMerge != "" || run.TierApproved != "" || run.Agent == "" {
+		r.gateHold(run, why)
+		return true
+	}
+	run.Head, run.JudgeHead, run.LastGate = head, "", nil
+	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, why))
+	r.resume(run, "The current PR head needs passing required-command records before merge. Fetch and fast-forward your branch to its remote head, then run the gate again; do not make an empty code change to force a retry. "+why+". "+pushAndStop)
+	return true
+}
+
 // requiredSection is the judge packet's list of the required checks and the factory's run of each on the head.
 func (r *Runner) requiredSection(run *Run, g *GateRecord) string {
 	var b strings.Builder
