@@ -24,6 +24,20 @@ func TestHeavyWrapperAllowsBuilds(t *testing.T) {
 	}
 }
 
+// T-2361: the bare name is the spelling task sessions are told to type; allowing it opens nothing else.
+func TestHeavyBareNameAllowedUnrelatedStillRefused(t *testing.T) {
+	clearTermsEnv(t)
+	cwd := t.TempDir()
+	if err := Check("heavy pnpm build", cwd, "task", false); err != nil {
+		t.Errorf("heavy pnpm build: %s", Explain(err))
+	}
+	for _, cmd := range []string{"kill 123", "heavy kill 123"} {
+		if err := Check(cmd, cwd, "task", false); err == nil {
+			t.Errorf("%q: allowed", cmd)
+		}
+	}
+}
+
 // heavyLikeNohup requires `heavy <cmd>` to be refused with the reason `nohup <cmd>` is refused with.
 func heavyLikeNohup(t *testing.T, cmd, cwd, role string, hq bool) {
 	t.Helper()

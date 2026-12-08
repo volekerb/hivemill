@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"factory/go/internal/guard"
 )
 
 // pythonProofExample matches a Python proof or test command shown as an example:
@@ -93,6 +95,26 @@ func TestPythonProofExampleScope(t *testing.T) {
 	} {
 		if pythonProofExample.MatchString(text) {
 			t.Errorf("unrelated command rejected %q", text)
+		}
+	}
+}
+
+// T-2361: the task instructions name the build-slot wrapper only in the spelling the guard allows.
+func TestTaskRoleHeavySpellingPassesGuard(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "roles", "hivemill", "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`\S*/heavy\b`).FindString(string(b)); m != "" {
+		t.Errorf("task.md names the wrapper by a path (%q), which the guard refuses", m)
+	}
+	examples := regexp.MustCompile("`(heavy [^`]+)`").FindAllStringSubmatch(string(b), -1)
+	if len(examples) == 0 {
+		t.Fatal("task.md shows no `heavy <command>` example")
+	}
+	for _, m := range examples {
+		if err := guard.Check(m[1], t.TempDir(), "task", false); err != nil {
+			t.Errorf("%q: %s", m[1], guard.Explain(err))
 		}
 	}
 }
