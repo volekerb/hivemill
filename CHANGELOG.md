@@ -25,13 +25,15 @@ Hivemill v0.6.0 is a pre-release. The runtime is now Go only: the `hivemill` run
 
 ### New and changed
 
-The entries after this list were written as each change merged. Some describe the old Python chain, which was removed later in this release.
+The entries under "Changes as merged" were written as each change merged. Some describe the old Python chain, which was removed later in this release.
 
 - **The planner takes boss authority.** It answers asks and approves held merges and judge holds, with an owner alert for each.
 - **Owner words and standing approvals.** A held run can merge on verified owner words, and a listed T3 task that has not changed can use a standing approval. Hard limits and releases still ask.
 - **Outside handoffs.** A task can keep its pull request a draft until `hivemill run handoff`, or be reserved for an outside owner with its pull request and worktree kept.
 - **Release tasks.** A release is its own task, with owner approval, cancel and recovery.
 - **Project gates.** `hivemill project gate` sets the command the runner uses as CI.
+
+### Changes as merged
 
 - `plugins/hivemill/scripts/install.sh` and `hivemill machine add`'s cross build find go as the installer does (`HIVEMILL_GO`, `~/.local/bin`, PATH, Homebrew, `/usr/local/go`, `~/.local/go`) and run it by absolute path with `GOTOOLCHAIN=local`, so a source checkout builds on a machine whose go is not on PATH (T-2355). With no usable go they stop with the installer's one fix line.
 - The spec gate (`task add`, `task lint`, `task update`) refuses a spec whose `FILES:` line names a markdown file under `docs/` without `docs/README.md`: the documentation index test needs a link for every doc, so such a task could never pass (T-2354).
@@ -202,11 +204,12 @@ This is a pre-release, so interfaces may change before 1.0.
 
 **Steps.**
 
-1. Stop the v0.5.0 factory, including its tick. Its live checkout fast-forwards to main by itself.
-2. Pin the old home to v0.5.0, which is the rollback target (the last release with the Python installer): `git -C <old home> switch -C main v0.5.0`, then `git -C <old home> branch --unset-upstream main`. A plain checkout of the tag is not enough: v0.5.0 switches back to main.
-3. The v0.6.0 installer always clones into `~/factory`, whatever `FACTORY_HOME` says. If the old home is there, move it aside: `mv ~/factory ~/factory-v0.5.0`. To roll back, move the new home aside and the old one back.
-4. Install as [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) describes. The installer clones the newest tag.
-5. On Linux, build the worker guard before the first session: `cd ~/factory`, then `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there. The build replaces the guard in `~/.local/lib/factory`: if v0.5.0 used the Go guard, rebuild it from the old home after a rollback.
+1. Stop the v0.5.0 factory and keep it from starting at boot: `systemctl --user disable --now factory-tick.timer factory-up.service`, then `systemctl --user disable herdr-server.service`. Also disable `factory-serve.service` if you enabled it. Its live checkout fast-forwards to main by itself.
+2. Pin the old home to v0.5.0, which is the rollback target (the last release with the Python installer). These commands assume it is `~/factory`. First run `git -C ~/factory log origin/main..main` and back up anything it lists, because the next command resets `main`: `git -C ~/factory switch -C main v0.5.0`, then `git -C ~/factory branch --unset-upstream main`. A plain checkout of the tag is not enough: v0.5.0 switches back to main.
+3. The v0.6.0 installer always clones into `~/factory`, whatever `FACTORY_HOME` says. If the old home is there, move it aside: `mv ~/factory ~/factory-v0.5.0`. To roll back, first run `systemctl --user disable --now hivemill.service hivemill-obs.service hivemill-digest.timer hivemill-health.timer`, then move the new home aside and the old one back, run `bash ~/factory/systemd/install.sh` and start `factory-up.service` and `factory-tick.timer`.
+4. If the v0.5.0 plugin is installed, update it first, or its old installer runs: `claude plugin marketplace update hivemill`, then `claude plugin update hivemill@hivemill`, then restart Claude Code.
+5. Install as [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) describes. The installer clones the newest tag.
+6. On Linux, build the worker guard before the first session: `cd ~/factory`, then `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there. The build replaces the guard in `~/.local/lib/factory`: if v0.5.0 used the Go guard, rebuild it from the old home after a rollback.
 
 ## [0.5.0] - Unreleased
 
