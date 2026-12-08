@@ -165,6 +165,61 @@ func TestBodyOnlyFixAfterRejectIsJudgedAgain(t *testing.T) {
 	}
 }
 
+func TestBodyOnlyTreeDigestRequiresReadableContents(t *testing.T) {
+	f := rejected(t)
+	if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz.out"), []byte("before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing-target", filepath.Join(f.run.Worktree, "zz-link")); err != nil {
+		t.Fatal(err)
+	}
+	// One unreadable path must not make all other untracked contents disappear
+	// from the identity used to reuse a passed gate.
+	if digest, ok := f.r.at(f.run).treeDigest(f.run.Worktree); ok {
+		t.Fatalf("unhashable contents were accepted as a stable tree: %q", digest)
+	}
+}
+
+func TestBodyOnlyTreeDigestTracksUntrackedIdentity(t *testing.T) {
+	for _, kind := range []string{"mode", "symlink target"} {
+		t.Run(kind, func(t *testing.T) {
+			f := rejected(t)
+			file := filepath.Join(f.run.Worktree, "zz.out")
+			if err := os.WriteFile(file, []byte("same contents\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(f.run.Worktree, "zz-link")
+			if kind == "symlink target" {
+				if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz-other.out"), []byte("same contents\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("zz.out", link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, ok := f.r.at(f.run).treeDigest(f.run.Worktree)
+			if !ok {
+				t.Fatal("could not read initial tree")
+			}
+			if kind == "mode" {
+				if err := os.Chmod(file, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Remove(link); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("zz-other.out", link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if after, ok := f.r.at(f.run).treeDigest(f.run.Worktree); ok && after == before {
+				t.Fatalf("changed %s reused the old tree identity", kind)
+			}
+		})
+	}
+}
+
 // a session that went idle without a Stop hook result is judged again too; a lost one may have died mid-fix, so it is
 // resumed and its own stop decides
 func TestBodyOnlyFixOfAFinishedSession(t *testing.T) {

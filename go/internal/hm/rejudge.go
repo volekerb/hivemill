@@ -36,10 +36,20 @@ func (p place) treeDigest(dir string) (digest string, ok bool) {
 	}
 	blobs := ""
 	if len(untracked) > 0 {
-		// a file git cannot hash (a dangling symlink, a nested checkout, a list too long) leaves the names only: the
-		// same worktree must keep one digest, not stay undecided for good
+		// A failed hash cannot establish unchanged contents. Keep the ordinary
+		// gate path available instead of reusing evidence from filenames alone.
 		if rc, blobs, _ = p.git(dir, append([]string{"hash-object", "--"}, untracked...)...); rc != 0 {
-			blobs = "names only"
+			return "", false
+		}
+		// hash-object follows symlinks and omits executable bits. Include Git's
+		// literal file identity as well, so equal bytes at a different link target
+		// or a changed executable mode cannot reuse the old gate.
+		for _, name := range untracked {
+			rc, delta, _ := p.git(dir, "diff", "--no-index", "--binary", "--no-ext-diff", "--no-textconv", "--", "/dev/null", name)
+			if rc != 0 && rc != 1 { // diff exits 1 for a successfully observed difference
+				return "", false
+			}
+			blobs += "\x00" + delta
 		}
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(status+"\x00"+diff+"\x00"+blobs))), true
