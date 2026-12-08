@@ -1053,6 +1053,18 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
 		}
+		if run.RejectedHead != "" && !r.stoppedBusy(run) {
+			if rec := r.bodyOnlyGate(run); rec != nil {
+				switch {
+				case r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)):
+				case len(rec.Problems) == 0:
+					r.rejudge(run, rec, h.SessionID)
+				default:
+					return r.blockGate(run, rec, h.SessionID, out)
+				}
+				return nil
+			}
+		}
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no findings.json yet"}})
 		return nil
 	}
@@ -1095,6 +1107,11 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 			"round": run.Round, "reruns": rec.Reruns, "tier": rec.Tier}})
 		return nil
 	}
+	return r.blockGate(run, rec, h.SessionID, out)
+}
+
+// blockGate counts a gate with problems against the caps and, below them, keeps the session going with the problems.
+func (r *Runner) blockGate(run *Run, rec *GateRecord, sid string, out io.Writer) error {
 	// A block counts toward the cap only when it repeats the last block's problems: a session that fixes one problem and
 	// stops again (T-1858 fixed three PR-body problems in 35 s) is making progress. BlockStops bounds a loop anyway.
 	probs := strings.Join(rec.Problems, "\n")
@@ -1117,7 +1134,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 	}
 	limit := cfgInt(r.Store, "gate_max_blocks")
-	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
+	_ = r.Log.Emit("gate.blocked", run, Event{Session: sid, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
 	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil

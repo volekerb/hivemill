@@ -718,7 +718,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
-	run.HookStarted = ""
+	run.HookStarted, run.RejectedHead, run.RejectedText = "", "", ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
 	}
@@ -1126,7 +1126,14 @@ func (r *Runner) judged(run *Run) {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
 		return
 	}
-	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
+	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
+	head := run.JudgeHead
+	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+". If only the PR title or body has to "+
+		"change, edit it and stop: make no commit and write no new .hivemill/findings.json, and the same head goes to the "+
+		"judge again. The reasons:\n- "+strings.Join(v.Reasons, "\n- "))
+	if err == nil && run.State == Working {
+		run.RejectedHead, run.RejectedText = head, prTextDigest(pr)
+	}
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -1288,6 +1295,9 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 				r.recordPrompt(run, "task", "nudge", prompt)
 			}
 		}
+		return
+	}
+	if r.rejudgeFinished(run) {
 		return
 	}
 	if run.IdleNudges >= 1 {
