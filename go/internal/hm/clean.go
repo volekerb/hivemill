@@ -2052,7 +2052,7 @@ func (c *CleanReport) sizes(machine string, s map[string]int64) {
 // atticMachine saves and removes the ended worktrees a clone-mode machine still holds (removeRemoteWorktrees keeps the
 // dirty and unpushed ones). Their task locks are held meanwhile, so no run can start on them.
 func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineSpec, runs []Run, rep *CleanReport, now time.Time) {
-	var locks []*os.File
+	var locks []*runnerLock
 	defer func() {
 		for _, l := range locks {
 			l.Close()
