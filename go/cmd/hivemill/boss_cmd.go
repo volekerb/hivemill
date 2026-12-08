@@ -128,7 +128,6 @@ var (
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
-	taskWordsRe    = regexp.MustCompile(`(?i)(^|[^\w-])(T-\d+)($|[^\w-])`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 	// the required checks are only changed on words that ask for this change, not a complaint about them: a verb that
 	// opens a clause ("clear the required checks of app", "OK, add ..."), never one used as a noun or an adjective
@@ -182,18 +181,13 @@ func ownerWordsFit(args []string, words string) string {
 	case "merge":
 		ok = mergeWordsRe.MatchString(words)
 	case "gate":
-		// the words name this exact task ("T-12" is not in "T-123"), no other task, and ask for a retry
-		ok = len(args) > 2 && requeueWordsRe.MatchString(words)
-		named := taskWordsRe.FindAllStringSubmatch(words, -1)
-		for _, m := range named {
-			ok = ok && strings.EqualFold(m[2], args[2])
-		}
-		ok = ok && len(named) > 0
+		// the words name this exact task and no other, ask for a retry and hold no negation
+		ok = len(args) > 2 && hm.GateRetryWords(args[2], words) == ""
 	}
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\" \"merge T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\", \"merge T-1234\", \"gate retry T-1234\" or the config key and value), then quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
