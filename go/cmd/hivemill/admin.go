@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -485,7 +486,10 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
 	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve"
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve | task budget T-1234 USD --owner-words WORDS"
+
+// parseUSD reads a dollar amount, with or without the "$".
+func parseUSD(s string) (float64, error) { return strconv.ParseFloat(strings.TrimPrefix(s, "$"), 64) }
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -511,6 +515,7 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 	}
 	printFail(stdout, run)
 	printReservation(stdout, r, run.Task)
+	fmt.Fprintln(stdout, r.TaskBudgetLine(run.Task))
 	return 0
 }
 
@@ -900,6 +905,21 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		for _, t := range ts {
 			fmt.Fprintf(stdout, "%s %-11s %s %s %s\n", t.ID, t.Status, t.Goal, or(t.PRURL, "-"), t.Title)
 		}
+	case "budget":
+		id, ok := idArg()
+		if !ok || len(args) != 3 {
+			fmt.Fprintln(stderr, taskUsage)
+			return 2
+		}
+		usd, err := parseUSD(args[2])
+		if err != nil {
+			fmt.Fprintln(stderr, taskUsage)
+			return 2
+		}
+		if err := r.SetTaskBudget(id, usd); err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "%s %s\n", id, r.TaskBudgetLine(id))
 	case "show":
 		id, ok := idArg()
 		if !ok || len(args) != 2 {
@@ -931,6 +951,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 			return 0
 		}
+		fmt.Fprintln(stdout, r.TaskBudgetLine(t.ID))
 		fmt.Fprintf(stdout, "\nSpec:\n%s\n\nAcceptance:\n%s\n\n", strings.TrimSpace(t.Spec), strings.TrimSpace(t.Acceptance))
 		lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)
 		if run, _ := s.Run(t.ID); run != nil {

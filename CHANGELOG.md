@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- `hivemill task budget T-1234 USD --owner-words WORDS` raises the cost limit of one task without changing `task_budget_usd` or resetting its cost (T-2383). `task show` and `run status T` print the effective limit and its source, and the usage halts ignore it.
 - `plugins/hivemill/scripts/install.sh` and `hivemill machine add`'s cross build find go as the installer does (`HIVEMILL_GO`, `~/.local/bin`, PATH, Homebrew, `/usr/local/go`, `~/.local/go`) and run it by absolute path with `GOTOOLCHAIN=local`, so a source checkout builds on a machine whose go is not on PATH (T-2355). With no usable go they stop with the installer's one fix line.
 - The spec gate (`task add`, `task lint`, `task update`) refuses a spec whose `FILES:` line names a markdown file under `docs/` without `docs/README.md`: the documentation index test needs a link for every doc, so such a task could never pass (T-2354).
 - `hivemill health` lists every queued or running local CI job under its first line, with machine, state, age and, for a queued job, why it has not started: slots full (with the tasks that hold them), machine down, main job busy, or start failed (only until the error is read and the job dropped).

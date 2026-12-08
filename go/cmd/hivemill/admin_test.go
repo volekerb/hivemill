@@ -401,10 +401,10 @@ func TestRunStatusOfOneRun(t *testing.T) {
 	putRun(t, s, &hm.Run{Task: "T-0001", State: hm.Failed, Round: 1, GateBlocksTotal: 3, FailReason: "gate blocked 3 times"})
 	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Merging, Round: 2, PRURL: "https://github.com/zz-test/www/pull/7",
 		Machine: "box-a", MergeHold: "zz-test hold"})
-	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 judge 0 ci 0 on local no PR\nfail: gate blocked 3 times\n" {
+	if out := c.ok("run", "status", "t-0001"); out != "T-0001 failed round 1 blocks 3 judge 0 ci 0 on local no PR\nfail: gate blocked 3 times\nbudget: $5.00 global (task_budget_usd)\n" {
 		t.Errorf("failed run: %q", out)
 	}
-	if out := c.ok("run", "status", "T-0002"); out != "T-0002 merging round 2 blocks 0 judge 0 ci 0 on box-a https://github.com/zz-test/www/pull/7\nhold: zz-test hold\n" {
+	if out := c.ok("run", "status", "T-0002"); out != "T-0002 merging round 2 blocks 0 judge 0 ci 0 on box-a https://github.com/zz-test/www/pull/7\nhold: zz-test hold\nbudget: $5.00 global (task_budget_usd)\n" {
 		t.Errorf("run with a PR: %q", out)
 	}
 	putRun(t, s, &hm.Run{Task: "T-0002", State: hm.Held, Round: 1, Flow: &hm.FlowState{State: "zz-held", Since: time.Now().Format(time.RFC3339), BudgetS: 600}})

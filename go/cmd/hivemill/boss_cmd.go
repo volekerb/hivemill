@@ -98,6 +98,9 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 	case "release":
 		return "release " + strings.Join(args[1:], " ")
 	case "task":
+		if len(args) > 2 && args[1] == "budget" {
+			return "task budget " + strings.ToUpper(args[2])
+		}
 		if len(args) > 2 && args[1] == "requeue" {
 			if t, err := r.Store.Task(strings.ToUpper(args[2])); err == nil && t != nil && t.Status == "cancelled" {
 				return "requeue of the cancelled task " + strings.ToUpper(args[2])
@@ -148,7 +151,8 @@ func ownerWordsFit(args []string, words string) string {
 	case "release":
 		ok = strings.Contains(strings.ToLower(words), "release")
 	case "task":
-		ok = requeueWordsRe.MatchString(words)
+		// a budget's words are checked whole, against the owner's message (hm.TaskBudgetWords)
+		ok = len(args) > 1 && args[1] == "budget" || requeueWordsRe.MatchString(words)
 	case "project":
 		// whole words: "investigate" asks for no gate, "app" is not in "happy", and since ids may hold '.', "app" is
 		// not in "app.web" (a sentence's closing period still ends the id)
@@ -194,7 +198,11 @@ func ownerWordsFit(args []string, words string) string {
 // it, and it must quote what the owner typed in the boss pane (hm.AcceptOwnerWords). It returns an exit code (0 = go on)
 // and, for a quoted command, the record and owner alert that the process running the command sends.
 func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, stderr io.Writer) (int, func()) {
+	budget := len(args) > 2 && args[0] == "task" && args[1] == "budget"
 	if actor == "" || actor == "owner" {
+		if budget {
+			r.OwnerWords = words // a task budget records the words, from the owner's shell too
+		}
 		return 0, nil // the owner's own command needs no quote; a given one is ignored
 	}
 	role := r.Store.AgentRole(actor)
@@ -232,6 +240,14 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 			return 3, nil
 		}
 	}
+	if need != "" && budget && len(args) > 3 {
+		id := strings.ToUpper(args[2])
+		usd, _ := parseUSD(args[3])
+		if why := r.TaskBudgetWords(id, usd); why != "" {
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"raise %s's budget to $25\"), then quote all of it\n", need, why, id)
+			return 3, nil
+		}
+	}
 	if need != "" && args[0] == "gate" { // the whole message, before the owner is told the boss ran it
 		if _, why := r.OwnerGateRetryWords(strings.ToUpper(args[2])); why != "" {
 			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that\n", need, why, strings.ToUpper(args[2]))
@@ -240,7 +256,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	return 0, func() {
 		cmd := strings.Join(args[:min(2, len(args))], " ")
-		if need != "" && (args[0] == "project" || args[0] == "gate") {
+		if need != "" && (args[0] == "project" || args[0] == "gate" || budget) {
 			cmd = strings.Join(args[:3], " ") // identify the project or task without copying shell payloads into alerts
 		}
 		_ = r.Log.Emit("boss.owner_words", nil, hm.Event{Role: hm.BossName, Data: map[string]any{"command": cmd, "sha256": r.OwnerWordsSHA}})

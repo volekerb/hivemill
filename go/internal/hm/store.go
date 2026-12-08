@@ -190,6 +190,8 @@ CREATE TABLE IF NOT EXISTS hm_release_project (project TEXT PRIMARY KEY, cmd TEX
 CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL, tasks TEXT NOT NULL,
   owner_words TEXT NOT NULL, recorded_by TEXT NOT NULL, actor TEXT NOT NULL, recorded TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
+CREATE TABLE IF NOT EXISTS hm_task_budget (task TEXT PRIMARY KEY, usd REAL NOT NULL, owner_words TEXT NOT NULL,
+  recorded_by TEXT NOT NULL, recorded TEXT NOT NULL);
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
