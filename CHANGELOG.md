@@ -188,7 +188,7 @@ The entries after this list were written as each change merged. Some describe th
 
 This is a pre-release, so interfaces may change before 1.0.
 
-- The [readiness check](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-readiness.md) says "not ready": no full unattended flow was verified on an install of the main it checked.
+- The [readiness check](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-readiness.md) says "not ready": no full unattended flow was verified on an install of the main it checked. It is a dated snapshot: the role migration it lists as open has merged since.
 - No speed-up of the tests is shown: see [test time](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-test-time.md).
 - On Linux the worker guard is built by hand after an install.
 
@@ -203,9 +203,10 @@ This is a pre-release, so interfaces may change before 1.0.
 **Steps.**
 
 1. Stop the v0.5.0 factory, including its tick. Its live checkout fast-forwards to main by itself.
-2. Keep the old factory home. v0.5.0 is the rollback target: it is the last release with the Python installer.
-3. Follow [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) with a new, empty factory home.
-4. On Linux, build the worker guard before the first session: `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there.
+2. Pin the old home to v0.5.0, which is the rollback target (the last release with the Python installer): `git -C <old home> switch -C main v0.5.0`, then `git -C <old home> branch --unset-upstream main`. A plain checkout of the tag is not enough: v0.5.0 switches back to main.
+3. Set `FACTORY_HOME` to a path that does not exist yet, such as `export FACTORY_HOME=~/hivemill-home`. The default `~/factory` is the old home.
+4. Install as [SETUP](https://github.com/volekerb/hivemill/blob/main/docs/SETUP.md) describes. The installer clones the newest tag.
+5. On Linux, build the worker guard before the first session: `cd "$FACTORY_HOME"`, then `bash ci/build_guard.sh . ~/.local/lib/factory "$(command -v go)"`. Without it every tool call is blocked. The builder does not support macOS; build from source there. The build replaces the guard in `~/.local/lib/factory`: if v0.5.0 used the Go guard, rebuild it from the old home after a rollback.
 
 ## [0.5.0] - Unreleased
 
