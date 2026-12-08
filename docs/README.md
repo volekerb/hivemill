@@ -52,4 +52,5 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - `design/`: [product](design/PRODUCT.md), [console UI](design/obs-ui.md), [console gaps](design/obs-gap-list.md), [task decisions](design/obs-task-decisions.md), [UI audit](design/obs-ui-audit.md), [UX simplification](design/obs-ux-simplification.md), [several factories](design/multi-factory.md), [macOS facts](design/macos-facts-2026-11-15.md).
 - Releases: [v0.4.0-announcement](releases/v0.4.0-announcement.md), [v0.5.0-announcement](releases/v0.5.0-announcement.md), [v0.5.0-linkedin](releases/v0.5.0-linkedin.md), [v0.6.0-readiness](releases/v0.6.0-readiness.md).
 - [releases/v0.6.0-canary-2.md](releases/v0.6.0-canary-2.md): the full-flow canary for the runtime deployed at 2026-12-08T00:33:35Z.
+- [releases/v0.6.0-canary-3.md](releases/v0.6.0-canary-3.md): the full-flow canary for the runtime deployed at 2026-12-08T01:12:13Z.
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
