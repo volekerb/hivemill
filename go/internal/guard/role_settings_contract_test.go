@@ -68,9 +68,9 @@ func TestRoleSettingsPermissionNames(t *testing.T) {
 func TestRoleSettingsRequiredPermissions(t *testing.T) {
 	all := rolePermissionSettings(t)
 	for role, want := range map[string][]string{
-		"director": {"Bash(factory spawn cleaner)", "Bash(factory spawn cleaner *)", "Bash(factory spawn coder *)", "Bash(factory project update * --gh *)", "Bash(factory config nudge_cooldown_s *)", "Bash(factory stop *)", "Bash(factory judge * --record-merged *)", "Bash(factory relaunch *)"},
-		"judge":    {"Bash(factory judge * --merge *)", "Bash(factory judge * --reject *)", "Bash(git merge-base --is-ancestor origin/main *)", "Bash(git fetch origin)"},
-		"cleaner":  {"Bash(factory clean)", "Bash(factory clean --dry-run)", "Bash(factory clean --remote-branch factory/*)", "Bash(git worktree list)", "Bash(df -h *)", "Bash(du -sh *)"},
+		"director": {"Bash(hivemill run T-*)", "Bash(hivemill task retry *)", "Bash(hivemill run stop *)"},
+		"judge":    {"Bash(git merge-base --is-ancestor origin/main *)", "Bash(git fetch origin)"},
+		"cleaner":  {"Bash(hivemill clean)", "Bash(hivemill clean --dry-run)", "Bash(git worktree list)", "Bash(df -h *)", "Bash(du -sh *)"},
 	} {
 		d, ok := all[role]
 		if !ok {
@@ -85,8 +85,24 @@ func TestRoleSettingsRequiredPermissions(t *testing.T) {
 			t.Errorf("%s: auto mode defaults lost", role)
 		}
 	}
-	for _, flag := range []string{"--gate-cmd*", "--gate-count-cmd*", "--gate-c*", "--rep*"} {
-		if !slices.Contains(all["director"].Permissions.Ask, "Bash(factory project * "+flag+")") {
+	// Owner-approved migration: unsupported operations must stay absent, rather
+	// than requiring permissions for commands removed with the Python CLI.
+	for role, obsolete := range map[string][]string{
+		"director": {"spawn cleaner", "spawn cleaner *", "project update * --gh *", "config nudge_cooldown_s *", "judge * --record-merged *", "relaunch *"},
+		"judge":    {"judge * --merge *", "judge * --reject *"},
+		"cleaner":  {"clean --remote-branch factory/*"},
+	} {
+		for _, command := range obsolete {
+			for _, cli := range []string{"factory", "hivemill"} {
+				rule := "Bash(" + cli + " " + command + ")"
+				if slices.Contains(all[role].Permissions.Allow, rule) {
+					t.Errorf("%s: obsolete permission %s", role, rule)
+				}
+			}
+		}
+	}
+	for _, flag := range []string{"--gate*", "-gate*", "--rep*", "--path*"} {
+		if !slices.Contains(all["director"].Permissions.Ask, "Bash(hivemill project * "+flag+")") {
 			t.Errorf("missing host-steering ask %s", flag)
 		}
 	}
@@ -97,11 +113,11 @@ func TestRoleSettingsOwnerCaps(t *testing.T) {
 	keys := []string{"max_live_agents", "max_total_claude", "min_mem_available_mb", "max_five_hour_pct", "max_seven_day_pct", "gate_max_load_ratio", "tmp_max_pct", "max_live_leads", "reserved_worker_slots", "lead_parking", "max_live_judges"}
 	for role, d := range rolePermissionSettings(t) {
 		for _, rule := range d.Permissions.Allow {
-			if strings.HasPrefix(rule, "Bash(rm") || rule == "Bash(factory config *)" {
+			if strings.HasPrefix(rule, "Bash(rm") || (rule == "Bash(factory config *)" || rule == "Bash(hivemill config *)") {
 				t.Errorf("%s: broad allow %s", role, rule)
 			}
 			for _, key := range keys {
-				if strings.Contains(rule, "factory config "+key) {
+				if strings.Contains(rule, "factory config "+key) || strings.Contains(rule, "hivemill config "+key) {
 					t.Errorf("%s: owner cap allow %s", role, rule)
 				}
 			}
@@ -157,7 +173,7 @@ func TestRoleSettingsPushBoundaries(t *testing.T) {
 
 func TestRoleSettingsPRWrapperBoundary(t *testing.T) {
 	p := rolePermissionSettings(t)["coder"].Permissions
-	for _, rule := range []string{"Bash(factory pr create *)", "Bash(factory pr ready)"} {
+	for _, rule := range []string{"Bash(hivemill pr create *)", "Bash(hivemill pr ready)"} {
 		if !slices.Contains(p.Allow, rule) {
 			t.Errorf("missing wrapper permission %q", rule)
 		}

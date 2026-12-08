@@ -97,6 +97,21 @@ func TestInitThenProjectGoalTask(t *testing.T) {
 	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, `depends ["T-0001"]`) {
 		t.Errorf("depends: %q", out)
 	}
+	// a reservation stands alone and shows in task show and run status
+	if code, _, _ := c.run("", "task", "update", "T-0002", "--reserve", "by hand", "--status", "blocked"); code != 2 {
+		t.Errorf("reserve with another change: exit %d, want 2", code)
+	}
+	c.ok("task", "update", "T-0002", "--reserve", "by hand")
+	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved show: %q", out)
+	}
+	if _, out, _ := c.run("", "run", "status", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved run status: %q", out)
+	}
+	c.ok("task", "update", "T-0002", "--unreserve")
+	if out := c.ok("task", "show", "T-0002"); strings.Contains(out, "reserved for") {
+		t.Errorf("unreserved show: %q", out)
+	}
 	// breaking the criteria of a todo task is refused
 	if code, _, _ := c.run("", "task", "update", "T-0002", "--acceptance", "1. nothing"); code != 3 {
 		t.Errorf("unlinted update: exit %d, want 3", code)
@@ -456,5 +471,217 @@ func TestReleaseManualClosureRecordsTerminalEvent(t *testing.T) {
 				t.Fatalf("missing %s event", want)
 			}
 		})
+	}
+}
+
+func TestTaskDependsOnGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "release")
+	c.ok("goal", "new", "--project", "www", "--title", "follow-on")
+	c.ok("config", "projects", "www")
+	acc := "1. a - cmd:true => exit 0"
+	add := []string{"task", "add", "--goal", "G-002", "--title", "after", "--spec", "s", "--acceptance", acc, "--depends"}
+
+	for dep, want := range map[string]string{"G-999": "no goal G-999", "G-002": "own goal"} {
+		if code, _, errs := c.run("", append(add, dep)...); code != 3 || !strings.Contains(errs, want) {
+			t.Errorf("add --depends %s: exit %d %q, want 3 with %q", dep, code, errs, want)
+		}
+	}
+	c.ok(append(add, "g-001")...)
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-999"); code != 3 || !strings.Contains(errs, "no goal G-999") {
+		t.Errorf("update --depends G-999: exit %d %q", code, errs)
+	}
+
+	if out := c.ok("task", "list", "--startable"); out != "" {
+		t.Errorf("startable while the goal is active: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 (active)\n" {
+		t.Errorf("blocked: %q", out)
+	}
+	for _, cmd := range []string{"show", "lint"} {
+		if out := c.ok("task", cmd, "T-0001"); !strings.Contains(out, "depends on goal G-001 (active): release\n") {
+			t.Errorf("task %s: %q", cmd, out)
+		}
+	}
+
+	c.ok("goal", "status", "G-001", "done")
+	if out := c.ok("task", "list", "--startable"); out != "T-0001 G-002 after\n" {
+		t.Errorf("startable once the goal is done: %q", out)
+	}
+	if out := c.ok("task", "list", "--blocked"); out != "" {
+		t.Errorf("blocked once the goal is done: %q", out)
+	}
+
+	c.ok("goal", "status", "G-001", "cancelled")
+	if out := c.ok("task", "list", "--blocked"); out != "T-0001 G-002 after: deps: G-001 cancelled\n" {
+		t.Errorf("blocked by a cancelled goal: %q", out)
+	}
+}
+
+func TestTaskDependsCycleThroughGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001", "--depends", "G-002")...)
+	for _, dep := range []string{"G-001", "T-0001"} {
+		if code, _, errs := c.run("", add("G-002", "--depends", dep)...); code != 3 || !strings.Contains(errs, "could never start") {
+			t.Errorf("add --depends %s: exit %d %q", dep, code, errs)
+		}
+	}
+	c.ok(add("G-002")...)
+	if code, _, errs := c.run("", "task", "update", "T-0002", "--depends", "G-001"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update: exit %d %q", code, errs)
+	}
+}
+
+func TestTaskDependsCycleThroughGoalOnTaskDep(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	for _, g := range []string{"a", "b", "c"} {
+		c.ok("goal", "new", "--project", "www", "--title", g)
+	}
+	acc := "1. a - cmd:true => exit 0"
+	add := func(goal string, more ...string) []string {
+		return append([]string{"task", "add", "--goal", goal, "--title", "t", "--spec", "s", "--acceptance", acc}, more...)
+	}
+	c.ok(add("G-001")...)
+	c.ok(add("G-003", "--depends", "T-0001")...)
+	c.ok(add("G-002", "--depends", "G-003")...)
+	// T-0003 waits on G-003, whose open task T-0002 waits on T-0001: T-0001 may not wait on T-0003
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "T-0003"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("update --depends T-0003: exit %d %q", code, errs)
+	}
+}
+
+func TestTaskDependsCancelledGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "c")
+	c.ok("goal", "status", "G-002", "cancelled")
+	acc := "1. a - cmd:true => exit 0"
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc, "--depends", "G-002"); code != 3 ||
+		!strings.Contains(errs, "cancelled") {
+		t.Errorf("--depends a cancelled goal: exit %d %q", code, errs)
+	}
+}
+
+// A cancelled task inside a goal can be reopened, so a dep on that goal through it still counts as a cycle.
+func TestTaskDependsCycleThroughCancelledTaskInGoal(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc, "--depends", "T-0001")
+	c.ok("task", "cancel", "T-0002")
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--depends", "G-002"); code != 3 || !strings.Contains(errs, "could never start") {
+		t.Errorf("--depends a goal whose cancelled task waits on this one: exit %d %q", code, errs)
+	}
+}
+
+// A re-file may wait on the goal that holds the cancelled task it replaces: the goal does not wait on it through a dep.
+func TestTaskRefileDependsOnGoalOfCancelled(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "a")
+	c.ok("goal", "new", "--project", "www", "--title", "b")
+	acc := "1. a - cmd:true => exit 0"
+	c.ok("task", "add", "--goal", "G-002", "--title", "tb", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "add", "--goal", "G-002", "--title", "tc", "--spec", "s", "--acceptance", acc)
+	c.ok("task", "cancel", "T-0001")
+	c.ok("task", "add", "--goal", "G-001", "--title", "ta", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0001", "--depends", "G-002")
+	// A failed task still holds its goal open, so a re-file of it may not wait on that goal.
+	c.ok("task", "update", "T-0002", "--status", "blocked")
+	if code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "td", "--spec", "s", "--acceptance", acc, "--refile-of", "T-0002",
+		"--depends", "G-002"); code != 3 || !strings.Contains(errs, "files again") {
+		t.Errorf("re-file of a failed task waiting on its goal: exit %d %q", code, errs)
+	}
+}
+
+func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
+	var b strings.Builder
+	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
+	if len(probs) != 1 || !strings.Contains(b.String(), "spec gate FAIL") ||
+		!strings.Contains(probs[0], "-run TestHeavyWrapperAllowsBuilds -count=1") {
+		t.Fatalf("%v\n%s", probs, b.String())
+	}
+}
+
+func TestUnrunnableProofAtTaskFilingBoundaries(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	bad := "1. works - test:TestProof"
+	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
+	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, "set -o pipefail") {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	if out := c.ok("task", "list"); out != "" {
+		t.Fatalf("refused task persisted: %s", out)
+	}
+	c.ok(append(add, "--draft")...)
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code == 0 || !strings.Contains(out, "Go test name") {
+		t.Fatalf("lint: %d %s", code, out)
+	}
+	if code, out, _ := c.run("", "task", "lint", "--all"); code == 0 || !strings.Contains(out, "T-0001 draft: criterion 1") {
+		t.Fatalf("lint all: %d %s", code, out)
+	}
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--status", "todo"); code != 3 {
+		t.Fatalf("promotion accepted: %d", code)
+	}
+	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", "1. works - test:pnpm test")
+	if code, _, _ := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 {
+		t.Fatalf("invalid update accepted: %d", code)
+	}
+	if out := c.ok("task", "show", "T-0001"); !strings.Contains(out, "test:pnpm test") {
+		t.Fatalf("failed update changed criteria: %s", out)
+	}
+}
+
+// T-2341: a literal dollar sign in a cmd: proof is refused at task add, update and lint, with the grep -F form.
+func TestLiteralDollarProofAtTaskFilingBoundaries(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	bad := `1. works - cmd: cd go && go test ./internal/hm/ -run '^TestProof$' -count=1 -v => exit 0`
+	form := `go test ./PKG/ -run TestProof -count=1 -v 2>&1 | grep -F -- "--- PASS: TestProof ("`
+	add := []string{"task", "add", "--goal", "G-001", "--title", "proof", "--spec", "s", "--acceptance", bad}
+	if code, _, errs := c.run("", add...); code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, form) {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	c.ok(append(add, "--draft")...)
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code == 0 || !strings.Contains(out, "literal dollar sign") {
+		t.Fatalf("lint: %d %s", code, out)
+	}
+	if code, out, _ := c.run("", "task", "lint", "--all"); code == 0 || !strings.Contains(out, "T-0001 draft: criterion 1") {
+		t.Fatalf("lint all: %d %s", code, out)
+	}
+	good := "1. works - cmd: " + strings.Replace(form, "./PKG/", "./internal/hm/", 1) + " => exit 0"
+	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", good)
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 || !strings.Contains(errs, form) {
+		t.Fatalf("update: %d %s", code, errs)
+	}
+}
+
+func TestInheritedReservationShown(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "review")
+	c.ok("task", "add", "--goal", "G-001", "--title", "original", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0")
+	c.ok("task", "add", "--goal", "G-001", "--title", "refile", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0", "--refile-of", "T-0001")
+	c.ok("task", "update", "T-0002", "--reserve", "outside review")
+	for _, args := range [][]string{{"task", "show", "T-0001"}, {"run", "status", "T-0001"}} {
+		_, out, errs := c.run("", args...)
+		if !strings.Contains(out, "T-0002") || !strings.Contains(out, "reserved for an outside owner: outside review") {
+			t.Fatalf("%v: missing inherited reservation: %s %s", args, out, errs)
+		}
 	}
 }

@@ -296,6 +296,10 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	defer l.Close()
+	if why := r.reservedWork(id); why != "" {
+		keep(why)
+		return
+	}
 	t, err := r.Store.Task(id)
 	if err != nil || t.Goal != goal {
 		keep("no task " + id + " of " + goal + " in the factory DB")
@@ -1252,7 +1256,7 @@ func (r *Runner) endedTasks(now time.Time) ([]string, error) {
 	var out []string
 	for _, x := range all {
 		run, err := r.Store.Run(x[0])
-		if err != nil || (run != nil && Active(run.State)) {
+		if err != nil || (run != nil && Active(run.State)) || r.reservedWork(x[0]) != "" {
 			continue
 		}
 		if x[1] != "blocked" || (failedTask(x[1], run) && r.atticAged(run, x[2], now)) {
@@ -2052,7 +2056,7 @@ func (c *CleanReport) sizes(machine string, s map[string]int64) {
 // atticMachine saves and removes the ended worktrees a clone-mode machine still holds (removeRemoteWorktrees keeps the
 // dirty and unpushed ones). Their task locks are held meanwhile, so no run can start on them.
 func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineSpec, runs []Run, rep *CleanReport, now time.Time) {
-	var locks []*os.File
+	var locks []*runnerLock
 	defer func() {
 		for _, l := range locks {
 			l.Close()
@@ -2072,7 +2076,7 @@ func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineS
 		locks = append(locks, l)
 		run, err := r.Store.Run(x.Task)
 		status, updated, serr := r.Store.TaskState(x.Task)
-		if err != nil || serr != nil || run == nil || Active(run.State) || run.RemoteGone || run.Worktree != under ||
+		if err != nil || serr != nil || run == nil || Active(run.State) || run.RemoteGone || run.Worktree != under || r.reservedWork(x.Task) != "" ||
 			(status != "done" && status != "cancelled" && !failedTask(status, run)) || !r.atticAged(run, updated, now) {
 			continue
 		}

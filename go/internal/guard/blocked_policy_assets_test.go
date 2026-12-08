@@ -29,7 +29,7 @@ func TestBlockedPolicyPMAuditScope(t *testing.T) {
 }
 func TestBlockedPolicyWorkerSkill(t *testing.T) {
 	text := roleAsset(t, "roles/plugins/lead/factory-lead/skills/blocked-worker/SKILL.md")
-	for _, word := range []string{"factory unblock", "factory stop", "L-021", "M1767", "Use when"} {
+	for _, word := range []string{"there is no command to answer a session's permission dialog", "hivemill run stop T", "L-021", "M1767", "Use when"} {
 		if !strings.Contains(text, word) {
 			t.Errorf("blocked-worker skill lacks %q", word)
 		}

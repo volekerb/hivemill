@@ -1,22 +1,24 @@
 # Roles
 
+`roles/`, `roles/plugins` and the skills are kept so people can try the old chat-agent roles. They are unsupported: the runner uses only `roles/hivemill/` and the guard hook, the Python CLI they originally called has been removed, and some of them link to pages that are gone (git history has them).
+
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) still call the old Python CLI, written `factory ...` or `bin/factory ...`. This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps the historical call forms to hivemill.
 
 How to read it:
 
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session (or a `coder`) may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, with these exceptions: `launchd`, `init` and `machine` are the owner's alone, a boss session may not run any `hivemill boss` command, `pr create|ready` is only for a task or `coder` session, a boss sets an owner-reserved `config` key only with `--owner-words`, a director may not set `max_day_pct` or `day_start_hour`, and a planner may not run `goal edit --token-limit`. Any other agent session (lead, qa, reviewer and so on) has the task session's list without `pr` (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the one exception, `obs --hub --peers URL`, is not checked by role).
+- Not every session may run every command. A task session (or a `coder`) may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`, plus read-only `goal show|tokens`, `run status`, `spend`, `digest` without `--send`, and `waste` without `--alert`. A planner session may run `goal`, `task`, `lesson list|show`, `run status|handoff`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, with these exceptions: `launchd`, `init` and `machine` are the owner's alone, a boss session may not run any `hivemill boss` command, `pr create|ready` is only for a task or `coder` session, a boss sets an owner-reserved `config` key only with `--owner-words`, a director may not set `max_day_pct` or `day_start_hour`, and a planner may not run `goal edit --token-limit`. Any other agent session (lead, qa, reviewer and so on) has the common task-read list without `pr` or the additional task/coder report commands (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the exceptions, `obs --hub --peers URL` and `obs --preview`, are not checked by role).
 - `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
 
 | Old call | hivemill |
 |---|---|
-| `factory --help`, `factory <cmd> --help` | `hivemill --help` (one usage text for all commands) |
+| `factory --help`, `factory <cmd> --help` | `hivemill --help` for the command list; check exact subcommand usage/help and source for flags |
 | `factory whoami` | not supported in hivemill: there are no named agents; the runner starts each session for one task or role |
 | `factory inbox`, `inbox --show M####` | `hivemill inbox [--all] [--peek] [--full] [--show M123] [--limit N] [--agent NAME]` (`--agent` is for privileged readers). It only reads the mailbox kept from the old runner: nothing in hivemill sends to it, so for new information use `ask list`, `brief` or `task show` |
 | `factory msg owner ...` or `factory msg boss ... --kind request\|escalation`: a question or escalation for the owner | `hivemill ask add [--task T \| --goal G \| --project ID] "TEXT"`; then `hivemill ask list [--all]`, `ask answer N [--owner-words 'WORDS'] TEXT` (only a boss session passes `--owner-words`), `ask withdraw N [WHY]`. Only the owner, a director, a boss and a planner may `ask`; a task session that is blocked writes `.hivemill/blocked.md`, and for other sessions it is not supported in hivemill |
@@ -94,19 +96,42 @@ How to read it:
 | `factory test <cmd>` | not supported in hivemill: there is no test sandbox command |
 | `factory clean`, `factory clean --dry-run` | `hivemill clean [--dry-run]` |
 | `factory clean --remote-branch factory/<x>` | not supported in hivemill: `clean` has no remote branch flag |
-| `python3 bin/factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
-| `python3 bin/factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
+| `factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
+| `factory serve --port 0` (the qa web check on a free port) | `hivemill obs --preview` (an empty temporary factory on a free loopback port, open to any session); `hivemill obs --port 0` serves the real factory on a free port and keeps the role check |
 
 ### Projects, settings and background jobs
 
 | Old call | hivemill |
 |---|---|
 | `factory project add` | `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME]` (`--repo` is now the GitHub name and `--path` the folder); then add `ID` to the `projects` list with `hivemill config projects`, keeping the entries already there |
-| `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | not supported in hivemill: there is no `project update` (`project profile` sets only sensitive paths, tier rules and the release command) |
+| `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | there is no `project update`: `hivemill project gate ID --gate CMD...` replaces the gate command (owner-reserved) and `project profile` sets sensitive paths, tier rules and the release command; the rest is not supported in hivemill |
 | `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` (limited for a planner session, see above) |
 | `factory config` with `max_live_agents`, `max_live_leads`, `reserved_worker_slots`, `lead_parking`, `nudge_cooldown_s`, `director_cycle_s`, `blocked_alert_s`, `hq_unblock_s`, `stop_timeout_s`, `judge_ci_wait_s`, `judge_max_refreshes`, `dispatch_max_per_tick`, `dispatch_max_team_workers`, `test_slots`, `gate_max_parallel`, `scout_triage_per_run`, `scout_max_minutes`, `recycle_context_tokens` | not supported in hivemill: these are not hivemill settings (the nearest are `max_concurrent`, `merge_refresh_max`, `ci_timeout_s` and `local_ci_jobs`) |
-| `factory scout fetch\|pending\|triage` | not supported in hivemill: there is no skill scout |
+| `factory scout fetch` | not supported in hivemill: no candidate collector; review only facts supplied by the owner |
+| `factory scout pending` | not supported in hivemill: no candidate inventory or pending queue |
+| `factory scout triage` | not supported in hivemill: recommendations may be returned in the session, but cannot be recorded as triage |
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
-| `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
+| `factory retro packet` | not supported in hivemill: no daily rejection packet; use only incidents supplied by the owner |
+| `factory retro file` | not supported in hivemill: no advisory-report storage; a session response is not a saved report |
+| `factory retro show` | not supported in hivemill: no saved daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. Permission patterns such as `Bash(factory stop *)` in `roles/settings/` follow the row of their command.
+The removed executable paths are no longer role instructions. Scout collection/triage and retro packet/report storage have no native replacements: their retained role files now say so explicitly and allow only an advisory review of facts supplied by the owner. Broad deny rules for the removed executable remain in the native task settings; they are protections, not runnable instructions. The permission patterns in `roles/settings/` are already converted (next section).
+
+### Permission rules in roles/settings/
+
+The rules in `roles/settings/*.json.in` now name hivemill. Each old rule became the rule for its row above, with the same scope: `Bash(factory:*)` became `Bash(hivemill:*)` (the whole CLI; its role check limits the worker roles, but it lets a `director` run every command, so the director's ask rules below stand in for the owner caps), and an exact rule stays exact. Deny and ask rules were never dropped, only renamed or made stricter:
+
+- The deny rules of `researcher` and `staff-engineer` for `factory judge:*`, `factory spawn:*` and `factory config:*` became `Bash(hivemill judge:*)`, `Bash(hivemill merge:*)`, `Bash(hivemill run:*)`, `Bash(hivemill task retry:*)`, `Bash(hivemill planner start:*)`, `Bash(hivemill boss start:*)` and `Bash(hivemill config:*)`. Because hivemill starts work in more ways than one spawn command, `Bash(hivemill daemon:*)`, `Bash(hivemill eval:*)`, `Bash(hivemill release:*)` and `Bash(hivemill redmain:*)` are denied too, as are `task requeue`, `task add`, `gate retry`, `resume`, `planner wake`, `release-run` and a leading `--owner-words` flag. The CLI takes `--owner-words` from any position, so a later one is stopped only by the CLI's own owner-words check.
+- The `director` ask rules for `--gate-cmd`, `--gate-count-cmd` and `--gate-c` became one `Bash(hivemill project * --gate*)`, which matches all three. `--rep*` stays, and `Bash(hivemill project * --path*)` asks too, since `--path` now names the folder that `--repo` used to. hivemill's flags also take one dash (`-gate`), so `Bash(hivemill project * -gate*)`, `Bash(hivemill project add *)`, `Bash(hivemill project gate:*)` and `Bash(hivemill project profile *)` ask as well (`profile` sets the release command and tier rules). `Bash(hivemill config * *)` asks before any setting changes, since the broad allow would otherwise let a director set owner limits such as `max_concurrent`; reading with `hivemill config` or `config KEY` is still allowed. The owner-level commands `resume`, `drain` (but not `drain --status`), `merge`, `restore`, `release` and `release-run`, `daemon`, `redmain`, `boss`, `planner`, `run repair`, `backup`, `eval`, `task requeue`, `ask answer|withdraw`, `otel`, `digest --send`, `obs --listen`, `upstream add`, status changes through `task update --status`, `task add --kind` (a release kind runs release_cmd), the whole-queue passes `run` and `run --project` and a leading `--owner-words` flag ask too.
+
+`hivemill clean` and `hivemill run status` are refused for a `cleaner` session by the CLI's own role check, so the `cleaner` rules for them only matter if that role is given those commands. The cleaner's auto-mode text no longer covers deleting `/tmp/claude-<uid>/` scratchpads, since no command it may run lists every live session.
+
+These allow rules were removed, because their row says not supported in hivemill:
+
+| Role | Removed allow rules |
+|---|---|
+| `cleaner` | `factory clean --remote-branch factory/*`, `factory agents`, `factory agents *`, `factory done *` |
+| `judge` | `factory judge * --merge *`, `factory judge * --reject *`, `factory done *`, `factory gate show *` |
+| `director` | `factory spawn cleaner`, `factory spawn cleaner *`, `factory spawn pm\|qa\|reviewer\|judge *`, `factory project update * --gh *`, `factory config KEY *` for the 14 tuning keys (`nudge_cooldown_s` to `recycle_context_tokens`), `factory reap-agent *`, `factory task note *`, `factory task reopen *`, `factory relaunch *`, `factory dequeue *`, `factory unblock *`, `factory team *`, `factory goal signoff *`, `factory clean --remote-branch factory/*`, `factory judge * --record-merged *`, `factory res`, `factory agents`, `factory agents *`, `factory scorecard *` |
+
+The `director` rule `factory spawn coder *` became `Bash(hivemill run T-*)` and `Bash(hivemill task retry *)`, `factory msg *` became `Bash(hivemill ask add *)`, and `factory task ready *` became `Bash(hivemill task list --startable)`. `factory eval *` is covered by the broad allow but asks first (`Bash(hivemill eval *)`), since an eval starts sessions.

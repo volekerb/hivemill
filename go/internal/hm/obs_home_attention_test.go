@@ -50,7 +50,8 @@ func TestHomeAttentionPrecedesCompactStatusAndHistory(t *testing.T) {
 }
 
 func TestHomeReleaseAndHeldApprovalContextStaysVisible(t *testing.T) {
-	long := strings.Repeat("The deployment has an important constraint. ", 18) + "MATERIAL-CONTEXT-END"
+	t.Parallel()
+	long := "go/internal/guard/public_text_corpus_test.go: " + strings.Repeat("The deployment has an important constraint. ", 18) + "MATERIAL-CONTEXT-END"
 	t.Run("release", func(t *testing.T) {
 		c := newConsoleRig(t)
 		if _, _, err := c.sq.AddAsk(Ask{Question: "Release build 42? " + long, AskedBy: "planner"}); err != nil {
@@ -65,9 +66,11 @@ func TestHomeReleaseAndHeldApprovalContextStaysVisible(t *testing.T) {
 		t.Run(hold[:5], func(t *testing.T) {
 			c, _ := heldRig(t, hold)
 			_, token := homeSignIn(c)
-			body := homeGet(c, "/", formCookie(token)).Body.String()
-			if strings.Contains(body, `class="question-context"`) || !strings.Contains(body, "MATERIAL-CONTEXT-END") || !strings.Contains(body, `action="/act/approve"`) || !strings.Contains(body, `name="hold_ask"`) || !strings.Contains(body, `name="head"`) || !strings.Contains(body, `name="round"`) {
-				t.Error("held decisions need their full material context and exact hold binding")
+			for _, path := range []string{"/", "/?tab=results"} {
+				body := homeGet(c, path, formCookie(token)).Body.String()
+				if strings.Contains(body, `class="question-context"`) || !strings.Contains(body, hold) || !strings.Contains(body, `action="/act/approve"`) || !strings.Contains(body, `name="hold_ask"`) || !strings.Contains(body, `name="head"`) || !strings.Contains(body, `name="round"`) {
+					t.Errorf("%s: held decisions need their full material context and exact hold binding", path)
+				}
 			}
 		})
 	}

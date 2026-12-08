@@ -57,7 +57,7 @@ func startGate(t *testing.T, f *fixture) *runningGate {
 func (g *runningGate) output() string { b, _ := os.ReadFile(g.log); return string(b) }
 func waitGateCondition(t *testing.T, g *runningGate, check func() bool) {
 	t.Helper()
-	for until := time.Now().Add(30 * time.Second); time.Now().Before(until); {
+	for until := time.Now().Add(120 * time.Second); time.Now().Before(until); {
 		if check() {
 			return
 		}
@@ -98,11 +98,11 @@ func lifetimeFixture(t *testing.T, sleep bool) (*fixture, string) {
 		pause = "sleep 120"
 	}
 	f.write(filepath.Join(f.home, ".local/go/bin/go"), fmt.Sprintf(`#!/bin/bash
-case "$*" in *gate-supervisor*) exec %q "$@" ;; esac
+case "$*" in *gate-supervisor*) %sexec %q "$@" ;; esac
 printf 'started\n' > %q
 %s
 exit 7
-`, filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
+`, supervisorCache(t), filepath.Join(runtime.GOROOT(), "bin/go"), mark, pause), 0700)
 	return f, mark
 }
 func TestTransportCancellationCleansRun(t *testing.T) {

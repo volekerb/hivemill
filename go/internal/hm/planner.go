@@ -485,6 +485,9 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	if items != "" {
 		msg += " items=" + items
 	}
+	if ids := r.specDefectRefs(batch); len(ids) > 0 {
+		msg += " spec_defect=" + strings.Join(ids, ",") // the reason kind: repair the proof and retry in place
+	}
 	if err := r.Prompt(PlannerName, msg); err != nil {
 		_ = r.Store.SetMeta("planner_pending", "send failed: "+firstLine(err.Error()))
 		return false
@@ -513,6 +516,20 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
+func (r *Runner) specDefectRefs(batch []PlannerWork) []string {
+	var out []string
+	for _, w := range batch {
+		if w.Kind != "task.failed" || slices.Contains(out, w.Ref) {
+			continue
+		}
+		if run, err := r.Store.Run(w.Ref); err == nil && specDefectFail(run) {
+			out = append(out, w.Ref)
+		}
+	}
+	return out
 }
 
 // plannerMinGap is planner_min_gap_s; an owner's stored planner_wake_gap_s (its old name) applies while the new key is unset.
@@ -1154,9 +1171,7 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 		// The CLI's recurring release bucket is not a request for coding work or
 		// a goal to close after every upload. Mixed or explicitly named goals retain
 		// normal planning semantics.
-		releaseBucket := g.Title == "Releases" && g.Intent == "release builds" &&
-			!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
-		if releaseBucket {
+		if isReleaseBucket(g, ts) {
 			if g.Project != "" && !dispatched[g.Project] {
 				out = append(out, "not_dispatched:"+g.Project)
 			}
@@ -1219,7 +1234,15 @@ func (r *Runner) syncHeldAsks() {
 	if err != nil {
 		return
 	}
-	runs, _ := r.Store.Runs()
+	// Snapshot questions first: a hold filed during the run read must wait for the next pass.
+	open, err := s.Asks("open")
+	if err != nil {
+		return
+	}
+	runs, err := r.Store.Runs()
+	if err != nil {
+		return // an unreadable run is not evidence that its hold ended
+	}
 	held := map[string]bool{}
 	for i := range runs {
 		x := &runs[i]
@@ -1229,7 +1252,6 @@ func (r *Runner) syncHeldAsks() {
 		held[heldRef(x)] = true
 		r.fileHeldAsk(s, x, truncate(or(x.MergeHold, x.FailReason), 300))
 	}
-	open, _ := s.Asks("open")
 	for _, a := range open {
 		if strings.HasPrefix(a.Ref, "held:") && !held[a.Ref] {
 			_ = s.CloseAsk(a.ID, "withdrawn", "the run is no longer held", "runner")
@@ -1247,6 +1269,8 @@ func heldRef(x *Run) string {
 		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
 	} else if tierHoldReason(x.MergeHold) {
 		ref += ":tier:" + x.JudgeHead
+	} else if x.Handoff != "" { // a head that moved after a release waits again, with its own question
+		ref += fmt.Sprintf(":handoff:%.12s:%d", x.Handoff, x.HeldAnswer)
 	}
 	return ref
 }
@@ -1257,7 +1281,15 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
 	}
-	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"))
+	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, or a later head that only merged origin/%s in with the same own diff and the same hold (not after a tier hold), unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), or(x.Base, "main"))
+	if x.State == Held && x.Handoff != "" {
+		q = fmt.Sprintf("%s is %s. PR %s. When the outside reviewer is done with that head, run hivemill run handoff %s; or answer with what to change. An approval does not release it.", x.Task, why, or(x.PRURL, "-"), x.Task)
+	} else if ownerOnlyHold(x) {
+		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
+		// options, which the boss would record as owner words that cannot settle the hold. It keeps the opening
+		// sameHold matches, so an approval still carries over a main merge.
+		q = fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or settle it here: only you can settle a T3 hard limit. To approve the judged head as it is, tell the boss \"approve %s\" (answering here yourself, start with \"approved\"); to send it back, \"hold %s <what to fix>\". An approval also covers a later head that only merged origin/%s in with the same own diff and the same hold.", x.Task, why, or(x.PRURL, "-"), heldAskSlot, heldAskSlot, or(x.Base, "main"))
+	}
 	if c := x.LocalCI; c != nil && c.blocked(c.Head) {
 		tail := c.Tail
 		if len(tail) > 1500 {
@@ -1271,9 +1303,17 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 			x.Task, why, pr, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
+		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed
+			if _, err := s.db.Exec(`UPDATE hm_asks SET question=REPLACE(question, ?, ?) WHERE id=?`, heldAskSlot, strconv.FormatInt(id, 10), id); err != nil {
+				r.printf("held question #%d keeps its number placeholder: %v\n", id, err)
+			}
+		}
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}
 }
+
+// heldAskSlot stands for a held question's own number in its text until AddAsk gives it one.
+const heldAskSlot = "<question number>"
 
 // PlannerStatus prints the planner's state.
 func (r *Runner) PlannerStatus(now time.Time) error {
@@ -1320,4 +1360,10 @@ func (r *Runner) PlannerStatus(now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// isReleaseBucket reports whether g is the CLI's recurring release bucket: a "Releases" goal holding only release tasks.
+func isReleaseBucket(g Goal, ts []Task) bool {
+	return g.Title == "Releases" && g.Intent == "release builds" &&
+		!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
 }

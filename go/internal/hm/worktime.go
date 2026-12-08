@@ -217,13 +217,19 @@ func (r *Runner) pushRunBranch(run *Run) {
 }
 
 // deadDeps lists the dependencies of t that can never be done, as id -> "cancelled" or "failed", in the order of the
-// depends list: the task is cancelled, or its run failed and the task is still where the failure left it (blocked; a
+// depends list: the goal or task is cancelled, or its run failed and the task is still where the failure left it (blocked; a
 // task set back to todo is being retried, and a run held for the owner's merge can still merge).
 func (r *Runner) deadDeps(t Task) (ids []string, why map[string]string) {
 	var deps []string
 	_ = json.Unmarshal([]byte(t.DependsOn), &deps)
 	why = map[string]string{}
 	for _, id := range deps {
+		if IsGoalDep(id) {
+			if r.depStatus(id) == "cancelled" {
+				ids, why[id] = append(ids, id), "cancelled"
+			}
+			continue
+		}
 		d, err := r.Store.Task(id)
 		if err != nil || d.Status == "done" {
 			continue

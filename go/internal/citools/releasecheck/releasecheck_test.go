@@ -63,7 +63,7 @@ func realExec(t *testing.T, argv ...string) (int, string, string) {
 }
 
 func TestPythonUnderRule(t *testing.T) {
-	root := pyRepo(t, "bin/a.py", "bin/b.py", "bin/factory", "roles/hooks/g.py", "web/sub/x.py", "web/y.js", "tests/t.py", "go/z.go")
+	root := pyRepo(t, "bin/a.py", "bin/b.py", "bin/run", "roles/hooks/g.py", "web/sub/x.py", "web/y.js", "tests/t.py", "go/z.go")
 	rc, out, errText := realExec(t, "--repo", root)
 	if rc != 0 {
 		t.Fatalf("default is a warning only: rc %d %s %s", rc, out, errText)
@@ -79,7 +79,7 @@ func TestPythonUnderRule(t *testing.T) {
 	if rc != 1 || !strings.Contains(out, "FAIL no-python: 4 Python file(s) remain") {
 		t.Fatalf("--require-no-python must exit 1: rc %d\n%s", rc, out)
 	}
-	clean := pyRepo(t, "tests/t.py", "go/z.go", "bin/factory")
+	clean := pyRepo(t, "tests/t.py", "go/z.go", "bin/run")
 	rc, out, _ = realExec(t, "--repo", clean, "--require-no-python")
 	if rc != 0 || strings.Contains(out, "FAIL") || !strings.Contains(out, "python under bin/: 0") {
 		t.Fatalf("a tree without Python passes: rc %d\n%s", rc, out)
@@ -164,7 +164,7 @@ func (f *fake) run(argv []string, cwd string, env []string, timeout time.Duratio
 	case strings.Contains(key, "gh run list"):
 		return 0, `[{"status":"completed","conclusion":"success","databaseId":77}]`, ""
 	case strings.Contains(key, "ls-tree") || strings.Contains(key, "ls-files"):
-		return 0, "bin/factory\n", ""
+		return 0, "bin/run\n", ""
 	case strings.Contains(key, "show "+sha+":VERSION"):
 		return 0, version + "\n", ""
 	case strings.Contains(key, "obs --json"):

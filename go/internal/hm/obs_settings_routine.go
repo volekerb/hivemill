@@ -23,6 +23,7 @@ var routineRules = map[string]routineRule{
 	"planner_level_quiet_s":  {consoleNumberRule{60, 604800, "up"}, true, false, false},
 	"planner_busy_max_s":     {consoleNumberRule{60, 86400, "down"}, true, false, true},
 	"clean_attic_after_d":    {consoleNumberRule{1, 3650, "up"}, false, true, true},
+	"spec_defect_grace":      {consoleNumberRule{1, 720, "either"}, true, true, false},
 	"clean_tmp_pressure_pct": {consoleNumberRule{1, 100, "up"}, true, true, true},
 	"pass_interval_s":        {consoleNumberRule{10, 600, "either"}, false, false, false},
 	"standby_check_days":     {consoleNumberRule{1, 30, "down"}, true, false, true},

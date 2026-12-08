@@ -10,6 +10,14 @@ v0.1.0 summarises the changes merged during private development.
 ## [Unreleased]
 
 - **Runs stop mid-run at the task budget and the working limit.** A run whose task spend across attempts passes `task_budget_usd` has its branch pushed (after the public-text guard passes its commits), its session stopped and fails as `budget`. `run_max_working_min` defaults to 120 and its deadline (round start + limit + 30 minutes) is fixed: a late runner pass, a failed send or a relaunch no longer restarts the grace, and a run past it is failed, branch pushed first, instead of resumed; one whose open PR is at its head goes to evaluation instead. After the upgrade, a run already past 150 minutes in working fails on the first pass (T-2282).
+- `plugins/hivemill/scripts/install.sh` and `hivemill machine add`'s cross build find go as the installer does (`HIVEMILL_GO`, `~/.local/bin`, PATH, Homebrew, `/usr/local/go`, `~/.local/go`) and run it by absolute path with `GOTOOLCHAIN=local`, so a source checkout builds on a machine whose go is not on PATH (T-2355). With no usable go they stop with the installer's one fix line.
+- The spec gate (`task add`, `task lint`, `task update`) refuses a spec whose `FILES:` line names a markdown file under `docs/` without `docs/README.md`: the documentation index test needs a link for every doc, so such a task could never pass (T-2354).
+- `hivemill health` lists every queued or running local CI job under its first line, with machine, state, age and, for a queued job, why it has not started: slots full (with the tasks that hold them), machine down, main job busy, or start failed (only until the error is read and the job dropped).
+- `hivemill project gate ID --gate CMD...` replaces the gate command of an existing project and logs `project.gate_changed` with the old and new value. It is owner-reserved (a boss needs `--owner-words`) and cannot remove a gate.
+- `hivemill --version` names the build revision of the executable that runs, from its build info as `go version -m` shows it, never a checkout HEAD (T-2350). On a worker it no longer forwards to the coordinator, which printed the coordinator's revision and hid a stale install. A build without a revision prints `(git unknown)`, for example `hivemill dev (git unknown)`.
+- ci: the Python risk tier module, test sharder and shlex golden generator under `ci/` are deleted (T-2269); `ci-risk-tier` classifies tiers and `go/internal/shlex/testdata/golden.json` stays as the checked-in record. In the paused `bin/factory`, `factory task tier --classify`, the mechanical merger's tier and the fix carry-over now fail closed; a manual `factory task tier T up TX` still works. `ci/affected.py` and `ci/shard_timings.json` stay while the guard tests read them.
+
+- `task add|update --depends` takes goal ids (`G-NNN`) beside task ids: the task is not startable until that goal is done; an unknown goal id is refused. `task show`, `task lint` and `task list --blocked` show the goal, and a cancelled goal counts as a dead dependency.
 - obs: the Overview's "Needs you" rows are told apart at a glance: held runs first, then questions, oldest first; each row leads with its task id and title, gives the reason in two lines, offers the PR as a button and the whole question behind a disclosure; a held run and its own question share a row; rows past the first eight sit behind "N more"; a line above gives the command that answers (`hivemill ask answer N`). The summary's question rows gain `ask` (the question's number), and `key`, `title` and `pr` where the text or the task gives them.
 
 - obs: the rail's Machines block shows swap in use, disk use (with a bar) and load beside free memory, from the probe placement already runs (`/api/obs/v1/summary` machines gain optional `swap_used_mb`, `disk_used_pct`, `load_1m`, `cpus`); a reading near its limit says so in words, and a reading that was not taken is left out. The session cap is shown once for the factory, and each machine shows what runs on it.
@@ -102,7 +110,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ### Removed
 
-- **CI and the remote gate no longer compile or run `bin/factory`.** The two `unittest-shard` steps and the gate's `py-compile` and `factory-help` steps are gone; the gate test's probe is the head-tree `ci/shard.py` (T-1973).
+- **CI and the remote gate no longer compile or run `bin/factory`.** The two `unittest-shard` steps and the gate's `py-compile` and `factory-help` steps are gone; the gate test's probe is the head-tree Python sharder (T-1973; deleted in T-2269).
 
 - **The release check drops its `cursor-runtime` check.** `ci/release_check.py` and the Go gate no longer require the `scout/` runtime files or the cursor adapter by name; the other checks are unchanged (T-1934).
 
@@ -142,7 +150,7 @@ v0.1.0 summarises the changes merged during private development.
 
 - **The hivemill runner waits for CI itself after the gate.** It reads a gated run's PR every `ci_poll_s` (60), starts the judge once the checks are green with the required ones present (without a required list: still green one poll later), and alerts the owner once after `ci_timeout_s` (2700) while the run stays (T-2000).
 
-- **The tests workflow uses the Go `ci-shard` and `ci-test-count-gate`.** `tests.yml` builds `go/cmd/ci-shard` and `go/cmd/ci-test-count-gate` once per job and runs them for shard `run` and `verify` and the test-count `count` (with `--python-only`, so the gate compares the same numbers) and `check`, instead of `ci/shard.py` and `ci/test_count_gate.py`, which stay for now. Until `ci-shard` ports the `SHARD_DEEP`/`SHARD_BASE` scoping and parallel module runs, every shard runs all its modules one at a time (T-1927).
+- **The tests workflow uses the Go `ci-shard` and `ci-test-count-gate`.** `tests.yml` builds `go/cmd/ci-shard` and `go/cmd/ci-test-count-gate` once per job and runs them for shard `run` and `verify` and the test-count `count` (with `--python-only`, so the gate compares the same numbers) and `check`, instead of the Python sharder and `ci/test_count_gate.py`, which stay for now (the sharder was deleted in T-2269). Until `ci-shard` ports the `SHARD_DEEP`/`SHARD_BASE` scoping and parallel module runs, every shard runs all its modules one at a time (T-1927).
 
 - **The release workflow uses the Go `ci-changelog`.** `release.yml` builds `go/cmd/ci-changelog` once and runs it for `--check-version`, `--release-notes` and `--prerelease` instead of `ci/changelog.py`, which stays for now (T-1948).
 

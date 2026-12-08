@@ -5,15 +5,17 @@ description: List every automated writer of a target before proposing a restrict
 
 # Restriction check
 
+Compatibility: this retained legacy role is not spawned by the native runner. Unsupported orchestration steps below are historical guidance, not current automation guarantees; use the named native commands only from an authorized session.
+
 A restriction that blocks an automated writer breaks the factory silently (M733). Before you propose or approve one, write this list.
 
 ## Automated writers to check
 - the tick: exports/state commits and pulls
-- the judge: `gh pr merge` through `factory judge`
+- the judge: `gh pr merge` through the runner's merge (`hivemill merge T` by hand)
 - the cleaner: branch and worktree deletes
 - the systemd units: `factory-up`, `factory-tick`, `herdr-server`
 - coders' pushes to `factory/<task>` branches
-- any CLI path: `factory` subcommands that write to the target
+- any CLI path: `hivemill` commands that write to the target
 
 ## Steps
 1. Name the target (branch, file, directory, permission, cap).

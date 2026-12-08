@@ -60,6 +60,9 @@ func TestObsFirstTryRateIsOneNumberOnHomeAndQuality(t *testing.T) {
 	if !strings.Contains(home, `<span class="k">Merged without judge rejection</span><span class="v">88%</span>`) {
 		t.Errorf("Home does not show the shared 88%%:\n%s", home)
 	}
+	if !strings.Contains(home, "7 of 8 merged PRs") {
+		t.Error("Home must show the shared numerator and denominator")
+	}
 	// both pages state the one definition in plain text
 	for name, body := range map[string]string{"Home": home, "Quality": quality} {
 		if !strings.Contains(body, FirstTryDefinition) {
@@ -238,6 +241,7 @@ func TestSettingsKeysSayNothingReadsStoredSecrets(t *testing.T) {
 // The page's "nothing reads it" is true only while no runtime code calls SecretGet. A feature that starts reading a
 // stored secret must name itself in secretReaders, and this test then wants that list non-empty.
 func TestSecretReadersMatchesSecretGetCallers(t *testing.T) {
+	t.Parallel()
 	var callers []string
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")

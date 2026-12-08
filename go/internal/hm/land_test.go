@@ -179,7 +179,7 @@ func TestRescueOpenPRJudgePacket(t *testing.T) {
 	stall(r, run)
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 0, "", "" }
 	packet, err := r.Packet(run)
-	if err != nil || !strings.Contains(packet, "no proof, test or review was verified") || !strings.Contains(packet, "stalled:") {
+	if err != nil || !strings.Contains(packet, "no test count or review was verified") || !strings.Contains(packet, "stalled:") {
 		t.Errorf("%v\n%s", err, packet)
 	}
 }
@@ -479,6 +479,7 @@ func TestApproveTierHoldKeepsHardLimits(t *testing.T) {
 }
 
 func TestApproveTierHoldRefreshDoesNotTransferApproval(t *testing.T) {
+	t.Parallel()
 	f := newT3(t, t3Clean)
 	// newT3 clones only a bare repository created inside t.TempDir.
 	wantRemote := filepath.Join(filepath.Dir(f.run.Worktree), "origin.git")

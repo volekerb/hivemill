@@ -65,11 +65,16 @@ type GateRecord struct {
 	Checks      map[string]string `json:"checks"`
 	Findings    []Finding         `json:"findings"`
 	Reruns      []Rerun           `json:"reruns"`
+	Required    []RequiredRun     `json:"required,omitempty"` // the project's required checks, run on Head (required_checks.go)
 	TestsBase   int               `json:"tests_base"`
 	TestsHead   int               `json:"tests_head"`
 	Problems    []string          `json:"problems"`
 	// Undecided: ssh to the run's clone-mode machine failed during the checks, so they say nothing about the work
 	Undecided bool `json:"undecided,omitempty"`
+	// TaskDigest identifies the spec and acceptance text these checks were made against (taskDigest)
+	TaskDigest string `json:"task_digest,omitempty"`
+	// WorktreeDigest pins the files observed by a passing gate for PR-text-only reuse.
+	WorktreeDigest string `json:"worktree_digest,omitempty"`
 }
 
 var (
@@ -252,28 +257,40 @@ func parseEvidence(b []byte, err error, crit []Criterion) []string {
 	}
 	var doc struct {
 		Criteria []struct {
-			ID json.Number `json:"id"`
+			ID     json.Number `json:"id"`
+			Status any         `json:"status"`
 		} `json:"criteria"`
 	}
 	if err != nil || json.Unmarshal(b, &doc) != nil {
 		return []string{`.hivemill/evidence.json must be valid JSON: {"criteria": [...]}`}
 	}
-	have := map[int]bool{}
+	have, pending := map[int]bool{}, map[int]bool{}
 	for _, c := range doc.Criteria {
 		if n, err := strconv.Atoi(string(c.ID)); err == nil {
 			have[n] = true
+			if s, _ := c.Status.(string); strings.EqualFold(strings.TrimSpace(s), pendingExternal) {
+				pending[n] = true
+			}
 		}
 	}
-	var missing []string
+	var missing, internal []string
 	for _, c := range crit {
 		if !have[c.ID] {
 			missing = append(missing, strconv.Itoa(c.ID))
 		}
+		if pending[c.ID] && !externalCriterion(c) {
+			internal = append(internal, strconv.Itoa(c.ID))
+		}
 	}
+	var problems []string
 	if len(missing) > 0 {
-		return []string{".hivemill/evidence.json has no entry for criteria " + strings.Join(missing, ", ")}
+		problems = append(problems, ".hivemill/evidence.json has no entry for criteria "+strings.Join(missing, ", "))
 	}
-	return nil
+	if len(internal) > 0 {
+		problems = append(problems, `.hivemill/evidence.json: only a "manual: [external]" criterion can be "`+pendingExternal+
+			`", not criteria `+strings.Join(internal, ", "))
+	}
+	return problems
 }
 
 // TestArgv is how a test: proof runs. A proof with a space in it is a shell command run in the clone, passing on
@@ -343,10 +360,16 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 			}
 			if argv == nil {
 				f := false
-				x.OK, x.Note = &f, "no Python tests/ dir: write the proof as the project's test command (test:pnpm test) or as cmd:"
+				x.OK, x.Note = &f, TestProofProblem(c.Proof, false)
+				if x.Note == "" {
+					x.Note = "no Python tests/ dir: write the proof as the project's test command (test:pnpm test) or as cmd:"
+				}
 				out = append(out, x)
 				continue
 			}
+		case "cmd":
+			// A successful output filter must not hide a command that never ran.
+			argv = []string{"bash", "-o", "pipefail", "-c", c.Proof}
 		default:
 			argv = []string{"bash", "-c", c.Proof}
 		}
@@ -371,6 +394,10 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		x.Note = fmt.Sprintf("exit %d", rc)
 		if c.Kind == "cmd" {
 			ok, x.Note = ExpectOK(c.Expect, rc, text)
+			if ok && proofDidNotRun(c.Expect, rc, text) {
+				ok, x.Note = false, fmt.Sprintf("exit %d: the proof likely did not run (a command not found or not executable, "+
+					"a shell syntax error or an unset ${VAR:?}), so its output proves nothing", rc)
+			}
 		}
 		if rc == 124 {
 			ok, x.Note = false, timeoutNote(limit)
@@ -379,6 +406,24 @@ func (r *Runner) rerunProofs(at place, run *Run, crit []Criterion, logdir string
 		out = append(out, x)
 	}
 	return out
+}
+
+// bashErrorRe is bash -c's (or eval's) message about its own command string: "bash: -c: line 1: syntax error ...".
+// The shell and its source ("bash: -c") are never translated; the rest may be in the shell's language ("Zeile 1:
+// Syntaxfehler"), and some languages put a space before the colon ("bash: -c : ligne 1 : "). It is not anchored to a
+// line start: the proof's own output without a trailing newline may come right before it.
+var bashErrorRe = regexp.MustCompile(`bash: (?:-c|eval) ?: \S+ \d+ ?: `)
+
+// proofDidNotRun reports a cmd: proof whose shell ran nothing: exit 126 or 127, or a nonzero exit with bash's message about a
+// command string it could not parse (the proof as the shell got it, which a transport may have changed: T-2328). Its
+// output is an error message that may still hold the expected text (bash quotes the line it cannot parse), so only an
+// explicit `=> exit 126` or `=> exit 127` may accept the first two, and nothing accepts the syntax error. A proof that
+// ran a script whose own bash -c failed with a nonzero exit fails too: it cannot be told apart, and a failed proof is safe.
+func proofDidNotRun(expect string, rc int, text string) bool {
+	if rc != 0 && bashErrorRe.MatchString(text) {
+		return true
+	}
+	return (rc == 126 || rc == 127) && !exitRe.MatchString(strings.TrimSpace(expect))
 }
 
 func baseCheckout(wt string) string { return wt + ".hivemill-base" }
@@ -393,8 +438,8 @@ func dropBaseCheckout(at place, task *Run, deadline time.Time) {
 	}
 }
 
-// specDefects says which failed proofs are the spec's fault, by criterion id, and why: the command exits 2 or 127 (usage
-// error, command not found), or it fails with the same exit code and output on the base commit mb, checked out under
+// specDefects says which failed proofs are the spec's fault, by criterion id, and why: the command exits 2, 126 or 127
+// (usage error, command not executable or not found), the gate has no command for it, or it fails with the same exit code and output on the base commit mb, checked out under
 // a sibling checkout for this. A proof that timed out, never ran or is over baseRunBudget is not run on the base.
 func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Rerun, mb, logdir string) map[int]string {
 	out := map[int]string{}
@@ -407,9 +452,11 @@ func (r *Runner) specDefects(at place, run *Run, crit []Criterion, reruns []Reru
 	for i, x := range reruns { // reruns[i] is the run of crit[i]
 		limit := 2*x.took + baseSlack
 		switch {
-		case x.OK == nil || *x.OK || x.Log == "" || x.rc == 124:
-		case x.rc == 2 || x.rc == 127:
-			out[x.ID] = fmt.Sprintf("exit %d: a usage error or a command that does not exist", x.rc)
+		case x.OK == nil || *x.OK || x.rc == 124:
+		case x.Log == "": // testArgv has no command for it
+			out[x.ID] = "the gate has no way to run it"
+		case x.rc == 2 || x.rc == 126 || x.rc == 127:
+			out[x.ID] = fmt.Sprintf("exit %d: a usage error or a command that cannot run", x.rc)
 		case spent+limit <= baseRunBudget:
 			spent += limit
 			limits[x.ID] = limit
@@ -623,6 +670,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		return rec
 	}
 	crit := Criteria(t.Acceptance)
+	rec.TaskDigest = taskDigest(t)
 	logdir := r.logDir(run)
 	_ = os.MkdirAll(logdir, 0o700)
 	add := func(name string, ok bool, note string) {
@@ -748,6 +796,19 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		ok, note = r.affectedAt(at, bin, wt, base)
 		add("affected", ok, note)
 	}
+	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes
+	// They share the Stop hook's time with the proof reruns after them: leave those a base-run budget and a margin.
+	if checks, src, err := r.requiredChecksAt(at, run); err != nil {
+		add("required", false, err.Error())
+	} else if len(checks) > 0 {
+		deadline := started.Add(gateHookTimeout - baseRunBudget - 5*time.Minute)
+		rec.Required = r.runRequiredChecks(at, run, checks, rec.Head, logdir, deadline, dirty == "", priorRequired(run, logdir))
+		if probs := requiredProblems(checks, rec.Required, rec.Head); len(probs) > 0 {
+			add("required", false, strings.Join(probs, "; "))
+		} else {
+			rec.Checks["required"] = fmt.Sprintf("%d required checks (%s) passed on %.12s", len(checks), src, rec.Head)
+		}
+	}
 	probs, findings, fhead := parseFindings(at.read(filepath.Join(wt, ".hivemill", "findings.json")))
 	rec.Findings = findings
 	for _, p := range probs {
@@ -788,6 +849,9 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 			}
 		}
 		rec.Problems = append(first, rec.Problems...)
+	}
+	if len(rec.Problems) == 0 {
+		rec.WorktreeDigest, _ = at.treeDigest(wt)
 	}
 	if lost {
 		rec.Undecided, rec.Problems = true, []string{"machine: ssh to " + run.Machine + " failed during the checks; the gate is not decided"}
@@ -885,9 +949,13 @@ func onlyNoPR(problems []string) bool {
 // so CI, the judge and the merge decide about the PR. It returns false, and the caller fails the run, for an eval run,
 // with no open non-draft PR, when the worktree is not at the PR head (the judge reads the diff there), for a head the
 // judge already rejected, with uncommitted tracked changes, and for a head that was rescued before or that the session
-// was resumed to change (resumeAs).
-func (r *Runner) rescueOpenPR(run *Run, why string) bool {
+// was resumed to change (resumeAs). ran is the record of a gate that just ran: its proof re-runs of that head count.
+func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 	if run.Eval {
+		return false
+	}
+	// a rescued head has no run of the project's required checks, so it could not reach the judge
+	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	url := r.openPR(run)
@@ -896,6 +964,10 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	}
 	pr, err := PRView(r.Tools, url)
 	if err != nil || pr.State != "OPEN" || pr.IsDraft || pr.HeadRefOid == run.RescuedHead {
+		return false
+	}
+	// a keep-draft task reaches evaluation only by a gate pass and a handoff
+	if wait, err := r.needsHandoff(run, pr.HeadRefOid); wait || err != nil {
 		return false
 	}
 	if v, _, err := r.Store.LaneVerdict(run.Task, pr.HeadRefOid); err != nil || v == "fail" {
@@ -908,6 +980,11 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	if rc, dirty, _ := r.at(run).git(run.Worktree, "status", "--porcelain", "--untracked-files=no"); rc != 0 || dirty != "" {
 		return false
 	}
+	// a PR that admits a required check was not run is held for the planner, never taken to the judge
+	if held := r.notRunWhy(run, pr, ""); held != "" {
+		r.gateHold(run, held)
+		return true
+	}
 	tier := run.Tier
 	if !run.cloned() || r.syncMirror(run, pr.HeadRefOid) == nil {
 		tier = or(r.tierOf(run.Project, run.coordWT(), run.Base, pr.HeadRefOid), tier)
@@ -915,12 +992,28 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 	run.State, run.PRURL, run.Head, run.RescuedHead, run.Gated = Gated, url, pr.HeadRefOid, pr.HeadRefOid, nowISO()
 	// the judge packet prints Checks (cut at 200 characters), so it must say there that nothing was verified
 	checks := map[string]string{
-		"gate":     "FAIL no pass on this head: no proof, test or review was verified; judge the PR on its diff",
+		"gate":     "FAIL no pass on this head: only the proof re-runs below, no test count or review was verified; judge the PR on its diff",
 		"gate-why": "the runner took the open PR to evaluation instead of failing the run: " + why,
 	}
 	run.Tier, run.Proven, run.Manual = tier, 0, 0
 	run.LastGate = &GateRecord{PRURL: url, Head: pr.HeadRefOid, Tier: tier, Checks: checks,
 		Problems: []string{"gate: " + checks["gate"]}}
+	if t, err := r.Store.Task(run.Task); err == nil {
+		// without a record of each proof on this head (the clone is clean at it) the PR could never merge
+		run.LastGate.TaskDigest = taskDigest(t)
+		if len(ran) > 0 && ran[0].Head == pr.HeadRefOid && ran[0].TaskDigest == run.LastGate.TaskDigest && ran[0].Reruns != nil {
+			run.LastGate.Reruns = ran[0].Reruns // the Stop hook has no time to run them twice
+
+		}
+	}
+	for _, x := range run.LastGate.Reruns {
+		if x.OK != nil && *x.OK {
+			run.Proven++
+		}
+		if x.Kind == "manual" {
+			run.Manual++
+		}
+	}
 	run.IdleSince, run.HookStarted = "", ""
 	_ = r.Store.TaskPR(run.Task, url, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
@@ -931,6 +1024,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string) bool {
 
 // GateHook is the Stop hook of a task session. It allows the stop when the gate passes and blocks with the problems
 // otherwise, at most gate_max_blocks times per round; then it allows the stop and marks the task FAIL for the owner.
+// At gate_hold_blocks repeated blocks (below gate_max_blocks) it allows the stop and holds the run for the boss instead.
 func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	h := readHook(in)
 	found := r.runFor(r.Env.Actor)
@@ -982,12 +1076,34 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
 		}
-		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": "no findings.json yet"}})
+		why := "no findings.json yet"
+		if run.RejectedHead != "" && !r.stoppedBusy(run) {
+			rec, undecided := r.bodyOnlyGate(run)
+			if undecided {
+				why = "PR-text-only fix undecided: a read failed"
+			}
+			if rec != nil {
+				switch {
+				case r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)):
+				case len(rec.Problems) == 0:
+					r.rejudge(run, rec, h.SessionID)
+				default:
+					return r.blockGate(run, rec, h.SessionID, out)
+				}
+				return nil
+			}
+		}
+		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": why}})
 		return nil
 	}
 	rec := r.Gate(run)
 	if rec.Undecided { // neither a pass nor an attempt: the idle watch brings the session back to stop again
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
+		return nil
+	}
+	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
+	// held for the planner with the admitted text, never judged, nudged again or failed (notrun.go).
+	if r.holdNotRun(run, rec, h.SessionID, LastAssistantText(h)) {
 		return nil
 	}
 	if len(rec.Problems) == 0 {
@@ -1017,8 +1133,19 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 			"fixed": fixed, "findings": rec.Findings}})
 		_ = r.Log.Emit("gate.passed", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"head": rec.Head,
 			"round": run.Round, "reruns": rec.Reruns, "tier": rec.Tier}})
+		// on a read error the run stays Gated: gated() asks again before CI and the judge, and parks only a real wait
+		if wait, err := r.needsHandoff(run, rec.Head); err != nil {
+			r.printf("%s: cannot check the handoff: %v\n", run.Task, err)
+		} else if wait {
+			r.parkHandoff(run, rec.Head) // never Gated: only `run handoff` starts CI and the judge
+		}
 		return nil
 	}
+	return r.blockGate(run, rec, h.SessionID, out)
+}
+
+// blockGate counts a gate with problems against the caps and, below them, keeps the session going with the problems.
+func (r *Runner) blockGate(run *Run, rec *GateRecord, sid string, out io.Writer) error {
 	// A block counts toward the cap only when it repeats the last block's problems: a session that fixes one problem and
 	// stops again (T-1858 fixed three PR-body problems in 35 s) is making progress. BlockStops bounds a loop anyway.
 	probs := strings.Join(rec.Problems, "\n")
@@ -1026,7 +1153,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if probs == run.LastBlock || run.BlockStops > 3*cfgInt(r.Store, "gate_max_blocks") || run.GateBlocks == 0 {
 		run.GateBlocks++
 	}
-	run.LastBlock = probs
+	run.LastBlock, run.BlockHead = probs, rec.Head
 	for _, x := range rec.Reruns {
 		if why := rec.SpecDefects[x.ID]; why != "" {
 			run.SpecDefect = fmt.Sprintf("%s criterion %d: %s", specDefect, x.ID, why)
@@ -1041,17 +1168,99 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 	}
 	limit := cfgInt(r.Store, "gate_max_blocks")
-	_ = r.Log.Emit("gate.blocked", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
+	_ = r.Log.Emit("gate.blocked", run, Event{Session: sid, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems}})
-	if run.GateBlocks >= limit {
-		why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(rec.Problems, "; "), 600))
-		if !onlyNoPR(rec.Problems) || !r.rescueOpenPR(run, why) {
-			r.fail(run, why)
-		}
+	if r.gateCapped(run, rec.Problems, limit, rec) {
 		return nil
+	}
+	if hold := r.gateHoldAt(run, limit); hold > 0 {
+		limit = hold // the session is held there, so that is the count it is told
 	}
 	reason := fmt.Sprintf("Factory gate (%d/%d): fix these, then stop again:\n- %s", run.GateBlocks, limit, strings.Join(rec.Problems, "\n- "))
 	return json.NewEncoder(out).Encode(map[string]string{"decision": "block", "reason": reason + r.writeStatus(run, rec.PRURL, rec.Problems)})
+}
+
+// gateCapped ends the round of a run whose gate blocked often enough and reports whether it did. At gate_max_blocks the
+// run fails; at gate_hold_blocks, when that is below gate_max_blocks, it is held for the boss instead of nudged again.
+// An eval run is never asked about and a proof that cannot pass is the planner's to re-file: both are nudged up to
+// gate_max_blocks as before. A block whose only problem is the missing PR first tries to rescue an open PR.
+func (r *Runner) gateCapped(run *Run, problems []string, limit int, ran ...*GateRecord) bool {
+	end := r.fail
+	if run.GateBlocks < limit {
+		if hold := r.gateHoldAt(run, limit); hold <= 0 || run.GateBlocks < hold {
+			return false
+		}
+		end = r.gateHold
+	}
+	why := fmt.Sprintf("gate blocked %d times in round %d: %s", run.GateBlocks, run.Round, truncate(strings.Join(problems, "; "), 600))
+	if !onlyNoPR(problems) || !r.rescueOpenPR(run, why, ran...) {
+		end(run, why)
+	}
+	return true
+}
+
+// gateHoldAt is the block count at which the run is held, or 0 when it is not held but fails at limit.
+func (r *Runner) gateHoldAt(run *Run, limit int) int {
+	hold := cfgInt(r.Store, "gate_hold_blocks")
+	if hold <= 0 || hold >= limit || run.Eval || run.SpecDefect != "" {
+		return 0
+	}
+	return hold
+}
+
+// gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
+// so the held state is saved before the sessions are ended and closed.
+func (r *Runner) gateHold(run *Run, why string) {
+	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
+	// closed, and checkHeld would finish or fail the run on it, so it is dropped even when the list cannot be read.
+	rc, out, _ := r.listOpenPR(run.Repo, run.Branch)
+	run.PRURL = ""
+	if rc == 0 {
+		run.PRURL = strings.TrimSpace(out)
+		_ = r.Store.TaskPR(run.Task, run.PRURL, run.Tier) // "" too: the gate defers a stop while the task has no PR
+	}
+	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
+	// to merge or close the PR by hand), and a new round judges its own head.
+	run.JudgeHead = ""
+	agent, judges := run.Agent, run.Judges
+	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
+	r.hold(run, why)
+	run.Agent, run.Judges, run.HookStarted = agent, judges, ""
+	if err := r.Store.PutRun(run); err != nil { // never close the session before its held state is durable
+		r.printf("%s: cannot save the gate hold: %v\n", run.Task, err)
+		return
+	}
+	if s, err := r.sq(); err == nil {
+		r.gateHeldAsk(s, run, why)
+	}
+	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	r.endSessions(run)
+	r.closeSessions(run)
+}
+
+// gateHeldAsk files the boss question of a gate hold. No head passed the gate, so there is nothing to approve: the
+// question asks for a merge or close by hand, or for what to change.
+func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
+	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
+		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
+		return
+	}
+	pr := "PR " + x.PRURL + ". Merge it by hand, close it, or answer with what to change"
+	if x.PRURL == "" {
+		pr = "It has no open PR. Answer with what to change"
+	}
+	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
+	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
+	switch {
+	case err != nil:
+		r.printf("%s: cannot file the gate hold question: %v\n", x.Task, err)
+	case created:
+		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
+	default: // a runner pass may have filed the usual held question, which offers an approval, since the run was saved
+		if _, err := s.db.Exec(`UPDATE hm_asks SET question=? WHERE id=? AND status='open' AND asked_by='runner'`, q, id); err != nil {
+			r.printf("%s: cannot reword the held question: %v\n", x.Task, err)
+		}
+	}
 }
 
 // SessionHook records a new session id (/clear, resume) so every session's spend maps to its task.

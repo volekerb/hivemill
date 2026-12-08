@@ -56,7 +56,7 @@ func TestStaffRolePromptContract(t *testing.T) {
 	if strings.Contains(text, "gh pr comment") {
 		t.Fatal("PR comment instruction")
 	}
-	for _, need := range []string{"factory msg", "factory report", "Respect the requested length/format; put extra findings in a factory report, not the reply"} {
+	for _, need := range []string{"request message", "ADR-style report", "Respect the requested length/format; put extra findings in a separate report, not the reply"} {
 		if !strings.Contains(text, need) {
 			t.Errorf("missing %s", need)
 		}
@@ -73,7 +73,7 @@ func TestStaffRoleCommonEscalationRule(t *testing.T) {
 	}
 	found := false
 	for _, line := range strings.Split(string(b), "\n") {
-		if strings.Contains(line, "factory msg staff-engineer") {
+		if strings.Contains(line, "message the staff-engineer") {
 			found = true
 			if !strings.Contains(line, "Only lead, director and boss") || !strings.Contains(line, "Workers ask their lead") {
 				t.Errorf("missing escalation restriction: %s", line)

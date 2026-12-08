@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"factory/go/internal/guard"
 )
 
 // The Go port of judge_ci_gate=none (docs/judge-ci-gate.md, "Go runner"): the project has no PR checks to read, so its
@@ -20,7 +22,7 @@ type LocalCI struct {
 	Head   string `json:"head"`
 	RC     int    `json:"rc"`
 	Tail   string `json:"tail"`
-	// Private: the public-text guard did not pass the whole log, so no part of it goes on the PR.
+	// Private: no part of the tail goes on the PR, not even with refused lines withheld (see publicTail).
 	Private bool `json:"private,omitempty"`
 	// TimedOut: gate_cmd ended at the runner's time limit twice on this head. The owner decides; no session fixes it.
 	TimedOut bool   `json:"timed_out,omitempty"`
@@ -46,7 +48,9 @@ func (r *Runner) holdGateTimeout(run *Run) {
 		run.PRURL = r.openPR(run) // checkHeld follows the PR
 	}
 	r.postLocalCI(run)
+	ha := run.HeldApproval
 	r.hold(run, why)
+	r.afterApproval(run, run.LocalCI.Head, ha, why, false, false)
 	if s, err := r.sq(); err == nil {
 		r.fileHeldAsk(s, run, why)
 	}
@@ -175,11 +179,14 @@ func (r *Runner) logDir(run *Run) string {
 	return filepath.Join(r.Env.StateDir(), "runs", run.Task, fmt.Sprintf("round-%d", run.Round))
 }
 
+// localCITailLines bounds the gate log tail that goes on the PR, and so the line-by-line guard pass over it.
+const localCITailLines = 20
+
 // commentTail is the end of the gate log as it may appear on the PR: bounded, and without the local home paths.
 func (r *Runner) commentTail(text string) string {
 	// a bare CR also ends a markdown line, and only LF-ended lines get indented into the code block
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	tail := lastLines(r.redactHomes(text), 20)
+	tail := lastLines(r.redactHomes(text), localCITailLines)
 	if len(tail) > 4000 {
 		// cut at a line start: half a line could hide a blocked term from the public-text guard
 		var whole bool
@@ -191,7 +198,8 @@ func (r *Runner) commentTail(text string) string {
 }
 
 // postLocalCI puts one PR comment per head and exit code: the code, the head SHA and the log tail. The repo may be
-// public, so a tail that the public-text guard refuses is left out. A failed post is tried again by a later pass
+// public, so only what publicTail lets through is posted: lines the public-text guard refuses are withheld, and a
+// tail it still refuses is left out. A failed post is tried again by a later pass
 // only while this is still the run's latest result.
 func (r *Runner) postLocalCI(run *Run) {
 	c := run.LocalCI
@@ -204,13 +212,8 @@ func (r *Runner) postLocalCI(run *Run) {
 	}
 	body := fmt.Sprintf("Project gate (no PR checks, ci_gate none): exit %d on head %s.\n", c.RC, c.Head)
 	if strings.TrimSpace(c.Tail) != "" {
-		args, why := r.guardArgs()
-		rc := 1
-		if why == "" {
-			rc, _ = r.guardText(args, c.Tail)
-		}
-		if rc == 0 && !c.Private {
-			body += "\nLog tail:\n\n    " + strings.ReplaceAll(c.Tail, "\n", "\n    ") + "\n"
+		if tail, ok := r.publicTail(c); ok {
+			body += "\nLog tail:\n\n    " + strings.ReplaceAll(tail, "\n", "\n    ") + "\n"
 		} else {
 			body += "\nLog tail left out: the public-text guard did not pass it.\n"
 		}
@@ -220,6 +223,76 @@ func (r *Runner) postLocalCI(run *Run) {
 		return
 	}
 	run.CIPosted = key
+}
+
+// withheldLine stands in for each tail line that the public-text guard refuses.
+const withheldLine = "[line withheld by the public-text guard]"
+
+// tailGuard is the public-text guard as postLocalCI calls it; tests replace it.
+var tailGuard = (*Runner).guardText
+
+// publicTail is the part of the gate log tail that may go on the PR. A tail the guard passes goes as it is. A tail it
+// refuses for owner terms or identity rules alone (who and where) is checked line by line (it is at most
+// localCITailLines lines), each refused line is replaced by withheldLine, and the result goes only if the guard passes
+// it as a whole. A Private tail, a guard that cannot run, a guard error, a token or key hit, or a private-key marker
+// gives nothing: a secret may span lines that the guard does not flag on their own (a key body, a wrapped token).
+func (r *Runner) publicTail(c *LocalCI) (string, bool) {
+	if c.Private {
+		return "", false
+	}
+	args, why := r.guardArgs()
+	if why != "" {
+		return "", false
+	}
+	rc, out := tailGuard(r, args, c.Tail)
+	if rc == 0 {
+		return c.Tail, true
+	}
+	if !identityHitsOnly(rc, out) || keyMarker(c.Tail) {
+		return "", false
+	}
+	lines := strings.Split(c.Tail, "\n")
+	if len(lines) > localCITailLines {
+		return "", false
+	}
+	withheld := 0
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if rc, out := tailGuard(r, args, l); rc != 0 {
+			if !identityHitsOnly(rc, out) {
+				return "", false
+			}
+			lines[i] = withheldLine
+			withheld++
+		}
+	}
+	if withheld == 0 { // the guard refused the tail but no one line: keep it all out
+		return "", false
+	}
+	tail := strings.Join(lines, "\n")
+	if rc, _ := tailGuard(r, args, tail); rc != 0 {
+		return "", false
+	}
+	return tail, true
+}
+
+// identityHitsOnly reports whether a guard run refused its text for owner-term or identity hits alone. Exit 1 with no
+// hit line is a guard error, and any token or key hit is a secret: neither may be redacted line by line.
+func identityHitsOnly(rc int, out string) bool {
+	if rc != 1 {
+		return false
+	}
+	owner, secrets := guard.CIHitParts(out)
+	return owner && !secrets
+}
+
+// keyMarker reports whether the text holds a private-key block marker, such as the END line of a key whose BEGIN line
+// is above the tail: the guard flags neither that line nor a short key line, so the tail is not posted redacted.
+func keyMarker(text string) bool {
+	u := strings.ToUpper(text)
+	return strings.Contains(u, "PRIVATE KEY-----") || strings.Contains(u, "PRIVATE KEY BLOCK")
 }
 
 // pushAndStop is how a task session ends a round: it never waits for the checks. A literal, so that no resume text can
@@ -252,6 +325,7 @@ func (r *Runner) RetryGate(id string) error {
 	}
 	head := run.LocalCI.Head
 	run.LocalCI, run.CI, run.State, run.Outcome, run.MergeHold = nil, nil, Gated, "", ""
+	run.OwnerMerge = ""
 	if err := r.Store.PutRun(run); err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
 {{define "inbox"}}{{with .HomePg}}<section class="panel inbox" id="inbox" aria-labelledby="inbox-h">
-<div class="ph"><h2 id="inbox-h">Needs you</h2><span class="n">{{len .Inbox}}</span>{{if .Signed}}<span class="chip ok">Signed in</span>{{end}}</div>
+<div class="ph"><h2 id="inbox-h">Needs you</h2><span class="n">{{.Waiting}}</span>{{if .Signed}}<span class="chip ok">Signed in</span>{{end}}</div>
 {{if and (not .Signed) .Inbox}}<p class="signin">Sign in to answer: run <code>hivemill console login</code> on the factory's machine and open its link. Until then this list is read-only.</p>
 {{end}}{{with .InboxUnset}}<p class="empty bad">{{.}}</p>
 {{end}}{{if .Inbox}}<ul class="ibx">
@@ -26,19 +26,20 @@
   </div>
 </li>
 {{end}}</ul>
-{{else if not .InboxUnset}}<p class="empty">Nothing needs you. A question or a held run shows here.</p>
+{{with .MoreLine}}<p class="empty">{{.}}</p>
+{{end}}{{else if not .InboxUnset}}<p class="empty">Nothing needs you. A question or a held run shows here.</p>
 {{end}}</section>{{end}}{{end}}
 
 {{define "homework"}}{{with .Head}}
 <section class="home-work" aria-labelledby="current-work-h">
 <div class="shh"><h2 id="current-work-h">Current work{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.TabQ "activity"}}#home-sections">Agent details</a></div>
 <dl class="work-counts"><div><dt>Working</dt><dd>{{.Counts.Working}}</dd></div><div><dt>In CI</dt><dd>{{.Counts.CI}}</dd></div><div><dt>To merge</dt><dd>{{.Counts.Merge}}</dd></div></dl>
-{{with $.HomePg}}{{with .Agents}}<dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}{{end}}{{end}}
+{{with $.HomePg}}{{with .Agents}}<dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl><p class="note">Boss: {{.BossWhy}}</p>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}{{end}}{{end}}
 </section>{{end}}{{end}}
 
 {{define "homeagents"}}{{with .HomePg}}{{with .Agents}}<section class="panel hagents" aria-labelledby="agents-h">
 <div class="ph"><h2 id="agents-h">Agents</h2><span class="n">{{len .Rows}} working or judging{{with .Project}} in {{.}}{{end}}</span><a href="{{$.Q "/machines"}}#agents">All agents</a></div>
-<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
+<div class="pb"><dl class="roles"><div><dt>Boss</dt><dd><span class="chip{{with .BossTone}} {{.}}{{end}}">{{.Boss}}</span></dd></div><div><dt>Planner</dt><dd><span class="chip{{with .PlannerTone}} {{.}}{{end}}">{{.Planner}}</span></dd></div></dl><p class="note">Boss: {{.BossWhy}}</p>{{if .Project}}<p class="note">The boss and the planner serve all projects.</p>{{end}}</div>
 {{if .Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Working and judging sessions"><table>
 <thead><tr><th scope="col">Agent</th><th scope="col">Role</th><th scope="col">Machine</th><th scope="col" class="num">Time</th><th scope="col">Doing now</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td><span class="chip">{{.Role}}</span></td><td>{{.Machine}}</td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}{{if .Href}}<span class="trace-link"><a href="{{.Href}}#steps">Prompts &amp; actions</a></span>{{end}}</td></tr>
@@ -60,7 +61,7 @@
 <div class="shh"><h2 id="shipped-h">Shipped{{with .Project}} in {{.}}{{end}}</h2><a href="{{$.Q "/changelog"}}">Changelog</a></div>
 <div class="stats">
 <div class="stat"><span class="k">Merged, last 7 days</span><span class="v">{{.Shipped.Week}}</span><span class="sub">{{.Shipped.Today}} today</span>{{with .Shipped.Spark}}<svg class="spark" viewBox="0 0 160 24" preserveAspectRatio="none" role="img" aria-label="{{$.HomePg.Shipped.SparkLabel}}"><polyline points="{{.}}" vector-effect="non-scaling-stroke"/></svg>{{end}}</div>
-<div class="stat"><span class="k">Merged without judge rejection</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
+<div class="stat"><span class="k">Merged without judge rejection</span><span class="v">{{.Shipped.FirstTry}}</span><span class="sub">{{if .Shipped.HasMerges}}{{.Shipped.FirstCohort.First}} of {{.Shipped.FirstCohort.Merged}} merged PRs · {{.Shipped.FirstDef}}, {{.Shipped.Days}} days{{else}}no merge in {{.Shipped.Days}} days{{end}}</span></div>
 <div class="stat"><span class="k">Median time to merge</span><span class="v">{{.Shipped.Median}}</span><span class="sub">dispatch to merge, {{.Shipped.Days}} days</span></div>
 </div></section>{{end}}{{end}}
 

@@ -10,7 +10,7 @@ import (
 
 func TestCoderGuidanceContracts(t *testing.T) {
 	text := roleAsset(t, "roles/coder.md")
-	requirePluginText(t, text, "Tests assert outcomes", "Tests are deterministic", "ships a test it must reject and one it must accept", "with the fix removed and see it fail", "Zero tests for changed behavior or an unexplained native test-count drop fails", "Tests never touch the live home", "A check that cannot decide fails or reports unknown", "`follow-ups:` lines", "dollar-paren sequence", "focused Go tests and format/vet/build; runner owns full gates", "pre-pr-check", "self-review", "factory task update <T> --status in_progress", "git push origin HEAD:factory/<task-id>", "gh pr create", "factory task update <T> --status in_review --pr", "factory done", "coder-skills:ci-wait", "docs/<feature>.md", "## Standing rules")
+	requirePluginText(t, text, "Tests assert outcomes", "Tests are deterministic", "ships a test it must reject and one it must accept", "with the fix removed and see it fail", "Zero tests for changed behavior or an unexplained native test-count drop fails", "Tests never touch the live home", "A check that cannot decide fails or reports unknown", "`follow-ups:` lines", "dollar-paren sequence", "focused Go tests and format/vet/build; runner owns full gates", "pre-pr-check", "self-review", "Mark it started (not supported in hivemill", "git push origin HEAD:factory/<task-id>", "gh pr create", "Set the task in_review with the PR url (not supported in hivemill", "(done: not supported in hivemill)", "coder-skills:ci-wait", "docs/<feature>.md", "## Standing rules")
 	requirePluginText(t, text, "Push exactly `git push origin HEAD:factory/<task-id>` from the worktree cwd, alone in its own Bash call", "no git -C, no -u", "never in parallel with a commit call")
 	for _, rel := range []string{"coder.md", "qa.md"} {
 		requirePluginText(t, roleAsset(t, "roles/"+rel), "No machine-level changes", "unless the owner named both that repo and that action")
@@ -18,7 +18,7 @@ func TestCoderGuidanceContracts(t *testing.T) {
 	absentPluginText(t, roleAsset(t, "roles/_common.md"), "No machine-level changes", "unless the owner named both that repo and that action")
 	requirePluginText(t, roleAsset(t, "roles/qa.md"), "(Q1)", "(Q2)", "(Q3)", "(Q4)", "(Q5)", "## Gates")
 	previous := -1
-	for _, step := range []string{"## Steps", "pre-pr-check", "coder-skills:self-review", "--status in_review"} {
+	for _, step := range []string{"## Steps", "pre-pr-check", "coder-skills:self-review", "Set the task in_review with the PR url (not supported in hivemill"} {
 		at := strings.Index(text, step)
 		if at < 0 || at <= previous {
 			t.Fatalf("missing or misordered %s", step)
@@ -50,14 +50,14 @@ func TestSelfReviewSkillContracts(t *testing.T) {
 		t.Fatal("read-only bar missing")
 	}
 	bar, _, _ = strings.Cut(bar, "\n")
-	requirePluginText(t, bar, "never edit files", "never run git writes (commit, push, merge, checkout, reset, stash)", "gh pr merge", "gh pr review", "gh pr comment", "gh pr edit", "never run any `factory` command")
+	requirePluginText(t, bar, "never edit files", "never run git writes (commit, push, merge, checkout, reset, stash)", "gh pr merge", "gh pr review", "gh pr comment", "gh pr edit", "never run any `hivemill` command")
 	_, step, ok := strings.Cut(text, "\n6. ")
 	if !ok {
 		t.Fatal("gated review step missing")
 	}
 	step, _, _ = strings.Cut(step, "\n\n")
-	requirePluginText(t, step, `Workflow(name="coder-skills:multi-angle-review"`, "sonnet", "3 agents", "no verifiers", "(3-angle)", `"mode": "coder"`, "must already be open", "before `factory task update <T> --status in_review`")
-	for _, item := range []string{"roles/hooks/", "roles/settings/", "ci/", ".github/", "scout/nsbox.py", "scout/workerbox.py", "500", "def cmd_judge", "def refresh_branch", "def cmd_refresh", "def head_has_main", "def verdict_carries"} {
+	requirePluginText(t, step, `Workflow(name="coder-skills:multi-angle-review"`, "sonnet", "3 agents", "no verifiers", "(3-angle)", `"mode": "coder"`, "must already be open", "before you stop")
+	for _, item := range []string{"roles/hooks/", "roles/settings/", "ci/", ".github/", "scout/nsbox.py", "scout/workerbox.py", "500", "StartJudge", "refresh,", "refreshConflicts", "behindOK", "mainMergeOnly"} {
 		requirePluginText(t, step, item)
 		if strings.Count(text, item) != 1 {
 			t.Errorf("gate marker %s repeated", item)

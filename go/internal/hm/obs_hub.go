@@ -344,7 +344,7 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 				}
 			}
 			if row.State == "" {
-				for _, n := range f.Summary.NeedsYou {
+				for _, n := range foldHeldAsks(f.Summary.NeedsYou) {
 					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL, DataNote: row.Note})
 				}
 				p.NeedsCount += f.Summary.NeedsCount
@@ -415,8 +415,13 @@ func (s *hubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/obs/v1/factories":
 		writeFactories(w, s.hub.Factories(req.Context(), nil), s.hub.now())
 	case "/", "/all":
-		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: req.URL.Query(),
+		p := &obsPage{Kind: "hub", Section: "hub", Title: "All factories", HubOnly: true, HasHub: true, Days: 30, path: "/all", Sel: obsReadingQuery(req),
 			Now: s.hub.now().Format("2006-01-02 15:04 MST"), AsOf: s.hub.now(), HubPg: BuildHubPage(s.hub.Current(nil))}
+		for _, row := range p.HubPg.Rows {
+			if row.Summary != nil {
+				p.includeRead(row.Summary.Now, parseTS(row.Summary.Spend.UsageRead.At))
+			}
+		}
 		p.Rail = &obsRail{Peers: railPeers(p.HubPg.Rows), Needs: p.HubPg.NeedsCount, Waits: p.HubPg.NeedsCount > 0, Left: p.HubPg.LeftOut()}
 		p.Theme = pageTheme(w, req)
 		p.setNavigationContext(req.URL.Query())
@@ -435,9 +440,14 @@ func writeFactories(w http.ResponseWriter, peers []HubPeer, now time.Time) {
 
 // ServeHub serves a hub with no factory behind it on addr until ctx ends.
 func ServeHub(ctx context.Context, addr string, peers []string) error {
+	return ServeHubReady(ctx, addr, peers, nil)
+}
+
+// ServeHubReady reports the actual bound address before accepting requests.
+func ServeHubReady(ctx context.Context, addr string, peers []string, ready func(string) error) error {
 	h, err := HubHandler(NewHub(peers), CheckLoopback(addr) != nil)
 	if err != nil {
 		return err
 	}
-	return serveObs(ctx, addr, h)
+	return serveObsReady(ctx, addr, h, ready)
 }

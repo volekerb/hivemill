@@ -1,5 +1,9 @@
 # Old-chain deletion map
 
+Historical: describes a removed part; kept for reference.
+
+**Status: done.** All steps are complete; step 7 (removing the roles and settings templates) was dropped by owner decision on 2026-12-01, so they are kept. The text below is the plan as written before the deletion.
+
 What depends on the old chain, and the order in which it can be deleted. This is a map, not a change: nothing here deletes a file. It answers one question for each unit of the old chain: what imports it, executes it or tests it, and which part of the kept set needs it.
 
 **Old chain** (to delete): the Python `bin/factory` CLI and tick, the Python web UI (`web/`), `scout/`, `skilleval/`, `retro/`, the Go port of the CLI (`go/cmd/factory`, `go/internal/cli`, `go/internal/tick`, `go/internal/factorytest/*` and the packages only they use), the `factory-*` systemd units, and the chat-agent files in `roles/`.
@@ -116,7 +120,7 @@ Root files (`build.go`, `doc.go`, `env.go`, `ported.go`, `ported_*.txt`, `testda
 
 150 files named an old unit before step 6b, which deleted the scout, skilleval and retro groups. By group: about 35 web, 21 scout, 10 skilleval, 2 retro, 38 other old-chain (`test_cli_*`, `test_serve_*`, `test_gate*`, `test_task_*`, `test_judge_*`, `test_hc_*`, `test_tick_phase_timers` and others), and 44 kept-code tests that need a small edit rather than deletion: `harness.py`, `_slot.py`, `test_guard_impl`, `test_guard_build`, `test_guard_diff`, `test_guard_factory_cli`, `test_worker_guard*`, `test_affected`, `test_ci_tier`, `test_risk_tier`, `test_release_check`, `test_publish_repo`, `test_install`, `test_hivemill_install`, `test_shard`, `test_scrub_scan`, `test_public_repo_safety`, `test_no_duplicate_defs`, `test_git_env_hermetic`, `test_live_checkout_deny`, `test_settings_templates`, `test_role_settings`, `test_gate_shards`, `test_slots`, `test_workflow_by_name`, `test_prcheck`, `test_priv_guard`, `test_flags`, `test_version`. Stubs for `gh`, `hc`, `herdr` and `ssh` are 4 files under `tests/stubs`. Confirm the groups with `git grep` before each step; they are by name.
 
-**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retains files that also assert something else (`tests/harness.py`, files under `roles/`) or that a kept test imports or lists. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
+**Step 6c is done** (the CLI-test part of step 6, split off ahead of steps 2 to 5 to cut CI time early): 152 test files whose only subject was `bin/factory`, `bin/factory_cli.py` or the old tick are gone, with 2 herdr fixtures. The counts and test names elsewhere on this page date from before that. Some of them used `web/` or `scout/` as setup for the CLI. The web, scout, skilleval and retro suites were retired in steps 6a and 6b. This step retained files that also asserted something else (`tests/harness.py`, files under `roles/`) or that a kept test imported or listed; step 6d (T-2274) deleted the rest of `tests/`. The smoke-set default (`ci/affected.py`, `affected.go`, `bin/factory_cli.py`, `bin/flags.json`, `defaults_gen.go`) and `ci/scrub_*allowlist.txt` still name some deleted files; the smoke run skips a missing file.
 
 ## Deletion steps
 
@@ -130,6 +134,8 @@ Each step leaves `main` green: it deletes a layer only after everything that imp
 6. **Python chain, role files, units.** Delete `bin/` (4; check users of `bin/cursor-commit-msg-strip.sh` first), `web/` (33), `scout/` (19), `skilleval/` (27), `retro/` (3), the remaining old-chain tests (steps 6a and 6b retired the web, scout, skilleval and retro tests and fixtures), the old CI tools (`demo_*`, `web_render_bench.py`, `visual_qa.py`, `screenshots.py`, `profile_baseline.py`; 14), the 7 `factory-*` and `herdr-server` units, roles files (`roles/*.md` 15, `roles/plugins` 114, `roles/cursor` 1, `roles/workflows` 2, `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py`) and `tests/stubs` if unused. Files: about 390. Edits: about 150 (`tokens` and `kit/spend` strings, `ci/affected.py` docstring, `test_guard_factory_cli.py`, `test_worker_guard*`, scrub allowlists, `ci/shard_timings.json`). Workflows: no.
    - **6a, retired web tests and their obsolete visual-QA tool.** Deleted: the tests whose only subject is `web/` or `ci/{screenshots,visual_qa,web_render_bench,demo_seed,profile_baseline}.py` (36 files) and the web fixtures `tests/fixtures/{web,web_tokens,adoption,context}` (28 files); edited 10 kept tests that imported `web`. The obsolete `ci/visual_qa.py` tool is also removed because it imported a deleted test module; other sources stay for step 6. Some deleted files also tested old-chain code in `bin/` that still ships until step 6: `test_utilization.py` (`factory res` utilization lines, tick sampling), `test_web_server.py` (the `factory serve` bind refusal) and the `web/tokens.py` tests (goal token tallies). Until then `web/` and these tools have no tests of their own, `ci/affected.py` (`QUICK_SKIP`) and the scrub allowlists still name deleted files.
    **6b (done early, T-2247).** The Python tests whose only subject was `scout/`, `skilleval/` or `retro/`, their fixtures, and their `ci/shard_timings.json`, scrub allowlist and lint-list entries are gone, so CI is shorter before the source goes. The source trees stay until step 6. Shared sandbox test setup moved to `tests/sandbox_prep.py`.
+   **6d (done early, T-2274; owner 2026-12-07: "remove tests on python -- we don't need to run them for the deletion").** The whole Python `tests/` tree (52 files) is deleted without porting and without a final run. The only files a kept Go test read moved to `go/internal/guard/testdata/` (`public_text_corpus.json` and `claude_prompts/`). `ci/shard_timings.json` is `{}`; `ci/scrub_allowlist.txt` lost its `tests/` entries. `ci/scrub_history_allowlist.txt` keeps them, because the history scan still reads those blobs in old commits. `tests/` paths in `ci/guard_corpus.json` and the guard tests are command-text fixtures, not readers, and stay. The `ci/*.py` tools that read `tests/` (`shard.py`, `affected.py`) stay for their own tasks.
+   **6e (done, T-2250).** `bin/`, `web/`, `scout/`, `skilleval/`, `retro/` and the 7 old units (`systemd/factory-*`, `herdr-server.service`) are deleted. No tracked file ran `bin/cursor-commit-msg-strip.sh`, so it went too; a cursor task clone made by the old spawn still has a `.git/hooks/commit-msg` that runs it, so delete such a clone (or its hook) rather than commit in it. `systemd/install.sh` now removes the retired units' links and `.wants` links when they point into its checkout, and warns about any of them still running without stopping it (stop it by hand with `systemctl --user stop <unit>`, which works after the unit file is gone, unlike `disable`; `docs/operations.md` and `SETUP.md` still describe these units, `plugins/hivemill/skills/web` still names `factory` commands and the guard's block messages still advise `factory msg`, all left for a later task; the Go installer does not do this cleanup, and installed copies of `hivemill.service` keep their old `After=` line until it runs again); a `~/.local/bin/factory` link to the deleted `bin/factory` is left for the owner to remove. `roles/hooks/boss-inbox.py`, `cursor-guard-adapter.py` and `tests/stubs` were already gone; the `roles/hooks/boss-inbox` and `cursor-guard-adapter` sh shims call the Go guard and stay. Owner 2026-12-01: `roles/*.md`, `roles/plugins`, `roles/cursor`, `roles/workflows`, `roles/settings` and all skills stay for people who want to try the old roles. Path patterns in tier rules, size-class and release-check tests and guard command fixtures are text, not readers, and stay. Left for later tasks (outside this step's files): `SECURITY.md` and `THIRD_PARTY.md` entries for `bin/factory`, `scout/nsbox.py` and `web/static`, the `scout/nsbox.py` line in `ci/scrub_allowlist.txt`, the `web.views` example in the `ci/affected.py` docstring, the scout bullet of the setup skill, the unused `--no-scout` installer flag, the `factory tick` advice in `docs/worker-guard-go.md`, the step-6 comment in `legacy_contract_test.go`, and a `/bin/` line in `.gitignore` for the binaries the installer builds there.
 7. **Settings templates.** Delete `roles/settings/*.json.in` (14) after replacing the `--roles all` derivation in `ci/guard_diff.py` and its tests (route 6). Files: 14 deleted, about 4 edited. Edits: about 150. Workflows: no (check the `tests.yml` guard jobs that call `guard_diff`; if one lists a `roles/settings` path, mark this step **T3**).
 8. **Docs.** Delete or archive the pages under "Legacy pipeline (paused)" in `docs/README.md` and fix the index. A separate pass; it does not change code.
 
@@ -1726,6 +1732,29 @@ Secure per-agent shim/config creation and session launch integration are still
 pending. This command adapter alone does not make native sessions honor legacy
 `worker_gh_roles` or permit deleting the Python credential helper.
 
+### Native per-session credential setup
+
+`workercred.Prepare` creates private per-agent Git configuration and a `gh`
+wrapper under the selected account's state directory. Directory traversal uses
+owned, no-follow directory descriptors. Config and wrapper files are written
+atomically relative to those descriptors; an existing file symlink is replaced,
+not followed. Modes are 0700 for private directories/wrappers and 0600 for Git
+configuration. Only paths and commands are written, never token contents.
+
+Setup requires a valid token directly under the account's resolved
+`.config/factory` directory, absolute executable paths, an allowlist, a valid
+agent name, and absolute nonempty PATH entries. Returned environment values clear
+inherited token/askpass/config overrides and point to the worker files. Caller
+supplied identity values are quoted as Git configuration, and the wrapper uses
+shell-quoted command arguments. Tests parse the configuration with Git and run
+the wrapper against a harmless fake binary, including paths containing spaces.
+
+Role selection, identity lookup, local/remote setup invocation, launch preflight,
+and enforcing this environment in actual sessions remain to be integrated.
+The Python helper remains until that is done. Main removed the legacy Python
+test tree in T-2274; the native setup tests cover this primitive, not session
+launch integration.
+
 ### Research flow, lead goals, herdr dashboard, load gate, project remote tests (T-2267)
 
 None of these ran in CI after G-048 (main is Go only). Removing their timing
@@ -1827,6 +1856,21 @@ not run, so its tests retire too.
 `ci/scrub_history_allowlist.txt` entry for `tests/test_git_hardening.py` stays: the history scan reads removed lines too,
 and the published history still holds that line.
 
+## Step 6 kept-set cut, ci/ and Go part (T-2249)
+
+The risk-tier and release-check tests under `go/internal/citools` use neutral
+fixture paths; the classifier's definition matching is tested with a fixture
+rules file. `ci/affected.py` drops its old-CLI rule (rule 3), and the three
+`tier_rules.json` copies drop the old-CLI `sensitive_defs` entries, so the
+shipped `sensitive_defs` is empty and a change to the paused old chain under
+`bin/` is tiered by size until `bin/` is deleted (a `bin/**` path rule would
+also hold every managed project's own `bin/` changes). `docs/risk-tiers.md`
+still describes the old entries; it goes with the step 6 doc pass. The `scout/` sandbox paths stay in
+`sensitive_paths` while those files ship and go with `scout/`. The web-only CI
+tools (`ci/screenshots.py` and the like) were already gone, and T-2274
+deleted `tests/`. The guard corpus, guard tests and the role
+prompt goldens keep their old-CLI strings (guard and `roles/` scope).
+
 ## Python in ci/ shell scripts (T-2288)
 
 `ci/local_go_gate.sh` no longer byte-compiles changed Python files. The two obs screenshot
@@ -1846,3 +1890,67 @@ the old `bin/` chain, which still names the Python tools, and the
 `tier_rules.json` copies, `ci/affected.py` and `ci/shard.py` (T-2249). The
 history allowlist keeps its entries for `tests/test_scrub_scan.py`, because
 history scans still read those old blobs.
+
+## Retired Python risk tier, sharder and shlex golden tools (T-2269)
+
+T-2269 deleted `ci/risk_tier.py`, `ci/shard.py` and `ci/shlex_golden.py`.
+Their tests under `tests/` were already gone (T-2274). The Go `ci-risk-tier`
+replaces the tier module; nothing replaces the sharder, because CI runs native
+Go tests and the Go `ci-shard` wrapper was already retired. No kept `ci/*.sh`,
+`.githooks`, workflow, `go/internal/hm` or `go/internal/citools` file ran them;
+the edits are text and rules:
+
+- The three `tier_rules.json` copies and the merge guard's T3 "tier
+  classification" list drop `ci/risk_tier.py`; the merge guard test uses
+  `ci/tier_rules.json` instead.
+- `go/internal/shlex/testdata/golden.json` stays as the checked-in CPython 3.13
+  record; only its generator is gone.
+- The risk tier testdata README names the deleted module in words and keeps its
+  provenance commit.
+- The paused `bin/factory_cli.py` loads no Python tier module. A manual
+  `factory task tier T up TX` still works; `factory task tier --classify`, the
+  mechanical merger's tier (`mech_tier`) and the fix carry-over
+  (`judge_fix_carry_walk`) fail closed with "classifier unavailable", so with
+  `risk_tiers` on, mechanical merges block and fix pushes are reviewed again.
+- `ci/affected.py` names the retired sharder in words in its docstrings; its
+  code is unchanged.
+
+Left: `ci/affected.py` and `ci/shard_timings.json` stay until the guard tests
+stop pinning them: `TestG2UvWrapperRealFilesExist` in
+`go/internal/guard/g2b_test.go` stats `ci/affected.py`, and
+`TestLegacyShardTimingMetadata` reads `ci/shard_timings.json`. Changing those
+tests is guard scope, an owner edit.
+
+## Retired `ci/affected.py` and `ci/shard_timings.json` (T-2327)
+
+T-2327 deleted both files. `hivemill affected` (`go/cmd/hivemill/standalone.go`,
+`go/internal/citools/affected`) replaces `ci/affected.py`. With the owner's
+consent, the guard tests that pinned them were swapped one for one:
+
+- `TestG2UvWrapperRealFilesExist` stats `go/cmd/hivemill/standalone.go` in
+  place of `ci/affected.py`.
+- `TestG2UvWrapperCoderRealFileArgumentsAllowed` runs the same `uv run python3
+  <file> --help` case on a `.py` file the test writes into a temporary directory
+  outside the repository (the spec forbids adding a tracked `.py` file).
+- `TestLegacyShardTimingMetadata` now requires that `ci/shard_timings.json` does
+  not exist, where it used to require `{}`.
+
+Command strings that name `ci/affected.py` in guard tests, the guard corpus and
+`go/internal/citools` tests are classifier input, not file reads, and stay. The
+paused `bin/factory_cli.py` still names `ci/affected.py`: its pre-check reports
+n/a when `origin/main` has no such file, and its fast gate command
+(`gate_fast_projects`) compiles the file by path, so that mode fails until
+`bin/` is deleted.
+
+## No Python left outside `roles/` (T-2289, G-048 final)
+
+Owner 2026-12-07: "all python code gone and moved to go". After the deletion
+chain, `git ls-files` finds no tracked `*.py` file and no file whose first line
+is a Python shebang anywhere in the repository, `ci/` and `docs/` included.
+`roles/` holds none either; the owner keeps that tree as it is, so the rule
+does not cover it.
+
+`TestNoPythonInRepo` in `go/internal/citools/langshare` keeps it so: it lists
+the tracked files at the repository root and fails on any Python extension (`.py`, `.pyi`, `.pyw`, `.pyx`, the same set `internal/nonewpy` uses) or
+Python-shebang first line outside `roles/`. A new Python tool must be written
+in Go instead.

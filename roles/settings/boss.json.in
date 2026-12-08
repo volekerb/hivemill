@@ -50,7 +50,7 @@
       "Bash(docker:*)"
     ],
     "allow": [
-      "Bash(factory:*)",
+      "Bash(hivemill:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr diff:*)",
       "Bash(gh pr checks:*)",

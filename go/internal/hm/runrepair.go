@@ -189,9 +189,9 @@ func (r *Runner) RepairRun(task string, dryRun bool) (*RunRepair, error) {
 	// Lost fields can contain approval or held-stop state. Only a confirmed merge
 	// is settled automatically; everything else needs an explicit owner retry.
 	run.TierApproved, run.Guarded, run.MergeHold = "", "", ""
-	run.HeldAnswer, run.Unattended, run.Car = 0, false, nil
+	run.HeldAnswer, run.Unattended, run.Car, run.HeldApproval, run.OwnerMerge = 0, false, nil, nil, ""
 	run.State, run.Outcome, run.FailReason, run.Ended = Failed, "failed", repairedRunReason, s.now()
-	run.RepairPending, run.HookStarted = true, ""
+	run.RepairPending, run.HookStarted, run.FailKind = true, "", "" // a repaired failure is no spec defect
 	if merged != nil {
 		markMerged(run, merged, s.now())
 		run.RepairPending, run.FailReason = false, ""

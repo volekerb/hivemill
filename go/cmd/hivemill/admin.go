@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -162,10 +163,11 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 }
 
 // cmdProject is `hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] | project list |
-// project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
+// project gate ID --gate CMD... | project checks ID --check CMD... | project profile ID ...`. The gate command is what the gate's tests check runs in the task clone (and what a test:
 // proof can name); the profile holds the project's own tier settings.
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
+		"project gate ID --gate CMD [--gate CMD]... | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -184,6 +186,46 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case len(args) >= 1 && args[0] == "profile":
 		return cmdProfile(r, args[1:], stdout, stderr)
+	case len(args) >= 2 && args[0] == "gate":
+		fs := newFlags("project gate", stderr)
+		var gates multi
+		fs.Var(&gates, "gate", "local gate command (repeat for more; they run in order, joined with &&)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		// one blank part would leave a dangling && in the command
+		cmd := gates.String()
+		if slices.ContainsFunc(gates, func(g string) bool { return strings.TrimSpace(g) == "" }) {
+			cmd = ""
+		}
+		prGate, err := r.SetProjectGate(args[1], cmd)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "project %s: gate %q\n", args[1], cmd)
+		if prGate {
+			fmt.Fprintln(stdout, "note: this project sets pr_gate_cmd: PR heads still run that; the new gate runs on main")
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "checks":
+		fs := newFlags("project checks", stderr)
+		var checks multi
+		fs.Var(&checks, "check", "required check command (repeat for more; each must pass on every head)")
+		clearFlag := fs.Bool("clear", false, "remove the config's required checks (a committed .hivemill/required-checks then applies)")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (len(checks) == 0) == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectChecks(args[1], checks); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
+		}
+		return 0
 	case len(args) >= 2 && args[0] == "add":
 	default:
 		fmt.Fprintln(stderr, usage)
@@ -230,10 +272,11 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdGoal is `hivemill goal new|list|show|close`.
+// cmdGoal is `hivemill goal new|list|show|tokens|edit|close|status|approve`.
 func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill goal new --project ID --title TEXT [--intent TEXT] [--criteria TEXT|--criteria-file F] [--priority N] | " +
-		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled"
+		"goal list [--status S] | goal tokens G-001 | goal show G-001 | goal edit G-001 --token-limit N | goal close G-001 [--cancel] [--force] | goal status G-001 active|blocked|done|cancelled | " +
+		"goal approve G-001 --tasks T-1,T-2 --words 'OWNER WORDS' (the owner's standing approval of a T3 chain)"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -350,6 +393,29 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		for _, t := range ts {
 			fmt.Fprintf(stdout, "  %s %-11s %s\n", t.ID, t.Status, t.Title)
 		}
+		sas, err := s.StandingApprovals(g.ID)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if len(sas) > 0 {
+			fmt.Fprintf(stdout, "\nStanding approvals (%d):\n", len(sas))
+			for _, sa := range sas {
+				fmt.Fprintf(stdout, "  #%d %s by %s at %s: %q\n", sa.ID, strings.Join(sa.Tasks, ","), sa.By, sa.At, sa.OwnerWords)
+			}
+		}
+	case "approve":
+		fs := newFlags("goal approve", stderr)
+		tasks := fs.String("tasks", "", "the exact task ids, comma separated")
+		words := fs.String("words", "", "the owner's words verbatim")
+		if len(args) < 2 || !goalRe.MatchString(args[1]) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *tasks == "" || *words == "" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		sa, err := r.RecordStandingApproval(args[1], strings.Split(*tasks, ","), *words)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprintf(stdout, "standing approval #%d recorded for %s: %s (by %s)\n", sa.ID, sa.Goal, strings.Join(sa.Tasks, ","), sa.By)
 	case "close":
 		fs := newFlags("goal close", stderr)
 		cancel := fs.Bool("cancel", false, "mark it cancelled instead of done")
@@ -417,9 +483,9 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 }
 
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
-	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,T-2] [--refile-of T-1234] [--draft] | " +
-	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,T-2] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,T-2]"
+	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
+	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve"
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -428,6 +494,7 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	if run == nil {
+		printReservation(stdout, r, id)
 		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
 		return 2
 	}
@@ -443,7 +510,14 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
 	}
 	printFail(stdout, run)
+	printReservation(stdout, r, run.Task)
 	return 0
+}
+
+func printReservation(w io.Writer, r *hm.Runner, id string) {
+	if why := r.ReservationReason(id); why != "" {
+		fmt.Fprintln(w, why)
+	}
 }
 
 // printFail prints why the run failed, when it recorded a reason.
@@ -492,7 +566,7 @@ func oneLine(s string, n int) string {
 }
 
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
-func lintReport(w io.Writer, id, acceptance string) []string {
+func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 	for _, c := range hm.Criteria(acceptance) {
 		p := c.Proof
 		if p == "" {
@@ -503,7 +577,9 @@ func lintReport(w io.Writer, id, acceptance string) []string {
 		}
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
-	probs := hm.FilingProblems(acceptance)
+	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
+	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
+	probs = append(probs, hm.LiteralDollarProblems(acceptance)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
 	} else {
@@ -529,7 +605,9 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 				continue
 			}
 			checked++
-			probs := hm.FilingProblems(t.Acceptance)
+			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.LiteralDollarProblems(t.Acceptance)...)
 			if len(probs) > 0 {
 				failed++
 			}
@@ -545,19 +623,57 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func depsJSON(v string) (string, error) {
-	deps := []string{}
-	for _, d := range strings.Split(v, ",") {
-		if d = strings.ToUpper(strings.TrimSpace(d)); d == "" {
-			continue
+// goalRepo is the checkout of the goal's project ("" = unknown, so the spec gate reads no test files).
+func goalRepo(s *hm.SQLite, goal string) string {
+	g, err := s.Goal(goal)
+	if err != nil {
+		return ""
+	}
+	ps, err := s.Projects()
+	if err != nil {
+		return ""
+	}
+	for _, p := range ps {
+		if p.ID == g.Project {
+			return p.RepoPath
 		}
-		if !taskRe.MatchString(d) {
-			return "", fmt.Errorf("--depends: %q is not a task id", d)
-		}
-		deps = append(deps, d)
+	}
+	return ""
+}
+
+// depsJSON is the stored form of --depends: task ids and ids of existing goals. own is the goal of the task itself and
+// task its id ("" = not yet known). A dependency that waits on either through a goal is refused.
+func depsJSON(s *hm.SQLite, v, own, task string) (string, error) {
+	deps, err := hm.ParseDepends(s, v)
+	if err != nil {
+		return "", err
+	}
+	if err := depsCycle(s, deps, own, task); err != nil {
+		return "", err
 	}
 	b, _ := json.Marshal(deps)
 	return string(b), nil
+}
+
+// depsCycle refuses a depends list that waits on the task's own goal or on the task itself.
+func depsCycle(s *hm.SQLite, deps []string, own, task string) error {
+	for _, d := range deps {
+		one, _ := json.Marshal([]string{d})
+		if own != "" && waitsOn(s, string(one), own) {
+			return fmt.Errorf("%w: --depends %s waits on %s, the task's own goal: it could never start", hm.ErrRefused, d, own)
+		}
+		if task != "" && waitsOn(s, string(one), task) {
+			return fmt.Errorf("%w: --depends %s waits on %s itself: it could never start", hm.ErrRefused, d, task)
+		}
+	}
+	return nil
+}
+
+// printGoalDeps prints one line per goal in a depends list, with the goal's status.
+func printGoalDeps(w io.Writer, s hm.Store, depends string) {
+	for _, l := range hm.GoalDepLines(s, depends) {
+		fmt.Fprintln(w, l)
+	}
 }
 
 // releaseGoal is the title of the goal a release task goes to when no --goal is named.
@@ -576,6 +692,15 @@ func addRelease(s *hm.SQLite, project, goal, title, spec, status, deps string, p
 		title = "release build of " + project
 	}
 	if goal == "" {
+		gs, err := s.Goals("active")
+		if err != nil {
+			return "", "", err
+		}
+		for _, g := range gs {
+			if g.Project == project && g.Title == "Releases" && g.Intent == "release builds" && waitsOn(s, deps, g.ID) {
+				return "", "", fmt.Errorf("%w: --depends waits on %s, the goal this release task goes to: it could never start", hm.ErrRefused, g.ID)
+			}
+		}
 		return s.AddReleaseBucketTask(project, title, spec, status, deps, prio)
 	}
 	if goal != "" {
@@ -619,11 +744,14 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			fmt.Fprintln(stderr, "hivemill:", e)
 			return 2
 		}
+		if s, ok := r.Store.(*hm.SQLite); ok {
+			printGoalDeps(stdout, s, t.DependsOn)
+		}
 		if t.Kind == hm.KindRelease {
 			fmt.Fprintf(stdout, "%s: a release task has no spec gate\n", t.ID)
 			return 0
 		}
-		if len(lintReport(stdout, t.ID, t.Acceptance)) > 0 {
+		if len(lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
 			return 1
 		}
 		return 0
@@ -642,7 +770,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		acc := fs.String("acceptance", "", "numbered acceptance criteria, each naming its proof")
 		accFile := fs.String("acceptance-file", "", "read the acceptance criteria from a file (- = stdin)")
 		prio := fs.Int("priority", 1, "task priority (lower dispatches first)")
-		depends := fs.String("depends", "", "comma-separated task ids that must be done first")
+		depends := fs.String("depends", "", "comma-separated task and goal ids that must be done first")
 		refileOf := fs.String("refile-of", "", "the cancelled or failed task this one files again: its dependents move to the new id")
 		draft := fs.Bool("draft", false, "store it as status draft: never dispatched, criteria may still fail the spec gate")
 		from := fs.String("upstream-from", "", "the runner filing this task")
@@ -657,7 +785,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				fmt.Fprintln(stderr, "hivemill: a release task takes no --spec-file, --acceptance or --refile-of")
 				return 2
 			}
-			deps, err := depsJSON(*depends)
+			deps, err := depsJSON(s, *depends, strings.ToUpper(*goal), "")
 			if err != nil {
 				return fail(stderr, err)
 			}
@@ -688,7 +816,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if err != nil {
 			return fail(stderr, err)
 		}
-		deps, err := depsJSON(*depends)
+		deps, err := depsJSON(s, *depends, strings.ToUpper(*goal), "")
 		if err != nil {
 			return fail(stderr, err)
 		}
@@ -699,7 +827,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, fmt.Errorf("%w: a task needs a spec (or --draft)", hm.ErrRefused))
 		}
 		var lint strings.Builder
-		if probs := lintReport(&lint, "new task", a); len(probs) > 0 && !*draft {
+		if probs := lintReport(&lint, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
 			fmt.Fprint(stderr, lint.String())
 			return fail(stderr, fmt.Errorf("%w: the criteria fail the spec gate; fix them, or file it with --draft", hm.ErrRefused))
 		}
@@ -784,6 +912,8 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprintf(stdout, "%s %s (goal %s, project %s, priority %s, depends %s)\n%s\n", t.ID, t.Status, t.Goal, or(t.Project, "-"),
 			prio(t), t.DependsOn, t.Title)
+		printGoalDeps(stdout, s, t.DependsOn)
+		printReservation(stdout, r, t.ID)
 		if t.PRURL != "" {
 			fmt.Fprintf(stdout, "PR %s tier %s\n", t.PRURL, or(t.Tier, "-"))
 		}
@@ -802,7 +932,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return 0
 		}
 		fmt.Fprintf(stdout, "\nSpec:\n%s\n\nAcceptance:\n%s\n\n", strings.TrimSpace(t.Spec), strings.TrimSpace(t.Acceptance))
-		lintReport(stdout, t.ID, t.Acceptance)
+		lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
 			printFail(stdout, run)
@@ -830,9 +960,31 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		status := fs.String("status", "", "new status (draft, todo, blocked, done, cancelled, ...)")
 		pr := fs.Int("priority", -1, "new priority")
 		depends := fs.String("depends", "\x00", "new comma-separated dependencies (empty = none)")
+		reserve := fs.String("reserve", "", "reserve the task for an outside owner, with the reason: the factory keeps its PR and worktree and starts nothing")
+		unreserve := fs.Bool("unreserve", false, "give a reserved task back to the factory")
 		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
+		}
+		reserving := false
+		fs.Visit(func(f *flag.Flag) { reserving = reserving || f.Name == "reserve" || f.Name == "unreserve" })
+		if reserving { // stands alone: no other change rides along with it
+			if fs.NFlag() != 1 {
+				fmt.Fprintln(stderr, taskUsage)
+				return 2
+			}
+			var err error
+			done := "reserved"
+			if *unreserve {
+				done, err = "unreserved", r.Unreserve(id)
+			} else {
+				err = r.Reserve(id, *reserve)
+			}
+			if err != nil {
+				return fail(stderr, err)
+			}
+			fmt.Fprintf(stdout, "%s %s\n", id, done)
+			return 0
 		}
 		t, err := s.Task(id)
 		if err != nil {
@@ -885,7 +1037,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			set["priority"] = *pr
 		}
 		if *depends != "\x00" {
-			d, err := depsJSON(*depends)
+			d, err := depsJSON(s, *depends, t.Goal, id)
 			if err != nil {
 				return fail(stderr, err)
 			}
@@ -905,13 +1057,24 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		_, accChanged := set["acceptance"]
 		_, stChanged := set["status"]
-		if (accChanged || stChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
+		newSpec := t.Spec
+		v, specChanged := set["spec"]
+		if specChanged {
+			newSpec = v.(string)
+		}
+		if (accChanged || stChanged || specChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
 			t.Kind != hm.KindRelease { // a release task has no session, so no spec gate
 			var lint strings.Builder
-			probs := lintReport(&lint, id, newAcc)
+			probs := lintReport(&lint, id, newSpec, newAcc, t.RepoPath)
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
-			if !accChanged && filed { // a status change of a filed task: the dispatch gate
-				probs = hm.LintProblems(newAcc)
+			if !accChanged && filed { // a status or spec change of a filed task: the dispatch gate
+				probs = nil
+				if stChanged {
+					probs = hm.LintProblems(newAcc)
+				}
+				if specChanged {
+					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
+				}
 			}
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())
@@ -997,7 +1160,10 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-// waitsOn reports whether the depends list leads to the task `on`, directly or through other tasks.
+// waitsOn reports whether the depends list leads to the task or goal `on`, directly or through other tasks and goals. A
+// goal waits on all its tasks except `on` itself when `on` is cancelled: a task inside a goal it waits on is caught as
+// waiting on its own goal, and a cancelled task no longer holds its goal open (a failed one still does). A done goal, or a done or cancelled task, can be reopened,
+// so its edges still count.
 func waitsOn(s *hm.SQLite, depends, on string) bool {
 	var queue []string
 	_ = json.Unmarshal([]byte(depends), &queue)
@@ -1011,7 +1177,14 @@ func waitsOn(s *hm.SQLite, depends, on string) bool {
 			continue
 		}
 		seen[id] = true
-		if t, err := s.Task(id); err == nil {
+		if hm.IsGoalDep(id) {
+			ts, _ := s.Tasks(id, "")
+			for _, t := range ts {
+				if t.ID != on || t.Status != "cancelled" {
+					queue = append(queue, t.ID)
+				}
+			}
+		} else if t, err := s.Task(id); err == nil {
 			var next []string
 			_ = json.Unmarshal([]byte(t.DependsOn), &next)
 			queue = append(queue, next...)

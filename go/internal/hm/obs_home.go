@@ -26,6 +26,8 @@ type HomePage struct {
 	FlashBad   bool
 	Inbox      []InboxRow
 	InboxUnset string // why the inbox could not be listed
+	Waiting    int    // what waits for the owner (ownerWaiting): the inbox's total
+	Unlisted   int    // of Waiting, what the inbox does not list
 	Agents     HomeAgents
 	Usage      []HomeMeter
 	SpentToday float64 // the project's under a filter, else the factory's
@@ -35,6 +37,17 @@ type HomePage struct {
 	Project    string  // the project filter ("" = all): what Home narrows to, and what stays factory-wide says so
 	Shipped    HomeShipped
 	Confirm    *HomeConfirm // the second step of an action that cannot be undone
+}
+
+// MoreLine says what the inbox leaves out ("" = it lists everything).
+func (h *HomePage) MoreLine() string {
+	switch h.Unlisted {
+	case 0:
+		return ""
+	case 1:
+		return "1 more waits for you and is not listed here."
+	}
+	return fmt.Sprintf("%d more wait for you and are not listed here.", h.Unlisted)
 }
 
 // InboxRow is one row of the inbox: a question, a held run, or a held run with its own question.
@@ -63,6 +76,7 @@ type InboxOpt struct{ Label, Answer string }
 // HomeAgents is the agents strip.
 type HomeAgents struct {
 	Boss, BossTone       string
+	BossWhy              string // why the boss is in that state (bossState)
 	Planner, PlannerTone string
 	Rows                 []AgentRow // live working and judging sessions (the project's under a filter)
 	Unread               string
@@ -85,9 +99,10 @@ type HomeShipped struct {
 	Spark       string // polyline points in a 160x24 box
 	SparkLabel  string
 	Days        int
-	FirstTry    string // "83%", or "-": FirstTryRate, the same number as Quality's gauge
-	FirstDef    string // what FirstTry counts, shown under it
-	Median      string // "4.2 h", or "-"
+	FirstTry    string   // "83%", or "-": FirstTryRate, the same number as Quality's gauge
+	FirstDef    string   // what FirstTry counts, shown under it
+	FirstCohort FirstTry // shared numerator and denominator, not a second calculation
+	Median      string   // "4.2 h", or "-"
 	HasMerges   bool
 }
 
@@ -210,6 +225,9 @@ func (s *obsServer) heldApproval(run *Run) (bool, string) {
 	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {
 		return false, "the gate holds it: repair the gate, then run hivemill gate retry for it"
 	}
+	if run.Handoff != "" {
+		return false, "it waits for a handoff: run hivemill run handoff " + run.Task
+	}
 	if run.JudgeHead == "" {
 		return false, "no judged head to approve: merge or close its PR by hand"
 	}
@@ -319,14 +337,12 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 		t := o.Tasks[TaskKey(p.Me, r.Name)]
 		return t != nil && projectMatches(p.PFilter, t.Project)
 	}
-	bossLive, plannerLive := false, false
+	plannerLive := false
 	for _, r := range av.Rows {
 		if r.State != "Live" {
 			continue
 		}
 		switch r.Role {
-		case "boss":
-			bossLive = true
 		case "planner":
 			plannerLive = true
 		case "task": // as the rail counts: a gated run is in CI, a judged or merging one in Merge
@@ -339,14 +355,8 @@ func (s *obsServer) homeAgents(o *Obs, p *obsPage, sum *Summary) HomeAgents {
 			}
 		}
 	}
-	switch {
-	case bossLive:
-		ha.Boss, ha.BossTone = "Live", "ok"
-	case s.r.bossOn():
-		ha.Boss, ha.BossTone = "On, no session", "warn"
-	default:
-		ha.Boss = "Off"
-	}
+	boss := s.bossState()
+	ha.Boss, ha.BossTone, ha.BossWhy = boss.Text, boss.Tone, boss.Reason
 	pl := SummaryPlanner{On: s.r.Store.Meta("planner") == "on"}
 	if sum != nil {
 		pl = sum.Planner
@@ -434,7 +444,7 @@ func homeSpark(vals []int) string {
 // homeShipped is merged work for the page's project ("" = all): merged is that scope's merges per day, now the page's
 // projects table, whose own line (the project's under a filter) gives the median.
 func homeShipped(merged *SummaryMerged, now *NowPage, project string, days int, ft FirstTry) HomeShipped {
-	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, Median: "-", HasMerges: ft.Merged > 0}
+	sh := HomeShipped{Days: days, FirstTry: ft.Text(), FirstDef: FirstTryDefinition, FirstCohort: ft, Median: "-", HasMerges: ft.Merged > 0}
 	if merged != nil {
 		sh.Today = merged.Today
 		var vals []int
@@ -479,7 +489,7 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 		hp.Flash, hp.FlashBad = flashText(c.Value)
 		http.SetCookie(w, &http.Cookie{Name: homeFlashCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: req.TLS != nil})
 	}
-	sum, err := s.summary()
+	sum, err := s.pageSummary(p)
 	if err != nil {
 		hp.InboxUnset = "The list did not load: " + err.Error() + ". Reload to retry."
 		sum = nil
@@ -489,11 +499,17 @@ func (s *obsServer) home(w http.ResponseWriter, req *http.Request, p *obsPage, o
 		top = nowTop(sum, p.PFilter)
 	}
 	hp.Inbox = s.inbox(p, top)
+	if top != nil {
+		hp.Waiting = top.Needs
+		hp.Unlisted = max(0, top.Needs-len(hp.Inbox))
+	}
 	hp.Agents = s.homeAgents(o, p, sum)
 	hp.Usage = homeMeters(sum)
 	hp.Project = p.PFilter
 	var merged *SummaryMerged
 	if sum != nil {
+		p.UsageRead = sum.Spend.UsageRead
+		p.includeRead(sum.Now, parseTS(sum.Spend.UsageRead.At))
 		hp.SpentToday, hp.SpentWeek, merged = sum.Spend.TodayUSD, sum.Spend.WeekUSD, &sum.Merged
 		if p.PFilter != "" { // the project's own spend and merges; the cap stays the factory's, beside its spend
 			sc := sum.scope(p.PFilter)

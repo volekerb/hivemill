@@ -35,6 +35,10 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 	}
 	for _, t := range ts {
 		skip := func(kind, reason string) { blocked = append(blocked, BlockedTask{t, kind, reason}) }
+		if why := r.reservedWork(t.ID); why != "" {
+			skip(BlockedRun, why) // an outside owner works on it, as a run would
+			continue
+		}
 		if old, _ := r.Store.Run(t.ID); old != nil && !r.retryPending(t.ID, old) {
 			why := "has a run (`hivemill task retry` starts a failed one again)"
 			switch {
@@ -53,7 +57,7 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 			skip(BlockedLint, "lint: no spec")
 			continue
 		}
-		if probs := LintProblems(t.Acceptance); !release && len(probs) > 0 {
+		if probs := DispatchProblems(t.Acceptance); !release && len(probs) > 0 {
 			skip(BlockedLint, "lint: "+probs[0])
 			continue
 		}
@@ -68,9 +72,9 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 				open = append(open, d+" "+why)
 				continue
 			}
-			state := "missing"
-			if dt, err := r.Store.Task(d); err == nil {
-				state = dt.Status
+			state := r.depStatus(d)
+			if state == "done" { // a done goal; done tasks are skipped above
+				continue
 			}
 			open = append(open, fmt.Sprintf("%s (%s)", d, state))
 		}
@@ -81,6 +85,18 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 		ready = append(ready, t)
 	}
 	return ready, blocked, nil
+}
+
+// depStatus is the status of the task or goal a depends entry names, "missing" when there is none.
+func (r *Runner) depStatus(id string) string {
+	if IsGoalDep(id) {
+		if g, err := r.Store.Goal(id); err == nil {
+			return g.Status
+		}
+	} else if t, err := r.Store.Task(id); err == nil {
+		return t.Status
+	}
+	return "missing"
 }
 
 // ReadyIn are the tasks of these projects a pass would start (see Queue).
@@ -170,7 +186,7 @@ func (r *Runner) reportUnstartable() error {
 	}
 	for _, id := range told {
 		if t, err := r.Store.Task(id); err == nil && !queued[id] && t.Status == "todo" && t.Kind != KindRelease &&
-			(strings.TrimSpace(t.Spec) == "" || len(LintProblems(t.Acceptance)) > 0) {
+			(strings.TrimSpace(t.Spec) == "" || len(DispatchProblems(t.Acceptance)) > 0) {
 			now = append(now, id)
 		}
 	}

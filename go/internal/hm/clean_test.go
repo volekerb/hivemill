@@ -141,6 +141,7 @@ func (f *cleanFix) wantKept(t *testing.T, reason string) {
 func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
 func TestCleanRemovesFinishedWorktree(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	// squash-merged: the branch is gone on origin, the merged run records its head; the checkout has the local branch
 	zzGit(t, f.repo, "fetch", "-q", f.wt, "factory/t-0001:factory/t-0001")
@@ -165,6 +166,7 @@ func TestCleanRemovesFinishedWorktree(t *testing.T) {
 }
 
 func TestCleanRemovesLinkedWorktree(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	if err := os.RemoveAll(f.wt); err != nil {
 		t.Fatal(err)
@@ -177,6 +179,7 @@ func TestCleanRemovesLinkedWorktree(t *testing.T) {
 }
 
 func TestCleanKeepsDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	zzWrite(t, filepath.Join(f.wt, "new.txt"), "work\n")
 	f.wantKept(t, "uncommitted changes")
@@ -187,6 +190,7 @@ func TestCleanKeepsDirtyWorktree(t *testing.T) {
 }
 
 func TestCleanKeepsUnsavedCommits(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	zzGit(t, f.wt, "commit", "-q", "--allow-empty", "-m", "local only")
 	f.wantKept(t, "not on origin")
@@ -202,6 +206,7 @@ func TestCleanKeepsUnsavedCommits(t *testing.T) {
 }
 
 func TestCleanClosedPRRemoves(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	zzGit(t, f.wt, "push", "-q", "origin", "--delete", "factory/t-0001")
 	f.exec(t, `UPDATE tasks SET status='cancelled', pr_url='https://github.com/zz-test/www/pull/1'`)
@@ -219,6 +224,7 @@ func TestCleanClosedPRRemoves(t *testing.T) {
 }
 
 func TestCleanKeepsLiveCwd(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	sub := filepath.Join(f.wt, ".hivemill")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
@@ -235,6 +241,7 @@ func TestCleanKeepsLiveCwd(t *testing.T) {
 }
 
 func TestCleanKeepsWhenAProcessCannotBeChecked(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	for out, want := range map[string]string{
 		"unread zz-editor\ndone": "cannot read the cwd of process zz-editor",
@@ -253,6 +260,7 @@ func TestCleanKeepsWhenAProcessCannotBeChecked(t *testing.T) {
 }
 
 func TestCleanKeepsRecent(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	f.exec(t, `UPDATE tasks SET updated=?`, time.Now().Add(-time.Hour).Format("2006-01-02T15:04:05-07:00"))
 	f.wantKept(t, "less than 24 hours ago")
@@ -299,6 +307,7 @@ func (f *cleanFix) oldTranscripts(t *testing.T) {
 }
 
 func TestCleanDryRunListsOnly(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	// Cleanup reports canonical worktree paths (macOS temp roots can be aliases).
 	canonical, err := filepath.EvalSymlinks(f.wt)
@@ -333,6 +342,7 @@ func TestCleanDryRunListsOnly(t *testing.T) {
 }
 
 func TestCleanReportsDiskPerMachine(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	if err := f.s.SetCfg("session_machines", "zz-worker,zz-gone,local"); err != nil {
 		t.Fatal(err)
@@ -371,6 +381,7 @@ func TestCleanReportsDiskPerMachine(t *testing.T) {
 }
 
 func TestCleanTrimsIdleGoCachesOnAFullDisk(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	home := f.r.Env.UserHome
 	idle, busy := filepath.Join(home, ".cache", "go", "build"), filepath.Join(home, ".cache", "go", "worker-build")
@@ -402,6 +413,7 @@ func TestCleanTrimsIdleGoCachesOnAFullDisk(t *testing.T) {
 }
 
 func TestTranscriptGzipReadable(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	f.oldTranscripts(t)
 	want, err := os.ReadFile(f.transcript)
@@ -435,6 +447,7 @@ func TestTranscriptGzipReadable(t *testing.T) {
 }
 
 func TestCleanGzippedTranscriptStillPriced(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	f.oldTranscripts(t)
 	main := filepath.Join(f.project(""), "s1.jsonl")
@@ -458,6 +471,7 @@ func TestCleanGzippedTranscriptStillPriced(t *testing.T) {
 }
 
 func TestCleanDue(t *testing.T) {
+	t.Parallel()
 	r, s := testRunner(t, "")
 	now := time.Now()
 	if !r.CleanDue(now) {
@@ -474,6 +488,7 @@ func TestCleanDue(t *testing.T) {
 }
 
 func TestCleanKeepsABranchDeletedOnOrigin(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	zzGit(t, f.wt, "checkout", "-q", "-b", "side")
 	zzGit(t, f.wt, "commit", "-q", "--allow-empty", "-m", "side")
@@ -484,6 +499,7 @@ func TestCleanKeepsABranchDeletedOnOrigin(t *testing.T) {
 }
 
 func TestCleanRemovesReadOnlyDirectories(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	zzWrite(t, filepath.Join(f.wt, ".git", "info", "exclude"), "/cache/\n")
 	dir := filepath.Join(f.wt, "cache", "mod")
@@ -499,6 +515,7 @@ func TestCleanRemovesReadOnlyDirectories(t *testing.T) {
 }
 
 func TestCleanFinishesAnInterruptedGzip(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	f.oldTranscripts(t)
 	plain, err := os.ReadFile(f.transcript)

@@ -125,7 +125,7 @@ type Summary struct {
 	Runner     RunnerInfo       `json:"runner"`
 	Counts     SummaryCounts    `json:"counts"`
 	NeedsYou   []Need           `json:"needs_you"`       // act rows first, then look rows; each kind oldest first; at most maxNeeds
-	NeedsCount int              `json:"needs_you_count"` // the act rows: the number a bar or a card shows
+	NeedsCount int              `json:"needs_you_count"` // ownerWaiting over every act row, before the cut
 	NeedKinds  map[string]int   `json:"needs_you_kinds"` // every row per kind, before the cut
 	Planner    SummaryPlanner   `json:"planner"`
 	Merged     SummaryMerged    `json:"merged"`
@@ -134,6 +134,7 @@ type Summary struct {
 	Cap        int              `json:"max_concurrent"`
 	Machines   []SummaryMachine `json:"machines"`
 	open       map[string]int   // open runs per project, for the page's rail; not part of the API
+	acts       []Need           // every act row before the cut, for the counts under a project; not part of the API
 	scopes     map[string]*summaryScope
 	usageGen   uint64 // the transcript scan the spend figures come from (obsServer.usageGen)
 }
@@ -145,6 +146,22 @@ type summaryScope struct {
 	TodayUSD float64
 	WeekUSD  float64
 	Merged   SummaryMerged
+}
+
+// waitingRows are the act rows to count from: all of them, or the listed ones of a summary that was not built here.
+func (s *Summary) waitingRows() []Need {
+	if s.acts != nil {
+		return s.acts
+	}
+	return s.NeedsYou
+}
+
+// waiting is the owner-waiting total of one project ("" = all).
+func (s *Summary) waiting(project string) int {
+	if project == "" {
+		return s.NeedsCount
+	}
+	return ownerWaiting(s.waitingRows(), project)
 }
 
 // scope is one project's figures ("" or a project with nothing recorded: zero, over the same days as Merged).
@@ -276,10 +293,12 @@ func (s *SQLite) refiled() map[string]bool {
 // summary is the cached answer: one build serves every client for summaryTTL. A summary built while the transcript
 // scan is pending carries that pending read (pages show Calculating…) and is replaced by the first request after the
 // scan publishes, failed or not (usageGen). It never waits for the scan.
-func (s *obsServer) summary() (*Summary, error) {
+func (s *obsServer) summary() (*Summary, error) { return s.summaryReload(false) }
+
+func (s *obsServer) summaryReload(reload bool) (*Summary, error) {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.summaryFresh() {
+	if s.summaryFresh() && (!reload || s.now().Sub(s.sumAt) < obsReloadMin) {
 		return s.sum, nil
 	}
 	o, srcs, err := s.load(ObsFilter{})
@@ -292,9 +311,13 @@ func (s *obsServer) summary() (*Summary, error) {
 // summaryFrom is summary, built from a page's own unfiltered load when the cache is stale, so the page and its rail
 // read the events once. o and srcs must come from s.load(ObsFilter{}); o is only read.
 func (s *obsServer) summaryFrom(o *Obs, srcs []ObsSource) *Summary {
+	return s.summaryFromReload(o, srcs, false)
+}
+
+func (s *obsServer) summaryFromReload(o *Obs, srcs []ObsSource, reload bool) *Summary {
 	s.sumMu.Lock()
 	defer s.sumMu.Unlock()
-	if s.summaryFresh() {
+	if s.summaryFresh() && (!reload || s.now().Sub(s.sumAt) < obsReloadMin) {
 		return s.sum
 	}
 	return s.keepSummary(o, srcs)
@@ -543,9 +566,10 @@ func (s *obsServer) buildSummary(o *Obs, srcs []ObsSource) *Summary {
 	for _, n := range needs {
 		out.NeedKinds[n.Kind]++
 		if n.Act {
-			out.NeedsCount++
+			out.acts = append(out.acts, n)
 		}
 	}
+	out.NeedsCount = ownerWaiting(out.acts, "")
 	if len(needs) > maxNeeds {
 		needs = needs[:maxNeeds]
 	}
