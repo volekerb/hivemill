@@ -282,7 +282,6 @@ func (r *Runner) Start(id string) error {
 	if old != nil && Active(old.State) {
 		return fmt.Errorf("%w: %s already has an active run (%s)", ErrRefused, id, old.State)
 	}
-	r.reapAttempt(old) // before the new attempt, whose rounds start at 1 again, starts anything
 	if err := r.recordDailyUsage(time.Now()); err != nil {
 		return fmt.Errorf("%w: %s", ErrRefused, err)
 	}
@@ -406,6 +405,8 @@ func (r *Runner) Start(id string) error {
 			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
 		}
 	}
+	// every refusal is past: before the new attempt, whose rounds start at 1 again, starts anything, the old one's go
+	r.reapAttempt(old)
 	if err := r.saveStarted(run, t); err != nil {
 		return err
 	}

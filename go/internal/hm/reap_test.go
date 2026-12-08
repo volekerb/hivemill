@@ -408,8 +408,9 @@ func TestReapNewAttemptTakesEarlierRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Working})
+	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Held})
 	if grouped.ended(300*time.Millisecond) || stray.ended(0) {
-		t.Fatal("the reap before a new attempt signalled an active run's processes")
+		t.Fatal("the reap before a new attempt signalled an active or held run's processes")
 	}
 	r.reapAttempt(&Run{Task: "T-24", Round: 1, Worktree: wt, State: Failed})
 	if !grouped.ended(5*time.Second) || !stray.ended(5*time.Second) {
@@ -417,6 +418,15 @@ func TestReapNewAttemptTakesEarlierRounds(t *testing.T) {
 	}
 	if b, err := os.ReadFile(r.procFile("T-24")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 		t.Fatalf("the old attempt's groups were put back: %q", b)
+	}
+	// a line its writer appended to a taken file after the reap read it goes back to the groups file
+	taken := r.procFile("T-24") + ".1.reaping"
+	if err := os.WriteFile(taken, []byte("11 - T-24/1\n12 - T-24/1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBackLate(r.procFile("T-24"), taken, int64(len("11 - T-24/1\n")))
+	if b, _ := os.ReadFile(r.procFile("T-24")); string(b) != "12 - T-24/1\n" {
+		t.Fatalf("late line not put back: %q", b)
 	}
 }
 

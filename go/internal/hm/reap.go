@@ -201,6 +201,13 @@ func (r *Runner) reapRun(run *Run, why string) {
 		release()
 		return
 	}
+	// a record may still land in a taken file: opened by its writer before the rename, written after the read below
+	sizes := map[string]int64{}
+	for _, f := range taken {
+		if fi, err := os.Stat(f); err == nil {
+			sizes[f] = fi.Size()
+		}
+	}
 	marker := runMarker(run)
 	groups, skipped, later := map[int]groupRec{}, []string{}, map[int]groupRec{}
 	for pgid, g := range readGroups(taken, marker) {
@@ -219,6 +226,7 @@ func (r *Runner) reapRun(run *Run, why string) {
 			_ = putBackGroup(file, pgid, g)
 		}
 		for _, f := range taken {
+			putBackLate(file, f, sizes[f])
 			_ = os.Remove(f)
 		}
 		release()
@@ -237,7 +245,7 @@ func (r *Runner) reapRun(run *Run, why string) {
 		done()
 		return
 	}
-	grace := time.Duration(max(0, cfgInt(r.Store, "proc_reap_grace_s"))) * time.Second
+	grace := time.Duration(min(max(0, cfgInt(r.Store, "proc_reap_grace_s")), 120)) * time.Second
 	failed, sigSkipped := signalTargets(found, syscall.SIGTERM)
 	skipped = append(skipped, sigSkipped...)
 	cp := *run // the background grace must not read a Run the pass goes on changing
@@ -262,13 +270,28 @@ func (r *Runner) reapRun(run *Run, why string) {
 // line or process of round 3, or of round 1) could no longer be told apart. A held or owner-blocked old run is over
 // too: the new attempt replaces it.
 func (r *Runner) reapAttempt(old *Run) {
-	if old == nil || old.Task == "" || Active(old.State) {
+	if old == nil || old.Task == "" || !reapable(old) {
 		return
 	}
 	cp := *old
 	cp.State, cp.FailReason = Cancelled, ""
 	cp.Round = 1 << 30 // above every recorded round: none is put back, the worktree scan takes every round
 	r.reapRun(&cp, "new attempt")
+}
+
+// putBackLate records again the lines written to the taken file after its first size bytes were read: their groups
+// were not reaped by this take, so the next reap of the task takes them.
+func putBackLate(file, taken string, size int64) {
+	b, err := os.ReadFile(taken)
+	if err != nil || int64(len(b)) <= size {
+		return
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(b[size:])
 }
 
 // putBackGroup records a taken group again, as it was recorded.
