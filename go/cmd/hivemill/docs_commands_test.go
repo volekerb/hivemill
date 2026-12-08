@@ -19,9 +19,12 @@ var (
 	docsCommand = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])hivemill[ \t\n]+([a-z][a-z|-]*)`)
 	// The pattern characters are matched so that a glob or placeholder is not read as the file before it.
 	docsRolePath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(roles/[A-Za-z0-9_./<>{}*-]+)`)
+	// The output of `hivemill --version`, which is not a command.
+	docsVersionLine = regexp.MustCompile(`hivemill (?:dev|v[0-9][0-9.]*) \(git `)
 )
 
 func docsHivemillCommands(text string) (words []string) {
+	text = docsVersionLine.ReplaceAllString(text, "")
 	var code []string
 	for _, m := range docsFence.FindAllStringSubmatch(text, -1) {
 		code = append(code, strings.Split(m[1], "\n")...)
@@ -47,7 +50,7 @@ func docsRoleFiles(text string) (paths []string) {
 
 func docsHistorical(text string) bool {
 	lines := strings.SplitN(text, "\n", 11)
-	return strings.Contains(strings.Join(lines[:min(len(lines), 10)], "\n"), "Historical:")
+	return slices.ContainsFunc(lines[:min(len(lines), 10)], func(l string) bool { return strings.HasPrefix(l, "Historical:") })
 }
 
 func TestDocsCommandsAndRolesExist(t *testing.T) {
@@ -63,7 +66,7 @@ func TestDocsCommandsAndRolesExist(t *testing.T) {
 	known = append(known, rolesHidden...) // dispatched, but left out of the usage text
 
 	// The scan must see what it is meant to see, and only that.
-	sample := "the hivemill repo\n`hivemill one`, `x/hivemill two|three`, `hivemill\nfour`\n```sh\nhivemill five # hivemill six\n```\n"
+	sample := "the hivemill repo\n`hivemill one`, `x/hivemill two|three`, `hivemill\nfour`\n```sh\nhivemill five # hivemill six\n```\n`hivemill dev (git unknown)` `hivemill v1.2.3 (git unknown)`\n"
 	if got := docsHivemillCommands(sample); !slices.Equal(got, []string{"five", "six", "one", "two", "three", "four"}) {
 		t.Fatalf("command scan: %q", got)
 	}
@@ -71,7 +74,7 @@ func TestDocsCommandsAndRolesExist(t *testing.T) {
 	if got := docsRoleFiles(sample); !slices.Equal(got, []string{"roles/a.md", "roles/b/c.json.in", "roles/d"}) {
 		t.Fatalf("role file scan: %q", got)
 	}
-	if !docsHistorical("# t\n\nHistorical: gone.\n") || docsHistorical("# t"+strings.Repeat("\n", 10)+"Historical: late\n") {
+	if !docsHistorical("# t\n\nHistorical: gone.\n") || docsHistorical("# t\nmarked `Historical:` pages\n") ||docsHistorical("# t"+strings.Repeat("\n", 10)+"Historical: late\n") {
 		t.Fatal("the Historical: marker counts in the first 10 lines only")
 	}
 
