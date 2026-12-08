@@ -149,7 +149,8 @@ cleanup() {
   trap '' INT TERM HUP PIPE
   kill -TERM -- "-$$" 2>/dev/null || :   # every process of this run (watchdog, monitor, jobs, their children)
   sleep 1
-  rm -rf -- "$run" || rm -rf -- "$run" || :
+  # The supervisor removes the run directory after collecting our exit status.
+  # Removing it here races its cancellation check and turns a normal result into 143.
   exit "$rc"
 }
 trap cleanup EXIT
