@@ -28,6 +28,8 @@ func plannerMay(args []string) bool {
 		return true
 	case "lesson":
 		return sub == "list" || sub == "show"
+	case "branches":
+		return sub == "audit"
 	case "run":
 		return sub == "status" || sub == "handoff" // handoff releases a keep-draft run to the gate
 	case "planner":

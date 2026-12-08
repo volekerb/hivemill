@@ -109,6 +109,8 @@
       "Bash(hivemill pr ready)",
       "Bash(hivemill report)",
       "Bash(hivemill report *)",
+      "Bash(hivemill branches audit)",
+      "Bash(hivemill branches audit *)",
       "Bash(hivemill waste)",
       "Bash(hivemill waste *)",
       "Bash(hivemill digest)",

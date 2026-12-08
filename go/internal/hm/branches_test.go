@@ -1,0 +1,177 @@
+package hm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// newBranchesFix is newCleanFix with one branch of each kind on origin, and a gh that lists their PRs. The task clone
+// of T-0001 (factory/t-0001) belongs to a task that is not over, so clean keeps it.
+func newBranchesFix(t *testing.T) *cleanFix {
+	t.Helper()
+	f := newCleanFix(t)
+	f.exec(t, `ALTER TABLE projects ADD COLUMN gate_cmd TEXT NOT NULL DEFAULT ''`)
+	f.exec(t, `UPDATE tasks SET status='building'`)
+	f.exec(t, `UPDATE projects SET base_branch='main'`)
+
+	// each branch is made in a second clone, so the project repository must fetch what it lacks
+	other := filepath.Join(t.TempDir(), "other")
+	zzGit(t, f.repo, "clone", "-q", f.origin, other)
+	heads := map[string]string{}
+	branch := func(name string, files ...string) {
+		zzGit(t, other, "checkout", "-q", "-B", name, "origin/main")
+		for _, file := range files {
+			zzWrite(t, filepath.Join(other, file), file+"\n")
+			zzGit(t, other, "add", file)
+			zzGit(t, other, "commit", "-q", "-m", file)
+		}
+		zzGit(t, other, "push", "-q", "origin", name)
+		heads[name] = zzGit(t, other, "rev-parse", "HEAD")
+	}
+	branch("pr/merged", "merged.txt")
+	branch("pr/closed", "closed.txt")
+	branch("pr/open", "open.txt")
+	branch("hm/no-pr", "owner.txt")
+	branch("hm/squashed", "one.txt", "two.txt") // two commits that main has as one
+	branch("pr/moved", "moved.txt")
+	branch("pr/fork", "fork.txt")
+	branch("factory/t-0002", "reserved.txt")
+	zzGit(t, other, "checkout", "-q", "-B", "main", "origin/main")
+	zzGit(t, other, "merge", "-q", "--squash", "hm/squashed")
+	zzGit(t, other, "commit", "-q", "-m", "squashed")
+	zzWrite(t, filepath.Join(other, "later.txt"), "later\n")
+	zzGit(t, other, "add", "later.txt")
+	zzGit(t, other, "commit", "-q", "-m", "later")
+	zzGit(t, other, "push", "-q", "origin", "main")
+	zzGit(t, f.repo, "branch", "hm/local-old", "main")
+
+	f.exec(t, `INSERT INTO tasks (id,goal_id,title,spec,acceptance,status,created,updated)
+		SELECT 'T-0002',goal_id,'zz-test','spec','[]','queued',created,updated FROM tasks WHERE id='T-0001'`)
+	if err := f.r.Reserve("T-0002", "held for a person"); err != nil {
+		t.Fatal(err)
+	}
+
+	pr := func(n int, state, name, head string, fork bool) map[string]any {
+		return map[string]any{"number": n, "state": state, "headRefName": name, "headRefOid": head, "isCrossRepository": fork}
+	}
+	list, err := json.Marshal([]map[string]any{
+		pr(1, "MERGED", "pr/merged", heads["pr/merged"], false),
+		pr(2, "CLOSED", "pr/closed", heads["pr/closed"], false),
+		pr(3, "OPEN", "pr/open", heads["pr/open"], false),
+		pr(4, "MERGED", "pr/moved", strings.Repeat("1", 40), false),
+		pr(5, "MERGED", "pr/fork", heads["pr/fork"], true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+		if strings.HasPrefix(strings.Join(args, " "), "pr list --repo zz-test/www --state all") {
+			return 0, string(list), ""
+		}
+		return 1, "", "unexpected gh " + strings.Join(args, " ")
+	}
+	f.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		var out, errs bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errs
+		rc := 0
+		if err := cmd.Run(); err != nil {
+			rc = 1
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				rc = ee.ExitCode()
+			}
+		}
+		return rc, strings.TrimSpace(out.String()), strings.TrimSpace(errs.String())
+	}
+	return f
+}
+
+func TestBranchesAuditClassifies(t *testing.T) {
+	f := newBranchesFix(t)
+	got, err := f.r.BranchesAudit(context.Background(), "www", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]BranchRow{}
+	for _, row := range got.Rows {
+		rows[row.Location+" "+row.Name] = row
+	}
+	for _, c := range []struct {
+		key, class, reason string
+		pr, unique         int
+	}{
+		{"remote main", BranchKeep, "base branch", 0, 0},
+		{"remote pr/merged", BranchDeletable, "PR #1 merged at this head", 1, 1},
+		{"remote pr/closed", BranchDeletable, "PR #2 closed at this head", 2, 1},
+		{"remote pr/open", BranchKeep, "open PR #3", 3, 1},
+		{"remote hm/no-pr", BranchOwner, "unique commits and no PR", 0, 1},
+		{"remote hm/squashed", BranchDeletable, "no unique commits vs the base branch", 0, 0},
+		{"remote pr/moved", BranchOwner, "unique commits and the head is not the head of PR #4", 4, 1},
+		{"remote pr/fork", BranchOwner, "unique commits and no PR", 0, 1},
+		{"remote factory/t-0001", BranchKeep, "hivemill clean keeps worktree G-001-T-0001: task is building", 0, 1},
+		{"worktree factory/t-0001", BranchKeep, "hivemill clean keeps worktree G-001-T-0001: task is building", 0, 1},
+		{"remote factory/t-0002", BranchKeep, "task T-0002: reserved for an outside owner: held for a person", 0, 1},
+		{"local hm/local-old", BranchDeletable, "no unique commits vs the base branch", 0, 0},
+		{"local main", BranchKeep, "base branch", 0, 0},
+		{"worktree main", BranchKeep, "base branch", 0, 0},
+	} {
+		row, ok := rows[c.key]
+		if !ok {
+			t.Errorf("%s: no row", c.key)
+			continue
+		}
+		if row.Class != c.class || row.Reason != c.reason || row.PR != c.pr || row.Unique != c.unique || len(row.Head) != 40 {
+			t.Errorf("%s: %s %q pr %d unique %d head %q, want %s %q pr %d unique %d", c.key, row.Class, row.Reason, row.PR,
+				row.Unique, row.Head, c.class, c.reason, c.pr, c.unique)
+		}
+	}
+	for _, totals := range []map[string]int{got.Classes, got.Locations} {
+		sum := 0
+		for _, n := range totals {
+			sum += n
+		}
+		if sum != len(got.Rows) {
+			t.Errorf("totals %v do not add up to %d rows", totals, len(got.Rows))
+		}
+	}
+	var out bytes.Buffer
+	got.Print(&out)
+	for _, want := range []string{"UNIQUE", "#3 OPEN", "by class: KEEP ", "by location: remote "} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("table lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	// an incomplete PR list must not turn into a report
+	f.r.Tools.GH = func(string, ...string) (int, string, string) { return 1, "", "rate limit" }
+	if _, err := f.r.BranchesAudit(context.Background(), "", time.Now()); err == nil || !strings.Contains(err.Error(), "rate limit") {
+		t.Errorf("failed PR list: %v", err)
+	}
+}
+
+func TestBranchesAuditReadOnly(t *testing.T) {
+	f := newBranchesFix(t)
+	refs := func() string {
+		var all []string
+		for _, dir := range []string{f.origin, f.repo, f.wt} {
+			all = append(all, zzGit(t, dir, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"),
+				zzGit(t, dir, "worktree", "list", "--porcelain"))
+		}
+		return strings.Join(all, "\n--\n")
+	}
+	before := refs()
+	if _, err := f.r.BranchesAudit(context.Background(), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if after := refs(); after != before {
+		t.Errorf("the audit changed refs:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
