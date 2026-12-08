@@ -4,14 +4,14 @@
 
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps the historical call forms to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps the historical call forms to hivemill.
 
 How to read it:
 
 - A `hivemill` cell is the replacement, with the flags that exist. Old flags that are not listed there do not exist.
 - **not supported in hivemill** means the step has no command. The reason follows.
 - `G` is a goal id (`G-001`), `T` is a task id (`T-1234`).
-- Not every session may run every command. A task session (or a `coder`) may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`, plus read-only `goal show|tokens`, `run status`, `spend`, `digest` without `--send`, and `waste` without `--alert`. A planner session may run `goal`, `task`, `lesson list|show`, `run status`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, with these exceptions: `launchd`, `init` and `machine` are the owner's alone, a boss session may not run any `hivemill boss` command, `pr create|ready` is only for a task or `coder` session, a boss sets an owner-reserved `config` key only with `--owner-words`, a director may not set `max_day_pct` or `day_start_hour`, and a planner may not run `goal edit --token-limit`. Any other agent session (lead, qa, reviewer and so on) has the common task-read list without `pr` or the additional task/coder report commands (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the one exception, `obs --hub --peers URL`, is not checked by role).
+- Not every session may run every command. A task session (or a `coder`) may run `task lint|list|show`, `lesson list|show`, its own `pr`, `report`, `health`, `inbox`, `affected`, `proofs` and `check`, plus read-only `goal show|tokens`, `run status`, `spend`, `digest` without `--send`, and `waste` without `--alert`. A planner session may run `goal`, `task`, `lesson list|show`, `run status|handoff`, `report`, `health`, `upstream add|status`, `ask`, `drain`, `planner done|wake` and a limited `config`: it must name a key, may not read a secret one, and may set only the keys left to it. The owner, a director and a boss may run what the tables name, with these exceptions: `launchd`, `init` and `machine` are the owner's alone, a boss session may not run any `hivemill boss` command, `pr create|ready` is only for a task or `coder` session, a boss sets an owner-reserved `config` key only with `--owner-words`, a director may not set `max_day_pct` or `day_start_hour`, and a planner may not run `goal edit --token-limit`. Any other agent session (lead, qa, reviewer and so on) has the common task-read list without `pr` or the additional task/coder report commands (a lead may also `lesson add|edit|reopen|link|apply`), so it cannot run `ask`, `task add|update`, `run`, `goal` or `obs` (the exceptions, `obs --hub --peers URL` and `obs --preview`, are not checked by role).
 - `TestRolesNameOnlyExistingHivemillCommands` (`go/cmd/hivemill`) fails when a file under `roles/` names a hivemill command that does not exist. It reads any lowercase word after `hivemill` as a command, so prose there says "the runner", not "the hivemill runner".
 
 ### Session, messages and reports
@@ -97,7 +97,7 @@ How to read it:
 | `factory clean`, `factory clean --dry-run` | `hivemill clean [--dry-run]` |
 | `factory clean --remote-branch factory/<x>` | not supported in hivemill: `clean` has no remote branch flag |
 | `factory serve --bind HOST --port N` | `hivemill obs [--listen HOST] [--port N]` |
-| `factory serve --port 0` (the qa web check on a free port) | not supported in hivemill: `obs` has no free-port mode (`--port 0` means the configured `obs_port`) and refuses a qa session |
+| `factory serve --port 0` (the qa web check on a free port) | `hivemill obs --preview` (an empty temporary factory on a free loopback port, open to any session); `hivemill obs --port 0` serves the real factory on a free port and keeps the role check |
 
 ### Projects, settings and background jobs
 
