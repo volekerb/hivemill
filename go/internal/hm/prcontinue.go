@@ -640,7 +640,7 @@ func (r *Runner) sweepPRs() {
 			} else {
 				since := ""
 				if ended, err := time.Parse(time.RFC3339, run.Ended); err == nil && w.askClosedAt(id).After(ended) {
-					since = " of its last ask closing"
+					since = " after the last ask holding this PR closed"
 				}
 				why = fmt.Sprintf("the run of %s failed and no re-file took it over within %d minutes%s.\n\nReason: %s", id,
 					int(prDropGrace.Minutes()), since, truncate(firstLine(run.FailReason), 300))
