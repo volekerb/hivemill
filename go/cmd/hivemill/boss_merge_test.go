@@ -1,10 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"factory/go/internal/hm"
 )
 
 func TestBossMerge(t *testing.T) {
@@ -73,4 +78,51 @@ func TestBossMerge(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A stable project must receive the quote so its binary can validate the owner
+// independently; checking it only in the edge CLI leaves the delegated call stuck.
+func TestBossMergeStableReceivesWholeQuote(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	c, home := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	s, err := hm.OpenSQLite(filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db, err := sql.Open("sqlite", filepath.Join(home, "db", "factory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO agents(name,role,status) VALUES('boss','boss','live')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(&hm.Run{Task: "T-0001", Project: "www", State: hm.Held}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCfg("project.www.channel", "stable"); err != nil {
+		t.Fatal(err)
+	}
+	bin := hm.StableBinary(userHome)
+	data := []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 17\n")
+	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMeta("stable_sha", fmt.Sprintf("%x", sha256.Sum256(data))); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
+	c.run(`{"session_id":"sid-1","prompt":"approved, merge T-0001"}`, "boss", "hook")
+	code, out, errs := c.run("", "merge", "T-0001", "--owner-words", "approved, merge T-0001")
+	want := "merge\nT-0001\n--owner-words=approved, merge T-0001\n"
+	if code != 17 || out != want {
+		t.Fatalf("delegated: exit %d, stdout %q, stderr %q", code, out, errs)
+	}
 }
