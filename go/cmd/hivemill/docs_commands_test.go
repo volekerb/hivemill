@@ -74,7 +74,7 @@ func TestDocsCommandsAndRolesExist(t *testing.T) {
 	if got := docsRoleFiles(sample); !slices.Equal(got, []string{"roles/a.md", "roles/b/c.json.in", "roles/d"}) {
 		t.Fatalf("role file scan: %q", got)
 	}
-	if !docsHistorical("# t\n\nHistorical: gone.\n") || docsHistorical("# t\nmarked `Historical:` pages\n") ||docsHistorical("# t"+strings.Repeat("\n", 10)+"Historical: late\n") {
+	if !docsHistorical("# t\n\nHistorical: gone.\n") || docsHistorical("# t\nmarked `Historical:` pages\n") || docsHistorical("# t"+strings.Repeat("\n", 10)+"Historical: late\n") {
 		t.Fatal("the Historical: marker counts in the first 10 lines only")
 	}
 
