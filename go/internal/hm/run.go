@@ -735,6 +735,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
+	run.Handoff = ""  // the wait is over; the next gate pass parks again
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""

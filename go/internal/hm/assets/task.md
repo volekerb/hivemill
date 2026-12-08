@@ -34,7 +34,7 @@ Use the criterion numbers from the kickoff. A `manual:` criterion gets `"command
 
 ## Keep-draft tasks
 
-A spec with a `keep-draft: yes` line, or a `manual: [external]` criterion, keeps its PR a draft until an outside handoff. `hivemill pr create` opens it as a draft. Never mark such a PR ready: `hivemill pr ready` does nothing for it. Push and stop; the run waits for handoff instead of gating, and `hivemill run handoff` (planner, boss or owner, never a worker) releases it.
+A spec with a `keep-draft: yes` line, or a `manual: [external]` criterion, keeps its PR a draft until an outside handoff. `hivemill pr create` opens it as a draft. Never mark such a PR ready: `hivemill pr ready` does nothing for it. Push and stop; after the Stop check passes, the run waits for handoff before CI and the judge, and `hivemill run handoff` (planner, boss or owner, never a worker) releases it.
 
 ## Rules
 

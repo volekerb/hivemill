@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it. The line may
-// be a list item, in backticks or end with a period: a near miss must not silently drop the hold.
-var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:[-*][ \t]+)?`?keep-draft:[ \t]*(yes|true)`?\\.?[ \t\r]*$")
+// keepDraftRe takes only a line that starts with the setting (after list and emphasis marks), so a spec that merely
+// writes about it mid-line does not set it. Whatever follows the value is ignored: a near miss must not drop the hold.
+var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:(?:[-*]|[0-9]+[.)])[ \t]+)?[`*]*keep-draft[`*]*:[ \t`*]*(?:yes|true)\\b")
 
 // KeepDraft reports the keep-draft setting of a task spec.
 func KeepDraft(spec string) bool { return keepDraftRe.MatchString(spec) }
@@ -190,12 +190,18 @@ func (r *Runner) Handoff(id string) error {
 	if run == nil || run.State != Held || run.Handoff == "" {
 		return fmt.Errorf("%w: %s is not waiting for a handoff", ErrRefused, id)
 	}
-	task, err := r.Store.Task(id)
+	t, err := r.Store.Task(id)
 	if err != nil {
 		return err
 	}
-	if run.LastGate == nil || len(run.LastGate.Problems) != 0 || run.LastGate.TaskDigest == "" || staleGate(run, task) {
-		return fmt.Errorf("%w: the task contract changed or has no passing gate; gate it again before handoff", ErrRefused)
+	if t.Status == "cancelled" || t.Status == "done" {
+		return fmt.Errorf("%w: %s is %s; a handoff does not reopen it", ErrRefused, id, t.Status)
+	}
+	if run.LastGate == nil || len(run.LastGate.Problems) != 0 || run.LastGate.TaskDigest == "" {
+		return fmt.Errorf("%w: no passing gate verifies the task contract; answer the held question to gate it again", ErrRefused)
+	}
+	if staleGate(run, t) {
+		return fmt.Errorf("%w: the task text changed after the gate passed; answer the held question to gate it again", ErrRefused)
 	}
 	pr, err := r.prView(run)
 	if err != nil {
@@ -207,10 +213,6 @@ func (r *Runner) Handoff(id string) error {
 			ErrRefused, head, pr.State, pr.HeadRefOid)
 	}
 	if run.cloned() && run.RemoteDone {
-		t, err := r.Store.Task(id)
-		if err != nil {
-			return err
-		}
 		wt, err := r.remoteWorktree(run.Machine, run.RemoteHome, t, run.Branch)
 		if err != nil {
 			return fmt.Errorf("cannot restore the held worktree: %w", err)
@@ -223,7 +225,7 @@ func (r *Runner) Handoff(id string) error {
 		}
 	}
 	run.State, run.Outcome, run.MergeHold, run.Handoff, run.Released = Gated, "", "", "", head
-	run.ReleasedTaskDigest = taskDigest(task)
+	run.ReleasedTaskDigest = taskDigest(t)
 	run.CI, run.OwnerMerge, run.Gated = nil, "", nowISO()
 	if err := r.Store.PutRun(run); err != nil {
 		return err

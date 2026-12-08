@@ -1133,7 +1133,10 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 			"fixed": fixed, "findings": rec.Findings}})
 		_ = r.Log.Emit("gate.passed", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"head": rec.Head,
 			"round": run.Round, "reruns": rec.Reruns, "tier": rec.Tier}})
-		if wait, err := r.needsHandoff(run, rec.Head); wait || err != nil {
+		// on a read error the run stays Gated: gated() asks again before CI and the judge, and parks only a real wait
+		if wait, err := r.needsHandoff(run, rec.Head); err != nil {
+			r.printf("%s: cannot check the handoff: %v\n", run.Task, err)
+		} else if wait {
 			r.parkHandoff(run, rec.Head) // never Gated: only `run handoff` starts CI and the judge
 		}
 		return nil
