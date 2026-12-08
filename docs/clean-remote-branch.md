@@ -1,5 +1,7 @@
 # `factory clean --remote-branch`
 
+> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
+
 `factory clean --remote-branch NAME [NAME...] [--dry-run]` (the flag may repeat) deletes stale `factory/*` branches on `origin` so nobody needs raw `git push --delete`. Allowed: director, cleaner, owner; other workers exit 3.
 
 ## Safety checks (all must pass, else the name is refused)
