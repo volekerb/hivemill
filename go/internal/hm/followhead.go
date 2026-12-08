@@ -11,8 +11,8 @@ import (
 // looks for such a head.
 
 // followPushedHead takes a working run of a ci_gate none project to local CI when its PR has a head that was never gated
-// or judged and the idle session's clean worktree is at it. It is no gate pass: regateMovedHead still sends a head with
-// unproven criteria back to the session before the judge. A worktree that does not hold the PR head is noted in
+// or judged and the idle session's clean worktree is at it. It is no gate pass: regateMovedHead sends the head back to
+// the session before the judge, so a task with no cmd: or test: criterion is not followed. A worktree that does not hold the PR head is noted in
 // run.Diverged and left alone. It reports whether this step of the run is over.
 func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	// run.Head: only a run that was sent back has a head to differ from; the first round ends at its own gate
@@ -64,16 +64,24 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 		return false
 	}
 	// the rejected change with only the base merged in is not a new change for the judge
-	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil ||
-		v == "fail" && onlyBaseMerges(at, run.Worktree, run.Base, run.JudgeHead, head) {
+	v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead)
+	if err != nil {
 		return false
+	}
+	if v == "fail" {
+		if covers, err := r.gateCovers(run, run.JudgeHead, head); covers || err != nil {
+			return false
+		}
 	}
 	// as in rescueOpenPR: with no run of the required checks the head could not reach the judge
 	if checks, _, err := r.RequiredChecks(run); err != nil || len(checks) > 0 {
 		return false
 	}
 	t, err := r.Store.Task(run.Task)
-	if err != nil {
+	// without such a criterion nothing would stop a head that no gate or review saw from reaching the judge
+	if err != nil || !slices.ContainsFunc(Criteria(t.Acceptance), func(c Criterion) bool {
+		return c.Kind == "cmd" || c.Kind == "test"
+	}) {
 		return false
 	}
 	full, err := PRView(r.Tools, run.PRURL) // the poll has no PR body
@@ -96,6 +104,7 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	run.Proven, run.Manual, run.MergeHold = 0, 0, ""
 	run.IdleSince, run.HookStarted, run.IdleNudges = "", "", 0
 	run.History = append(run.History, fmt.Sprintf("round %d: %s: local CI on %.12s", run.Round, why, head))
+	_ = r.Store.TaskPR(run.Task, run.PRURL, tier)
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-head-followed", map[string]any{"head": head, "round": run.Round})
 	_ = r.Log.Emit("run.head_followed", run, Event{Data: map[string]any{"pr": run.PRURL, "head": head}})

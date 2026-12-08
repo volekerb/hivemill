@@ -96,6 +96,18 @@ func TestWorkingRunWaitsForABusySessionAndAGateBlock(t *testing.T) {
 	}
 }
 
+// regateMovedHead would not send such a head back, so it would reach the judge with no gate or review on it
+func TestWorkingRunManualOnlyTaskNotFollowed(t *testing.T) {
+	headB := strings.Repeat("b", 40)
+	f, list := rejected(t, headB, headB)
+	if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id=?`, "1. manual: look at it", f.run.Task); err != nil {
+		t.Fatal(err)
+	}
+	if run := advance(t, f, list); run.State != Working || len(f.gateAt) != 0 {
+		t.Fatalf("run %s, local CI %v", run.State, f.gateAt)
+	}
+}
+
 func TestWorkingRunSameHeadNoGateRetry(t *testing.T) {
 	f, list := rejected(t, headA, headA)
 	for range 3 {

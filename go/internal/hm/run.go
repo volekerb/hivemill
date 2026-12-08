@@ -716,7 +716,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
-	run.BlockHead, run.Diverged = "", ""
+	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted = ""
@@ -1309,7 +1309,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
 	if run.Diverged != "" {
-		nudge += " Note: " + run.Diverged + "; merge the PR branch into your worktree first."
+		nudge += " Note: " + run.Diverged + ". First run `git fetch origin && git merge --ff-only origin/" + run.Branch +
+			"`. If that fails, do not merge or push over the branch: say so in .hivemill/blocked.md and stop."
 	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
