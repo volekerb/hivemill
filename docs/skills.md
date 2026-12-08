@@ -32,7 +32,7 @@ On a machine that is already installed, run the `install` command of each entry:
 
 ```sh
 cd ~/factory
-python3 -c 'import json; [print(s["install"]) for s in json.load(open("kit/skills.json"))["skills"] if s.get("repo")]'
+jq -r '.skills[] | select(.repo) | .install' kit/skills.json
 ```
 
 Read the printed lines, then run the ones you want. A command leaves an existing `~/.claude/skills/<name>` as it is

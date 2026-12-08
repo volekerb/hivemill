@@ -25,13 +25,11 @@
   <a href="https://github.com/volekerb/hivemill/discussions">Discussions</a>
 </p>
 
-<!-- SLOT:HERO (T-0480): one big screenshot. Swap the two paths (light in img src, dark in source srcset) and the alt text. -->
+<!-- SLOT:HERO: the seeded current-console tour; keep the 860 px presentation width. -->
 <p align="center">
-  <a href="docs/images/obs-v2/home-light-desktop.png"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/home-dark-desktop.png">
-    <img src="docs/images/obs-v2/home-light-desktop.png" width="860" alt="The console's Home page: the needs-you inbox with Approve merge and answer buttons, current work and usage">
-  </picture></a>
+  <a href="docs/images/obs-v2/console-tour.gif"><img src="docs/images/obs-v2/console-tour.gif" width="860" alt="A tour of the current Hivemill console, using demo data"></a>
 </p>
+<p align="center">Static Home screenshots: <a href="docs/images/obs-v2/home-light-desktop.png">light</a> · <a href="docs/images/obs-v2/home-dark-desktop.png">dark</a>.</p>
 
 ## Where you run and watch it
 
