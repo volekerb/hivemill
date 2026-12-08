@@ -177,6 +177,9 @@ func (r *Runner) reapRun(run *Run, why string) (over bool) {
 	if run == nil || run.Task == "" || !reapable(run) {
 		return false
 	}
+	if validMachine(run.Machine) { // "-" (the row is gone) is not a machine name
+		r.reapOnMachine(run, why)
+	}
 	file := r.procFile(run.Task)
 	wt := ""
 	if run.Machine == "" { // a session machine's worktree is not on this machine

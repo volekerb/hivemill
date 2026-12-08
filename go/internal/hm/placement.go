@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"factory/go/internal/gate"
+	"factory/go/internal/shlex"
 )
 
 // Session placement: a task session may run on another hc machine (session_machines). A worker machine shares the
@@ -412,4 +414,69 @@ func machineLabel(m string) string {
 		return localMachine
 	}
 	return m
+}
+
+// machineReapScript ends, on a session machine, the processes whose cwd is in the clone ($wt) and whose run marker names
+// the task with a round up to the run's. SIGKILL goes only to a process the first scan found: one that appears during
+// the grace may belong to a new attempt in the same clone. It prints the pids it signalled. Without /proc it does nothing.
+const machineReapScript = `[ -d /proc/self ] || exit 0
+wt=$(cd "$wt" 2>/dev/null && pwd -P || printf %s "$wt")
+scan() {
+  for d in /proc/[0-9]*; do
+    case "$(readlink "$d/cwd" 2>/dev/null)" in "$wt"|"$wt (deleted)"|"$wt"/*) ;; *) continue ;; esac
+    n=$(cat "$d/environ" 2>/dev/null | tr '\000' '\n' | sed -n "s|^$var=$task/\([0-9][0-9]*\)\$|\1|p" | head -n 1)
+    if [ -n "$n" ] && [ "$n" -le "$round" ]; then echo "${d#/proc/}"; fi
+  done
+}
+found=$(scan | tr '\n' ' ')
+[ -n "$found" ] || exit 0
+kill -TERM $found 2>/dev/null
+i=0
+while [ $i -lt "$grace" ] && [ -n "$(scan)" ]; do sleep 1; i=$((i+1)); done
+for p in $(scan); do
+  case " $found " in *" $p "*) kill -KILL "$p" 2>/dev/null ;; esac
+done
+echo $found`
+
+// reapOnMachine is reapRun's part for a run whose session was on a session machine: the process table here does not
+// show its processes. It is best effort: an unreachable machine is logged and never holds up a stop or a new attempt.
+func (r *Runner) reapOnMachine(run *Run, why string) {
+	if !path.IsAbs(run.Worktree) || path.Clean(run.Worktree) == "/" {
+		return // without a clone of its own the cwd match would take any process
+	}
+	grace := min(max(0, cfgInt(r.Store, "proc_reap_grace_s")), 60) // hc exec ends after 90 s
+	script := fmt.Sprintf("wt=%s var=%s task=%s round=%d grace=%d\n", shlex.Quote(path.Clean(run.Worktree)), runMarkerVar,
+		shlex.Quote(run.Task), run.Round, grace) + machineReapScript
+	cp := *run // the background reap must not read a Run the pass goes on changing
+	reap := func() {
+		var rc int
+		var out, errs string
+		if cp.cloned() {
+			rc, out, errs = r.rsh(cp.Machine, "", 90*time.Second, script)
+		} else {
+			rc, out, errs = r.Tools.HC("exec", "--on", cp.Machine, "sh", "-c", script)
+		}
+		data := map[string]any{"machine": cp.Machine, "why": why, "grace_s": grace}
+		var pids []int
+		for _, f := range strings.Fields(out) {
+			if pid, err := strconv.Atoi(f); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+		switch {
+		case rc != 0:
+			data["errors"] = []string{fmt.Sprintf("exit %d: %s", rc, firstLine(errs+out))}
+		case len(pids) == 0:
+			return
+		default:
+			data["pids"] = pids
+		}
+		_ = r.Log.Emit("run.reaped", &cp, Event{Data: data})
+	}
+	if r.inDaemon && why != reapNewAttempt {
+		r.reapWG.Add(1)
+		go func() { defer r.reapWG.Done(); reap() }()
+		return
+	}
+	reap()
 }
