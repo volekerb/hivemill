@@ -488,6 +488,8 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 			continue
 		}
 		switch st {
+		case jobFailed:
+			r.noteCIJob(j, j.Reason, jobFailed)
 		case jobDone: // a timeout whose 124 was written by a look that could not read the answer
 			ended(j, rc)
 		case jobRunning:
@@ -621,17 +623,19 @@ func (r *Runner) CIQueue(now time.Time) []string {
 	for _, j := range r.ciJobs() {
 		state, since, reason := jobRunning, j.Started, ""
 		switch {
-		case j.Failed != "" && !j.StartFailed:
-			continue
-		case j.Dropped:
+		case j.Dropped || j.Seen == jobUnknown:
 			state = jobUnknown
 			if since.IsZero() {
 				since = j.Queued
 			}
+		case j.Failed != "" && !j.StartFailed:
+			continue
 		case j.StartFailed || j.Started.IsZero():
-			state, since, reason = jobQueued, j.Queued, ": "+or(j.Reason, "not looked at yet")
-		case j.Seen == jobUnknown:
-			state = jobUnknown
+			why := j.Reason
+			if why == "" && j.StartFailed && j.Failed != "" {
+				why = ciReason("start failed: " + j.Failed)
+			}
+			state, since, reason = jobQueued, j.Queued, ": "+or(why, "not looked at yet")
 		case j.Seen == jobDone:
 			continue
 		}

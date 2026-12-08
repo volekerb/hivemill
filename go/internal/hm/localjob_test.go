@@ -1191,3 +1191,60 @@ func TestJobEnvDropsFactoryAndGuardVars(t *testing.T) {
 		t.Error("jobEnv dropped UNRELATED_VAR")
 	}
 }
+
+// A down machine makes all previously started jobs on it conservative slot
+// holders, even a record with an earlier failure. Health must list every holder
+// named by the scheduler and must not probe or mutate the job while reading it.
+func TestCIQueueListsUnknownFailedSlotHolder(t *testing.T) {
+	r, _ := testRunner(t, "")
+	now := time.Now()
+	for _, j := range []*ciJob{
+		{Task: "T-0001", Machine: "w1", Started: now, Queued: now, LimitS: 60},
+		{Task: "T-0002", Machine: "w1", Started: now, Queued: now, LimitS: 60, Failed: "old failure"},
+		{Task: "T-0003", Machine: "w1", Queued: now, LimitS: 60},
+	} {
+		if err := r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probes := 0
+	r.SSH = func(string, string, time.Duration, string) (int, string, string) {
+		probes++
+		return sshFailed, "", "no route"
+	}
+	r.scheduleCIJobs()
+	before := probes
+	lines := strings.Join(r.CIQueue(now), "\n")
+	for _, task := range []string{"T-0001", "T-0002"} {
+		if !strings.Contains(lines, task+" on w1 unknown (counted as running)") {
+			t.Errorf("missing slot holder %s: %s", task, lines)
+		}
+	}
+	if !strings.Contains(lines, "T-0003 on w1 queued") || !strings.Contains(lines, "machine down:") {
+		t.Errorf("missing queued reason: %s", lines)
+	}
+	if probes != before {
+		t.Fatal("health probed the remote machine")
+	}
+	// Once the machine is reachable, confirmed failures no longer hold a slot.
+	if err := os.Remove(filepath.Join(r.ciJobDir(), "T-0003-.json")); err != nil {
+		t.Fatal(err)
+	}
+	r.SSH = func(string, string, time.Duration, string) (int, string, string) { return 0, "done 0", "" }
+	r.scheduleCIJobs()
+	if lines := r.CIQueue(now); len(lines) != 0 {
+		t.Fatalf("stale unknown holder after recovery: %v", lines)
+	}
+}
+
+func TestCIQueueLegacyStartFailureReason(t *testing.T) {
+	r, _ := testRunner(t, "")
+	j := &ciJob{Task: "T-0001", Queued: time.Now(), StartFailed: true, Failed: "clone failed\nno checkout"}
+	if err := r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join(r.CIQueue(time.Now()), "\n")
+	if !strings.Contains(lines, ": start failed: clone failed no checkout") {
+		t.Fatalf("lost recorded start failure: %s", lines)
+	}
+}
