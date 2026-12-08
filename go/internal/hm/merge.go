@@ -334,6 +334,18 @@ func (r *Runner) Merge(run *Run) {
 	if in.StaleGate && r.invalidateStaleGate(run) { // `hivemill merge T` has no Advance around it
 		return
 	}
+	// the owner's merge command approved the tier hold: it follows a head that only merged the base in (T-2283)
+	if run.OwnerMerge != "" && pr.State == "OPEN" && run.TierApproved != "" && !in.TierApproved {
+		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
+		const compareWait = "cannot compare the head with the approved one: "
+		if err != nil && !strings.HasPrefix(prev, compareWait) { // a passing git failure: compare once more
+			run.MergeHold = compareWait + err.Error()
+			return
+		} // twice in a row: decide without the approval, so a tier hold goes back to the owner
+		if ok {
+			run.TierApproved, in.TierApproved = in.Head, true
+		}
+	}
 	d := Decide(in)
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
@@ -407,6 +419,9 @@ func (r *Runner) Merge(run *Run) {
 	}
 	switch d.Action {
 	case "done":
+		if run.Car == nil { // merged by another hand; Car marks the runner's own attempt, confirmed only now
+			run.OwnerMerge = ""
+		}
 		r.finish(run, pr)
 	case "hold":
 		if strings.HasPrefix(d.Why, draftHold) {
@@ -435,8 +450,9 @@ func (r *Runner) Merge(run *Run) {
 				r.retireApproval(run, in.Head, ha)
 			}
 		}
-		run.Head, run.State = in.Head, Gated
+		run.Head, run.State, run.OwnerMerge = in.Head, Gated, ""
 	case "resume":
+		run.OwnerMerge = ""                    // new work: the owner's words were for the held head
 		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
@@ -489,7 +505,7 @@ func (r *Runner) Merge(run *Run) {
 	case "merge":
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
-		r.mergeNow(run, in.Head, guarded && !approved) // an approved hold is merged with the owner
+		r.mergeNow(run, in.Head, guarded && !approved && run.OwnerMerge == "") // an approved hold is merged with the owner
 		if run.State == Merged {
 			_ = r.Store.PutRun(run) // before the next run of the pass reads the train
 		}
@@ -787,6 +803,8 @@ func OwnerMerges(why string) bool { return strings.HasSuffix(why, "the owner mer
 func (r *Runner) hold(run *Run, why string) {
 	run.State, run.Outcome, run.MergeHold = Held, "held for owner", why
 	run.HeldApproval = nil // an approval is for one hold: a new hold needs a new answer (reaskApproval)
+	run.OwnerMerge = ""
+	run.HeldAt = time.Now().UTC().Format(time.RFC3339) // an owner merge takes only a message typed after this
 	r.Close(run.Agent)
 	for _, j := range run.Judges {
 		r.Close(j)
@@ -1176,12 +1194,20 @@ func markMerged(run *Run, pr *PR, now string) {
 
 func (r *Runner) recordMerged(run *Run) error {
 	statusErr := r.Store.TaskStatus(run.Task, "done", "")
-	eventErr := r.Store.Event(r.actor(), "task", run.Task, "merged", fmt.Sprintf("@%.8s by=hivemill: task-judge MERGE, mechanical merge", run.MergeSHA))
+	how := "by=hivemill: task-judge MERGE, mechanical merge"
+	if run.OwnerMerge != "" {
+		how = fmt.Sprintf("by=%s: %q", ownerViaBoss, run.OwnerMerge)
+	}
+	eventErr := r.Store.Event(r.actor(), "task", run.Task, "merged", fmt.Sprintf("@%.8s %s", run.MergeSHA, how))
 	data := map[string]any{"merge_sha": run.MergeSHA, "pr": run.PRURL, "merged_at": run.Merged}
 	if run.Unattended {
 		data["unattended"] = true
 	}
-	return errors.Join(statusErr, eventErr, r.Log.Emit("pr.merged", run, Event{Data: data}))
+	var ownerErr error
+	if run.OwnerMerge != "" {
+		ownerErr = r.Log.Emit("run.merged", run, Event{Data: map[string]any{"by": ownerViaBoss, "words": run.OwnerMerge, "merge_sha": run.MergeSHA, "pr": run.PRURL, "head": run.Head}})
+	}
+	return errors.Join(statusErr, eventErr, ownerErr, r.Log.Emit("pr.merged", run, Event{Data: data}))
 }
 
 // GoalCheck runs the goal's cmd: checks (its success criteria, same proof format) on merged main when this was the
