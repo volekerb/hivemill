@@ -245,7 +245,7 @@ func (r *Runner) Start(id string) error {
 	if t.Kind == KindRelease { // no session: no spec gate, run cap or model usage applies
 		return r.startRelease(t)
 	}
-	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+	if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 		return fmt.Errorf("%w: %s fails the spec gate (`hivemill task lint %s`):\n  - %s", ErrRefused, id, id, strings.Join(probs, "\n  - "))
 	}
 	if why := r.taskBudgetReason(id); why != "" {

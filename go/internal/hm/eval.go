@@ -28,7 +28,7 @@ func (r *Runner) EvalStart(id, mode string) error {
 	if err != nil {
 		return err
 	}
-	if probs := LintProblems(t.Acceptance); len(probs) > 0 {
+	if probs := DispatchProblems(t.Acceptance); len(probs) > 0 {
 		return fmt.Errorf("%w: %s fails the spec gate: %s", ErrRefused, id, strings.Join(probs, "; "))
 	}
 	if old, _ := r.Store.Run(id); old != nil && Active(old.State) {
