@@ -25,7 +25,8 @@ func ciRunner(t *testing.T) *ciFake {
 	r, s := testRunner(t, "")
 	r.Poll = time.Millisecond
 	f := &ciFake{r: r, s: s, run: &Run{Task: "T-0001", Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main",
-		Branch: "factory/t-0001", State: Gated, Round: 1, Head: "abc", PRURL: "u1", Worktree: t.TempDir()}}
+		Branch: "factory/t-0001", State: Gated, Round: 1, Head: "abc", LastGate: gatePassed("abc"), PRURL: "u1", Worktree: t.TempDir()}}
+	currentGateFixture(t, s, f.run)
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
 		if args[0] == "pr" && args[1] == "view" {
 			f.reads++
