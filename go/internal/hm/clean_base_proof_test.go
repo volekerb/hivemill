@@ -6,12 +6,14 @@ import (
 )
 
 func TestCleanRejectsForgedBaseRef(t *testing.T) {
+	t.Parallel()
 	for _, side := range []bool{false, true} {
 		name := "head"
 		if side {
 			name = "side-branch"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCleanFix(t)
 			if side {
 				zzGit(t, f.wt, "checkout", "-q", "-b", "local-only")
@@ -35,6 +37,7 @@ func TestCleanRejectsForgedBaseRef(t *testing.T) {
 }
 
 func TestCleanBaseProofRequiresExactRemoteAnswer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, ref string
 		rc        int
@@ -46,6 +49,7 @@ func TestCleanBaseProofRequiresExactRemoteAnswer(t *testing.T) {
 		{"missing-base", "", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newCleanFix(t)
 			task, err := f.s.Task("T-0001")
 			if err != nil {
