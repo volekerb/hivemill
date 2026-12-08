@@ -47,9 +47,11 @@ Do not install the binary unless `sha256sum` prints `OK`. On ARM, download `herd
 
 ## Install hivemill
 
-**No release ships `hivemill` yet.** The newest release, 0.5.0, holds the old chat-agent pipeline, and the plugin and the script below install the newest release. To run `hivemill` today, build it from source and use any empty directory as its home, as in the [README quickstart](../README.md#quickstart). That works on Linux and macOS and needs no installer.
+**No release ships `hivemill` yet.** The newest published prerelease, 0.5.0, holds the old chat-agent pipeline, and the plugin and the script below install the newest release. To run `hivemill` today, build it from source and use any empty directory as its home, as in the [README quickstart](../README.md#quickstart). That works on Linux and macOS and needs no installer.
 
 To have the installer set up a checkout and the services from unreleased source, build it from a checkout and give it `--ref main` (see below).
+
+From the repository root, use `plugins/hivemill/scripts/install.sh --dry-run --ref main` to review that source-install plan, then `plugins/hivemill/scripts/install.sh --yes --ref main` to apply it.
 
 The plugin and script commands, for when a release ships `hivemill`. From Claude Code:
 
@@ -67,7 +69,7 @@ plugins/hivemill/scripts/install --dry-run    # the ordered plan
 plugins/hivemill/scripts/install --yes        # do the work
 ```
 
-The script downloads the release's `hivemill-install`, checks its sha256 and caches it under `${XDG_CACHE_HOME:-~/.cache}/hivemill-install/<version>/`. `install.sh` runs it with the same arguments. From a development checkout, build the installer yourself (`go -C go build -o /tmp/hivemill-install ./cmd/hivemill-install`) and run it from the repository root with `HIVEMILL_PLUGIN_ROOT="$PWD/plugins/hivemill"`.
+The script downloads the release's `hivemill-install`, checks its sha256 and caches it under `${XDG_CACHE_HOME:-~/.cache}/hivemill-install/<version>/`. In a source checkout, `install.sh` instead builds and runs the current Go installer; outside a checkout it falls back to the release verifier. From a development checkout, build the installer yourself (`go -C go build -o /tmp/hivemill-install ./cmd/hivemill-install`) and run it from the repository root with `HIVEMILL_PLUGIN_ROOT="$PWD/plugins/hivemill"`.
 
 The installer runs the steps prereqs, tools, auth, clone, link, services and smoke. It refuses to run as root or inside an agent session. It clones into `FACTORY_HOME` (default `~/factory`) at the newest `vX.Y.Z` tag, builds `hivemill` and `worker-guard` into `<home>/bin`, links them into `~/.local/bin`, installs the skills listed in `kit/skills.json`, and finishes with `hivemill health`.
 

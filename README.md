@@ -64,11 +64,11 @@ The runner does the rest, with no model in the loop: the spec gate, the Stop-hoo
 2. **One session builds it.** The task session implements the change in its own clone, runs the affected tests, runs `/code-review`, fixes the findings and opens the PR.
 3. **Code checks the work.** Before the session may stop, the Stop-hook gate checks the tree, the PR body, the findings and the evidence, and re-runs every `test:` and `cmd:` proof itself. Red CI goes back to the same session.
 4. **A fresh judge reads it.** It maps every behaviour change in the diff to a criterion. MERGE, REJECT (back to the same session, two rounds at most) or HOLD (parked for you). A plausibly fine unasked change merges and is listed for you afterwards (a PR comment and the digest); an unasked change in a risk-tier path, or one the judge cannot call safe or unsafe, is a HOLD.
-5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff waits for you.
+5. **Code merges it.** On MERGE the runner checks the exact head, green checks, the risk tier, main's state and authorship, then merges. A T3 diff runs additional hard-limit checks; unresolved holds wait for your approval.
 
 ## Quickstart
 
-Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions ([how to install it](docs/SETUP.md#install-herdr-core)). The home is any empty directory; it needs no checkout of this repository. Python 3 is needed only for Python unittest proofs.
+Needs: Linux or macOS, Go 1.27 to build, git, a logged-in Claude Code, a logged-in `gh`, and herdr-core (`hc`), which hosts the sessions ([how to install it](docs/SETUP.md#install-herdr-core)). The home is any empty directory; it needs no checkout of this repository. Hivemill itself needs no Python runtime; a project’s proof commands may need their own language tools.
 
 Go is needed only to build from source: a built `hivemill` binary, its daemon and the launchd or systemd jobs that run it need no Go. On macOS, Homebrew puts go in `/opt/homebrew/bin` (Apple silicon), which may not be on PATH; build with `GOTOOLCHAIN=local` so go never downloads another toolchain. The installer uses `HIVEMILL_GO=/path/to/go` if set, else go on `~/.local/bin` and PATH, else `/opt/homebrew/bin`, `/usr/local/go/bin`, `/usr/local/bin` or `~/.local/go/bin`, and takes the first that is Go 1.27 or newer.
 
@@ -121,7 +121,7 @@ flowchart LR
     judge -->|"REJECT"| task
     judge -->|"HOLD"| asks
     judge -->|"MERGE"| merge["mechanical merge checks"]
-    merge -->|"T3"| asks
+    merge -->|"owner approval needed"| asks
     merge --> main["merged to main"]
 ```
 
@@ -279,7 +279,7 @@ The Herdr desktop dashboard ([docs/herdr-app-dashboard.md](docs/herdr-app-dashbo
 
 - **Claude Code only.** Every session is Claude Code. A Codex harness is planned.
 - **Model judgement remains.** `/code-review` and the judge are model judgement. The gate and the proof re-runs are the deterministic part. `flow:` and `manual:` criteria are not re-run; the report marks those tasks "needs owner check".
-- **Not every PR merges by itself.** T3 (high-risk) diffs are never merged mechanically; they wait for you.
+- **Not every PR merges by itself.** T3 diffs face additional hard limits. Eligible tasks can merge automatically or under a recorded standing approval; unresolved holds require the owner. See [merge rules](docs/option-b-runner.md#flow).
 - **Sandbox.** The worker guard hook is the security policy. Claude Code's own sandbox is not on yet: on Linux it needs bubblewrap, and macOS support is planned. Isolation is a tripwire, not a boundary. Read [SECURITY.md](SECURITY.md) before you point it at anything you cannot afford to lose.
 - **One machine.** State is one SQLite file behind a `Store` interface. Hosted Postgres is planned, not built.
 - **Your usage.** Sessions use your Claude plan or API usage. Dollar figures are estimates at API list prices.

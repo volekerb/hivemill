@@ -42,6 +42,9 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [testing.md](testing.md), [staleness.md](staleness.md), [review-workflow.md](review-workflow.md), [test-first-pilot.md](test-first-pilot.md), [per-role-plugins.md](per-role-plugins.md), [self-review.md](self-review.md): pages those roles point to.
 - [old-chain-deletion-map.md](old-chain-deletion-map.md): how the Python factory was removed (done).
 
+- Retained legacy references: [research-team](research-team.md), [verdict-carry-over](verdict-carry-over.md), [judge-hold-expiry](judge-hold-expiry.md), [lead-parking](lead-parking.md), [finishing-coders](finishing-coders.md), [verdict-gates](verdict-gates.md).
+- [Setup guide redirect](adopt/ADOPT.md): the current setup guide for older links.
+
 **Records**
 
 - [adr/README.md](adr/README.md): architecture decision records.
