@@ -1937,3 +1937,16 @@ paused `bin/factory_cli.py` still names `ci/affected.py`: its pre-check reports
 n/a when `origin/main` has no such file, and its fast gate command
 (`gate_fast_projects`) compiles the file by path, so that mode fails until
 `bin/` is deleted.
+
+## No Python left outside `roles/` (T-2289, G-048 final)
+
+Owner 2026-12-07: "all python code gone and moved to go". After the deletion
+chain, `git ls-files` finds no tracked `*.py` file and no file whose first line
+is a Python shebang anywhere in the repository, `ci/` and `docs/` included.
+`roles/` holds none either; the owner keeps that tree as it is, so the rule
+does not cover it.
+
+`TestNoPythonInRepo` in `go/internal/citools/langshare` keeps it so: it lists
+the tracked files at the repository root and fails on any Python extension (`.py`, `.pyi`, `.pyw`, `.pyx`, the same set `internal/nonewpy` uses) or
+Python-shebang first line outside `roles/`. A new Python tool must be written
+in Go instead.
