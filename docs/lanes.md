@@ -24,8 +24,8 @@ both touch: f.txt
 or, on a conflict, the conflicted files on one line, sorted:
 
 ```
-CONFLICT: bin/factory_cli.py docs/README.md
-both touch: bin/factory_cli.py docs/README.md tests/test_x.py
+CONFLICT: go/internal/hm/merge.go docs/README.md
+both touch: go/internal/hm/merge.go docs/README.md go/internal/hm/x_test.go
 ```
 
 `both touch:` lists the files each side changed since its own merge base with `--base`. It is information, not a conflict: two sides can touch the same file and still be CLEAN. `both touch: (none)` means they share no changed file.
@@ -35,7 +35,7 @@ both touch: bin/factory_cli.py docs/README.md tests/test_x.py
 Checks the open pull requests against each other. It makes one `gh pr list --state open` call, fetches every PR head from the remote in one `git fetch`, and merges each pair of heads that both change `--file`. Without `--file` it takes every pair that shares at least one changed file. One line per pair, ordered by PR number:
 
 ```
-629 x 702 CONFLICT bin/factory_cli.py
+629 x 702 CONFLICT go/internal/hm/merge.go
 629 x 703 CLEAN
 702 x 703 CLEAN
 ```
@@ -47,7 +47,7 @@ Checks the open pull requests against each other. It makes one `gh pr list --sta
 The same for one branch, for example a task's worktree `HEAD`, against every open PR head: "may this task start or push now". A PR whose head is exactly `<ref>` (the task's own PR) is skipped.
 
 ```
-HEAD x 629 CONFLICT bin/factory_cli.py
+HEAD x 629 CONFLICT go/internal/hm/merge.go
 HEAD x 702 CLEAN
 ```
 
@@ -84,10 +84,10 @@ The tool never answers CLEAN when it could not decide. A git older than 2.38 has
 - A head that is behind main can conflict with main itself. Such a head then conflicts with every head that already contains the newer main, whatever the two tasks did. For each side of a conflicting pair that conflicts with `--base` on its own, `open` and `plan` print a note on stderr:
 
   ```
-  lane-check: note: 629 already conflicts with origin/main on its own (bin/factory_cli.py); refresh it, its pair conflicts may only repeat that
+  lane-check: note: 629 already conflicts with origin/main on its own (go/internal/hm/merge.go); refresh it, its pair conflicts may only repeat that
   ```
 
-  Refresh that head first (see [refresh.md](refresh.md)) and check again before reading its pair conflicts as a collision between two tasks. The note does not change the verdict lines or the exit code.
+  Merge main into that head first and check again before reading its pair conflicts as a collision between two tasks. The note does not change the verdict lines or the exit code.
 
 ## What it leaves behind
 

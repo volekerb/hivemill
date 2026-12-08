@@ -26,8 +26,6 @@ still requires one of them waits forever: the owner removes them from the requir
 
 The Python `tests/` tree is deleted (T-2274, owner 2026-12-07): its tests were removed without porting, and nothing runs them. `ci/shard_timings.json` is `{}`; The Python sharder was deleted in T-2269. `ci/affected.py` remains only while guard tests reference it; it cannot run without `tests/`. The two fixtures Go tests read moved to `go/internal/guard/testdata/` (`public_text_corpus.json`, `claude_prompts/`).
 
-The judge only treats a missing CI report as green until `required_checks` is set. After this workflow has merged, the director enables the gate with `factory config required_checks unittest`; from then on `factory judge --merge` refuses with "required check unittest missing" until that check is present and green.
-
 ### Repo hygiene (`ci-hygiene`)
 
 `go/cmd/ci-hygiene` (`go/internal/citools/hygiene`) runs in the "Repository safety scans" step over tracked files. It flags any line that starts with a seven-character conflict marker (`=======` is allowed: it is a markdown underline). It also checks that `roles/_common.md` plus any one `roles/<role>.md` stays within 11412 bytes. Raising that target is its own PR; prefer moving detail into a per-role skill under `roles/plugins/<role>/`. Token-shaped secrets are scanned by `ci-scrub-scan` below, with its own rule set: it has no Slack-token rule, and its Anthropic-key pattern is narrower than the one the deleted Python hygiene test used.
@@ -35,8 +33,6 @@ The judge only treats a missing CI report as green until `required_checks` is se
 ### CI test-count gate
 
 Inside the `unittest` aggregator job, the lines matching `^func Test` in the tracked `go/**/*_test.go` files of the PR tree and of its base commit are counted, and `ci-test-count-gate check` prints `base=<X> pr=<Y>`. The job fails if the PR has fewer Go tests than base (before T-2255 it counted Python unittest tests with `ci/test_count_gate.py`). To drop tests on purpose, put a line `tests-removed: <reason>` (non-empty reason, line start, case-insensitive) in the PR body; the job then passes and logs the drop. The workflow does not trigger on `pull_request` `edited`: an edit-only run would put a second `unittest` check (a skipped job counts as passing for a required check) on a head SHA whose full run is pending or red, and its concurrency group would cancel that run. So editing the body alone re-runs nothing: after adding `tests-removed:`, re-run the failed `unittest` job (the gate reads the live body via `gh`, not the stale event payload) or push a commit.
-
-Config `max_total_claude` (default `10`, see `factory config`): the spawn gate also closes when the host runs that many claude processes in total, the owner's own panes included (top-level ones only; a spawn with no process yet still counts).
 
 ### Generic scrub check (T-0392)
 
@@ -68,8 +64,7 @@ The `go` job in `tests.yml` (`actions/setup-go@v7`, `go-version-file: go/go.mod`
 cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... && go build ./...
 ```
 
-Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything. Measured hook latency: `docs/worker-guard-go.md` ("Latency").
-
+Before T-2255 the `guard-equiv` jobs compared the Go and Python guards here; now `guard-equiv` succeeds without running anything.
 Cost and fork-safety policy for these workflows (free runners only, `go/internal/citools/cipolicy`): [ci-cost.md](ci-cost.md).
 
 ### Run budget: deep run (owner 2026-11-17, T-2255)
@@ -154,7 +149,7 @@ creates real commits, merges and image metadata and compares complete hit/error
 results; only temporary paths and commit IDs are normalized. No push assertions
 are removed.
 
-The guard suite no longer runs the old `bin/factory init` smoke case
+The guard suite no longer runs the old CLI's `init` smoke case
 `TestG2ScratchInitRealFactoryInitCreatesTheDBUnderTheTempFactoryHome`. That case
 executed the legacy CLI directly and asserted only that a DB file appeared; it
 did not call the guard. Native initialization is covered by
@@ -189,7 +184,7 @@ migration; a disabled workflow is not evidence that the repository scan passed.
 The migration-only `ci/guard_port_check.py` and its embedded self-test are retired
 now that `go/internal/factorytest` is gone. No workflow or runtime caller remained.
 Historical case maps and the native guard tests are retained, as is
-`ci/guard_mutation_check.sh`; see [the migration record](guard-port.md).
+`ci/guard_mutation_check.sh`.
 
 Installer container smoke is now `go run ./cmd/ci-install-smoke --mode head`
 (or `latest`, with `--workspace` pointing at the checkout), run from `go/` as

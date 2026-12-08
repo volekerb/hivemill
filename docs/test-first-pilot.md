@@ -1,12 +1,14 @@
 # QA test-first pilot (pilot-test-first)
 
+> Describes the old chat-agent roles, kept to try and unsupported ([roles.md](roles.md)). It is not part of `hivemill`; commands and pages it names may no longer exist.
+
 For the next 5 guard, sandbox and merge-gate code tasks, QA writes the failing
 acceptance tests before the coder starts. The coder makes them pass and may not
 weaken them. QA keeps its permissions: it cannot write tests/ or commit, so it
 delivers the test text as a task note and the build coder commits it.
 
 P1 Trigger: the build task's FILES touch roles/hooks/, roles/settings/,
-   scout/nsbox.py, scout/workerbox.py, or bin/factory cmd_judge /
+   scout/nsbox.py, scout/workerbox.py, or the old CLI cmd_judge /
    refresh_branch / cmd_refresh / head_has_main / verdict_carries. The 5 pilot
    slots are counted across all goals. The lead finds earlier slots with
    `factory task list` and `factory task show` (notes) before assigning k, then

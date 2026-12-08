@@ -3,7 +3,7 @@
 ## Policy
 
 - GitHub Actions runs on **free standard hosted runners only** (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`). No self-hosted, larger or paid runners, no paid features. The paid Actions budget is **$0**.
-- The **local gate** (`factory gate run`) is the factory's merge gate. GitHub required checks are used only while they are free; they are never the only thing standing between a change and `main`.
+- The **local gate** (the project's gate command) is the merge gate. GitHub required checks are used only while they are free; they are never the only thing standing between a change and `main`.
 - Fork pull requests never get secrets or a write token: workflows run on `pull_request` (not `pull_request_target`), with read-only permissions and no secrets other than the built-in `GITHUB_TOKEN`.
 
 ## Owner steps (GitHub UI)

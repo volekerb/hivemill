@@ -169,7 +169,7 @@ The factory also needs its noreply commit identity and applicable repository
 policies. For a public repository, include it in `public_text_repos` and configure
 the owner's `scrub_terms_file`; checks fail closed when required terms are
 missing. Review the existing lists before changing them so other projects keep
-their policies. See [standalone configuration](option-b-runner.md#standalone-install-no-old-factory-cli)
+their policies. See [standalone configuration](option-b-runner.md#standalone-install)
 and [public-text checks](public-text-guard.md).
 
 To edit supported settings, run `hivemill console login` on this coordinator and

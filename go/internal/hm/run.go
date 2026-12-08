@@ -678,7 +678,7 @@ func (r *Runner) fail(run *Run, reason string) {
 	if defect != "" {
 		run.FailKind = reasonSpecDefect
 	}
-	run.HookStarted = ""
+	run.HookStarted, run.OwnerMerge = "", ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-fail", truncate(reason, 900))
 	if !run.Eval {
