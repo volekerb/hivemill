@@ -4,7 +4,7 @@
 
 ## Old factory CLI calls in roles/
 
-The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps every call form they use to hivemill. It is the source for rewriting those files.
+The files under `roles/` (outside `roles/hivemill/`) called the old Python CLI, written `factory ...` or `bin/factory ...` (the permission rules in `roles/settings/` now name hivemill). This table maps the historical call forms to hivemill. It is the source for rewriting those files.
 
 How to read it:
 
@@ -107,11 +107,15 @@ How to read it:
 | `factory project update <id> --gh OWNER/NAME`, `--repo`, `--gate-cmd`, `--gate-count-cmd` | there is no `project update`: `hivemill project gate ID --gate CMD...` replaces the gate command (owner-reserved) and `project profile` sets sensitive paths, tier rules and the release command; the rest is not supported in hivemill |
 | `factory config`, `factory config KEY VALUE` | `hivemill config [KEY [VALUE]]` (limited for a planner session, see above) |
 | `factory config` with `max_live_agents`, `max_live_leads`, `reserved_worker_slots`, `lead_parking`, `nudge_cooldown_s`, `director_cycle_s`, `blocked_alert_s`, `hq_unblock_s`, `stop_timeout_s`, `judge_ci_wait_s`, `judge_max_refreshes`, `dispatch_max_per_tick`, `dispatch_max_team_workers`, `test_slots`, `gate_max_parallel`, `scout_triage_per_run`, `scout_max_minutes`, `recycle_context_tokens` | not supported in hivemill: these are not hivemill settings (the nearest are `max_concurrent`, `merge_refresh_max`, `ci_timeout_s` and `local_ci_jobs`) |
-| `factory scout fetch\|pending\|triage` | not supported in hivemill: there is no skill scout |
+| `factory scout fetch` | not supported in hivemill: no candidate collector; review only facts supplied by the owner |
+| `factory scout pending` | not supported in hivemill: no candidate inventory or pending queue |
+| `factory scout triage` | not supported in hivemill: recommendations may be returned in the session, but cannot be recorded as triage |
 | `factory skilleval` | not supported in hivemill: there is no skill evaluation command |
-| `factory retro packet\|file\|show` | not supported in hivemill: there is no daily rejection report (`hivemill lesson add` records a single lesson) |
+| `factory retro packet` | not supported in hivemill: no daily rejection packet; use only incidents supplied by the owner |
+| `factory retro file` | not supported in hivemill: no advisory-report storage; a session response is not a saved report |
+| `factory retro show` | not supported in hivemill: no saved daily rejection report (`hivemill lesson add` records a single lesson) |
 
-`roles/` also names the path `bin/factory` or `bin/factory_cli.py` in prose (for example as the file a rule protects). Those are not calls: when a file is rewritten, drop the sentence or name the Go code that does the work now. The permission patterns in `roles/settings/` are already converted (next section).
+The removed executable paths are no longer role instructions. Scout collection/triage and retro packet/report storage have no native replacements: their retained role files now say so explicitly and allow only an advisory review of facts supplied by the owner. Broad deny rules for the removed executable remain in the native task settings; they are protections, not runnable instructions. The permission patterns in `roles/settings/` are already converted (next section).
 
 ### Permission rules in roles/settings/
 

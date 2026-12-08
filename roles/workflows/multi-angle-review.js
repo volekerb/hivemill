@@ -21,12 +21,12 @@ if (!coder && !isText(args.spec_task)) badArg('spec_task', 'missing or not a non
 if (args.spec_task !== undefined && !isText(args.spec_task)) badArg('spec_task', 'must be a non-empty string when given')
 const { pr, base = 'origin/main', spec_task } = args
 
-const RULES = `HARD RULES (read-only agent). You must not edit or write any file. You must not run git write commands (commit, push, checkout, reset, merge, rebase, stash, branch -D, worktree). You must not run gh pr merge, gh pr review or gh pr comment. You must not run any factory command (no 'factory ...' at all, not even task show). Read only: use 'gh pr diff ${pr}', 'gh pr view ${pr}', 'git diff ${base}...HEAD', 'git log', grep and file reads in the current working directory (the current worktree). If a command is denied, do not retry it in another form; report it.`
+const RULES = `HARD RULES (read-only agent). You must not edit or write any file. You must not run git write commands (commit, push, checkout, reset, merge, rebase, stash, branch -D, worktree). You must not run gh pr merge, gh pr review or gh pr comment. You must not run any factory command (no 'hivemill' CLI calls at all, not even task show). Read only: use 'gh pr diff ${pr}', 'gh pr view ${pr}', 'git diff ${base}...HEAD', 'git log', grep and file reads in the current working directory (the current worktree). If a command is denied, do not retry it in another form; report it.`
 
 const SPEC = coder
   ? (args.acceptance ? `Task ${args.task || '(unnamed)'} acceptance text, verbatim:\n${args.acceptance}` : `No acceptance text was given; say so and review against the diff alone.`)
   : spec_task
-  ? `The task spec and numbered acceptance items are in the reviewer's task ${spec_task}; you cannot run factory, so read the PR body ('gh pr view ${pr}') and the files in the diff for the acceptance text, and say so if an item cannot be checked.`
+  ? `The task spec and numbered acceptance items are in the reviewer's task ${spec_task}; you cannot run the CLI, so read the PR body ('gh pr view ${pr}') and the files in the diff for the acceptance text, and say so if an item cannot be checked.`
   : `No task id was given; use the PR body ('gh pr view ${pr}') as the spec.`
 
 const angle = (key, focus) => ({ key, focus })
