@@ -108,8 +108,8 @@ func newStopCase(t *testing.T, mode string) *stopCase {
 				terms = ""
 			}
 			return 0, `{"machines": [{"name": "w1", "state": "connected"}], "terminals": [` + terms + `]}`, ""
-		case "exec": // `hc exec --on w1 <argv>`: the machine is this one
-			return run(time.Minute, "", "", nil, args[3:]...)
+		case "exec": // `hc exec --on w1 --timeout <s> <argv>`: the machine is this one
+			return run(time.Minute, "", "", nil, args[5:]...)
 		case "kill":
 			if args[1] == "zz-test-agent" && !c.killed {
 				c.killed, c.atKill = true, originBranch(c.origin)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"factory/go/internal/gate"
@@ -418,8 +419,8 @@ func machineLabel(m string) string {
 
 // machineReapScript ends, on a session machine, the processes whose cwd is in the clone ($wt) and whose run marker names
 // the task with a round up to the run's. SIGKILL goes only to a process the first scan found: one that appears during
-// the grace may belong to a new attempt in the same clone. It prints the pids it signalled. Without /proc it does nothing.
-const machineReapScript = `[ -d /proc/self ] || exit 0
+// the grace may belong to a new attempt in the same clone. It prints the pids it signalled. Without /proc it fails.
+const machineReapScript = `[ -d /proc/self ] || { echo 'no /proc here: processes not reaped' >&2; exit 3; }
 wt=$(cd "$wt" 2>/dev/null && pwd -P || printf %s "$wt")
 scan() {
   for d in /proc/[0-9]*; do
@@ -431,20 +432,25 @@ scan() {
 found=$(scan | tr '\n' ' ')
 [ -n "$found" ] || exit 0
 kill -TERM $found 2>/dev/null
-i=0
-while [ $i -lt "$grace" ] && [ -n "$(scan)" ]; do sleep 1; i=$((i+1)); done
+echo $found
+end=$(($(date +%s)+grace))
+while [ "$(date +%s)" -lt "$end" ] && [ -n "$(scan)" ]; do sleep 1; done
 for p in $(scan); do
   case " $found " in *" $p "*) kill -KILL "$p" 2>/dev/null ;; esac
 done
-echo $found`
+exit 0`
+
+// machineReapLimit bounds one remote reap: hc exec would end it after 60 s unasked, and RealTools after 90 s.
+const machineReapLimit = 80 * time.Second
 
 // reapOnMachine is reapRun's part for a run whose session was on a session machine: the process table here does not
-// show its processes. It is best effort: an unreachable machine is logged and never holds up a stop or a new attempt.
+// show its processes. It is best effort: a failure is logged, is not retried and refuses nothing. One reap of a task
+// runs at a time here; a new attempt waits for it, so an old reap never takes the new attempt's processes.
 func (r *Runner) reapOnMachine(run *Run, why string) {
 	if !path.IsAbs(run.Worktree) || path.Clean(run.Worktree) == "/" {
 		return // without a clone of its own the cwd match would take any process
 	}
-	grace := min(max(0, cfgInt(r.Store, "proc_reap_grace_s")), 60) // hc exec ends after 90 s
+	grace := min(max(0, cfgInt(r.Store, "proc_reap_grace_s")), 30) // leaves room for the scans in machineReapLimit
 	script := fmt.Sprintf("wt=%s var=%s task=%s round=%d grace=%d\n", shlex.Quote(path.Clean(run.Worktree)), runMarkerVar,
 		shlex.Quote(run.Task), run.Round, grace) + machineReapScript
 	cp := *run // the background reap must not read a Run the pass goes on changing
@@ -452,9 +458,10 @@ func (r *Runner) reapOnMachine(run *Run, why string) {
 		var rc int
 		var out, errs string
 		if cp.cloned() {
-			rc, out, errs = r.rsh(cp.Machine, "", 90*time.Second, script)
+			rc, out, errs = r.rsh(cp.Machine, "", machineReapLimit, script)
 		} else {
-			rc, out, errs = r.Tools.HC("exec", "--on", cp.Machine, "sh", "-c", script)
+			rc, out, errs = r.Tools.HC("exec", "--on", cp.Machine, "--timeout", strconv.Itoa(int(machineReapLimit.Seconds())),
+				"sh", "-c", script)
 		}
 		data := map[string]any{"machine": cp.Machine, "why": why, "grace_s": grace}
 		var pids []int
@@ -463,20 +470,28 @@ func (r *Runner) reapOnMachine(run *Run, why string) {
 				pids = append(pids, pid)
 			}
 		}
-		switch {
-		case rc != 0:
-			data["errors"] = []string{fmt.Sprintf("exit %d: %s", rc, firstLine(errs+out))}
-		case len(pids) == 0:
-			return
-		default:
+		if len(pids) > 0 {
 			data["pids"] = pids
 		}
-		_ = r.Log.Emit("run.reaped", &cp, Event{Data: data})
+		if rc != 0 {
+			data["errors"] = []string{fmt.Sprintf("exit %d: %s", rc, firstLine(errs+out))}
+		}
+		if len(pids) > 0 || rc != 0 {
+			_ = r.Log.Emit("run.reaped", &cp, Event{Data: data})
+		}
+	}
+	v, _ := r.reaping.LoadOrStore("machine/"+run.Task, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	if why == reapNewAttempt {
+		mu.Lock()
+	} else if !mu.TryLock() {
+		return // the reap in flight takes this run's processes
 	}
 	if r.inDaemon && why != reapNewAttempt {
 		r.reapWG.Add(1)
-		go func() { defer r.reapWG.Done(); reap() }()
+		go func() { defer r.reapWG.Done(); defer mu.Unlock(); reap() }()
 		return
 	}
+	defer mu.Unlock()
 	reap()
 }
