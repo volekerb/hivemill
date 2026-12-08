@@ -295,8 +295,8 @@ func TestLegacyGateInvalidatesEveryEvaluatedState(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			f := gatedOn(t, state)
 			f.run.LastGate.TaskDigest = ""
-			f.run.TierApproved = f.run.Head
-			if !f.r.invalidateStaleGate(f.run) || f.run.State != Working || f.run.LastGate != nil || f.run.TierApproved != "" || len(f.merges) != 0 {
+			f.run.TierApproved, f.run.Released = f.run.Head, f.run.Head
+			if !f.r.invalidateStaleGate(f.run) || f.run.State != Working || f.run.LastGate != nil || f.run.TierApproved != "" || f.run.Released != "" || len(f.merges) != 0 {
 				t.Fatalf("legacy evidence retained: state=%s gate=%+v approval=%q merges=%v", f.run.State, f.run.LastGate, f.run.TierApproved, f.merges)
 			}
 		})

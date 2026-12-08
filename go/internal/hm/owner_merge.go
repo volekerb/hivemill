@@ -202,7 +202,9 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if run.State != Merging && run.State != Merged {
 		run.OwnerMerge = ""
 	}
-	if run.State == Held { // a hold the owner has not seen needs its own words
+	if run.State == Held && run.Handoff != "" {
+		r.printf("%s: not merged: %s\n", task, run.MergeHold)
+	} else if run.State == Held { // a hold the owner has not seen needs its own words
 		r.printf("%s: not merged, now held: %s. The owner can approve this hold with a new merge command\n", task, run.MergeHold)
 	}
 	if run.State != Merging && run.Flow != nil {
@@ -269,6 +271,9 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	}
 	if run.LocalCI != nil && run.LocalCI.blocked(in.Head) {
 		return refuse("the gate could not run on this head; repair it, then `hivemill gate retry %s`", run.Task)
+	}
+	if run.Handoff != "" {
+		return refuse("it waits for a handoff; run `hivemill run handoff %s` first", run.Task)
 	}
 	head := in.Head
 	if head != run.JudgeHead {

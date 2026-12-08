@@ -744,6 +744,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
+	run.Handoff = ""  // the wait is over; the next gate pass parks again
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
@@ -1068,6 +1069,15 @@ func (r *Runner) gated(run *Run) {
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
 			return
 		}
+		// a head pushed after the handoff waits for its own, before CI or the judge sees it
+		if wait, err := r.needsHandoff(run, pr.HeadRefOid); err != nil {
+			run.MergeHold = "cannot check the handoff: " + err.Error()
+			r.ciOverdue(run, now)
+			return
+		} else if wait {
+			r.parkHandoff(run, pr.HeadRefOid)
+			return
+		}
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs
@@ -1235,7 +1245,7 @@ func (r *Runner) Status() error {
 	}
 	for _, x := range runs {
 		hold := ""
-		if (x.State == Merging || x.State == Gated) && x.MergeHold != "" {
+		if (x.State == Merging || x.State == Gated || (x.State == Held && x.Handoff != "")) && x.MergeHold != "" {
 			hold = " hold: " + truncate(x.MergeHold, 100)
 		}
 		if x.State == Working && x.Diverged != "" {
