@@ -312,7 +312,7 @@ func (r *Runner) removeRemoteWorktrees() {
 		if l == nil {
 			continue
 		}
-		if run, err := r.Store.Run(x.Task); err == nil && run.cloned() && !run.RemoteDone && !Active(run.State) {
+		if run, err := r.Store.Run(x.Task); err == nil && run.cloned() && !run.RemoteDone && !Active(run.State) && r.Reservation(x.Task) == "" {
 			r.removeRemoteWorktree(run)
 		}
 		l.Close()

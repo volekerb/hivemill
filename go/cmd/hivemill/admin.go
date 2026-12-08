@@ -485,7 +485,7 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
 	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002]"
+	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve"
 
 // runStatus prints one run, for `run status T-1234`.
 func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
@@ -494,6 +494,7 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	if run == nil {
+		printReservation(stdout, r, id)
 		fmt.Fprintf(stderr, "hivemill: no run for %s\n", id)
 		return 2
 	}
@@ -509,7 +510,14 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
 	}
 	printFail(stdout, run)
+	printReservation(stdout, r, run.Task)
 	return 0
+}
+
+func printReservation(w io.Writer, r *hm.Runner, id string) {
+	if why := r.Reservation(id); why != "" {
+		fmt.Fprintf(w, "reserved for an outside owner: %s\n", why)
+	}
 }
 
 // printFail prints why the run failed, when it recorded a reason.
@@ -905,6 +913,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		fmt.Fprintf(stdout, "%s %s (goal %s, project %s, priority %s, depends %s)\n%s\n", t.ID, t.Status, t.Goal, or(t.Project, "-"),
 			prio(t), t.DependsOn, t.Title)
 		printGoalDeps(stdout, s, t.DependsOn)
+		printReservation(stdout, r, t.ID)
 		if t.PRURL != "" {
 			fmt.Fprintf(stdout, "PR %s tier %s\n", t.PRURL, or(t.Tier, "-"))
 		}
@@ -951,9 +960,31 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		status := fs.String("status", "", "new status (draft, todo, blocked, done, cancelled, ...)")
 		pr := fs.Int("priority", -1, "new priority")
 		depends := fs.String("depends", "\x00", "new comma-separated dependencies (empty = none)")
+		reserve := fs.String("reserve", "", "reserve the task for an outside owner, with the reason: the factory keeps its PR and worktree and starts nothing")
+		unreserve := fs.Bool("unreserve", false, "give a reserved task back to the factory")
 		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 {
 			fmt.Fprintln(stderr, taskUsage)
 			return 2
+		}
+		reserving := false
+		fs.Visit(func(f *flag.Flag) { reserving = reserving || f.Name == "reserve" || f.Name == "unreserve" })
+		if reserving { // stands alone: no other change rides along with it
+			if fs.NFlag() != 1 {
+				fmt.Fprintln(stderr, taskUsage)
+				return 2
+			}
+			var err error
+			done := "reserved"
+			if *unreserve {
+				done, err = "unreserved", r.Unreserve(id)
+			} else {
+				err = r.Reserve(id, *reserve)
+			}
+			if err != nil {
+				return fail(stderr, err)
+			}
+			fmt.Fprintf(stdout, "%s %s\n", id, done)
+			return 0
 		}
 		t, err := s.Task(id)
 		if err != nil {

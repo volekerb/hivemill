@@ -10,7 +10,7 @@ import (
 // answerHeld resumes corrective work, never interprets an answer as permission
 // to merge. checkHeld owns approval and always runs before this path.
 func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
-	if !heldForOwner(run) || run.Eval || r.Draining() || !listed {
+	if !heldForOwner(run) || run.Eval || r.Draining() || !listed || r.Reservation(run.Task) != "" {
 		return
 	}
 	if run.LocalCI != nil && run.LocalCI.blocked(run.LocalCI.Head) {

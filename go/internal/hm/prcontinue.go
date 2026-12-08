@@ -731,6 +731,15 @@ func (r *Runner) closePR(run *Run, why, landedPR string) (called bool, closed st
 		}
 		return called, "", uerr // another run works on it: look again later
 	}
+	if by, kerr := r.reservedPR(run.Task, run.Repo, run.Branch, url); kerr != nil || by != "" {
+		if by != "" {
+			r.printf("%s: kept its PR: %s is reserved for an outside owner\n", run.Task, by)
+		}
+		if called {
+			_ = r.Store.SetMeta(prTriedKey+run.Task, nowISO())
+		}
+		return called, "", kerr
+	}
 	called = true
 	pr, perr := PRView(r.Tools, url)
 	if perr != nil {

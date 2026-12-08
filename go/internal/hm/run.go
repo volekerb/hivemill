@@ -249,6 +249,9 @@ func (r *Runner) Start(id string) error {
 	if err != nil {
 		return err
 	}
+	if why := r.reservedWork(id); why != "" {
+		return fmt.Errorf("%w: %s is %s", ErrRefused, id, why)
+	}
 	if old, err := r.Store.Run(id); err != nil {
 		return err
 	} else if old != nil && old.RepairPending {
@@ -1231,6 +1234,9 @@ func (r *Runner) Status() error {
 		}
 		r.printf("%s %-9s round %d blocks %d judge %d ci %d on %s %s%s%s\n", x.Task, x.State, x.Round, x.GateBlocksTotal, len(x.Verdicts),
 			x.CIRounds, machineLabel(x.Machine), x.PRURL, flow, hold)
+		if why := r.Reservation(x.Task); why != "" {
+			r.printf("  reserved for an outside owner: %s\n", why)
+		}
 	}
 	return nil
 }

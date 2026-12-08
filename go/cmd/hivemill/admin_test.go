@@ -97,6 +97,21 @@ func TestInitThenProjectGoalTask(t *testing.T) {
 	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, `depends ["T-0001"]`) {
 		t.Errorf("depends: %q", out)
 	}
+	// a reservation stands alone and shows in task show and run status
+	if code, _, _ := c.run("", "task", "update", "T-0002", "--reserve", "by hand", "--status", "blocked"); code != 2 {
+		t.Errorf("reserve with another change: exit %d, want 2", code)
+	}
+	c.ok("task", "update", "T-0002", "--reserve", "by hand")
+	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved show: %q", out)
+	}
+	if _, out, _ := c.run("", "run", "status", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved run status: %q", out)
+	}
+	c.ok("task", "update", "T-0002", "--unreserve")
+	if out := c.ok("task", "show", "T-0002"); strings.Contains(out, "reserved for") {
+		t.Errorf("unreserved show: %q", out)
+	}
 	// breaking the criteria of a todo task is refused
 	if code, _, _ := c.run("", "task", "update", "T-0002", "--acceptance", "1. nothing"); code != 3 {
 		t.Errorf("unlinted update: exit %d, want 3", code)
