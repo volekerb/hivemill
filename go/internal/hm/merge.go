@@ -198,7 +198,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
 		in.StaleGate = staleGate(run, t)
-		if KeepDraft(t.Spec) && !run.Eval {
+		if keepsDraft(t) && !run.Eval {
 			ok, err := r.released(run, pr.HeadRefOid)
 			if err != nil {
 				return in, nil, err
@@ -1107,6 +1107,10 @@ func (r *Runner) checkHeld(run *Run) {
 	case "CLOSED":
 		r.fail(run, "the owner closed the held PR")
 	case "OPEN":
+		if run.Handoff != "" {
+			r.waitHandoff(run, pr)
+			return
+		}
 		r.approveHeld(run, pr.HeadRefOid)
 	}
 }

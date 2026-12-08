@@ -247,3 +247,52 @@ func TestGateAcceptsPendingExternalEvidence(t *testing.T) {
 		t.Errorf("still pending after the release: %v", err)
 	}
 }
+
+// A head the handoff does not cover is parked before CI, an approval releases nothing and is asked again, and a PR
+// marked ready during the wait goes back to draft.
+func TestHandoffWaitEdges(t *testing.T) {
+	f := newT3(t, t3Clean)
+	readies := holdDraft(t, f, false)
+	f.run.State, f.run.Verdicts, f.run.Released = Gated, nil, strings.Repeat("b", 40)
+	f.r.gated(f.run)
+	if f.run.State != Held || f.run.Handoff != f.run.Head || f.run.Released != "" || len(f.merges) != 0 {
+		t.Fatalf("moved head: %s handoff %q (%s)", f.run.State, f.run.Handoff, f.run.MergeHold)
+	}
+	if ok, why := (&obsServer{r: f.r}).heldApproval(f.run); ok || !strings.Contains(why, "run handoff T-0001") {
+		t.Errorf("console: %v %q", ok, why)
+	}
+
+	asks, err := f.s.Asks("open")
+	if err != nil || len(asks) != 1 {
+		t.Fatalf("asks %+v %v", asks, err)
+	}
+	if _, err := f.s.db.Exec(`UPDATE hm_asks SET status='answered', answer='approved', answered=asked WHERE id=?`, asks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	f.r.checkHeld(f.run)
+	again, err := f.s.Asks("open")
+	if err != nil || len(again) != 1 || again[0].ID == asks[0].ID || f.run.State != Held {
+		t.Fatalf("not asked again: %+v %v (%s)", again, err, f.run.State)
+	}
+
+	*readies = nil
+	f.r.Tools.GH("", "pr", "ready", f.run.PRURL) // someone marks it ready by hand
+	f.r.checkHeld(f.run)
+	if got := *readies; len(got) != 2 || !strings.Contains(got[1], "--undo") {
+		t.Errorf("ready calls %v", got)
+	}
+}
+
+func TestKeepsDraft(t *testing.T) {
+	for _, spec := range []string{"keep-draft: yes", "- keep-draft: yes", "`keep-draft: true`", "x\r\nKeep-Draft: yes.\r\n"} {
+		if !KeepDraft(spec) {
+			t.Errorf("not set by %q", spec)
+		}
+	}
+	if KeepDraft("a spec line `keep-draft: yes` keeps the PR a draft") || KeepDraft("keep-draft: no") {
+		t.Error("set by prose or by no")
+	}
+	if !keepsDraft(&Task{Acceptance: "1. manual: [external] QA"}) || keepsDraft(&Task{Acceptance: "1. manual: QA"}) {
+		t.Error("an external criterion, and only that, needs a handoff by itself")
+	}
+}

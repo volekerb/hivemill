@@ -13,11 +13,34 @@ import (
 	"strings"
 )
 
-// keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it.
-var keepDraftRe = regexp.MustCompile(`(?mi)^[ \t]*keep-draft:[ \t]*(yes|true)[ \t\r]*$`)
+// keepDraftRe takes only a line of its own, so a spec that merely writes about the setting does not set it. The line may
+// be a list item, in backticks or end with a period: a near miss must not silently drop the hold.
+var keepDraftRe = regexp.MustCompile("(?mi)^[ \t]*(?:[-*][ \t]+)?`?keep-draft:[ \t]*(yes|true)`?\\.?[ \t\r]*$")
 
 // KeepDraft reports the keep-draft setting of a task spec.
 func KeepDraft(spec string) bool { return keepDraftRe.MatchString(spec) }
+
+// keepsDraft reports whether the task's PR waits for a handoff: by the setting, or by an external criterion, which
+// nothing but a handoff can ever meet.
+func keepsDraft(t *Task) bool {
+	return KeepDraft(t.Spec) || slices.ContainsFunc(Criteria(t.Acceptance), externalCriterion)
+}
+
+// needsHandoff reports whether head must wait for a handoff before CI and the judge. What cannot be read waits.
+func (r *Runner) needsHandoff(run *Run, head string) (bool, error) {
+	if run.Eval {
+		return false, nil
+	}
+	t, err := r.Store.Task(run.Task)
+	if err != nil {
+		return true, err
+	}
+	if !keepsDraft(t) {
+		return false, nil
+	}
+	ok, err := r.released(run, head)
+	return !ok, err
+}
 
 const (
 	pendingExternal = "pending external reviewer" // the evidence.json status of an external criterion
@@ -107,6 +130,37 @@ func (r *Runner) parkHandoff(run *Run, head string) {
 	r.ownerAlert("hivemill-handoff", fmt.Sprintf("%s: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
 	r.closeSessions(run)
+}
+
+// waitHandoff is the runner's pass over a run parked for a handoff, with its PR open. A PR that is not a draft (the
+// park could not turn it back, or someone marked it ready) is turned back. An approval releases nothing, so one that
+// answered the question gets the question filed again, instead of leaving a held run that nothing asks about.
+func (r *Runner) waitHandoff(run *Run, pr *PR) {
+	if !pr.IsDraft {
+		if rc, _, errs := r.Tools.GH("", "pr", "ready", run.PRURL, "--undo"); rc != 0 {
+			r.printf("%s: cannot turn the PR back to a draft: %s\n", run.Task, firstLine(errs))
+		}
+	}
+	s, err := r.sq()
+	if err != nil {
+		return
+	}
+	asks, err := s.Asks("answered")
+	if err != nil {
+		return
+	}
+	for _, a := range asks {
+		if a.Ref != heldRef(run) || a.Task != run.Task || !approves(a.Answer) {
+			continue
+		}
+		run.HeldAnswer = a.ID // the next question has its own ref
+		if err := r.Store.PutRun(run); err != nil {
+			r.printf("%s: cannot save the handoff wait: %v\n", run.Task, err)
+			return
+		}
+		r.fileHeldAsk(s, run, fmt.Sprintf("%s (the approval in answer #%d released nothing)", run.MergeHold, a.ID))
+		return
+	}
 }
 
 // Handoff is `hivemill run handoff`: the outside reviewer is done with the parked head, so the PR is marked ready and

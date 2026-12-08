@@ -1270,7 +1270,7 @@ func heldRef(x *Run) string {
 	} else if tierHoldReason(x.MergeHold) {
 		ref += ":tier:" + x.JudgeHead
 	} else if x.Handoff != "" { // a head that moved after a release waits again, with its own question
-		ref += fmt.Sprintf(":handoff:%.12s", x.Handoff)
+		ref += fmt.Sprintf(":handoff:%.12s:%d", x.Handoff, x.HeldAnswer)
 	}
 	return ref
 }

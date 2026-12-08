@@ -270,6 +270,9 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	if run.LocalCI != nil && run.LocalCI.blocked(in.Head) {
 		return refuse("the gate could not run on this head; repair it, then `hivemill gate retry %s`", run.Task)
 	}
+	if run.Handoff != "" {
+		return refuse("it waits for a handoff; run `hivemill run handoff %s` first", run.Task)
+	}
 	head := in.Head
 	if head != run.JudgeHead {
 		ok, err := r.mainMergeOnly(run, run.JudgeHead, head)

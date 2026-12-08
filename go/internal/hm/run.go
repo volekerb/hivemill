@@ -1055,6 +1055,15 @@ func (r *Runner) gated(run *Run) {
 		if r.regateMovedHead(run, pr.HeadRefOid, now) {
 			return
 		}
+		// a head pushed after the handoff waits for its own, before CI or the judge sees it
+		if wait, err := r.needsHandoff(run, pr.HeadRefOid); err != nil {
+			run.MergeHold = "cannot check the handoff: " + err.Error()
+			r.ciOverdue(run, now)
+			return
+		} else if wait {
+			r.parkHandoff(run, pr.HeadRefOid)
+			return
+		}
 		var verdict string
 		var failed []string       // ci_gate none: what failed in gate_cmd
 		var rows []map[string]any // PR checks: the failed rows, for their logs
