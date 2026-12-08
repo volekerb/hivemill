@@ -126,7 +126,7 @@ flowchart LR
     merge --> main["merged to main"]
 ```
 
-**The parts.** All of them are in one Go binary, `hivemill` ([source](go/cmd/hivemill)).
+**The parts.** The runner, daemon, gate and merge are in one Go binary, `hivemill` ([source](go/cmd/hivemill)), which also starts the judge session.
 
 | Part | What it is |
 |---|---|
@@ -200,7 +200,7 @@ Works with: Claude Code, `gh`, [herdr-core](https://herdr.dev), systemd or launc
 
 The console is the runner's own web page. `hivemill obs` serves it at `http://127.0.0.1:7461/` (the port is the config key `obs_port`), and the installer runs it as a service next to the daemon. It reads the runner's event log and database, so it shows the runner's state on every machine. Details: [docs/hivemill-observability.md](docs/hivemill-observability.md) and the design in [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
-Anyone who can reach the port can read the pages. To act on them, sign in: run the `console login` subcommand of `hivemill` on the factory's machine and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. `console logout` signs every browser out. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
+Anyone who can reach the port can read the pages. To act on them, sign in: on the factory's machine, run `hivemill` with the arguments `console login`, and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. To sign every browser out, run it with `console logout`. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
 
 The pages:
 
@@ -212,7 +212,8 @@ The pages:
 
 The settings, under Settings in the sidebar:
 
-- **Limits**, **Projects**, **Agents**, **Models**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
+- **Limits**, **Projects**, **Agents**, **Review bot** and **Machines**: the runner's knobs. Each row also shows the `hivemill config` command that does the same.
+- **Models**: a read-only view of the week's usage by role and model, with reference prices.
 - **Skills** and **MCP**: the installed skills and plugins, and the MCP servers.
 - **Guardrails**: they can only be tightened here. Loosening one stays in the boss chat or the CLI.
 - **API keys & secrets**: write-only. The page shows whether a key is set, never its value.
