@@ -47,7 +47,7 @@ func TestRolePromptsNoPython3ProofExample(t *testing.T) {
 	if scanned["roles"] < 50 || scanned[filepath.Join("go", "internal", "hm", "assets")] == 0 {
 		t.Fatalf("scanned only %v prompt files; the walk missed them", scanned)
 	}
-	// The native examples that replace them hold no literal dollar sign, so the gate does not refuse a copied example.
+	// The native examples that replace them hold no dollar sign the gate would refuse (an expansion such as $? is allowed), so a copied example passes.
 	b, err := os.ReadFile(filepath.Join(root, "roles", "hivemill", "task.md"))
 	if err != nil {
 		t.Fatal(err)
