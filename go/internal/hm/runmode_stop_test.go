@@ -274,6 +274,49 @@ func TestStopRulesEveryRunMode(t *testing.T) {
 	}
 }
 
+// A run failed from its own gate hook can die before it reaps. On a session machine the marker launchTask wrote makes
+// the next pass reap it, and a reap that another process holds refuses a new attempt.
+func TestStopReapOnMachineLeftToNextPass(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a session machine's processes are found through /proc")
+	}
+	for _, mode := range []string{stopShared, stopClone} {
+		t.Run(mode, func(t *testing.T) {
+			c := newStopCase(t, mode)
+			left := startFake(t, c.run.Worktree, &syscall.SysProcAttr{Setsid: true}, marked("T-0001"))
+			pending := c.r.procFile("T-0001") + machineExt
+			if err := os.MkdirAll(c.r.procDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := touchGroups(pending); err != nil {
+				t.Fatal(err)
+			}
+			c.run.State = Failed
+			putRuns(t, c.s, c.run)
+
+			unlock, ok := lockReap(c.r.procDir(), "T-0001"+machineExt)
+			if !ok {
+				t.Fatal("no lock")
+			}
+			old := reapWaitMax
+			reapWaitMax = 0
+			defer func() { reapWaitMax = old }()
+			if c.r.reapAttempt(c.run) || left.ended(0) {
+				t.Fatal("a new attempt did not wait for the reap in flight")
+			}
+			unlock()
+
+			c.r.reapEnded("ended")
+			if !left.ended(5 * time.Second) {
+				t.Fatal("the next pass left the process running")
+			}
+			if _, err := os.Stat(pending); !os.IsNotExist(err) {
+				t.Fatalf("the marker stays: %v", err)
+			}
+		})
+	}
+}
+
 // A new machine mode, a new stop check in Runner.Advance, or a rule or mode without its rows fails here.
 func TestStopRulesTableCoversAllModes(t *testing.T) {
 	rows := map[[2]string]bool{}

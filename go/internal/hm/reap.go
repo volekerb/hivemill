@@ -178,8 +178,10 @@ func (r *Runner) reapRun(run *Run, why string) (over bool) {
 	if run == nil || run.Task == "" || !reapable(run) {
 		return false
 	}
-	if validMachine(run.Machine) { // "-" (the row is gone) is not a machine name
-		r.reapOnMachine(run, why)
+	if !validMachine(run.Machine) { // local, or "-" (the row is gone): no machine to reach
+		_ = os.Remove(r.procFile(run.Task) + machineExt)
+	} else if !r.reapOnMachine(run, why) && why == reapNewAttempt {
+		return false
 	}
 	file := r.procFile(run.Task)
 	wt := ""
