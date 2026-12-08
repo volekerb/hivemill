@@ -55,12 +55,14 @@ Spend also attributes estimated tiny-output request cost by tool for ended runs,
 ```
 hivemill obs                     # http://127.0.0.1:7461/ (config obs_port), Ctrl-C stops
 hivemill obs --port 7470
+hivemill obs --preview          # empty isolated factory, loopback/free port, cleanup on exit
 hivemill obs --listen 127.0.0.1 --port 0   # choose a free port; prints the bound URL
 hivemill obs --listen 0.0.0.0   # reachable from other machines (config obs_listen); prints a WARNING
 hivemill obs --json [--days N] [--machine M] [--harness H]   # the portfolio as JSON
 hivemill obs sources             # the logs it reads
 ```
 
+- **Isolated previews.** `hivemill obs --preview` creates its own empty temporary factory and user home, binds to a free port on `127.0.0.1`, and prints the URL. It accepts no extra options, does not open the caller's factory or user data, and disables external factory tools. Session actors may use this isolated entry point; ordinary `obs` permissions are unchanged. Stop it with SIGTERM or Ctrl-C to remove its temporary state. It checks empty-state HTTP rendering, not real factory data or agent activity. QA prompt migration is tracked separately.
 - **Temporary listeners.** Explicit `--port 0` asks the OS for a free port, for both the factory and `--hub`. The first stdout line reports the actual URL only after binding succeeds. Omitting `--port` still uses `obs_port`; a configured zero remains invalid. For isolated checks, use a temporary factory home and stop the process in the same shell call. This does not change role permissions.
 - **Runs by default.** The installer and `hivemill init` set obs up as a service next to the daemon, and `hivemill health` reports when it does not answer: see [supervision](option-b-runner.md#supervision).
 - **Binding and requests.** The page binds to 127.0.0.1 by default and answers only GET and HEAD, except the console's POST routes (see [Console](#console-sign-in-and-settings)). A request whose `Host` is not a loopback name gets 403, which blocks DNS rebinding.
