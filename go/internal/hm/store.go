@@ -91,6 +91,9 @@ type Run struct {
 	LongSendFailed    string `json:",omitempty"` // the first time that message could not be sent
 	HookStarted       string `json:",omitempty"` // when the gate hook that has not returned yet began (idleWatch)
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
+	RejectedHead      string `json:",omitempty"` // the head of the judge REJECT the session works on (rejudge.go)
+	RejectedText      string `json:",omitempty"` // digest of the PR title and body at that REJECT
+	RejectedTree      string `json:",omitempty"` // digest of the worktree status at that REJECT (untracked files it already had)
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
