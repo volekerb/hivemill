@@ -314,13 +314,21 @@ func (r *Runner) taskBudgetReason(task string) string {
 	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over task_budget_usd $%.2f", total, limit)
 }
 
-// overBudget stops a task that exceeded its cumulative budget across attempts.
+// overBudget stops a task that exceeded its cumulative budget across attempts. The runner checks it on every pass of an
+// active run, so a session is stopped mid-run once the task's spend passes task_budget_usd: a run in working has its
+// branch pushed first (the work stays on the branch and its PR), then the session is stopped and the run fails "budget".
+// A run past working is not pushed: its PR holds the head the gate and the judge read.
 func (r *Runner) overBudget(run *Run) bool {
 	why := r.taskBudgetReason(run.Task)
 	if why == "" {
 		return false
 	}
-	r.closeSessions(run)
+	if run.State == Working {
+		why = stopReason(why, r.pushRunBranch(run))
+	}
+	if run.Eval {
+		r.closeSessions(run) // fail saves, then closes the sessions of a non-eval run itself
+	}
 	r.fail(run, why)
 	return true
 }
