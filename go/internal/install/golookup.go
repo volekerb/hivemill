@@ -151,3 +151,17 @@ var goEnv = []string{"/usr/bin/env", "-u", "GOROOT", "GOTOOLCHAIN=local", "GOWOR
 func goCmd(goBin string, args ...string) []string {
 	return append(append(append([]string{}, goEnv...), goBin), args...)
 }
+
+// IsExecFile reports whether path is a regular file with an executable bit, following symlinks.
+func IsExecFile(path string) bool { return isExecFile(path) }
+
+// PickGo is the installer's go choice for another caller: FindGoAll's candidates, then the first whose
+// `go version` runs and is new enough. run gets the version argv under goEnv. The error is the installer's one fix line.
+func PickGo(env map[string]string, home string, isExec func(string) bool, run func(argv []string) (int, string)) (string, error) {
+	cands, err := FindGoAll(env, home, isExec)
+	if err != nil {
+		return "", err
+	}
+	goBin, _, err := pickGo(cands, run)
+	return goBin, err
+}

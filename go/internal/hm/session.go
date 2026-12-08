@@ -200,13 +200,17 @@ func (r *Runner) StartSession(run *Run, l Launch) (string, error) {
 		}
 		check := append(append([]string{}, argv...), bin, "worker-credential", "session-check", policy)
 		var rc int
+		var out, errs string
 		if l.Machine != "" {
-			rc, _, _ = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" && exec "+quoteAll(check))
+			rc, out, errs = r.Tools.HC("exec", "--on", l.Machine, "sh", "-c", "cd "+shlex.Quote(l.Cwd)+" || exit "+strconv.Itoa(noCwd)+"; exec "+quoteAll(check))
+			if rc == noCwd { // not the check: the machine stays in placement and the run fails
+				return "", fmt.Errorf("cannot enter %s on %s: session not started", l.Cwd, l.Machine)
+			}
 		} else {
-			rc, _ = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
+			rc, out = r.Tools.Sh(l.Cwd, 30*time.Second, nil, check...)
 		}
-		if rc != 0 {
-			return "", fmt.Errorf("worker credentials unavailable: session not started")
+		if err := r.credentialChecked(l.Machine, rc, errs+"\n"+out); err != nil {
+			return "", err
 		}
 		argv = append(argv, bin, "worker-credential", "session", policy)
 	}

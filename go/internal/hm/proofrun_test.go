@@ -54,7 +54,7 @@ func TestProofRunsOnRunMachine(t *testing.T) {
 	}
 	cmd := strings.Join((*got)[0], " ")
 	for _, want := range []string{wt + " 15m0s hc exec --on w1 --timeout 600 env -i PATH=" + sessionPath(r.Env.UserHome), "HOME=" + r.Env.UserHome,
-		" sh " + wt + " hm-proof-ran-", " bash -c make check"} {
+		" sh " + wt + " hm-proof-ran-", " bash -o pipefail -c make check"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("missing %q in %q", want, cmd)
 		}
@@ -68,7 +68,7 @@ func TestProofRunsOnRunMachine(t *testing.T) {
 		*got = nil
 		run.Machine = m
 		r.RerunProofs(run, crit, logs)
-		if len(*got) != 1 || strings.Join((*got)[0], " ") != wt+" 15m0s bash -c make check" {
+		if len(*got) != 1 || strings.Join((*got)[0], " ") != wt+" 15m0s bash -o pipefail -c make check" {
 			t.Errorf("machine %q runs here: %v", m, *got)
 		}
 	}
