@@ -344,7 +344,7 @@ func BuildHubPage(peers []HubPeer) *HubPage {
 				}
 			}
 			if row.State == "" {
-				for _, n := range f.Summary.NeedsYou {
+				for _, n := range foldHeldAsks(f.Summary.NeedsYou) {
 					p.Needs = append(p.Needs, HubNeed{Need: n, Factory: row.Label, Base: f.URL, DataNote: row.Note})
 				}
 				p.NeedsCount += f.Summary.NeedsCount
