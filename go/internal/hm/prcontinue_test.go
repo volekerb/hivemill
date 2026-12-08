@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -1000,5 +1001,35 @@ func TestPRSweepSpecDefectKindFromFail(t *testing.T) {
 	r.sweepPRs()
 	if len(f.did("close")) != 0 {
 		t.Fatalf("closed a spec-defect PR within the grace: %v", f.calls)
+	}
+}
+
+// draftBlocked is a failed run whose merge was blocked by a draft PR (a deliberate release hold), ended ago, on a
+// blocked task: the sweep closes its PR after prDropGrace unless an ask on the task holds it.
+func draftBlocked(t *testing.T, ago time.Duration) (*Runner, *SQLite, *fakePRs, *bytes.Buffer) {
+	t.Helper()
+	r, s := testRunner(t, "")
+	out := &bytes.Buffer{}
+	r.Out = out
+	pr := openPRof(1, "factory/t-0001")
+	f := newFakePRs(r, pr)
+	run := endedRun("T-0001", Failed, pr.URL, ago)
+	run.FailReason = "merge blocked: the PR is a draft"
+	if heldForOwner(run) {
+		t.Fatal("a draft block is held for the owner: the test reads nothing")
+	}
+	putRuns(t, s, run)
+	setStatus(t, s, "T-0001", "blocked")
+	return r, s, f, out
+}
+
+// addRefile files task as a blocked re-file of origin.
+func addRefile(t *testing.T, s *SQLite, task, origin string) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES(?,'G-001','zz-test re-file','spec','1. x - cmd:true => 0','blocked')`, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hm_refile(task, refile_of) VALUES(?,?)`, task, origin); err != nil {
+		t.Fatal(err)
 	}
 }

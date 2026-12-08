@@ -446,8 +446,8 @@ func (s *SQLite) retireOldHoldQuestion(ref, dispatched string) error {
 	}
 	for _, id := range old {
 		_, err = s.db.Exec(`UPDATE hm_asks SET ref='used:' || id || ':' || ref,
-   status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END
-   WHERE id=? AND ref=?`, id, ref)
+   status=CASE WHEN status='open' THEN 'withdrawn' ELSE status END, answered=CASE WHEN status='open' THEN ? ELSE answered END
+   WHERE id=? AND ref=?`, s.now(), id, ref)
 		if err != nil {
 			return err
 		}
