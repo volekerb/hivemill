@@ -737,6 +737,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	}
 	run.State, run.Round, run.GateBlocks, run.BlockStops, run.LastBlock = Working, run.Round+1, 0, 0, ""
 	run.SpecDefect, run.SpecDefectHead = "", ""
+	run.Diverged = "" // BlockHead stays: a head the gate blocked is not followed in a later round either
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
 	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
@@ -999,6 +1000,9 @@ func (r *Runner) Advance(task string, list []Terminal, listed bool) (string, err
 	}
 	switch run.State {
 	case Working:
+		if r.followPushedHead(run, list) {
+			break
+		}
 		if !listed || !r.workingLimit(run, time.Now()) { // sessions that cannot be listed are never failed on time
 			r.idleWatch(run, list)
 		}
@@ -1228,6 +1232,9 @@ func (r *Runner) Status() error {
 		if (x.State == Merging || x.State == Gated) && x.MergeHold != "" {
 			hold = " hold: " + truncate(x.MergeHold, 100)
 		}
+		if x.State == Working && x.Diverged != "" {
+			hold = " " + x.Diverged
+		}
 		flow := ""
 		if x.Flow != nil && (Active(x.State) || heldForOwner(&x)) {
 			flow = " " + x.Flow.String()
@@ -1348,6 +1355,9 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	}
 	if run.IdleNudges >= 1 {
 		why := "stalled: the task session stayed idle without a passing gate after a nudge"
+		if run.Diverged != "" {
+			why += "; " + run.Diverged
+		}
 		if failed != "" {
 			why += "; " + failed
 		} else if undecided {
@@ -1366,6 +1376,10 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
 		nudge = "You stopped, but the runner could not yet decide whether only the PR title or body changed. If that " +
 			"was your whole fix, stop again; otherwise continue your role steps: commit, write the .hivemill files, push and stop."
+	}
+	if run.Diverged != "" {
+		nudge += " Note: " + run.Diverged + ". First run `git fetch origin && git merge --ff-only origin/" + run.Branch +
+			"`. If that fails, do not merge or push over the branch: say so in .hivemill/blocked.md and stop."
 	}
 	if r.Prompt(run.Agent, nudge) == nil {
 		r.recordPrompt(run, "task", "nudge", nudge)
