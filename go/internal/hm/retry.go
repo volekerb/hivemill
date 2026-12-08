@@ -78,26 +78,27 @@ func stoppedOwnerHold(x *Run) bool {
 		(strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))))
 }
 
-// RefuseMergedPR refuses more work on a task whose PR already merged, also one merged outside the factory (L-060). The PR
-// is the one the run or task recorded, else the newest of the work branch. When gh cannot say, it only warns and the
-// caller's own checks decide.
+// RefuseMergedPR refuses more work on a task whose PR already merged, also one merged outside the factory (L-060). It
+// reads the newest PR of the work branch, since a recorded URL may be an earlier attempt's, else the recorded one. When
+// gh cannot say, it only warns and the caller's own checks decide.
 func (r *Runner) RefuseMergedPR(t *Task) error {
-	url := t.PRURL
-	if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval && run.PRURL != "" {
-		url = run.PRURL
-	}
 	warn := func(why string) {
 		r.printf("warning: %s: cannot check whether its PR merged: %s\n", t.ID, why)
 	}
+	rc, out, errs := r.listPR(t.GHRepo, r.workBranch(t), "all")
+	if rc != 0 {
+		warn(fmt.Sprintf("gh pr list: exit %d: %s", rc, firstLine(errs)))
+		return nil
+	}
+	url := strings.TrimSpace(out)
+	if !strings.HasPrefix(url, "https://") {
+		url = t.PRURL
+		if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval && run.PRURL != "" {
+			url = run.PRURL
+		}
+	}
 	if url == "" {
-		rc, out, errs := r.listPR(t.GHRepo, r.workBranch(t), "all")
-		if rc != 0 {
-			warn(fmt.Sprintf("gh pr list: exit %d: %s", rc, firstLine(errs)))
-			return nil
-		}
-		if url = strings.TrimSpace(out); !strings.HasPrefix(url, "https://") {
-			return nil
-		}
+		return nil
 	}
 	pr, err := PRView(r.Tools, url)
 	if err != nil {
