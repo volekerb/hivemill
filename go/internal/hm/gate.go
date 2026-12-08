@@ -550,10 +550,10 @@ func (r *Runner) headPR(run *Run, head string) string {
 
 // affected runs native Go validation; other projects must set a gate_cmd.
 func (r *Runner) affected(wt, base string) (bool, string) {
-	return r.affectedAt(place{r: r}, "", wt, base)
+	return r.affectedAt(place{r: r}, nil, "", wt, base)
 }
 
-func (r *Runner) affectedAt(p place, bin, wt, base string) (bool, string) {
+func (r *Runner) affectedAt(p place, run *Run, bin, wt, base string) (bool, string) {
 	self, err := SelfBinary()
 	if bin != "" {
 		self, err = bin, nil
@@ -561,7 +561,11 @@ func (r *Runner) affectedAt(p place, bin, wt, base string) (bool, string) {
 	if err != nil || !filepath.IsAbs(self) {
 		return false, "native test gate binary unavailable; configure gate_cmd"
 	}
-	rc, text := p.sh(wt, 30*time.Minute, cleanEnv(), self, "affected", "--root", wt, "--base", "origin/"+base, "--run")
+	env := cleanEnv()
+	if p.machine == "" {
+		env = r.markEnv(run, env) // the gate's test servers carry the run's marker, so the reap finds them
+	}
+	rc, text := p.sh(wt, 30*time.Minute, env, self, "affected", "--root", wt, "--base", "origin/"+base, "--run")
 	tail := lastLines(text, 8)
 	if rc != 0 {
 		return false, fmt.Sprintf("Go validation incomplete or failed (exit %d):\n%s", rc, tail)
@@ -786,14 +790,14 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	} else if rec.Tier == "T0" {
 		rec.Checks["affected"] = "n/a: docs only (T0)"
 	} else if cmd != "" {
-		ok, note = r.runProjectGateAt(at, wt, cmd, limit, logdir)
+		ok, note = r.runProjectGateAt(at, run, wt, cmd, limit, logdir)
 		add("affected", ok, note)
 	} else {
 		bin := ""
 		if run.cloned() {
 			bin = remoteBin(run.RemoteHome)
 		}
-		ok, note = r.affectedAt(at, bin, wt, base)
+		ok, note = r.affectedAt(at, run, bin, wt, base)
 		add("affected", ok, note)
 	}
 	// required checks: run here on HEAD, every tier, with real exit codes; a head without a pass of each never passes

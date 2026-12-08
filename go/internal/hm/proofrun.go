@@ -170,7 +170,7 @@ type proofTry struct {
 // try runs argv on the machine in use. A timeout on a worker that still answers is a run.
 func (p *proofRunner) try(dir string, argv []string) proofTry {
 	if p.at == "" {
-		rc, text := p.r.Tools.Sh(dir, proofTimeout, cleanEnv(), argv...)
+		rc, text := p.r.Tools.Sh(dir, proofTimeout, p.r.markEnv(p.run, cleanEnv()), argv...)
 		return proofTry{rc: rc, text: text, limit: proofTimeout, ran: true}
 	}
 	token := "hm-proof-ran-" + uuid4()

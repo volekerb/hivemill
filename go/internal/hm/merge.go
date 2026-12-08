@@ -1203,6 +1203,7 @@ func (r *Runner) mergeNow(run *Run, sha string, t3 bool) {
 }
 
 func (r *Runner) finish(run *Run, pr *PR) {
+	before := *run
 	if pr.MergeCommit != nil {
 		run.MergeSHA = pr.MergeCommit.Oid
 	}
@@ -1213,6 +1214,14 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		run.Car = nil
 	}
 	markMerged(run, pr, nowISO())
+	// Cleanup must never act on an in-memory terminal state that failed to save.
+	// Keep the previous state retryable so the next pass can reconcile the PR.
+	if err := r.Store.PutRun(run); err != nil {
+		*run = before
+		run.MergeHold = "merged state could not be saved: " + firstLine(err.Error())
+		r.printf("%s: %s\n", run.Task, run.MergeHold)
+		return
+	}
 	_ = r.recordMerged(run)
 	r.lessonsAfterMerge(run)
 	if !rejudging {
@@ -1222,6 +1231,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 	r.startMainCI(run)
 	r.closeSessions(run)
 	r.endSessions(run)
+	r.reapRun(run, "merged")
 	r.closeSuperseded(run)
 	r.GoalCheck(run)
 }
