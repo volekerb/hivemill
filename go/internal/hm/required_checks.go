@@ -42,7 +42,7 @@ var (
 
 // requiredSh runs a check under timeout(1) where it exists, so a check cut at its limit ends on a clone-mode worker
 // too, not only its ssh client. A check's own exit 255 becomes 254, so it is never taken for a lost ssh connection.
-const requiredSh = `if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" bash -c "$2"; else bash -c "$2"; fi
+const requiredSh = `if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" bash -o pipefail -c "$2"; else bash -o pipefail -c "$2"; fi
 rc=$?; if [ "$rc" -eq 255 ]; then echo "the check exited 255 (reported as 254)" >&2; exit 254; fi; exit "$rc"`
 
 // parseRequiredChecks reads one command per line; blank lines and lines starting with # are skipped.
@@ -164,7 +164,12 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		}
 		began := time.Now()
 		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
-		rc, text := at.sh(run.Worktree, limit+time.Minute, cleanEnv(), "bash", "-c", requiredSh, "required", secs, cmd)
+		transportLimit := limit + time.Minute
+		if at.machine == "" {
+			// The native local executor enforces the deadline even on systems without timeout(1).
+			transportLimit = limit
+		}
+		rc, text := at.sh(run.Worktree, transportLimit, cleanEnv(), "bash", "-c", requiredSh, "required", secs, cmd)
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)

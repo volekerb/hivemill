@@ -323,7 +323,13 @@ func TestJudgeNeedsRequiredCheckRecord(t *testing.T) {
 	}
 	run.Agent, run.State = agent, Gated
 
-	run.LastGate = &GateRecord{Required: []RequiredRun{pass("make build", head), pass("make bot-build", head)}}
+	task, err := r.Store.Task(run.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.LastGate = &GateRecord{Head: head, TaskDigest: taskDigest(task),
+		Reruns:   []Rerun{{ID: 1, Kind: "cmd", OK: &ok, Note: "exit 0"}},
+		Required: []RequiredRun{pass("make build", head), pass("make bot-build", head)}}
 	if err := r.judgeRequiredChecks(run); err != nil {
 		t.Errorf("both passed on the head: %v", err)
 	}
@@ -352,5 +358,21 @@ func TestRescueOpenPRNotWithRequiredChecks(t *testing.T) {
 	}
 	if stall(r, run); run.State != Failed {
 		t.Errorf("run %s", run.State)
+	}
+}
+
+func TestRequiredCheckPipelineFailure(t *testing.T) {
+	r, _ := testRunner(t, "")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	wt, git, _ := requiredRepo(t, r, nil)
+	run := requiredRun(wt)
+	head := git("rev-parse", "HEAD")
+	checks := []string{"false | cat", "printf 'passed\\n' | grep -q passed"}
+	runs := r.runRequiredChecks(r.at(run), run, checks, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
+	if len(runs) != 2 || runs[0].OK == nil || *runs[0].OK || runs[0].RC == 0 {
+		t.Fatalf("a successful output filter hid the failing required command: %+v", runs)
+	}
+	if runs[1].OK == nil || !*runs[1].OK {
+		t.Fatalf("successful pipeline should pass: %+v", runs[1])
 	}
 }
