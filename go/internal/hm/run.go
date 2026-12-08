@@ -718,7 +718,7 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 	run.SpecDefect, run.SpecDefectHead = "", ""
 	run.RoundStart = nowISO()
 	run.LongPct, run.LongResumed, run.LongSendFailed = 0, "", ""
-	run.HookStarted, run.RejectedHead, run.RejectedText = "", "", ""
+	run.HookStarted, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", ""
 	if run.Head != "" { // sent back for more work: this head must not go to evaluation unchanged (rescueOpenPR)
 		run.RescuedHead = run.Head
 	}
@@ -1129,6 +1129,11 @@ func (r *Runner) judged(run *Run) {
 	pr, err := PRView(r.Tools, run.PRURL) // before the prompt: the session cannot have edited the text yet
 	head := run.JudgeHead
 	again := err == nil && rejudgeable(run, head)
+	tree := ""
+	if again { // the files the body-only path compares against: untracked ones the gate passed with stay allowed
+		rc, out, _ := r.at(run).git(run.Worktree, worktreeStatus...)
+		again, tree = rc == 0, out
+	}
 	textOnly := ""
 	if again { // promised only when the runner can do it
 		textOnly = " If only the PR title or body has to change, edit it and stop: make no commit, leave no new file and write " +
@@ -1136,8 +1141,14 @@ func (r *Runner) judged(run *Run) {
 	}
 	r.resumeAs(run, "judge", "The judge rejected the PR. Fix these, then "+pushAndStop+"."+textOnly+" The reasons:\n- "+
 		strings.Join(v.Reasons, "\n- "))
-	if again && run.State == Working {
-		run.RejectedHead, run.RejectedText = head, prTextDigest(pr)
+	switch {
+	case again && run.State == Working:
+		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
+		run.IdleNudges = 0 // a new round: a nudge of an earlier one must not fail this one at its first idle
+	case textOnly != "" && strings.Contains(run.Unsent, textOnly):
+		// requeued unsent: the retried run has no rejected head, so it must not get the promise
+		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
+		_ = r.Store.PutRun(run)
 	}
 }
 

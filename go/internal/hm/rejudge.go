@@ -15,6 +15,9 @@ import (
 // runs and the run would stay working. Here the gate record of the unchanged head is reused, the checks that read the PR
 // text run again, and the head goes back to a judge. Anything else takes the full gate as before.
 
+// worktreeStatus lists the changed and untracked files of a worktree, without the factory's own folder.
+var worktreeStatus = []string{"status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).hivemill"}
+
 // prTextDigest identifies the PR text a judge read.
 func prTextDigest(pr *PR) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(pr.Title+"\x00"+pr.Body)))
@@ -29,7 +32,7 @@ func rejudgeable(run *Run, head string) bool {
 
 // bodyOnlyGate is the gate record of a rejected round whose only change is the PR text, with the PR-text checks run on
 // the new text (Problems empty = pass). It is nil when anything else holds: the session wrote findings or blocked.md,
-// the head or the files changed (untracked ones count), the task text changed, the PR is not open on the rejected head, or its title
+// the head or the files changed since the REJECT (untracked ones count), the task text changed, the PR is not open on the rejected head, or its title
 // and body are the ones the judge rejected (the same submission never gets a second verdict).
 func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	g := run.LastGate
@@ -47,8 +50,8 @@ func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 	if rc != 0 || head != run.RejectedHead {
 		return nil
 	}
-	// an untracked file may be a fix that is not committed yet
-	if rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).hivemill"); rc != 0 || dirty != "" {
+	// a new untracked file may be a fix that is not committed yet; the ones the REJECT round already had are allowed
+	if rc, tree, _ := at.git(run.Worktree, worktreeStatus...); rc != 0 || tree != run.RejectedTree {
 		return nil
 	}
 	t, err := r.Store.Task(run.Task)
@@ -94,7 +97,7 @@ func (r *Runner) bodyOnlyGate(run *Run) *GateRecord {
 // judge, whose verdict supersedes the REJECT.
 func (r *Runner) rejudge(run *Run, rec *GateRecord, sid string) {
 	run.State, run.Head, run.Gated, run.LastGate = Gated, rec.Head, nowISO(), rec
-	run.LastBlock, run.IdleSince, run.RejectedHead, run.RejectedText = "", "", "", ""
+	run.LastBlock, run.IdleSince, run.RejectedHead, run.RejectedText, run.RejectedTree = "", "", "", "", ""
 	run.History = append(run.History, fmt.Sprintf("round %d: only the PR text changed after the REJECT: same head to the judge", run.Round))
 	_ = r.Store.TaskStatus(run.Task, "in_review", "")
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-gate-pass", map[string]any{"head": rec.Head, "round": run.Round, "body_only": true})

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rejectedFake is a run on real git whose judge just rejected the PR over its body: the session is back at work and the
@@ -26,7 +27,10 @@ func rejectedBody(evidence string) string {
 		"\n\n## Risk / rollback\nzz\n\n<details>\n\n## Acceptance walk\n\n1. x: passed\n\n</details>\n"
 }
 
-func rejected(t *testing.T) *rejectedFake {
+func rejected(t *testing.T) *rejectedFake { t.Helper(); return rejectedAfter(t, nil) }
+
+// rejectedAfter is rejected with the run changed by before ahead of the REJECT.
+func rejectedAfter(t *testing.T, before func(*rejectedFake)) *rejectedFake {
 	t.Helper()
 	f := &rejectedFake{t3Fixture: gatedOn(t, Judging), title: "T-0001: zz change", body: rejectedBody("")}
 	f.head = f.run.Head
@@ -67,6 +71,9 @@ func rejected(t *testing.T) *rejectedFake {
 		t.Fatal(err)
 	}
 	f.run.Agent, f.run.Judges = rejectAgent, []string{"claude-task-judge-t-0001-r1"}
+	if before != nil {
+		before(f)
+	}
 	putRuns(t, f.s, f.run)
 	f.verdict(t, VerdictReject)
 	f.advance(t)
@@ -218,6 +225,29 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 		f.stop(t)
 		if f.run.State != Working {
 			t.Fatalf("judged with an uncommitted new file: %s", f.run.State)
+		}
+	})
+	t.Run("untracked file from before the REJECT", func(t *testing.T) {
+		f := rejectedAfter(t, func(f *rejectedFake) {
+			if err := os.WriteFile(filepath.Join(f.run.Worktree, "zz.out"), []byte("zz\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.body = rejectedBody("evidence: zz link")
+		if out := f.stop(t); out != "" || f.run.State != Gated {
+			t.Fatalf("a file the passed gate had blocked the promised re-judge: %s %q", f.run.State, out)
+		}
+	})
+	t.Run("idle with a bad body after a nudge of an earlier round", func(t *testing.T) {
+		f := rejectedAfter(t, func(f *rejectedFake) { f.run.IdleNudges = 1 })
+		if f.run.IdleNudges != 0 {
+			t.Fatalf("a nudge of round 1 would fail round 2 at its first idle: %d nudges", f.run.IdleNudges)
+		}
+		f.body = "zz"
+		f.run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		f.r.idleWatch(f.run, []Terminal{{Name: f.run.Agent, Status: "idle"}})
+		if f.run.State != Working || len(f.prompts) != 2 || !strings.Contains(f.prompts[1], "body:") {
+			t.Fatalf("no nudge with the failing check: %s (%s) %v", f.run.State, f.run.FailReason, f.prompts)
 		}
 	})
 	t.Run("stop right after a transcript write", func(t *testing.T) {

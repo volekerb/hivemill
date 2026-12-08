@@ -93,6 +93,7 @@ type Run struct {
 	RescuedHead       string `json:",omitempty"` // the PR head last taken to evaluation without a gate pass
 	RejectedHead      string `json:",omitempty"` // the head of the judge REJECT the session works on (rejudge.go)
 	RejectedText      string `json:",omitempty"` // digest of the PR title and body at that REJECT
+	RejectedTree      string `json:",omitempty"` // the worktree status at that REJECT (untracked files it already had)
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
 	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch

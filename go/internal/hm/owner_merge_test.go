@@ -10,6 +10,15 @@ import (
 // bossMerge makes the runner act on the boss's `hivemill merge T --owner-words`.
 func bossMerge(c *carryFixture) (*Run, error) {
 	c.r.Env.Actor, c.r.OwnerWords = BossName, "approved, merge it"
+	// "run it again" is the command's own answer to a busy lock: a parallel test's fork can hold the just-closed lock
+	// file until its exec, so the owner runs it again here
+	for range 50 {
+		run, err := c.r.OwnerMergeTask(c.run.Task)
+		if err == nil || !strings.Contains(err.Error(), "another owner merge is running") {
+			return run, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	return c.r.OwnerMergeTask(c.run.Task)
 }
 
