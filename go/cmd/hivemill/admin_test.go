@@ -97,6 +97,21 @@ func TestInitThenProjectGoalTask(t *testing.T) {
 	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, `depends ["T-0001"]`) {
 		t.Errorf("depends: %q", out)
 	}
+	// a reservation stands alone and shows in task show and run status
+	if code, _, _ := c.run("", "task", "update", "T-0002", "--reserve", "by hand", "--status", "blocked"); code != 2 {
+		t.Errorf("reserve with another change: exit %d, want 2", code)
+	}
+	c.ok("task", "update", "T-0002", "--reserve", "by hand")
+	if out := c.ok("task", "show", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved show: %q", out)
+	}
+	if _, out, _ := c.run("", "run", "status", "T-0002"); !strings.Contains(out, "reserved for an outside owner: by hand") {
+		t.Errorf("reserved run status: %q", out)
+	}
+	c.ok("task", "update", "T-0002", "--unreserve")
+	if out := c.ok("task", "show", "T-0002"); strings.Contains(out, "reserved for") {
+		t.Errorf("unreserved show: %q", out)
+	}
 	// breaking the criteria of a todo task is refused
 	if code, _, _ := c.run("", "task", "update", "T-0002", "--acceptance", "1. nothing"); code != 3 {
 		t.Errorf("unlinted update: exit %d, want 3", code)
@@ -653,5 +668,20 @@ func TestLiteralDollarProofAtTaskFilingBoundaries(t *testing.T) {
 	c.ok("task", "update", "T-0001", "--status", "todo", "--acceptance", good)
 	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", bad); code != 3 || !strings.Contains(errs, form) {
 		t.Fatalf("update: %d %s", code, errs)
+	}
+}
+
+func TestInheritedReservationShown(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "review")
+	c.ok("task", "add", "--goal", "G-001", "--title", "original", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0")
+	c.ok("task", "add", "--goal", "G-001", "--title", "refile", "--spec", "spec", "--acceptance", "1. cmd:true => exit 0", "--refile-of", "T-0001")
+	c.ok("task", "update", "T-0002", "--reserve", "outside review")
+	for _, args := range [][]string{{"task", "show", "T-0001"}, {"run", "status", "T-0001"}} {
+		_, out, errs := c.run("", args...)
+		if !strings.Contains(out, "T-0002") || !strings.Contains(out, "reserved for an outside owner: outside review") {
+			t.Fatalf("%v: missing inherited reservation: %s %s", args, out, errs)
+		}
 	}
 }

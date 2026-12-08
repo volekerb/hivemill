@@ -14,7 +14,8 @@ import (
 var limitChange = map[string]string{"go/internal/guard/zz_test.go": ""}
 
 // newLimitHold is a T3 run that the merge held for its hard limits after a pass verdict, with the owner's held question
-// open. Its fake GitHub reports the branch head in the origin, so a refresh moves the PR as it would on GitHub.
+// open. Each fixture owns its database, worktree, remote and tool closures; the tests can run in parallel.
+// Its fake GitHub reports the branch head in the origin, so a refresh moves the PR as it would on GitHub.
 func newLimitHold(t *testing.T) *carryFixture {
 	t.Helper()
 	f := newT3(t, limitChange)
@@ -70,6 +71,7 @@ func (c *carryFixture) originHead(t *testing.T) string {
 }
 
 func TestT3HoldAfterPassReadsApproval(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.r.checkHeld(c.run)
@@ -94,6 +96,7 @@ func TestT3HoldAfterPassReadsApproval(t *testing.T) {
 }
 
 func TestApprovedHeldRunRefreshesAndMerges(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.mainCommit(t, "zz-main.md", "main moved\n") // a file the PR does not touch
@@ -135,6 +138,7 @@ func TestApprovedHeldRunRefreshesAndMerges(t *testing.T) {
 }
 
 func TestApprovedHeldRunRefreshConflictAsksAgain(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.mainCommit(t, "go/internal/guard/zz_test.go", "package guard\n\n// main changed the file the PR deletes\n")
@@ -164,6 +168,7 @@ func TestApprovedHeldRunRefreshConflictAsksAgain(t *testing.T) {
 }
 
 func TestUnapprovedHeldRunNotRefreshed(t *testing.T) {
+	t.Parallel()
 	for _, by := range []string{"", PlannerName, BossName} {
 		c := newLimitHold(t)
 		if by != "" {
@@ -183,6 +188,7 @@ func TestUnapprovedHeldRunNotRefreshed(t *testing.T) {
 }
 
 func TestApprovedHeldRunRefreshLimitAsksAgain(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.mainCommit(t, "zz-main.md", "main moved\n")
@@ -201,6 +207,7 @@ func TestApprovedHeldRunRefreshLimitAsksAgain(t *testing.T) {
 }
 
 func TestApprovedHeldRunHeadMovedIsJudgedAgain(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.r.checkHeld(c.run)
@@ -219,6 +226,7 @@ func TestApprovedHeldRunHeadMovedIsJudgedAgain(t *testing.T) {
 }
 
 func TestApprovedHeldRunRefreshFailureRetriesOnce(t *testing.T) {
+	t.Parallel()
 	c := newLimitHold(t)
 	c.answer(t, "owner", "approved, merge")
 	c.mainCommit(t, "zz-main.md", "main moved\n")
@@ -244,6 +252,7 @@ func TestApprovedHeldRunRefreshFailureRetriesOnce(t *testing.T) {
 }
 
 func TestApprovedRunNewHoldRetiresPriorQuestion(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"judge", "gate"} {
 		t.Run(kind, func(t *testing.T) {
 			c := newLimitHold(t)

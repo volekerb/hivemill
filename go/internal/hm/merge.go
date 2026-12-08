@@ -43,6 +43,7 @@ type MergeInput struct {
 	StaleGate      bool     `json:"stale_gate,omitempty"`    // the task text changed after the gate (staleGate)
 	Unrerun        []int    `json:"unrerun,omitempty"`       // cmd:/test: criteria with no passing gate rerun on Head
 	FactoryDraft   bool     `json:"factory_draft,omitempty"` // the draft PR was opened by the factory for this run (prOpenedByRun)
+	Unreleased     bool     `json:"unreleased,omitempty"`    // a keep-draft task whose Head no external handoff covers
 	Standing       int64    `json:"standing,omitempty"`      // the owner's standing approval that covers the tier hold of this head
 
 	standing *StandingApproval // the record Standing names
@@ -50,7 +51,7 @@ type MergeInput struct {
 
 // MergeDecision is what to do now.
 type MergeDecision struct {
-	Action string `json:"action"` // merge | done | hold | refresh | resume | rejudge | ready | block
+	Action string `json:"action"` // merge | done | hold | refresh | resume | rejudge | ready | handoff | block
 	Why    string `json:"why"`
 }
 
@@ -69,6 +70,10 @@ func Decide(in MergeInput) MergeDecision {
 		return MergeDecision{"done", "the PR is merged"}
 	case in.PRState != "OPEN":
 		return MergeDecision{"block", "the PR is " + strings.ToLower(in.PRState)}
+	case in.Unreleased && in.Draft:
+		return MergeDecision{"hold", draftHold + " until an external handoff (`hivemill run handoff`)"}
+	case in.Unreleased:
+		return MergeDecision{"handoff", "no external handoff covers this head of a keep-draft task"}
 	case in.Draft:
 		return decideDraft(in)
 	case in.Frozen:
@@ -193,6 +198,13 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	in.TierApproved = run.TierApproved != "" && run.TierApproved == pr.HeadRefOid
 	if t != nil {
 		in.StaleGate = staleGate(run, t)
+		if keepsDraft(t) && !run.Eval {
+			ok, err := r.released(run, pr.HeadRefOid)
+			if err != nil {
+				return in, nil, err
+			}
+			in.Unreleased, in.FactoryDraft = !ok, false // the runner never marks such a draft ready on its own
+		}
 		if in.Unrerun, err = r.unrerun(run, Criteria(t.Acceptance), pr.HeadRefOid); err != nil {
 			return in, nil, err
 		}
@@ -362,6 +374,10 @@ func (r *Runner) Merge(run *Run) {
 	d := Decide(in)
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
+	if in.Unreleased && pr.State == "OPEN" { // no CI, refresh or question about a head nobody released
+		r.parkHandoff(run, in.Head)
+		return
+	}
 	if pr.State == "OPEN" && r.ciNone(run.Project) {
 		if d.Why == ciPending {
 			// a new head (a refresh, a revert): run gate_cmd now and decide on the next pass from fresh PR data
@@ -823,7 +839,7 @@ func OwnerMerges(why string) bool { return strings.HasSuffix(why, "the owner mer
 func (r *Runner) hold(run *Run, why string) {
 	run.State, run.Outcome, run.MergeHold = Held, "held for owner", why
 	run.HeldApproval = nil // an approval is for one hold: a new hold needs a new answer (reaskApproval)
-	run.OwnerMerge = ""
+	run.OwnerMerge, run.Handoff = "", ""
 	run.HeldAt = time.Now().UTC().Format(time.RFC3339) // an owner merge takes only a message typed after this
 	r.Close(run.Agent)
 	for _, j := range run.Judges {
@@ -1091,6 +1107,13 @@ func (r *Runner) checkHeld(run *Run) {
 	case "CLOSED":
 		r.fail(run, "the owner closed the held PR")
 	case "OPEN":
+		if r.reservedWork(run.Task) != "" { // outside ownership suspends approval and handoff automation
+			return
+		}
+		if run.Handoff != "" {
+			r.waitHandoff(run, pr)
+			return
+		}
 		r.approveHeld(run, pr.HeadRefOid)
 	}
 }

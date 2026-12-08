@@ -1269,6 +1269,8 @@ func heldRef(x *Run) string {
 		ref += fmt.Sprintf(":gate:%.12s", x.LocalCI.Head)
 	} else if tierHoldReason(x.MergeHold) {
 		ref += ":tier:" + x.JudgeHead
+	} else if x.Handoff != "" { // a head that moved after a release waits again, with its own question
+		ref += fmt.Sprintf(":handoff:%.12s:%d", x.Handoff, x.HeldAnswer)
 	}
 	return ref
 }
@@ -1280,7 +1282,9 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		return
 	}
 	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, or a later head that only merged origin/%s in with the same own diff and the same hold (not after a tier hold), unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), or(x.Base, "main"))
-	if ownerOnlyHold(x) {
+	if x.State == Held && x.Handoff != "" {
+		q = fmt.Sprintf("%s is %s. PR %s. When the outside reviewer is done with that head, run hivemill run handoff %s; or answer with what to change. An approval does not release it.", x.Task, why, or(x.PRURL, "-"), x.Task)
+	} else if ownerOnlyHold(x) {
 		// a T3 hard limit settles only on the owner's own approving word (ownerWordsApprove): never offer lettered
 		// options, which the boss would record as owner words that cannot settle the hold. It keeps the opening
 		// sameHold matches, so an approval still carries over a main merge.

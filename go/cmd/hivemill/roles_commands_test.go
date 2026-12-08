@@ -36,7 +36,7 @@ var rolesCommandTree = map[string][]string{
 	"proofs":   {"touched"},
 	"redmain":  {"fix"},
 	"release":  {"promote"},
-	"run":      {"status", "stop", "repair", "hook-session"},
+	"run":      {"status", "handoff", "stop", "repair", "hook-session"},
 	"spend":    {"polling"},
 	"standby":  {"check"},
 	"task":     {"lint", "add", "list", "show", "update", "cancel", "retry", "requeue"},
