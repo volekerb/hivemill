@@ -12,8 +12,8 @@ import (
 
 var readmeCommand = regexp.MustCompile(`\bhivemill[ \t]+([a-z][a-z-]*)`)
 
-// unlistedReadmeCommands returns the command words text names after "hivemill" that usage does not list at the top
-// level, and how many mentions it read.
+// unlistedReadmeCommands returns the command words text names after "hivemill" that are neither listed at the top
+// level of usage nor in rolesHidden, and how many mentions it read.
 func unlistedReadmeCommands(text, usage string) (unlisted []string, mentions int) {
 	var top []string
 	for _, part := range strings.Split(strings.TrimPrefix(strings.TrimSpace(usage), "usage: hivemill "), " | ") {
@@ -22,7 +22,7 @@ func unlistedReadmeCommands(text, usage string) (unlisted []string, mentions int
 	}
 	found := readmeCommand.FindAllStringSubmatch(text, -1)
 	for _, m := range found {
-		if !slices.Contains(top, m[1]) {
+		if !slices.Contains(top, m[1]) && !slices.Contains(rolesHidden, m[1]) {
 			unlisted = append(unlisted, m[1])
 		}
 	}
@@ -47,6 +47,6 @@ func TestReadmeCommandsExist(t *testing.T) {
 		t.Fatal("found no hivemill command in README.md")
 	}
 	for _, word := range unlisted {
-		t.Errorf("README.md names %q, which hivemill --help does not list", "hivemill "+word)
+		t.Errorf("README.md names %q, which is neither in hivemill --help nor a hidden command", "hivemill "+word)
 	}
 }

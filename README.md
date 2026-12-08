@@ -200,7 +200,7 @@ Works with: Claude Code, `gh`, [herdr-core](https://herdr.dev), systemd or launc
 
 The console is the runner's own web page. `hivemill obs` serves it at `http://127.0.0.1:7461/` (the port is the config key `obs_port`), and the installer runs it as a service next to the daemon. It reads the runner's event log and database, so it shows the runner's state on every machine. Details: [docs/hivemill-observability.md](docs/hivemill-observability.md) and the design in [docs/design/obs-ui.md](docs/design/obs-ui.md).
 
-Anyone who can reach the port can read the pages. To act on them, sign in: on the factory's machine, run `hivemill` with the arguments `console login`, and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. To sign every browser out, run it with `console logout`. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
+Anyone who can reach the port can read the pages. To act on them, sign in: run `hivemill console login` on the factory's machine and open the link it prints. The link works once and for 10 minutes, and the session lasts 12 hours. `hivemill console logout` signs every browser out. Every change is checked like the same `hivemill config` command and recorded in the audit list ([ADR 0010](docs/adr/0010-obs-console-writes.md)).
 
 The pages:
 
