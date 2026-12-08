@@ -1102,7 +1102,7 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	if probs == run.LastBlock || run.BlockStops > 3*cfgInt(r.Store, "gate_max_blocks") || run.GateBlocks == 0 {
 		run.GateBlocks++
 	}
-	run.LastBlock = probs
+	run.LastBlock, run.BlockHead = probs, rec.Head
 	for _, x := range rec.Reruns {
 		if why := rec.SpecDefects[x.ID]; why != "" {
 			run.SpecDefect = fmt.Sprintf("%s criterion %d: %s", specDefect, x.ID, why)
