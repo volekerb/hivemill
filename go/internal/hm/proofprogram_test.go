@@ -81,9 +81,19 @@ func TestScopeCriterionWithExitCode(t *testing.T) {
 		}
 	}
 	for _, guard := range []string{"", "git diff --name-only origin/main >/dev/null && "} {
-		negated := DeclaredScope(&Task{Acceptance: "1. x - cmd:" + guard + "! git diff --name-only origin/main | grep -q '^go/' => exit 1"})
-		if negated.Declared() {
-			t.Errorf("negated proof declares %v", negated.Sources)
+		proof := "1. x - cmd:" + guard + "! git diff --name-only origin/main | grep "
+		for _, expect := range []string{"exit 1", "rc=1"} {
+			if s := DeclaredScope(&Task{Acceptance: proof + "-q '^go/' => " + expect}); s.Declared() {
+				t.Errorf("negated %q declares %v", expect, s.Sources)
+			}
+		}
+		// `!` changes only the status, so a proof judged by its output keeps its rule
+		for _, expect := range []string{"empty", "no output", "nothing"} {
+			deny := DeclaredScope(&Task{Acceptance: proof + "-E '^go/' => " + expect})
+			allow := DeclaredScope(&Task{Acceptance: proof + "-vE '^docs/' => " + expect})
+			if len(deny.Deny) != 1 || len(allow.Allow) != 1 {
+				t.Errorf("negated %q: deny %v, allow %v", expect, deny.Deny, allow.Allow)
+			}
 		}
 	}
 }
