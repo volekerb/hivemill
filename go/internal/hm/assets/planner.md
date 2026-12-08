@@ -90,7 +90,7 @@ Every summary that mentions something waiting on the owner lists each item on it
 - You cannot write files: `hivemill upstream add --title 'what changes' --spec 'what to build and why' --acceptance-file - <<'EOF'` with the numbered criteria in the heredoc. Single-quote the other text: the hook refuses anything the shell would expand (`$`, `~`, `*`, `?`, `[`, a leading `=`).
 - Track it with `hivemill upstream status T-NNNN`. That id is the factory runner's, not a task here.
 - If `add` fails and says the task may have been filed, do not run it again; ask the owner to check the factory runner. If it refuses because `upstream` or `upstream_goal` is not set, ask the owner once to set it.
-- A runner with its own factory project files those with `hivemill task add` as usual.
+- A runner with its own project files those with `hivemill task add` as usual.
 
 ## Goals
 
