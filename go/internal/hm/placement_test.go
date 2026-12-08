@@ -2,11 +2,14 @@ package hm
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const meminfoText = "MemTotal:       12183124 kB\nMemFree:         2933552 kB\nMemAvailable:    %d kB\n"
@@ -311,5 +314,36 @@ func TestCloneOnAndHostMem(t *testing.T) {
 	t.Logf("this host: MemAvailable %d MB", mb)
 	if mb < 0 {
 		t.Errorf("this host's memory must be readable (linux /proc, darwin vm_stat): %d", mb)
+	}
+}
+
+func TestPickMachineSkipsFailedCredentialCheck(t *testing.T) {
+	workers := map[string]fakeWorker{
+		"w1": {memMB: 9000, shared: true, coord: "c"},
+		"w2": {memMB: 9000, shared: true, coord: "c"},
+	}
+	r, s, _ := placementRunner(t, workers)
+	withLocalMem(t, 8000)
+	_ = s.SetCfg("session_machines", "w1,w2")
+	if err := r.credentialChecked("w1", 2, "unknown command session-check\nusage"); err == nil {
+		t.Fatal("no failure")
+	}
+	pl := r.PickMachine()
+	if pl.Machine != "w2" || !slices.Equal(pl.Skipped, []string{"w1: worker credential check failed: unknown command session-check"}) {
+		t.Fatalf("pick %+v", pl)
+	}
+	old, _ := json.Marshal(credentialFailure{At: time.Now().Add(-11 * time.Minute), Line: "old"})
+	_ = s.SetMeta(credentialCheckKey("w1"), string(old))
+	if pl := r.PickMachine(); pl.Machine != "w1" || len(pl.Skipped) != 0 {
+		t.Fatalf("after 10 minutes: %+v", pl)
+	}
+	// the local core is never passed over for this, under either of its names
+	_ = s.SetCfg("session_machines", "local,coord-core")
+	_ = r.credentialChecked("", 2, "no token")
+	b, _ := json.Marshal(credentialFailure{At: time.Now(), Line: "x"})
+	_ = s.SetMeta(credentialCheckKey("local"), string(b))
+	_ = s.SetMeta(credentialCheckKey("coord-core"), string(b))
+	if pl := r.PickMachine(); pl.Machine != "" || len(pl.Skipped) != 0 {
+		t.Fatalf("local: %+v", pl)
 	}
 }

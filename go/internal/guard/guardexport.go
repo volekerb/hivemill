@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The guard export (T-0767): bin/factory writes one plain JSON file every tick with the guard-relevant rows of the
+// The guard export (T-0767): the hivemill daemon writes one plain JSON file every minute with the guard-relevant rows of the
 // factory DB, so the binary decides own_goal, git_push_pin, test_sandbox, public_text_repos / frozen_repos,
 // scrub_terms_file and factory_remote_url (T-1200) itself; the Python hook is never run. Go opens no sqlite (stdlib only).
 //
@@ -19,16 +19,18 @@ import (
 //	{"version":1, "generated_at":"<RFC 3339>", "config":{"public_text_repos":..,"frozen_repos":..,
 //	 "scrub_terms_file":..,"test_sandbox":..,"factory_remote_url":..}, "agent_goals":{"<agent>":"<goal id>"}, "task_worktrees":{"T-0001":"<path>"}}
 //
-// It lives in run/ (git-ignored), not state/: state/ is committed and pushed, and a timestamp that changes every tick
-// would add a commit per tick.
+// It lives in run/ (git-ignored), not state/: state/ is committed and pushed, and a timestamp that changes every minute
+// would add a commit per minute.
 //
 // Where the DB file does not exist the hook's "no DB" branch is taken without the export (as before). Where the DB
 // exists, a decision that needs these values fails closed (exit 2) when the file is missing, unreadable, unparsable,
 // of an unknown version, or older than GuardExportMaxAge.
 
-// GuardExportMaxAge is how old generated_at may be. The tick writes the file about once a minute; fifteen minutes
-// tolerates a slow or restarting tick and still fails closed when the tick is dead (a coder cannot push, a worker
-// cannot read its goal, until `factory tick` runs again).
+// GuardExportMaxAge is how old generated_at may be. The runner daemon (`hivemill daemon`) rewrites the file every
+// minute, and pushes it to a clone machine while a clone run is active there; fifteen minutes tolerates a slow or
+// restarting daemon and still fails closed when the daemon is dead (a coder cannot push, a worker cannot read its goal,
+// until the daemon rewrites it or the runner operator runs `hivemill guard export` to write the runner's copy now; a
+// worker asks its planner or owner).
 const GuardExportMaxAge = 15 * time.Minute
 
 // guardExportVersion is the only layout this reader understands.
@@ -116,7 +118,7 @@ func readExport(path string) (*guardExport, error) {
 	return e, nil
 }
 
-const exportFix = "run `factory tick` (or ask your lead) to regenerate it"
+const exportFix = "the runner daemon (`hivemill daemon`) rewrites it every minute, and pushes it to a clone machine while a clone run is active there; the runner operator can run `hivemill guard export` to write the runner's copy now (a worker asks its planner or owner)"
 
 // readExportBytes reads the export file; a missing or unreadable file is the fail-closed error.
 func readExportBytes(path string) ([]byte, error) {
@@ -175,8 +177,8 @@ func ownGoal() (string, error) {
 	if e == nil {
 		return "", err
 	}
-	// agent_goals is rewritten by the tick (about once a minute), not by `factory spawn`: an agent spawned since
-	// the last tick is absent from the map for up to one tick and reads as "no goal" (own-goal decisions deny, which
+	// agent_goals is rewritten by the runner daemon (once a minute), not by session creation: an agent started since
+	// the last rewrite is absent from the map for up to one minute and reads as "no goal" (own-goal decisions deny, which
 	// is the safe side). A stale or missing export fails closed (exit 2, see GuardExportMaxAge).
 	return e.AgentGoals[agent], nil
 }
