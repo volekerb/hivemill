@@ -272,7 +272,7 @@ The tour and the screenshots come from fictional demo data only; click a screens
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/obs-v2/quality-dark-desktop.png">
         <img src="docs/images/obs-v2/quality-light-desktop.png" width="280" alt="The Quality page: the share merged without a judge rejection, activity per merge, time to merge and rejections by source and per week">
       </picture></a><br>
-      <sub><a href="docs/hivemill-observability.md">Quality</a>: first-try merges and rejections</sub>
+      <sub><a href="docs/hivemill-observability.md">Quality</a>: merges without a judge rejection</sub>
     </td>
   </tr>
   <tr>
