@@ -11,8 +11,10 @@ import (
 )
 
 func TestCleanRemovesOnlyDeletedCloneTrust(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"removed", "dry-run", "kept", "no-entry"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			f := newCleanFix(t)
 			canonical, err := filepath.EvalSymlinks(f.wt)
 			if err != nil {
@@ -61,6 +63,7 @@ func TestCleanRemovesOnlyDeletedCloneTrust(t *testing.T) {
 }
 
 func TestCleanReportsUnsafeTrustConfigAfterRemoval(t *testing.T) {
+	t.Parallel()
 	f := newCleanFix(t)
 	path := filepath.Join(f.r.Env.UserHome, ".claude.json")
 	target := filepath.Join(f.r.Env.UserHome, "other.json")

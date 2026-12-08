@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// rejected is a working run sent back after a REJECT of headA, whose idle session's clone is at clone and PR at prHead.
-func rejected(t *testing.T, clone, prHead string) (*localCIFake, []Terminal) {
+// externalHeadRejected is a working run sent back after a REJECT of headA, whose idle session's clone is at clone and PR at prHead.
+func externalHeadRejected(t *testing.T, clone, prHead string) (*localCIFake, []Terminal) {
 	t.Helper()
 	f := newLocalCIFake(t, "none", "make test")
 	f.clone, f.prHead = clone, prHead
@@ -42,7 +42,7 @@ func advance(t *testing.T, f *localCIFake, list []Terminal) *Run {
 
 func TestWorkingRunFollowsExternallyPushedHead(t *testing.T) {
 	headB := strings.Repeat("b", 40)
-	f, list := rejected(t, headB, headB)
+	f, list := externalHeadRejected(t, headB, headB)
 	// the session stopped minutes ago: its recent transcript must not hold the head back
 	if err := f.s.AddSession(Session{Task: f.run.Task, Role: "task", SID: "sid-1", Agent: f.run.Agent}); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestWorkingRunFollowsExternallyPushedHead(t *testing.T) {
 
 func TestWorkingRunWaitsForABusySessionAndAGateBlock(t *testing.T) {
 	headB := strings.Repeat("b", 40)
-	f, list := rejected(t, headB, headB)
+	f, list := externalHeadRejected(t, headB, headB)
 	list[0].Status = "working"
 	if run := advance(t, f, list); run.State != Working || len(f.gateAt) != 0 {
 		t.Fatalf("busy session: run %s, local CI %v", run.State, f.gateAt)
@@ -99,7 +99,7 @@ func TestWorkingRunWaitsForABusySessionAndAGateBlock(t *testing.T) {
 // regateMovedHead would not send such a head back, so it would reach the judge with no gate or review on it
 func TestWorkingRunManualOnlyTaskNotFollowed(t *testing.T) {
 	headB := strings.Repeat("b", 40)
-	f, list := rejected(t, headB, headB)
+	f, list := externalHeadRejected(t, headB, headB)
 	if _, err := f.s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id=?`, "1. manual: look at it", f.run.Task); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestWorkingRunManualOnlyTaskNotFollowed(t *testing.T) {
 }
 
 func TestWorkingRunSameHeadNoGateRetry(t *testing.T) {
-	f, list := rejected(t, headA, headA)
+	f, list := externalHeadRejected(t, headA, headA)
 	for range 3 {
 		if run := advance(t, f, list); run.State != Working || run.Round != 2 || run.Diverged != "" {
 			t.Fatalf("run %s round %d %q", run.State, run.Round, run.Diverged)
@@ -122,7 +122,7 @@ func TestWorkingRunSameHeadNoGateRetry(t *testing.T) {
 
 func TestWorkingRunDivergedHeadReported(t *testing.T) {
 	headB, headC := strings.Repeat("b", 40), strings.Repeat("c", 40)
-	f, list := rejected(t, headC, headB)
+	f, list := externalHeadRejected(t, headC, headB)
 	git := f.r.Tools.Git
 	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
 		if args[0] == "merge-base" {
