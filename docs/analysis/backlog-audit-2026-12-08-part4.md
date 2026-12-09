@@ -8,6 +8,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 
 - No `.py` file is tracked on main (`git ls-tree -r origin/main --name-only | grep -c '\.py$'` is 0). `ci/shard.py`, `ci/quarantine.json` and `tests/` Python shards do not exist, so any task that edits them targets a removed path.
 - The old chain (Python CLI, tick, chat-agent roles) is deleted: `docs/old-chain-deletion-map.md` ("Status: done"). The runner is `go/internal/hm`; the `roles/*.md` chat-agent files were kept by owner decision but no runner step reads them. A task that edits tick hooks, director, lead, reviewer or qa text targets that old chain.
+- T-1760 is outside this part; T-1763 is blocked on it, so cancel T-1763 together with T-1760 if the planner finds it open.
 - Goal states: G-063 blocked, G-064 blocked, G-066 blocked, G-070 blocked, G-073 done, G-048 done, G-081 blocked.
 
 ## G-063 flaky-test policy and quarantine
