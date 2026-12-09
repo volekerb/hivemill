@@ -274,12 +274,52 @@ func TestRefileContinuedFlaggedBranchStartsFresh(t *testing.T) {
 func TestFreshRetryBriefNamesTheOldBranch(t *testing.T) {
 	old := &Run{Task: "T-0002", Branch: "factory/t-0001", State: Failed, FailReason: "guard"}
 	b := freshRetryBrief(2, old, "factory/t-0002", "n")
-	for _, want := range []string{"attempt 2", "factory/t-0001", "fresh branch factory/t-0002", "does not hold", "Planner note: n"} {
+	old.NotStarted, old.Unsent = "moved", "gate said x"
+	b = freshRetryBrief(2, old, "factory/t-0002", "n")
+	for _, want := range []string{"attempt 2", "factory/t-0001", "fresh branch factory/t-0002", "does not hold", "Planner note: n", "gate said x"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("brief lacks %q: %s", want, b)
 		}
 	}
 	if strings.Contains(b, "Do not start over") {
 		t.Errorf("brief contradicts the fresh branch: %s", b)
+	}
+}
+
+// Leaving a continued branch drops the task's link to the old PR, which adoptPR would refuse on the fresh branch.
+func TestRefileLeavingContinuedBranchDropsOldPR(t *testing.T) {
+	r, s, _, _ := freshCase(t, "id "+ptKey)
+	id := refileOf1(t, s)
+	if _, err := s.db.Exec(`UPDATE tasks SET branch='factory/t-0001', pr_url=? WHERE id=?`, openPRof(1, "factory/t-0001").URL, id); err != nil {
+		t.Fatal(err)
+	}
+	run := freshRun(t, r, s, id)
+	x, err := s.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.PRURL != "" {
+		t.Errorf("task keeps the old PR %q", x.PRURL)
+	}
+	if err := r.adoptPR(run, x); err != nil {
+		t.Errorf("adoptPR on the fresh branch: %v", err)
+	}
+}
+
+// An asked-for fresh branch does not need the old PR: one that cannot be read does not stop the start.
+func TestRefileFreshBranchRequestedWithUnreadablePR(t *testing.T) {
+	r, s, f, _ := freshCase(t, "clean")
+	id := refileOf1(t, s)
+	if err := s.SetMeta(FreshBranchKey+id, "1"); err != nil {
+		t.Fatal(err)
+	}
+	for url := range f.prs {
+		delete(f.prs, url)
+	}
+	if got := startFor(t, r, s, id); got != "factory/"+strings.ToLower(id) {
+		t.Errorf("requested fresh branch: started on %q", got)
+	}
+	if o, _ := r.freshSource(&Run{Task: id, Branch: "factory/" + strings.ToLower(id)}); o != "T-0001" {
+		t.Errorf("fresh source %q", o)
 	}
 }

@@ -162,6 +162,9 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if !factoryBranch.MatchString(branch) {
 			break // the worker guard allows a push to factory/t-N only
 		}
+		if r.Store.Meta(FreshBranchKey+t.ID) != "" { // asked for: the old PR need not be readable, nor the branch free
+			return "", r.Store.SetMeta(freshSourceKey+t.ID, branch)
+		}
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
 			return "", err
 		}
@@ -236,8 +239,14 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 		if r.continuesFrom(t.ID, t.Branch) == "" {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
-		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
+		ok, err := r.continuable(t, t.Branch, t.PRURL)
+		if err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
 			return t.Branch, err
+		}
+		if ok { // off the continued branch: its PR is not the fresh run's, which adoptPR would refuse
+			if err := r.Store.TaskPR(t.ID, "", ""); err != nil {
+				return "", err
+			}
 		}
 	}
 	user, err := r.branchUser(t.ID, t.GHRepo, own, "")
@@ -275,6 +284,9 @@ func freshRetryBrief(attempt int, old *Run, branch, note string) string {
 		"on its own fresh branch %s from the base, which does not hold that attempt's commits: bring over the final file "+
 		"contents you need as the note below says, push to %s and open a new PR.\n", attempt, old.Branch,
 		truncate(or(priorFail(old), "not failed"), 600), branch, branch)
+	if old.NotStarted != "" && old.Unsent != "" {
+		b += "An earlier session did not receive this message (its .hivemill files are gone): " + old.Unsent + "\n"
+	}
 	if note != "" {
 		b += "Planner note: " + note + "\n"
 	}
