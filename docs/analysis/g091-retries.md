@@ -7,8 +7,8 @@ not a billing statement**. Counts are those observed at the snapshot below.
 
 - Snapshot: 2026-12-09, about 21:25 (UTC+1). Window: 14 days before it, 2026-11-25 21:25 to 2026-12-09 21:25.
 - Commands read (all read-only): `hivemill report --json`, `hivemill waste --since 336h --json` (the `14d` form is
-  refused, so 336h), `hivemill digest --date D --json` for every date from 2026-11-26 to 2026-12-09 (12-03 to 12-05 had
-  no failed list), `hivemill spend polling --since 336h --json`, `hivemill goal show G-091`, and `git log origin/main`
+  refused, so 336h), `hivemill digest --date D --json` for every date from 2026-11-26 to 2026-12-09 (11-28 to 11-30 and
+  12-03 to 12-05 had no failed list), `hivemill spend polling --since 336h --json`, `hivemill goal show G-091`, and `git log origin/main`
   (to date merged tasks by their `T-nnnn:` commit subject).
 - **Cohort.** `report` has no timestamps, so the window is approximated as tasks T-1885 and up (T-1896 merged 2026-11-26
   01:01, the first merge in the window). That is 457 tasks: 197 merged, 260 not. Estimated spend $1,881.90. Older tasks
@@ -28,7 +28,7 @@ not a billing statement**. Counts are those observed at the snapshot below.
   task rules forbid the DB and events file, and no runs directory was reachable from this session). `gh pr view` PR
   comments, `task show`, `run status` and the obs console were not read: the counts came from `report` and `digest`
   and the budget for this task was small. Gate timeouts and gate infrastructure holds are not separate fields in any
-  output, so the "gate timeout" row is 0 only in the sense that no outcome text names one. The 313 judge-head
+  output, so the "gate timeout" row is n/a: no outcome text names one, so it could not be counted. The 313 judge-head
   refreshes in `report` are not counted as retries. The planner's 487 redeliveries and 357 idle wakes (`waste`) are
   not task retries and are left out of the tables. Digest failed lists on adjacent days overlap (28 tasks appear on
   two or more days), so they are not summed per day.
@@ -38,7 +38,9 @@ not a billing statement**. Counts are those observed at the snapshot below.
 Cohort T-1885 and up, 457 tasks. Columns count units, not tasks: gate blocks, CI red rounds, judge rounds past the
 first, and task retries (extra task sessions). The Tasks column is the number of tasks whose final outcome carries that
 cause. Judge rounds past the first (65) are counted in the judge row for all tasks, since a judge round is its own
-cause; the other judge-row cells are the 5 tasks that failed on `judge REJECT x2`.
+cause; the other judge-row cells (tasks, gate blocks, CI rounds, retries, $) cover only the 5 tasks that failed on
+`judge REJECT x2`, not the 65 rounds. T-2142 is counted under budget (its outcome text), although the top-tasks table
+also labels it cancelled.
 
 | Cause | Tasks | Gate blocks | CI red rounds | Judge rounds past first | Task retries | Est. $ of those tasks |
 |---|---:|---:|---:|---:|---:|---:|
@@ -67,7 +69,7 @@ Notes:
 
 Two views, because `report` carries no dates. First, the 152 of 197 merged tasks that could be dated from a `T-nnnn:`
 commit on `origin/main`, by merge day. Second, the `waste` churn findings by the day they began. No merged task was
-dated on 12-03, 12-04, 12-05 or 12-09.
+dated on 11-28 to 11-30, 12-03 to 12-05 or 12-09.
 
 | Day | Merged (dated) | Gate blocks | CI red rounds | Judge past first | Task retries | Est. $ |
 |---|---:|---:|---:|---:|---:|---:|
@@ -137,9 +139,9 @@ Of the 15, 2 merged. The 15 together cost $144.22 (sum of the column).
   a defect in the spec, not in the work.
 - **Gate infrastructure fails tasks that did nothing wrong.** T-1965, T-1972 and T-2073 each blocked 11 times on
   `ci/affected.py` failing a test outside their change, then failed; $1.65 to $2.64 each.
-- **Idle sessions are the biggest count of failures.** 53 tasks failed as "stalled: idle without a passing gate after a
+- **Idle sessions are the biggest count of failures with a recorded cause.** 53 tasks failed as "stalled: idle without a passing gate after a
   nudge" ($78.98), mostly on 11-26 and 11-27 (T-1910, T-1907, T-1908, T-1915 on 11-26; T-2068, T-2138 on 11-27).
-- **Budget and time stops hold the most spend.** 40 tasks, $437.48. Many stop just over a cap: T-1956 and T-1963 at
+- **Budget and time stops hold the most spend of any recorded cause** (the unattributed "other" row holds more). 40 tasks, $437.48. Many stop just over a cap: T-1956 and T-1963 at
   $5.08 on a $5.00 cap, T-2113 at $12.20 on $12.00. The 12-07 flow study also saw $18 caps hit by T-2282, T-2284 and
   T-2291. A cluster of time-outs after 254 to 372 minutes came on 11-27 (T-2077, T-2145, T-2146, T-2159).
 - **PR-body and review-file rules cost blocks.** "`## Test evidence` has no command in backticks" ended T-1888,
