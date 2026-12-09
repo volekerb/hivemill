@@ -100,15 +100,20 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 		}
 	}
 	text := fmt.Sprintf("%s answered the question about this held run: %s\n\nAct on the requested changes, %s", who, strings.TrimSpace(answer.Answer), pushAndStop)
+	promise := ""
 	if same {
-		text += ". If the answer only asks for reruns or a new PR title or body, no commit is needed: run the commands, " +
+		promise = ". If the answer only asks for reruns or a new PR title or body, no commit is needed: run the commands, " +
 			"record them in .hivemill/evidence.json, edit the PR text, leave no new file in the worktree and write no new " +
 			".hivemill/findings.json (the last one was moved to findings-rN.json), then stop; the same head is gated again. " +
 			"If you commit anything, write .hivemill/findings.json (with the new head) and .hivemill/evidence.json before stopping"
 	}
-	r.resumeAs(run, "answer", text)
-	if same && run.State == Working {
+	r.resumeAs(run, "answer", text+promise)
+	switch {
+	case same && run.State == Working:
 		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
+	case promise != "" && strings.Contains(run.Unsent, promise):
+		// requeued unsent: the retried run has no rejected head, so it must not get the promise
+		run.Unsent = strings.Replace(run.Unsent, promise, "", 1)
 	}
 	if err = r.Store.PutRun(run); err != nil {
 		r.printf("%s: cannot save answered run: %v\n", run.Task, err)
