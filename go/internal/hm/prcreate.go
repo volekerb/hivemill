@@ -108,6 +108,7 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	os.Unsetenv("GH_HOST")
 	var argv []string
 	input, updated := "", ""
+	var editTitle, editBody string // the checked, scrubbed title and body
 	switch action {
 	case "create":
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(body) == "" {
@@ -128,6 +129,7 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		}
 		// after the check: a body that holds a key block is still refused, not sent redacted
 		ghTitle, body = ScrubSecrets(ghTitle), ScrubSecrets(body)
+		editTitle, editBody = ghTitle, body
 		argv = []string{"pr", "create", "--repo", repo, "--base", t.Base, "--head", branch, "--title", ghTitle, "--body-file", "-"}
 		input = body
 		if old != "" {
@@ -151,9 +153,15 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	}
 	rc, out, errs := r.Tools.GH(input, argv...)
 	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
-		// a retry in place continues the task's open PR: the push already updated it
+		// a retry in place continues the task's own open PR: the push already updated the code, and the title and
+		// body may have been fixed since, so rewrite them (a closed or merged PR is never listed, so never edited)
 		if url := r.TaskPR(&Task{ID: tid, Branch: branch, GHRepo: repo}); url != "" {
-			return url + " is already open for " + branch + ": the push updated it\n", nil
+			erc, _, eerrs := r.Tools.GH(editBody, "pr", "edit", url, "--title", editTitle, "--body-file", "-")
+			if erc != 0 {
+				return "", fmt.Errorf("gh pr edit exited %d: %s", erc, strings.TrimSpace(eerrs))
+			}
+			_ = r.Store.Event(actor, "task", tid, "pr-edit", repo+" "+branch)
+			return url + "\nthe title and body of the open PR for " + branch + " were updated\n", nil
 		}
 	}
 	if rc != 0 {

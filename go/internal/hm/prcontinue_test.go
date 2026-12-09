@@ -1033,3 +1033,84 @@ func addRefile(t *testing.T, s *SQLite, task, origin string) {
 		t.Fatal(err)
 	}
 }
+
+// prCreateSession sets up a task session on factory/t-0001 whose gh says the PR already exists.
+func prCreateSession(t *testing.T, state string) (*Runner, *SQLite, *fakePRs, PR) {
+	t.Helper()
+	r, s := testRunner(t, "")
+	p := openPRof(1, "factory/t-0001")
+	p.State = state
+	f := newFakePRs(r, p)
+	inner := r.Tools.GH
+	r.Tools.GH = func(in string, args ...string) (int, string, string) {
+		if len(args) > 1 && args[0] == "pr" && args[1] == "create" {
+			f.calls, f.inputs = append(f.calls, args), append(f.inputs, in)
+			return 1, "", "a pull request for branch already exists"
+		}
+		return inner(in, args...)
+	}
+	r.Tools.Git = func(cwd string, args ...string) (int, string, string) {
+		if len(args) > 0 && args[0] == "branch" {
+			return 0, "factory/t-0001\n", ""
+		}
+		return 1, "", "unexpected git call"
+	}
+	putRuns(t, s, endedRun("T-0001", Working, p.URL, 0))
+	r.Env.Actor = "claude-coder-t-0001-a7"
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO agents(name,role,task_id,status) VALUES(?,'task','T-0001','live')`, r.Env.Actor); err != nil {
+		t.Fatal(err)
+	}
+	return r, s, f, p
+}
+
+func TestPRCreateUpdatesOpenPRBody(t *testing.T) {
+	r, s, f, p := prCreateSession(t, "OPEN")
+	body := "## Summary\nfixed\n## Changes\nc\n## Risk / rollback\nnone"
+	out, err := r.PR("create", "T-0001: fix the body", body, t.TempDir())
+	if err != nil || !strings.HasPrefix(out, p.URL) || !strings.Contains(out, "updated") {
+		t.Fatalf("pr create: %q %v", out, err)
+	}
+	if e := f.did("edit"); len(e) != 1 || !strings.Contains(e[0], "edit "+p.URL+" --title T-0001: fix the body --body-file -") {
+		t.Fatalf("gh edit calls: %v", f.calls)
+	}
+	if got := f.prs[p.URL]; got.Body != body || got.Title != "T-0001: fix the body" {
+		t.Errorf("PR title %q body %q", got.Title, got.Body)
+	}
+	var created, edited int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id='T-0001' AND action='pr-create'`).Scan(&created)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE entity='task' AND entity_id='T-0001' AND action='pr-edit'`).Scan(&edited)
+	if created != 0 || edited != 1 {
+		t.Errorf("events: create=%d edit=%d", created, edited)
+	}
+}
+
+func TestPRCreateDoesNotEditClosedPR(t *testing.T) {
+	r, _, f, _ := prCreateSession(t, "CLOSED")
+	if _, err := r.PR("create", "T-0001: x", "## Summary\ny", t.TempDir()); err == nil {
+		t.Fatal("expected the create failure")
+	}
+	if len(f.did("edit")) != 0 {
+		t.Fatalf("edited a closed PR: %v", f.calls)
+	}
+}
+
+func TestPRCreateEditKeepsPublicTextCheck(t *testing.T) {
+	r, s, f, _ := prCreateSession(t, "OPEN")
+	terms := filepath.Join(t.TempDir(), "terms.txt")
+	if err := os.WriteFile(terms, []byte("private-fixture-term\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFactoryCfg("public_text_repos", "zz-test/www"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFactoryCfg("scrub_terms_file", terms); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.PR("create", "T-0001: x", "## Summary\nprivate-fixture-term", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "public text") {
+		t.Fatalf("expected a public-text refusal, got %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("gh was called: %v", f.calls)
+	}
+}
