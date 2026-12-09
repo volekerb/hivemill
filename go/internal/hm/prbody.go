@@ -72,7 +72,7 @@ func isCommand(text string) bool {
 
 // BodyFixRoute is what a body-format block tells the session: the one allowed way to replace the body of its own PR
 // (raw `gh pr edit` stays denied; `hivemill pr create` rewrites the body, and the title, of the open PR of the branch).
-const BodyFixRoute = "fix the body with `hivemill pr create --title '<same title>' --body -` (quoted heredoc): it replaces the body of your own open PR; `gh pr edit` is denied"
+const BodyFixRoute = "fix the body with `hivemill pr create --title '<the current title of your PR, unchanged>' --body -` (quoted heredoc): it replaces the body of your own open PR; `gh pr edit` is denied"
 
 // bodyBlock is the gate note for a body that departs from the template.
 func bodyBlock(probs []string) string { return strings.Join(probs, "; ") + ". To fix: " + BodyFixRoute }

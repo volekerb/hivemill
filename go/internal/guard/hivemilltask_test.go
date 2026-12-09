@@ -20,7 +20,11 @@ func TestTaskSessionMayRewriteOnlyItsOwnPRBody(t *testing.T) {
 			t.Errorf("%q allowed", c)
 		}
 	}
-	for role, p := range rolePermissionSettings(t) {
+	all := rolePermissionSettings(t)
+	if _, ok := all["coder"]; !ok {
+		t.Fatal("no coder settings")
+	}
+	for role, p := range all {
 		if role != "coder" {
 			continue
 		}
