@@ -145,7 +145,7 @@ commit with `--ref`, and your fork with `--repo`.
    then answer:
    1. Claude folder trust: Do you trust the files in this folder? → yes, trust
       this folder (the disposable account's home)
-   2. Claude login: /login → type /login, choose your account, open the link
+   2. Claude login: /login → type /login (or use the login Claude offers on start), choose your account, open the link
       and paste the code back
    3. Leave Claude: /exit → type /exit after login succeeds
    4. GitHub host: Where do you use GitHub? → GitHub.com
@@ -156,12 +156,14 @@ commit with `--ref`, and your fork with `--repo`.
       Login with a web browser
    8. GitHub device code: First copy your one-time code → open
       https://github.com/login/device and enter the one-time device code
-   9. Login deadline: each login must finish within --login-timeout (default
+   9. GitHub browser: Press Enter to open → press Enter; if no browser opens,
+      open https://github.com/login/device on any device yourself
+   10. Login deadline: each login must finish within --login-timeout (default
       900 seconds) → on timeout the trial stops, reports FAIL and cleans up the
       disposable account
 
    Interactive login output is not recorded. `--gh-token-file PATH` supplies the
-   GitHub token on stdin and skips steps 4-8; `-` requests hidden terminal input.
+   GitHub token on stdin and skips steps 4-9; `-` requests hidden terminal input.
 4. The installer clones/builds the requested ref. Startup checks require live
    owned processes, a planner terminal, daemon health, `/`, `/flow` and native
    `/api/obs/now` data. Installed planner-hook probes check allowed and denied input.

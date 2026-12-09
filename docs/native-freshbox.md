@@ -39,7 +39,7 @@ Prompt, then answer, in order:
 
 1. Claude folder trust: Do you trust the files in this folder? → yes, trust
    this folder (the disposable account's home)
-2. Claude login: /login → type /login, choose your account, open the link and
+2. Claude login: /login → type /login (or use the login Claude offers on start), choose your account, open the link and
    paste the code back
 3. Leave Claude: /exit → type /exit after login succeeds
 4. GitHub host: Where do you use GitHub? → GitHub.com
@@ -50,11 +50,13 @@ Prompt, then answer, in order:
    Login with a web browser
 8. GitHub device code: First copy your one-time code → open
    https://github.com/login/device and enter the one-time device code
-9. Login deadline: each login must finish within --login-timeout (default 900
+9. GitHub browser: Press Enter to open → press Enter; if no browser opens, open
+   https://github.com/login/device on any device yourself
+10. Login deadline: each login must finish within --login-timeout (default 900
    seconds) → on timeout the trial stops, reports FAIL and cleans up the
    disposable account
 
-With `--gh-token-file`, steps 4-8 are skipped. Interactive login output is not
+With `--gh-token-file`, steps 4-9 are skipped. Interactive login output is not
 saved.
 
 For a short-lived GitHub token, use `--gh-token-file PATH` or

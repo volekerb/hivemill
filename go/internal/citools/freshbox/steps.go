@@ -25,13 +25,14 @@ var LoginDeadlineStep = InteractiveStep{
 // InteractiveSteps is the ordered list of interactive prompts and answers.
 var InteractiveSteps = []InteractiveStep{
 	{Label: "Claude folder trust", Prompt: "Do you trust the files in this folder?", Answer: "yes, trust this folder (the disposable account's home)"},
-	{Label: "Claude login", Prompt: "/login", Answer: "type /login, choose your account, open the link and paste the code back"},
+	{Label: "Claude login", Prompt: "/login", Answer: "type /login (or use the login Claude offers on start), choose your account, open the link and paste the code back"},
 	{Label: "Leave Claude", Prompt: "/exit", Answer: "type /exit after login succeeds"},
 	{Label: "GitHub host", Prompt: "Where do you use GitHub?", Answer: "GitHub.com", GitHub: true},
 	{Label: "GitHub protocol", Prompt: "What is your preferred protocol for Git operations on this host?", Answer: "HTTPS", GitHub: true},
 	{Label: "GitHub Git credentials", Prompt: "Authenticate Git with your GitHub credentials?", Answer: "yes", GitHub: true},
 	{Label: "GitHub authentication", Prompt: "How would you like to authenticate GitHub CLI?", Answer: "Login with a web browser", GitHub: true},
 	{Label: "GitHub device code", Prompt: "First copy your one-time code", Answer: "open https://github.com/login/device and enter the one-time device code", GitHub: true},
+	{Label: "GitHub browser", Prompt: "Press Enter to open", Answer: "press Enter; if no browser opens, open https://github.com/login/device on any device yourself", GitHub: true},
 	LoginDeadlineStep,
 }
 
