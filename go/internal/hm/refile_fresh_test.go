@@ -347,3 +347,27 @@ func TestRefileFreshRetrySkipsEarlierAttemptPR(t *testing.T) {
 		t.Errorf("the fresh run adopted the old branch's PR %q", run.PRURL)
 	}
 }
+
+// A start refused after the switch to fresh dropped the old PR link: the next start is still fresh, not the old branch.
+func TestRefileFreshDecisionSurvivesRefusedStart(t *testing.T) {
+	r, s, f, _ := freshCase(t, "clean")
+	id := refileOf1(t, s)
+	url := openPRof(1, "factory/t-0001").URL
+	if _, err := s.db.Exec(`UPDATE tasks SET branch='factory/t-0001', pr_url=? WHERE id=?`, url, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range f.prs {
+		p.State = "CLOSED"
+	}
+	want := "factory/" + strings.ToLower(id)
+	if got := startFor(t, r, s, id); got != want {
+		t.Fatalf("closed PR: started on %q", got)
+	}
+	// the run was never saved: the task still names the old branch, now without its PR
+	if _, err := s.db.Exec(`UPDATE tasks SET branch='factory/t-0001', pr_url='' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := startFor(t, r, s, id); got != want {
+		t.Errorf("after a refused start: started on %q, want %q", got, want)
+	}
+}

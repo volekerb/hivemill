@@ -168,8 +168,8 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
 			return "", err
 		}
-		if r.needsFreshBranch(t, branch, url) {
-			return "", nil
+		if fresh, err := r.needsFreshBranch(t, branch, url); err != nil || fresh {
+			return "", err
 		}
 		return branch, nil
 	}
@@ -183,7 +183,7 @@ const FreshBranchKey = "refile_fresh:"
 // needsFreshBranch says that the re-file t must not continue the old branch (and PR): the planner asked for a fresh
 // one, a commit of the old branch is refused by the public-text guard (removing it needs a force-push, which no worker
 // may do), or its PR was closed by a person. The old branch is never changed: the re-file reads files from it.
-func (r *Runner) needsFreshBranch(t *Task, branch, url string) bool {
+func (r *Runner) needsFreshBranch(t *Task, branch, url string) (bool, error) {
 	fresh := r.Store.Meta(FreshBranchKey+t.ID) != ""
 	if !fresh && url != "" {
 		// a close the runner made itself (a split) is continued and reopened; one that cannot be read is not a person's,
@@ -200,10 +200,14 @@ func (r *Runner) needsFreshBranch(t *Task, branch, url string) bool {
 	if !fresh {
 		fresh = r.branchFlagged(t, branch)
 	}
-	if fresh {
-		_ = r.Store.SetMeta(freshSourceKey+t.ID, branch)
+	if !fresh {
+		return false, nil
 	}
-	return fresh
+	// the decision is kept: a start refused after the switch drops the old PR link, which the next check would need
+	if err := r.Store.SetMeta(FreshBranchKey+t.ID, "1"); err != nil {
+		return false, err
+	}
+	return true, r.Store.SetMeta(freshSourceKey+t.ID, branch)
 }
 
 // freshSourceKey + task: the old branch a re-file that started on its own branch reads from.
@@ -240,8 +244,17 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
 		ok, err := r.continuable(t, t.Branch, t.PRURL)
-		if err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
+		if err != nil {
 			return t.Branch, err
+		}
+		if ok {
+			fresh, err := r.needsFreshBranch(t, t.Branch, t.PRURL)
+			if err != nil {
+				return "", err
+			}
+			if !fresh {
+				return t.Branch, nil
+			}
 		}
 		if ok { // off the continued branch: its PR is not the fresh run's, which adoptPR would refuse
 			if err := r.Store.TaskPR(t.ID, "", ""); err != nil {
