@@ -16,7 +16,7 @@
 //	hivemill report [--json]       scoreboard
 //	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
-//	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module (--all: todo and draft tasks)
+//	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module, at most spec_max_criteria criteria, manual: ones not outnumbering the rest (--all: todo and draft tasks)
 //	hivemill task add|list|show|update|cancel   file and change tasks (add and update refuse criteria that fail the spec gate; --draft)
 //	hivemill upstream add|status      file and follow a factory task on the factory runner over ssh (config upstream, upstream_goal)
 //	hivemill upstream serve           the command= of an upstream ssh key: runs only what upstream add|status sends

@@ -608,7 +608,7 @@ func TestTaskRefileDependsOnGoalOfCancelled(t *testing.T) {
 
 func TestLintReportRejectsUnrunnableTestProof(t *testing.T) {
 	var b strings.Builder
-	probs := lintReport(&b, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
+	probs := lintReport(&b, func(k string) string { return hm.Defaults[k] }, "T-1", "spec", "1. x - test:TestHeavyWrapperAllowsBuilds", t.TempDir())
 	if len(probs) != 1 || !strings.Contains(b.String(), "spec gate FAIL") ||
 		!strings.Contains(probs[0], "-run TestHeavyWrapperAllowsBuilds -count=1") {
 		t.Fatalf("%v\n%s", probs, b.String())
