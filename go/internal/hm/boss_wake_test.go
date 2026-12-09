@@ -204,6 +204,16 @@ func TestBossWakeIdleOnly(t *testing.T) {
 	if BossInputEmpty("──────────────────\n❯ line one\n  line two\n──────────────────\n") {
 		t.Error("a two-line draft reads as empty")
 	}
+	labeled := "────────────────────────────── boss ─\n❯\u00a0\n──────────────────────────────────────\n  Opus  boss\n"
+	if !BossInputEmpty(labeled) {
+		t.Error("an empty input line under a rule labeled with the session name is not empty")
+	}
+	if BossInputEmpty(strings.Replace(labeled, "❯\u00a0", "❯ approve 12", 1)) {
+		t.Error("a draft under a labeled rule reads as empty")
+	}
+	if isRule("── a ── b ──────────────") || isRule("boss ──────────────") || isRule("──────────── "+strings.Repeat("x", 41)+" ─") {
+		t.Error("a line with two labels, a leading label or a long label reads as a rule")
+	}
 }
 
 func TestBossWakeOffSwitch(t *testing.T) {
