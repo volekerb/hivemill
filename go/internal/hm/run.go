@@ -824,7 +824,7 @@ func (r *Runner) mergedNoRound(run *Run) bool {
 		return false
 	}
 	pr, err := r.prView(run)
-	if err != nil || pr.State != "MERGED" {
+	if err != nil || pr.State != "MERGED" || (run.Head != "" && pr.HeadRefOid != run.Head) { // a newer local head is not on main
 		return false
 	}
 	run.Unattended = false
