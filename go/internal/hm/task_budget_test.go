@@ -20,6 +20,10 @@ func spentTasks(t *testing.T) (*Runner, *SQLite) {
 	if err := s.SetCfg("task_budget_usd", "18"); err != nil {
 		t.Fatal(err)
 	}
+	// these tests are about the hard limit and the override; the retry headroom is tested in budget_guard_test.go
+	if err := s.SetCfg("retry_min_headroom_pct", "off"); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(r.Env.UserHome, ".claude", "projects", "fixture")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

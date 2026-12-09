@@ -106,6 +106,7 @@ type Run struct {
 	NotStarted        string `json:",omitempty"` // why no session started (a failed credential check): the run is requeued
 	PriorFail         string `json:",omitempty"` // the failure this run retries, kept for the brief if it does not start
 	Unsent            string `json:",omitempty"` // a resume message no session got: the brief of the run after a NotStarted one carries it
+	BudgetWarnPct     int    `json:",omitempty"` // the highest budget_warn_pct the task session was told of in this run (budgetWarn)
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -496,6 +497,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 		}
 	}
 	if err := checkDailyUsageCfg(key, value); err != nil {
+		return err
+	}
+	if err := checkRiskTierCfg(key, value); err != nil {
 		return err
 	}
 	if err := checkWorkflowCfg(key, value); err != nil {

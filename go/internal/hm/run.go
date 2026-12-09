@@ -337,7 +337,7 @@ func (r *Runner) Start(id string) error {
 	if t.RepoPath == "" || t.GHRepo == "" {
 		return fmt.Errorf("%w: %s: its project has no repo_path or gh_repo", ErrRefused, id)
 	}
-	risky, why := Risk(r.Env.Home, t, nil)
+	risky, why := r.CoderRisk(t, nil)
 	model, effort, err := r.ModelFor(risky)
 	if err != nil {
 		return err
@@ -466,7 +466,7 @@ func (r *Runner) Start(id string) error {
 	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
-	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, map[bool]string{true: ", risk: " + why}[risky], run.Worktree,
+	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, riskNote(risky, why), run.Worktree,
 		machineLabel(pl.Machine))
 	return nil
 }
@@ -490,6 +490,9 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 		return fmt.Errorf("%w: %s: the run of %s works on %s", ErrRefused, run.Task, user, run.Branch)
 	}
 	if err := r.adoptPR(run, t); err != nil { // before the save: a pass must not see the run without its PR
+		return err
+	}
+	if err := r.undoBudgetDraft(run, t); err != nil {
 		return err
 	}
 	return r.Store.PutRun(run)
@@ -717,6 +720,8 @@ func (r *Runner) fail(run *Run, reason string) {
 	run.FailKind = ""
 	if defect != "" {
 		run.FailKind = reasonSpecDefect
+	} else if strings.HasPrefix(reason, "budget: ") {
+		run.FailKind = reasonBudget // the PR sweep keeps its PR (keepBudgetPR)
 	}
 	run.HookStarted, run.OwnerMerge = "", ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")

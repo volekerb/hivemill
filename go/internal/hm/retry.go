@@ -112,6 +112,9 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if why := r.taskBudgetReason(id); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
+	if why := r.retryHeadroomReason(id); why != "" {
+		return "", fmt.Errorf("%w: %s", ErrRefused, why)
+	}
 	reopen := requeue && t.Status == "cancelled"
 	if reopen && r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
 		return "", fmt.Errorf("%w: only the owner may requeue a cancelled task", ErrRefused)
