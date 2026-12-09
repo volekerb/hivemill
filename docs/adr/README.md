@@ -20,3 +20,4 @@ A Proposed ADR becomes Accepted only with the approving message id recorded in i
 | [0008](0008-resource-hygiene.md) | Deterministic resource hygiene: one Go binary (hm-clean) that measures, plans and cleans disk and memory on every Hivemill machine | Proposed | 2026-11-17 |
 | [0010](0010-obs-console-writes.md) | obs console: a writable settings area (one-time link sign-in, CSRF and origin checks, audit, guardrails only tighten) | Proposed | 2026-12-05 |
 | [0009](0009-option-b-runner.md) | Option B runner: one session per task with a Stop-hook gate, a fresh judge and a mechanical merge (Go core `hivemill`) | Accepted | 2026-11-25 |
+| [0011](0011-task-isolation-boundary.md) | Task isolation boundary: namespaces with a broker and an egress proxy on Linux ([S0 audit](../sandbox-s0-audit.md)) | Proposed | 2026-12-08 |
