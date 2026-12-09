@@ -1088,9 +1088,6 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
-	if t, err := r.Store.Task(run.Task); err == nil && run.PRURL == "" {
-		run.PRURL = t.PRURL
-	}
 	if r.mergedNoRound(run) { // merged outside the runner: done, whatever the session wrote
 		return nil
 	}

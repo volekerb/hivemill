@@ -824,7 +824,11 @@ func (r *Runner) mergedNoRound(run *Run) bool {
 		return false
 	}
 	pr, err := r.prView(run)
-	if err != nil || pr.State != "MERGED" || (run.Head != "" && pr.HeadRefOid != run.Head) { // a newer local head is not on main
+	if err != nil || pr.State != "MERGED" || run.Worktree == "" {
+		return false
+	}
+	// a local head the PR does not hold is not on main: it needs its round (an unreadable head ends nothing)
+	if rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || strings.TrimSpace(head) != pr.HeadRefOid {
 		return false
 	}
 	run.Unattended = false
