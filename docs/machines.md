@@ -62,7 +62,8 @@ DB stays on the coordinator. A machine that already has a factory DB there is re
 - **Cleanup.** When a run ends, the worktree is removed once its commits are pushed. A worktree with uncommitted or
   unpushed work is kept, and the runner says so in its log. `hivemill clean` later saves a kept worktree to
   `<its home>/hivemill/state/hivemill/attic` and removes it, once its task has been done, cancelled or failed for
-  `clean_attic_after_d` days.
+  `clean_attic_after_d` days, or `clean_attic_pressure_h` hours while the machine's disk is under pressure (see
+  Disk pressure in [option-b-runner.md](option-b-runner.md)). A reserved task keeps its worktree.
 - **A refused re-add** of a clone machine leaves it in `shared` mode, so it takes no sessions until the command
   succeeds.
 

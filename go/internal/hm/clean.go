@@ -73,6 +73,8 @@ type CleanReport struct {
 	Absent  []string // attic call: worktree names that are not on the machine
 	Disks   []MachineDisk
 	Tmp     []TmpUse // the temp filesystems
+	// Pressure lists the machines whose disk was under pressure when their ended worktrees were weighed.
+	Pressure []DiskPressure `json:",omitempty"`
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
 }
@@ -81,6 +83,28 @@ type CleanReport struct {
 type MachineDisk struct {
 	Machine string `json:"machine"`
 	UsedPct int    `json:"disk_used_pct"` // -1 = unreadable
+}
+
+// DiskPressure is a machine whose disk is under pressure: less than clean_pressure_free_gb free or at least
+// clean_pressure_pct used. Its ended worktrees go to the attic after clean_attic_pressure_h hours.
+type DiskPressure struct {
+	Machine string `json:"machine"`
+	FreeGB  int64  `json:"free_gb"`  // -1 = unreadable
+	UsedPct int    `json:"used_pct"` // -1 = unreadable
+	Why     string `json:"why"`
+	Hours   int    `json:"attic_after_h"`
+}
+
+func (p DiskPressure) String() string {
+	free, used := "unknown", "unknown"
+	if p.FreeGB >= 0 {
+		free = strconv.FormatInt(p.FreeGB, 10)
+	}
+	if p.UsedPct >= 0 {
+		used = strconv.Itoa(p.UsedPct) + "%"
+	}
+	return fmt.Sprintf("disk pressure on %s: %s GB free, %s used (%s): ended worktrees go to the attic after %d hours",
+		p.Machine, free, used, p.Why, p.Hours)
 }
 
 // TmpUse is the use of the filesystem of one temp directory.
@@ -157,6 +181,9 @@ func (c *CleanReport) Print(w io.Writer) {
 	for _, u := range c.Tmp {
 		fmt.Fprintln(w, u)
 	}
+	for _, p := range c.Pressure {
+		fmt.Fprintln(w, p)
+	}
 	freed := "freed"
 	if c.DryRun {
 		freed = "to free"
@@ -176,7 +203,14 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	}
 	defer l.Close()
 	rep := &CleanReport{DryRun: dryRun}
-	if err := r.cleanWorktreeDirs(ctx, rep, now); err != nil {
+	var press *DiskPressure
+	if total, free, err := r.diskUse(r.Env.Home); err == nil && total > 0 {
+		press = r.diskPressure(r.Machine(), int64(min(free, 1<<62)), usedPct(total, free))
+	}
+	if press != nil {
+		rep.Pressure = append(rep.Pressure, *press)
+	}
+	if err := r.cleanWorktreeDirs(ctx, rep, press != nil, now); err != nil {
 		rep.Errors = append(rep.Errors, "worktrees: "+err.Error())
 	}
 	r.expireAttic(rep, now)
@@ -213,7 +247,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	r.recordDiskUsage(rep)
 	_ = r.Store.SetMeta("cleaned", strconv.FormatInt(now.Unix(), 10))
 	data := map[string]any{"gocaches": rep.count(cleanGoCache), "kept": len(rep.Kept), "errors": rep.Errors,
-		"not_cleaned": rep.Skipped, "disks": rep.Disks, "tmp_used": rep.Tmp}
+		"not_cleaned": rep.Skipped, "disks": rep.Disks, "tmp_used": rep.Tmp, "disk_pressure": rep.Pressure}
 	for _, k := range cleanKinds {
 		data[k+"_mb"] = rep.MB(k)
 		if k != cleanGoCache {
@@ -250,7 +284,7 @@ func (r *Runner) keepClean(ctx context.Context) {
 
 var worktreeName = regexp.MustCompile(`^(G-\d+)-(T-\d+)$`)
 
-func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now time.Time) error {
+func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, pressure bool, now time.Time) error {
 	dir, err := filepath.EvalSymlinks(filepath.Join(r.Env.Home, "worktrees"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -275,13 +309,14 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 		if m == nil || !e.IsDir() {
 			continue
 		}
-		r.cleanWorktree(root, filepath.Join(dir, e.Name()), m[1], m[2], rep, now)
+		r.cleanWorktree(root, filepath.Join(dir, e.Name()), m[1], m[2], rep, pressure, now)
 	}
 	return nil
 }
 
-// cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile.
-func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanReport, now time.Time) {
+// cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile. Under
+// disk pressure an ended task keeps it for clean_attic_pressure_h hours at most; a reserved task keeps it always.
+func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanReport, pressure bool, now time.Time) {
 	keep := func(why string) { r.keepWorktree(rep, wt, why) }
 	// the lock of an unfinished task is never taken: its passes must not find it busy
 	if status, _, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
@@ -325,6 +360,11 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	hours := cfgInt(r.Store, "worktree_keep_h")
+	ph, pok := r.pressureHours()
+	pressed := pressure && pok && strings.TrimSpace(r.Store.Cfg("clean_attic_after_d")) != "off"
+	if pressed && ph < hours {
+		hours = ph
+	}
 	since := parseTS(updated)
 	if since.IsZero() {
 		keep("unknown time of the last task change: " + updated)
@@ -334,9 +374,13 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		keep(fmt.Sprintf("%s less than %d hours ago", status, hours))
 		return
 	}
-	aged := r.atticAged(run, updated, now)
+	aged := r.atticAged(run, updated, pressure, now)
 	if failed && !aged {
-		keep("the run failed less than clean_attic_after_d days ago")
+		if pressed {
+			keep("the run failed less than clean_attic_pressure_h hours ago (disk pressure)")
+		} else {
+			keep("the run failed less than clean_attic_after_d days ago")
+		}
 		return
 	}
 	fi, err := os.Lstat(filepath.Join(wt, ".git"))
@@ -1026,9 +1070,9 @@ func failedTask(status string, run *Run) bool {
 	return status == "blocked" && run != nil && run.State == Failed
 }
 
-// atticAged reports whether a finished task ended more than clean_attic_after_d days ago ("off" = never). A task
-// without a run ended at its last change.
-func (r *Runner) atticAged(run *Run, updated string, now time.Time) bool {
+// atticAged reports whether a finished task ended more than clean_attic_after_d days ago ("off" = never), or, on a
+// disk under pressure, more than clean_attic_pressure_h hours ago. A task without a run ended at its last change.
+func (r *Runner) atticAged(run *Run, updated string, pressure bool, now time.Time) bool {
 	if strings.TrimSpace(r.Store.Cfg("clean_attic_after_d")) == "off" {
 		return false
 	}
@@ -1036,7 +1080,72 @@ func (r *Runner) atticAged(run *Run, updated string, now time.Time) bool {
 	if run != nil && run.Ended != "" {
 		ended = parseTS(run.Ended)
 	}
-	return !ended.IsZero() && now.Sub(ended) > time.Duration(cfgInt(r.Store, "clean_attic_after_d"))*24*time.Hour
+	after := time.Duration(cfgInt(r.Store, "clean_attic_after_d")) * 24 * time.Hour
+	if h, ok := r.pressureHours(); pressure && ok {
+		after = min(after, time.Duration(h)*time.Hour)
+	}
+	return !ended.IsZero() && now.Sub(ended) > after
+}
+
+// pressureHours is clean_attic_pressure_h; false when it is off, and then no disk is ever under pressure.
+func (r *Runner) pressureHours() (int, bool) {
+	if strings.TrimSpace(r.Store.Cfg("clean_attic_pressure_h")) == "off" {
+		return 0, false
+	}
+	return max(cfgInt(r.Store, "clean_attic_pressure_h"), 1), true // never sooner than an hour
+}
+
+// failedEnded says whether a task's status and last run make it a failed task aged past the pressure window, read
+// before its lock is taken so a task that failed a moment ago is never locked.
+func (r *Runner) failedEnded(task string, now time.Time) bool {
+	run, err := r.Store.Run(task)
+	status, updated, serr := r.Store.TaskState(task)
+	return err == nil && serr == nil && run != nil && !Active(run.State) && failedTask(status, run) &&
+		r.atticAged(run, updated, true, now)
+}
+
+// diskPressure is the pressure on a machine's disk with free bytes available (-1 = unreadable) and usedPct used
+// (-1 = unreadable), or nil when there is none: less than clean_pressure_free_gb free or at least clean_pressure_pct
+// used ("off" turns either rule off). What cannot be read is no pressure: the longer clean_attic_after_d applies. With
+// clean_attic_after_d off there is no pressure rule either.
+func (r *Runner) diskPressure(machine string, free int64, pct int) *DiskPressure {
+	h, ok := r.pressureHours()
+	if !ok || strings.TrimSpace(r.Store.Cfg("clean_attic_after_d")) == "off" {
+		return nil
+	}
+	var why []string
+	if strings.TrimSpace(r.Store.Cfg("clean_pressure_free_gb")) != "off" {
+		if gb := cfgInt(r.Store, "clean_pressure_free_gb"); free >= 0 && free < int64(gb)<<30 {
+			why = append(why, fmt.Sprintf("below clean_pressure_free_gb %d GB free", gb))
+		}
+	}
+	if strings.TrimSpace(r.Store.Cfg("clean_pressure_pct")) != "off" {
+		if limit := cfgInt(r.Store, "clean_pressure_pct"); pct >= 0 && pct >= limit {
+			why = append(why, fmt.Sprintf("at or above clean_pressure_pct %d%% used", limit))
+		}
+	}
+	if len(why) == 0 {
+		return nil
+	}
+	gb := int64(-1)
+	if free >= 0 {
+		gb = free >> 30
+	}
+	return &DiskPressure{Machine: machine, FreeGB: gb, UsedPct: pct, Why: strings.Join(why, "; "), Hours: h}
+}
+
+// probePressure is the disk pressure on a clone-mode machine, from placement's probe over ssh with a marker that
+// never matches, so it writes nothing there. An unreachable machine is not under pressure.
+func (r *Runner) probePressure(machine string) *DiskPressure {
+	rc, out, _ := r.rsh(machine, "", 30*time.Second, "sh -c "+shlex.Quote(probeScript)+" sh /nonexistent -")
+	if rc != 0 {
+		return nil
+	}
+	p := ParseProbe(out)
+	if p.DiskFreeKB < 0 { // unreadable, or a filesystem of no size (an automount map): no pressure
+		return r.diskPressure(machine, -1, -1)
+	}
+	return r.diskPressure(machine, p.DiskFreeKB<<10, p.DiskPct)
 }
 
 func (r *Runner) atticDir() string { return filepath.Join(r.Env.StateDir(), "attic") }
@@ -1259,7 +1368,7 @@ func (r *Runner) endedTasks(now time.Time) ([]string, error) {
 		if err != nil || (run != nil && Active(run.State)) || r.reservedWork(x[0]) != "" {
 			continue
 		}
-		if x[1] != "blocked" || (failedTask(x[1], run) && r.atticAged(run, x[2], now)) {
+		if x[1] != "blocked" || (failedTask(x[1], run) && r.atticAged(run, x[2], false, now)) {
 			out = append(out, x[0])
 		}
 	}
@@ -1998,7 +2107,11 @@ func (r *Runner) cleanMachines(ctx context.Context, dryRun bool, ended []string,
 				continue
 			}
 			spec.Home = remoteBase(home)
-			r.atticMachine(ctx, m, spec, runs, rep, now)
+			press := r.probePressure(m)
+			if press != nil {
+				rep.Pressure = append(rep.Pressure, *press)
+			}
+			r.atticMachine(ctx, m, spec, runs, rep, press != nil, now)
 		}
 		spec.Gate = r.gateRunning(m)
 		if !clone && spec.Gate == "" { // it shares the caches with this machine
@@ -2054,8 +2167,10 @@ func (c *CleanReport) sizes(machine string, s map[string]int64) {
 }
 
 // atticMachine saves and removes the ended worktrees a clone-mode machine still holds (removeRemoteWorktrees keeps the
-// dirty and unpushed ones). Their task locks are held meanwhile, so no run can start on them.
-func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineSpec, runs []Run, rep *CleanReport, now time.Time) {
+// dirty and unpushed ones). Their task locks are held meanwhile, so no run can start on them. Under disk pressure a
+// failed task's worktree goes after clean_attic_pressure_h hours too, though spec.Ended lists it only after
+// clean_attic_after_d days; a reserved task keeps its worktree always.
+func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineSpec, runs []Run, rep *CleanReport, pressure bool, now time.Time) {
 	var locks []*runnerLock
 	defer func() {
 		for _, l := range locks {
@@ -2066,7 +2181,9 @@ func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineS
 	for _, x := range runs {
 		name := x.Goal + "-" + x.Task
 		under := path.Join(spec.Home, "worktrees", name)
-		if !x.cloned() || x.RemoteGone || x.Machine != machine || x.Worktree != under || !slices.Contains(spec.Ended, x.Task) {
+		if !x.cloned() || x.RemoteGone || x.Machine != machine || x.Worktree != under ||
+			// the lock of an unfinished task is never taken: under pressure only a failed run joins the ended ones
+			(!slices.Contains(spec.Ended, x.Task) && (!pressure || x.State != Failed || !r.failedEnded(x.Task, now))) {
 			continue
 		}
 		l := r.lock(x.Task, false)
@@ -2077,7 +2194,7 @@ func (r *Runner) atticMachine(ctx context.Context, machine string, spec MachineS
 		run, err := r.Store.Run(x.Task)
 		status, updated, serr := r.Store.TaskState(x.Task)
 		if err != nil || serr != nil || run == nil || Active(run.State) || run.RemoteGone || run.Worktree != under || r.reservedWork(x.Task) != "" ||
-			(status != "done" && status != "cancelled" && !failedTask(status, run)) || !r.atticAged(run, updated, now) {
+			(status != "done" && status != "cancelled" && !failedTask(status, run)) || !r.atticAged(run, updated, pressure, now) {
 			continue
 		}
 		spec.Attic = append(spec.Attic, AtticWorktree{Name: name, Base: run.Base})

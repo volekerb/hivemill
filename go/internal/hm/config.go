@@ -94,6 +94,9 @@ var Defaults = map[string]string{
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
+	"clean_pressure_free_gb": "60", // a machine with less free disk than this is under pressure; off = never by free space
+	"clean_pressure_pct":     "85", // a machine at or above this disk use is under pressure; off = never by used share
+	"clean_attic_pressure_h": "2",  // under disk pressure an ended task's worktree goes to the attic after this; off = no pressure rule
 	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
 	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
 	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
