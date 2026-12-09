@@ -40,6 +40,7 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 			answer = a
 		}
 	}
+	conflict := conflictOnlyHold(run.MergeHold) // read before the claim clears the hold
 	if answer == nil || approves(answer.Answer) {
 		return
 	}
@@ -91,15 +92,20 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 		who = fmt.Sprintf("%s (not owner approval)", answer.AnsweredBy)
 	}
 	// An unchanged head keeps its passing gate record: a stop with only the PR text changed is gated on that head
-	// (bodyOnlyGate), as after a judge REJECT. Promised only when the runner can do it.
+	// (bodyOnlyGate), as after a judge REJECT. Promised only when the runner can do it; never on a conflict, whose base
+	// merge is a new head.
 	head, tree, same := "", "", false
-	if pr != nil && run.Worktree != "" && rejudgeable(run, pr.HeadRefOid) {
+	if !conflict && pr != nil && run.Worktree != "" && rejudgeable(run, pr.HeadRefOid) {
 		head = pr.HeadRefOid
 		if tree, same = r.at(run).treeDigest(run.Worktree); same {
 			same = tree == run.LastGate.WorktreeDigest
 		}
 	}
-	text := fmt.Sprintf("%s answered the question about this held run: %s\n\nAct on the requested changes, %s", who, strings.TrimSpace(answer.Answer), pushAndStop)
+	said := fmt.Sprintf("%s answered the question about this held run: %s", who, strings.TrimSpace(answer.Answer))
+	text := said + "\n\nAct on the requested changes, " + pushAndStop
+	if conflict { // held on the merge conflict alone: the answer leads, then the base merge
+		text = mergeMainKickoff(run.Base, said+"\n\nAct on this answer first; where it says nothing else:")
+	}
 	promise := ""
 	if same {
 		promise = ". If the answer only asks for reruns or a new PR title or body, no commit is needed: run the commands, " +
