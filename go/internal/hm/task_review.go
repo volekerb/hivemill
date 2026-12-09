@@ -125,6 +125,7 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 	if err := r.Store.PutRun(run); err != nil {
 		return "", err
 	}
+	_ = r.Store.TaskStatus(id, "in_review", "")
 	_ = r.Log.Emit("task.review", run, Event{Data: map[string]any{"head": run.Head, "problems": rec.Problems, "tier": rec.Tier,
 		"at": time.Now().UTC().Format(time.RFC3339)}})
 	return fmt.Sprintf("%s: review of %s started: gate %d problems; CI and the judge run on the next pass (no worker session, retries unchanged)\n",

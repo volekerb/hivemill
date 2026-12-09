@@ -173,6 +173,9 @@ func TestHeadReviewSingleMergeOrder(t *testing.T) {
 		t.Errorf("the review took the slot: %q", got)
 	}
 	run := mustRun(t, s)
+	if st, _, _ := s.TaskState("T-0001"); st != "in_review" {
+		t.Errorf("task status %q", st)
+	}
 	if run.State != Gated {
 		t.Errorf("state %s: the review only gates, the pass judges and the merge step merges", run.State)
 	}
