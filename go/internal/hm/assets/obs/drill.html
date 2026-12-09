@@ -9,7 +9,7 @@
 </table></div>
 {{end}}
 
-{{if and (eq .Kind "task") .Task}}{{template "task" .}}{{end}}
+{{if and (eq .Kind "task") .Task}}{{if .Investigation}}{{template "investigate" .}}{{else}}{{template "task" .}}{{end}}{{end}}
 
 {{if and (eq .Kind "session") .Session}}{{with .Session}}
 <dl class="kv">
@@ -54,7 +54,7 @@
 <section class="task" aria-label="Task">
 <p class="ttl"><code>{{.Task}}</code> {{if $.TaskTitle}}{{$.TaskTitle}}{{else}}<span class="muted">{{if $.Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
 <p class="state"><b{{if $run.StateClass}} class="{{$run.StateClass}}"{{end}}>{{$run.State}}</b>{{if $run.More}} <span class="more">{{$run.More}}</span>{{end}}</p>
-<p class="act">{{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR {{prNum $.Task.PR}}</a>{{end}}
+<p class="act"><a class="btn" href="{{$.InvestigateQ ""}}">Investigate run</a>{{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR {{prNum $.Task.PR}}</a>{{end}}
 <span>project {{with index $.Crumbs 1}}<a href="{{.Href}}">{{.Label}}</a>{{end}}</span>
 <span>goal {{with index $.Crumbs 2}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $.GoalTitle}} {{$.GoalTitle}}{{end}}</span>
 <span>machine {{.Machine}}</span>{{if .Harness}}<span>harness {{.Harness}}</span>{{end}}</p>
