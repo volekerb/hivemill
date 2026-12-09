@@ -29,7 +29,7 @@ const (
 	Failed    = "failed"
 	Reverted  = "reverted"
 	Cancelled = "cancelled"
-	Held      = "held" // the owner decides (a hard limit, judge HOLD, a tier the runner does not merge); not a failure, counts against max_waiting
+	Held      = "held" // the owner decides (a hard limit, judge HOLD, a tier the runner does not merge); not a failure, counts against max_waiting (but see waiting)
 )
 
 // Active reports whether a run is unfinished and each pass advances it; busy and waiting say which cap it counts against.
@@ -186,9 +186,10 @@ func (r *Runner) ModelFor(risky bool) (string, string, error) {
 func busy(state string) bool { return state == Working || state == Judging }
 
 // waiting reports whether an unfinished run does no work: it waits for CI (gated), for the merge (judged, merging) or
-// for the owner (held). These runs count against max_waiting.
+// for the owner (held). These runs count against max_waiting, except one held only for a gate infrastructure failure:
+// it waits on the machines, and counting it would let broken gate hosts stop dispatch.
 func waiting(x *Run) bool {
-	return (Active(x.State) && !busy(x.State)) || (heldForOwner(x) && !x.Eval)
+	return (Active(x.State) && !busy(x.State)) || (heldForOwner(x) && !x.Eval && !infraHeld(x))
 }
 
 // runCounts is the number of busy and of waiting runs.
