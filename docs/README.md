@@ -61,3 +61,4 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
+- [analysis/flow-2026-12-09.md](analysis/flow-2026-12-09.md): day 3 flow study of the last 24h, compared with days 1 and 2; model-priced estimates.
