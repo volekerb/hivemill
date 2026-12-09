@@ -592,49 +592,57 @@ func lastLines(s string, n int) string {
 // publicText runs the public-text guard over what the branch publishes and over the PR text: owner terms and secrets
 // for a public_text_repos repo, the secret checks alone for any other. A failure names the part that failed.
 func (r *Runner) publicText(repo, wt, base string, pr *PR) (bool, string) {
+	ok, note, _ := r.publicTextAt(repo, wt, base, "HEAD", pr)
+	return ok, note
+}
+
+// publicTextAt is publicText over the commits of base..head in wt. hit says that a check ran and found something (exit 1), as
+// against one that could not run (no terms, no allowlist, no repo list).
+func (r *Runner) publicTextAt(repo, wt, base, head string, pr *PR) (ok bool, note string, hit bool) {
 	public, err := r.publicTextRepo(repo)
 	if err != nil {
-		return false, err.Error()
+		return false, err.Error(), false
 	}
 	scan, args := guard.CISecretsGuardMain, []string(nil)
 	terms, why := r.guardArgs()
 	switch {
 	case public && why != "":
-		return false, why
+		return false, why, false
 	case public:
 		scan, args = guard.CIPublicTextGuardMain, terms
 	case why == "": // private repo: the terms only mask what the note shows
 		args = terms
 	}
-	check := func(what, stdin string, mode ...string) (bool, string) {
+	check := func(what, stdin string, mode ...string) (bool, string, bool) {
 		var out, errb bytes.Buffer
 		rc := scan(append(append([]string{}, args...), mode...), strings.NewReader(stdin), &out, &errb)
 		if rc == 0 {
-			return true, ""
+			return true, "", false
 		}
 		// no hit line (the guard could not decide): name every check that was running
 		part := "secrets"
-		switch owner, secrets := guard.CIHitParts(out.String()); {
+		owner, secrets := guard.CIHitParts(out.String())
+		switch {
 		case owner && secrets, public && !owner && !secrets:
 			part = "owner terms and secrets"
 		case owner:
 			part = "owner terms"
 		}
-		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6))
+		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6)), rc == 1 && (owner || secrets)
 	}
 	allow := filepath.Join(r.Env.Home, "ci", "scrub_allowlist.txt")
-	if ok, note := check("the commits", "", "push", "origin/"+base, "HEAD", "--repo", wt, "--allowlist", allow); !ok {
-		return false, note
+	if ok, note, hit := check("the commits", "", "push", "origin/"+base, head, "--repo", wt, "--allowlist", allow); !ok {
+		return false, note, hit
 	}
 	if pr != nil {
-		if ok, note := check("the PR title/body", pr.Title+"\n"+pr.Body, "text", "-"); !ok {
-			return false, note
+		if ok, note, hit := check("the PR title/body", pr.Title+"\n"+pr.Body, "text", "-"); !ok {
+			return false, note, hit
 		}
 	}
 	if !public {
-		return true, "no secrets (owner terms not checked: the repo is not in public_text_repos)"
+		return true, "no secrets (owner terms not checked: the repo is not in public_text_repos)", false
 	}
-	return true, "no hits"
+	return true, "no hits", false
 }
 
 // guardArgs are the public-text guard's owner-terms arguments; why says that there are no terms, so nothing may pass.
