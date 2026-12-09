@@ -107,13 +107,14 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	os.Unsetenv("GH_REPO")
 	os.Unsetenv("GH_HOST")
 	var argv []string
-	input, updated := "", ""
+	input, updated, ghTitle := "", "", ""
 	switch action {
 	case "create":
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(body) == "" {
 			return "", fmt.Errorf("%w: `hivemill pr create` needs a non-empty --title and a body on stdin (--body - with a heredoc)", ErrUsage)
 		}
-		ghTitle, err := PRTitle(tid, title, t.Title)
+		var err error
+		ghTitle, err = PRTitle(tid, title, t.Title)
 		if err != nil {
 			return "", err
 		}
@@ -150,10 +151,11 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		return "", fmt.Errorf("%w: hivemill pr create --title TITLE --body - | pr ready", ErrUsage)
 	}
 	rc, out, errs := r.Tools.GH(input, argv...)
-	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
-		// a retry in place continues the task's open PR: the push already updated it
+	if rc != 0 && action == "create" && updated == "" && strings.Contains(errs, "already exists") {
+		// a retry in place: the branch already has this task's open PR, so send it the new title and body
 		if url := r.TaskPR(&Task{ID: tid, Branch: branch, GHRepo: repo}); url != "" {
-			return url + " is already open for " + branch + ": the push updated it\n", nil
+			rc, out, errs = r.Tools.GH(input, "pr", "edit", url, "--title", ghTitle, "--body-file", "-")
+			updated = url
 		}
 	}
 	if rc != 0 {
