@@ -117,11 +117,6 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		// the gate's body check, before anything reaches gh: the worker fixes the whole body in one round
-		if probs := BodyProblems(body, r.testsDropped(git, cwd, t.Base)); len(probs) > 0 {
-			return "", fmt.Errorf("%w: pr create refused, the body departs from docs/pr-descriptions.md (nothing was sent to GitHub): %s",
-				ErrRefused, strings.Join(probs, "; "))
-		}
 		public, err := r.publicTextRepo(repo)
 		if err != nil {
 			return "", fmt.Errorf("%w: pr create refused (public text): %v", ErrRefused, err)
@@ -137,6 +132,14 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		input = body
 		if old != "" {
 			input = withNote(body, refileNote(tid, old))
+		}
+		// the gate's body check on the text gh will receive (scrubbed, with any re-file note), before anything is sent:
+		// the worker fixes the whole body in one round
+		if probs := BodyProblems(input, r.testsDropped(git, cwd, t.Base)); len(probs) > 0 {
+			return "", fmt.Errorf("%w: pr create refused, the body departs from docs/pr-descriptions.md (nothing was sent to GitHub): %s",
+				ErrRefused, strings.Join(probs, "; "))
+		}
+		if old != "" {
 			if url, err := r.ownOpenPR(repo, branch); err != nil {
 				return "", err
 			} else if url != "" {
