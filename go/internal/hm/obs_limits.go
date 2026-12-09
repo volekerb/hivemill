@@ -49,7 +49,10 @@ var limitDefs = []struct {
 	defs     []limitDef
 }{
 	{"money", "Money", []limitDef{
-		{"task_budget_usd", "Cost cap per task", "A task whose sessions cost more is stopped and fails.", "$"},
+		{"task_budget_usd", "Cost cap per task", "A task whose coding sessions cost more is stopped and fails. Judge sessions have their own cap.", "$"},
+		{"budget_warn_pct", "Budget warnings", "Parts of the task cap at which the task session is told to push and open its PR, then to wrap up. Each is sent once per run.", "%"},
+		{"retry_min_headroom_pct", "Budget left for a retry", "A task with less of its cap left is not retried until its budget is raised.", "%"},
+		{"judge_budget_usd", "Judge cost cap per task", "When the judge sessions of a task cost this much, no further judge starts and the run is held for you.", "$"},
 		{"project_daily_budget_usd", "Daily cap per project", "No new run in a project that has spent this much today.", "$"},
 		{"weekly_budget_usd", "Weekly cap", "No new run once all projects have spent this much in 7 days.", "$"},
 	}},
@@ -93,7 +96,8 @@ var limitDefs = []struct {
 	}},
 	{"models", "Models", []limitDef{
 		{"model", "Task and judge model", "", ""},
-		{"risk_model", "Model for risky tasks", "A sensitive path in scope, or tier T3.", ""},
+		{"risk_model", "Model for risky tasks", "A sensitive path in scope or in the diff; also the judge of a T3 task.", ""},
+		{"risk_model_tier", "T3 tasks use the risk model for", "judge: only the judge of a T3 task; all: its task session too. A sensitive path always picks it.", ""},
 		{"effort", "Effort", "The effort of every session.", ""},
 		{"planner_model", "Planner model", "", ""},
 		{"planner_effort", "Planner effort", "", ""},
@@ -133,6 +137,8 @@ var limitDefs = []struct {
 		{"task_workflow_agents", "Agents per workflow", "Read-only: changes task delegation capacity; change it in the boss chat.", ""},
 		{"task_goal", "Start task sessions with a goal", "Read-only: changes session behavior; change it in the boss chat.", ""},
 		{"task_goal_turns", "Turns per task goal", "Read-only: changes the task execution limit; change it in the boss chat.", ""},
+		{"spec_max_criteria", "Most criteria per filed task", "A task filed with more is refused and must be split; tasks already filed still run. Read-only: loosening the spec gate is the owner's; change it in the boss chat.", ""},
+		{"spec_manual_rule", "Manual criteria may not outnumber automatic ones", "On: a task filed with more manual: criteria than cmd:/test:/flow: ones is refused and must be split; tasks already filed still run. Read-only: change it in the boss chat.", ""},
 	}},
 }
 

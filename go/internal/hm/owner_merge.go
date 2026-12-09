@@ -167,7 +167,13 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	if run.Eval {
 		return refuse("an eval run is never merged")
 	}
-	ref := heldRef(run)                           // of the stored run: the hold's question was filed under it
+	ref := heldRef(run)                                  // of the stored run: the hold's question was filed under it
+	if run.State == Cancelled && stoppedOwnerHold(run) { // run stop ended the hold: it is held again first
+		if err := r.restoreStoppedHold(run); err != nil {
+			return nil, err
+		}
+		ref = heldRef(run)
+	}
 	if run.State == Failed && heldForOwner(run) { // an older runner failed such a run instead of holding it
 		run.State, run.Outcome, run.MergeHold, run.FailReason = Held, "held for owner", strings.TrimPrefix(run.FailReason, "merge blocked: "), ""
 	}
@@ -234,10 +240,6 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	if err != nil {
 		return err
 	}
-	open, err := s.Asks("open")
-	if err != nil {
-		return err
-	}
 	// a message typed before the hold's question was filed cannot have approved that hold
 	if at, ok := r.latestOwnerSaidAt(); ok {
 		var asked time.Time
@@ -266,6 +268,23 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 			return refuse("the hold (question #%d) is newer than the owner's message; the owner must say it again", id)
 		}
 	}
+	head, verdict, err := r.mergeReady(run, in)
+	if err != nil {
+		return err
+	}
+	if err := r.spendUnchanged(run.Task, said); err != nil {
+		return err
+	}
+	return r.approveByCommand(run, head, verdict, ref, OwnerViaBoss(r.OwnerWords, "approved"), "owner", BossName, ownerViaBoss)
+}
+
+// mergeReady checks a held run against every merge rule an approval cannot lift: the PR is open and mergeable, the gate
+// ran, no handoff waits, the head is the judged one (or only merged the base in), a judge verdict exists and the merge
+// decision, once the hold is approved, is merge. It returns the head and the judge's verdict on the held head.
+func (r *Runner) mergeReady(run *Run, in MergeInput) (head, verdict string, err error) {
+	refuse := func(format string, a ...any) (string, string, error) {
+		return "", "", fmt.Errorf("%w: %s: "+format, append([]any{ErrRefused, run.Task}, a...)...)
+	}
 	if in.PRState != "OPEN" {
 		return refuse("the PR is %s, not open", strings.ToLower(in.PRState))
 	}
@@ -278,7 +297,7 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	if run.Handoff != "" {
 		return refuse("it waits for a handoff; run `hivemill run handoff %s` first", run.Task)
 	}
-	head := in.Head
+	head = in.Head
 	if head != run.JudgeHead {
 		ok, err := r.mainMergeOnly(run, run.JudgeHead, head)
 		if err != nil {
@@ -288,9 +307,9 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 			return refuse("head mismatch: the PR is at %.12s, the held head is %.12s and the new commits are more than a main merge", head, run.JudgeHead)
 		}
 	}
-	verdict, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead)
+	verdict, _, err = r.Store.LaneVerdict(run.Task, run.JudgeHead)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if verdict != "pass" && verdict != "fail" {
 		return refuse("no judge verdict on head %.12s", run.JudgeHead)
@@ -304,7 +323,22 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	if d := Decide(c); d.Action != "merge" {
 		return refuse("not merged: %s", d.Why)
 	}
-	if err := r.spendUnchanged(run.Task, said); err != nil {
+	return head, verdict, nil
+}
+
+// approveByCommand approves a held run that mergeReady passed, as a merge command's answer to its held question: by
+// answers it with answer (recorded via via), and approveHeld moves the run to merging. A passing run held for another
+// reason (a refresh limit) has no question to answer and moves to merging at once.
+func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via, who string) (err error) {
+	refuse := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s: "+format, append([]any{ErrRefused, run.Task}, a...)...)
+	}
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	open, err := s.Asks("open")
+	if err != nil {
 		return err
 	}
 	if head != run.JudgeHead {
@@ -317,7 +351,7 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 	// the hold's question is retired: AddAsk dedupes on its ref, so a later hold would show it or none at all
 	for _, a := range open {
 		if a.Ref == ref {
-			if err := s.CloseAsk(a.ID, "withdrawn", "replaced by the owner's merge command", "runner"); err != nil {
+			if err := s.CloseAsk(a.ID, "withdrawn", "replaced by the merge command of the "+who, "runner"); err != nil {
 				return err
 			}
 		}
@@ -332,7 +366,7 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 		run.TierApproved = head // the command approves the merge: the tier does not ask a second time
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
-		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", "the hold was approved by the "+ownerViaBoss+": "+hold)
+		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", "the hold was approved by the "+who+": "+hold)
 		_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL}})
 		return r.Store.PutRun(run)
 	}
@@ -360,7 +394,7 @@ func (r *Runner) ownerApproves(run *Run, in MergeInput, said, ref string) (err e
 			continue
 		}
 		// not AskClose: this command has already spent the message
-		if err := r.closeAsk(a.ID, true, OwnerViaBoss(r.OwnerWords, "approved"), "owner", BossName); err != nil {
+		if err := r.closeAsk(a.ID, true, answer, by, via); err != nil {
 			return err
 		}
 		r.approveHeld(run, head)

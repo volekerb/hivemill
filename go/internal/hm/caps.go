@@ -289,42 +289,79 @@ func (c Caps) Header(s Store) string {
 		mem, float64(c.MemMin)/1024)
 }
 
-// taskBudgetReason counts every recorded session of the task, including earlier
-// attempts. These are transcript costs at model prices, not an invoice total.
+// taskSpend is the estimated spend of every recorded session of a task, including earlier attempts, split by role:
+// Judge is the judge's (and a reviewer's) sessions, which have their own limit (judge_budget_usd); Coding is every other
+// session, which counts against the task's limit (taskLimit). These are transcript costs at model prices, not an
+// invoice total. err is set when the session history cannot be read.
+type taskSpend struct {
+	Coding, Judge float64
+	err           error
+}
+
+// judgeSession: a session of the review layer, whose cost is not the task's coding spend (report.go splits the same way).
+func judgeSession(role string) bool { return role == "judge" || role == "reviewer" || role == "review" }
+
+func (r *Runner) taskSpendOf(task string) taskSpend {
+	sess, err := r.Store.Sessions(task)
+	if err != nil {
+		return taskSpend{err: err}
+	}
+	ids := make([]string, 0, len(sess))
+	judge := map[string]bool{}
+	for _, s := range sess {
+		ids = append(ids, s.SID)
+		judge[s.SID] = judgeSession(s.Role)
+	}
+	var sp taskSpend
+	for sid, v := range SessionCosts(r.Env.UserHome, ids) {
+		if judge[sid] {
+			sp.Judge += v
+		} else {
+			sp.Coding += v
+		}
+	}
+	return sp
+}
+
+// taskBudgetReason says why the task is over its limit ("" = it is not): its coding sessions across attempts cost
+// more than taskLimit. The judge's sessions do not count here (judgeBudgetReason).
 func (r *Runner) taskBudgetReason(task string) string {
 	limit, own, ok := r.taskLimit(task)
 	if !ok {
 		return ""
 	}
-	sess, err := r.Store.Sessions(task)
-	if err != nil {
-		return "budget: cannot read the task's session history: " + err.Error()
+	return codingBudgetReason(r.taskSpendOf(task), limit, own)
+}
+
+func codingBudgetReason(sp taskSpend, limit float64, own *TaskBudget) string {
+	if sp.err != nil {
+		return "budget: cannot read the task's session history: " + sp.err.Error()
 	}
-	ids := make([]string, 0, len(sess))
-	for _, s := range sess {
-		ids = append(ids, s.SID)
-	}
-	total := 0.0
-	for _, v := range SessionCosts(r.Env.UserHome, ids) {
-		total += v
-	}
-	if total <= limit {
+	if sp.Coding <= limit {
 		return ""
 	}
 	source := "task_budget_usd"
 	if own != nil {
 		source = "the task's own budget"
 	}
-	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over %s $%.2f", total, source, limit)
+	return fmt.Sprintf("budget: task sessions across attempts cost an estimated $%.2f, over %s $%.2f (judge sessions not counted)",
+		sp.Coding, source, limit)
 }
 
 // overBudget stops a task that exceeded its cumulative budget across attempts. The runner checks it on every pass of an
-// active run, so a session is stopped mid-run once the task's spend passes its limit (taskLimit): a run in working has its
-// branch pushed first (the work stays on the branch and its PR), then the session is stopped and the run fails "budget".
-// A run past working is not pushed: its PR holds the head the gate and the judge read.
+// active run, so a session is stopped mid-run once the task's coding spend passes its limit (taskLimit): a run in working
+// has its branch pushed first (the work stays on the branch and its PR), then the session is stopped and the run fails
+// "budget". A run past working is not pushed: its PR holds the head the gate and the judge read. Under the limit, the
+// session is warned once at each budget_warn_pct (budgetWarn).
 func (r *Runner) overBudget(run *Run) bool {
-	why := r.taskBudgetReason(run.Task)
+	limit, own, ok := r.taskLimit(run.Task)
+	if !ok {
+		return false
+	}
+	sp := r.taskSpendOf(run.Task)
+	why := codingBudgetReason(sp, limit, own)
 	if why == "" {
+		r.budgetWarn(run, sp.Coding, limit)
 		return false
 	}
 	if run.State == Working {
