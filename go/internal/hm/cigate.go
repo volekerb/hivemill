@@ -386,15 +386,17 @@ func (r *Runner) RetryGate(id string) error {
 		}
 		return err
 	}
-	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
-		return err
-	}
-	if own {
+	if own { // the run changed: recorded and told before anything else can fail
 		_ = r.Log.Emit("ci_gate.boss_retry", run, Event{Role: BossName, Data: map[string]any{"head": head, "by": BossName, "reason": reason}})
 		alert := fmt.Sprintf("boss retried the gate of %s at %.7s: %s", id, head, reason)
 		_ = r.Store.Event(BossName, "task", id, "boss-gate-retry", alert)
 		// recorded as every own decision of the boss (boss.decision), which also alerts the owner in one line
 		r.bossDecision(run, "gate retry", reason, alert, map[string]any{"task": id, "head": head})
+	}
+	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
+		return err
+	}
+	if own {
 		return nil
 	}
 	data := map[string]any{"head": head, "by": "owner"}
