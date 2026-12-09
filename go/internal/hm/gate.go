@@ -1088,6 +1088,12 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
+	if t, err := r.Store.Task(run.Task); err == nil && run.PRURL == "" {
+		run.PRURL = t.PRURL
+	}
+	if r.mergedNoRound(run) { // merged outside the runner: done, whatever the session wrote
+		return nil
+	}
 	if _, err := r.at(run).read(filepath.Join(run.Worktree, ".hivemill", "findings.json")); err != nil {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
@@ -1113,7 +1119,10 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	rec := r.Gate(run)
-	if rec.Undecided { // neither a pass nor an attempt: the idle watch brings the session back to stop again
+	if rec.merged != nil { // merged while the gate ran: the PR found there may be one the run did not record
+		run.PRURL = rec.PRURL
+	}
+	if rec.Undecided && rec.merged == nil { // neither a pass nor an attempt: the idle watch brings the session back to stop again
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
 		return nil
 	}

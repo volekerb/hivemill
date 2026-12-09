@@ -2,6 +2,7 @@ package hm
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,5 +84,22 @@ func TestGateClosedPRStillBlocks(t *testing.T) {
 	got, _ := s.Run("T-0001")
 	if got.State == Merged || !strings.Contains(out.String(), "the PR is CLOSED") {
 		t.Errorf("state %s out %q", got.State, out.String())
+	}
+}
+
+// A merged PR ends the run even before the session wrote findings; an eval run is never marked merged here.
+func TestMergedPRNoFindingsAndEval(t *testing.T) {
+	r, s, run, _ := mergedPRFixture(t, "MERGED")
+	_ = os.Remove(filepath.Join(run.Worktree, ".hivemill", "findings.json"))
+	if err := r.GateHook(strings.NewReader(`{"session_id":"s-1"}`), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Run("T-0001"); got.State != Merged {
+		t.Errorf("state %s", got.State)
+	}
+	r2, _, run2, _ := mergedPRFixture(t, "MERGED")
+	run2.Eval = true
+	if r2.mergedNoRound(run2) || run2.State == Merged {
+		t.Errorf("eval run ended as merged: %s", run2.State)
 	}
 }
