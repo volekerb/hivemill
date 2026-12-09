@@ -1128,27 +1128,42 @@ func (r *Runner) checkHeld(run *Run) {
 // into the judged one, a hold only the owner settles, a hold of a pass verdict and a compare that fails keep approveHeld.
 // It reports whether the run moved.
 func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
-	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || limitHeld(run) || tierHoldReason(run.MergeHold) {
+	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || head == run.Head || limitHeld(run) || tierHoldReason(run.MergeHold) {
 		return false
 	}
 	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "fail" {
 		return false
 	}
-	if ok, err := r.mainMergeOnly(run, run.JudgeHead, head); ok || err != nil {
+	ok, err := r.mainMergeOnly(run, run.JudgeHead, head)
+	if err != nil {
+		r.printf("%s: cannot compare held head %.12s with the judged %.12s: %v\n", run.Task, head, run.JudgeHead, err)
+	}
+	if ok || err != nil {
 		return false
 	}
-	if s, err := r.sq(); err == nil {
-		ref := heldRef(run)
-		if asks, err := s.Asks("answered"); err == nil {
-			for _, a := range asks {
-				if a.Ref != ref {
-					continue
-				}
-				if res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref); err == nil {
-					if n, _ := res.RowsAffected(); n > 0 {
-						_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the approval"}})
-					}
-				}
+	// the question of the old hold, answered or still open, keeps its text but frees the ref: the new head's hold is asked anew
+	s, err := r.sq()
+	if err != nil {
+		return false
+	}
+	ref := heldRef(run)
+	for _, status := range []string{"answered", "open"} {
+		asks, err := s.Asks(status)
+		if err != nil {
+			r.printf("%s: cannot read the held questions to rejudge head %.12s: %v\n", run.Task, head, err)
+			return false
+		}
+		for _, a := range asks {
+			if a.Ref != ref {
+				continue
+			}
+			res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status=?`, a.ID, a.Ref, status)
+			if err != nil {
+				r.printf("%s: cannot retire question #%d: %v\n", run.Task, a.ID, err)
+				return false // the run moves only once the old question cannot apply to the new head
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the hold"}})
 			}
 		}
 	}
