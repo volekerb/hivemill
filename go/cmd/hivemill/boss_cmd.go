@@ -148,6 +148,23 @@ func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 	return "", true
 }
 
+// bossBudgetHint points a boss whose quoted words do not fit a budget command within its own ceiling at --reason.
+func bossBudgetHint(r *hm.Runner, args []string) string {
+	key, value := "", ""
+	switch {
+	case args[0] == "config" && len(args) == 3 && args[1] == "task_budget_usd":
+		key, value = args[1], args[2]
+	case args[0] == "task" && len(args) == 4 && args[1] == "budget":
+		value = args[3]
+	default:
+		return ""
+	}
+	if r.BossBudgetWhy(key, value) != "" {
+		return ""
+	}
+	return "; or drop --owner-words and give --reason 'WHY': up to boss_budget_max_usd this is your own decision"
+}
+
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
 // task, gate retry of a task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
@@ -297,7 +314,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if need != "" {
 		if why := ownerWordsFit(args, words); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s\n", need, why)
+			fmt.Fprintf(stderr, "hivemill: %s: %s%s\n", need, why, bossBudgetHint(r, args))
 			return 3, nil
 		}
 	}

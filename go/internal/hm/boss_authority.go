@@ -276,10 +276,10 @@ func (r *Runner) retryRestoreHold(old *Run, note string) (string, error) {
 	}
 	note = strings.TrimSpace(ScrubSecrets(note))
 	if r.isBoss() {
-		alert := fmt.Sprintf("boss restored the stopped hold of %s (#%s at %.7s)", old.Task, path.Base(old.PRURL), old.JudgeHead)
-		if note != "" {
-			alert += ": " + note
+		if note == "" {
+			note = "restore the stopped hold"
 		}
+		alert := fmt.Sprintf("boss restored the stopped hold of %s (#%s at %.7s): %s", old.Task, path.Base(old.PRURL), old.JudgeHead, note)
 		r.bossDecision(old, "task retry", note, alert, map[string]any{"task": old.Task, "pr": old.PRURL, "head": old.JudgeHead})
 	}
 	return fmt.Sprintf("%s is held again (%s): run stop had ended its hold; an approval of its held question merges it on the next pass\n",
