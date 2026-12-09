@@ -35,12 +35,19 @@ func (r *Runner) AskAdd(a Ask) (int64, error) {
 		}
 	}
 	a.AskedBy = r.actor()
+	if a.Action != "" && !r.isBoss() {
+		return 0, fmt.Errorf("%w: --action is the boss's: it proposes an owner-only command the owner approves in plain words", ErrRefused)
+	}
 	id, _, err := s.AddAsk(a)
 	if err != nil {
 		return 0, err
 	}
 	// the task goes in data, not task_id: a question is not a run, and the scoreboard makes a row per task_id
-	_ = r.Log.Emit("ask.added", nil, Event{Project: a.Project, Data: map[string]any{"id": id, "by": a.AskedBy, "task": a.Task, "goal": a.Goal}})
+	data := map[string]any{"id": id, "by": a.AskedBy, "task": a.Task, "goal": a.Goal}
+	if args := ActionArgs(a); args != nil {
+		data["action"] = truncate(ActionText(args), 300)
+	}
+	_ = r.Log.Emit("ask.added", nil, Event{Project: a.Project, Data: data})
 	return id, nil
 }
 
@@ -63,7 +70,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 				return err
 			} else if why != "" {
 				// recorded, it would never settle the hold, or settle it on words that did not approve it: refuse it
-				return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q %s: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that",
+				return fmt.Errorf("%w: question #%d is about a T3 hard limit, which only the owner's own approving word settles, and the owner words %q %s: ask the owner to reply \"approve %d\" (or \"hold %d <what to fix>\") and quote that; or propose the merge (`hivemill ask add --action 'merge T'`) and record the owner's plain yes",
 					ErrRefused, id, r.OwnerWords, why, id, id)
 			}
 		}
@@ -216,6 +223,9 @@ func AskLine(a Ask, now time.Time) string {
 		age = now.Sub(at).Round(time.Minute).String()
 	}
 	line := fmt.Sprintf("#%d %s %s by %s, %s ago: %s", a.ID, a.Status, or(scope, "-"), a.AskedBy, age, a.Question)
+	if args := ActionArgs(a); args != nil {
+		line += "\n    proposes: " + ActionText(args)
+	}
 	if a.Status != "open" {
 		line += fmt.Sprintf("\n    %s by %s: %s", a.Status, a.AnsweredBy, a.Answer)
 	}
@@ -263,7 +273,7 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	if len(refs) > 0 {
 		out = append(out, OwnerAlert{Kind: "hivemill-asks",
 			Ref:  truncate(fmt.Sprintf("%d owner question(s) waiting: %s", len(refs), strings.Join(refs, "; ")), 1500),
-			Text: fmt.Sprintf("%d owner question(s) open for over %s (answer with `hivemill ask answer N TEXT`):\n%s", len(refs), maxAge, strings.Join(lines, "\n"))})
+			Text: fmt.Sprintf("%d owner question(s) open for over %s (reply to the boss in plain words):\n%s", len(refs), maxAge, strings.Join(lines, "\n"))})
 	}
 	return out
 }
