@@ -60,6 +60,10 @@ func TestMidRunBudgetStop(t *testing.T) {
 	if err := s.SetCfg("task_budget_usd", fmt.Sprintf("%.2f", before+1)); err != nil {
 		t.Fatal(err)
 	}
+	// the earlier spend is past the budget warnings, which would send to the session (budget_guard_test.go)
+	if err := s.SetCfg("budget_warn_pct", "off"); err != nil {
+		t.Fatal(err)
+	}
 	run.Agent, run.Worktree, run.Branch, run.Round = "zz-test-agent", t.TempDir(), "factory/t-0001", 1
 	run.RoundStart = time.Now().Format(time.RFC3339)
 	putRuns(t, s, run)

@@ -634,6 +634,14 @@ func (r *Runner) sweepPRs() {
 		// a run held for the owner is theirs to decide: only their cancel closes its PR
 		if next := w.landed(id); next != nil && (!heldForOwner(run) || w.status[id] == "cancelled") {
 			why, landedPR = supersededBy(next.PRURL), next.PRURL
+		} else if w.gone(id) && !w.carried(id) && w.status[id] != "cancelled" && budgetFailed(run) {
+			// a budget failure keeps its PR, as a draft with the spend: the work and its review history stay
+			if r.keepBudgetPR(run) {
+				if left--; left == 0 {
+					return
+				}
+			}
+			continue
 		} else if w.gone(id) && !w.carried(id) {
 			if w.status[id] == "cancelled" {
 				why = id + " was cancelled."

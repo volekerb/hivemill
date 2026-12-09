@@ -79,7 +79,8 @@ func stoppedOwnerHold(x *Run) bool {
 }
 
 // Retry sets a failed task back to todo, or restarts a stopped run of a todo task, so the next pass starts it again on
-// its branch and PR. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
+// its branch and PR. A run that run stop ended while it was held for the owner is held again instead (restoreStoppedHold),
+// for the owner, the boss and the planner. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
 // held run, a PR the owner closed, a failed run past retry_max retries, and criteria that fail the spec gate.
 func (r *Runner) Retry(id, note string) (string, error) { return r.retryTask(id, note, false) }
 
@@ -103,7 +104,15 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if t.Kind == KindRelease {
 		return "", fmt.Errorf("%w: %s is a release task; first check for an existing upload, then explicitly use `hivemill task update %s --status todo` if another attempt is safe", ErrRefused, id, id)
 	}
+	// a hold run stop ended comes back as the hold (owner 2026-12-09): no session starts, so no budget or spec check
+	if old, err := r.Store.Run(id); err == nil && old != nil && !requeue && old.State == Cancelled && stoppedOwnerHold(old) &&
+		!old.Eval && !old.RepairPending && t.Status == "todo" && r.mayRestoreHold() {
+		return r.retryRestoreHold(old, note)
+	}
 	if why := r.taskBudgetReason(id); why != "" {
+		return "", fmt.Errorf("%w: %s", ErrRefused, why)
+	}
+	if why := r.retryHeadroomReason(id); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	reopen := requeue && t.Status == "cancelled"
