@@ -334,7 +334,7 @@ func (r *Runner) Start(id string) error {
 	if t.RepoPath == "" || t.GHRepo == "" {
 		return fmt.Errorf("%w: %s: its project has no repo_path or gh_repo", ErrRefused, id)
 	}
-	risky, why := Risk(r.Env.Home, t, nil)
+	risky, why := r.CoderRisk(t, nil)
 	model, effort, err := r.ModelFor(risky)
 	if err != nil {
 		return err
@@ -463,7 +463,7 @@ func (r *Runner) Start(id string) error {
 	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
-	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, map[bool]string{true: ", risk: " + why}[risky], run.Worktree,
+	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, riskNote(risky, why), run.Worktree,
 		machineLabel(pl.Machine))
 	return nil
 }
