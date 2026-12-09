@@ -233,7 +233,7 @@ func (s *obsServer) agentSettings(signed bool, entered, errs map[string]string) 
 			Src: s.cfgSource(key), Link: "#f-" + key, LinkText: "Change it under Worker"}
 	}
 	roles := []agentRole{
-		{ID: "boss", Name: "Boss", Purpose: "Your chat with the factory. Only you type into it; the daemon never wakes it.", Session: true,
+		{ID: "boss", Name: "Boss", Purpose: "Your chat with the factory. You type into it; the daemon only wakes it with a note on new asks and held runs.", Session: true,
 			Rows: []setRow{s.agentRow("boss_model", "", signed, models, entered, errs), s.agentRow("boss_effort", "", signed, models, entered, errs)},
 			Conc: "1 session", ConcHelp: "One chat, started and stopped by you.", ConcSrc: srcDefault},
 		{ID: "planner", Name: "Planner", Purpose: "Keeps each project's ready queue full and turns failures into a next step. It never writes code.", Session: true,
@@ -465,7 +465,7 @@ func (s *obsServer) postAgentSession(w http.ResponseWriter, req *http.Request, s
 		} else {
 			model, effort = s.r.Store.Cfg("boss_model"), s.r.Store.Cfg("boss_effort")
 			what = fmt.Sprintf("The boss chat starts with %s at %s effort, resuming its last session when there is one. "+
-				"It waits for you to type in its Herdr tab; the daemon never wakes or types into it.", model, effort)
+				"It waits for you to type in its Herdr tab; the daemon only types a short note there on new asks and held runs (boss_wake).", model, effort)
 		}
 		name := map[string]string{PlannerName: "planner", BossName: "boss chat"}[who]
 		cv := &consoleView{Tab: "agents", Signed: true, CSRF: csrfToken(sess), Confirm: &setConfirm{Action: "/settings/agents/session",
