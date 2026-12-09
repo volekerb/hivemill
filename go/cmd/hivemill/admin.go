@@ -1104,6 +1104,20 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				return fail(stderr, fmt.Errorf("%w: %s would be %s with criteria that fail the spec gate", hm.ErrRefused, id, newStatus))
 			}
 		}
+		if accChanged && r.OwnerWords == "" && r.IsBoss() {
+			// a task with a run: the boss's own amendment of manual: criteria (the CLI gate let it through on --reason)
+			if run, err := s.Run(id); err != nil || run != nil {
+				if len(set) != 1 {
+					return fail(stderr, fmt.Errorf("%w: %s: the boss's own amendment changes only --acceptance: nothing else rides along", hm.ErrRefused, id))
+				}
+				if err := r.BossAmendAcceptance(id, t.Acceptance, newAcc); err != nil {
+					return fail(stderr, err)
+				}
+				fmt.Fprintf(stdout, "%s: manual criteria amended; now send the run back so the gate reruns every criterion on the new head "+
+					"(`hivemill task retry %s --note '...'` for a failed run, or answer its hold with what to fix)\n", id, id)
+				return 0
+			}
+		}
 		if err := s.UpdateTask(id, set); err != nil {
 			return fail(stderr, err)
 		}
