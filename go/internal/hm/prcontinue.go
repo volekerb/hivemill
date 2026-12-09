@@ -396,7 +396,8 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 			return err
 		}
 		if !ownedContinuationPR(pr, run.Repo, run.Branch) {
-			if old == "" && pr.HeadRefName != "" && pr.HeadRefName != run.Branch {
+			_, source := r.freshSource(run)
+			if old == "" && source != "" && ownedContinuationPR(pr, run.Repo, source) {
 				continue // an earlier attempt's PR on a branch this run left for a fresh one
 			}
 			return fmt.Errorf("%w: PR ownership does not match the continued branch", ErrRefused)

@@ -371,3 +371,29 @@ func TestRefileFreshDecisionSurvivesRefusedStart(t *testing.T) {
 		t.Errorf("after a refused start: started on %q, want %q", got, want)
 	}
 }
+
+// A fresh retry may ignore only its recorded, same-repository source PR.
+func TestFreshRetryRejectsUnrelatedPR(t *testing.T) {
+	for _, source := range []string{"", "factory/t-9999"} {
+		t.Run("source="+source, func(t *testing.T) {
+			r, s, _, _ := freshCase(t, "clean")
+			id := refileOf1(t, s)
+			url := openPRof(1, "factory/t-0001").URL
+			putRuns(t, s, endedRun(id, Cancelled, url, time.Hour))
+			if err := s.SetMeta(prClosedKey+url, "event:transition-1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetMeta(freshSourceKey+id, source); err != nil {
+				t.Fatal(err)
+			}
+			run := &Run{Task: id, Repo: "zz-test/www", Branch: "factory/" + strings.ToLower(id)}
+			x, err := s.Task(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.adoptPR(run, x); err == nil || !strings.Contains(err.Error(), "ownership") {
+				t.Fatalf("unrelated PR was not refused: %v", err)
+			}
+		})
+	}
+}
