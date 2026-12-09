@@ -68,7 +68,7 @@ Notes:
 ## Retries by day
 
 Two views, because `report` carries no dates. First, the 152 of 197 merged tasks that could be dated from a `T-nnnn:`
-commit on `origin/main`, by merge day. Second, the `waste` churn findings by the day they began. No merged task was
+commit on `origin/main`, by merge day. Second, the `waste` churn findings by the day they began. These counts cover the 152 dated tasks only, so they do not sum to the cohort totals (for example 93 gate blocks here, 127 for all merged tasks). No merged task was
 dated on 11-28 to 11-30, 12-03 to 12-05 or 12-09.
 
 | Day | Merged (dated) | Gate blocks | CI red rounds | Judge past first | Task retries | Est. $ |
@@ -133,13 +133,13 @@ Of the 15, 2 merged. The 15 together cost $144.22 (sum of the column).
 - **Failed proofs and spec defects are the largest named gate cause.** 41 tasks ended on a spec defect or a proof the
   factory re-ran and failed (153 gate blocks; the row mixes both). Across the whole cohort there were 219 proof
   re-run failures. T-2136 alone blocked 17 times and T-2104 blocked 10 times before a
-  budget stop. Whether the proof or the worker was at fault is not in the data.
+  budget stop (T-2104 is counted in the budget row, not in the 41). Whether the proof or the worker was at fault is not in the data.
 - **Spec defects are named outright in policy stops.** T-2346 (a criterion that exits 1 under `pipefail` in the passing
   case), T-2293 and T-2294 (spec conflict, 12-07 flow cohort) and T-2357 (gate blocked 3 times in round 3) stopped for
   a defect in the spec, not in the work.
 - **Gate infrastructure fails tasks that did nothing wrong.** T-1965, T-1972 and T-2073 each blocked 11 times on
   `ci/affected.py` failing a test outside their change, then failed; $1.65 to $2.64 each.
-- **Idle sessions are the biggest count of failures with a recorded cause.** 53 tasks failed as "stalled: idle without a passing gate after a
+- **Idle sessions are the biggest named failure inside the 77-task worker error row.** 53 of those tasks failed as "stalled: idle without a passing gate after a
   nudge" ($78.98), mostly on 11-26 and 11-27 (T-1910, T-1907, T-1908, T-1915 on 11-26; T-2068, T-2138 on 11-27).
 - **Budget and time stops hold the most spend of any recorded cause** (the unattributed "other" row holds more). 40 tasks, $437.48. Many stop just over a cap: T-1956 and T-1963 at
   $5.08 on a $5.00 cap, T-2113 at $12.20 on $12.00. The 12-07 flow study also saw $18 caps hit by T-2282, T-2284 and
