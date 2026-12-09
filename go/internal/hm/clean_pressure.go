@@ -153,8 +153,8 @@ func (r *Runner) dropWorktreeDeps(wt, goal, id string, rep *CleanReport) bool {
 		keep("run: " + err.Error())
 		return false
 	}
-	if run != nil && (Active(run.State) || run.State == Held) {
-		keep("a run of the task is " + run.State)
+	if run != nil && !slices.Contains([]string{Merged, Failed, Reverted, Cancelled, Evaluated}, run.State) {
+		keep("a run of the task is " + run.State) // only an ended run leaves the worktree idle
 		return false
 	}
 	if why := r.reservedWork(id); why != "" {

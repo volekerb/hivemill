@@ -94,6 +94,10 @@ func newCleanFix(t *testing.T) *cleanFix {
 		return rc, strings.Join(keep, "\n")
 	}
 	r.DiskFree = func(string) (uint64, uint64, error) { return 1000 << 30, 900 << 30, nil } // the disk is 10% used, no pressure
+	// a pressure alert only goes to the alert log
+	if err := s.SetCfg("alert_cmd", "true"); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
