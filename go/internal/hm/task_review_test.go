@@ -1,6 +1,8 @@
 package hm
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,7 +20,7 @@ func reviewRunner(t *testing.T, prState string) (*Runner, *SQLite, *int) {
 	g := r.Tools.Git
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		switch args[0] {
-		case "fetch", "checkout":
+		case "fetch", "checkout", "status", "merge-base":
 			return 0, "", ""
 		}
 		return g(repo, args...)
@@ -108,5 +110,65 @@ func TestTaskReviewKeepsRetryCount(t *testing.T) {
 	r.judged(run)
 	if run.State != Merging {
 		t.Errorf("state %s", run.State)
+	}
+}
+
+func TestTaskReviewPreservesUnfinishedWork(t *testing.T) {
+	for _, mode := range []string{"tracked", "untracked", "unreadable", "local commits"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s, _ := reviewRunner(t, "OPEN")
+			git := r.Tools.Git
+			mutated := false
+			r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+				if args[0] == "status" {
+					switch mode {
+					case "tracked":
+						return 0, " M source.go", ""
+					case "untracked":
+						return 0, "?? notes.txt", ""
+					case "unreadable":
+						return 1, "", "unavailable"
+					}
+				}
+				if args[0] == "merge-base" && mode == "local commits" {
+					return 1, "", ""
+				}
+				if args[0] == "checkout" {
+					mutated = true
+				}
+				return git(dir, args...)
+			}
+			if _, err := r.TaskReview("T-0001", reviewHead); err == nil {
+				t.Fatal("unsafe review accepted")
+			}
+			if mutated || mustRun(t, s).State != Failed {
+				t.Fatal("refusal changed worktree or run")
+			}
+		})
+	}
+}
+
+func TestTaskReviewArchivesPriorEvidence(t *testing.T) {
+	r, s, _ := reviewRunner(t, "OPEN")
+	run := mustRun(t, s)
+	old := filepath.Join(run.Worktree, ".hivemill")
+	if err := os.MkdirAll(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "evidence.json"), []byte("prior evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TaskReview("T-0001", reviewHead); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join(r.Env.StateDir(), "runs", "T-0001", "review-artifacts-*", ".hivemill", "evidence.json"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("archive %v: %v", paths, err)
+	}
+	if data, err := os.ReadFile(paths[0]); err != nil || string(data) != "prior evidence" {
+		t.Fatalf("lost evidence: %q %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(old, "evidence.json")); !os.IsNotExist(err) {
+		t.Fatal("prior evidence reused by new gate")
 	}
 }
