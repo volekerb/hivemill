@@ -151,7 +151,7 @@ func (r *Runner) SetTaskBudget(task string, usd float64) error {
 		return fmt.Errorf("%w: a task budget needs --owner-words 'EXACT WORDS' of the owner's decision", ErrRefused)
 	}
 	said := ""
-	if by != "owner" {
+	if by != "owner" && r.OwnerApproved == nil { // a plain approval of the proposal was bound and is spent by its answer
 		var why string
 		if said, why = r.TaskBudgetWords(task, usd); why != "" {
 			return fmt.Errorf("%w: task budget %s: %s", ErrRefused, task, why)
