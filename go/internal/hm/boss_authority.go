@@ -18,13 +18,20 @@ import (
 //   - set task_budget_usd, or one task's budget, up to boss_budget_max_usd (lowering task_budget_usd is always allowed);
 //   - bring back a held run that `run stop` ended (`hivemill task retry T`), which the owner and the planner may too.
 //
+// And (owner 2026-12-09, a second decision) with --reason (boss_decisions.go):
+//   - reserve a task for an outside owner to finish by hand, and give it back (`task update T --reserve|--unreserve`);
+//   - amend a `manual:` criterion of a task with a run to accept equivalent evidence (`task update T --acceptance`):
+//     never an automatic criterion, never adding or removing one;
+//   - add required checks to a project (`project checks P`): the new list keeps every current check; removing or
+//     replacing checks and `project gate` stay the owner's.
+//
 // Each decision is recorded by=boss with its reason (event boss.decision) and told to the owner in one alert line: the
 // owner is informed, not asked. Everything else stays the owner's: public releases, resume after a halt, the weekly
 // usage halt keys and every other reserved key (boss_budget_max_usd among them), guard and deny rules, credentials and
 // new recurring cost.
 
 func init() {
-	Defaults["boss_budget_max_usd"] = "30" // the highest task budget the boss sets on its own; above it the owner's words
+	Defaults["boss_budget_max_usd"] = "40" // the highest task budget the boss sets on its own; above it the owner's words
 }
 
 // viaBossDecision marks an answer the boss recorded as its own decision (closeAskAt): the decision alerts by itself.
@@ -115,6 +122,8 @@ func (r *Runner) bossDecision(run *Run, command, reason, alert string, data map[
 	ref := ""
 	if t, ok := data["task"].(string); ok {
 		e.TaskID, ref = t, t
+	} else if p, ok := data["project"].(string); ok {
+		e.Project, ref = p, p
 	} else if k, ok := data["key"].(string); ok {
 		ref = k
 	}
