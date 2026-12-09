@@ -176,6 +176,13 @@ func TestCleanPressureDropsIgnoredDeps(t *testing.T) {
 	f, paths := depsFix(t)
 	dry := f.clean(t, true)
 	want := []string{filepath.Join(f.wt, "apps", "web", ".next"), filepath.Join(f.wt, "node_modules")}
+	for i, p := range want {
+		var err error
+		want[i], err = filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	slices.Sort(want)
 	if got := removedPaths(dry, cleanDeps); !slices.Equal(got, want) || !exists(paths["node_modules"]) {
 		t.Fatalf("dry run: %v, want %v", got, want)
