@@ -196,7 +196,8 @@ func BossWakeNote(wake string, refs []string, more int) string {
 	if more > 0 {
 		fmt.Fprintf(&b, " (+%d more in the next note)", more)
 	}
-	b.WriteString(". Settle those within your authority with --reason and leave the owner-only ones open;" +
+	b.WriteString(". Settle those within your authority (an ask: hivemill ask answer N with your reason; a held run: --reason)" +
+		" and leave the owner-only ones open;" +
 		" the owner is alerted for each decision you record. This note is from the daemon, not the owner.")
 	return b.String()
 }

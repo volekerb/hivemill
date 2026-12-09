@@ -330,7 +330,8 @@ const (
 func (r *Runner) ownerSaid() []ownerSaid {
 	var out []ownerSaid
 	_ = json.Unmarshal([]byte(r.Store.Meta("boss_said")), &out)
-	return out
+	// a prompt that holds a daemon wake note is never owner words, for every reader (quotes, latest message)
+	return slices.DeleteFunc(out, func(x ownerSaid) bool { return ContainsBossWake(x.Text) })
 }
 
 // normWords is the text as a quote is compared: case folded, whitespace collapsed.
