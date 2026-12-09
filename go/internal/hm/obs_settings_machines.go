@@ -359,8 +359,15 @@ func (s *obsServer) settingsMachines(sum *Summary, entered, errs map[string]stri
 	next := withMachine(csv(st.Cfg("session_machines")), "NAME")
 	v.AddCmd = "hivemill machine add NAME --mode clone"
 	v.ListCmd = "hivemill config session_machines " + strings.Join(next, ",")
+	// Every machine this page already renders (this one, the listed and the set-up ones), under each of its names.
 	skip := map[string]bool{me: true, localMachine: true}
-	for _, m := range listed {
+	if raw := csv(st.Cfg("session_machines")); len(raw) > 0 {
+		skip[s.coreName()] = true
+		for _, m := range raw {
+			skip[m] = true
+		}
+	}
+	for _, m := range append(order, listed...) {
 		skip[m] = true
 	}
 	v.Peers = s.peerFactories(skip, s.now())
@@ -598,15 +605,15 @@ func peerSessions(evs []Event) (tasks []peerSession, planner, boss peerRole) {
 	roleState := map[string]string{} // planner/boss -> "live" or "down"
 	for _, e := range evs {
 		for _, who := range []string{PlannerName, BossName} {
-			if e.Role != who && !strings.HasPrefix(e.Event, who+".") {
-				continue
-			}
+			// Only what the session itself or its restart writes moves the state; a wake pass skipping it, or
+			// another actor's `planner done`, says nothing about whether it is live.
 			_, failed := e.Data["error"]
 			switch {
-			case e.Event == who+".lost", e.Event == who+".trust_prompt", e.Event == "session.ended",
-				e.Event == who+".restarted" && failed:
+			case e.Event == who+".lost", e.Event == who+".trust_prompt", e.Event == who+".restarted" && failed,
+				e.Event == "session.ended" && e.Role == who:
 				roleState[who] = "down"
-			default:
+			case e.Event == who+".restarted", e.Event == who+".woken", e.Event == who+".wake_acked",
+				e.Event == "session.started" && e.Role == who:
 				roleState[who] = "live"
 			}
 		}
@@ -619,9 +626,15 @@ func peerSessions(evs []Event) (tasks []peerSession, planner, boss peerRole) {
 			live[e.Session] = open{e.TaskID, e.Role, n}
 		case e.Event == "session.ended" && e.Session != "":
 			delete(live, e.Session)
-		case e.Event == "session.closed" || peerEndEvents[e.Event]:
+		case e.Event == "session.closed" || e.Event == "judge.verdict" || peerEndEvents[e.Event]:
+			role := e.Role
+			if e.Event == "judge.verdict" {
+				role = "judge" // a judge's session is done once it gives its verdict
+			} else if e.Event != "session.closed" {
+				role = ""
+			}
 			for sid, o := range live {
-				if o.task == e.TaskID && (e.Event != "session.closed" || e.Role == "" || o.role == e.Role) {
+				if o.task == e.TaskID && (role == "" || o.role == role) {
 					delete(live, sid)
 				}
 			}
@@ -657,10 +670,14 @@ func peerSessions(evs []Event) (tasks []peerSession, planner, boss peerRole) {
 func (s *obsServer) peerFactories(skip map[string]bool, now time.Time) []peerFactory {
 	dir := s.r.Env.ObsDir()
 	dirs, _ := os.ReadDir(dir)
-	var out []peerFactory
-	seen := map[string]bool{}
+	type pull struct {
+		p      peerFactory
+		pulled time.Time
+	}
+	best := map[string]pull{}
+	var names []string
 	for _, d := range dirs {
-		if !d.IsDir() || !labelRe.MatchString(d.Name()) {
+		if !d.IsDir() || !labelRe.MatchString(d.Name()) || skip[d.Name()] {
 			continue
 		}
 		src := ObsSource{Label: d.Name(), Path: filepath.Join(dir, d.Name(), "events.jsonl")}
@@ -673,13 +690,19 @@ func (s *obsServer) peerFactories(skip map[string]bool, now time.Time) []peerFac
 		if err == nil && len(machines) == 1 && machines[0] != "" {
 			name = machines[0]
 		}
-		if skip[name] || skip[d.Name()] || seen[name] {
+		if skip[name] {
 			continue
 		}
-		seen[name] = true
-		p := peerFactory{ID: "peer-" + strconv.Itoa(len(out)), Name: name}
+		p := peerFactory{Name: name}
 		age, old := obsFreshness(meta.Pulled, now)
 		p.Pulled = age
+		newest := ""
+		for _, e := range evs {
+			if parseTS(e.TS).After(parseTS(newest)) {
+				newest = e.TS
+			}
+		}
+		quiet, silent := obsFreshness(newest, now)
 		_, statErr := os.Stat(src.Path)
 		switch {
 		case statErr != nil || err != nil:
@@ -691,9 +714,27 @@ func (s *obsServer) peerFactories(skip map[string]bool, now time.Time) []peerFac
 			p.Stale = "no recent pull: no pull time recorded"
 		case old:
 			p.Stale = "no recent pull, last " + pullMinutes(meta.Pulled, now) + " ago"
+		case quiet == "":
+			p.Stale = "no event in the pulled log"
+		case silent:
+			// A fresh pull of a runner that stopped writing: its last open sessions cannot be vouched for.
+			p.Stale = "no recent event: the newest in the pull is " + pullMinutes(newest, now) + " old"
 		default:
 			p.Tasks, p.Planner, p.Boss = peerSessions(evs)
 		}
+		t := parseTS(meta.Pulled)
+		if prev, ok := best[name]; ok && !t.After(prev.pulled) {
+			continue // the same machine pulled under another label: keep the newest pull
+		} else if !ok {
+			names = append(names, name)
+		}
+		best[name] = pull{p, t}
+	}
+	sort.Strings(names)
+	out := make([]peerFactory, 0, len(names))
+	for i, n := range names {
+		p := best[n].p
+		p.ID = "peer-" + strconv.Itoa(i)
 		out = append(out, p)
 	}
 	return out
