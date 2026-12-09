@@ -55,6 +55,13 @@ type Runner struct {
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
 	// command acts with the owner's authority. OwnerWordsSHA is the sha256 of the prompt it was found in.
 	OwnerWords, OwnerWordsSHA string
+	// BossReason is the boss's --reason of a decision the boss takes on its own, without the owner's words: a merge of a
+	// hold the boss may settle and a task budget up to boss_budget_max_usd (boss_authority.go).
+	BossReason string
+	// OwnerApproved is the owner's plain approval of a proposal (an ask with an action) that BindOwnerApproval bound to
+	// this one command: the command runs with the owner's authority without the command-shaped message checks of the
+	// direct --owner-words path (owner_approval.go). Only AnswerAction sets it, never a flag.
+	OwnerApproved *OwnerApproval
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).
@@ -334,7 +341,7 @@ func (r *Runner) Start(id string) error {
 	if t.RepoPath == "" || t.GHRepo == "" {
 		return fmt.Errorf("%w: %s: its project has no repo_path or gh_repo", ErrRefused, id)
 	}
-	risky, why := Risk(r.Env.Home, t, nil)
+	risky, why := r.CoderRisk(t, nil)
 	model, effort, err := r.ModelFor(risky)
 	if err != nil {
 		return err
@@ -463,7 +470,7 @@ func (r *Runner) Start(id string) error {
 	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
 	}
-	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, map[bool]string{true: ", risk: " + why}[risky], run.Worktree,
+	r.printf("RUN %s: %s (%s, effort %s%s) in %s on %s\n", id, name, model, effort, riskNote(risky, why), run.Worktree,
 		machineLabel(pl.Machine))
 	return nil
 }
@@ -487,6 +494,9 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 		return fmt.Errorf("%w: %s: the run of %s works on %s", ErrRefused, run.Task, user, run.Branch)
 	}
 	if err := r.adoptPR(run, t); err != nil { // before the save: a pass must not see the run without its PR
+		return err
+	}
+	if err := r.undoBudgetDraft(run, t); err != nil {
 		return err
 	}
 	return r.Store.PutRun(run)
@@ -714,6 +724,8 @@ func (r *Runner) fail(run *Run, reason string) {
 	run.FailKind = ""
 	if defect != "" {
 		run.FailKind = reasonSpecDefect
+	} else if strings.HasPrefix(reason, "budget: ") {
+		run.FailKind = reasonBudget // the PR sweep keeps its PR (keepBudgetPR)
 	}
 	run.HookStarted, run.OwnerMerge = "", ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")

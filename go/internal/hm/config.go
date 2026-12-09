@@ -20,7 +20,8 @@ var Defaults = map[string]string{
 	"max_waiting":       "20",                // waiting runs (CI, merge, held for the owner): reached = no new run
 	"projects":          "",                  // project ids a plain `hivemill run` may pick ready tasks from; empty = explicit ids only
 	"model":             "claude-sonnet-5-5", // task session and judge
-	"risk_model":        "claude-opus-5-5",   // when a declared-scope or changed file is a sensitive path, or the task is T3
+	"risk_model":        "claude-opus-5-5",   // when a declared-scope or changed file is a sensitive path; and for the judge of a T3 task
+	"risk_model_tier":   "judge",             // judge: tier T3 alone picks risk_model for the judge only; all: for the task session too
 	"effort":            "medium",            // --effort of every session
 	// dynamic workflows (workflow.go): which task sessions get the owner's request to use the Workflow tool
 	"task_workflows":       "large", // off | large (4+ criteria, 6+ scope paths or T3) | all
@@ -51,7 +52,7 @@ var Defaults = map[string]string{
 	"usage_max_age_s":          "600",  // a usage reading older than this is unknown: dispatch is held (fail closed)
 	"usage_require_5h":         "on",   // on: an empty 5-hour field is unknown and holds dispatch
 	"retry_max":                "2",    // `hivemill task retry` attempts per task after its first run; then the owner decides
-	"task_budget_usd":          "5",    // a run whose sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
+	"task_budget_usd":          "5",    // a run whose coding sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
 	"project_daily_budget_usd": "off",  // per project, sessions started today; reached = no new run in that project
 	"weekly_budget_usd":        "off",  // all runs, sessions started in the last 7 days; reached = no new run
 	"pass_interval_s":          "60",   // `hivemill daemon`: seconds between passes
@@ -93,13 +94,23 @@ var Defaults = map[string]string{
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
-	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
-	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
+	// disk pressure (clean_pressure.go): below clean_pressure_free_gb free or at clean_pressure_pct used on the disk of
+	// the worktrees, ended tasks keep them only clean_pressure_age_h; 0 or off turns a threshold off
+	"clean_pressure_free_gb":   "60",
+	"clean_pressure_pct":       "85",
+	"clean_pressure_age_h":     "2",
+	"clean_pressure_drop_deps": "on", // still under pressure: drop gitignored build dirs of idle (todo, blocked) tasks
+	"go_cache_max_gb":          "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
+	"transcript_keep_d":        "30", // transcripts of runs ended longer ago are gzipped
 	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
 	"proc_reap_grace_s": "10",
 	// PR sweep (prcontinue.go): hours a run that failed on a spec defect keeps its PR open for the planner's in-place retry;
 	// 0 = closed after the usual 30 minutes like any other failure
 	"spec_defect_grace": "72",
+	// budget guards (budget_guard.go), next to task_budget_usd; off = none for each
+	"budget_warn_pct":        "50,75", // % of the task limit at which the task session is told: push and open the PR, then wrap up
+	"retry_min_headroom_pct": "33",    // `task retry` refuses a task with less than this % of its limit left (raise its budget first)
+	"judge_budget_usd":       "6",     // judge sessions of a task cost this much: no further judge, the run is held for the owner
 }
 
 // DefaultKeys returns the config keys, sorted.
