@@ -43,30 +43,33 @@ var Defaults = map[string]string{
 	"auto_revert":         "off",  // on: a runner merge that turns main red is reverted through a PR
 	"t3_auto_merge":       "on",   // a T3 PR with a judge MERGE merges unless a hard limit holds it (merguard.go); off = held
 	// dispatch caps: active runs may finish; only new runs wait
-	"max_day_pct":              "",     // optional daily increase in weekly quota percentage points
-	"day_start_hour":           "8",    // local boundary for max_day_pct
-	"max_five_hour_pct":        "92",   // plan 5-hour usage at or over this (fresh reading) holds new runs
-	"max_seven_day_pct":        "95",   // plan 7-day usage at or over this holds new runs
-	"mem_floor_mb":             "1024", // MemAvailable below this holds new runs
-	"usage_max_age_s":          "600",  // a usage reading older than this is unknown: dispatch is held (fail closed)
-	"usage_require_5h":         "on",   // on: an empty 5-hour field is unknown and holds dispatch
-	"retry_max":                "2",    // `hivemill task retry` attempts per task after its first run; then the owner decides
-	"task_budget_usd":          "5",    // a run whose sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
-	"project_daily_budget_usd": "off",  // per project, sessions started today; reached = no new run in that project
-	"weekly_budget_usd":        "off",  // all runs, sessions started in the last 7 days; reached = no new run
-	"pass_interval_s":          "60",   // `hivemill daemon`: seconds between passes
-	"resume_max":               "3",    // lost sessions relaunched with claude --resume per run, then FAIL "session lost"
-	"run_max_working_min":      "120",  // minutes in working per round; then one resume, branch pushed and FAIL "timed out" 30 later; 0 or off = no limit
-	"health_max_age_s":         "300",  // `hivemill health` fails when the last good pass is older
-	"alert_every_s":            "3600", // at most one dead-man alert per this many seconds
-	"blocker_alert_s":          "1800", // no task could start for this long: one owner alert names the blocking tasks
-	"backup_interval":          "off",  // recurring snapshot schedule (6h, 30m); startup snapshots still run when off
-	"backup_keep":              "7",    // snapshots kept (in backup_dir and in a file:// target)
-	"backup_dir":               "",     // empty = state/hivemill/backups
-	"backup_target":            "",     // file:///path (copy) | s3://bucket/path | sftp://host/path (litestream when installed)
-	"standby_from":             "",     // on the standby: HOST or HOST:DIR of the primary's snapshots (docs/standby.md); empty = no check
-	"standby_check_days":       "30",   // daemon `standby check` of standby_from every this many days; 0 = off
-	"alert_cmd":                "",     // owner alerts: run as sh -c "$alert_cmd" hivemill-alert TITLE TEXT; empty = log, plus a notification on macOS
+	"max_day_pct":              "",      // optional daily increase in weekly quota percentage points
+	"day_start_hour":           "8",     // local boundary for max_day_pct
+	"max_five_hour_pct":        "92",    // plan 5-hour usage at or over this (fresh reading) holds new runs
+	"max_seven_day_pct":        "95",    // plan 7-day usage at or over this holds new runs
+	"mem_floor_mb":             "1024",  // MemAvailable below this holds new runs
+	"usage_max_age_s":          "600",   // a usage reading older than this is unknown: dispatch is held (fail closed)
+	"usage_require_5h":         "on",    // on: an empty 5-hour field is unknown and holds dispatch
+	"retry_max":                "2",     // `hivemill task retry` attempts per task after its first run; then the owner decides
+	"task_budget_usd":          "5",     // a run whose coding sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
+	"budget_warn_pct":          "50,75", // % of the task's limit at which the task session is told: push and open the PR, then wrap up; off = none
+	"retry_min_headroom_pct":   "33",    // `task retry` refuses a task with less than this % of its limit left (raise its budget first); off = none
+	"judge_budget_usd":         "6",     // the judge sessions of a task cost this much: no further judge, the run is held for the owner; off = none
+	"project_daily_budget_usd": "off",   // per project, sessions started today; reached = no new run in that project
+	"weekly_budget_usd":        "off",   // all runs, sessions started in the last 7 days; reached = no new run
+	"pass_interval_s":          "60",    // `hivemill daemon`: seconds between passes
+	"resume_max":               "3",     // lost sessions relaunched with claude --resume per run, then FAIL "session lost"
+	"run_max_working_min":      "120",   // minutes in working per round; then one resume, branch pushed and FAIL "timed out" 30 later; 0 or off = no limit
+	"health_max_age_s":         "300",   // `hivemill health` fails when the last good pass is older
+	"alert_every_s":            "3600",  // at most one dead-man alert per this many seconds
+	"blocker_alert_s":          "1800",  // no task could start for this long: one owner alert names the blocking tasks
+	"backup_interval":          "off",   // recurring snapshot schedule (6h, 30m); startup snapshots still run when off
+	"backup_keep":              "7",     // snapshots kept (in backup_dir and in a file:// target)
+	"backup_dir":               "",      // empty = state/hivemill/backups
+	"backup_target":            "",      // file:///path (copy) | s3://bucket/path | sftp://host/path (litestream when installed)
+	"standby_from":             "",      // on the standby: HOST or HOST:DIR of the primary's snapshots (docs/standby.md); empty = no check
+	"standby_check_days":       "30",    // daemon `standby check` of standby_from every this many days; 0 = off
+	"alert_cmd":                "",      // owner alerts: run as sh -c "$alert_cmd" hivemill-alert TITLE TEXT; empty = log, plus a notification on macOS
 	// upstream filing (upstream.go): a standalone runner's factory tasks are rows on the factory runner
 	"upstream":      "", // TARGET:/FACTORY_HOME of the factory runner, over ssh; empty = none
 	"upstream_goal": "", // the factory runner's goal `upstream add` files under

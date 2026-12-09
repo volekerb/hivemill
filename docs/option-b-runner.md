@@ -125,7 +125,10 @@ For an individual held run, the boss can use `hivemill merge T-NNNN --owner-word
 | `mem_floor_mb` | `1024` | MemAvailable below this holds new runs |
 | `usage_max_age_s` | `600` | a usage reading older than this is unknown and holds new runs |
 | `usage_require_5h` | `on` | an empty 5-hour field is unknown and holds new runs; `off` accepts a plan that reports no 5-hour window |
-| `task_budget_usd` | `5` | a run whose sessions cost more at API prices is stopped and marked FAIL `budget: ...`; `off` = no cap. The owner can raise it for one task (see [Task budget](#task-budget)) |
+| `task_budget_usd` | `5` | a run whose coding sessions cost more at API prices is stopped and marked FAIL `budget: ...`; judge sessions do not count (see `judge_budget_usd`); `off` = no cap. The owner can raise it for one task (see [Task budget](#task-budget)) |
+| `budget_warn_pct` | `50,75` | parts of the task's limit, in percent, at which the working task session is told once per run: at the first to commit, push and open or update its PR, at the later ones to wrap up; `off` = no warnings |
+| `retry_min_headroom_pct` | `33` | `hivemill task retry` refuses a task with less than this percent of its limit left; raising the task's budget restores the headroom; `off` = no check |
+| `judge_budget_usd` | `6` | when the judge sessions of a task (all attempts) cost this much, no further judge starts and the run is held for the owner with a `judge budget: ...` reason; `off` = no cap |
 | `project_daily_budget_usd` | `off` | per project, sessions started today; once reached, no new run in that project and one `budget.reached` event |
 | `weekly_budget_usd` | `off` | all runs, sessions started in the last 7 days; once reached, no new run and one `budget.reached` event |
 | `alert_cmd` | empty | owner alerts run `sh -c "$alert_cmd" hivemill-alert TITLE TEXT` (also `HIVEMILL_ALERT_TITLE`/`_TEXT`); empty = the alert log only, plus a notification on macOS (see Health and alerts) |
@@ -474,7 +477,7 @@ retry counters for the same head; see [judge-ci-gate.md](judge-ci-gate.md).
 
 Owner answers used to approve a held head must belong to questions created during that run, not merely answered during it. A known agent session cannot approve a hold or release by explicitly selecting the actor name `owner`; its answer is attributed to the director instead. Missing or malformed approval timestamps leave the hold intact.
 
-`task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. Admission checks this estimate before launching another session, and active-run checks use the same total. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
+`task_budget_usd` is cumulative for a task across retries and stopped/restarted attempts. It counts the task's coding sessions only: judge sessions have their own cumulative cap, `judge_budget_usd`, checked before each judge starts (past it the run is held for the owner instead of judged again). Admission checks this estimate before launching another session, and active-run checks use the same total. Under the limit, the working session gets one message at each `budget_warn_pct` threshold (saved on the run, so a restart does not repeat it). A run that fails on budget keeps its PR: after the 30-minute drop grace the PR becomes a draft with one comment naming the spend and the limit, and the next run of the task marks it ready again; a cancel still closes it. A retry needs `retry_min_headroom_pct` of the limit left. Raising the configured cap or setting it to `off` retains its existing semantics. Costs are estimates from available session transcripts at model prices, not actual invoiced spend. Missing transcript coverage remains a separate accounting limitation.
 
 ### Task budget
 

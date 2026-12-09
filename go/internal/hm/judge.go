@@ -277,6 +277,12 @@ func (r *Runner) StartJudge(run *Run) error {
 		}
 		return nil
 	}
+	if why := r.judgeBudgetReason(run.Task); why != "" && !run.Eval { // no further judge: the owner decides
+		if run.State != Held {
+			r.judgeBudgetHold(run, why)
+		}
+		return nil
+	}
 	n := len(run.Judges) + 1
 	name := fmt.Sprintf("claude-task-judge-%s-r%d", strings.ToLower(run.Task), n)
 	// A head without a passing record of every required check never reaches the judge. When the head moved after the

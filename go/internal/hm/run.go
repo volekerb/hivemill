@@ -489,6 +489,9 @@ func (r *Runner) saveStarted(run *Run, t *Task) error {
 	if err := r.adoptPR(run, t); err != nil { // before the save: a pass must not see the run without its PR
 		return err
 	}
+	if err := r.undoBudgetDraft(run, t); err != nil {
+		return err
+	}
 	return r.Store.PutRun(run)
 }
 
@@ -714,6 +717,8 @@ func (r *Runner) fail(run *Run, reason string) {
 	run.FailKind = ""
 	if defect != "" {
 		run.FailKind = reasonSpecDefect
+	} else if strings.HasPrefix(reason, "budget: ") {
+		run.FailKind = reasonBudget // the PR sweep keeps its PR (keepBudgetPR)
 	}
 	run.HookStarted, run.OwnerMerge = "", ""
 	_ = r.Store.TaskStatus(run.Task, "blocked", "owner")
