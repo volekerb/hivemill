@@ -621,13 +621,14 @@ func (r *Runner) publicTextAt(repo, wt, base, head string, pr *PR) (ok bool, not
 		}
 		// no hit line (the guard could not decide): name every check that was running
 		part := "secrets"
-		switch owner, secrets := guard.CIHitParts(out.String()); {
+		owner, secrets := guard.CIHitParts(out.String())
+		switch {
 		case owner && secrets, public && !owner && !secrets:
 			part = "owner terms and secrets"
 		case owner:
 			part = "owner terms"
 		}
-		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6)), rc == 1
+		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6)), rc == 1 && (owner || secrets)
 	}
 	allow := filepath.Join(r.Env.Home, "ci", "scrub_allowlist.txt")
 	if ok, note, hit := check("the commits", "", "push", "origin/"+base, head, "--repo", wt, "--allowlist", allow); !ok {

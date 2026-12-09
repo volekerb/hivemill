@@ -877,14 +877,14 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if *fresh && of == "" {
 			return fail(stderr, fmt.Errorf("--fresh-branch needs --refile-of"))
 		}
-		id, err := s.AddTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		var id string
+		if *fresh {
+			id, err = s.AddRefileTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		} else {
+			id, err = s.AddTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		}
 		if err != nil {
 			return fail(stderr, err)
-		}
-		if *fresh {
-			if err := s.SetMeta(hm.FreshBranchKey+id, "1"); err != nil {
-				return fail(stderr, err)
-			}
 		}
 		fmt.Fprint(stdout, strings.Replace(lint.String(), "new task", id, 1))
 		fmt.Fprintf(stdout, "%s %s in %s\n", id, status, strings.ToUpper(*goal))

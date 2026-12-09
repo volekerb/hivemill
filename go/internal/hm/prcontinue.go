@@ -165,7 +165,7 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
 			return "", err
 		}
-		if r.needsFreshBranch(t, branch, url) {
+		if r.needsFreshBranch(t, branch, url, true) {
 			return "", nil
 		}
 		return branch, nil
@@ -180,24 +180,35 @@ const FreshBranchKey = "refile_fresh:"
 // needsFreshBranch says that the re-file t must not continue the old branch (and PR): the planner asked for a fresh
 // one, a commit of the old branch is refused by the public-text guard (removing it needs a force-push, which no worker
 // may do), or its PR was closed by a person. The old branch is never changed: the re-file reads files from it.
-func (r *Runner) needsFreshBranch(t *Task, branch, url string) bool {
-	if r.Store.Meta(FreshBranchKey+t.ID) != "" {
-		return true
-	}
-	if url != "" {
-		if pr, err := PRView(r.Tools, url); err == nil && pr.State == "CLOSED" && !r.closedByUs(url, pr) {
-			return true
+func (r *Runner) needsFreshBranch(t *Task, branch, url string, scan bool) bool {
+	fresh := r.Store.Meta(FreshBranchKey+t.ID) != ""
+	if !fresh && url != "" {
+		// a close the runner made itself (a split) is continued and reopened; one that cannot be read is not a person's
+		if pr, err := PRView(r.Tools, url); err == nil && pr.State == "CLOSED" {
+			own, err := r.verifiedPRClose(url, pr)
+			fresh = err == nil && !own && r.Store.Meta(prClosedKey+url) == ""
 		}
 	}
-	return r.branchFlagged(t, branch)
+	// the commits of a branch already continued were the re-file's own pushes, which the pre-push guard let through
+	if !fresh && scan {
+		fresh = r.branchFlagged(t, branch)
+	}
+	if fresh {
+		_ = r.Store.SetMeta(freshSourceKey+t.ID, branch)
+	}
+	return fresh
 }
+
+// freshSourceKey + task: the old branch a re-file that started on its own branch reads from.
+const freshSourceKey = "refile_fresh_src:"
 
 // branchFlagged runs the public-text guard over the commits of the old branch past the base. A branch that cannot be
 // fetched or a guard that cannot run is not flagged: the guard then still stops the push itself.
 func (r *Runner) branchFlagged(t *Task, branch string) bool {
 	g := r.Tools.Git
 	ref := "refs/remotes/origin/" + branch
-	if rc, _, _ := g(t.RepoPath, "fetch", "-q", "origin", "+refs/heads/"+branch+":"+ref); rc != 0 {
+	base := "refs/remotes/origin/" + t.Base
+	if rc, _, _ := g(t.RepoPath, "fetch", "-q", "origin", "+refs/heads/"+branch+":"+ref, "+refs/heads/"+t.Base+":"+base); rc != 0 {
 		return false
 	}
 	_, _, hit := r.publicTextAt(t.GHRepo, t.RepoPath, t.Base, ref, nil)
@@ -221,7 +232,7 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 		if r.continuesFrom(t.ID, t.Branch) == "" {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
-		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
+		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL, false)) {
 			return t.Branch, err
 		}
 	}
@@ -253,23 +264,14 @@ func freshNote(old, branch string) string {
 		"final file contents you need, never its commits, and never push to it.", strings.ToUpper(old), branch, branch, branch)
 }
 
-// freshSource is the old task and branch a re-file on its own branch reads from; "" = none.
+// freshSource is the old task and branch a re-file that started on its own branch reads from; "" = none.
 func (r *Runner) freshSource(run *Run) (string, string) {
-	if run.Continues != "" {
+	b := r.Store.Meta(freshSourceKey + run.Task)
+	m := factoryBranch.FindStringSubmatch(b)
+	if run.Continues != "" || m == nil || b == run.Branch {
 		return "", ""
 	}
-	for _, o := range r.refileChain(run.Task) {
-		if old, err := r.Store.Task(o); err == nil {
-			b := old.Branch
-			if x, _ := r.Store.Run(o); x != nil && x.Branch != "" {
-				b = x.Branch
-			}
-			if b != "" && b != run.Branch {
-				return o, b
-			}
-		}
-	}
-	return "", ""
+	return strings.ToUpper(m[1]), b
 }
 
 // continuedNote tells the session of a re-filed task where its work goes.
