@@ -103,7 +103,7 @@ func cmdHerdr(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] TEXT | ask list [--all] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
+	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] [--action 'HIVEMILL ARGS'] TEXT | ask list [--all] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -118,15 +118,33 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		task := fs.String("task", "", "the task the question is about")
 		goal := fs.String("goal", "", "the goal the question is about")
 		project := fs.String("project", "", "the project the question is about")
+		action := fs.String("action", "", "the boss's proposal: the owner-only hivemill command the owner's plain approval runs")
 		if fs.Parse(args[1:]) != nil || fs.NArg() == 0 || (*task != "" && !taskRe.MatchString(*task)) || (*goal != "" && !goalRe.MatchString(*goal)) {
 			fmt.Fprintln(stderr, usage)
 			return 2
 		}
-		id, err := r.AskAdd(hm.Ask{Task: strings.ToUpper(*task), Goal: strings.ToUpper(*goal), Project: *project, Question: strings.Join(fs.Args(), " ")})
+		stored := ""
+		if strings.TrimSpace(*action) != "" {
+			if !r.IsBoss() {
+				return fail(stderr, fmt.Errorf("%w: --action is the boss's: it proposes an owner-only command the owner approves in plain words", hm.ErrRefused))
+			}
+			act, err := hm.ParseAction(*action)
+			if err != nil {
+				return fail(stderr, err)
+			}
+			if why := actionWhy(r, act); why != "" {
+				return fail(stderr, fmt.Errorf("%w: --action %s: %s", hm.ErrRefused, hm.ActionText(act), why))
+			}
+			stored = hm.EncodeAction(act)
+		}
+		id, err := r.AskAdd(hm.Ask{Task: strings.ToUpper(*task), Goal: strings.ToUpper(*goal), Project: *project, Question: strings.Join(fs.Args(), " "), Action: stored})
 		if err != nil {
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "question #%d open\n", id)
+		if stored != "" {
+			fmt.Fprintf(stdout, "proposes: %s (runs when the owner approves it in plain words)\n", hm.ActionText(hm.ActionArgs(hm.Ask{Action: stored})))
+		}
 	case "list":
 		fs := newFlags("ask list", stderr)
 		all := fs.Bool("all", false, "answered and withdrawn questions too")
@@ -158,7 +176,17 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, usage)
 			return 2
 		}
-		if err := r.AskClose(id, args[0] == "answer", strings.Join(args[2:], " ")); err != nil {
+		if args[0] == "answer" && r.OwnerWords != "" && r.IsBoss() {
+			// a proposal the owner's plain approval runs (hm.AnswerAction); any other question is answered as before
+			ran, err := r.AnswerAction(id, strings.Join(args[2:], " "), func(act []string) error { return runAction(r, act, stdout, stderr) })
+			if err != nil {
+				return fail(stderr, err)
+			}
+			if ran {
+				fmt.Fprintf(stdout, "question #%d answered: the owner approved it, its command ran\n", id)
+				return 0
+			}
+		} else if err := r.AskClose(id, args[0] == "answer", strings.Join(args[2:], " ")); err != nil {
 			return fail(stderr, err)
 		}
 		fmt.Fprintf(stdout, "question #%d %s\n", id, map[bool]string{true: "answered", false: "withdrawn"}[args[0] == "answer"])
