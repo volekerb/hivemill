@@ -112,8 +112,10 @@ func commandEnv(dir string, env []string, timeout time.Duration, name string, ar
 }
 
 func tests(root string, env, packages []string, out io.Writer) result {
-	args := append([]string{"test", "-json", "-count=1", "-timeout=5m", "-p=2"}, packages...)
-	data, code := commandEnv(filepath.Join(root, "go"), env, 10*time.Minute, "go", args...)
+	// The runner integration package can exceed five minutes on factory hosts.
+	// Keep both limits finite, with time for the other packages and cleanup.
+	args := append([]string{"test", "-json", "-count=1", "-timeout=15m", "-p=2"}, packages...)
+	data, code := commandEnv(filepath.Join(root, "go"), env, 20*time.Minute, "go", args...)
 	r := parse(data, code)
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 4096), 4<<20)
