@@ -442,10 +442,23 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
 	f := gatedOn(t, Merging)
 	f.run.Agent = "claude-task-t-0001"
+	var prompt string
+	hc := f.r.Tools.HC
+	f.r.Tools.HC = func(args ...string) (int, string, string) {
+		if len(args) >= 3 && args[0] == "send" {
+			prompt = args[2]
+		}
+		return hc(args...)
+	}
 	if err := f.r.SetProjectChecks(f.run.Project, []string{"make required-build"}); err != nil {
 		t.Fatal(err)
 	}
 	f.r.Merge(f.run)
+	for _, want := range []string{"/code-review", ".hivemill/findings.json", ".hivemill/evidence.json", "gate runs the required commands", "stopping without findings.json defers the gate"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("resume prompt omits gate handoff requirement %q", want)
+		}
+	}
 	if len(f.merges) != 0 || f.run.State != Working || f.run.LastGate != nil || f.run.JudgeHead != "" {
 		t.Fatalf("missing evidence did not return to a fresh gate: state=%s merges=%v gate=%+v judge=%s", f.run.State, f.merges, f.run.LastGate, f.run.JudgeHead)
 	}
