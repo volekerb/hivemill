@@ -108,7 +108,6 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	os.Unsetenv("GH_HOST")
 	var argv []string
 	input, updated := "", ""
-	var editTitle, editBody string // the checked, scrubbed title and body
 	switch action {
 	case "create":
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(body) == "" {
@@ -129,14 +128,22 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		}
 		// after the check: a body that holds a key block is still refused, not sent redacted
 		ghTitle, body = ScrubSecrets(ghTitle), ScrubSecrets(body)
-		editTitle, editBody = ghTitle, body
 		argv = []string{"pr", "create", "--repo", repo, "--base", t.Base, "--head", branch, "--title", ghTitle, "--body-file", "-"}
 		input = body
 		if old != "" {
 			input = withNote(body, refileNote(tid, old))
-			if url := r.openPR(run); url != "" {
-				argv = []string{"pr", "edit", url, "--title", ghTitle, "--body-file", "-"}
-				updated = url
+		}
+		// the gate's body check on the text gh will receive (scrubbed, with any re-file note), before anything is sent:
+		// the worker fixes the whole body in one round
+		if probs := BodyProblems(input, r.testsDropped(git, cwd, t.Base)); len(probs) > 0 {
+			return "", fmt.Errorf("%w: pr create refused, the body departs from docs/pr-descriptions.md (nothing was sent to GitHub): %s",
+				ErrRefused, strings.Join(probs, "; "))
+		}
+		if old != "" {
+			if url, err := r.ownOpenPR(repo, branch); err != nil {
+				return "", err
+			} else if url != "" {
+				argv, updated = ghEditArgv(url, ghTitle), url
 			}
 		}
 		if updated == "" && keepsDraft(t) {
@@ -153,24 +160,24 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	}
 	rc, out, errs := r.Tools.GH(input, argv...)
 	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
-		// a retry in place continues the task's own open PR: the push already updated the code, and the title and
-		// body may have been fixed since, so rewrite them (a closed or merged PR is never listed, so never edited)
-		// the lookup uses the branch the create just tried, so the edit hits the PR gh named
-		if lrc, lout, _ := r.listOpenPR(repo, branch); lrc == 0 && strings.TrimSpace(lout) != "" {
-			url := strings.TrimSpace(lout)
-			if old != "" {
-				editBody = input // keeps the refile note
-			}
-			erc, _, eerrs := r.Tools.GH(editBody, "pr", "edit", url, "--title", editTitle, "--body-file", "-")
-			if erc != 0 {
-				return "", fmt.Errorf("gh pr edit exited %d: %s", erc, strings.TrimSpace(eerrs))
-			}
-			_ = r.Store.Event(actor, "task", tid, "pr-edit", repo+" "+branch)
-			return url + "\nthe title and body of the open PR for " + branch + " were updated\n", nil
+		// the PR opened since the lookup (or the lookup failed): rewrite its title and body the same way
+		url, lerr := r.ownOpenPR(repo, branch)
+		if lerr != nil {
+			return "", lerr
+		}
+		if url != "" {
+			argv, updated = ghEditArgv(url, PRTitleOf(argv)), url
+			rc, out, errs = r.Tools.GH(input, argv...)
+		} else {
+			return out, fmt.Errorf("gh pr create: a PR for %s exists but could not be found to rewrite its body: %s", branch, strings.TrimSpace(errs))
 		}
 	}
 	if rc != 0 {
-		return out, fmt.Errorf("gh pr %s exited %d: %s", action, rc, strings.TrimSpace(errs))
+		verb := action
+		if updated != "" {
+			verb = "edit"
+		}
+		return out, fmt.Errorf("gh pr %s exited %d: %s", verb, rc, strings.TrimSpace(errs))
 	}
 	eventAction := action
 	if updated != "" {
@@ -178,9 +185,62 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	}
 	_ = r.Store.Event(actor, "task", tid, "pr-"+eventAction, repo+" "+branch)
 	if updated != "" {
+		if action == "create" {
+			return updated + " updated: the title and body of the open PR for " + branch + " were rewritten\n", nil
+		}
 		out = updated // the PR's URL, as `gh pr create` prints it
 	}
 	return out, nil
+}
+
+func ghEditArgv(url, title string) []string {
+	return []string{"pr", "edit", url, "--title", title, "--body-file", "-"}
+}
+
+// PRTitleOf reads the --title value of a gh argv ("" when there is none).
+func PRTitleOf(argv []string) string {
+	for i, a := range argv {
+		if a == "--title" && i+1 < len(argv) {
+			return argv[i+1]
+		}
+	}
+	return ""
+}
+
+// ownOpenPR is the open PR of the task's own branch in its own repo ("" when none). A URL that is not a pull request of
+// repo is refused, so the edit can never reach another repo's PR.
+func (r *Runner) ownOpenPR(repo, branch string) (string, error) {
+	rc, out, _ := r.listOpenPR(repo, branch)
+	url := strings.TrimSpace(out)
+	if rc != 0 || url == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(strings.ToLower(url), strings.ToLower("https://github.com/"+repo+"/pull/")) || strings.ContainsAny(url, " \t\n") {
+		return "", fmt.Errorf("%w: the open PR %q is not a pull request of %s: not editing it", ErrRefused, url, repo)
+	}
+	return url, nil
+}
+
+// testsDropped is the gate's `Tests removed:` input: the branch has fewer tests than its merge base. False when the
+// counts cannot be read.
+func (r *Runner) testsDropped(git func(string, ...string) (int, string, string), cwd, base string) bool {
+	rc, mb, _ := git(cwd, "merge-base", "HEAD", "origin/"+base)
+	mb = strings.TrimSpace(mb)
+	if rc != 0 || !commitRe.MatchString(mb) {
+		return false
+	}
+	count := func(ref string) int {
+		rc, out, _ := git(cwd, "grep", "-h", "-E", testDefRe, ref, "--", "tests")
+		if rc != 0 && rc != 1 {
+			return -1
+		}
+		if out == "" {
+			return 0
+		}
+		return len(strings.Split(out, "\n"))
+	}
+	b, h := count(mb), count("HEAD")
+	return b >= 0 && h >= 0 && h < b
 }
 
 // publicTextRepo: the repo is in public_text_repos. A list that cannot be read or holds a bad entry (stored by

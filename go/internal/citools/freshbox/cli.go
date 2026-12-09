@@ -84,6 +84,11 @@ func Main(ctx context.Context, args []string, input *os.File, terminal, stderr i
 		fmt.Fprintln(stderr, "fresh-box refused:", err)
 		return 2
 	}
+	// The disposable account runs --go-bin later; refuse now, before it exists.
+	if err := CheckGoBinary(h, o.GoBinary); err != nil {
+		fmt.Fprintln(stderr, "fresh-box refused:", err)
+		return 2
+	}
 	if *tokenFile != "" {
 		var raw []byte
 		if *tokenFile == "-" {

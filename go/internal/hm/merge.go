@@ -85,7 +85,7 @@ func Decide(in MergeInput) MergeDecision {
 	case in.StaleGate:
 		return MergeDecision{"resume", staleGateWhy}
 	case in.Mergeable == "CONFLICTING" || (in.Behind && !in.MergeClean):
-		return MergeDecision{"resume", "the branch conflicts with the base branch"}
+		return MergeDecision{"resume", conflictWhy}
 	case in.CI == "red":
 		return MergeDecision{"resume", ciRed}
 	case len(in.Unrerun) > 0:
@@ -422,9 +422,14 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	approved := false
+	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416), up to
+	// conflictRoundsMax times; then the owner decides. An approved held run has no live session here: it is held again,
+	// and an answer resumes it through answerHeld, with its session, worktree and dispatch checks
+	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax &&
+		run.HeldApproval == nil
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
-		if len(limits) > 0 {
+		if len(limits) > 0 && !conflict {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
 			if mergeAllowed {
@@ -481,7 +486,12 @@ func (r *Runner) Merge(run *Run) {
 		}
 		run.Head, run.State, run.OwnerMerge = in.Head, Gated, ""
 	case "resume":
-		run.OwnerMerge = ""                    // new work: the owner's words were for the held head
+		run.OwnerMerge = "" // new work: the owner's words were for the held head
+		if conflict {
+			run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
+			r.resume(run, mergeMainKickoff(run.Base, ""))
+			return
+		}
 		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
@@ -532,6 +542,12 @@ func (r *Runner) Merge(run *Run) {
 		// the approval stays on the old head: the merge decision carries it over once the gate passed on the new one
 		_ = r.Log.Emit("run.refreshed", run, Event{Data: map[string]any{"from": old, "head": run.Head, "pr": run.PRURL, "why": "approved held run"}})
 	case "merge":
+		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
+		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
+		if h := r.refreshHolder(run); h != "" {
+			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
+			return
+		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
 		if in.standing != nil && guarded && len(limits) == 0 {
@@ -650,6 +666,47 @@ func (r *Runner) guardedEvent(run *Run, head string, limits []Limit) {
 		run.Guarded = key
 		_ = r.Log.Emit("merge.guarded", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "limits": list}})
 	}
+}
+
+// conflictWhy is the merge decision's why for a PR that conflicts with its base branch.
+const conflictWhy = "the branch conflicts with the base branch"
+
+// conflictLimit is the T3 hard limit of a PR that conflicts with its base (Check, rule e).
+var conflictLimit = Limit{Rule: "e", Why: "the PR is not mergeable (CONFLICTING)"}
+
+// conflictOnly reports that a merge conflict is the only T3 hard limit: the run goes back to its task session, not to
+// the owner (T-2416). Every other limit, alone or next to the conflict, still holds the run for the owner.
+func conflictOnly(limits []Limit) bool { return len(limits) == 1 && limits[0] == conflictLimit }
+
+// conflictRoundsMax bounds the conflict rounds a run is sent back for before a T3 conflict holds for the owner.
+const conflictRoundsMax = 3
+
+// conflictRounds counts the rounds this run was sent back to merge its base in (the History lines of resume).
+func conflictRounds(run *Run) int {
+	n := 0
+	for _, h := range run.History {
+		if strings.HasSuffix(h, ": "+conflictWhy) {
+			n++
+		}
+	}
+	return n
+}
+
+// conflictOnlyHold reports a run held on the merge conflict alone (by an older binary, or past conflictRoundsMax): a
+// non-approving answer to its question sends it back to the task session to merge the base in (answerHeld); an
+// approval moves it to merging, where a conflict that remains holds it again for such an answer (Merge).
+func conflictOnlyHold(hold string) bool { return hold == limitHoldPrefix+conflictLimit.String() }
+
+// mergeMainKickoff is the prompt that sends a conflicting PR back to its task session; note, when set, leads it.
+func mergeMainKickoff(base, note string) string {
+	base = or(base, "main")
+	text := "The PR conflicts with " + base + ". Run `git fetch origin && git merge origin/" + base + "`, resolve the " +
+		"conflicts, rerun every acceptance criterion and update .hivemill/evidence.json, then " + pushAndStop +
+		". The gate and the judge run again on the new head."
+	if note != "" {
+		text = note + "\n\n" + text
+	}
+	return text
 }
 
 // holdLimits holds a T3 run for the owner: one owner question that lists the limits, and one alert.
@@ -1507,20 +1564,34 @@ func (r *Runner) rerunCancelled(run *Run, checks []map[string]any) {
 const refreshSlotTTL = 40 * time.Minute
 
 // refreshHolder makes refreshes serial per repo, a merge queue of one: the run that holds the slot may refresh, and so
-// may a run that takes a free slot. A slot is free when its holder is no longer merging or held it longer than
+// may a run that takes a free slot. A slot is free when its holder is no longer active or held it longer than
 // refreshSlotTTL. Without it every green PR behind main refreshed in the same pass, and each merge sent the others
 // round again (2026-11-26). It returns the holder's task, or "" when this run may refresh.
 func (r *Runner) refreshHolder(run *Run) string {
+	if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task != run.Task {
+		// A recorded red-main repair must be able to unblock the holder, including when its head is already current.
+		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
+		if !red || r.Store.FactoryCfg("red_main_freeze") != "1" || fmt.Sprint(st["task"]) != run.Task {
+			return h.Task
+		}
+		_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-takeover", "red-main fix task "+run.Task+" takes the refresh slot from "+h.Task)
+	}
 	key := "refresh_slot:" + strings.ToLower(run.Repo)
-	if f := strings.SplitN(r.Store.Meta(key), " ", 2); len(f) == 2 && f[0] != run.Task {
+	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
+	return ""
+}
+
+// refreshSlotOwner keeps a refreshed run's place while it repeats gate, CI or judge checks. It is read-only so
+// scheduling a CI job cannot acquire or renew the slot. Held, ended, missing and expired owners release it.
+func (r *Runner) refreshSlotOwner(repo string) *Run {
+	if f := strings.SplitN(r.Store.Meta("refresh_slot:"+strings.ToLower(repo)), " ", 2); len(f) == 2 {
 		if t, err := time.Parse(time.RFC3339, f[1]); err == nil && time.Since(t) < refreshSlotTTL {
-			if h, err := r.Store.Run(f[0]); err == nil && h != nil && h.State == Merging {
-				return f[0]
+			if h, err := r.Store.Run(f[0]); err == nil && h != nil && Active(h.State) && strings.EqualFold(h.Repo, repo) {
+				return h
 			}
 		}
 	}
-	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
-	return ""
+	return nil
 }
 
 // reopenOwnerOnly puts a planner approval of a T3 hard limit, or a boss approval of an owner-only one (rules a-d),

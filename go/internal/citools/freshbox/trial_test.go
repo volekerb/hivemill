@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,19 @@ type trialFake struct {
 	mode                       string
 	installs, removed, deletes int
 	tokenInput                 string
+	modes                      map[string]fs.FileMode // nil: every path is world-readable
 }
+
+func (h *trialFake) LstatMode(p string) (fs.FileMode, error) {
+	if h.modes == nil {
+		if strings.HasSuffix(p, "/bin/go") {
+			return 0o755, nil
+		}
+		return fs.ModeDir | 0o755, nil
+	}
+	return fakePaths{modes: h.modes}.LstatMode(p)
+}
+func (h *trialFake) Readlink(p string) (string, error) { return "", fs.ErrInvalid }
 
 func (h *trialFake) Run(ctx context.Context, s Command) CommandResult {
 	call := strings.Join(s.Args, " ")

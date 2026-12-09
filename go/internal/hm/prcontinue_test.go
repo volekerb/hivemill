@@ -179,11 +179,11 @@ func TestRefileReusesBranchAndPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.calls, f.inputs = nil, nil
-	out, err := r.PR("create", "T-0002: finish the work", "## Summary\ny", run.Worktree)
-	if err != nil || out != old.URL {
+	out, err := r.PR("create", "T-0002: finish the work", goodBody, run.Worktree)
+	if err != nil || !strings.HasPrefix(out, old.URL) {
 		t.Fatalf("pr create: %q %v", out, err)
 	}
-	if len(f.calls) != 1 || len(f.did("edit")) != 1 || !strings.Contains(f.inputs[0], "## Summary\ny") ||
+	if len(f.calls) != 1 || len(f.did("edit")) != 1 || !strings.Contains(f.inputs[0], goodBody) ||
 		!strings.Contains(f.inputs[0], "Re-filed as T-0002") {
 		t.Errorf("gh calls %v, body %q", f.calls, f.inputs)
 	}
@@ -1065,7 +1065,7 @@ func prCreateSession(t *testing.T, state string) (*Runner, *SQLite, *fakePRs, PR
 
 func TestPRCreateUpdatesOpenPRBody(t *testing.T) {
 	r, s, f, p := prCreateSession(t, "OPEN")
-	body := "## Summary\nfixed\n## Changes\nc\n## Risk / rollback\nnone"
+	body := "## Summary\nfixed\n## Why\nT-0001\n## Changes\nc\n## Test evidence\n`go test ./... -count=1` -> ok\n## Risk / rollback\nnone\n<details>\n## Acceptance walk\n1. met - go test -> ok\n</details>"
 	out, err := r.PR("create", "T-0001: fix the body", body, t.TempDir())
 	if err != nil || !strings.HasPrefix(out, p.URL) || !strings.Contains(out, "updated") {
 		t.Fatalf("pr create: %q %v", out, err)
@@ -1086,7 +1086,7 @@ func TestPRCreateUpdatesOpenPRBody(t *testing.T) {
 
 func TestPRCreateDoesNotEditClosedPR(t *testing.T) {
 	r, _, f, _ := prCreateSession(t, "CLOSED")
-	if _, err := r.PR("create", "T-0001: x", "## Summary\ny", t.TempDir()); err == nil {
+	if _, err := r.PR("create", "T-0001: x", "## Summary\ny\n## Why\nT-0001\n## Changes\nc\n## Test evidence\n`go test ./... -count=1` -> ok\n## Risk / rollback\nnone\n<details>\n## Acceptance walk\n1. met - go test -> ok\n</details>", t.TempDir()); err == nil {
 		t.Fatal("expected the create failure")
 	}
 	if len(f.did("edit")) != 0 {
