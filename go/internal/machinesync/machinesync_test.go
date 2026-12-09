@@ -148,6 +148,50 @@ func TestModeCheckFailure(t *testing.T) {
 	}
 }
 
+func TestModeCheckStatDialects(t *testing.T) {
+	for _, tc := range []struct {
+		name, dialect, mode string
+		ok                  bool
+	}{
+		{"GNU", "gnu", "600", true},
+		{"BSD", "bsd", "600", true},
+		{"BSD wrong mode", "bsd", "644", false},
+		{"neither supported", "none", "600", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lh, rh := fakeSSH(t)
+			bin := t.TempDir()
+			log := filepath.Join(t.TempDir(), "stat-calls")
+			script := `#!/bin/sh
+echo "$1" >> "$STAT_TEST_LOG"
+case "$STAT_TEST_DIALECT:$1:$2" in
+  gnu:-c:%a|bsd:-f:%Lp) echo "$STAT_TEST_MODE" ;;
+  *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(bin, "stat"), []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+			t.Setenv("STAT_TEST_LOG", log)
+			t.Setenv("STAT_TEST_DIALECT", tc.dialect)
+			t.Setenv("STAT_TEST_MODE", tc.mode)
+			_, stderr, err := run(t, Options{Entries: []Entry{{writeSrc(t, lh, ".env"), filepath.Join(rh, "quoted ' file")}}, LocalHome: lh})
+			if (err == nil) != tc.ok || (!tc.ok && !strings.Contains(stderr, "mode check failed")) {
+				t.Fatalf("err=%v stderr=%s", err, stderr)
+			}
+			calls, err := os.ReadFile(log)
+			want := "-c\n-f\n"
+			if tc.dialect == "gnu" {
+				want = "-c\n"
+			}
+			if err != nil || string(calls) != want {
+				t.Fatalf("stat calls=%q err=%v, want %q", calls, err, want)
+			}
+		})
+	}
+}
+
 func TestDryRunCopiesNothing(t *testing.T) {
 	lh, rh := fakeSSH(t)
 	src := writeSrc(t, lh, ".env")
@@ -431,7 +475,8 @@ func TestSSHTimeoutFailsAndPassesConnectTimeout(t *testing.T) {
 	t.Setenv("FAKE_SSH_ARGS", args)
 	t.Setenv("FAKE_SSH_HANG", "1")
 	start := time.Now()
-	_, e, err := run(t, Options{Entries: []Entry{{src, filepath.Join(rh, ".env")}}, LocalHome: lh, Timeout: 300 * time.Millisecond})
+	// Leave enough time for the fake SSH process to record its argv under load.
+	_, e, err := run(t, Options{Entries: []Entry{{src, filepath.Join(rh, ".env")}}, LocalHome: lh, Timeout: 3 * time.Second})
 	if !errors.Is(err, ErrFailed) || !strings.Contains(e, "timed out") {
 		t.Fatalf("err=%v stderr=%q", err, e)
 	}

@@ -56,7 +56,7 @@ func TestTaskBudgetOverrideRequiresOwnerWords(t *testing.T) {
 	if code, _, errs := c.run("", "task", "budget", "T-0001", "18", "--owner-words", low); code != 1 || !strings.Contains(errs, "only raises") {
 		t.Fatal("not a raise", code, errs)
 	}
-	say(ask)
+	say("I typed this already " + ask) // a lead-in that cannot turn the request around; the boss quotes the request
 	out := c.ok("task", "budget", "T-0001", "25", "--owner-words", ask)
 	if !strings.Contains(out, "T-0001 budget: $25.00 per-task, set by owner (via boss)") {
 		t.Fatal(out)
