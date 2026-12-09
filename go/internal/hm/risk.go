@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp/syntax"
 	"strings"
@@ -8,14 +9,11 @@ import (
 	"factory/go/internal/citools/risktier"
 )
 
-// Risk decides the model from files, never from words in the task text: the files the task declares in scope (its
-// FILES: line and scope criterion, see DeclaredScope) and, once a diff exists, the files it changes, matched against
-// sensitive_paths of ci/tier_rules.json in the main checkout; or an explicit tier T3. A task that only mentions a
-// sensitive path or word in its prose is not risky. Unreadable rules count as risky for the factory project.
+// Risk reports whether a task touches a sensitive path: a file it declares in scope (its FILES: line and scope
+// criterion, see DeclaredScope) or, once a diff exists, a file it changes, matched against sensitive_paths of
+// ci/tier_rules.json in the main checkout. Words in the task text never count, and neither does the tier (see
+// CoderRisk and JudgeRisk). Unreadable rules count as risky for the factory project.
 func Risk(home string, t *Task, changed []string) (bool, string) {
-	if t.Tier == "T3" {
-		return true, "task tier T3"
-	}
 	rules, err := risktier.LoadRules(filepath.Join(home, "ci", "tier_rules.json"))
 	if err != nil {
 		if t.Project == "factory" {
@@ -49,7 +47,59 @@ func Risk(home string, t *Task, changed []string) (bool, string) {
 	if len(hits) > 3 {
 		hits = hits[:3]
 	}
-	return true, strings.Join(hits, ", ")
+	return true, "sensitive path " + strings.Join(hits, ", ")
+}
+
+// RiskTierAll is the risk_model_tier value under which tier T3 alone picks risk_model for the task session too (the
+// behaviour before 2026-12-09). Any other value (the default "judge") gives T3 risk_model for the judge only.
+const RiskTierAll = "all"
+
+// CoderRisk decides whether a task (coder) session runs on risk_model, and why: a sensitive path in the declared scope
+// or the diff. Tier T3 alone picks it only when risk_model_tier is "all"; otherwise a T3 task codes on model, and why
+// says "tier T3: judge only" so the run line shows that its judge still gets risk_model.
+func (r *Runner) CoderRisk(t *Task, changed []string) (bool, string) {
+	if risky, why := Risk(r.Env.Home, t, changed); risky {
+		return true, why
+	}
+	if t.Tier != "T3" {
+		return false, ""
+	}
+	if strings.TrimSpace(r.Store.Cfg("risk_model_tier")) == RiskTierAll {
+		return true, "tier T3 (risk_model_tier all)"
+	}
+	return false, "tier T3: judge only"
+}
+
+// JudgeRisk decides whether a judge session runs on risk_model, and why: a sensitive path in the declared scope or in
+// the diff it judges, or tier T3, from the task or from the tier the gate computed for the diff (diffTier).
+func (r *Runner) JudgeRisk(t *Task, changed []string, diffTier string) (bool, string) {
+	if risky, why := Risk(r.Env.Home, t, changed); risky {
+		return true, why
+	}
+	if t.Tier == "T3" || diffTier == "T3" {
+		return true, "tier T3"
+	}
+	return false, ""
+}
+
+// riskNote is the model reason a RUN or JUDGE line shows: ", risk: <why>" when risk_model was chosen, ", <why>" when a
+// reason did not choose it (a T3 task session under risk_model_tier judge), else nothing.
+func riskNote(risky bool, why string) string {
+	switch {
+	case risky:
+		return ", risk: " + why
+	case why != "":
+		return ", " + why
+	}
+	return ""
+}
+
+// checkRiskTierCfg refuses a risk_model_tier other than judge or all.
+func checkRiskTierCfg(key, value string) error {
+	if key == "risk_model_tier" && value != "judge" && value != RiskTierAll {
+		return fmt.Errorf("risk_model_tier %q refused: use judge (T3 picks risk_model for the judge only) or all (for the task session too)", value)
+	}
+	return nil
 }
 
 func sensitivePath(p string, rules risktier.Rules) bool {
