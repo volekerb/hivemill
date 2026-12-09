@@ -48,11 +48,13 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 	if err != nil || t.Status == "cancelled" || t.Status == "done" {
 		return
 	}
+	var pr *PR
 	if run.PRURL != "" {
-		pr, e := r.prView(run)
-		if e != nil || pr.State != "OPEN" {
+		p, e := r.prView(run)
+		if e != nil || p.State != "OPEN" {
 			return
 		}
+		pr = p
 	}
 	working, _, countErr := r.runCounts()
 	if countErr != nil || working >= cfgInt(r.Store, "max_concurrent") {
@@ -89,11 +91,35 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 	if answer.AnsweredBy != "owner" {
 		who = fmt.Sprintf("%s (not owner approval)", answer.AnsweredBy)
 	}
+	// An unchanged head keeps its passing gate record: a stop with only the PR text changed is gated on that head
+	// (bodyOnlyGate), as after a judge REJECT. Promised only when the runner can do it; never on a conflict, whose base
+	// merge is a new head.
+	head, tree, same := "", "", false
+	if !conflict && pr != nil && run.Worktree != "" && rejudgeable(run, pr.HeadRefOid) {
+		head = pr.HeadRefOid
+		if tree, same = r.at(run).treeDigest(run.Worktree); same {
+			same = tree == run.LastGate.WorktreeDigest
+		}
+	}
 	said := fmt.Sprintf("%s answered the question about this held run: %s", who, strings.TrimSpace(answer.Answer))
+	text := said + "\n\nAct on the requested changes, " + pushAndStop
 	if conflict { // held on the merge conflict alone: the answer leads, then the base merge
-		r.resumeAs(run, "answer", mergeMainKickoff(run.Base, said+"\n\nAct on this answer first; where it says nothing else:"))
-	} else {
-		r.resumeAs(run, "answer", said+"\n\nAct on the requested changes, "+pushAndStop)
+		text = mergeMainKickoff(run.Base, said+"\n\nAct on this answer first; where it says nothing else:")
+	}
+	promise := ""
+	if same {
+		promise = ". If the answer only asks for reruns or a new PR title or body, no commit is needed: run the commands, " +
+			"record them in .hivemill/evidence.json, edit the PR text, leave no new file in the worktree and write no new " +
+			".hivemill/findings.json (the last one was moved to findings-rN.json), then stop; the same head is gated again. " +
+			"If you commit anything, write .hivemill/findings.json (with the new head) and .hivemill/evidence.json before stopping"
+	}
+	r.resumeAs(run, "answer", text+promise)
+	switch {
+	case same && run.State == Working:
+		run.RejectedHead, run.RejectedText, run.RejectedTree = head, prTextDigest(pr), tree
+	case promise != "" && strings.Contains(run.Unsent, promise):
+		// requeued unsent: the retried run has no rejected head, so it must not get the promise
+		run.Unsent = strings.Replace(run.Unsent, promise, "", 1)
 	}
 	if err = r.Store.PutRun(run); err != nil {
 		r.printf("%s: cannot save answered run: %v\n", run.Task, err)

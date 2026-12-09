@@ -500,7 +500,7 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 }
 
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
-	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234] [--draft] | " +
+	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234 [--fresh-branch]] [--draft] | " +
 	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
 	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve | task budget T-1234 USD --owner-words WORDS"
 
@@ -794,6 +794,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		accFile := fs.String("acceptance-file", "", "read the acceptance criteria from a file (- = stdin)")
 		prio := fs.Int("priority", 1, "task priority (lower dispatches first)")
 		depends := fs.String("depends", "", "comma-separated task and goal ids that must be done first")
+		fresh := fs.Bool("fresh-branch", false, "with --refile-of: start on a fresh branch from the base; the old branch stays a read-only source")
 		refileOf := fs.String("refile-of", "", "the cancelled or failed task this one files again: its dependents move to the new id")
 		draft := fs.Bool("draft", false, "store it as status draft: never dispatched, criteria may still fail the spec gate")
 		from := fs.String("upstream-from", "", "the runner filing this task")
@@ -889,7 +890,15 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				return fail(stderr, fmt.Errorf("%w: --depends leads to %s, which this task files again: it could never start", hm.ErrRefused, of))
 			}
 		}
-		id, err := s.AddTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		if *fresh && of == "" {
+			return fail(stderr, fmt.Errorf("--fresh-branch needs --refile-of"))
+		}
+		var id string
+		if *fresh {
+			id, err = s.AddRefileTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		} else {
+			id, err = s.AddTask(strings.ToUpper(*goal), strings.TrimSpace(*title), sp, a, status, deps, *prio, of)
+		}
 		if err != nil {
 			return fail(stderr, err)
 		}
