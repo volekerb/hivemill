@@ -17,17 +17,18 @@ func gateHome(t *testing.T) (cli, string, func() string) {
 	c, home := standalone(t)
 	t.Setenv("FACTORY_AGENT", "")
 	t.Setenv("CLAUDECODE", "")
-	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir(), "--gate", "make test")
+	checkout, _ := gitCheckout(t) // the boss's gate changes pass their dry run in a fresh clone
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", checkout, "--gate", "make test")
 	return c, home, func() string { return c.ok("project", "list") }
 }
 
 func TestProjectGateReplaces(t *testing.T) {
 	c, _, list := gateHome(t)
-	c.ok("project", "gate", "www", "--gate", "pnpm build", "--gate", "pnpm test")
+	c.ok("project", "gate", "www", "--no-check", "--gate", "pnpm build", "--gate", "pnpm test")
 	if out := list(); !strings.Contains(out, `gate "pnpm build && pnpm test"`) {
 		t.Fatal(out)
 	}
-	c.ok("project", "gate", "www", "--gate=make check")
+	c.ok("project", "gate", "www", "--no-check", "--gate=make check")
 	if out := list(); !strings.Contains(out, `gate "make check"`) {
 		t.Fatal(out)
 	}
@@ -118,7 +119,7 @@ func TestProjectGateEvent(t *testing.T) {
 	if got := events(); len(got) != 0 {
 		t.Fatalf("a refused change emitted %v", got)
 	}
-	c.ok("project", "gate", "www", "--gate", "make build", "--gate", "make lint")
+	c.ok("project", "gate", "www", "--no-check", "--gate", "make build", "--gate", "make lint")
 	got := events()
 	if len(got) != 1 {
 		t.Fatalf("events %v", got)

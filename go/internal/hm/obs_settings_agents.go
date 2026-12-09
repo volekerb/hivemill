@@ -33,7 +33,7 @@ var agentCfgKeys = map[string]struct{ name, effect string }{
 	"planner_model":  {"Planner model", "The planner's next session (a start or a revive) uses it. A running planner keeps its model until it restarts."},
 	"planner_effort": {"Planner effort", "The planner's next session uses it. A running planner keeps its effort until it restarts."},
 	"model":          {"Worker and judge model", "Every new task session and judge session that is not risky uses it. Running sessions keep their model."},
-	"risk_model":     {"Model for risky work", "New task and judge sessions on a sensitive path or a T3 task use it. Running sessions keep their model."},
+	"risk_model":     {"Model for risky work", "New task and judge sessions on a sensitive path, and judges of T3 tasks, use it (risk_model_tier all: T3 task sessions too). Running sessions keep their model."},
 	"effort":         {"Worker and judge effort", "Every new task and judge session runs at this effort. Running sessions keep theirs."},
 }
 
@@ -233,15 +233,15 @@ func (s *obsServer) agentSettings(signed bool, entered, errs map[string]string) 
 			Src: s.cfgSource(key), Link: "#f-" + key, LinkText: "Change it under Worker"}
 	}
 	roles := []agentRole{
-		{ID: "boss", Name: "Boss", Purpose: "Your chat with the factory. Only you type into it; the daemon never wakes it.", Session: true,
+		{ID: "boss", Name: "Boss", Purpose: "Your chat with the factory. You type into it; the daemon only wakes it with a note on new asks and held runs.", Session: true,
 			Rows: []setRow{s.agentRow("boss_model", "", signed, models, entered, errs), s.agentRow("boss_effort", "", signed, models, entered, errs)},
 			Conc: "1 session", ConcHelp: "One chat, started and stopped by you.", ConcSrc: srcDefault},
 		{ID: "planner", Name: "Planner", Purpose: "Keeps each project's ready queue full and turns failures into a next step. It never writes code.", Session: true,
 			Rows: []setRow{s.agentRow("planner_model", "", signed, models, entered, errs), s.agentRow("planner_effort", "", signed, models, entered, errs)},
 			Conc: "1 session", ConcHelp: "The daemon keeps it alive and wakes it on events while it is on.", ConcSrc: srcDefault},
 		{ID: "task", Name: "Worker", Purpose: "One session per task: writes the change, runs the gate and opens the PR.",
-			Rows: []setRow{s.agentRow("model", "Tasks that touch no sensitive path and are below T3.", signed, models, entered, errs),
-				s.agentRow("risk_model", "A sensitive path in scope or in the diff, or a T3 task.", signed, models, entered, errs),
+			Rows: []setRow{s.agentRow("model", "Tasks that touch no sensitive path, T3 included unless risk_model_tier is all.", signed, models, entered, errs),
+				s.agentRow("risk_model", "A sensitive path in scope or in the diff. T3 alone picks it for the judge only (risk_model_tier judge).", signed, models, entered, errs),
 				s.agentRow("effort", "", signed, models, entered, errs)},
 			Conc: or(conc, "-") + " at one time", ConcHelp: "max_concurrent: working and judging sessions together, over all machines. Change it on Limits.", ConcSrc: s.cfgSource("max_concurrent")},
 		{ID: "task-judge", Name: "Judge", Purpose: "Reads one PR it did not write and answers MERGE, REJECT or HOLD. It never edits.",
@@ -465,7 +465,7 @@ func (s *obsServer) postAgentSession(w http.ResponseWriter, req *http.Request, s
 		} else {
 			model, effort = s.r.Store.Cfg("boss_model"), s.r.Store.Cfg("boss_effort")
 			what = fmt.Sprintf("The boss chat starts with %s at %s effort, resuming its last session when there is one. "+
-				"It waits for you to type in its Herdr tab; the daemon never wakes or types into it.", model, effort)
+				"It waits for you to type in its Herdr tab; the daemon only types a short note there on new asks and held runs (boss_wake).", model, effort)
 		}
 		name := map[string]string{PlannerName: "planner", BossName: "boss chat"}[who]
 		cv := &consoleView{Tab: "agents", Signed: true, CSRF: csrfToken(sess), Confirm: &setConfirm{Action: "/settings/agents/session",

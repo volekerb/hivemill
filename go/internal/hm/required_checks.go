@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -342,9 +343,16 @@ func (r *Runner) requiredSection(run *Run, g *GateRecord) string {
 // SetProjectChecks replaces the required checks of an existing project in its config (`hivemill project checks`) and
 // emits project.checks_changed with the old and new list. Like the gate it is a merge key: an agent needs the owner's
 // words. An empty list clears the config; the repo file, if any, then applies.
+//
+// Without the owner's words the boss may only add checks, as its own decision with --reason (bossAddsChecks): the new
+// list keeps every current one. Removing or replacing a check stays the owner's.
 func (r *Runner) SetProjectChecks(project string, checks []string) error {
-	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
-		return fmt.Errorf("%w: project checks are the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
+	reason := ""
+	if r.OwnerWords == "" && r.isBoss() && strings.TrimSpace(r.BossReason) != "" {
+		reason = strings.TrimSpace(ScrubSecrets(r.BossReason))
+	}
+	if r.OwnerWords == "" && reason == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return fmt.Errorf("%w: project checks are the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS' (the boss adds checks on its own with --reason 'WHY')", ErrRefused)
 	}
 	clean := make([]string, 0, len(checks))
 	for _, c := range checks {
@@ -355,6 +363,11 @@ func (r *Runner) SetProjectChecks(project string, checks []string) error {
 		clean = append(clean, c)
 	}
 	checks = clean
+	var repoFile bool
+	var repoErr error
+	if reason != "" { // a config list replaces a committed file's: read it before the write lock
+		repoFile, repoErr = r.repoChecksFile(project)
+	}
 	s, err := r.sq()
 	if err != nil {
 		return err
@@ -377,6 +390,11 @@ func (r *Runner) SetProjectChecks(project string, checks []string) error {
 	} else if err != nil {
 		return err
 	}
+	if reason != "" {
+		if why := bossAddsChecks(parseRequiredChecks(old), checks, repoFile, repoErr); why != "" {
+			return fmt.Errorf("%w: project checks %s: the boss only adds required checks on its own: %s; anything else needs the owner's words", ErrRefused, project, why)
+		}
+	}
 	next := strings.Join(checks, "\n")
 	if _, err := tx.Exec(`UPDATE projects SET required_cmds=? WHERE id=?`, next, project); err != nil {
 		return err
@@ -386,6 +404,16 @@ func (r *Runner) SetProjectChecks(project string, checks []string) error {
 	}
 	if err := r.Log.Emit("project.checks_changed", nil, Event{Project: project, Data: map[string]any{"old": parseRequiredChecks(old), "new": checks}}); err != nil {
 		return fmt.Errorf("the required checks of %s changed, but their event was not written: %w", project, err)
+	}
+	if reason != "" {
+		var added []string
+		for _, c := range checks {
+			if !slices.Contains(parseRequiredChecks(old), c) {
+				added = append(added, c)
+			}
+		}
+		r.bossDecision(nil, "project checks", reason, fmt.Sprintf("boss added required checks to %s: %q: %s", project, added, reason),
+			map[string]any{"project": project, "old": parseRequiredChecks(old), "new": checks})
 	}
 	return nil
 }

@@ -54,7 +54,7 @@ func TestObsLimitsPageMarksChangedAndNearAndWithholdsKeys(t *testing.T) {
 	body := pageBody(t, r, "/limits")
 	for _, want := range []string{
 		`<td class="val">$18<span class="chg">changed</span></td><td class="def">$5</td>`,
-		`<h2 id="lim-money">Money<span class="n">3 settings, 1 changed</span></h2>`,
+		`<h2 id="lim-money">Money<span class="n">6 settings, 1 changed</span></h2>`,
 		`<a href="#lim-money">Money<span class="n">1 changed</span></a>`,
 		`<progress max="100" value="100" class="is-near" aria-label="Sessions at one time: share of the limit used"></progress>1 working now <span class="warn">limit reached</span>`,
 		`<code>hivemill config task_budget_usd 18</code>`,
