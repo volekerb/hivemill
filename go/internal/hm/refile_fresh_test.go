@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"factory/go/internal/guard"
 )
 
 // freshCase is a project checkout whose origin holds main and the branch factory/t-0001, whose one commit adds content.
@@ -97,40 +100,123 @@ func oldTip(t *testing.T, bare string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestRefileOfFlaggedBranchStartsFresh(t *testing.T) {
+// pushCheck runs the worker guard on cmd as the coder session of run would: its own worktree recorded in the guard
+// export and the environment taskEnv gives it.
+func pushCheck(t *testing.T, r *Runner, s *SQLite, run *Run, cmd string) error {
+	t.Helper()
+	wt := filepath.Join(r.Env.Home, "worktrees", "G-001-"+run.Task)
+	if err := os.MkdirAll(wt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET worktree=? WHERE id=?`, wt, run.Task); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.WriteGuardExport(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_HOME", r.Env.Home)
+	t.Setenv("FACTORY_AGENT", "claude-coder-"+strings.ToLower(run.Task)+"-a7")
+	t.Setenv(guard.PushTaskVar, r.taskEnv(run)[guard.PushTaskVar])
+	return guard.Check(cmd, wt, "coder", false)
+}
+
+// freshRun is the run startBranch gives the re-file id.
+func freshRun(t *testing.T, r *Runner, s *SQLite, id string) *Run {
+	t.Helper()
+	b := startFor(t, r, s, id)
+	return &Run{Task: id, Goal: "G-001", Project: "www", Repo: "zz-test/www", Base: "main", Branch: b,
+		Agent: "claude-coder-" + strings.ToLower(id) + "-a7", Continues: r.continuesFrom(id, b)}
+}
+
+func TestRefileFlaggedBranchStartsFresh(t *testing.T) {
+	r, s, _, _ := freshCase(t, "id "+ptKey)
+	id := refileOf1(t, s)
+	want := "factory/" + strings.ToLower(id)
+	run := freshRun(t, r, s, id)
+	if run.Branch != want {
+		t.Fatalf("flagged old branch: started on %q, want %q", run.Branch, want)
+	}
+	if run.Continues != "" {
+		t.Errorf("the fresh branch must not pin a push to the old one: continues %q", run.Continues)
+	}
+	if err := pushCheck(t, r, s, run, "git push origin HEAD:"+want); err != nil {
+		t.Errorf("the worker guard refuses the push of the fresh branch: %v", err)
+	}
+	if err := pushCheck(t, r, s, run, "git push origin HEAD:factory/t-0001"); err == nil {
+		t.Errorf("the worker guard allows a push to the old branch")
+	}
+}
+
+func TestRefileOldBranchKeptReadable(t *testing.T) {
 	r, s, _, bare := freshCase(t, "id "+ptKey)
 	before := oldTip(t, bare)
 	id := refileOf1(t, s)
-	want := "factory/" + strings.ToLower(id)
-	if got := startFor(t, r, s, id); got != want {
-		t.Fatalf("flagged old branch: started on %q, want %q", got, want)
-	}
-	if r.continuesFrom(id, want) != "" {
-		t.Errorf("the fresh branch must not pin a push to the old one")
-	}
-	// the old branch is unchanged and its files stay readable
+	run := freshRun(t, r, s, id)
 	if after := oldTip(t, bare); after != before {
 		t.Errorf("old branch moved: %s -> %s", before, after)
 	}
 	if out, err := exec.Command("git", "-C", bare, "show", "factory/t-0001:cfg.txt").Output(); err != nil || !strings.Contains(string(out), "id ") {
 		t.Errorf("cannot read the old branch: %v %q", err, out)
 	}
-	if o, b := r.freshSource(&Run{Task: id, Branch: want}); o != "T-0001" || b != "factory/t-0001" {
+	if o, b := r.freshSource(run); o != "T-0001" || b != "factory/t-0001" {
 		t.Errorf("fresh source = %q %q", o, b)
 	}
 	if note := freshNote("T-0001", "factory/t-0001"); !strings.Contains(note, "read-only") || !strings.Contains(note, "git show origin/factory/t-0001") {
 		t.Errorf("note: %q", note)
 	}
+	// the reads the note names pass the worker guard
+	for _, cmd := range []string{"git fetch origin factory/t-0001", "git show origin/factory/t-0001:cfg.txt"} {
+		if err := pushCheck(t, r, s, run, cmd); err != nil {
+			t.Errorf("%q: %v, want allow", cmd, err)
+		}
+	}
 }
 
-func TestRefileOfCleanBranchWithOpenPRContinues(t *testing.T) {
-	r, s, _, _ := freshCase(t, "clean")
+func TestRefileCleanOpenPRKeepsBranch(t *testing.T) {
+	r, s, f, _ := freshCase(t, "clean")
 	id := refileOf1(t, s)
-	if got := startFor(t, r, s, id); got != "factory/t-0001" {
-		t.Errorf("clean old branch: started on %q, want the old branch", got)
+	run := freshRun(t, r, s, id)
+	if run.Branch != "factory/t-0001" {
+		t.Fatalf("clean old branch: started on %q, want the old branch", run.Branch)
 	}
-	if r.continuesFrom(id, "factory/t-0001") != "t-0001" {
-		t.Errorf("a continued branch keeps its push pin")
+	if run.Continues != "t-0001" {
+		t.Errorf("a continued branch keeps its push pin: continues %q", run.Continues)
+	}
+	task, err := s.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.adoptPR(run, task); err != nil {
+		t.Fatal(err)
+	}
+	old := openPRof(1, "factory/t-0001").URL
+	if run.PRURL != old || len(f.prs) != 1 {
+		t.Errorf("PR %q (%d PRs), want the old PR %q", run.PRURL, len(f.prs), old)
+	}
+	if err := pushCheck(t, r, s, run, "git push origin HEAD:factory/t-0001"); err != nil {
+		t.Errorf("the worker guard refuses the push of the continued branch: %v", err)
+	}
+}
+
+func TestWorkerGuardStillRefusesForcePushAndOtherBranches(t *testing.T) {
+	r, s, _, _ := freshCase(t, "id "+ptKey)
+	id := refileOf1(t, s)
+	run := freshRun(t, r, s, id)
+	own := "factory/" + strings.ToLower(id)
+	for _, cmd := range []string{
+		"git push --force origin HEAD:" + own,
+		"git push -f origin HEAD:" + own,
+		"git push --force-with-lease origin HEAD:" + own,
+		"git push origin +HEAD:" + own,
+		"git push origin HEAD:factory/t-0001",
+		"git push origin +HEAD:factory/t-0001",
+		"git push origin HEAD:factory/t-0144",
+		"git push origin HEAD:main",
+		"git push origin --delete factory/t-0001",
+	} {
+		if err := pushCheck(t, r, s, run, cmd); err == nil || guard.IsDelegate(err) {
+			t.Errorf("%q: %v, want block", cmd, err)
+		}
 	}
 }
 
