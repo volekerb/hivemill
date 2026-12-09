@@ -1,6 +1,6 @@
 # Backlog audit 2026-12-08, part 4: goals G-063 to G-073 and three drafts
 
-Verdicts only. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
+Verdicts only. Every file and line cited below is as of origin/main 285a3a3a9. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
 
 Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python path it targets is gone), DONE-ELSEWHERE (already on main), OWNER (needs a decision).
 
@@ -35,7 +35,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 | T-1778 | G-064 | reviewer on Sonnet, Opus only for T3 | blocked | OBSOLETE | No reviewer session in the runner; the model is chosen by risk routing, commit 258b0d032 (#905) | Cancel |
 | T-1779 | G-064 | tick wakes only for requests, batched digest | todo | OBSOLETE | Tick deleted; wakes are runner and planner wakes in Go | Cancel |
 | T-1780 | G-064 | tick refreshes clean stale PRs | todo | OBSOLETE | Tick deleted; `refresh_branch` is already the spawn pre-check (`docs/staleness.md:59`) | Cancel |
-| T-1781 | G-064 | daily spend line in the director digest | todo | DONE-ELSEWHERE | Spend page has `$ per merged PR` (`go/internal/hm/obs_spend_tokens.go:239`, test at `obs_spend_tokens_test.go:213`); no director digest exists | Cancel |
+| T-1781 | G-064 | daily spend line in the director digest | todo | DONE-ELSEWHERE | Spend page has `$ per merged PR` (`go/internal/hm/obs_spend_tokens.go`, `spendTaskKey`; column asserted at `obs_spend_tokens_test.go:213`); no director digest exists | Cancel |
 | T-1782 | G-064 | hm-spend before/after metrics | done | DONE-ELSEWHERE | PR 877 MERGED, commit 0ccb8e6d5 | None |
 | T-1783 | G-064 | Go test renders real role settings and asserts limits | todo | KEEP | `git grep CacheTtl origin/main -- 'go/**/*_test.go'` finds no test that asserts limits in `go/internal/hm/assets/*.json.in` | One Go test in `go/internal/hm` that renders each template and asserts the cache TTL and context caps |
 | T-1784 | G-064 | research: cache TTL for short-lived workers | blocked | DONE-ELSEWHERE | `docs/option-b-runner.md:154`: `promptCacheTtl` and `subagentPromptCacheTtl` are `5m`; set in `go/internal/hm/assets/task.json.in` | Cancel |
@@ -51,7 +51,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 |---|---|---|---|---|---|---|
 | T-1863 | G-066 | hivemill-www reduced-motion gate | todo | OWNER | Repo hivemill-www, outside this repo; depends on T-1870, which edits a workflow the push token cannot push | Owner: should the site gates (Lighthouse, motion) still be built, and who pushes workflow files? |
 | T-1870 | G-066 | hivemill-www Lighthouse gate job | todo | OWNER | Workflow-only change | Same owner question as T-1863 |
-| T-1827 | G-070 | fast lane implementation | blocked | OBSOLETE | PR 858 CLOSED; `git grep -iE 'fast.?lane' origin/main -- go roles docs` finds nothing; it was written for the old CLI | Cancel |
+| T-1827 | G-070 | fast lane implementation | blocked | OWNER | PR 858 CLOSED; `git grep -iE 'fast.?lane' origin/main -- go roles docs` finds nothing; it was written for the old CLI | Same owner question as T-2124; cancel both if the answer is no |
 | T-2124 | G-070 | ship PR 858 | todo | OWNER | Same gap as T-1827 on main; Go port of an off-by-default lane | Owner: is a fast lane for docs and quick changes still wanted under the Option-B runner? If not, cancel and close G-070 |
 
 ## G-073 stall-proof runner (goal is done)
@@ -99,8 +99,9 @@ KEEP ids in the order they should run: T-1866, T-1783, T-1745, T-1754, then T-23
 
 Goals:
 
-- G-063: close once its obsolete tasks are cancelled, but re-file T-1745 and T-1754 under a new goal if the owner still wants quarantine; otherwise close it.
+- G-063: close after the obsolete tasks are cancelled. T-1745 and T-1754 (KEEP) move to a new goal first if the owner wants quarantine; if not, cancel them too.
 - G-064: close. Its useful parts are on main (T-1782, #1366, 5-minute TTL); the one open item (T-1783) can move to a new goal.
 - G-066: keep open until the owner answers the workflow-access question.
 - G-070: close if the owner says no to the fast lane; otherwise keep it with T-2124 as the only task.
 - G-073: already done; cancel its leftover tasks and nothing more.
+- G-048 (done) and G-081 (blocked): T-1866 stays KEEP and is re-homed under a new goal, because G-048 is done; T-1865 waits for the owner answer; T-2377 stays under G-081 until the owner decides.
