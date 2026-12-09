@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- A re-file (`task add --refile-of`) starts on its own branch from the base, with the old branch kept as a read-only source, when a commit of the old branch is refused by the public-text guard or its PR was closed by a person; `task add --refile-of T-x --fresh-branch` asks for it. A clean old branch with an open PR is still continued. No force-push is allowed.
 - Give local Go gate packages a bounded 15-minute timeout and each full test invocation 20 minutes, preventing healthy runner integration tests from being killed at five minutes on factory hosts.
 
 - Verify synced file permissions on both Linux and macOS; make Go validation fixtures portable across cache and temporary-directory layouts and stable across clock boundaries and process startup delays.

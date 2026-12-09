@@ -62,4 +62,5 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
 - [analysis/g091-prompts.md](analysis/g091-prompts.md): G-091 prompt and spec review: what the task, judge and planner texts do to cause extra rounds, rereads and long sessions.
+- [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
 - [research/transitions-dev.md](research/transitions-dev.md): whether to adopt transitions.dev for UI transitions, with verdicts for the owner.

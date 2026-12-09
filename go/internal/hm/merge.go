@@ -85,7 +85,7 @@ func Decide(in MergeInput) MergeDecision {
 	case in.StaleGate:
 		return MergeDecision{"resume", staleGateWhy}
 	case in.Mergeable == "CONFLICTING" || (in.Behind && !in.MergeClean):
-		return MergeDecision{"resume", "the branch conflicts with the base branch"}
+		return MergeDecision{"resume", conflictWhy}
 	case in.CI == "red":
 		return MergeDecision{"resume", ciRed}
 	case len(in.Unrerun) > 0:
@@ -422,9 +422,14 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	approved := false
+	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416), up to
+	// conflictRoundsMax times; then the owner decides. An approved held run has no live session here: it is held again,
+	// and an answer resumes it through answerHeld, with its session, worktree and dispatch checks
+	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax &&
+		run.HeldApproval == nil
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
-		if len(limits) > 0 {
+		if len(limits) > 0 && !conflict {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
 			if mergeAllowed {
@@ -481,7 +486,12 @@ func (r *Runner) Merge(run *Run) {
 		}
 		run.Head, run.State, run.OwnerMerge = in.Head, Gated, ""
 	case "resume":
-		run.OwnerMerge = ""                    // new work: the owner's words were for the held head
+		run.OwnerMerge = "" // new work: the owner's words were for the held head
+		if conflict {
+			run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
+			r.resume(run, mergeMainKickoff(run.Base, ""))
+			return
+		}
 		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
@@ -650,6 +660,47 @@ func (r *Runner) guardedEvent(run *Run, head string, limits []Limit) {
 		run.Guarded = key
 		_ = r.Log.Emit("merge.guarded", run, Event{Data: map[string]any{"head": head, "pr": run.PRURL, "limits": list}})
 	}
+}
+
+// conflictWhy is the merge decision's why for a PR that conflicts with its base branch.
+const conflictWhy = "the branch conflicts with the base branch"
+
+// conflictLimit is the T3 hard limit of a PR that conflicts with its base (Check, rule e).
+var conflictLimit = Limit{Rule: "e", Why: "the PR is not mergeable (CONFLICTING)"}
+
+// conflictOnly reports that a merge conflict is the only T3 hard limit: the run goes back to its task session, not to
+// the owner (T-2416). Every other limit, alone or next to the conflict, still holds the run for the owner.
+func conflictOnly(limits []Limit) bool { return len(limits) == 1 && limits[0] == conflictLimit }
+
+// conflictRoundsMax bounds the conflict rounds a run is sent back for before a T3 conflict holds for the owner.
+const conflictRoundsMax = 3
+
+// conflictRounds counts the rounds this run was sent back to merge its base in (the History lines of resume).
+func conflictRounds(run *Run) int {
+	n := 0
+	for _, h := range run.History {
+		if strings.HasSuffix(h, ": "+conflictWhy) {
+			n++
+		}
+	}
+	return n
+}
+
+// conflictOnlyHold reports a run held on the merge conflict alone (by an older binary, or past conflictRoundsMax): a
+// non-approving answer to its question sends it back to the task session to merge the base in (answerHeld); an
+// approval moves it to merging, where a conflict that remains holds it again for such an answer (Merge).
+func conflictOnlyHold(hold string) bool { return hold == limitHoldPrefix+conflictLimit.String() }
+
+// mergeMainKickoff is the prompt that sends a conflicting PR back to its task session; note, when set, leads it.
+func mergeMainKickoff(base, note string) string {
+	base = or(base, "main")
+	text := "The PR conflicts with " + base + ". Run `git fetch origin && git merge origin/" + base + "`, resolve the " +
+		"conflicts, rerun every acceptance criterion and update .hivemill/evidence.json, then " + pushAndStop +
+		". The gate and the judge run again on the new head."
+	if note != "" {
+		text = note + "\n\n" + text
+	}
+	return text
 }
 
 // holdLimits holds a T3 run for the owner: one owner question that lists the limits, and one alert.
