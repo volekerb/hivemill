@@ -830,7 +830,7 @@ func (r *Runner) mergedNoRound(run *Run) bool {
 	run.Unattended = false
 	_ = r.Log.Emit("run.reconciled", run, Event{Data: map[string]any{"repaired": []string{"PR merged before a new round"}}})
 	r.finish(run, pr)
-	return run.State == Merged // an unsaved merge leaves the run as it was: the next pass reconciles it
+	return true // an unsaved merge leaves the run as it was with a hold: the next pass reconciles it, no round starts
 }
 
 func truncate(s string, n int) string {

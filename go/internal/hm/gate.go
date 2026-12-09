@@ -705,7 +705,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("pr", false, fmt.Sprintf("no open PR for %s: push, then `hivemill pr create --title '%s: ...' --body -`", run.Branch, run.Task))
 	} else if pr, err = PRView(r.Tools, rec.PRURL); err != nil {
 		add("pr", false, "cannot read the PR: "+err.Error())
-	} else if pr.State == "MERGED" && !run.Eval {
+	} else if pr.State == "MERGED" && !run.Eval && pr.HeadRefOid == rec.Head { // later local commits are not on main
 		rec.merged = pr // no pr block: the work is on main
 	} else if pr.State != "OPEN" {
 		add("pr", false, "the PR is "+pr.State)
