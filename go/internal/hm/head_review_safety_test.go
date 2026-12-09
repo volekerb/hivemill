@@ -133,7 +133,9 @@ func TestHeadReviewKeepsHoldsAndT3Authority(t *testing.T) {
 	if err := s.PutRun(old); err != nil {
 		t.Fatal(err)
 	}
-	r.reviewGate = func(run *Run) *GateRecord { return &GateRecord{Head: run.Head, Tier: "T3", Checks: map[string]string{}} }
+	r.reviewGate = func(run *Run) *GateRecord {
+		return &GateRecord{Head: run.Head, Tier: "T3", Checks: map[string]string{}}
+	}
 	if _, err := r.TaskReview("T-0001", reviewHead); err != nil {
 		t.Fatal(err)
 	}
