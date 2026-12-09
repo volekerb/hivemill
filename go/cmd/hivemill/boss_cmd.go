@@ -286,7 +286,7 @@ func ownerWordsFit(args []string, words string) string {
 		ok = mergeWordsRe.MatchString(words)
 	case "gate":
 		// the words name this exact task and no other, ask for a retry and hold no negation
-		ok = len(args) > 2 && hm.GateRetryWords(args[2], words) == ""
+		ok = len(args) > 2 && hm.GateRetryWords(args[2], hm.GateRetryRequest(words)) == ""
 	}
 	if ok {
 		return ""
