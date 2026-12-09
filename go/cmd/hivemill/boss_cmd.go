@@ -89,6 +89,82 @@ func takeOwnerWords(args []string) (string, []string, error) {
 	return words, out, nil
 }
 
+// takeBossReason removes `--reason TEXT` (or `--reason=TEXT`) from a merge, config or task budget command, wherever it
+// is, into r.BossReason: the reason of a decision the boss takes on its own (bossDecides). Other commands keep their own
+// --reason (lesson reopen).
+func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
+	if len(args) == 0 || !(args[0] == "merge" || args[0] == "config" || (args[0] == "task" && len(args) > 1 && args[1] == "budget")) {
+		return args, nil
+	}
+	var out []string
+	seen := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		v, eq := strings.CutPrefix(a, "--reason=")
+		if a != "--reason" && !eq {
+			out = append(out, a)
+			continue
+		}
+		if seen {
+			return nil, fmt.Errorf("--reason given twice")
+		}
+		seen = true
+		if !eq {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("--reason needs the decision's reason")
+			}
+			v = args[i+1]
+			i++
+		}
+		r.BossReason = strings.TrimSpace(v)
+	}
+	return out, nil
+}
+
+// bossDecides says whether the boss may run this owner-only command on its own, without the owner's words (owner
+// 2026-12-09), and if not why ("" with ok = it may): a merge of a held run with --reason (BossMergeTask refuses what
+// stays the owner's), and task_budget_usd or a task budget up to boss_budget_max_usd with --reason.
+func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
+	switch {
+	case args[0] == "merge":
+		if r.BossReason == "" {
+			return "or, as the boss's own decision, give --reason 'WHY' (not for T3 hard limits of deny/hooks, guard tests, workflows or merge rights, nor over a judge HOLD)", false
+		}
+		return "", true
+	case args[0] == "config" && len(args) == 3 && args[1] == "task_budget_usd":
+		if why := r.BossBudgetWhy(args[1], args[2]); why != "" {
+			return "the boss sets it on its own only up to boss_budget_max_usd: " + why, false
+		}
+	case args[0] == "task" && len(args) == 4 && args[1] == "budget":
+		if why := r.BossBudgetWhy("", args[3]); why != "" {
+			return "the boss sets it on its own only up to boss_budget_max_usd: " + why, false
+		}
+	default:
+		return "", false
+	}
+	if r.BossReason == "" {
+		return "or, up to boss_budget_max_usd, as the boss's own decision with --reason 'WHY'", false
+	}
+	return "", true
+}
+
+// bossBudgetHint points a boss whose quoted words do not fit a budget command within its own ceiling at --reason.
+func bossBudgetHint(r *hm.Runner, args []string) string {
+	key, value := "", ""
+	switch {
+	case args[0] == "config" && len(args) == 3 && args[1] == "task_budget_usd":
+		key, value = args[1], args[2]
+	case args[0] == "task" && len(args) == 4 && args[1] == "budget":
+		value = args[3]
+	default:
+		return ""
+	}
+	if r.BossBudgetWhy(key, value) != "" {
+		return ""
+	}
+	return "; or drop --owner-words and give --reason 'WHY': up to boss_budget_max_usd this is your own decision"
+}
+
 // bossOwnerOnly names the owner-only command a boss runs ("" = none): resume, release promote, requeue of a cancelled
 // task, gate retry of a task, a project's gate command or required checks and the owner-reserved config keys. The boss runs them only with the owner's words.
 func bossOwnerOnly(r *hm.Runner, args []string) string {
@@ -220,7 +296,15 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	need := bossOwnerOnly(r, args)
 	if words == "" {
 		if need != "" {
-			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message\n", need)
+			why, ok := bossDecides(r, args)
+			if ok { // the boss's own decision: the command records it and alerts the owner (hm.bossDecision)
+				return 0, nil
+			}
+			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message", need)
+			if why != "" {
+				fmt.Fprintf(stderr, "; %s", why)
+			}
+			fmt.Fprintln(stderr)
 			return 3, nil
 		}
 		return 0, nil
@@ -230,7 +314,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if need != "" {
 		if why := ownerWordsFit(args, words); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s\n", need, why)
+			fmt.Fprintf(stderr, "hivemill: %s: %s%s\n", need, why, bossBudgetHint(r, args))
 			return 3, nil
 		}
 	}

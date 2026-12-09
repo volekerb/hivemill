@@ -224,7 +224,7 @@ func TestConsoleOwnerReservedRefused(t *testing.T) {
 	sess := c.login()
 	for _, k := range []string{"weekly_budget_usd", "task_budget_usd", "max_five_hour_pct", "max_seven_day_pct", "usage_max_age_s",
 		"alert_cmd", "backup_target", "t3_auto_merge", "frozen_repos", "obs_listen", "max_day_pct",
-		"model", "risk_model", "effort", "planner_model", "planner_effort"} {
+		"model", "risk_model", "risk_model_tier", "effort", "planner_model", "planner_effort"} {
 		before := c.r.Store.Cfg(k)
 		w := c.post("/settings/limits", url.Values{"csrf": {csrfToken(sess)}, k: {"1"}, "max_concurrent": {"1"}}, sess)
 		if w.Code != http.StatusForbidden {
