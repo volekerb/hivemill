@@ -24,6 +24,7 @@ type TrialHost interface {
 	// executable, made readable/executable for the disposable account only as
 	// needed. The cleanup callback removes only that directory.
 	StageSelf() (path string, remove func() error, err error)
+	PathFS // read-only go-bin preflight before account creation
 }
 type Reporter interface{ Line(string) error }
 type reportWriter struct{ report Reporter }
@@ -84,6 +85,11 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		if e != nil || exists {
 			return fail("test home or mailbox appeared before creation")
 		}
+	}
+	// The disposable account must be able to run --go-bin; refuse while no
+	// account exists rather than after creating one.
+	if err := CheckGoBinary(h, o.GoBinary); err != nil {
+		return fail(err.Error())
 	}
 	create := Command{Args: []string{"useradd", "--create-home", "--shell", "/bin/bash", "--home-dir", o.Safety.Home, o.Safety.User}, Dir: "/", Timeout: time.Minute}
 	result := h.Run(ctx, create)
