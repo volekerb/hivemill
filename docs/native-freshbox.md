@@ -33,9 +33,29 @@ sudo /tmp/hivemill-freshbox --user fbtest --go-bin /opt/go/bin/go --ref main
 The default repository is this project's public repository. Use `--repo` and
 `--ref` to validate a particular checkout source and revision. The installer
 runs as the disposable user, installs missing verified dependencies, then stops
-at its authentication boundary. Complete Claude login and exit Claude when
-prompted, followed by GitHub login. Each login has a 900-second deadline,
-configurable with `--login-timeout`. Interactive login output is not saved.
+at its authentication boundary. The tool then prints every interactive prompt
+and its answer before the first login, and each step label as it begins.
+Prompt, then answer, in order:
+
+1. Claude folder trust: Do you trust the files in this folder? → yes, trust
+   this folder (the disposable account's home)
+2. Claude login: /login → type /login, choose your account, open the link and
+   paste the code back
+3. Leave Claude: /exit → type /exit after login succeeds
+4. GitHub host: Where do you use GitHub? → GitHub.com
+5. GitHub protocol: What is your preferred protocol for Git operations on this
+   host? → HTTPS
+6. GitHub Git credentials: Authenticate Git with your GitHub credentials? → yes
+7. GitHub authentication: How would you like to authenticate GitHub CLI? →
+   Login with a web browser
+8. GitHub device code: First copy your one-time code → open
+   https://github.com/login/device and enter the one-time device code
+9. Login deadline: each login must finish within --login-timeout (default 900
+   seconds) → on timeout the trial stops, reports FAIL and cleans up the
+   disposable account
+
+With `--gh-token-file`, steps 4-8 are skipped. Interactive login output is not
+saved.
 
 For a short-lived GitHub token, use `--gh-token-file PATH` or
 `--gh-token-file -` for hidden terminal input. The token goes to GitHub CLI on
