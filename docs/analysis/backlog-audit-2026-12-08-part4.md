@@ -91,9 +91,9 @@ Counts (44 ids audited: 13 + 12 + 2 + 2 + 12 + 3 drafts):
 | Verdict | Count |
 |---|---|
 | KEEP | 4 (T-1745, T-1754, T-1783, T-1866) plus T-2377 (blocked on owner) = 5 |
-| OBSOLETE | 17 |
+| OBSOLETE | 16 |
 | DONE-ELSEWHERE | 18 |
-| OWNER | 4 (T-1863, T-1870, T-2124, T-1865) |
+| OWNER | 5 (T-1863, T-1870, T-1827, T-2124, T-1865) |
 
 KEEP ids in the order they should run: T-1866, T-1783, T-1745, T-1754, then T-2377 once the owner decides.
 
