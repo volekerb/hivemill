@@ -128,7 +128,7 @@ func (r *Runner) ownerOnlyRefusal(id int64, words string) (string, error) {
 	owner := false
 	for i := range runs { // the held question that settles the hold, as approveHeld matches it
 		x := &runs[i]
-		if x.State == Held && ownerOnlyHold(x) && a.Ref == heldRef(x) {
+		if x.State == Held && limitHeld(x) && a.Ref == heldRef(x) {
 			owner = true
 		}
 	}
@@ -198,7 +198,7 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 	}
 	// the planner and the boss act for the owner (they may approve held merges and judge HOLDs, never a T3 hard limit or
 	// a release): each of their answers is told to the owner so it stays auditable.
-	if answered && actsForOwner(by) {
+	if answered && actsForOwner(by) && via != viaBossDecision { // a boss decision alerts once, by itself (bossDecision)
 		what := "question"
 		if a != nil {
 			what = fmt.Sprintf("question #%d (%s)", a.ID, or(strings.TrimSpace(a.Task+" "+a.Goal+" "+a.Project), "-"))
