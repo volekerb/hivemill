@@ -341,6 +341,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 			r.BossKeep(time.Now())
 		}
 		bossTried = false
+		r.BossWake(time.Now())  // new open asks and held runs: one note into an idle boss (boss_wake, never owner words)
 		r.OtelTail(time.Now())  // otel_endpoint set: finished tasks go out as traces (never fails the pass)
 		r.WastePass(time.Now()) // waste reporting does not wake an agent
 		if r.BackupDue(time.Now()) {

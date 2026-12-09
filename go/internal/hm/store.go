@@ -194,6 +194,9 @@ CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINC
 CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
 CREATE TABLE IF NOT EXISTS hm_task_budget (task TEXT PRIMARY KEY, usd REAL NOT NULL, owner_words TEXT NOT NULL,
   recorded_by TEXT NOT NULL, recorded TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_boss_work (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL, opened TEXT NOT NULL,
+  wake TEXT NOT NULL DEFAULT '', delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, acked TEXT, closed TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS hm_boss_work_open ON hm_boss_work(ref) WHERE closed IS NULL;
 `
 
 // sqliteTestPragmas are extra pragmas for every connection OpenSQLite and CreateSQLite open. Production leaves it
@@ -516,6 +519,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 		return err
 	}
 	if err := checkHerdrCfg(key, value); err != nil {
+		return err
+	}
+	if err := checkBossWakeCfg(key, value); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`INSERT INTO hm_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
