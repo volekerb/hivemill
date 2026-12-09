@@ -74,7 +74,7 @@ func gateDryRun(r *hm.Runner, s *hm.SQLite, project, cmd string, stdout io.Write
 	cctx, cancel := context.WithTimeout(ctx, gateDryRunCloneLimit)
 	defer cancel()
 	// from the checkout, so a relative origin URL resolves as git resolves it there
-	if out, err := gitOut(cctx, p.RepoPath, "clone", "--quiet", "--no-hardlinks", "--recurse-submodules", "--branch", base, "--", src, clone); err != nil {
+	if out, err := gitOut(cctx, p.RepoPath, "clone", "--quiet", "--no-hardlinks", "--branch", base, "--", src, clone); err != nil {
 		if ctx.Err() != nil {
 			return false, fmt.Errorf("dry run interrupted; the gate of %s is unchanged", project)
 		}
@@ -102,7 +102,7 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 	c := exec.CommandContext(ctx, "git", args...)
 	c.WaitDelay = 10 * time.Second
-	// git's helpers (remote-https, ssh, submodule clones) die with it, so a cut clone leaves no writer in the temp dir
+	// git's helpers (remote-https, ssh) die with it, so a cut clone leaves no writer in the temp dir
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {

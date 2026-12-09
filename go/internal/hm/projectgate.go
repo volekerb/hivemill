@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -93,7 +94,8 @@ func (r *Runner) DryRunProjectGate(ctx context.Context, project, dir, cmd string
 	if limit <= 0 {
 		limit = time.Hour
 	}
-	rc, out, errs := runCtx(ctx, limit, dir, "", gateTimeoutEnv(jobEnv(), limit), "bash", "-c", cmd)
+	// its own session, as local CI detaches a gate job: no controlling terminal, so a step that reads one fails at once
+	rc, out, errs := runCtxAttr(ctx, &syscall.SysProcAttr{Setsid: true}, limit, dir, "", gateTimeoutEnv(jobEnv(), limit), "bash", "-c", cmd)
 	return rc, out + errs, nil
 }
 

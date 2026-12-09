@@ -75,12 +75,18 @@ func run(timeout time.Duration, dir, input string, env []string, argv ...string)
 
 // runCtx is run that also ends when parent is cancelled (the command's group is killed, as on a timeout).
 func runCtx(parent context.Context, timeout time.Duration, dir, input string, env []string, argv ...string) (int, string, string) {
+	return runCtxAttr(parent, &syscall.SysProcAttr{Setpgid: true}, timeout, dir, input, env, argv...)
+}
+
+// runCtxAttr is runCtx with the process attributes given: attr must start a new group (Setpgid or Setsid), as the
+// cancel kills the whole group.
+func runCtxAttr(parent context.Context, attr *syscall.SysProcAttr, timeout time.Duration, dir, input string, env []string, argv ...string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	// Proofs and other bounded commands can spawn descendants that retain pipes.
 	// Cancel the whole command group, as release commands already do.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = attr
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Dir = dir
 	if env != nil {
