@@ -382,7 +382,7 @@ func (r *Runner) RetryGate(id string) error {
 	run.OwnerMerge = ""
 	if err := r.Store.PutRun(run); err != nil {
 		if own { // the run did not change: the head's one retry is not spent
-			r.forgetBossGateRetry(id, head)
+			return errors.Join(err, r.forgetBossGateRetry(id, head))
 		}
 		return err
 	}
@@ -443,10 +443,16 @@ func (r *Runner) recordBossGateRetry(task, head, reason string) error {
 }
 
 // forgetBossGateRetry gives back the boss's retry of task at head when the run could not be changed.
-func (r *Runner) forgetBossGateRetry(task, head string) {
-	if s, err := r.sq(); err == nil {
-		_, _ = s.db.Exec(`DELETE FROM hm_boss_gate_retry WHERE task=? AND head=?`, task, head)
+// A failure is returned, so the caller says the head's retry may still read as spent.
+func (r *Runner) forgetBossGateRetry(task, head string) error {
+	s, err := r.sq()
+	if err != nil {
+		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM hm_boss_gate_retry WHERE task=? AND head=?`, task, head); err != nil {
+		return fmt.Errorf("give back the boss gate retry of %s at %.12s: %w", task, head, err)
+	}
+	return nil
 }
 
 // gateRetryRe is the whole of owner words that ask to retry a task's gate: "gate retry" or "retry"/"rerun", after at
