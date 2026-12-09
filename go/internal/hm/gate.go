@@ -75,6 +75,8 @@ type GateRecord struct {
 	TaskDigest string `json:"task_digest,omitempty"`
 	// WorktreeDigest pins the files observed by a passing gate for PR-text-only reuse.
 	WorktreeDigest string `json:"worktree_digest,omitempty"`
+	// merged is the PR the gate found MERGED: not a worker problem, the hook ends the run as done instead
+	merged *PR
 }
 
 var (
@@ -703,6 +705,8 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("pr", false, fmt.Sprintf("no open PR for %s: push, then `hivemill pr create --title '%s: ...' --body -`", run.Branch, run.Task))
 	} else if pr, err = PRView(r.Tools, rec.PRURL); err != nil {
 		add("pr", false, "cannot read the PR: "+err.Error())
+	} else if pr.State == "MERGED" && !run.Eval {
+		rec.merged = pr // no pr block: the work is on main
 	} else if pr.State != "OPEN" {
 		add("pr", false, "the PR is "+pr.State)
 	} else if pr.HeadRefOid != rec.Head {
@@ -1111,6 +1115,12 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 	rec := r.Gate(run)
 	if rec.Undecided { // neither a pass nor an attempt: the idle watch brings the session back to stop again
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
+		return nil
+	}
+	if rec.merged != nil { // merged outside the runner: record the task done, as a runner merge does
+		run.Unattended = false
+		_ = r.Log.Emit("run.reconciled", run, Event{Data: map[string]any{"repaired": []string{"PR merged outside the runner"}}})
+		r.finish(run, rec.merged)
 		return nil
 	}
 	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is
