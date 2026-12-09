@@ -9,6 +9,8 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- Give local Go gate packages a bounded 15-minute timeout and each full test invocation 20 minutes, preventing healthy runner integration tests from being killed at five minutes on factory hosts.
+
 - Verify synced file permissions on both Linux and macOS; make Go validation fixtures portable across cache and temporary-directory layouts and stable across clock boundaries and process startup delays.
 
 - Disk pressure in `hivemill clean`: below `clean_pressure_free_gb` (60) GB free or at `clean_pressure_pct` (85%) used on the disk of the worktrees, ended tasks keep their worktrees `clean_pressure_age_h` (2) hours instead of a day (or three for dirty and unmerged ones, still saved to the attic first). Still under pressure, the gitignored build directories (`node_modules`, `.next`, `DerivedData`, `dist`, `build`) of idle todo and blocked tasks go too (`clean_pressure_drop_deps`), checked with `git check-ignore` and `git ls-files`. Reserved tasks, active runs and worktrees a process works in are never touched. The report and `clean.done` carry `disk_pressure`; the owner gets one alert per pressure episode.
