@@ -311,10 +311,12 @@ func (r *Runner) RetryGate(id string) error {
 	if r.Env.Actor != "" && r.Env.Actor != "owner" && !isBoss {
 		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
 	}
+	reason := ""
 	if own {
 		if why := bossReasonWhy(r.BossReason); why != "" {
 			return bossGateRefusal(id, "gate retry is owner-only unless the boss gives its own reason: "+why)
 		}
+		reason = strings.TrimSpace(ScrubSecrets(r.BossReason)) // stored, logged and sent to the owner
 	}
 	said := ""
 	if boss {
@@ -364,7 +366,7 @@ func (r *Runner) RetryGate(id string) error {
 		if _, red := r.Store.RedMain(strings.ToLower(run.Repo)); red {
 			return bossGateRefusal(id, "main of "+run.Repo+" is red")
 		}
-		if err := r.recordBossGateRetry(id, head, r.BossReason); err != nil {
+		if err := r.recordBossGateRetry(id, head, reason); err != nil {
 			return err
 		}
 	}
@@ -379,17 +381,20 @@ func (r *Runner) RetryGate(id string) error {
 	run.LocalCI, run.CI, run.State, run.Outcome, run.MergeHold = nil, nil, Gated, "", ""
 	run.OwnerMerge = ""
 	if err := r.Store.PutRun(run); err != nil {
+		if own { // the run did not change: the head's one retry is not spent
+			r.forgetBossGateRetry(id, head)
+		}
 		return err
 	}
 	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
 		return err
 	}
 	if own {
-		reason := r.BossReason
 		_ = r.Log.Emit("ci_gate.boss_retry", run, Event{Role: BossName, Data: map[string]any{"head": head, "by": BossName, "reason": reason}})
 		alert := fmt.Sprintf("boss retried the gate of %s at %.7s: %s", id, head, reason)
 		_ = r.Store.Event(BossName, "task", id, "boss-gate-retry", alert)
-		r.ownerAlert("hivemill-boss-decision", alert)
+		// recorded as every own decision of the boss (boss.decision), which also alerts the owner in one line
+		r.bossDecision(run, "gate retry", reason, alert, map[string]any{"task": id, "head": head})
 		return nil
 	}
 	data := map[string]any{"head": head, "by": "owner"}
@@ -433,6 +438,13 @@ func (r *Runner) recordBossGateRetry(task, head, reason string) error {
 		return bossGateRefusal(task, fmt.Sprintf("the boss already retried the gate at head %.12s", head))
 	}
 	return nil
+}
+
+// forgetBossGateRetry gives back the boss's retry of task at head when the run could not be changed.
+func (r *Runner) forgetBossGateRetry(task, head string) {
+	if s, err := r.sq(); err == nil {
+		_, _ = s.db.Exec(`DELETE FROM hm_boss_gate_retry WHERE task=? AND head=?`, task, head)
+	}
 }
 
 // gateRetryRe is the whole of owner words that ask to retry a task's gate: "gate retry" or "retry"/"rerun", after at

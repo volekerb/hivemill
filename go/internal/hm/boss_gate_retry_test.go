@@ -56,14 +56,26 @@ func runState(t *testing.T, f *localCIFake) string {
 
 func TestBossGateRetryOncePerHead(t *testing.T) {
 	f := bossGateFake(t)
+	noASCEnv(t)
+	t.Setenv("ASC_KEY_ID", "EXAMPLEKEYID")
+	f.r.BossReason = "gate runner was out of disk, key EXAMPLEKEYID"
 	if err := f.r.RetryGate(f.run.Task); err != nil {
 		t.Fatalf("first boss retry: %v", err)
 	}
 	if s := runState(t, f); s != Gated {
 		t.Fatalf("first boss retry left the run %s", s)
 	}
-	if got := f.r.Store.LastEvent(f.run.Task, "boss-gate-retry"); !strings.Contains(got, "out of disk") {
-		t.Fatalf("no task event with the reason: %q", got)
+	got := f.r.Store.LastEvent(f.run.Task, "boss-gate-retry")
+	if !strings.Contains(got, "out of disk") || strings.Contains(got, "EXAMPLEKEYID") {
+		t.Fatalf("task event without the scrubbed reason: %q", got)
+	}
+	var stored string
+	if err := f.s.db.QueryRow(`SELECT reason FROM hm_boss_gate_retry WHERE task=? AND head=?`, f.run.Task, headA).Scan(&stored); err != nil || strings.Contains(stored, "EXAMPLEKEYID") {
+		t.Fatalf("stored reason %q: %v", stored, err)
+	}
+	var decisions int
+	if err := f.s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE action='boss-decision' AND entity_id=?`, f.run.Task).Scan(&decisions); err != nil || decisions != 1 {
+		t.Fatalf("boss decisions recorded: %d %v", decisions, err)
 	}
 	// the gate failed the same way again at the same head: the boss's one retry of it is spent, also for a new runner
 	holdAt(t, f, headA)
