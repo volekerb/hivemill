@@ -12,7 +12,8 @@
 //	hivemill gate T-1234           run the gate checks of a run now and print them
 //	hivemill judge hook            Stop hook of a judge session
 //	hivemill judge packet T-1234   print the judge packet of a run
-//	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run)
+//	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run);
+//	                               the boss merges a held run on its own with --reason TEXT (BossMergeTask)
 //	hivemill report [--json]       scoreboard
 //	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
@@ -192,6 +193,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
+	// --reason of a boss decision (merge, config, task budget), taken like --owner-words (takeBossReason)
+	if args, err = takeBossReason(r, args); err != nil {
+		fmt.Fprintln(stderr, "hivemill:", err)
+		return 2
+	}
 	arg := func(i int) string {
 		if len(args) > i {
 			return args[i]
@@ -225,6 +231,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		passed := args
 		if r.OwnerWords != "" { // takeOwnerWords removed the quote; the stable binary checks it again
 			passed = append(slices.Clone(args), "--owner-words="+r.OwnerWords)
+		}
+		if r.BossReason != "" { // and takeBossReason the boss's reason
+			passed = append(slices.Clone(passed), "--reason="+r.BossReason)
 		}
 		if code, started := runStable(bin, env.Home, passed, stdin, stdout, stderr); started {
 			if hook && code != 0 { // a hook blocks by its output; a crash (a Go panic exits 2) must not block the session
@@ -365,6 +374,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		merge := r.MergeTask
 		if r.OwnerWords != "" { // the boss on the owner's words: a held run too
 			merge = r.OwnerMergeTask
+		} else if r.BossReason != "" && run.State != hm.Merging && r.Store.AgentRole(env.Actor) == hm.BossName { // the boss's own decision (ownerWordsGate)
+			merge = func(task string) (*hm.Run, error) { return r.BossMergeTask(task, r.BossReason) }
 		} else if run.State != hm.Merging {
 			fmt.Fprintf(stderr, "hivemill: %s is %s, not merging\n", run.Task, run.State)
 			return 2

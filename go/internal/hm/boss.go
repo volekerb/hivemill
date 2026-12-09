@@ -34,7 +34,7 @@ func init() {
 }
 
 // actsForOwner reports whether an answer by `by` is the planner's or the boss's: either may approve a judge HOLD or a
-// tier hold, never a T3 hard limit or a release.
+// tier hold, never a release; of a T3 hard limit only the boss, and not one of rules a-d (mayApproveHold).
 func actsForOwner(by string) bool { return by == PlannerName || by == BossName }
 
 func (r *Runner) bossModel() (string, string, error) {
@@ -473,7 +473,7 @@ var bossReservedCfg = map[string]bool{
 	"usage_require_5h": true, "mem_floor_mb": true, "task_budget_usd": true, "project_daily_budget_usd": true, "weekly_budget_usd": true,
 	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true,
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
-	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true,
+	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
 }
 
 // BossConfigReserved reports whether setting key needs the owner's words when the boss sets it: the usage halt, the

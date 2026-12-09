@@ -55,6 +55,9 @@ type Runner struct {
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
 	// command acts with the owner's authority. OwnerWordsSHA is the sha256 of the prompt it was found in.
 	OwnerWords, OwnerWordsSHA string
+	// BossReason is the boss's --reason of a decision the boss takes on its own, without the owner's words: a merge of a
+	// hold the boss may settle and a task budget up to boss_budget_max_usd (boss_authority.go).
+	BossReason string
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).
