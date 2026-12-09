@@ -1,8 +1,10 @@
 # Backlog audit 2026-12-08, part 3: goals G-059 to G-062
 
-One verdict per open task, with evidence and run order. After this merges the planner keeps KEEP rows, marks DONE-ELSEWHERE rows done, cancels OBSOLETE rows and raises OWNER rows with the owner. Re-check each KEEP row against main at merge time, since main moves (for example `git ls-tree origin/main go/cmd`). Evidence was read against `origin/main` (head `285a3a3a9` when written).
+One verdict per open task, with evidence and run order. After this merges the planner keeps KEEP rows, marks DONE-ELSEWHERE rows done, cancels OBSOLETE rows and raises OWNER rows with the owner. Re-check each KEEP row against main at merge time, since main moves (for example `git ls-tree origin/main go/cmd/`). Evidence was read against `origin/main` (head `285a3a3a9` when written).
 
 Verdicts: KEEP (real gap on main), OBSOLETE, DONE-ELSEWHERE (already on main), OWNER (product decision).
+
+Parts 1 and 2 of this audit cover other goals and are separate files; this part covers G-059 to G-062 only.
 
 Facts that apply to many rows:
 
@@ -32,7 +34,7 @@ The ids T-1710 to T-1729 are all in G-060; all are open or in_review (T-1708 and
 
 | Id | Goal | Title | Status | Verdict | Evidence | Next step |
 |---|---|---|---|---|---|---|
-| T-1710 | G-060 | config schema v1 and loader | blocked | KEEP | Marked blocked although it has no dependencies: unblock it. `go/internal/kit/clean/` has only `fsx/`; no config package. No dependencies. | Write the strict loader; it is the root of the chain. |
+| T-1710 | G-060 | config schema v1 and loader | blocked | KEEP | Marked blocked although it has no dependencies: unblock it. `go/internal/kit/clean/` has only `fsx/`; no config package. | Write the strict loader; it is the root of the chain. |
 | T-1711 | G-060 | engine + CLI | todo | KEEP | No `go/cmd/hm-clean`. Dep T-1709 is done in name only: `procx` was removed in `79a534f8a`. | Restore `procx` from `5363ef439` as the first commit, then the engine. |
 | T-1712 | G-060 | git-worktree and orphan-dir kinds | todo | KEEP | No kinds package on main. | After T-1711. |
 | T-1713 | G-060 | local and remote branch kinds | todo | KEEP | No kinds package under `go/internal/kit/clean/` (only `fsx/`). | After T-1712. |
