@@ -94,8 +94,14 @@ var Defaults = map[string]string{
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
-	"go_cache_max_gb":        "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
-	"transcript_keep_d":      "30", // transcripts of runs ended longer ago are gzipped
+	// disk pressure (clean_pressure.go): below clean_pressure_free_gb free or at clean_pressure_pct used on the disk of
+	// the worktrees, ended tasks keep them only clean_pressure_age_h; 0 or off turns a threshold off
+	"clean_pressure_free_gb":   "60",
+	"clean_pressure_pct":       "85",
+	"clean_pressure_age_h":     "2",
+	"clean_pressure_drop_deps": "on", // still under pressure: drop gitignored build dirs of idle (todo, blocked) tasks
+	"go_cache_max_gb":          "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
+	"transcript_keep_d":        "30", // transcripts of runs ended longer ago are gzipped
 	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
 	"proc_reap_grace_s": "10",
 	// PR sweep (prcontinue.go): hours a run that failed on a spec defect keeps its PR open for the planner's in-place retry;

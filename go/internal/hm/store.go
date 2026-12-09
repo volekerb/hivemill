@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS hm_project (id TEXT PRIMARY KEY, sensitive_paths TEXT
 CREATE TABLE IF NOT EXISTS hm_asks (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
   goal TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, asked_by TEXT NOT NULL, asked TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered TEXT NOT NULL DEFAULT '',
-  approved_head TEXT NOT NULL DEFAULT '');
+  approved_head TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS hm_asks_status ON hm_asks(status);
 CREATE TABLE IF NOT EXISTS planner_work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL,
   opened TEXT NOT NULL, delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, closed TEXT, close_reason TEXT);
@@ -235,6 +235,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addAskApprovedHead(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add hm_asks.approved_head in %s: %w", path, err)
+	}
+	if err := addAskAction(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add hm_asks.action in %s: %w", path, err)
 	}
 	if err := addGoalTokenLimit(db); err != nil {
 		db.Close()
@@ -302,6 +306,20 @@ func addAskApprovedHead(db *sql.DB) error {
 		return err
 	}
 	_, err := db.Exec(`ALTER TABLE hm_asks ADD COLUMN approved_head TEXT NOT NULL DEFAULT ''`)
+	if err != nil && strings.Contains(err.Error(), "duplicate column") {
+		return nil
+	}
+	return err
+}
+
+// addAskAction adds hm_asks.action to a DB that has the table without it: questions asked before carry no action.
+func addAskAction(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='action'),0) FROM pragma_table_info('hm_asks')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE hm_asks ADD COLUMN action TEXT NOT NULL DEFAULT ''`)
 	if err != nil && strings.Contains(err.Error(), "duplicate column") {
 		return nil
 	}
@@ -1245,14 +1263,17 @@ type Ask struct {
 	// ApprovedHead is the held run's judged head when an answer approving its hold was recorded: approveHeld lifts the
 	// hold only at that head, so an approval never carries to a head nobody approved.
 	ApprovedHead string
+	// Action is the command the boss proposes with the question (owner_approval.go): an owner-only hivemill command, as
+	// a JSON array of its arguments, that the owner's plain approval runs ("" = a plain question).
+	Action string
 }
 
-const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head`
+const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head, action`
 
 func scanAsk(sc interface{ Scan(...any) error }) (*Ask, error) {
 	var a Ask
 	err := sc.Scan(&a.ID, &a.Ref, &a.Project, &a.Goal, &a.Task, &a.Question, &a.AskedBy, &a.Asked, &a.Status, &a.Answer, &a.AnsweredBy,
-		&a.Answered, &a.ApprovedHead)
+		&a.Answered, &a.ApprovedHead, &a.Action)
 	return &a, err
 }
 
@@ -1269,8 +1290,8 @@ func (s *SQLite) AddAsk(a Ask) (int64, bool, error) {
 			return 0, false, err
 		}
 	}
-	res, err := s.db.Exec(`INSERT INTO hm_asks(ref,project,goal,task,question,asked_by,asked) VALUES(?,?,?,?,?,?,?)`,
-		a.Ref, a.Project, a.Goal, a.Task, a.Question, a.AskedBy, s.now())
+	res, err := s.db.Exec(`INSERT INTO hm_asks(ref,project,goal,task,question,asked_by,asked,action) VALUES(?,?,?,?,?,?,?,?)`,
+		a.Ref, a.Project, a.Goal, a.Task, a.Question, a.AskedBy, s.now(), a.Action)
 	if err != nil {
 		return 0, false, err
 	}
