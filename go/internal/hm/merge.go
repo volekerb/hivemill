@@ -1147,24 +1147,23 @@ func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
 		return false
 	}
 	ref := heldRef(run)
-	for _, status := range []string{"answered", "open"} {
-		asks, err := s.Asks(status)
-		if err != nil {
-			r.printf("%s: cannot read the held questions to rejudge head %.12s: %v\n", run.Task, head, err)
-			return false
+	// only an answered question is retired (an open one is the owner's to answer or syncHeldAsks to withdraw)
+	asks, err := s.Asks("answered")
+	if err != nil {
+		r.printf("%s: cannot read the held questions to rejudge head %.12s: %v\n", run.Task, head, err)
+		return false
+	}
+	for _, a := range asks {
+		if a.Ref != ref {
+			continue
 		}
-		for _, a := range asks {
-			if a.Ref != ref {
-				continue
-			}
-			res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status=?`, a.ID, a.Ref, status)
-			if err != nil {
-				r.printf("%s: cannot retire question #%d: %v\n", run.Task, a.ID, err)
-				return false // the run moves only once the old question cannot apply to the new head
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the hold"}})
-			}
+		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)
+		if err != nil {
+			r.printf("%s: cannot retire question #%d: %v\n", run.Task, a.ID, err)
+			return false // the run moves only once the old approval cannot apply to the new head
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the approval"}})
 		}
 	}
 	old := run.JudgeHead
