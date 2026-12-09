@@ -287,6 +287,11 @@ func TestGuardOutInsideWork(t *testing.T) {
 		e.board(t, 60, sc("a", 0, 5))
 		cache := t.TempDir()
 		t.Setenv("XDG_CACHE_HOME", cache)
+		t.Setenv("HOME", t.TempDir())
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			t.Fatal(err)
+		}
 		e.out = filepath.Join(cache, "hivemill-film", fmt.Sprintf("work-%d", os.Getpid()), "film.mp4")
 		expect(t, e, refused, "outside the work dir")
 	})

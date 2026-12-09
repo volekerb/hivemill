@@ -1,0 +1,40 @@
+{{define "investigate"}}{{$v := .Investigation}}
+<section class="investigation" aria-label="Task investigation">
+<div class="investigation-head"><h2>{{.Task.Task}} · {{if .TaskTitle}}{{.TaskTitle}}{{else}}No title recorded{{end}}</h2>
+<p class="state"><b class="{{.Run.StateClass}}">{{.Run.State}}</b> {{.Run.More}}</p>
+<p class="act"><a href="{{.EvidenceQ "/task" "k" .Task.Key}}">Full task history &amp; decisions</a>{{with safeURL .Task.PR}}<a href="{{.}}" rel="noreferrer">Open PR {{prNum $.Task.PR}}</a>{{end}}<a href="{{.Q "/machines"}}">Machine resources &amp; capacity</a></p>
+{{if and .TermsNote (not .Foreign)}}<p class="note">{{.TermsNote}}</p>{{end}}
+{{if .Foreign}}<p class="note">This is a remote task. Prompt text stays on its origin factory.</p>{{end}}{{template "originevidence" .}}
+</div>
+<div class="investigation-layout"><div class="investigation-history">
+<section class="investigation-panel"><h3>Where this run spent its time</h3>
+{{if $v.Lanes}}<div class="investigation-axis"><time>{{when $v.Start}}</time><time>{{when $v.End}}</time></div>
+{{range $v.Lanes}}<div class="investigation-lane"><span class="investigation-lane-label">{{.Name}}<small>{{dur .Sec}}</small></span><svg viewBox="0 0 1000 36" preserveAspectRatio="none" class="investigation-track {{.Class}}" role="group" aria-label="{{.Name}} stage intervals">
+{{range .Spans}}<a href="{{.Href}}#inspector" aria-label="{{.Label}}"><title>{{.Label}}</title><rect x="{{.X}}" y="4" width="{{.Width}}" height="28" rx="4"/></a>{{end}}
+</svg></div>{{end}}{{end}}
+<p class="note">{{$v.TimingNote}}</p><p class="note">Current machine readings are in Machine status and <a href="{{.Q "/machines"}}">Machines</a>; they do not establish the cause of an earlier wait.</p>
+</section>
+<div class="investigation-lower"><section class="investigation-panel"><h3>Recorded steps</h3>
+{{if $v.Total}}<p class="note">{{$v.First}}–{{$v.Last}} of {{$v.Total}} · oldest first</p><ol class="investigation-steps">
+{{range $v.Steps}}<li><a href="{{.Href}}#inspector"{{if .Active}} aria-current="true"{{end}}><span class="investigation-step-title {{.Tone}}">{{.Text}}</span><span class="note">{{when .TS}} · {{.Phase}} · attempt {{.Attempt}}</span></a></li>{{end}}</ol>
+<nav class="investigation-paging" aria-label="Recorded step pages">{{if $v.Previous}}<a href="{{$v.Previous}}">Earlier steps</a>{{end}}{{if $v.Next}}<a href="{{$v.Next}}">Later steps</a>{{end}}</nav>
+{{else}}<p class="note">No steps recorded yet. Reload after the task starts.</p>{{end}}
+</section><section class="investigation-panel"><h3>Model usage</h3>
+{{if $v.Known}}<p class="investigation-value">{{usd $v.USD}} <span class="note">estimated</span></p>{{else}}<p class="investigation-value">Unknown</p>{{end}}
+<p class="note">{{$v.Known}} of {{$v.Sessions}} sessions priced. Model-priced estimates, not actual billed spend. Missing sessions are excluded.</p>
+<p class="note">Usage belongs to sessions, not individual CI checks or prompts. No per-step allocation is inferred.</p>
+{{range .Sessions}}<div class="investigation-session"><a href="{{$.EvidenceQ "/session" "s" .ID}}">{{or .Role "Session"}} · {{short .ID}}</a><span>{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{usd .Usage.USD}} estimated{{else}}Cost unknown{{end}}{{if and (not $.UsageRead.Pending) .Usage.Tokens}} · {{$.UsageRead.Tokens .Usage.Tokens}} tokens{{else}} · tokens unknown{{end}}</span></div>{{end}}
+</section></div></div>
+<section class="investigation-panel investigation-inspector" id="inspector" tabindex="-1" aria-label="Selected step evidence">
+<h3>Selected step / evidence</h3>
+{{if $v.Missing}}<h2>Selected evidence is unavailable</h2><p>The trace changed or this link no longer matches a recorded step. No other step has been substituted.</p><a href="{{.InvestigateQ ""}}">Select from the current trace</a>
+{{else}}{{with $v.Selected}}<h2 class="{{.Tone}}">{{.Text}}</h2><p class="note">{{.Phase}} · attempt {{.Attempt}} · {{when .TS}}</p>
+<dl class="investigation-facts"><dt>Event</dt><dd><code>{{.Kind}}</code></dd>{{if .Role}}<dt>Role</dt><dd>{{.Role}}</dd>{{end}}{{if .Model}}<dt>Model</dt><dd>{{.Model}}</dd>{{end}}<dt>Step cost</dt><dd>Not attributed</dd></dl>
+<h3>Recorded evidence</h3><pre>{{.Summary}}</pre>
+{{with .Prompt}}<h3>Recorded prompt</h3><p class="note">{{.Chars}} characters{{if .Truncated}} · truncated at 64 KB{{end}}</p><pre class="investigation-prompt">{{.Text}}</pre>{{else}}{{if eq .Kind "prompt.sent"}}<p class="note">Prompt text is unavailable on this factory. The event is retained; no text is reconstructed.</p>{{end}}{{end}}
+{{if .SessionHref}}<p><a href="{{.SessionHref}}">{{if $.Foreign}}View session events{{else}}Read transcript &amp; tool calls{{end}}</a></p>{{end}}
+{{with safeURL .Links.PR}}<p><a href="{{.}}" rel="noreferrer">Open recorded PR</a></p>{{end}}
+<details><summary>Event provenance</summary><dl class="kv"><dt>Task</dt><dd>{{$.Task.Task}}</dd><dt>Recorded at</dt><dd>{{.TS}}</dd><dt>Evidence key</dt><dd><code>{{.ID}}</code></dd></dl><p class="note">Content fingerprint of the redacted trace step. It is not a span ID or a parent/child relationship.</p></details>
+{{else}}<p class="note">Select a recorded step to inspect its evidence.</p>{{end}}{{end}}
+</section></div>
+</section>{{end}}
