@@ -78,8 +78,42 @@ func stoppedOwnerHold(x *Run) bool {
 		(strings.HasPrefix(x.FailReason, "merge blocked: ") && OwnerMerges(x.FailReason))))
 }
 
+// RefuseMergedPR refuses more work on a task whose PR already merged, also one merged outside the factory (L-060). It
+// reads the newest PR of the work branch, since a recorded URL may be an earlier attempt's, else the recorded one. When
+// gh cannot say, it only warns and the caller's own checks decide.
+func (r *Runner) RefuseMergedPR(t *Task) error {
+	warn := func(why string) {
+		r.printf("warning: %s: cannot check whether its PR merged: %s\n", t.ID, why)
+	}
+	rc, out, errs := r.listPR(t.GHRepo, r.workBranch(t), "all")
+	if rc != 0 {
+		warn(fmt.Sprintf("gh pr list: exit %d: %s", rc, firstLine(errs)))
+		return nil
+	}
+	url := strings.TrimSpace(out)
+	if !strings.HasPrefix(url, "https://") {
+		url = t.PRURL
+		if run, _ := r.Store.Run(t.ID); run != nil && !run.Eval && run.PRURL != "" {
+			url = run.PRURL
+		}
+	}
+	if url == "" {
+		return nil
+	}
+	pr, err := PRView(r.Tools, url)
+	if err != nil {
+		warn(err.Error())
+		return nil
+	}
+	if pr.State == "MERGED" {
+		return fmt.Errorf("%w: PR #%d already merged: reconcile the task to done, do not retry", ErrRefused, pr.Number)
+	}
+	return nil
+}
+
 // Retry sets a failed task back to todo, or restarts a stopped run of a todo task, so the next pass starts it again on
-// its branch and PR. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
+// its branch and PR. A run that run stop ended while it was held for the owner is held again instead (restoreStoppedHold),
+// for the owner, the boss and the planner. note goes into the new session's kickoff. It refuses a task that never ran, an active, merged or
 // held run, a PR the owner closed, a failed run past retry_max retries, and criteria that fail the spec gate.
 func (r *Runner) Retry(id, note string) (string, error) { return r.retryTask(id, note, false) }
 
@@ -97,13 +131,24 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := r.RefuseMergedPR(t); err != nil {
+		return "", err
+	}
 	if why := r.reservedWork(id); why != "" {
 		return "", fmt.Errorf("%w: %s: %s; `hivemill task update T --unreserve` on the reserved task gives it back", ErrRefused, id, why)
 	}
 	if t.Kind == KindRelease {
 		return "", fmt.Errorf("%w: %s is a release task; first check for an existing upload, then explicitly use `hivemill task update %s --status todo` if another attempt is safe", ErrRefused, id, id)
 	}
+	// a hold run stop ended comes back as the hold (owner 2026-12-09): no session starts, so no budget or spec check
+	if old, err := r.Store.Run(id); err == nil && old != nil && !requeue && old.State == Cancelled && stoppedOwnerHold(old) &&
+		!old.Eval && !old.RepairPending && t.Status == "todo" && r.mayRestoreHold() {
+		return r.retryRestoreHold(old, note)
+	}
 	if why := r.taskBudgetReason(id); why != "" {
+		return "", fmt.Errorf("%w: %s", ErrRefused, why)
+	}
+	if why := r.retryHeadroomReason(id); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	reopen := requeue && t.Status == "cancelled"
