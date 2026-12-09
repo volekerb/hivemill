@@ -184,25 +184,25 @@ func TestPRCreateOpensTheOwnTasksPR(t *testing.T) {
 	branch := "factory/t-0001"
 	r.Tools.Git = func(_ string, args ...string) (int, string, string) { return 0, branch + "\n", "" }
 	// not a task session
-	if _, err := r.PR("create", "T-0001: x", "body", "/wt"); err == nil {
+	if _, err := r.PR("create", "T-0001: x", goodBody, "/wt"); err == nil {
 		t.Fatal("an actor without an agents row must be refused")
 	}
 	_, _ = s.db.Exec(`INSERT INTO agents(name,role,goal_id,task_id,status) VALUES('claude-coder-t-0001-a7','task','G-001','T-0001','live')`)
-	out, err := r.PR("create", "T-0001 - add the page", "## Summary\nx", "/wt")
+	out, err := r.PR("create", "T-0001 - add the page", goodBody, "/wt")
 	if err != nil || !strings.Contains(out, "/pull/7") {
 		t.Fatalf("create: %q %v", out, err)
 	}
 	if got := strings.Join(ghArgs, " "); got != "pr create --repo zz-test/www --base main --head factory/t-0001 --title T-0001: add the page --body-file -" ||
-		ghIn != "## Summary\nx" {
+		ghIn != goodBody {
 		t.Errorf("gh %q stdin %q", got, ghIn)
 	}
 	// another branch than the task's
 	branch = "factory/t-0002"
-	if _, err := r.PR("create", "T-0001: x", "b", "/wt"); err == nil || !strings.Contains(err.Error(), "current branch") {
+	if _, err := r.PR("create", "T-0001: x", goodBody, "/wt"); err == nil || !strings.Contains(err.Error(), "current branch") {
 		t.Errorf("foreign branch: %v", err)
 	}
 	branch = "factory/t-0001"
-	if _, err := r.PR("create", "T-0001", "b", "/wt"); err != nil { // the task title gives the description
+	if _, err := r.PR("create", "T-0001", goodBody, "/wt"); err != nil { // the task title gives the description
 		t.Errorf("id only: %v", err)
 	}
 	if !strings.Contains(strings.Join(ghArgs, " "), "--title T-0001: zz-test task") {
@@ -211,7 +211,7 @@ func TestPRCreateOpensTheOwnTasksPR(t *testing.T) {
 	// a public_text_repos repo: no owner terms refuses; a term in the body refuses without printing it
 	_ = s.SetFactoryCfg("public_text_repos", "zz-test/www")
 	t.Setenv("SCRUB_TERMS_FILE", "")
-	if _, err := r.PR("create", "T-0001: x", "b", "/wt"); err == nil || !strings.Contains(err.Error(), "public text") {
+	if _, err := r.PR("create", "T-0001: x", goodBody, "/wt"); err == nil || !strings.Contains(err.Error(), "public text") {
 		t.Errorf("no terms: %v", err)
 	}
 	term := "zebra" + "corp"
@@ -219,10 +219,10 @@ func TestPRCreateOpensTheOwnTasksPR(t *testing.T) {
 	_ = os.WriteFile(terms, []byte(term+"\n"), 0o600)
 	_ = s.SetFactoryCfg("scrub_terms_file", terms)
 	ghArgs = nil
-	if _, err := r.PR("create", "T-0001: x", "notes about "+term, "/wt"); err == nil || strings.Contains(err.Error(), term) || ghArgs != nil {
+	if _, err := r.PR("create", "T-0001: x", goodBody+"notes about "+term, "/wt"); err == nil || strings.Contains(err.Error(), term) || ghArgs != nil {
 		t.Errorf("term in the body: %v (gh %q)", err, ghArgs)
 	}
-	if _, err := r.PR("create", "T-0001: x", "clean body", "/wt"); err != nil {
+	if _, err := r.PR("create", "T-0001: x", goodBody, "/wt"); err != nil {
 		t.Errorf("clean text: %v", err)
 	}
 	if _, err := r.PR("ready", "", "", "/wt"); err != nil || strings.Join(ghArgs, " ") != "pr ready factory/t-0001 --repo zz-test/www" {

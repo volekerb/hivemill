@@ -130,7 +130,11 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 	if len(ids) == 0 {
 		return StandingApproval{}, fmt.Errorf("%w: a standing approval lists the exact task ids (--tasks T-1,T-2)", ErrRefused)
 	}
-	if by != "owner" {
+	if by != "owner" && r.OwnerApproved != nil {
+		// the owner approved the boss's proposal of exactly this record in plain words (BindOwnerApproval): the record
+		// keeps the owner's whole message
+		words = strings.TrimSpace(ScrubSecrets(r.OwnerApproved.Message))
+	} else if by != "owner" {
 		// the boss never adds what the owner did not say: the quote approves, names the goal and every task
 		if normWords(words) != normWords(ScrubSecrets(r.OwnerWords)) {
 			return StandingApproval{}, fmt.Errorf("%w: --words must be the owner's quoted words (--owner-words)", ErrRefused)
@@ -141,11 +145,11 @@ func (r *Runner) RecordStandingApproval(goal string, tasks []string, words strin
 		// The prompt recorder caps text by runes. At that boundary we cannot
 		// prove the retained text includes every condition the owner wrote.
 		if latest == "" || utf8.RuneCountInString(latest) >= ownerSaidMax || normWords(latest) != normWords(words) {
-			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it", ErrRefused)
+			return StandingApproval{}, fmt.Errorf("%w: a standing approval quotes the owner's latest message whole: ask the owner to say it in one message (\"approve G-NNN T-1,T-2\"), then quote all of it; or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer", ErrRefused)
 		}
 		words = strings.TrimSpace(latest) // the record keeps what the owner typed, never the boss's copy
 		if !standingApproveRe.MatchString(words) {
-			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly: the owner's message must be just \"approve G-NNN T-1 T-2\" (after at most \"yes\" or \"ok\")", ErrRefused)
+			return StandingApproval{}, fmt.Errorf("%w: the owner's words do not approve the chain plainly: the owner's message must be just \"approve G-NNN T-1 T-2\" (after at most \"yes\" or \"ok\"); or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer", ErrRefused)
 		}
 		for _, id := range append([]string{goal}, ids...) {
 			if !regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(id) + `\b`).MatchString(words) {

@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -68,16 +70,51 @@ func (r *Runner) readGate(project string, pr bool) (string, time.Duration, error
 	return cmd, time.Duration(secs) * time.Second, nil
 }
 
+// MaySetProjectGate is SetProjectGate's refusals that need no DB: the caller and an empty command. `hivemill project
+// gate` asks it before the dry run, so a refused caller never runs the proposed command.
+func (r *Runner) MaySetProjectGate(cmd string) error {
+	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
+		return fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return fmt.Errorf("%w: empty gate: a project's gate is replaced, never removed", ErrRefused)
+	}
+	return nil
+}
+
+// DryRunProjectGate runs a proposed gate command in dir the way the gate runs gate_cmd: bash in its own process group,
+// the caller's environment filtered as local CI filters a gate job's (jobEnv: no Claude or GitHub tokens, no FACTORY_
+// or guard variables), and the project's gate timeout (exit 124). Cancelling ctx kills the command's group, so an
+// interrupted dry run leaves no command behind. It returns the exit code and the whole output, or the error that kept it from reading the timeout.
+func (r *Runner) DryRunProjectGate(ctx context.Context, project, dir, cmd string) (int, string, error) {
+	_, limit, err := r.readProjectGate(project)
+	if err != nil {
+		return 0, "", fmt.Errorf("dry run: read the gate timeout of %s: %w", project, err)
+	}
+	if limit <= 0 {
+		limit = time.Hour
+	}
+	// its own session, as local CI detaches a gate job: no controlling terminal, so a step that reads one fails at once
+	// no variable that points git at the caller's repository: git in the command works on the clone
+	env := slices.DeleteFunc(jobEnv(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(dryRunGitVars, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+	})
+	rc, out, errs := runCtxAttr(ctx, &syscall.SysProcAttr{Setsid: true}, limit, dir, "", gateTimeoutEnv(env, limit), "bash", "-c", cmd)
+	return rc, out + errs, nil
+}
+
+// dryRunGitVars point git at another repository or config; a dry run drops them.
+var dryRunGitVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
 // SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with
 // the old and new value. The gate is a merge key: an agent needs the owner's words. An empty gate is refused, so a
 // ci_gate none project never loses its only CI. prGate reports that PR heads of a ci_gate none
 // project run pr_gate_cmd instead of the new value.
 func (r *Runner) SetProjectGate(project, cmd string) (prGate bool, err error) {
-	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) {
-		return false, fmt.Errorf("%w: project gate is the owner's: run it from the owner's shell, or from the boss with --owner-words 'EXACT WORDS'", ErrRefused)
-	}
-	if strings.TrimSpace(cmd) == "" {
-		return false, fmt.Errorf("%w: empty gate: a project's gate is replaced, never removed", ErrRefused)
+	if err := r.MaySetProjectGate(cmd); err != nil {
+		return false, err
 	}
 	s, err := r.sq()
 	if err != nil {
