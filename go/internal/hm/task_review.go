@@ -65,6 +65,9 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 		Dispatched: nowISO(), RoundStart: nowISO(), Criteria: len(Criteria(t.Acceptance))}
 	if old != nil {
 		run.Round = old.Round + 1
+		run.History = append(append([]string(nil), old.History...), fmt.Sprintf("round %d: reviewed by hand at %.12s, no worker session", run.Round, head))
+		run.JudgeRounds, run.GateBlocksTotal, run.CIRounds, run.Refreshes = old.JudgeRounds, old.GateBlocksTotal, old.CIRounds, old.Refreshes
+		run.Continues = old.Continues
 		if fi, err := os.Stat(old.Worktree); err == nil && fi.IsDir() {
 			run.Worktree = old.Worktree
 		}
