@@ -42,7 +42,7 @@ cause; the other judge-row cells are the 5 tasks that failed on `judge REJECT x2
 
 | Cause | Tasks | Gate blocks | CI red rounds | Judge rounds past first | Task retries | Est. $ of those tasks |
 |---|---:|---:|---:|---:|---:|---:|
-| Gate timeout (not observable; no outcome text names one) | 0 | 0 | 0 | 0 | 0 | n/a |
+| Gate timeout (not observable; no outcome text names one) | n/a | n/a | n/a | n/a | n/a | n/a |
 | Gate infrastructure failure | 3 | 33 | 0 | 0 | 0 | 6.15 |
 | Red main | n/a | n/a | n/a | n/a | n/a | n/a |
 | PR conflict | 1 | 6 | 3 | 0 | 1 | 15.30 |
@@ -80,9 +80,11 @@ dated on 12-03, 12-04, 12-05 or 12-09.
 | 2026-12-08 | 24 | 30 | 7 | 4 | 8 | 96.78 |
 
 Churn findings from `waste` by start day (count of repeated rounds in each finding; main red is episodes; held waiting
-is the number of times a held run woke the planner while waiting for the owner). The table shows only days with at
-least one dated merge; 11-28 to 11-30 and the other missing days have none dated, and 45 merged tasks could not be
-dated, so they may fall there.
+is the number of times a held run woke the planner while waiting for the owner). Days are as each source labels
+them (git commit dates in the committer's offset, `waste` in UTC+1), so a merge near midnight can sit in a different
+day in different tables. The merged-task table above lists only days with at least one dated merge; 11-28 to 11-30
+and the other missing days have none dated, and 45 merged tasks could not be dated, so they may fall there. This
+churn table lists every day with a finding, including 12-09.
 
 | Day | Gate churn | CI churn | Review churn | Main red | Held waiting |
 |---|---:|---:|---:|---:|---:|
@@ -126,8 +128,9 @@ Of the 15, 2 merged. The 15 together cost $144.22 (sum of the column).
 
 ## Findings
 
-- **Failed proofs are the largest named gate cause.** 41 tasks ended on a proof the factory re-ran and failed (153
-  gate blocks, 219 re-run failures in the cohort); T-2136 alone blocked 17 times and T-2104 blocked 10 times before a
+- **Failed proofs and spec defects are the largest named gate cause.** 41 tasks ended on a spec defect or a proof the
+  factory re-ran and failed (153 gate blocks; the row mixes both). Across the whole cohort there were 219 proof
+  re-run failures. T-2136 alone blocked 17 times and T-2104 blocked 10 times before a
   budget stop. Whether the proof or the worker was at fault is not in the data.
 - **Spec defects are named outright in policy stops.** T-2346 (a criterion that exits 1 under `pipefail` in the passing
   case), T-2293 and T-2294 (spec conflict, 12-07 flow cohort) and T-2357 (gate blocked 3 times in round 3) stopped for
@@ -147,6 +150,7 @@ Of the 15, 2 merged. The 15 together cost $144.22 (sum of the column).
 - **Main red on 12-08 coincides with the day's highest gate retries.** 5 red episodes (longest 23h36m) while 12-08 shows
   30 gate blocks and 8 task retries among merged tasks (the highest of any dated day). The data does not
   link single tasks to a red episode; T-2364 and T-2339, both on 12-08 churn lists, are the nearest examples.
-- **The gate_churn pattern is front-loaded.** 158 of the 276 gate-churn rounds began on 11-26; the later days show 3 to 41 per day. CI red churn on the same head is rare (11 rounds): T-2187 and T-2214.
+- **The gate_churn pattern is front-loaded.** 158 of the 276 gate-churn rounds began on 11-26; the later days show
+  3 to 41 per day. CI red churn on the same head is rare (11 rounds): T-2187 and T-2214.
 - **Owner-closed or held PRs take money with no retry label.** 18 failed this way ($88.76; T-1988, T-2130) and 13 more
   are held ($81.03); their cause is not in the data.
