@@ -44,7 +44,7 @@
 //	hivemill planner start|stop|status|wake [REASON]   the planner session (keeps ready queues full; woken by the daemon)
 //	hivemill planner done ID [ID...] [--note TEXT]     close planner work rows (planner status lists the open ones)
 //	hivemill ask add|list|answer|withdraw              the owner queue (a boss records an owner decision with --owner-words)
-//	hivemill boss start|stop|status                    the owner's boss chat session (on by default; the daemon reopens it, never types into it)
+//	hivemill boss start|stop|status                    the owner's boss chat session (on by default; the daemon reopens it and wakes it only with a note on new asks)
 //	hivemill brief [--since-cursor]                     the factory at a glance: asks, held and failed runs, drain, usage, queue
 //	hivemill herdr names                                space and tab names the Herdr app should show, as JSON
 //	hivemill digest [--date D] [--json] [--send]        the morning digest of one day (default yesterday)

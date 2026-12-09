@@ -27,6 +27,10 @@ func (r *Runner) Reserve(id, reason string) error {
 	if reason == "" {
 		return fmt.Errorf("%w: --reserve needs a reason", ErrRefused)
 	}
+	why, boss, err := r.bossOwnReason("a reservation") // the boss's own finish-by-hand call (boss_decisions.go)
+	if err != nil {
+		return err
+	}
 	l := r.lock(id, false)
 	if l == nil {
 		return fmt.Errorf("%w: %s is locked by another hivemill process; try again", ErrRefused, id)
@@ -80,19 +84,33 @@ func (r *Runner) Reserve(id, reason string) error {
 	if err := r.Store.SetMeta(reservePrefix+id, reason); err != nil {
 		return err
 	}
-	return r.Store.Event(r.actor(), "task", id, "reserve", reason)
+	if err := r.Store.Event(r.actor(), "task", id, "reserve", reason); err != nil {
+		return err
+	}
+	if boss {
+		r.bossReserved(id, why, reason, "")
+	}
+	return nil
 }
 
 // Unreserve gives task id back to the factory.
 func (r *Runner) Unreserve(id string) error {
-	if r.Reservation(id) == "" {
+	was := r.Reservation(id)
+	if was == "" {
 		return fmt.Errorf("%w: %s is not reserved", ErrRefused, id)
+	}
+	why, boss, err := r.bossOwnReason("giving a reserved task back")
+	if err != nil {
+		return err
 	}
 	if err := r.Store.SetMeta(reservePrefix+id, ""); err != nil {
 		return err
 	}
 	if err := r.Store.Event(r.actor(), "task", id, "unreserve", ""); err != nil {
 		return err
+	}
+	if boss {
+		r.bossReserved(id, why, "", was)
 	}
 	// cancelled while reserved and never run: no sweep reads it, so close its PR now
 	t, err := r.Store.Task(id)
