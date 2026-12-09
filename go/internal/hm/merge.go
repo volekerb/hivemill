@@ -1128,7 +1128,7 @@ func (r *Runner) checkHeld(run *Run) {
 // into the judged one, a hold only the owner settles, a hold of a pass verdict and a compare that fails keep approveHeld.
 // It reports whether the run moved.
 func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
-	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || head == run.Head || limitHeld(run) || tierHoldReason(run.MergeHold) {
+	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || head == run.Head || run.coordWT() == "" || limitHeld(run) || tierHoldReason(run.MergeHold) {
 		return false
 	}
 	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "fail" {
@@ -1154,7 +1154,7 @@ func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
 		return false
 	}
 	for _, a := range asks {
-		if a.Ref != ref {
+		if a.Ref != ref || !approves(a.Answer) { // an answer that is not an approval is the owner's words for the session
 			continue
 		}
 		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)

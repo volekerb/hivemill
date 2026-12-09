@@ -412,3 +412,19 @@ func TestCheckHeldOutsidePushRejudges(t *testing.T) {
 		t.Fatalf("a main merge retired the approval: %+v", a)
 	}
 }
+
+// An answer that is not an approval keeps its ref when the head moves: it is words for the session, not an approval.
+func TestCheckHeldOutsidePushKeepsNonApproval(t *testing.T) {
+	t.Parallel()
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: reasons")
+	if _, err := c.s.db.Exec(`UPDATE hm_asks SET answer='change the retry logic' WHERE id=?`, c.ask); err != nil {
+		t.Fatal(err)
+	}
+	c.followOrigin(t)
+	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "a push by another hand")
+	sh(t, c.run.Worktree, "push", "-q", "origin", "HEAD:"+c.run.Branch)
+	c.r.checkHeld(c.run)
+	if a, _ := c.s.Ask(c.ask); strings.HasPrefix(a.Ref, "superseded:") {
+		t.Fatalf("a non-approval answer was retired: %+v", a)
+	}
+}
