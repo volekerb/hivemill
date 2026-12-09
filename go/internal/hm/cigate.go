@@ -399,6 +399,15 @@ func GateRetryWords(task, words string) string {
 	return ""
 }
 
+// GateRetryRequest is the gate retry request at the end of owner words after a lead-in that cannot turn it around
+// (ownerRequestTail), or the words themselves.
+func GateRetryRequest(words string) string {
+	if req, ok := ownerRequestTail(words, gateRetryRe); ok {
+		return req
+	}
+	return words
+}
+
 // OwnerGateRetryWords says why the owner's latest message does not ask to retry the gate of task ("" = it does), and
 // gives the id of that message, to spend once. The boss's quote is a part of the message, so the message itself must
 // ask for this retry: a "retry T-1" cut out of "don't retry T-1" asks for nothing.
@@ -420,7 +429,11 @@ func (r *Runner) OwnerGateRetryWords(task string) (said, why string) {
 	case utf8.RuneCountInString(last.Text) >= ownerSaidMax:
 		return "", "the message is too long to be read whole"
 	}
-	if why := GateRetryWords(task, last.Text); why != "" {
+	req, ok := ownerRequestTail(last.Text, gateRetryRe) // a lead-in that cannot turn it around may come first
+	if !ok {
+		req = last.Text // the whole message is checked, and refused with the reason why
+	}
+	if why := GateRetryWords(task, req); why != "" {
 		return "", "in the owner's whole message " + why
 	}
 	return last.TS + " " + last.SHA256, ""
