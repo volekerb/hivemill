@@ -1,12 +1,16 @@
 package hm
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -97,6 +101,7 @@ type setMachines struct {
 	AddCmd    string
 	ListCmd   string
 	NoReading string
+	Peers     []peerFactory // machines running their own factory, read from their pulled logs
 }
 
 // sysConfirm is the second step of an owner-reserved change: it restates old -> new and the effect.
@@ -354,6 +359,11 @@ func (s *obsServer) settingsMachines(sum *Summary, entered, errs map[string]stri
 	next := withMachine(csv(st.Cfg("session_machines")), "NAME")
 	v.AddCmd = "hivemill machine add NAME --mode clone"
 	v.ListCmd = "hivemill config session_machines " + strings.Join(next, ",")
+	skip := map[string]bool{me: true, localMachine: true}
+	for _, m := range listed {
+		skip[m] = true
+	}
+	v.Peers = s.peerFactories(skip, s.now())
 	return v
 }
 
@@ -553,4 +563,143 @@ func (s *obsServer) postMachineList(w http.ResponseWriter, req *http.Request, se
 	}
 	s.consoleAudit(req, "session_machines", old, val)
 	settingsRedirect(w, req, "/settings/machines?saved=1#"+url.PathEscape("mach-h"))
+}
+
+// peerFactory is a machine that runs its own runner and whose event log this console pulls (`hivemill obs pull`):
+// not a machine this runner places sessions on. Its live sessions are read from the latest pulled copy.
+type peerFactory struct {
+	ID, Name string
+	Pulled   string // the pull's age ("12m"); "" when no pull time is recorded
+	Stale    string // set when the pull is missing or older than obsStaleAfter: what the page says in place of sessions
+	Tasks    []peerSession
+	Planner  peerRole
+	Boss     peerRole
+}
+
+// peerSession is one task session open in a peer factory at its last pull.
+type peerSession struct{ Task, State string }
+
+// peerRole is whether a peer factory's planner or boss session was live at its last pull.
+type peerRole struct{ Word, Tone string }
+
+// peerEndEvents end every session of a task.
+var peerEndEvents = map[string]bool{"run.merged": true, "task.merged": true, "task.failed": true, "task.cancelled": true,
+	"task.unstartable": true, "run.reaped": true}
+
+// peerSessions reads a pulled log's live sessions: the task sessions started and not yet ended, closed or ended with
+// their task, in start order, and whether the planner and the boss are live (their newest event is not a loss).
+func peerSessions(evs []Event) (tasks []peerSession, planner, boss peerRole) {
+	type open struct {
+		task, role string
+		n          int
+	}
+	live := map[string]open{}
+	n := 0
+	roleState := map[string]string{} // planner/boss -> "live" or "down"
+	for _, e := range evs {
+		for _, who := range []string{PlannerName, BossName} {
+			if e.Role != who && !strings.HasPrefix(e.Event, who+".") {
+				continue
+			}
+			_, failed := e.Data["error"]
+			switch {
+			case e.Event == who+".lost", e.Event == who+".trust_prompt", e.Event == "session.ended",
+				e.Event == who+".restarted" && failed:
+				roleState[who] = "down"
+			default:
+				roleState[who] = "live"
+			}
+		}
+		if e.TaskID == "" || e.Role == PlannerName || e.Role == BossName {
+			continue
+		}
+		switch {
+		case e.Event == "session.started" && e.Session != "":
+			n++
+			live[e.Session] = open{e.TaskID, e.Role, n}
+		case e.Event == "session.ended" && e.Session != "":
+			delete(live, e.Session)
+		case e.Event == "session.closed" || peerEndEvents[e.Event]:
+			for sid, o := range live {
+				if o.task == e.TaskID && (e.Event != "session.closed" || e.Role == "" || o.role == e.Role) {
+					delete(live, sid)
+				}
+			}
+		}
+	}
+	var opens []open
+	for _, o := range live {
+		opens = append(opens, o)
+	}
+	sort.Slice(opens, func(i, j int) bool { return opens[i].n < opens[j].n })
+	for _, o := range opens {
+		state := "working"
+		if o.role == "judge" {
+			state = "judging"
+		}
+		tasks = append(tasks, peerSession{o.task, state})
+	}
+	word := func(who string) peerRole {
+		switch roleState[who] {
+		case "live":
+			return peerRole{"live", "ok"}
+		case "down":
+			return peerRole{"not live", "bad"}
+		}
+		return peerRole{"no record", ""}
+	}
+	return tasks, word(PlannerName), word(BossName)
+}
+
+// peerFactories lists the pulled machines this runner places no session on (skip: its own and its listed machines),
+// each with its live sessions from the latest pull. A pull directory without a log or a pull time, or a pull older
+// than obsStaleAfter, says so instead of showing sessions it cannot vouch for.
+func (s *obsServer) peerFactories(skip map[string]bool, now time.Time) []peerFactory {
+	dir := s.r.Env.ObsDir()
+	dirs, _ := os.ReadDir(dir)
+	var out []peerFactory
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() || !labelRe.MatchString(d.Name()) {
+			continue
+		}
+		src := ObsSource{Label: d.Name(), Path: filepath.Join(dir, d.Name(), "events.jsonl")}
+		var meta pullMeta
+		if b, err := os.ReadFile(filepath.Join(dir, d.Name(), "meta.json")); err == nil {
+			_ = json.Unmarshal(b, &meta)
+		}
+		evs, machines, err := loadObs([]ObsSource{src})
+		name := d.Name()
+		if err == nil && len(machines) == 1 && machines[0] != "" {
+			name = machines[0]
+		}
+		if skip[name] || skip[d.Name()] || seen[name] {
+			continue
+		}
+		seen[name] = true
+		p := peerFactory{ID: "peer-" + strconv.Itoa(len(out)), Name: name}
+		age, old := obsFreshness(meta.Pulled, now)
+		p.Pulled = age
+		_, statErr := os.Stat(src.Path)
+		switch {
+		case statErr != nil || err != nil:
+			p.Stale = "no recent pull: no pulled log"
+			if age != "" {
+				p.Stale = "no recent pull: the log of the pull " + age + " ago is missing"
+			}
+		case age == "":
+			p.Stale = "no recent pull: no pull time recorded"
+		case old:
+			p.Stale = "no recent pull, last " + pullMinutes(meta.Pulled, now) + " ago"
+		default:
+			p.Tasks, p.Planner, p.Boss = peerSessions(evs)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// pullMinutes is the age of ts in whole minutes ("47 min").
+func pullMinutes(ts string, now time.Time) string {
+	return strconv.Itoa(int(now.Sub(parseTS(ts)).Minutes())) + " min"
 }
