@@ -6,7 +6,7 @@ Research only. Nothing in the factory code or config was changed. All dollar fig
 
 - **Window:** 14 days before this session started, 2026-11-25 21:25 to 2026-12-09 21:25 (+01:00). Tasks were selected by id (T-1888 and later, 457 tasks, $1875.08 in `hivemill report`); the id cut is within an hour of the time cut.
 - **Commands read (read-only):** `hivemill report --json`, `waste --since 14d`, `spend polling --since 336h`, `digest --date` for 11-26, 11-27, 12-01, 12-02, 12-06, 12-07, 12-08 and 12-09, `task show` for 74 tasks (all 53 in the cohort and 21 merged tasks sampled as a comparison), and `git log origin/main`. `hivemill task budget` is blocked for task sessions, so the cap in force came from `task show` budget lines and from the failure text ("sessions cost $X over task_budget_usd $Y").
-- **Cohort:** a task is "over budget" if its failure text names `task_budget_usd`, it timed out on working time, or its total spend is above $14 (the $18 cap leaves a stop at about $18). That gives 53 tasks and $667.50, which is 36% of the window total.
+- **Cohort:** a task is "over budget" if its failure text names `task_budget_usd`, it timed out on working time, or its total spend is above $14 (the $18 cap leaves a stop at about $18). That gives 53 tasks and $667.50, which is 36% of the $1875.08 task total. The $2151.31 used in the waste and polling figures below is the `waste` window total, which also includes planner, wake and other non-task spend.
 - **Caps in force:** $5 until about 11-26, then $8, $12, and $18 from about 12-01. T-2282 ran with a $30 cap and T-2391 with a $24 cap after an owner request. `task show` prints only the current cap, so older rows use the failure text.
 - **Not seen:** session transcripts (so no content, only tool-call counts); budget-raise asks from before today (the digest lists only the open ask); the exact cap for tasks that timed out; session start and end times; the split of "rounds" versus "retries" beyond the `task show` previous-attempt lines; polling or waiting cost per task (only a factory-wide polling total exists). Digest dates cover 8 of 14 days.
 - **Counting:** Sessions and judge costs come from the report. Rounds are the report round count. Retries are previous-attempt lines in `task show`. "Commit on main" means a commit subject on main names the task id, which catches work finished through a re-file or sibling PR.
@@ -17,7 +17,7 @@ Research only. Nothing in the factory code or config was changed. All dollar fig
 
 | Task | Goal | Cap $ | Stopped for | Spent $ | Sessions | Rounds | Retries | Merged | Commit on main |
 |---|---|---:|---|---:|---:|---:|---:|---|---|
-| T-1891 | G-048 | 18 | over cap or $14, no stop reason | 5.42 | 1 | 1 | 0 | no | no |
+| T-1891 | G-048 | 5 | over cap, no stop reason | 5.42 | 1 | 1 | 0 | no | no |
 | T-1924 | G-048 | 8 | budget | 8.22 | 1 | 1 | 0 | no | no |
 | T-1928 | G-048 | 5 | budget | 5.40 | 1 | 1 | 0 | no | no |
 | T-1938 | G-048 | 5 | budget | 5.14 | 1 | 1 | 0 | no | no |
@@ -45,31 +45,31 @@ Research only. Nothing in the factory code or config was changed. All dollar fig
 | T-2147 | G-075 | 18 | time 308m | 1.47 | 1 | 1 | 0 | no | no |
 | T-2148 | G-073 | 18 | time 802m | 7.08 | 2 | 4 | 0 | no | no |
 | T-2159 | G-073 | 18 | time 254m | 1.11 | 1 | 1 | 0 | no | no |
-| T-2160 | G-073 | 18 | over cap or $14, no stop reason | 15.30 | 2 | 4 | 0 | no | no |
+| T-2160 | G-073 | 18 | over $14, no stop reason | 15.30 | 2 | 4 | 0 | no | no |
 | T-2187 | G-075 | 12 | budget | 26.22 | 3 | 3 | 0 | no | yes |
 | T-2196 | G-075 | 12 | budget | 12.22 | 1 | 1 | 0 | no | no |
 | T-2223 | G-075 | 12/18 | budget, time 814m | 37.36 | 3 | 1 | 0 | no | no |
-| T-2250 | G-048 | 18 | over cap or $14, no stop reason | 16.73 | 3 | 3 | 1 | no | no |
+| T-2250 | G-048 | 18 | over $14, no stop reason | 16.73 | 3 | 3 | 1 | no | no |
 | T-2252 | G-048 | 18 | budget | 18.18 | 1 | 3 | 0 | no | no |
 | T-2266 | G-048 | 18 | budget | 18.27 | 1 | 1 | 0 | no | yes |
-| T-2274 | G-048 | 18 | over cap or $14, no stop reason | 14.61 | 2 | 3 | 0 | yes | yes |
+| T-2274 | G-048 | 18 | over $14, no stop reason | 14.61 | 2 | 3 | 0 | yes | yes |
 | T-2282 | G-075 | 18/30 | budget, (budget at $30 override) | 30.01 | 4 | 1 | 2 | no | yes |
-| T-2283 | G-075 | 18 | over cap or $14, no stop reason | 16.53 | 3 | 1 | 1 | yes | yes |
+| T-2283 | G-075 | 18 | over $14, no stop reason | 16.53 | 3 | 1 | 1 | yes | yes |
 | T-2284 | G-075 | 18 | budget | 18.20 | 1 | 1 | 0 | no | no |
 | T-2291 | G-077 | 18 | budget | 18.63 | 2 | 1 | 1 | no | no |
 | T-2307 | G-078 | 18 | budget | 18.15 | 1 | 1 | 0 | no | no |
-| T-2308 | G-075 | 18 | over cap or $14, no stop reason | 15.91 | 2 | 1 | 0 | yes | no |
-| T-2310 | G-076 | 18 | over cap or $14, no stop reason | 15.02 | 3 | 4 | 1 | yes | no |
+| T-2308 | G-075 | 18 | over $14, no stop reason | 15.91 | 2 | 1 | 0 | yes | no |
+| T-2310 | G-076 | 18 | over $14, no stop reason | 15.02 | 3 | 4 | 1 | yes | no |
 | T-2321 | G-077 | 18 | budget | 18.05 | 3 | 3 | 0 | no | no |
 | T-2322 | G-078 | 18 | budget | 18.02 | 1 | 1 | 0 | no | no |
 | T-2334 | G-075 | 18 | budget | 18.07 | 1 | 1 | 0 | no | no |
-| T-2335 | G-075 | 18 | over cap or $14, no stop reason | 14.42 | 2 | 1 | 0 | yes | no |
+| T-2335 | G-075 | 18 | over $14, no stop reason | 14.42 | 2 | 1 | 0 | yes | no |
 | T-2336 | G-075 | 18 | budget | 18.18 | 1 | 1 | 0 | no | no |
 | T-2340 | G-075 | 18 | budget | 21.41 | 2 | 1 | 1 | yes | yes |
-| T-2341 | G-076 | 18 | over cap or $14, no stop reason | 14.74 | 1 | 1 | 0 | yes | no |
+| T-2341 | G-076 | 18 | over $14, no stop reason | 14.74 | 1 | 1 | 0 | yes | no |
 | T-2364 | G-075 | 18 | budget | 18.36 | 3 | 1 | 1 | no | yes |
 | T-2391 | G-085 | 24 (raised from 18) | budget, raise asked | 20.77 | 6 | 1 | 2 | no | no |
-| T-2398 | G-085 | 18 | over cap or $14, no stop reason | 14.37 | 3 | 2 | 0 | no | no |
+| T-2398 | G-085 | 18 | over $14, no stop reason | 14.37 | 3 | 2 | 0 | no | no |
 
 ## Where the money went
 
@@ -78,12 +78,11 @@ Split by session kind, from the report cost per session:
 | Cohort | First worker session | Later worker sessions | Judge |
 |---|---:|---:|---:|
 | All 53 over-budget tasks | $460.84 (53 sessions) | $196.38 (19 sessions) | $10.26 (19 sessions) |
-| 40 of them stopped by cap or time | $349.70 | $83.50 | $4.26 |
 | 21 merged tasks sampled (total $58.55) | $50.31 | $1.90 | $6.33 |
 
 - **First worker round:** 69% of cohort spend. 31 of 53 tasks had one session only: that session reached the cap alone, with no judge and no later round (for example T-2284, T-2336, T-2322, T-2334, T-2307, T-2196).
 - **Later worker rounds and retries:** $196.38, concentrated in a few tasks: T-2223 ($37.36), T-2282 ($30.01), T-2187 ($26.22), T-2142 ($23.99), T-2340 ($21.41), T-2391 ($20.77). The report cannot separate a later round from a retry.
-- **Judge:** 3% of cohort spend. Judges are cheap; the cost is the worker.
+- **Judge:** 1.5% of cohort spend. Judges are cheap; the cost is the worker.
 - **Polling or waiting:** only a factory-wide figure exists: $516.33 of $2151.31 (24%) of window spend is priced as polling, over 430 runs and 787 sessions. Top tools by spend were `git` ($103.69), `grep` ($92.94), `sed` ($79.61), `cat` ($35.58), Read ($42.68), `go` ($21.32), `gh` ($13.18). Only the top sessions per tool are listed, and those that fall in the cohort add up to about $30. Examples: T-2321 `grep` 84 calls ($2.26), T-2266 `grep` 60 and `sed` 67 calls, T-2284 `sed` 69 calls ($2.29), T-2322 `sed` 72 calls, T-2274 `git` 92 calls ($2.25), T-2142 Read 28 calls ($1.31), T-2252 Read 32 calls, T-2336, T-2322 and T-2334 `go` 13 to 26 calls ($0.55 to $0.63 each).
 - **Reading and searching:** the call counts above show read, grep, sed and git-heavy sessions in capped tasks. Rebuilding, full suite runs, CI waits and PR body rewrites cannot be told apart without transcripts; this report does not claim a split.
 - **PR body and gate rewrites:** T-2321 hit gate blocks on a PR body of 303 words against a 300 limit, and on spec gate defects (a FILES list missing docs/README.md, a literal `$` in a criterion). T-2282, T-2283, T-2325, T-2333, T-2346 and T-2357 also show gate or CI churn in `waste`.
@@ -93,7 +92,7 @@ Split by session kind, from the report cost per session:
 
 ## Predictors
 
-Overrun here means a budget stop or spend of $18 or more. Part A uses all 457 window tasks (36 overruns). Part B uses the 74 tasks sampled with `task show` (53 over cohort, 21 merged comparison); it is biased towards overruns, so its counts are not rates.
+Part A: an overrun is a budget stop or spend of $18 or more, over all 457 window tasks (36 overruns). Part B: the 74 tasks read with `task show` (the 53-task cohort plus 21 merged comparison tasks). Its "overran" column counts the 36 overrunning tasks of the whole window that fall in each bucket of the sample, so it is a count, not a rate, and it is biased towards overruns.
 
 **A. All window tasks** (overrun / tasks):
 
@@ -114,9 +113,9 @@ Overrun here means a budget stop or spend of $18 or more. Part A uses all 457 wi
 | | 1-2 | 4/83 (4.8%) |
 | | 3+ | 8/99 (8.1%) |
 
-**B. 74-task sample** (tasks in the over cohort / tasks in bucket):
+**B. 74-task sample** (overrunning tasks / tasks in bucket):
 
-| Measure | Bucket | Over cohort |
+| Measure | Bucket | Overran |
 |---|---|---:|
 | Spec words | under 200 | 5/12 |
 | | 200-299 | 16/35 |
@@ -132,13 +131,13 @@ Overrun here means a budget stop or spend of $18 or more. Part A uses all 457 wi
 | | 3-4 | 6/18 |
 | | 5+ | 13/22 |
 
-Medians, over cohort against sample as a whole: spec words 284 against 248; criteria 4 against 4; FILES 6 against 3; packages 3 against 2; rounds 1 against 1.
+Medians, overrunning tasks against sample as a whole: spec words 284 against 248; criteria 4 against 4; FILES 6 against 3; packages 3 against 2; rounds 1 against 1.
 
 Reading: spec words, FILES count and package count lean positive, weakly, and the sampling design inflates them. Criteria count goes the other way (more criteria, fewer overruns). Round and judge-round counts do not predict an overrun: overrunning tasks are stopped before a judge sees them, so they show few rounds (survivorship).
 
 ## Findings
 
-- **The cap was binding at every level.** Tasks stopped at $5, $8, $12 and $18 all ended 0.1% to 8% over their cap (T-1924 $8.22, T-2104 $12.54, T-2109 $12.59, T-2266 $18.27), and the cap was raised twice with the same shape of result. Whether those tasks needed more is unknown.
+- **The cap was binding at every level.** Tasks stopped at $5, $8, $12 and $18 all ended 0.1% to 8% over their cap (T-1924 $8.22, T-2104 $12.54, T-2109 $12.59, T-2266 $18.27), and the cap was raised three times with the same shape of result. The runs that ended far past their cap (T-2223, T-2187, T-2142) are the exception, see the stop-timing finding below. Whether those tasks needed more is unknown.
 - **One first session usually spent the whole cap.** 31 of 53 over-cap tasks were a single worker session with no judge (T-2284, T-2336, T-2322, T-2334, T-2307, T-1956).
 - **Capped work was paid for twice.** T-2291 was re-filed as T-2321 (PR 1500, $36.68 combined) and T-2307 as T-2322 (PR 1539, $36.17 combined); both re-files also hit the cap. T-2340 and T-2364 ran retries after a cap stop.
 - **The cap was only checked between attempts until 12-07.** T-2223 ($37.36, 814 minutes), T-2187 ($26.22) and T-2142 ($23.99) ran well past a $12 cap; T-2282 ran to $30 after the mid-run stop existed, on an override.
