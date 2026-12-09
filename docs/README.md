@@ -6,7 +6,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 
 - [SETUP.md](SETUP.md): install, first project, testing a fresh install.
 - [first-project.md](first-project.md): a first project from start to merge.
-- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys.
+- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys (`project gate` dry-runs a proposed gate command on a fresh clone before it sets it).
 - [hivemill-planner.md](hivemill-planner.md): the planner, the boss chat and the owner queue.
 - [hivemill-observability.md](hivemill-observability.md): the `hivemill obs` console and its API.
 - [herdr-app-dashboard.md](herdr-app-dashboard.md): the dashboard inside the Herdr app.
@@ -32,6 +32,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 
 - [lanes.md](lanes.md), [lessons.md](lessons.md), [size-classes.md](size-classes.md), [risk-tiers.md](risk-tiers.md): scheduling and classification.
 - [worker-guard.md](worker-guard.md), [worker-guard-go.md](worker-guard-go.md), [guard-diff.md](guard-diff.md): the worker guard.
+- [sandbox-s0-audit.md](sandbox-s0-audit.md): what each launch path can reach today, and the plan for an isolation boundary.
 - [skills.md](skills.md), [kit/ADD-A-SKILL.md](kit/ADD-A-SKILL.md): skills.
 - [token-discipline.md](token-discipline.md), [ci-cost.md](ci-cost.md), [native-freshbox.md](native-freshbox.md): cost and fresh-box testing.
 - [cursor-session-audit.md](cursor-session-audit.md), [pilot-results.md](pilot-results.md): measurements.
@@ -48,8 +49,8 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 **Records**
 
 - [adr/README.md](adr/README.md): architecture decision records.
-- Decisions: [0001-language-policy](adr/0001-language-policy.md), [0002-sandbox-runtime-v3](adr/0002-sandbox-runtime-v3.md), [0003-macos-support](adr/0003-macos-support.md), [0004-node-esm-hivemill-ios-release](adr/0004-node-esm-hivemill-ios-release.md), [0005-self-hosted-ci-runners](adr/0005-self-hosted-ci-runners.md), [0006-worker-sandbox-assessment](adr/0006-worker-sandbox-assessment.md), [0007-hivemill-kit](adr/0007-hivemill-kit.md), [0008-resource-hygiene](adr/0008-resource-hygiene.md), [0009-option-b-runner](adr/0009-option-b-runner.md), [0010-obs-console-writes](adr/0010-obs-console-writes.md).
-- `design/`: [product](design/PRODUCT.md), [console UI](design/obs-ui.md), [console gaps](design/obs-gap-list.md), [task decisions](design/obs-task-decisions.md), [UI audit](design/obs-ui-audit.md), [UX simplification](design/obs-ux-simplification.md), [several factories](design/multi-factory.md), [macOS facts](design/macos-facts-2026-11-15.md).
+- Decisions: [0001-language-policy](adr/0001-language-policy.md), [0002-sandbox-runtime-v3](adr/0002-sandbox-runtime-v3.md), [0003-macos-support](adr/0003-macos-support.md), [0004-node-esm-hivemill-ios-release](adr/0004-node-esm-hivemill-ios-release.md), [0005-self-hosted-ci-runners](adr/0005-self-hosted-ci-runners.md), [0006-worker-sandbox-assessment](adr/0006-worker-sandbox-assessment.md), [0007-hivemill-kit](adr/0007-hivemill-kit.md), [0008-resource-hygiene](adr/0008-resource-hygiene.md), [0009-option-b-runner](adr/0009-option-b-runner.md), [0010-obs-console-writes](adr/0010-obs-console-writes.md), [0011-task-isolation-boundary](adr/0011-task-isolation-boundary.md).
+- `design/`: [product](design/PRODUCT.md), [console UI](design/obs-ui.md), [console gaps](design/obs-gap-list.md), [task decisions](design/obs-task-decisions.md), [task investigation](design/obs-investigation.md), [UI audit](design/obs-ui-audit.md), [UX simplification](design/obs-ux-simplification.md), [several factories](design/multi-factory.md), [macOS facts](design/macos-facts-2026-11-15.md).
 - Releases: [v0.4.0-announcement](releases/v0.4.0-announcement.md), [v0.5.0-announcement](releases/v0.5.0-announcement.md), [v0.5.0-linkedin](releases/v0.5.0-linkedin.md), [v0.6.0-announcement](releases/v0.6.0-announcement.md), [v0.6.0-readiness](releases/v0.6.0-readiness.md).
 - [releases/v0.6.0-canary.md](releases/v0.6.0-canary.md): a readiness-flow canary for one installed runner commit.
 - [releases/v0.6.0-canary-2.md](releases/v0.6.0-canary-2.md): the full-flow canary for the runtime deployed at 2026-12-08T00:33:35Z.
@@ -61,3 +62,6 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
+- [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
+- [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
+- [research/transitions-dev.md](research/transitions-dev.md): whether to adopt transitions.dev for UI transitions, with verdicts for the owner.
