@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"factory/go/internal/hm"
 )
 
 func TestTaskRequeueCLI(t *testing.T) {
@@ -35,5 +38,29 @@ func TestTaskRequeueCLI(t *testing.T) {
 	}
 	if code, _, _ := c.run("", "task", "requeue"); code != 2 {
 		t.Fatal(code)
+	}
+}
+
+func TestTaskAddRefileRefusesMergedPR(t *testing.T) {
+	c, s, _ := runFixture(t)
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$2" in
+list) echo https://github.com/zz-test/www/pull/7 ;;
+view) echo '{"number":7,"state":"MERGED"}' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	putRun(t, s, &hm.Run{Task: "T-0001", State: hm.Failed})
+	code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "again", "--spec", "s",
+		"--acceptance", "1. a - cmd:true => exit 0", "--refile-of", "T-0001")
+	if code != 3 || !strings.Contains(errs, "PR #7 already merged: reconcile the task to done, do not retry") {
+		t.Fatalf("exit %d %q", code, errs)
+	}
+	if ts, err := s.Tasks("G-001", ""); err != nil || len(ts) != 2 {
+		t.Fatalf("a refused re-file added a task: %d %v", len(ts), err)
 	}
 }

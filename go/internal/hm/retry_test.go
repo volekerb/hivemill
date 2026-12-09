@@ -152,6 +152,116 @@ func TestCloseTaskPR(t *testing.T) {
 	}
 }
 
+// fakePRLookup answers the PR lookup: `pr list` finds branchPR ("": none) as the branch's newest PR, `pr view` reports
+// PR 7 in state and any other PR open. A state-only `pr list` (requeue's own check) gets state.
+func fakePRLookup(branchPR, state string) func(string, ...string) (int, string, string) {
+	return func(_ string, args ...string) (int, string, string) {
+		if args[1] == "view" {
+			if !strings.HasSuffix(args[2], "/7") {
+				return 0, `{"number":9,"state":"OPEN"}`, ""
+			}
+			return 0, `{"number":7,"state":"` + state + `"}`, ""
+		}
+		if strings.Contains(strings.Join(args, " "), "url,isCrossRepository") {
+			return 0, branchPR, ""
+		}
+		return 0, state + "\n", ""
+	}
+}
+
+func TestRetryRefusesMergedPR(t *testing.T) {
+	const want = "PR #7 already merged: reconcile the task to done, do not retry"
+	const url, other = "https://github.com/zz-test/www/pull/7", "https://github.com/zz-test/www/pull/5"
+	// where the merged PR 7 is known: recorded on the run or task only, or the branch's newest, past a stale record
+	for _, recorded := range []string{"run", "task", "branch", "branch past a stale record"} {
+		r, s, _ := plannerRunner(t, "")
+		id := refileAdd(t, s, "zz-test task", "todo", "[]")
+		failRun(t, r, s, id, "2026-11-27T01:00:00Z", "stalled")
+		branchPR := url
+		if recorded == "run" || recorded == "task" {
+			branchPR = ""
+		}
+		switch recorded {
+		case "run":
+			run, _ := s.Run(id)
+			run.PRURL = url
+			if err := s.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+		case "task":
+			if err := s.TaskPR(id, url, ""); err != nil {
+				t.Fatal(err)
+			}
+		case "branch past a stale record":
+			if err := s.TaskPR(id, other, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.Tools.GH = fakePRLookup(branchPR, "MERGED")
+		before, _ := s.Task(id)
+		for name, retry := range map[string]func(string, string) (string, error){"retry": r.Retry, "requeue": r.Requeue} {
+			if _, err := retry(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s, PR on the %s: %v", name, recorded, err)
+			}
+		}
+		// task add --refile-of makes the same check
+		if err := r.RefuseMergedPR(before); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("refile, PR on the %s: %v", recorded, err)
+		}
+		if after, _ := s.Task(id); after.Status != before.Status || r.retryMark(id).Of != "" {
+			t.Fatalf("a refused retry changed the task: %s %+v", after.Status, r.retryMark(id))
+		}
+		r.Tools.GH = fakePRLookup(branchPR, "OPEN")
+		if out, err := r.Retry(id, ""); err != nil || !strings.Contains(out, "attempt 2") {
+			t.Fatalf("open PR on the %s: %q %v", recorded, out, err)
+		}
+	}
+	// a newer open PR of the branch outweighs a recorded merged one
+	r, s, _ := plannerRunner(t, "")
+	id := refileAdd(t, s, "zz-test task", "todo", "[]")
+	failRun(t, r, s, id, "2026-11-27T01:00:00Z", "stalled")
+	if err := s.TaskPR(id, url, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.Tools.GH = fakePRLookup("https://github.com/zz-test/www/pull/9", "MERGED")
+	if _, err := r.Retry(id, ""); err != nil {
+		t.Fatalf("stale merged record: %v", err)
+	}
+}
+
+func TestRetryWarnsWhenPRLookupFails(t *testing.T) {
+	for _, url := range []string{"", "https://github.com/zz-test/www/pull/7"} {
+		r, s, _ := plannerRunner(t, "")
+		id := refileAdd(t, s, "zz-test task", "todo", "[]")
+		failRun(t, r, s, id, "2026-11-27T01:00:00Z", "stalled")
+		if url != "" {
+			if err := s.TaskPR(id, url, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var log strings.Builder
+		r.Out = &log
+		// first gh is down altogether; with a recorded PR, the list answers and only the view fails
+		r.Tools.GH = func(_ string, args ...string) (int, string, string) {
+			if url != "" && strings.Contains(strings.Join(args, " "), "url,isCrossRepository") {
+				return 0, "", ""
+			}
+			return 1, "", "zz-test down"
+		}
+		// today's behaviour: requeue needs the PR state and refuses, retry of a failed run goes on
+		if _, err := r.Requeue(id, ""); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "cannot read task PR") {
+			t.Fatalf("requeue: %v", err)
+		}
+		if out, err := r.Retry(id, ""); err != nil || !strings.Contains(out, "attempt 2") {
+			t.Fatalf("retry: %q %v", out, err)
+		}
+		if got := log.String(); strings.Count(got, "warning: "+id+": cannot check whether its PR merged") != 2 ||
+			!strings.Contains(got, "zz-test down") {
+			t.Fatalf("warnings: %q", got)
+		}
+	}
+}
+
 // stopRun records a run of task id and stops it with run stop.
 func stopRun(t *testing.T, r *Runner, s *SQLite, id string, run Run) {
 	t.Helper()
