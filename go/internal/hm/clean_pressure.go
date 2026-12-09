@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"factory/go/internal/kit/clean/fsx"
+	"factory/go/internal/shlex"
 )
 
 // Disk pressure: when the filesystem that holds the task worktrees has less than clean_pressure_free_gb free or is at
@@ -36,6 +38,65 @@ type diskState struct {
 	FreeGB   int // -1 = unknown
 	UsedPct  int // -1 = unknown
 	Pressure bool
+	Why      string // which threshold put it under pressure
+}
+
+// DiskPressure is one machine whose disk was under pressure when clean weighed its ended worktrees: this machine's
+// disk of the worktrees, or the user home of a clone-mode machine.
+type DiskPressure struct {
+	Machine string `json:"machine"`
+	FreeGB  int    `json:"free_gb"`  // -1 = unknown
+	UsedPct int    `json:"used_pct"` // -1 = unknown
+	Why     string `json:"why"`
+	Hours   int    `json:"age_h"` // ended worktrees go after this many hours
+}
+
+func (p DiskPressure) String() string {
+	free, used := "unknown", "unknown"
+	if p.FreeGB >= 0 {
+		free = strconv.Itoa(p.FreeGB)
+	}
+	if p.UsedPct >= 0 {
+		used = strconv.Itoa(p.UsedPct) + "%"
+	}
+	return fmt.Sprintf("disk pressure on %s: %s GB free, %s used (%s): ended worktrees go after %d hours",
+		p.Machine, free, used, p.Why, p.Hours)
+}
+
+// pressureWhy names the thresholds a disk with free bytes and pct used crosses; empty when none does.
+func (r *Runner) pressureWhy(free uint64, pct int) string {
+	var why []string
+	if gb, ok := r.pressureLimit("clean_pressure_free_gb"); ok && free < uint64(gb)<<30 {
+		why = append(why, fmt.Sprintf("below clean_pressure_free_gb %d GB free", gb))
+	}
+	if limit, ok := r.pressureLimit("clean_pressure_pct"); ok && pct >= limit {
+		why = append(why, fmt.Sprintf("at or above clean_pressure_pct %d%% used", limit))
+	}
+	return strings.Join(why, "; ")
+}
+
+// machinePressure is the report entry of a disk under pressure.
+func (r *Runner) machinePressure(machine string, d diskState) DiskPressure {
+	return DiskPressure{Machine: machine, FreeGB: d.FreeGB, UsedPct: d.UsedPct, Why: d.Why,
+		Hours: max(0, cfgInt(r.Store, "clean_pressure_age_h"))}
+}
+
+// probeDisk reads the disk of a clone-mode machine's user home with placement's probe over ssh, with a marker that
+// never matches, so it writes nothing there. An unreachable machine, or a disk of no size, is no pressure.
+func (r *Runner) probeDisk(machine string) diskState {
+	d := diskState{FreeGB: -1, UsedPct: -1}
+	rc, out, _ := r.rsh(machine, "", 30*time.Second, "sh -c "+shlex.Quote(probeScript)+" sh /nonexistent -")
+	if rc != 0 {
+		return d
+	}
+	p := ParseProbe(out)
+	if p.DiskFreeKB < 0 || p.DiskPct < 0 {
+		return d
+	}
+	d.FreeGB, d.UsedPct = int(p.DiskFreeKB>>20), p.DiskPct
+	d.Why = r.pressureWhy(uint64(p.DiskFreeKB)<<10, p.DiskPct)
+	d.Pressure = d.Why != ""
+	return d
 }
 
 // worktreeFS is the directory whose filesystem holds the task worktrees: <home>/worktrees, else the home.
@@ -72,12 +133,8 @@ func (r *Runner) measureDisk() (diskState, error) {
 		return d, fmt.Errorf("disk of %s reports no size", d.Path)
 	}
 	d.FreeGB, d.UsedPct = int(free>>30), usedPct(total, free)
-	if gb, ok := r.pressureLimit("clean_pressure_free_gb"); ok && free < uint64(gb)<<30 {
-		d.Pressure = true
-	}
-	if pct, ok := r.pressureLimit("clean_pressure_pct"); ok && d.UsedPct >= pct {
-		d.Pressure = true
-	}
+	d.Why = r.pressureWhy(free, d.UsedPct)
+	d.Pressure = d.Why != ""
 	return d, nil
 }
 
