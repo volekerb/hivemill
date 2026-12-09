@@ -93,7 +93,8 @@ var limitDefs = []struct {
 	}},
 	{"models", "Models", []limitDef{
 		{"model", "Task and judge model", "", ""},
-		{"risk_model", "Model for risky tasks", "A sensitive path in scope, or tier T3.", ""},
+		{"risk_model", "Model for risky tasks", "A sensitive path in scope or in the diff; also the judge of a T3 task.", ""},
+		{"risk_model_tier", "T3 tasks use the risk model for", "judge: only the judge of a T3 task; all: its task session too. A sensitive path always picks it.", ""},
 		{"effort", "Effort", "The effort of every session.", ""},
 		{"planner_model", "Planner model", "", ""},
 		{"planner_effort", "Planner effort", "", ""},

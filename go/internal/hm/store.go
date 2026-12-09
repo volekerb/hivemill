@@ -498,6 +498,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 	if err := checkDailyUsageCfg(key, value); err != nil {
 		return err
 	}
+	if err := checkRiskTierCfg(key, value); err != nil {
+		return err
+	}
 	if err := checkWorkflowCfg(key, value); err != nil {
 		return err
 	}

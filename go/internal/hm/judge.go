@@ -329,8 +329,8 @@ func (r *Runner) StartJudge(run *Run) error {
 	if rc != 0 && run.cloned() {
 		return fmt.Errorf("git diff on %s: exit %d: %s", run.Machine, rc, firstLine(errs))
 	}
-	risky, _ := Risk(r.Env.Home, t, strings.Fields(names))
-	model, effort, err := r.ModelFor(risky || run.Tier == "T3")
+	risky, why := r.JudgeRisk(t, strings.Fields(names), run.Tier)
+	model, effort, err := r.ModelFor(risky)
 	if err != nil {
 		return err
 	}
@@ -343,6 +343,7 @@ func (r *Runner) StartJudge(run *Run) error {
 		Env: judgeEnv(run), Machine: at.machine}) // the judge stays here, except for a worktree that is only on a clone-mode machine
 	if err == nil {
 		r.recordPrompt(run, "judge", "judge", packet) // the judge reads it from the file the kickoff names
+		r.printf("JUDGE %s: %s (%s, effort %s%s)\n", run.Task, name, model, effort, riskNote(risky, why))
 	}
 	return err
 }
