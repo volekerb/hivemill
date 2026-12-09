@@ -10,6 +10,8 @@
 //	hivemill run --project ID [--no-start]   one pass of one project (how the daemon runs a stable-channel one)
 //	hivemill gate hook             Stop hook of a task session (reads the hook JSON on stdin)
 //	hivemill gate T-1234           run the gate checks of a run now and print them
+//	hivemill gate retry T-1234     retry a held gate infrastructure or baseline failure (the owner's); the boss retries
+//	                               one on its own with --reason TEXT, once per head while main is green
 //	hivemill judge hook            Stop hook of a judge session
 //	hivemill judge packet T-1234   print the judge packet of a run
 //	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run);
@@ -193,7 +195,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	// --reason of a boss decision (merge, config, task budget), taken like --owner-words (takeBossReason)
+	// --reason of a boss decision (merge, config, task budget, gate retry), taken like --owner-words (takeBossReason)
 	if args, err = takeBossReason(r, args); err != nil {
 		fmt.Fprintln(stderr, "hivemill:", err)
 		return 2

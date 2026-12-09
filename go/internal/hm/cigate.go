@@ -303,10 +303,18 @@ const pushAndStop = "push and stop; the runner watches CI"
 
 // RetryGate retries only the gate after owner repair, without starting a coding session.
 func (r *Runner) RetryGate(id string) error {
-	// The boss acts here only on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA).
-	boss := r.OwnerWordsSHA != "" && r.Store.AgentRole(r.Env.Actor) == BossName
-	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss {
+	// The boss acts here on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA), or on
+	// its own with --reason (BossReason), once per task and head (bossGateRetry).
+	isBoss := r.Env.Actor != "" && r.Env.Actor != "owner" && r.Store.AgentRole(r.Env.Actor) == BossName
+	boss := isBoss && r.OwnerWordsSHA != ""
+	own := isBoss && r.OwnerWordsSHA == ""
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !isBoss {
 		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+	}
+	if own {
+		if why := bossReasonWhy(r.BossReason); why != "" {
+			return bossGateRefusal(id, "gate retry is owner-only unless the boss gives its own reason: "+why)
+		}
 	}
 	said := ""
 	if boss {
@@ -325,7 +333,10 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
-	if why := r.reservedWork(id); boss && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+	if why := r.reservedWork(id); (boss || own) && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+		if own {
+			return bossGateRefusal(id, why)
+		}
 		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
 	}
 	run, err := r.Store.Run(id)
@@ -333,6 +344,9 @@ func (r *Runner) RetryGate(id string) error {
 		return err
 	}
 	if run == nil || run.State != Held || run.LocalCI == nil || !run.LocalCI.blocked(run.LocalCI.Head) {
+		if own {
+			return bossGateRefusal(id, "only a held gate infrastructure or baseline failure can be retried")
+		}
 		return fmt.Errorf("%w: only a held gate infrastructure or baseline failure can be retried", ErrRefused)
 	}
 	pr, err := r.prView(run)
@@ -340,9 +354,20 @@ func (r *Runner) RetryGate(id string) error {
 		return err
 	}
 	if pr.State != "OPEN" || pr.HeadRefOid != run.LocalCI.Head {
+		if own {
+			return bossGateRefusal(id, "the PR must still be open at the timed-out head")
+		}
 		return fmt.Errorf("%w: PR must still be open at the timed-out head", ErrRefused)
 	}
 	head := run.LocalCI.Head
+	if own {
+		if _, red := r.Store.RedMain(strings.ToLower(run.Repo)); red {
+			return bossGateRefusal(id, "main of "+run.Repo+" is red")
+		}
+		if err := r.recordBossGateRetry(id, head, r.BossReason); err != nil {
+			return err
+		}
+	}
 	if boss { // spent before the run changes, and only while it is still the owner's latest message ("wait")
 		if r.ownerSaidID("") != said {
 			return fmt.Errorf("%w: %s: the owner typed again while the gate retry ran; read that message first", ErrRefused, id)
@@ -359,11 +384,54 @@ func (r *Runner) RetryGate(id string) error {
 	if err := r.Store.TaskStatus(id, "in_review", ""); err != nil {
 		return err
 	}
+	if own {
+		reason := r.BossReason
+		_ = r.Log.Emit("ci_gate.boss_retry", run, Event{Role: BossName, Data: map[string]any{"head": head, "by": BossName, "reason": reason}})
+		alert := fmt.Sprintf("boss retried the gate of %s at %.7s: %s", id, head, reason)
+		_ = r.Store.Event(BossName, "task", id, "boss-gate-retry", alert)
+		r.ownerAlert("hivemill-boss-decision", alert)
+		return nil
+	}
 	data := map[string]any{"head": head, "by": "owner"}
 	if boss {
 		data["by"], data["sha256"] = ownerViaBoss, r.OwnerWordsSHA
 	}
 	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: data})
+	return nil
+}
+
+// bossReasonWhy says why reason is not the one line a boss's own decision needs ("" = it is).
+func bossReasonWhy(reason string) string {
+	switch {
+	case strings.TrimSpace(reason) == "":
+		return "give --reason 'WHY' (one line)"
+	case strings.ContainsAny(reason, "\r\n"):
+		return "--reason must be one line"
+	}
+	return ""
+}
+
+// bossGateRefusal refuses the boss's own gate retry of task, naming the condition that failed; the owner's words
+// still retry it.
+func bossGateRefusal(task, why string) error {
+	return fmt.Errorf("%w: boss gate retry %s: %s; the owner can still say \"gate retry %s\"", ErrRefused, task, why, task)
+}
+
+// recordBossGateRetry spends the boss's one own gate retry of task at head (table hm_boss_gate_retry), so a second
+// one of the same head is refused, also after a restart; a new head after a new coding round may be retried again.
+func (r *Runner) recordBossGateRetry(task, head, reason string) error {
+	s, err := r.sq()
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO hm_boss_gate_retry(task,head,reason,recorded) VALUES(?,?,?,?) ON CONFLICT(task,head) DO NOTHING`,
+		task, head, reason, time.Now().Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return bossGateRefusal(task, fmt.Sprintf("the boss already retried the gate at head %.12s", head))
+	}
 	return nil
 }
 

@@ -94,7 +94,7 @@ func takeOwnerWords(args []string) (string, []string, error) {
 // Other commands keep their own --reason (lesson reopen).
 func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 	sub := func(c, s string) bool { return len(args) > 1 && args[0] == c && args[1] == s }
-	if len(args) == 0 || !(args[0] == "merge" || args[0] == "config" || sub("task", "budget") || sub("task", "update") || sub("project", "checks")) {
+	if len(args) == 0 || !(args[0] == "merge" || args[0] == "config" || sub("task", "budget") || sub("task", "update") || sub("project", "checks") || sub("gate", "retry")) {
 		return args, nil
 	}
 	var out []string
@@ -126,7 +126,8 @@ func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 // 2026-12-09), and if not why ("" with ok = it may): a merge of a held run with --reason (BossMergeTask refuses what
 // stays the owner's), task_budget_usd or a task budget up to boss_budget_max_usd with --reason, an amendment of
 // manual: criteria with --reason (hm.BossAmendAcceptance refuses any other change) and an addition of required checks
-// with --reason (hm.SetProjectChecks refuses a removal or a replacement).
+// with --reason (hm.SetProjectChecks refuses a removal or a replacement), and a gate retry with --reason (hm.RetryGate
+// allows one per head of a held gate failure on a green main).
 func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 	switch {
 	case args[0] == "task" && len(args) > 1 && args[1] == "update":
@@ -140,6 +141,12 @@ func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 		}
 		if r.BossReason == "" {
 			return "or, to add checks (the new list keeps every current one), as the boss's own decision with --reason 'WHY'", false
+		}
+		return "", true
+	case args[0] == "gate":
+		// hm.RetryGate refuses what stays the owner's: a red main, a reserved task, a second retry of one head
+		if r.BossReason == "" {
+			return "or, once per head of a held gate infrastructure or baseline failure while main is green, as the boss's own decision with --reason 'WHY'", false
 		}
 		return "", true
 	case args[0] == "merge":
