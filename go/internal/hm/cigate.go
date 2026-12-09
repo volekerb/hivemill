@@ -301,11 +301,18 @@ func keyMarker(text string) bool {
 // drift from it.
 const pushAndStop = "push and stop; the runner watches CI"
 
+// bossGateRetryMeta is the meta key of the head at which the boss last retried a task's gate on its own, the record of
+// earlier binaries; it is still written and read, so a binary on either record sees the retry spent.
+func bossGateRetryMeta(id string) string { return "boss_gate_retry_" + id }
+
 // BossGateRetried reports whether the boss has used its own gate retry of task id at head (hm_boss_gate_retry). An
 // unreadable record reads as used, so a failed read never grants a second retry.
 func (r *Runner) BossGateRetried(id, head string) bool {
 	if head == "" {
 		return false
+	}
+	if r.Store.Meta(bossGateRetryMeta(id)) == head { // main's earlier record (and a stable binary's)
+		return true
 	}
 	s, err := r.sq()
 	if err != nil {
@@ -471,6 +478,9 @@ func (r *Runner) recordBossGateRetry(task, head, reason string) error {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return bossGateRefusal(task, fmt.Sprintf("the boss already retried the gate at head %.12s", head))
 	}
+	if err := r.Store.SetMeta(bossGateRetryMeta(task), head); err != nil {
+		return errors.Join(err, r.forgetBossGateRetry(task, head))
+	}
 	return nil
 }
 
@@ -483,6 +493,9 @@ func (r *Runner) forgetBossGateRetry(task, head string) error {
 	}
 	if _, err := s.db.Exec(`DELETE FROM hm_boss_gate_retry WHERE task=? AND head=?`, task, head); err != nil {
 		return fmt.Errorf("give back the boss gate retry of %s at %.12s: %w", task, head, err)
+	}
+	if r.Store.Meta(bossGateRetryMeta(task)) == head {
+		return r.Store.SetMeta(bossGateRetryMeta(task), "")
 	}
 	return nil
 }
