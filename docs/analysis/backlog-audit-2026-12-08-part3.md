@@ -32,7 +32,7 @@ The ids T-1710 to T-1729 are all in G-060; all are open or in_review (T-1708 and
 
 | Id | Goal | Title | Status | Verdict | Evidence | Next step |
 |---|---|---|---|---|---|---|
-| T-1710 | G-060 | config schema v1 and loader | blocked | KEEP | `go/internal/kit/clean/` has only `fsx/`; no config package. No dependencies. | Write the strict loader; it is the root of the chain. |
+| T-1710 | G-060 | config schema v1 and loader | blocked | KEEP | Marked blocked although it has no dependencies: unblock it. `go/internal/kit/clean/` has only `fsx/`; no config package. No dependencies. | Write the strict loader; it is the root of the chain. |
 | T-1711 | G-060 | engine + CLI | todo | KEEP | No `go/cmd/hm-clean`. Dep T-1709 is done in name only: `procx` was removed in `79a534f8a`. | Restore `procx` from `5363ef439` as the first commit, then the engine. |
 | T-1712 | G-060 | git-worktree and orphan-dir kinds | todo | KEEP | No kinds package on main. | After T-1711. |
 | T-1713 | G-060 | local and remote branch kinds | todo | KEEP | No kinds package under `go/internal/kit/clean/` (only `fsx/`). | After T-1712. |
@@ -94,8 +94,8 @@ Run order for KEEP ids (dependencies respected):
 
 0. External prerequisite: T-1739 (in_progress, G-061) must land before T-1740.
 1. G-060 chain: T-1710, T-1711 (restore `procx` first), T-1712, T-1713, T-1714, T-1715, T-1716, T-1717, T-1718, T-1719, T-1720, T-1721, T-1722, T-1723, T-1725, T-1726.
-2. G-062: T-1751 (T-1755 may start in parallel for cli and mod modes), T-1755, T-1759, T-1761, T-1762.
-3. G-061: T-1740, T-1741, T-1746, T-1752, T-1753, T-1756, T-1758.
+2. G-062 (T-1755 may start in parallel with T-1751 for cli and mod modes): T-1751, T-1755, T-1759, T-1761, T-1762.
+3. G-061 (first mark T-1749 done): T-1740, T-1741, T-1746, T-1752, T-1753, T-1756, T-1758.
 4. G-059: T-1664, T-1665, T-1669, T-1671, T-1666, T-1667, T-1668, T-1670, T-1672, T-1673.
 
 Goal closure:
