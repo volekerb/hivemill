@@ -1115,8 +1115,51 @@ func (r *Runner) checkHeld(run *Run) {
 			r.waitHandoff(run, pr)
 			return
 		}
+		if r.rejudgeMovedHold(run, pr.HeadRefOid) {
+			return
+		}
 		r.approveHeld(run, pr.HeadRefOid)
 	}
+}
+
+// rejudgeMovedHold sends a held judge-HOLD run whose open PR head another hand pushed (after the task was reserved and
+// given back) to the gate and the judge again, as the rejudge merge decision does: no approval at the old head can apply
+// to it, so the answered question of the hold is retired, and no coding session starts. A head that only merged the base
+// into the judged one, a hold only the owner settles, a hold of a pass verdict and a compare that fails keep approveHeld.
+// It reports whether the run moved.
+func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
+	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || limitHeld(run) || tierHoldReason(run.MergeHold) {
+		return false
+	}
+	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "fail" {
+		return false
+	}
+	if ok, err := r.mainMergeOnly(run, run.JudgeHead, head); ok || err != nil {
+		return false
+	}
+	if s, err := r.sq(); err == nil {
+		ref := heldRef(run)
+		if asks, err := s.Asks("answered"); err == nil {
+			for _, a := range asks {
+				if a.Ref != ref {
+					continue
+				}
+				if res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref); err == nil {
+					if n, _ := res.RowsAffected(); n > 0 {
+						_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the approval"}})
+					}
+				}
+			}
+		}
+	}
+	old := run.JudgeHead
+	run.HeldApproval = nil
+	run.State, run.Outcome, run.MergeHold, run.Head, run.OwnerMerge = Gated, "", "", head, ""
+	_ = r.Store.TaskStatus(run.Task, "in_review", "")
+	r.printf("%s: the held PR head moved to %.12s from the judged %.12s: gated and judged again\n", run.Task, head, old)
+	_ = r.Store.Event(r.actor(), "task", run.Task, "run-rejudge", fmt.Sprintf("held head moved by another hand: %.12s -> %.12s", old, head))
+	_ = r.Log.Emit("run.rejudge", run, Event{Data: map[string]any{"head": head, "from": old, "pr": run.PRURL}})
+	return true
 }
 
 // refreshConflicts reports whether origin/<base> conflicts with the branch in the run's clone; a check that cannot run
