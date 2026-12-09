@@ -40,10 +40,8 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 			answer = a
 		}
 	}
-	// a run held on the merge conflict alone goes back to its task session on any answer, an approving one too: a
-	// conflict is mechanical, and approveHeld never merges it
-	conflict := conflictOnlyHold(run.MergeHold)
-	if answer == nil || (approves(answer.Answer) && !conflict) {
+	conflict := conflictOnlyHold(run.MergeHold) // read before the claim clears the hold
+	if answer == nil || approves(answer.Answer) {
 		return
 	}
 	t, err := r.Store.Task(run.Task)
@@ -92,8 +90,8 @@ func (r *Runner) answerHeld(run *Run, list []Terminal, listed bool) {
 		who = fmt.Sprintf("%s (not owner approval)", answer.AnsweredBy)
 	}
 	said := fmt.Sprintf("%s answered the question about this held run: %s", who, strings.TrimSpace(answer.Answer))
-	if conflict {
-		r.resumeAs(run, "answer", mergeMainKickoff(run.Base, said))
+	if conflict { // held on the merge conflict alone: the answer leads, then the base merge
+		r.resumeAs(run, "answer", mergeMainKickoff(run.Base, said+"\n\nAct on this answer first; where it says nothing else:"))
 	} else {
 		r.resumeAs(run, "answer", said+"\n\nAct on the requested changes, "+pushAndStop)
 	}

@@ -51,6 +51,13 @@ func TestConflictingPRReturnsToWorker(t *testing.T) {
 			t.Errorf("want %q in the kickoff %q", want, (*sent)[0])
 		}
 	}
+	// past conflictRoundsMax conflict rounds the owner decides
+	g := newT3(t, t3Clean)
+	g.mergeable = "CONFLICTING"
+	for i := 0; i < conflictRoundsMax; i++ {
+		g.run.History = append(g.run.History, fmt.Sprintf("round %d: %s", i+1, conflictWhy))
+	}
+	g.held(t, conflictLimit.String())
 	// the T3 decision is still recorded, with the conflict as its one limit
 	if ev := f.events(t, "merge.guarded"); len(ev) != 1 || !strings.Contains(fmt.Sprint(ev[0].Data["limits"]), conflictLimit.String()) {
 		t.Errorf("merge.guarded events %+v", ev)
@@ -138,23 +145,58 @@ func conflictHeld(t *testing.T, hold, answer string) (*Runner, *Run, *[]string, 
 }
 
 func TestConflictingHoldAnswerResumesWorker(t *testing.T) {
-	for _, answer := range []string{"update the PR with main and re-gate it", "approved"} {
-		t.Run(answer, func(t *testing.T) {
-			r, run, sent, list := conflictHeld(t, limitHoldPrefix+conflictLimit.String(), answer)
-			branch := run.Branch
-			r.checkHeld(run) // the pass: approvals first, then answers
-			r.answerHeld(run, list, true)
-			if run.State != Working || run.Round != 2 || run.Branch != branch || run.PRURL != landPR || run.HeldApproval != nil || len(*sent) != 1 {
-				t.Fatalf("state %s (%s), round %d, branch %s, prompts %q", run.State, run.MergeHold, run.Round, run.Branch, *sent)
+	t.Parallel()
+	hold := limitHoldPrefix + conflictLimit.String()
+	t.Run("an answer", func(t *testing.T) {
+		t.Parallel()
+		answer := "update the PR with main and re-gate it"
+		r, run, sent, list := conflictHeld(t, hold, answer)
+		branch := run.Branch
+		r.checkHeld(run) // the pass: approvals first, then answers
+		r.answerHeld(run, list, true)
+		if run.State != Working || run.Round != 2 || run.Branch != branch || run.PRURL != landPR || run.HeldApproval != nil || len(*sent) != 1 {
+			t.Fatalf("state %s (%s), round %d, branch %s, prompts %q", run.State, run.MergeHold, run.Round, run.Branch, *sent)
+		}
+		for _, want := range append([]string{answer}, kickoffWants...) {
+			if !strings.Contains((*sent)[0], want) {
+				t.Errorf("want %q in the kickoff %q", want, (*sent)[0])
 			}
-			for _, want := range append([]string{answer}, kickoffWants...) {
-				if !strings.Contains((*sent)[0], want) {
-					t.Errorf("want %q in the kickoff %q", want, (*sent)[0])
-				}
+		}
+	})
+	t.Run("an approval of a PR that still conflicts", func(t *testing.T) {
+		// the approval moves the run to merging; the merge pass finds the conflict and sends it back, approval retired
+		t.Parallel()
+		c := newCarryHold(t, "owner", "approved", hold)
+		c.r.approveHeld(c.run, c.approved)
+		if c.run.State != Merging {
+			t.Fatalf("the approval did not release the hold: %s %q", c.run.State, c.run.MergeHold)
+		}
+		c.mergeable = "CONFLICTING"
+		sent := conflictSession(c.t3Fixture)
+		round := c.run.Round
+		c.r.Merge(c.run)
+		if c.run.State != Working || c.run.Round != round+1 || c.run.HeldApproval != nil || len(c.merges) != 0 || len(*sent) != 1 {
+			t.Fatalf("state %s (%s), round %d, approval %+v, merges %v, prompts %q", c.run.State, c.run.MergeHold, c.run.Round, c.run.HeldApproval, c.merges, *sent)
+		}
+		for _, want := range kickoffWants {
+			if !strings.Contains((*sent)[0], want) {
+				t.Errorf("want %q in the kickoff %q", want, (*sent)[0])
 			}
-		})
-	}
+		}
+	})
+	t.Run("an approval after the owner resolved the conflict", func(t *testing.T) {
+		// `hivemill merge` on a PR the owner already fixed by hand merges, with no round for the task session
+		t.Parallel()
+		c := newCarryHold(t, "owner", "approved", hold)
+		c.r.approveHeld(c.run, c.approved)
+		sent := conflictSession(c.t3Fixture)
+		c.r.Merge(c.run)
+		if len(c.merges) != 1 || len(*sent) != 0 {
+			t.Fatalf("state %s (%s), merges %v, prompts %q", c.run.State, c.run.MergeHold, c.merges, *sent)
+		}
+	})
 	t.Run("another limit next to the conflict", func(t *testing.T) {
+		t.Parallel()
 		// an approval of any other T3 hard-limit hold still goes to the merge decision, not to the task session
 		r, run, sent, list := conflictHeld(t, limitHoldPrefix+"e) CI is not all green (red); "+conflictLimit.String(), "approved")
 		r.checkHeld(run)

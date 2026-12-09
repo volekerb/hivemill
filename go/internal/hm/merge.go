@@ -422,8 +422,9 @@ func (r *Runner) Merge(run *Run) {
 		return
 	}
 	approved := false
-	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416)
-	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits)
+	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416), up to
+	// conflictRoundsMax times; then the owner decides
+	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
 		if len(limits) > 0 && !conflict {
@@ -672,8 +673,23 @@ var conflictLimit = Limit{Rule: "e", Why: "the PR is not mergeable (CONFLICTING)
 // the owner (T-2416). Every other limit, alone or next to the conflict, still holds the run for the owner.
 func conflictOnly(limits []Limit) bool { return len(limits) == 1 && limits[0] == conflictLimit }
 
-// conflictOnlyHold reports a run held (by an older binary) on the merge conflict alone: an answer to its question
-// releases it to the task session (answerHeld), never to a merge (approveHeld).
+// conflictRoundsMax bounds the conflict rounds a run is sent back for before a T3 conflict holds for the owner.
+const conflictRoundsMax = 3
+
+// conflictRounds counts the rounds this run was sent back to merge its base in (the History lines of resume).
+func conflictRounds(run *Run) int {
+	n := 0
+	for _, h := range run.History {
+		if strings.HasSuffix(h, ": "+conflictWhy) {
+			n++
+		}
+	}
+	return n
+}
+
+// conflictOnlyHold reports a run held on the merge conflict alone (by an older binary, or past conflictRoundsMax): a
+// non-approving answer to its question sends it back to the task session to merge the base in (answerHeld); an
+// approval moves it to merging, where a conflict that remains sends it back the same way (Merge).
 func conflictOnlyHold(hold string) bool { return hold == limitHoldPrefix+conflictLimit.String() }
 
 // mergeMainKickoff is the prompt that sends a conflicting PR back to its task session; note, when set, leads it.
@@ -907,8 +923,7 @@ var approvalRe = regexp.MustCompile(`(?i)^\s*(approved|merge it)\b`)
 // is bound to its head (heldRef) and never carries over.
 // Every other limit of the merge decision still applies.
 func (r *Runner) approveHeld(run *Run, head string) {
-	// a conflict cannot be approved into a merge: an answer sends the run back to its task session (answerHeld)
-	if run.State != Held || head != run.JudgeHead || conflictOnlyHold(run.MergeHold) {
+	if run.State != Held || head != run.JudgeHead {
 		return
 	}
 	r.reopenOwnerOnly(run)
