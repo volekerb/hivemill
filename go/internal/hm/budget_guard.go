@@ -181,12 +181,13 @@ func (r *Runner) judgeBudgetAsk(s *SQLite, x *Run, why string) {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
 	}
-	pr := "PR " + x.PRURL + ". Review and merge it by hand, close it, or answer with what to change"
+	pr := "PR " + x.PRURL + ". Review and merge it by hand, or close it"
 	if x.PRURL == "" {
-		pr = "It has no open PR. Answer with what to change"
+		pr = "It has no open PR"
 	}
 	q := fmt.Sprintf("%s is held for you: %s. %s. Its head passed the gate, but the factory starts no further judge "+
-		"session for this task (judge_budget_usd).", x.Task, why, pr)
+		"session for this task. To have it judged again, raise judge_budget_usd first (it is not per task), then answer "+
+		"with what to do.", x.Task, why, pr)
 	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
 	switch {
 	case err != nil:
