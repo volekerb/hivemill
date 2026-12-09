@@ -1,0 +1,115 @@
+package hm
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// specAcc is acceptance text with auto cmd: criteria and then manual manual: ones.
+func specAcc(auto, manual int) string {
+	var b strings.Builder
+	n := 0
+	for i := 0; i < auto; i++ {
+		n++
+		fmt.Fprintf(&b, "%d. check %d - cmd:true => exit 0\n", n, n)
+	}
+	for i := 0; i < manual; i++ {
+		n++
+		fmt.Fprintf(&b, "%d. look %d - manual: the owner looks\n", n, n)
+	}
+	return b.String()
+}
+
+func TestSizeProblems(t *testing.T) {
+	cfg := func(m map[string]string) func(string) string {
+		return func(k string) string {
+			if v, ok := m[k]; ok {
+				return v
+			}
+			return Defaults[k]
+		}
+	}
+	defaults := cfg(nil)
+	for _, c := range []struct {
+		name         string
+		acc          string
+		get          func(string) string
+		want, absent string
+	}{
+		{"at the limit", specAcc(6, 0), defaults, "", ""},
+		{"over the limit", specAcc(9, 0), defaults, "task has 9 criteria, over spec_max_criteria 6: split it into smaller tasks", ""},
+		{"limit off", specAcc(9, 0), cfg(map[string]string{"spec_max_criteria": "off"}), "", ""},
+		{"limit 0", specAcc(9, 0), cfg(map[string]string{"spec_max_criteria": "0"}), "", ""},
+		{"limit raised", specAcc(9, 0), cfg(map[string]string{"spec_max_criteria": "9"}), "", ""},
+		{"limit lowered", specAcc(4, 0), cfg(map[string]string{"spec_max_criteria": "3"}), "over spec_max_criteria 3", ""},
+		{"limit not a number", specAcc(7, 0), cfg(map[string]string{"spec_max_criteria": "many"}), "over spec_max_criteria 6", ""},
+		{"manual equal", specAcc(2, 2), defaults, "", ""},
+		{"manual over", specAcc(2, 3), defaults,
+			"task has 3 manual: criteria and 2 automatic (cmd:/test:/flow:) ones, over spec_manual_rule", "spec_max_criteria"},
+		{"only manual", specAcc(0, 1), defaults, "split it into smaller tasks", ""},
+		{"manual rule off", specAcc(0, 3), cfg(map[string]string{"spec_manual_rule": "off"}), "", ""},
+		{"test and flow count as automatic", "1. a - test:TestA\n2. b - flow:login\n3. c - manual: look\n4. d - manual: look", defaults, "", ""},
+		{"external counts as manual", "1. a - cmd:true => exit 0\n2. b - manual: [external] review\n3. c - manual: look", defaults, "1 automatic", ""},
+	} {
+		probs := strings.Join(SizeProblems(c.acc, c.get), "\n")
+		if c.want == "" && probs != "" {
+			t.Errorf("%s: refused: %s", c.name, probs)
+		}
+		if c.want != "" && !strings.Contains(probs, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, probs, c.want)
+		}
+		if c.absent != "" && strings.Contains(probs, c.absent) {
+			t.Errorf("%s: %q holds %q", c.name, probs, c.absent)
+		}
+	}
+	both := SizeProblems(specAcc(2, 5), defaults)
+	if len(both) != 2 {
+		t.Errorf("7 criteria, 5 manual: %q, want both rules", both)
+	}
+}
+
+// The size rules are filing rules: a task filed before them, or over them by other means, still dispatches and retries.
+func TestSizeRulesKeepFiledTasksRunning(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	acc := specAcc(3, 6) // 9 criteria, 6 manual: fails both size rules
+	if len(SizeProblems(acc, s.Cfg)) != 2 {
+		t.Fatalf("fixture passes the size rules: %q", SizeProblems(acc, s.Cfg))
+	}
+	id, err := s.AddTask("G-001", "zz-test big task", "spec", acc, "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := DispatchProblems(acc); len(probs) > 0 {
+		t.Fatalf("dispatch gate: %q", probs)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("an over-limit queued task is not ready")
+	}
+	failRun(t, r, s, id, "2026-12-09T01:00:00Z", "budget")
+	if out, err := r.Retry(id, "zz-test retry"); err != nil || errors.Is(err, ErrRefused) {
+		t.Fatalf("retry of an over-limit task: %q %v", out, err)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a retried over-limit task is not ready")
+	}
+}
+
+// upstream add applies the size rules here, before any call to the factory runner.
+func TestUpstreamAddRefusesOversizedTask(t *testing.T) {
+	r, m := upstreamRunner(t, `echo "T-0042 todo in G-007"`)
+	task := UpstreamTask{Title: "zz big", Spec: "spec", Acceptance: specAcc(9, 0), Priority: -1}
+	if _, err := r.UpstreamAdd(task); !errors.Is(err, ErrRefused) || len(m.log) != 0 ||
+		!strings.Contains(err.Error(), "task has 9 criteria, over spec_max_criteria 6: split it into smaller tasks") {
+		t.Fatalf("9 criteria: err %v, ssh calls %d", err, len(m.log))
+	}
+	task.Acceptance = specAcc(1, 2)
+	if _, err := r.UpstreamAdd(task); !errors.Is(err, ErrRefused) || len(m.log) != 0 || !strings.Contains(err.Error(), "split it") {
+		t.Fatalf("manual over automatic: err %v, ssh calls %d", err, len(m.log))
+	}
+	task.Acceptance = specAcc(3, 3)
+	if id, err := r.UpstreamAdd(task); err != nil || id != "T-0042" {
+		t.Fatalf("at the limit: id %q, err %v", id, err)
+	}
+}
