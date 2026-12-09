@@ -1,6 +1,6 @@
 # transitions.dev: can the factory use it?
 
-Research for the owner (G-087), read on 8 December 2026. Nothing was installed or added.
+Research for the owner (G-087), read on 8 December 2026. Licence scope rechecked against the upstream LICENSE on 9 December 2026. Nothing was installed or added.
 
 **Short answer:** do not install anything from transitions.dev. Build two ideas ourselves on hivemill.dev: hold all motion to one token scale, and add a check that keeps it there. The repo records little evidence of smooth-transition problems, and the largest recorded UI movement problem (layout shift on the site) is not one transitions.dev says it solves.
 
@@ -21,7 +21,7 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 
 **Guidance and technique.** The recipes are mostly plain CSS, "with a little JavaScript only where a state change needs it" ([home](https://transitions.dev/)). Classes are `.t-*` with CSS variables, over shared tokens: durations 150, 250 and 400 ms, a smooth-out and a bounce curve, small distance, scale and blur steps ([tokens](https://raw.githubusercontent.com/Jakubantalik/transitions.dev/main/skills/transitions-dev/_root.css)). The site says every transition honors `prefers-reduced-motion` and sticks to transform, opacity and filter ([home](https://transitions.dev/)), but the card resize recipe animates `width` and `height` ([recipe](https://raw.githubusercontent.com/Jakubantalik/transitions.dev/main/skills/transitions-dev/01-card-resize.md)). The pages read state no browser support and do not mention the View Transitions API.
 
-**Licence.** Transitions and skills carry a custom permission, not MIT: use them in unlimited personal and commercial projects and modify them freely, but do not redistribute the library itself. The tooling folders are MIT. Site design and branding are all rights reserved ([LICENSE](https://github.com/Jakubantalik/transitions.dev/blob/main/LICENSE)). The pricing page calls the free tier "MIT core transitions" ([pricing](https://transitions.dev/pro.html)), which disagrees with the LICENSE file. Pro covers one individual; a company needs Business ([LICENSE](https://github.com/Jakubantalik/transitions.dev/blob/main/LICENSE)).
+**Licence.** Transitions and skills carry a custom permission, not MIT: use them in unlimited personal and commercial projects and modify them freely, but do not redistribute the collection as a competing transitions library, motion pack or animation kit. The licence explicitly permits shipping individual transitions as part of a product or website; a public repository alone does not establish a violation. The tooling folders are MIT. Site design and branding are all rights reserved ([LICENSE](https://github.com/Jakubantalik/transitions.dev/blob/main/LICENSE)). The pricing page calls the free tier "MIT core transitions" ([pricing](https://transitions.dev/pro.html)), which disagrees with the LICENSE file. Pro covers one individual; a company needs Business ([LICENSE](https://github.com/Jakubantalik/transitions.dev/blob/main/LICENSE)).
 
 **Terms and privacy.** Templates may include transitions on paid plans if they are not the main product and the transitions.dev comment stays in the code; subscriptions renew automatically; Czech law applies ([terms](https://transitions.dev/terms.html)). Hosted fixes are sent to Anthropic, and previews load code from esm.sh ([privacy](https://transitions.dev/privacy.html)). The imprint and terms still show unfilled placeholders for company ID and address ([imprint](https://transitions.dev/imprint.html)).
 
@@ -58,7 +58,7 @@ The site lists a Library, Builder, Motion Agent, Motion Skill, MCP, Community, D
 ## Verdicts
 
 - Verdict: reject — the free agent skill and its add-ons: it overlaps the three UI skills we register, the console's one in-page state change, `<details>`, is deliberately left still, and adding a third-party skill is an owner decision with no recorded problem to justify it.
-- Verdict: reject — copied snippets and the CLI: they do not fix P1, P3, P4 or P5; pasted `transition:` rules fail the console test; the library may not be redistributed, and our repos are public.
+- Verdict: reject — copied snippets and the CLI: they do not fix P1, P3, P4 or P5; pasted `transition:` rules fail the console test; there is no demonstrated need for the dependency. The licence permits product use but restricts republishing the collection as a competing library; public source alone is not the reason for this verdict.
 - Verdict: reject — Motion Agent: `fix` and `init-ci` write code and CI workflows, hosted fixes leave the machine, and the card resize page says the first run installs a skill into `~/.claude/skills` ([card resize](https://transitions.dev/detail.html?t=card-resize)).
 - Verdict: reject — Refine: it injects a script into the running app; the console allows none.
 - Verdict: reject — Pro, Business, MCP and Builder: paid, hosted, and no problem above needs them.
@@ -88,4 +88,4 @@ These address the recorded problems directly; each would be its own task.
 - P5: reopen the site layout-shift work, starting from #31 and #32. This is likely the most visible gain.
 - P3: add `td` to the console's one transition rule.
 
-Taking any third-party skill or code from transitions.dev, despite these verdicts, is an owner decision. It would need a licence entry and a pinned version, and the redistribution ban checked against a public repo.
+Taking any third-party skill or code from transitions.dev, despite these verdicts, is an owner decision. It would need a licence entry and a pinned version, and the intended use checked against the restriction on competing-library redistribution.
