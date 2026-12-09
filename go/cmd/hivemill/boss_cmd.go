@@ -89,12 +89,12 @@ func takeOwnerWords(args []string) (string, []string, error) {
 	return words, out, nil
 }
 
-// takeBossReason removes `--reason TEXT` (or `--reason=TEXT`) from a merge, config, task budget, task update or project
-// checks command, wherever it is, into r.BossReason: the reason of a decision the boss takes on its own (bossDecides).
+// takeBossReason removes `--reason TEXT` (or `--reason=TEXT`) from a merge, config, task budget, task update, project
+// checks or gate retry command, wherever it is, into r.BossReason: the reason of a decision the boss takes on its own (bossDecides).
 // Other commands keep their own --reason (lesson reopen).
 func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 	sub := func(c, s string) bool { return len(args) > 1 && args[0] == c && args[1] == s }
-	if len(args) == 0 || !(args[0] == "merge" || args[0] == "config" || sub("task", "budget") || sub("task", "update") || sub("project", "checks")) {
+	if len(args) == 0 || !(args[0] == "merge" || args[0] == "config" || sub("task", "budget") || sub("task", "update") || sub("project", "checks") || sub("gate", "retry")) {
 		return args, nil
 	}
 	var out []string
@@ -126,9 +126,15 @@ func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 // 2026-12-09), and if not why ("" with ok = it may): a merge of a held run with --reason (BossMergeTask refuses what
 // stays the owner's), task_budget_usd or a task budget up to boss_budget_max_usd with --reason, an amendment of
 // manual: criteria with --reason (hm.BossAmendAcceptance refuses any other change) and an addition of required checks
-// with --reason (hm.SetProjectChecks refuses a removal or a replacement).
+// with --reason (hm.SetProjectChecks refuses a removal or a replacement), and a gate retry with --reason (hm.RetryGate
+// allows only a held gate infrastructure or baseline failure, once per head).
 func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 	switch {
+	case args[0] == "gate" && len(args) > 1 && args[1] == "retry":
+		if r.BossReason == "" {
+			return "or, as the boss's own decision, give --reason 'WHY' (only a held gate infrastructure or baseline failure, once per head)", false
+		}
+		return "", true
 	case args[0] == "task" && len(args) > 1 && args[1] == "update":
 		if r.BossReason == "" {
 			return "or, to amend only manual: criteria so they accept equivalent evidence, as the boss's own decision with --reason 'WHY'", false
@@ -291,7 +297,7 @@ func ownerWordsFit(args []string, words string) string {
 	if ok {
 		return ""
 	}
-	return "the quoted owner words do not ask for this command: ask the owner to say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\", \"merge T-1234\", \"gate retry T-1234\" or the config key and value), then quote that"
+	return "the quoted owner words do not ask for this command: propose it instead (`hivemill ask add --action '<the command>' 'plain question'`) and record the owner's plain answer with `hivemill ask answer N --owner-words`; or, when the owner did say it explicitly (for example \"resume\", \"release build N\", \"requeue T-1234\", \"change the gate of PROJECT\", \"set the required checks of PROJECT\", \"merge T-1234\" or the config key and value), quote that"
 }
 
 // ownerWordsGate is the central owner-words check: --owner-words is the boss's only; a boss's owner-only command needs
@@ -324,7 +330,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 			if ok { // the boss's own decision: the command records it and alerts the owner (hm.bossDecision)
 				return 0, nil
 			}
-			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message", need)
+			fmt.Fprintf(stderr, "hivemill: %s is the owner's: run it only on the owner's decision, with --owner-words 'EXACT WORDS' quoted from the owner's message, or propose it (`hivemill ask add --action`) and record the owner's plain answer", need)
 			if why != "" {
 				fmt.Fprintf(stderr, "; %s", why)
 			}
@@ -344,7 +350,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if need != "" && args[0] == "merge" {
 		if why := r.OwnerMergeWords(strings.ToUpper(args[1])); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"merge T-1234\"), then quote all of it\n", need, why)
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"merge T-1234\"), then quote all of it; or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer\n", need, why)
 			return 3, nil
 		}
 	}
@@ -352,7 +358,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 		id := strings.ToUpper(args[2])
 		usd, _ := parseUSD(args[3])
 		if _, why := r.TaskBudgetWords(id, usd); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"raise %s's budget to $25\"), then quote all of it\n", need, why, id)
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly in one message (for example \"raise %s's budget to $25\"), then quote all of it; or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer\n", need, why, id)
 			return 3, nil
 		}
 		if err := r.TaskBudgetRaise(id, usd); err != nil {
@@ -361,7 +367,7 @@ func ownerWordsGate(r *hm.Runner, actor string, args []string, words string, std
 	}
 	if need != "" && args[0] == "gate" { // the whole message, before the owner is told the boss ran it
 		if _, why := r.OwnerGateRetryWords(strings.ToUpper(args[2])); why != "" {
-			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that\n", need, why, strings.ToUpper(args[2]))
+			fmt.Fprintf(stderr, "hivemill: %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that; or retry it as your own decision with --reason 'WHY'\n", need, why, strings.ToUpper(args[2]))
 			return 3, nil
 		}
 	}

@@ -40,6 +40,7 @@ const (
 	cleanDerived     = "deriveddata"
 	cleanSim         = "simulators"
 	cleanMaestro     = "maestro"
+	// cleanDeps (clean_pressure.go): gitignored build directories of idle tasks under disk pressure
 
 	goCacheIdle   = 7 * 24 * time.Hour
 	atticKeep     = 60 * 24 * time.Hour
@@ -55,7 +56,8 @@ const (
 	specAttic = 200
 )
 
-var cleanKinds = []string{cleanWorktrees, cleanGoCache, cleanTranscripts, cleanAttic, cleanTmp, cleanDerived, cleanSim, cleanMaestro}
+var cleanKinds = []string{cleanWorktrees, cleanGoCache, cleanTranscripts, cleanAttic, cleanTmp, cleanDerived, cleanSim, cleanMaestro,
+	cleanDeps}
 
 // CleanItem is one thing clean removed (or would remove), or kept for Reason.
 type CleanItem struct {
@@ -75,6 +77,9 @@ type CleanReport struct {
 	Tmp     []TmpUse // the temp filesystems
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
+	// DiskPressure: the disk of the worktrees was under pressure when the clean started (clean_pressure.go).
+	DiskPressure bool
+	FreeGB       int // free GB on that disk when the clean started; -1 = unknown
 }
 
 // MachineDisk is the disk use of one machine: of the factory home on this one, of the user home on a session machine.
@@ -157,6 +162,11 @@ func (c *CleanReport) Print(w io.Writer) {
 	for _, u := range c.Tmp {
 		fmt.Fprintln(w, u)
 	}
+	if c.FreeGB >= 0 {
+		fmt.Fprintf(w, "disk pressure: %t (%d GB free at the start)\n", c.DiskPressure, c.FreeGB)
+	} else {
+		fmt.Fprintln(w, "disk pressure: unknown")
+	}
 	freed := "freed"
 	if c.DryRun {
 		freed = "to free"
@@ -176,6 +186,11 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	}
 	defer l.Close()
 	rep := &CleanReport{DryRun: dryRun}
+	disk, err := r.measureDisk()
+	if err != nil {
+		rep.Errors = append(rep.Errors, "disk of the worktrees: "+err.Error())
+	}
+	rep.DiskPressure, rep.FreeGB = disk.Pressure, disk.FreeGB
 	if err := r.cleanWorktreeDirs(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "worktrees: "+err.Error())
 	}
@@ -199,6 +214,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	if err := r.cleanOldTranscripts(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "transcripts: "+err.Error())
 	}
+	r.dropDeps(ctx, rep)
 	if !dryRun && ctx.Err() != nil { // a clean cut short is not done: the next one is due at once
 		return rep, ctx.Err()
 	}
@@ -211,9 +227,11 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 		return rep, nil
 	}
 	r.recordDiskUsage(rep)
+	r.pressureAlert(rep, disk)
 	_ = r.Store.SetMeta("cleaned", strconv.FormatInt(now.Unix(), 10))
 	data := map[string]any{"gocaches": rep.count(cleanGoCache), "kept": len(rep.Kept), "errors": rep.Errors,
-		"not_cleaned": rep.Skipped, "disks": rep.Disks, "tmp_used": rep.Tmp}
+		"not_cleaned": rep.Skipped, "disks": rep.Disks, "tmp_used": rep.Tmp, "disk_pressure": rep.DiskPressure,
+		"free_gb": rep.FreeGB}
 	for _, k := range cleanKinds {
 		data[k+"_mb"] = rep.MB(k)
 		if k != cleanGoCache {
@@ -324,19 +342,23 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		keep("a run of the task is " + run.State)
 		return
 	}
-	hours := cfgInt(r.Store, "worktree_keep_h")
+	keepFor, keepWhy := r.keepAge(rep.DiskPressure)
 	since := parseTS(updated)
 	if since.IsZero() {
 		keep("unknown time of the last task change: " + updated)
 		return
 	}
-	if now.Sub(since) < time.Duration(hours)*time.Hour {
-		keep(fmt.Sprintf("%s less than %d hours ago", status, hours))
+	if now.Sub(since) < keepFor {
+		keep(status + " " + keepWhy)
 		return
 	}
-	aged := r.atticAged(run, updated, now)
+	aged := r.atticAgedUnder(run, updated, now, rep.DiskPressure)
 	if failed && !aged {
-		keep("the run failed less than clean_attic_after_d days ago")
+		if rep.DiskPressure {
+			keep("the run failed less than clean_pressure_age_h hours ago (disk pressure)")
+		} else {
+			keep("the run failed less than clean_attic_after_d days ago")
+		}
 		return
 	}
 	fi, err := os.Lstat(filepath.Join(wt, ".git"))
@@ -1029,6 +1051,11 @@ func failedTask(status string, run *Run) bool {
 // atticAged reports whether a finished task ended more than clean_attic_after_d days ago ("off" = never). A task
 // without a run ended at its last change.
 func (r *Runner) atticAged(run *Run, updated string, now time.Time) bool {
+	return r.atticAgedUnder(run, updated, now, false)
+}
+
+// atticAgedUnder is atticAged with disk pressure: then clean_pressure_age_h when that is shorter. "off" stays never.
+func (r *Runner) atticAgedUnder(run *Run, updated string, now time.Time, pressure bool) bool {
 	if strings.TrimSpace(r.Store.Cfg("clean_attic_after_d")) == "off" {
 		return false
 	}
@@ -1036,7 +1063,11 @@ func (r *Runner) atticAged(run *Run, updated string, now time.Time) bool {
 	if run != nil && run.Ended != "" {
 		ended = parseTS(run.Ended)
 	}
-	return !ended.IsZero() && now.Sub(ended) > time.Duration(cfgInt(r.Store, "clean_attic_after_d"))*24*time.Hour
+	after := time.Duration(cfgInt(r.Store, "clean_attic_after_d")) * 24 * time.Hour
+	if p := r.pressureAge(); pressure && p < after {
+		after = p
+	}
+	return !ended.IsZero() && now.Sub(ended) > after
 }
 
 func (r *Runner) atticDir() string { return filepath.Join(r.Env.StateDir(), "attic") }
