@@ -82,7 +82,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 
 ### T-2377 (G-081, hivemill-www): catalog drift check
 
-**KEEP (counted as KEEP above; it cannot start until the owner answers).** v0.6.0 is released, so the check is no longer deferred by the release. The job edits `.github/workflows/site.yml`, which the factory push token cannot push. The owner must either grant workflow-file push access (or push the one job by hand), or accept a non-workflow check. No hivemill release-check step covers it: `go/cmd/ci-release-check` checks this repo's release, not the site catalog. Question for the owner: grant workflow push access for hivemill-www, or run `python3 tools/catalog.py check --src <path to main>` from a hivemill release step?
+**KEEP (counted as KEEP above; it cannot start until the owner answers).** v0.6.0 is released, so the check is no longer deferred by the release. The job edits `.github/workflows/site.yml`, which the factory push token cannot push. The owner must either grant workflow-file push access (or push the one job by hand), or accept a non-workflow check. No hivemill release-check step covers it: `go/cmd/ci-release-check` checks this repo's release, not the site catalog. Question for the owner: grant workflow push access for hivemill-www, or run the hivemill-www script `python3 tools/catalog.py check --src <path to main>` from a hivemill release step?
 
 ## Summary
 
