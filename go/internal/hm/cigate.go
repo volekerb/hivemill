@@ -363,7 +363,12 @@ func (r *Runner) RetryGate(id string) error {
 	}
 	head := run.LocalCI.Head
 	if own {
-		if _, red := r.Store.RedMain(strings.ToLower(run.Repo)); red {
+		// a failed read is not a green main: the record is read with its error, not through RedMain
+		red, err := r.Store.FactoryCfgErr("red_main:" + strings.ToLower(run.Repo))
+		if err != nil {
+			return bossGateRefusal(id, "cannot read whether main of "+run.Repo+" is red: "+err.Error())
+		}
+		if red != "" {
 			return bossGateRefusal(id, "main of "+run.Repo+" is red")
 		}
 		if err := r.recordBossGateRetry(id, head, reason); err != nil {
