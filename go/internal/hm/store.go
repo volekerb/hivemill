@@ -1137,6 +1137,25 @@ func (s *SQLite) AddTask(goal, title, spec, acceptance, status, dependsOn string
 	return s.addTask(goal, title, spec, acceptance, status, dependsOn, priority, of, false)
 }
 
+// AddRefileTask is AddTask for a re-file that must start on a fresh branch: the request is saved with the task, so no
+// pass can start it before the request exists.
+func (s *SQLite) AddRefileTask(goal, title, spec, acceptance, status, dependsOn string, priority int, refileOf string) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	id, err := s.addTaskTx(tx, goal, title, spec, acceptance, status, dependsOn, priority, refileOf, false)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`INSERT INTO hm_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"meta:"+FreshBranchKey+id, "1"); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
 // AddReleaseTask files a task of kind release.
 func (s *SQLite) AddReleaseTask(goal, title, spec, status, dependsOn string, priority int) (string, error) {
 	return s.addTask(goal, title, spec, "", status, dependsOn, priority, "", true)

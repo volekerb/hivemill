@@ -210,3 +210,7 @@ Any OTLP/HTTP receiver works: an OpenTelemetry Collector (`otlphttp` receiver on
 - **Large logs.** The page reads the logs on each request. That is fine for tens of thousands of lines, but a very large or hosted deployment would load them into a database instead, the Postgres store of [option-b-runner.md](option-b-runner.md#stage-2-hosted-design-notes-only).
 
 Every console page shows "As of HH:MM:SS (local) · Reload to update" under the top bar: the time its data was read on the server, and a plain link to the same URL with its query. With a project picked in the rail, Home shows that project's own counts, spend, merges and agents; what stays factory-wide (plan usage, the weekly cap, the boss and the planner, machines, the top bar's count) says "all projects". All factories and the rail never wait for another factory: they show each factory's last answer with its age (fresh, stale, failed, or refreshing while one background ask per factory runs, cut off after 3 s), and a stale or failed factory's old numbers are left out of the totals, which say so.
+
+### Investigate a task
+
+Choose **Investigate run** on a task to inspect its recorded stages, steps and prompts beside the timeline. The task-local Investigate tab preserves the current theme. Missing evidence is explicit; session costs are model-priced estimates with coverage counts, not billed spend or inferred per-step cost. The full history and decision forms remain one link away. See [the investigation design](design/obs-investigation.md) for phase semantics and the deferred branching plan.
