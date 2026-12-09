@@ -297,6 +297,8 @@ func TestBodyOnlyRejudgeKeepsTheChecks(t *testing.T) {
 		f.body = "zz"
 		if out := f.stop(t); !strings.Contains(out, `"block"`) || !strings.Contains(out, "body:") {
 			t.Fatalf("not blocked: %q", out)
+		} else if !strings.Contains(out, "hivemill pr create") || !strings.Contains(out, "--body -") {
+			t.Fatalf("the block does not name the route to fix the body: %q", out)
 		}
 		if f.run.State != Working || f.run.GateBlocks != 1 {
 			t.Fatalf("%s, %d blocks", f.run.State, f.run.GateBlocks)

@@ -737,7 +737,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	if pr != nil {
 		dropped := rec.TestsBase >= 0 && rec.TestsHead >= 0 && rec.TestsHead < rec.TestsBase
 		if probs := BodyProblems(pr.Body, dropped); len(probs) > 0 {
-			add("body", false, strings.Join(probs, "; "))
+			add("body", false, bodyBlock(probs))
 		} else {
 			rec.Checks["body"] = "follows docs/pr-descriptions.md"
 		}
