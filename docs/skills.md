@@ -1,5 +1,20 @@
 # Skills
 
+## UI inspiration from videos
+
+The bundled [ui-reference skill](../plugins/hivemill/skills/ui-reference/SKILL.md) turns a demo
+link or recording into a private reference pack: source metadata, timestamped frames and
+an evidence-backed critique with up to three ideas for the target product. Invoke
+`/hivemill:ui-reference <link> for <product/problem>` through the plugin, or install the skill
+directory in a factory account's `~/.claude/skills/` and use `/ui-reference`.
+
+Its Go helper uses FFmpeg; public URL retrieval optionally uses yt-dlp. Claude performs
+the visual analysis after extraction. Blocked sources remain blocked, not fabricated
+findings. Research does not dispatch tasks or authorize UI changes. See the skill's
+[setup and limits](../plugins/hivemill/skills/ui-reference/README.md).
+
+## UI implementation skills
+
 Hivemill registers three UI/UX skills and recommends them for every task that creates or changes a user interface
 (pages, components, styles, dashboards).
 
