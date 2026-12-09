@@ -95,9 +95,18 @@ func (r *Runner) DryRunProjectGate(ctx context.Context, project, dir, cmd string
 		limit = time.Hour
 	}
 	// its own session, as local CI detaches a gate job: no controlling terminal, so a step that reads one fails at once
-	rc, out, errs := runCtxAttr(ctx, &syscall.SysProcAttr{Setsid: true}, limit, dir, "", gateTimeoutEnv(jobEnv(), limit), "bash", "-c", cmd)
+	// no variable that points git at the caller's repository: git in the command works on the clone
+	env := slices.DeleteFunc(jobEnv(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(dryRunGitVars, name) || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_")
+	})
+	rc, out, errs := runCtxAttr(ctx, &syscall.SysProcAttr{Setsid: true}, limit, dir, "", gateTimeoutEnv(env, limit), "bash", "-c", cmd)
 	return rc, out + errs, nil
 }
+
+// dryRunGitVars point git at another repository or config; a dry run drops them.
+var dryRunGitVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 
 // SetProjectGate replaces gate_cmd of an existing project (`hivemill project gate`) and emits project.gate_changed with
 // the old and new value. The gate is a merge key: an agent needs the owner's words. An empty gate is refused, so a

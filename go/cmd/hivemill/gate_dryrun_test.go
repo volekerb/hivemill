@@ -85,6 +85,19 @@ func TestProjectGateDryRunSetsPassing(t *testing.T) {
 	}
 }
 
+// A caller's GIT_DIR must not reach the command: git there works on the fresh clone.
+func TestGateDryRunDropsCallerGitDir(t *testing.T) {
+	c, home, checkout, _ := dryRunHome(t)
+	t.Setenv("GIT_DIR", checkout+"/.git")
+	out := c.ok("project", "gate", "www", "--gate", `test -z "${GIT_DIR-}" && test -f tracked.txt`)
+	if !strings.Contains(out, "exit 0") {
+		t.Errorf("dry run output %q", out)
+	}
+	if got := gateOf(t, home); got == "" {
+		t.Fatal("gate not set")
+	}
+}
+
 func TestGateDryRunNoOrigin(t *testing.T) {
 	c, home, checkout, _ := dryRunHome(t)
 	t.Setenv("LANG", "de_DE.UTF-8")
