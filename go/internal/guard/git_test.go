@@ -786,6 +786,37 @@ func TestPushPinRefiledTask(t *testing.T) {
 	}
 }
 
+// T-2417: a re-file on a fresh branch has no FACTORY_PUSH_TASK: its own branch is allowed, nothing else.
+func TestGitPushFreshRefileBranch(t *testing.T) {
+	f := newGitFix(t)
+	home := dbHome(t)
+	wt := filepath.Join(f.home, "worktrees", "G-027-T-2417")
+	if err := os.MkdirAll(filepath.Join(f.home, ".git", "worktrees", "G-027-T-2417"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, wt, ".git", "gitdir: "+f.home+"/.git/worktrees/G-027-T-2417\n")
+	writeExport(t, home, exportDoc{Worktrees: map[string]string{"T-2417": wt}})
+	t.Setenv("FACTORY_HOME", home)
+	t.Setenv("FACTORY_AGENT", "claude-coder-t-2417-a7")
+	if err := Check("git push origin HEAD:factory/t-2417", wt, "coder", false); err != nil {
+		t.Errorf("fresh branch: %v, want allow", err)
+	}
+	for _, cmd := range []string{
+		"git push origin HEAD:factory/t-0144",
+		"git push --force origin HEAD:factory/t-2417",
+		"git push -f origin HEAD:factory/t-2417",
+		"git push origin +HEAD:factory/t-2417",
+		"git push origin HEAD:main",
+	} {
+		if err := Check(cmd, wt, "coder", false); err == nil || IsDelegate(err) {
+			t.Errorf("%q: %v, want block", cmd, err)
+		}
+	}
+}
+
 // T-1083: git -c alias.<x>=push|send-pack must refuse for coders even when the subcommand is the alias name.
 func TestGitPushPinAliasHide(t *testing.T) {
 	f := newGitFix(t)
