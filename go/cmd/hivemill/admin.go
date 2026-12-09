@@ -502,7 +502,7 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 const taskUsage = "usage: hivemill task lint|show|cancel T-1234 | task lint --all | task list [--goal G] [--status S] | task list --startable|--blocked | " +
 	"task add --goal G --title TEXT (--spec TEXT|--spec-file F) (--acceptance TEXT|--acceptance-file F) [--priority N] [--depends T-1,G-002] [--refile-of T-1234 [--fresh-branch]] [--draft] | " +
 	"task add --kind release --project P [--goal G] [--title TEXT] [--priority N] [--depends T-1,G-002] [--draft] | " +
-	"task retry|requeue T-1234 [--note TEXT] | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve | task budget T-1234 USD --owner-words WORDS"
+	"task retry|requeue T-1234 [--note TEXT] | task review T-1234 --head SHA | task update T-1234 [--title] [--spec|--spec-file] [--acceptance|--acceptance-file] [--status S] [--priority N] [--depends T-1,G-002] | task update T-1234 --reserve REASON|--unreserve | task budget T-1234 USD --owner-words WORDS"
 
 // parseUSD reads a dollar amount, with or without the "$".
 func parseUSD(s string) (float64, error) { return strconv.ParseFloat(strings.TrimPrefix(s, "$"), 64) }
@@ -1216,6 +1216,18 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		} else {
 			out, err = r.Retry(strings.ToUpper(args[1]), *note)
 		}
+		if err != nil {
+			return fail(stderr, err)
+		}
+		fmt.Fprint(stdout, out)
+	case "review":
+		fs := newFlags("task review", stderr)
+		head := fs.String("head", "", "the full SHA of the PR head to gate and judge")
+		if len(args) < 2 || !taskRe.MatchString(strings.ToUpper(args[1])) || fs.Parse(args[2:]) != nil || fs.NArg() > 0 || *head == "" {
+			fmt.Fprintln(stderr, taskUsage)
+			return 2
+		}
+		out, err := r.TaskReview(strings.ToUpper(args[1]), *head)
 		if err != nil {
 			return fail(stderr, err)
 		}
