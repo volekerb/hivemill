@@ -14,7 +14,15 @@ go build -o /tmp/hivemill-freshbox ./cmd/ci-freshbox
 ```
 
 Supply the absolute path to a Go installation readable/executable by the new
-account. The tool does not change permissions on your Go installation. The
+account. The tool does not change permissions on your Go installation. Before
+it creates the account, a preflight follows `--go-bin` through any symlinks
+and checks that every directory it passes grants `o+x` and the final file is
+regular with `o+rx`,
+since the disposable account is neither owner nor group member. Otherwise it
+stops with `fresh-box refused: --go-bin PATH is not usable by the disposable
+account: BLOCKER is not searchable by other users (needs o+x); install Go under
+a world-readable prefix such as /usr/local/go, or pass --go-bin pointing to
+one`, naming the first blocking directory or file. The
 following command creates and later removes the named account; run it only on a
 Linux test machine where that account and its home do not exist:
 
@@ -90,7 +98,7 @@ probe does not create GitHub work.
 
 | Legacy contract | Native implementation and evidence |
 | --- | --- |
-| Root, TTY, absent user/home/mailbox, distinct invoker, free port | `Preflight`; table-driven refusal tests. Lookup failures refuse rather than imply absence. |
+| Root, TTY, absent user/home/mailbox, distinct invoker, free port, reachable `--go-bin` | `Preflight` and `CheckGoBinary`; table-driven refusal tests. Lookup failures refuse rather than imply absence. |
 | Results outside disposable home; no owner-home scratch | Resolved path checks, exclusive results creation, fixed isolated scratch root; path/symlink tests. |
 | Useradd race, timeout, and account identity | Started-command evidence, preserved exit 9, numeric UID plus home checks before cleanup; orchestration and identity tests. |
 | Cleanup after failure, panic, closed terminal, signal | Deferred cleanup, context cancellation, SIGPIPE handling, retained startup handles; fake failure tests plus actual timed-out-login container cleanup. Authenticated signal paths still need integration evidence. |
