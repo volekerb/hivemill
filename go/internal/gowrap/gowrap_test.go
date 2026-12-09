@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -150,7 +151,11 @@ func TestRunApplies(t *testing.T) {
 	if gotPath != fx.G+"/bin/go" {
 		t.Errorf("path %s", gotPath)
 	}
-	want := map[string]bool{fx.WT: true, "/tmp": true, fx.Home + "/.cache/go/worker-build": true, fx.Home + "/.cache/go/tmp": true}
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{fx.WT: true, tmp: true, fx.Home + "/.cache/go/worker-build": true, fx.Home + "/.cache/go/tmp": true}
 	for _, d := range gotDirs {
 		delete(want, d)
 	}

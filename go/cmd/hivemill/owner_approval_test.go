@@ -152,8 +152,12 @@ func TestOwnerPlainApprovalRunsSingleProposal(t *testing.T) {
 	if !strings.Contains(used, " #"+n) || len(strings.Split(strings.TrimSpace(used), "\n")) != 2 {
 		t.Fatalf("the message is not spent for #%s and for direct commands: %q", n, used)
 	}
-	// the same message approves no later proposal: it was asked after it, and a bare approval approves one proposal
+	// Isolate receipt reuse from the separate asked-after guard below. A real
+	// clock boundary between proposals must not decide which refusal we test.
 	m := propose("judge_budget_usd", "8")
+	if _, err := db.Exec("UPDATE hm_asks SET asked='2000-01-01T00:00:00Z' WHERE id=?", m); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, errs := c.run("", "ask", "answer", m, "--owner-words", "yes", "approved"); code != 3 || !strings.Contains(errs, "already approved a proposal") {
 		t.Fatalf("a bare approval used twice: %d %s", code, errs)
 	}
