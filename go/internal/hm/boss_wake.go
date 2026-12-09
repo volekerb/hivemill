@@ -243,16 +243,33 @@ func BossInputEmpty(screen string) bool {
 
 // isRule: a line drawn of box rules only (at least 10), as Claude Code draws above and below its input line.
 func isRule(l string) bool {
-	n := 0
-	for _, c := range strings.TrimSpace(l) {
-		switch c {
-		case '─', '╭', '╮', '╰', '╯':
-			n++
-		default:
-			return false
-		}
+	rs := []rune(strings.TrimSpace(l))
+	if len(rs) == 0 || !isRuleRune(rs[0]) || !isRuleRune(rs[len(rs)-1]) {
+		return false
 	}
-	return n >= 10
+	// Claude Code may draw the session name into the rule (`──── boss ─`): one short label between rule runs is allowed
+	n, label, segs, inLabel := 0, 0, 0, false
+	for _, c := range rs {
+		if isRuleRune(c) {
+			n++
+			inLabel = false
+			continue
+		}
+		if !inLabel {
+			segs++
+			inLabel = true
+		}
+		label++
+	}
+	return n >= 10 && segs <= 1 && label <= 40
+}
+
+func isRuleRune(c rune) bool {
+	switch c {
+	case '─', '╭', '╮', '╰', '╯':
+		return true
+	}
+	return false
 }
 
 // BossWake is the daemon's boss wake step, run after BossKeep: it syncs the items, and when some are due types one
