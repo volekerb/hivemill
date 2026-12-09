@@ -61,7 +61,6 @@ func TestRiskRoutesSensitiveFilesToOpus(t *testing.T) {
 		{"scope criterion names one exactly", &Task{Acceptance: "1. scope - cmd:git diff --name-only origin/main...HEAD | " +
 			"grep -vx 'ci/tier_rules.json' => empty"}, nil},
 		{"the diff changes one", &Task{Spec: "FILES: docs/ci.md."}, []string{"docs/ci.md", ".github/workflows/ci.yml"}},
-		{"explicit tier T3", &Task{Tier: "T3", Spec: "FILES: docs/x.md."}, nil},
 	}
 	for _, c := range cases {
 		risky, why := Risk(r.Env.Home, c.task, c.changed)
@@ -85,6 +84,91 @@ func TestRiskRoutesSensitiveFilesToOpus(t *testing.T) {
 	// "No roles/ change" lists what stays out of scope; it is not a declaration of roles/
 	if risky, why := Risk(r.Env.Home, &Task{Spec: "FILES: go/internal/hm/run.go. No roles/ or .github/ change."}, nil); risky {
 		t.Errorf("a negated FILES clause: %s", why)
+	}
+}
+
+// Opus by what the task touches, not its tier (owner, 2026-12-09): a T3 task without a sensitive path codes on model
+// and is judged on risk_model; a sensitive path picks risk_model for both at any tier; risk_model_tier all restores
+// the old routing of T3 task sessions.
+func TestRiskModelByPathNotTier(t *testing.T) {
+	r, _ := testRunner(t, "")
+	r.Env.Home = riskHome(t)
+	model := func(risky bool) string {
+		m, _, err := r.ModelFor(risky)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if v := r.Store.Cfg("risk_model_tier"); v != "judge" {
+		t.Fatalf("risk_model_tier default %q, want judge", v)
+	}
+	t3 := &Task{Tier: "T3", Spec: "FILES: web/app.go, docs/x.md."}
+	risky, why := r.CoderRisk(t3, nil)
+	if risky || why != "tier T3: judge only" || model(risky) != "claude-sonnet-5-5" {
+		t.Errorf("T3 without a sensitive path, coder: %v %q %s, want the model", risky, why, model(risky))
+	}
+	if got := riskNote(risky, why); got != ", tier T3: judge only" {
+		t.Errorf("run line note %q", got)
+	}
+	risky, why = r.JudgeRisk(t3, []string{"web/app.go"}, "")
+	if !risky || why != "tier T3" || model(risky) != "claude-opus-5-5" {
+		t.Errorf("T3 without a sensitive path, judge: %v %q, want risk_model", risky, why)
+	}
+	// the gate's tier of the diff counts for the judge too, when the task itself carries no tier
+	if risky, why := r.JudgeRisk(&Task{Spec: "FILES: web/app.go."}, []string{"web/app.go"}, "T3"); !risky || why != "tier T3" {
+		t.Errorf("diff tier T3, judge: %v %q", risky, why)
+	}
+	if risky, why := r.JudgeRisk(&Task{Tier: "T1", Spec: "FILES: web/app.go."}, []string{"web/app.go"}, "T2"); risky {
+		t.Errorf("T1 without a sensitive path, judge: %q", why)
+	}
+	for _, tier := range []string{"T1", "T3"} {
+		task := &Task{Tier: tier, Spec: "FILES: roles/hooks/worker-guard, docs/x.md."}
+		risky, why := r.CoderRisk(task, nil)
+		if !risky || why != "sensitive path scope roles/hooks/worker-guard" || model(risky) != "claude-opus-5-5" {
+			t.Errorf("%s with a sensitive path, coder: %v %q", tier, risky, why)
+		}
+		if got := riskNote(risky, why); got != ", risk: sensitive path scope roles/hooks/worker-guard" {
+			t.Errorf("%s run line note %q", tier, got)
+		}
+		if risky, _ := r.JudgeRisk(task, nil, ""); !risky {
+			t.Errorf("%s with a sensitive path, judge: not risky", tier)
+		}
+	}
+	// a sensitive file the diff changes counts for the coder as well (eval and dispatch pass no diff today)
+	if risky, why := r.CoderRisk(&Task{Tier: "T1", Spec: "FILES: docs/x.md."}, []string{".github/workflows/ci.yml"}); !risky ||
+		why != "sensitive path changes .github/workflows/ci.yml" {
+		t.Errorf("T1 changing a sensitive file, coder: %v %q", risky, why)
+	}
+	if risky, why := r.CoderRisk(&Task{Tier: "T1", Spec: "FILES: web/app.go."}, nil); risky || why != "" {
+		t.Errorf("T1 without a sensitive path, coder: %v %q", risky, why)
+	}
+	if got := riskNote(false, ""); got != "" {
+		t.Errorf("no reason, note %q", got)
+	}
+	// the owner's revert: T3 alone picks risk_model for the task session again
+	if err := r.Store.SetCfg("risk_model_tier", "all"); err != nil {
+		t.Fatal(err)
+	}
+	if risky, why := r.CoderRisk(t3, nil); !risky || why != "tier T3 (risk_model_tier all)" || model(risky) != "claude-opus-5-5" {
+		t.Errorf("risk_model_tier all, T3 coder: %v %q", risky, why)
+	}
+	if risky, _ := r.JudgeRisk(t3, nil, ""); !risky {
+		t.Error("risk_model_tier all, T3 judge: not risky")
+	}
+	if risky, why := r.CoderRisk(&Task{Tier: "T2", Spec: "FILES: web/app.go."}, nil); risky {
+		t.Errorf("risk_model_tier all, T2 coder: %q", why)
+	}
+	for _, bad := range []string{"", "coder", "ALL", "on"} {
+		if err := r.Store.SetCfg("risk_model_tier", bad); err == nil {
+			t.Errorf("risk_model_tier %q accepted", bad)
+		}
+	}
+	if err := r.Store.SetCfg("risk_model_tier", "judge"); err != nil {
+		t.Errorf("risk_model_tier judge refused: %v", err)
+	}
+	if !BossConfigReserved("risk_model_tier") || !consoleReserved("risk_model_tier") {
+		t.Error("risk_model_tier must be owner-reserved")
 	}
 }
 

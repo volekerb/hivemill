@@ -902,7 +902,7 @@ func TestPRSweepSpecDefectGrace(t *testing.T) {
 		{"spec defect, grace 0", defect, "0", time.Hour, true},
 		{"spec defect, grace off", defect, "off", time.Hour, true},
 		{"spec defect, short grace", defect, "2", 3 * time.Hour, true},
-		{"budget", "budget: $5.20 spent", "", time.Hour, true},
+		{"budget keeps its PR", "budget: $5.20 spent", "", time.Hour, false}, // keepBudgetPR: a draft, not closed
 		{"judge", "judge REJECT 2 rounds", "", time.Hour, true},
 		{"budget inside the drop grace", "budget: $5.20 spent", "", 10 * time.Minute, false},
 	} {

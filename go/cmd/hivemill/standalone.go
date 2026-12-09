@@ -492,6 +492,13 @@ func cmdConfig(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "daily usage settings require the owner")
 		return 3
 	}
+	if len(args) == 2 && args[0] == "task_budget_usd" && r.OwnerWords == "" && r.Env.Actor != "" && r.Store.AgentRole(r.Env.Actor) == hm.BossName {
+		// the boss's own decision up to boss_budget_max_usd (ownerWordsGate let it through): recorded and told to the owner
+		if err := r.BossSetTaskBudgetUSD(args[1], r.BossReason); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
 	_, factoryKey := hm.FactoryKeys[arg0(args)]
 	switch {
 	case len(args) == 0:

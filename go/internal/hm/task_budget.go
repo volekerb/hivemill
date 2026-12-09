@@ -15,7 +15,7 @@ import (
 type TaskBudget struct {
 	USD        float64
 	OwnerWords string
-	By         string // "owner" or "owner (via boss)"
+	By         string // "owner", "owner (via boss)" or "boss" (the boss's own decision: OwnerWords holds its reason)
 	At         string
 }
 
@@ -91,6 +91,8 @@ func (r *Runner) TaskBudgetLine(task string) string {
 	switch {
 	case !ok:
 		return "budget: off (task_budget_usd)"
+	case own != nil && own.By == BossName: // the boss's own decision (bossTaskBudget): the column holds its reason
+		return fmt.Sprintf("budget: $%.2f per-task, set by boss, reason: %q", limit, truncate(own.OwnerWords, 200))
 	case own != nil:
 		return fmt.Sprintf("budget: $%.2f per-task, set by %s, owner words: %q", limit, own.By, truncate(own.OwnerWords, 200))
 	}
@@ -113,7 +115,8 @@ func (r *Runner) TaskBudgetRaise(task string, usd float64) error {
 }
 
 // SetTaskBudget records the owner's budget for one task. Only the owner sets it, or the boss on the owner's quoted words;
-// both give the words (r.OwnerWords).
+// both give the words (r.OwnerWords). Without words the boss sets one on its own up to boss_budget_max_usd, with a
+// reason (bossTaskBudget).
 func (r *Runner) SetTaskBudget(task string, usd float64) error {
 	by := "owner"
 	if actor := r.Env.Actor; actor != "" && actor != "owner" && r.Store.AgentRole(actor) == BossName {
@@ -122,6 +125,9 @@ func (r *Runner) SetTaskBudget(task string, usd float64) error {
 		return fmt.Errorf("%w: a task budget is the owner's: only the owner sets it, or the boss with --owner-words", ErrRefused)
 	}
 	words := strings.TrimSpace(r.OwnerWords)
+	if words == "" && by != "owner" {
+		return r.bossTaskBudget(task, usd)
+	}
 	if words == "" {
 		return fmt.Errorf("%w: a task budget needs --owner-words 'EXACT WORDS' of the owner's decision", ErrRefused)
 	}
