@@ -24,8 +24,10 @@ var LoginDeadlineStep = InteractiveStep{
 
 // InteractiveSteps is the ordered list of interactive prompts and answers.
 var InteractiveSteps = []InteractiveStep{
+	{Label: "Claude theme", Prompt: "Choose the text style that looks best with your terminal", Answer: "any theme, then Enter"},
+	{Label: "Claude login", Prompt: "Select login method", Answer: "choose your account type, open the link and paste the code back (if Claude starts without asking, type /login)"},
+	{Label: "Claude security notes", Prompt: "Security notes", Answer: "press Enter to continue"},
 	{Label: "Claude folder trust", Prompt: "Do you trust the files in this folder?", Answer: "yes, trust this folder (the disposable account's home)"},
-	{Label: "Claude login", Prompt: "/login", Answer: "type /login (or use the login Claude offers on start), choose your account, open the link and paste the code back"},
 	{Label: "Leave Claude", Prompt: "/exit", Answer: "type /exit after login succeeds"},
 	{Label: "GitHub host", Prompt: "Where do you use GitHub?", Answer: "GitHub.com", GitHub: true},
 	{Label: "GitHub protocol", Prompt: "What is your preferred protocol for Git operations on this host?", Answer: "HTTPS", GitHub: true},

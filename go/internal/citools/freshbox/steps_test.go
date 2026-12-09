@@ -89,7 +89,7 @@ func TestInteractiveStepsPrintedBeforeLogin(t *testing.T) {
 				t.Fatalf("token=%v: step %q not printed before the Claude login:\n%s", token != "", s.Label, before)
 			}
 		}
-		if !strings.Contains(before, "42s") || !strings.Contains(before, "STEP Claude folder trust") {
+		if !strings.Contains(before, "42s") || !strings.Contains(before, "STEP Claude theme") {
 			t.Fatalf("missing deadline or step label before Claude login:\n%s", before)
 		}
 		gh := strings.Join(h.atGitHub, "\n")

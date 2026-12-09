@@ -37,26 +37,29 @@ at its authentication boundary. The tool then prints every interactive prompt
 and its answer before the first login, and each step label as it begins.
 Prompt, then answer, in order:
 
-1. Claude folder trust: Do you trust the files in this folder? → yes, trust
-   this folder (the disposable account's home)
-2. Claude login: /login → type /login (or use the login Claude offers on start), choose your account, open the link and
-   paste the code back
-3. Leave Claude: /exit → type /exit after login succeeds
-4. GitHub host: Where do you use GitHub? → GitHub.com
-5. GitHub protocol: What is your preferred protocol for Git operations on this
+1. Claude theme: Choose the text style that looks best with your terminal → any
+   theme, then Enter
+2. Claude login: Select login method → choose your account type, open the link
+   and paste the code back (if Claude starts without asking, type /login)
+3. Claude security notes: Security notes → press Enter to continue
+4. Claude folder trust: Do you trust the files in this folder? → yes, trust this
+   folder (the disposable account's home)
+5. Leave Claude: /exit → type /exit after login succeeds
+6. GitHub host: Where do you use GitHub? → GitHub.com
+7. GitHub protocol: What is your preferred protocol for Git operations on this
    host? → HTTPS
-6. GitHub Git credentials: Authenticate Git with your GitHub credentials? → yes
-7. GitHub authentication: How would you like to authenticate GitHub CLI? →
-   Login with a web browser
-8. GitHub device code: First copy your one-time code → open
-   https://github.com/login/device and enter the one-time device code
-9. GitHub browser: Press Enter to open → press Enter; if no browser opens, open
-   https://github.com/login/device on any device yourself
-10. Login deadline: each login must finish within --login-timeout (default 900
-   seconds) → on timeout the trial stops, reports FAIL and cleans up the
-   disposable account
+8. GitHub Git credentials: Authenticate Git with your GitHub credentials? → yes
+9. GitHub authentication: How would you like to authenticate GitHub CLI? → Login
+   with a web browser
+10. GitHub device code: First copy your one-time code → open
+    https://github.com/login/device and enter the one-time device code
+11. GitHub browser: Press Enter to open → press Enter; if no browser opens, open
+    https://github.com/login/device on any device yourself
+12. Login deadline: each login must finish within --login-timeout (default 900
+    seconds) → on timeout the trial stops, reports FAIL and cleans up the
+    disposable account
 
-With `--gh-token-file`, steps 4-9 are skipped. Interactive login output is not
+With `--gh-token-file`, steps 6-11 are skipped. Interactive login output is not
 saved.
 
 For a short-lived GitHub token, use `--gh-token-file PATH` or
