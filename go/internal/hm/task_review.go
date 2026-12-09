@@ -18,7 +18,7 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 	if len(head) != 40 || strings.Trim(head, "0123456789abcdef") != "" {
 		return "", fmt.Errorf("%w: --head needs the full 40-character SHA of the PR head", ErrRefused)
 	}
-	if r.Env.AgentSession && r.OwnerWords == "" && r.Env.Actor != "" && r.Env.Actor != "owner" && r.Env.Actor != "boss" {
+	if r.OwnerWords == "" && (r.Env.AgentSession || (r.Env.Actor != "" && r.Env.Actor != "owner")) && r.Env.Actor != "boss" {
 		return "", fmt.Errorf("%w: only the boss or the owner may start a review", ErrRefused)
 	}
 	l := r.lock(id, false)
@@ -65,7 +65,9 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 		Dispatched: nowISO(), RoundStart: nowISO(), Criteria: len(Criteria(t.Acceptance))}
 	if old != nil {
 		run.Round = old.Round + 1
-		run.Worktree = old.Worktree
+		if fi, err := os.Stat(old.Worktree); err == nil && fi.IsDir() {
+			run.Worktree = old.Worktree
+		}
 		run.Machine = ""
 	}
 	if run.CINone, err = r.ciMode(t.Project); err != nil {
@@ -97,13 +99,24 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 	if rc, _, errs := r.Tools.Git(run.Worktree, "checkout", "-q", "-f", "-B", branch, "origin/"+branch); rc != 0 {
 		return "", fmt.Errorf("checkout %s: %s", branch, firstLine(errs))
 	}
+	if rc, out, _ := r.Tools.Git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || !strings.EqualFold(strings.TrimSpace(out), head) {
+		return "", fmt.Errorf("%w: %s: the PR moved while it was fetched: its head is no longer %s", ErrRefused, id, head)
+	}
 	_ = os.RemoveAll(filepath.Join(run.Worktree, ".hivemill"))
 	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
 	run.Risky, run.RiskWhy = r.CoderRisk(t, nil)
 	if run.Model, run.Effort, err = r.ModelFor(run.Risky); err != nil {
 		return "", err
 	}
-	rec := r.EvalGate(run) // the gate's checks minus the session's own duties, every proof re-run on this head
+	gate := r.EvalGate
+	if r.reviewGate != nil {
+		gate = r.reviewGate
+	}
+	rec := gate(run)           // the gate's checks minus the session's own duties, every proof re-run on this head
+	if len(rec.Problems) > 0 { // a normal run reaches Gated with none: the head is not recorded
+		return "", fmt.Errorf("%w: %s: the gate finds %d problems on %s: %s", ErrRefused, id, len(rec.Problems), head,
+			strings.Join(rec.Problems, "; "))
+	}
 	run.LastGate, run.Head, run.Tier = rec, rec.Head, rec.Tier
 	run.State, run.Gated = Gated, nowISO()
 	if err := r.Store.PutRun(run); err != nil {

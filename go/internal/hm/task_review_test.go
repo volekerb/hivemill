@@ -12,6 +12,9 @@ const reviewHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 func reviewRunner(t *testing.T, prState string) (*Runner, *SQLite, *int) {
 	r, s, _ := evalRunner(t, prState, false)
 	terminals := 0
+	r.reviewGate = func(run *Run) *GateRecord {
+		return &GateRecord{Head: run.Head, Tier: "low", Checks: map[string]string{}}
+	}
 	g := r.Tools.Git
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		switch args[0] {
@@ -68,6 +71,11 @@ func TestTaskReviewRefusesMismatch(t *testing.T) {
 	}
 	if got := mustRun(t, s); got.State != Failed {
 		t.Errorf("a refusal leaves the run alone: %s", got.State)
+	}
+	r4, _, _ := reviewRunner(t, "OPEN")
+	r4.reviewGate = func(run *Run) *GateRecord { return &GateRecord{Head: run.Head, Problems: []string{"ci: red"}} }
+	if _, err := r4.TaskReview("T-0001", reviewHead); err == nil || !strings.Contains(err.Error(), "ci: red") {
+		t.Errorf("gate problems refuse the review: %v", err)
 	}
 	r2, _, _ := reviewRunner(t, "CLOSED")
 	if _, err := r2.TaskReview("T-0001", reviewHead); err == nil || !strings.Contains(err.Error(), "not open") {
