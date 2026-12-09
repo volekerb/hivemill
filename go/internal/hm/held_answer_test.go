@@ -268,9 +268,9 @@ func TestHeldAnswerRestoresCloneWorktree(t *testing.T) {
 	}
 }
 
-// A held run answered with an evidence-only request: the session edits only the PR body on the same head and stops.
-// That stop is gated on that head, with no idle nudge and no stalled failure.
-func TestHeldAnswerEvidenceOnlyBodyIsGatedOnSameHead(t *testing.T) {
+// heldEvidenceOnly holds the rejected fixture's run on its passing head and answers it with an evidence-only request.
+func heldEvidenceOnly(t *testing.T) *rejectedFake {
+	t.Helper()
 	f := rejected(t)
 	// the run is held on the head its gate passed, as after a judge HOLD; an older head was rejected once
 	f.run.State, f.run.MergeHold = Held, "judge HOLD"
@@ -306,11 +306,23 @@ func TestHeldAnswerEvidenceOnlyBodyIsGatedOnSameHead(t *testing.T) {
 	if f.run.State != Working || f.run.RejectedHead != f.head || len(f.prompts) != 1 {
 		t.Fatalf("answer: %s (%s) rejected %q prompts %v", f.run.State, f.run.FailReason, f.run.RejectedHead, f.prompts)
 	}
+	return f
+}
+
+// The held-answer resume prompt for an unchanged head says no commit is needed and names the files to write.
+func TestHeldAnswerResumePromptSameHead(t *testing.T) {
+	f := heldEvidenceOnly(t)
 	for _, want := range []string{"no commit is needed", ".hivemill/evidence.json", ".hivemill/findings.json"} {
 		if !strings.Contains(f.prompts[0], want) {
 			t.Errorf("resume prompt lacks %q: %s", want, f.prompts[0])
 		}
 	}
+}
+
+// A held run answered with an evidence-only request: the session edits only the PR body on the same head and stops.
+// That stop is gated on that head, with no idle nudge and no stalled failure.
+func TestHeldAnswerEvidenceOnlyGatesSameHead(t *testing.T) {
+	f := heldEvidenceOnly(t)
 	f.body = rejectedBody("evidence: rerun output")
 	if out := f.stop(t); out != "" {
 		t.Fatalf("blocked: %s", out)
