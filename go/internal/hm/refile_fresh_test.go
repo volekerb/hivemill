@@ -323,3 +323,27 @@ func TestRefileFreshBranchRequestedWithUnreadablePR(t *testing.T) {
 		t.Errorf("fresh source %q", o)
 	}
 }
+
+// A retry that leaves for a fresh branch does not adopt, or refuse on, the PR its earlier attempt had on the old branch.
+func TestRefileFreshRetrySkipsEarlierAttemptPR(t *testing.T) {
+	r, s, _, _ := freshCase(t, "id "+ptKey)
+	id := refileOf1(t, s)
+	url := openPRof(1, "factory/t-0001").URL
+	prior := endedRun(id, Cancelled, url, time.Hour)
+	prior.Branch = "factory/t-0001"
+	putRuns(t, s, prior)
+	if err := s.SetMeta(prClosedKey+url, "event:transition-1"); err != nil {
+		t.Fatal(err)
+	}
+	run := freshRun(t, r, s, id)
+	x, err := s.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.adoptPR(run, x); err != nil {
+		t.Fatalf("adoptPR on the fresh branch: %v", err)
+	}
+	if run.PRURL != "" {
+		t.Errorf("the fresh run adopted the old branch's PR %q", run.PRURL)
+	}
+}

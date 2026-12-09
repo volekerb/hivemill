@@ -346,6 +346,14 @@ func (r *Runner) Start(id string) error {
 	if err != nil {
 		return err
 	}
+	if branch != t.Branch && t.PRURL != "" {
+		// a switch to a fresh branch drops the old PR link in the store; keep the copy in step
+		x, err := r.Store.Task(t.ID)
+		if err != nil {
+			return err
+		}
+		t.PRURL = x.PRURL
+	}
 	// a retry stays with the previous attempt's commits: while another run is on that branch, it waits
 	if retry && old.Branch != "" && old.Branch != branch {
 		user, err := r.branchUser(id, t.GHRepo, old.Branch, "")
