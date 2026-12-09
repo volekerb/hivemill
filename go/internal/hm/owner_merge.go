@@ -84,11 +84,17 @@ func (r *Runner) OwnerMergeWords(task string) string {
 	if utf8.RuneCountInString(text) >= ownerSaidMax {
 		return "the message is too long to be read whole"
 	}
-	if text == "" || normWords(text) != normWords(ScrubSecrets(r.OwnerWords)) {
-		return "the quote is not the owner's whole latest message"
+	if text == "" {
+		return "the quote is not the owner's latest message"
 	}
-	if !mergeMessageRe.MatchString(text) {
-		return "the owner's latest message is not just a request to merge"
+	// the request may follow a lead-in ("I typed this already: merge it") that cannot turn it around (ownerRequestTail);
+	// every task id and number in the whole message is still checked below
+	req, ok := ownerRequestTail(text, mergeMessageRe)
+	if !quotesRequest(r.OwnerWords, text, req) {
+		return "the quote is not the owner's whole latest message or the whole merge request in it"
+	}
+	if !ok {
+		return "the owner's latest message is not just a request to merge (a lead-in before it may not turn it around)"
 	}
 	// one message, one target: every task and number it names must be this task's, or "merge A, hold B" would merge B
 	for _, n := range taskNameRe.FindAllString(text, -1) {

@@ -26,18 +26,8 @@ var taskBudgetWordsRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|ok)[,.!]?\s+)?(?:p
 
 // TaskBudgetWords says why a boss may not set task's budget to usd on its quoted owner words ("" = it may), and gives
 // the id of the owner message, to spend once: the quote is the owner's whole latest message, and that message asks for
-// exactly this task and amount.
+// exactly this task and amount. The request may follow a lead-in that cannot turn it around (ownerRequestTail).
 func (r *Runner) TaskBudgetWords(task string, usd float64) (said, why string) {
-	m := taskBudgetWordsRe.FindStringSubmatch(r.OwnerWords)
-	switch {
-	case m == nil:
-		return "", "the words are not just a request to raise this task's budget"
-	case !strings.EqualFold(m[1]+m[2], task):
-		return "", "the words name " + m[1] + m[2] + ", not " + task
-	}
-	if n, err := strconv.ParseFloat(m[3], 64); err != nil || n != usd {
-		return "", "the words name $" + m[3] + ", not this amount"
-	}
 	sid := r.Store.Meta("boss_sid")
 	var last *ownerSaid
 	all := r.ownerSaid() // read once: the id spent and the text checked are of one message
@@ -47,16 +37,45 @@ func (r *Runner) TaskBudgetWords(task string, usd float64) (said, why string) {
 			break
 		}
 	}
-	switch {
-	case last == nil || normWords(last.Text) != normWords(ScrubSecrets(r.OwnerWords)):
-		return "", "the quote is not the owner's whole latest message"
-	case utf8.RuneCountInString(last.Text) >= ownerSaidMax:
+	if last == nil {
+		return "", "the quote is not the owner's latest message"
+	}
+	if utf8.RuneCountInString(last.Text) >= ownerSaidMax {
 		return "", "the message is too long to be read whole"
-	case r.ownerMessageUsed(last.TS + " " + last.SHA256):
+	}
+	// the request may follow a lead-in ("I typed this already raise T-1's budget to $25"); the lead-in may not turn it
+	// around, and every task id and dollar amount in the whole message must be this task's and this amount
+	req, ok := ownerRequestTail(last.Text, taskBudgetWordsRe)
+	m := taskBudgetWordsRe.FindStringSubmatch(req)
+	switch {
+	case !quotesRequest(r.OwnerWords, last.Text, req):
+		return "", "the quote is not the owner's whole latest message or the whole request in it"
+	case !ok || m == nil:
+		return "", "the owner's latest message is not just a request to raise this task's budget (a lead-in before it may not turn it around)"
+	case !strings.EqualFold(m[1]+m[2], task):
+		return "", "the words name " + m[1] + m[2] + ", not " + task
+	}
+	for _, n := range taskNameRe.FindAllString(last.Text, -1) {
+		if !strings.EqualFold(n, task) {
+			return "", "the message names " + n + ", not only " + task
+		}
+	}
+	if n, err := strconv.ParseFloat(m[3], 64); err != nil || n != usd {
+		return "", "the words name $" + m[3] + ", not this amount"
+	}
+	for _, a := range dollarRe.FindAllStringSubmatch(last.Text, -1) {
+		if n, err := strconv.ParseFloat(a[1], 64); err != nil || n != usd {
+			return "", "the message names $" + a[1] + ", not only this amount"
+		}
+	}
+	if r.ownerMessageUsed(last.TS + " " + last.SHA256) {
 		return "", "that owner message was already used; the owner must say it again"
 	}
 	return last.TS + " " + last.SHA256, ""
 }
+
+// dollarRe is a dollar amount in an owner message.
+var dollarRe = regexp.MustCompile(`\$\s*(\d+(?:\.\d+)?)`)
 
 // TaskBudgetOf is the task's own budget (nil = none recorded, or it cannot be read: the global limit then applies).
 func (r *Runner) TaskBudgetOf(task string) *TaskBudget {
