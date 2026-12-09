@@ -9,6 +9,9 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- Boss wake: the daemon types one short note into an idle boss with an empty input line when open asks or held runs are new to it, so it settles what is within its authority with `--reason` and leaves the owner's items open. Each item is a durable row, delivered once and redelivered until the boss's hook acks it; at most one note per 5 minutes. A prompt holding the note is never recorded as owner words. `boss_wake` (on|off, owner-reserved) turns it off.
+- Budget guards: the task session is warned at 50% and 75% of its task's limit (`budget_warn_pct`); a budget failure keeps its PR open as a draft with the spend and limit instead of closing it; `task retry` needs `retry_min_headroom_pct` (33%) of the limit left; judge sessions no longer count against the task's coding limit and have their own cap, `judge_budget_usd` ($6), past which the run is held for the owner.
+
 ## [0.6.0] - Unreleased
 
 See [What's new in v0.6.0](https://github.com/volekerb/hivemill/blob/main/docs/releases/v0.6.0-announcement.md) for a short plain-English summary of this release.

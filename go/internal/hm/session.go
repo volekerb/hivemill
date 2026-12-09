@@ -316,8 +316,8 @@ func (r *Runner) waitReady(name string, max time.Duration) error {
 	return r.stuckAtTrust(name)
 }
 
-// Prompt types text into a session (a warm resume: same session, same cache). It never types into the boss: only the
-// owner does.
+// Prompt types text into a session (a warm resume: same session, same cache). It never types into the boss: the owner
+// does, and the daemon only types its wake note there (sendBossWake).
 func (r *Runner) Prompt(name, text string) error {
 	if name == BossName {
 		return fmt.Errorf("%w: the runner never types into the boss session", ErrRefused)

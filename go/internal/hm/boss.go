@@ -19,8 +19,9 @@ import (
 // The boss (docs/hivemill-planner.md#boss-chat) is the owner's chat: one interactive session, named `boss`, that only
 // the owner types into. It is on by default: an unset meta boss counts as on, and the daemon opens its terminal when the
 // factory starts and reopens it when it is lost (BossKeep, capped like the planner's restarts). `hivemill boss stop`
-// turns it off until `hivemill boss start`. The daemon never wakes or types into it. The planner stays the narrow,
-// woken planning session. Each owner prompt in the boss pane is
+// turns it off until `hivemill boss start`. The daemon types into it only one short wake note (boss_wake.go) when open
+// asks or held runs are new to it, and never as owner words. The planner stays the narrow, woken planning session.
+// Each owner prompt in the boss pane is
 // recorded (owner.said) by the boss's UserPromptSubmit hook, so an owner decision the boss records carries the owner's
 // exact words (`--owner-words`), and the same hook hands the boss what changed in the factory since the last prompt.
 
@@ -34,7 +35,7 @@ func init() {
 }
 
 // actsForOwner reports whether an answer by `by` is the planner's or the boss's: either may approve a judge HOLD or a
-// tier hold, never a T3 hard limit or a release.
+// tier hold, never a release; of a T3 hard limit only the boss, and not one of rules a-d (mayApproveHold).
 func actsForOwner(by string) bool { return by == PlannerName || by == BossName }
 
 func (r *Runner) bossModel() (string, string, error) {
@@ -285,6 +286,9 @@ func (r *Runner) noteBossSession(sid string) error {
 	}
 	_ = r.Store.SetMeta("boss_sid", sid)
 	_ = r.Store.AddSession(Session{SID: sid, Task: BossName, Role: BossName, Agent: BossName, Started: nowISO()})
+	if s, err := r.sq(); err == nil { // a new session has not seen the wake notes: they go out again
+		_ = s.redeliverBossWork()
+	}
 	return r.Store.AgentSession(BossName, sid)
 }
 
@@ -326,7 +330,8 @@ const (
 func (r *Runner) ownerSaid() []ownerSaid {
 	var out []ownerSaid
 	_ = json.Unmarshal([]byte(r.Store.Meta("boss_said")), &out)
-	return out
+	// a prompt that holds a daemon wake note is never owner words, for every reader (quotes, latest message)
+	return slices.DeleteFunc(out, func(x ownerSaid) bool { return ContainsBossWake(x.Text) })
 }
 
 // normWords is the text as a quote is compared: case folded, whitespace collapsed.
@@ -353,6 +358,9 @@ func (r *Runner) BossHook(in io.Reader, out io.Writer, now time.Time) error {
 	note := ""
 	if h.SessionID == "" || h.SessionID != r.Store.Meta("boss_sid") {
 		note = "(this prompt was not recorded as owner words: the session is not the current boss session)"
+	} else if ContainsBossWake(h.Prompt) { // a daemon wake note is never owner words, even pasted into an owner draft
+		r.ackBossWakePrompt(h.Prompt, now)
+		note = "(this prompt is a daemon wake note, not the owner's words: it was not recorded, and no part of it may be quoted as --owner-words)"
 	} else if strings.TrimSpace(h.Prompt) != "" {
 		r.recordOwnerSaid(h.SessionID, h.Prompt, now)
 	}
@@ -405,7 +413,7 @@ func (r *Runner) AcceptOwnerWords(words string, now time.Time) error {
 	for i := len(said) - 1; i >= 0; i-- {
 		x := said[i]
 		at, err := time.Parse(time.RFC3339, x.TS)
-		if err != nil || sid == "" || x.SID != sid || now.Sub(at) > ttl || at.After(now.Add(time.Minute)) {
+		if err != nil || sid == "" || x.SID != sid || now.Sub(at) > ttl || at.After(now.Add(time.Minute)) || ContainsBossWake(x.Text) {
 			continue
 		}
 		text := normWords(x.Text)
@@ -471,8 +479,10 @@ func approves(answer string) bool {
 var bossReservedCfg = map[string]bool{
 	"max_day_pct": true, "day_start_hour": true, "max_five_hour_pct": true, "max_seven_day_pct": true, "usage_max_age_s": true,
 	"usage_require_5h": true, "mem_floor_mb": true, "task_budget_usd": true, "project_daily_budget_usd": true, "weekly_budget_usd": true,
+	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true,
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
-	"boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true,
+	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
+	"boss_wake": true,
 }
 
 // BossConfigReserved reports whether setting key needs the owner's words when the boss sets it: the usage halt, the

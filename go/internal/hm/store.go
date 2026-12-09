@@ -34,7 +34,7 @@ type Run struct {
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
-	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`
+	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`, or bossMergePrefix and the boss's reason of a boss merge
 	HeldAt                                                    string        `json:",omitempty"` // when the current hold began
 	Handoff                                                   string        `json:",omitempty"` // head a held keep-draft run waits to have released
 	Released                                                  string        `json:",omitempty"` // head `run handoff` released
@@ -101,11 +101,12 @@ type Run struct {
 	RejectedText      string `json:",omitempty"` // digest of the PR title and body at that REJECT
 	RejectedTree      string `json:",omitempty"` // digest of the worktree status at that REJECT (untracked files it already had)
 	BackgroundUnknown string `json:",omitempty"` // first incomplete background activity observation
-	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: no retry lifts that hold
+	HeldStop          bool   `json:",omitempty"` // run stop ended a run held for the owner: task retry holds it again (restoreStoppedHold), never starts a session
 	RepairPending     bool   `json:",omitempty"` // a salvaged run waits for an explicit owner retry, never automatic dispatch
 	NotStarted        string `json:",omitempty"` // why no session started (a failed credential check): the run is requeued
 	PriorFail         string `json:",omitempty"` // the failure this run retries, kept for the brief if it does not start
 	Unsent            string `json:",omitempty"` // a resume message no session got: the brief of the run after a NotStarted one carries it
+	BudgetWarnPct     int    `json:",omitempty"` // the highest budget_warn_pct the task session was told of in this run (budgetWarn)
 }
 
 // Session is one Claude session of a run (task, judge).
@@ -193,6 +194,9 @@ CREATE TABLE IF NOT EXISTS hm_standing_approvals (id INTEGER PRIMARY KEY AUTOINC
 CREATE INDEX IF NOT EXISTS hm_standing_approvals_goal ON hm_standing_approvals(goal);
 CREATE TABLE IF NOT EXISTS hm_task_budget (task TEXT PRIMARY KEY, usd REAL NOT NULL, owner_words TEXT NOT NULL,
   recorded_by TEXT NOT NULL, recorded TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hm_boss_work (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL, opened TEXT NOT NULL,
+  wake TEXT NOT NULL DEFAULT '', delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, acked TEXT, closed TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS hm_boss_work_open ON hm_boss_work(ref) WHERE closed IS NULL;
 `
 
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
@@ -498,6 +502,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 	if err := checkDailyUsageCfg(key, value); err != nil {
 		return err
 	}
+	if err := checkRiskTierCfg(key, value); err != nil {
+		return err
+	}
 	if err := checkWorkflowCfg(key, value); err != nil {
 		return err
 	}
@@ -505,6 +512,9 @@ func (s *SQLite) SetCfg(key, value string) error {
 		return err
 	}
 	if err := checkHerdrCfg(key, value); err != nil {
+		return err
+	}
+	if err := checkBossWakeCfg(key, value); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`INSERT INTO hm_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)

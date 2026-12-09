@@ -571,7 +571,7 @@ func oneLine(s string, n int) string {
 }
 
 // lintReport prints the parsed criteria and the spec gate result; it returns the problems.
-func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
+func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo string) []string {
 	for _, c := range hm.Criteria(acceptance) {
 		p := c.Proof
 		if p == "" {
@@ -582,7 +582,8 @@ func lintReport(w io.Writer, id, spec, acceptance, repo string) []string {
 		}
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
-	probs := append(hm.FilingProblems(acceptance), hm.PinnedTextProblems(spec, acceptance, repo)...)
+	probs := append(hm.FilingProblems(acceptance), hm.SizeProblems(acceptance, cfg)...)
+	probs = append(probs, hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	probs = append(probs, hm.LiteralDollarProblems(acceptance)...)
 	if len(probs) > 0 {
@@ -610,7 +611,8 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 				continue
 			}
 			checked++
-			probs := append(hm.FilingProblems(t.Acceptance), hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
+			probs := append(hm.FilingProblems(t.Acceptance), hm.SizeProblems(t.Acceptance, s.Cfg)...)
+			probs = append(probs, hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.LiteralDollarProblems(t.Acceptance)...)
 			if len(probs) > 0 {
@@ -756,7 +758,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			fmt.Fprintf(stdout, "%s: a release task has no spec gate\n", t.ID)
 			return 0
 		}
-		if len(lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
+		if len(lintReport(stdout, r.Store.Cfg, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
 			return 1
 		}
 		return 0
@@ -832,7 +834,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			return fail(stderr, fmt.Errorf("%w: a task needs a spec (or --draft)", hm.ErrRefused))
 		}
 		var lint strings.Builder
-		if probs := lintReport(&lint, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
+		if probs := lintReport(&lint, r.Store.Cfg, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
 			fmt.Fprint(stderr, lint.String())
 			return fail(stderr, fmt.Errorf("%w: the criteria fail the spec gate; fix them, or file it with --draft", hm.ErrRefused))
 		}
@@ -953,7 +955,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprintln(stdout, r.TaskBudgetLine(t.ID))
 		fmt.Fprintf(stdout, "\nSpec:\n%s\n\nAcceptance:\n%s\n\n", strings.TrimSpace(t.Spec), strings.TrimSpace(t.Acceptance))
-		lintReport(stdout, t.ID, t.Spec, t.Acceptance, t.RepoPath)
+		lintReport(stdout, r.Store.Cfg, t.ID, t.Spec, t.Acceptance, t.RepoPath)
 		if run, _ := s.Run(t.ID); run != nil {
 			fmt.Fprintf(stdout, "run: %s, round %d, %s\n", run.State, run.Round, or(run.PRURL, "no PR"))
 			printFail(stdout, run)
@@ -1086,7 +1088,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if (accChanged || stChanged || specChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
 			t.Kind != hm.KindRelease { // a release task has no session, so no spec gate
 			var lint strings.Builder
-			probs := lintReport(&lint, id, newSpec, newAcc, t.RepoPath)
+			probs := lintReport(&lint, r.Store.Cfg, id, newSpec, newAcc, t.RepoPath)
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
 			if !accChanged && filed { // a status or spec change of a filed task: the dispatch gate
 				probs = nil
@@ -1100,6 +1102,20 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())
 				return fail(stderr, fmt.Errorf("%w: %s would be %s with criteria that fail the spec gate", hm.ErrRefused, id, newStatus))
+			}
+		}
+		if accChanged && r.OwnerWords == "" && r.IsBoss() {
+			// a task with a run: the boss's own amendment of manual: criteria (the CLI gate let it through on --reason)
+			if run, err := s.Run(id); err != nil || run != nil {
+				if len(set) != 1 {
+					return fail(stderr, fmt.Errorf("%w: %s: the boss's own amendment changes only --acceptance: nothing else rides along", hm.ErrRefused, id))
+				}
+				if err := r.BossAmendAcceptance(id, t.Acceptance, newAcc); err != nil {
+					return fail(stderr, err)
+				}
+				fmt.Fprintf(stdout, "%s: manual criteria amended; now send the run back so the gate reruns every criterion on the new head "+
+					"(`hivemill task retry %s --note '...'` for a failed run, or answer its hold with what to fix)\n", id, id)
+				return 0
 			}
 		}
 		if err := s.UpdateTask(id, set); err != nil {
