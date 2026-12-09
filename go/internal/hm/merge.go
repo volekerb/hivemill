@@ -423,8 +423,10 @@ func (r *Runner) Merge(run *Run) {
 	}
 	approved := false
 	// a conflict alone is mechanical, not the owner's decision: the task session merges the base in (T-2416), up to
-	// conflictRoundsMax times; then the owner decides
-	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax
+	// conflictRoundsMax times; then the owner decides. An approved held run has no live session here: it is held again,
+	// and an answer resumes it through answerHeld, with its session, worktree and dispatch checks
+	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax &&
+		run.HeldApproval == nil
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
 		if len(limits) > 0 && !conflict {
@@ -486,9 +488,6 @@ func (r *Runner) Merge(run *Run) {
 	case "resume":
 		run.OwnerMerge = "" // new work: the owner's words were for the held head
 		if conflict {
-			if ha := run.HeldApproval; ha != nil { // it approved another hold: the new head is judged and guarded anew
-				r.retireApproval(run, in.Head, ha)
-			}
 			run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 			r.resume(run, mergeMainKickoff(run.Base, ""))
 			return
@@ -689,7 +688,7 @@ func conflictRounds(run *Run) int {
 
 // conflictOnlyHold reports a run held on the merge conflict alone (by an older binary, or past conflictRoundsMax): a
 // non-approving answer to its question sends it back to the task session to merge the base in (answerHeld); an
-// approval moves it to merging, where a conflict that remains sends it back the same way (Merge).
+// approval moves it to merging, where a conflict that remains holds it again for such an answer (Merge).
 func conflictOnlyHold(hold string) bool { return hold == limitHoldPrefix+conflictLimit.String() }
 
 // mergeMainKickoff is the prompt that sends a conflicting PR back to its task session; note, when set, leads it.

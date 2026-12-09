@@ -164,7 +164,8 @@ func TestConflictingHoldAnswerResumesWorker(t *testing.T) {
 		}
 	})
 	t.Run("an approval of a PR that still conflicts", func(t *testing.T) {
-		// the approval moves the run to merging; the merge pass finds the conflict and sends it back, approval retired
+		// the approval moves the run to merging; the merge pass finds the conflict and holds it again on the conflict
+		// alone, with a fresh question that a non-approving answer releases to the task session (above)
 		t.Parallel()
 		c := newCarryHold(t, "owner", "approved", hold)
 		c.r.approveHeld(c.run, c.approved)
@@ -173,15 +174,12 @@ func TestConflictingHoldAnswerResumesWorker(t *testing.T) {
 		}
 		c.mergeable = "CONFLICTING"
 		sent := conflictSession(c.t3Fixture)
-		round := c.run.Round
 		c.r.Merge(c.run)
-		if c.run.State != Working || c.run.Round != round+1 || c.run.HeldApproval != nil || len(c.merges) != 0 || len(*sent) != 1 {
-			t.Fatalf("state %s (%s), round %d, approval %+v, merges %v, prompts %q", c.run.State, c.run.MergeHold, c.run.Round, c.run.HeldApproval, c.merges, *sent)
+		if c.run.State != Held || !conflictOnlyHold(c.run.MergeHold) || len(c.merges) != 0 || len(*sent) != 0 {
+			t.Fatalf("state %s (%s), merges %v, prompts %q", c.run.State, c.run.MergeHold, c.merges, *sent)
 		}
-		for _, want := range kickoffWants {
-			if !strings.Contains((*sent)[0], want) {
-				t.Errorf("want %q in the kickoff %q", want, (*sent)[0])
-			}
+		if open, _ := c.s.Asks("open"); len(open) != 1 {
+			t.Fatalf("open asks %+v", open)
 		}
 	})
 	t.Run("an approval after the owner resolved the conflict", func(t *testing.T) {
