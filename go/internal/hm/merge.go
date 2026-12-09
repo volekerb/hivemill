@@ -542,6 +542,12 @@ func (r *Runner) Merge(run *Run) {
 		// the approval stays on the old head: the merge decision carries it over once the gate passed on the new one
 		_ = r.Log.Emit("run.refreshed", run, Event{Data: map[string]any{"from": old, "head": run.Head, "pr": run.PRURL, "why": "approved held run"}})
 	case "merge":
+		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
+		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
+		if h := r.refreshHolder(run); h != "" {
+			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
+			return
+		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
 		if in.standing != nil && guarded && len(limits) == 0 {
@@ -1558,20 +1564,34 @@ func (r *Runner) rerunCancelled(run *Run, checks []map[string]any) {
 const refreshSlotTTL = 40 * time.Minute
 
 // refreshHolder makes refreshes serial per repo, a merge queue of one: the run that holds the slot may refresh, and so
-// may a run that takes a free slot. A slot is free when its holder is no longer merging or held it longer than
+// may a run that takes a free slot. A slot is free when its holder is no longer active or held it longer than
 // refreshSlotTTL. Without it every green PR behind main refreshed in the same pass, and each merge sent the others
 // round again (2026-11-26). It returns the holder's task, or "" when this run may refresh.
 func (r *Runner) refreshHolder(run *Run) string {
+	if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task != run.Task {
+		// A recorded red-main repair must be able to unblock the holder, including when its head is already current.
+		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
+		if !red || r.Store.FactoryCfg("red_main_freeze") != "1" || fmt.Sprint(st["task"]) != run.Task {
+			return h.Task
+		}
+		_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-takeover", "red-main fix task "+run.Task+" takes the refresh slot from "+h.Task)
+	}
 	key := "refresh_slot:" + strings.ToLower(run.Repo)
-	if f := strings.SplitN(r.Store.Meta(key), " ", 2); len(f) == 2 && f[0] != run.Task {
+	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
+	return ""
+}
+
+// refreshSlotOwner keeps a refreshed run's place while it repeats gate, CI or judge checks. It is read-only so
+// scheduling a CI job cannot acquire or renew the slot. Held, ended, missing and expired owners release it.
+func (r *Runner) refreshSlotOwner(repo string) *Run {
+	if f := strings.SplitN(r.Store.Meta("refresh_slot:"+strings.ToLower(repo)), " ", 2); len(f) == 2 {
 		if t, err := time.Parse(time.RFC3339, f[1]); err == nil && time.Since(t) < refreshSlotTTL {
-			if h, err := r.Store.Run(f[0]); err == nil && h != nil && h.State == Merging {
-				return f[0]
+			if h, err := r.Store.Run(f[0]); err == nil && h != nil && Active(h.State) && strings.EqualFold(h.Repo, repo) {
+				return h
 			}
 		}
 	}
-	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
-	return ""
+	return nil
 }
 
 // reopenOwnerOnly puts a planner approval of a T3 hard limit, or a boss approval of an owner-only one (rules a-d),
