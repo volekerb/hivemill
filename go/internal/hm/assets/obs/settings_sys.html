@@ -12,6 +12,8 @@
 <p class="acts"><button type="submit" class="primary">{{.Verb}}</button><a class="btn" href="{{$.Navigation.Q .Back}}">Cancel</a></p>
 </form></div></section>{{end}}{{end}}
 
+{{define "set-peer-role"}}{{if .Tone}}<span class="chip {{.Tone}}">{{.Word}}</span>{{else}}<span class="chip">{{.Word}}</span>{{end}}{{end}}
+
 {{define "set-machines"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Machines}}{{$solo := .Solo}}
 <p class="note">Which machines take task sessions, and under which caps. Add machines with the terminal checklist below. Environment variables are not recorded or editable here. Manage them on the machine.</p>
 {{with .NoReading}}<p class="note">{{.}}</p>{{end}}
@@ -35,6 +37,16 @@
 <div class="scroll" tabindex="0" role="region" aria-label="Machines"><table class="smach">
 <tr><th scope="col">Machine</th><th scope="col">Mode</th><th scope="col">Takes sessions</th><th scope="col">State</th><th scope="col" class="num">Running</th><th scope="col">Last event</th></tr>
 {{range .Machines}}<tr><th scope="row"><a href="#{{.ID}}">{{.Name}}</a></th><td>{{.Mode}}</td><td>{{if .Listed}}<span class="chip ok">place {{.Order}}</span>{{else if .Coordinator}}<span class="chip">fallback</span>{{else}}<span class="chip warn">not listed</span>{{end}}</td><td>{{if .Tone}}<span class="chip {{.Tone}}">{{.State}}</span>{{else}}<span class="chip">{{.State}}</span>{{end}}</td><td class="num">{{.Running}}</td><td>{{if .LastSeen}}<code>{{when .LastSeen}}</code>{{else}}none{{end}}</td></tr>
+{{end -}}
+</table></div>
+</section>{{end}}
+
+{{if .Peers}}<section aria-labelledby="peers-h">
+<h2 id="peers-h">Other factories</h2>
+<p class="note">These machines run their own runner; this runner places no session on them. Their sessions come from the event log the console pulled last (<code>hivemill obs pull</code>), not from this runner.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Other factories"><table class="smach">
+<tr><th scope="col">Machine</th><th scope="col">Task sessions</th><th scope="col">Planner</th><th scope="col">Boss</th><th scope="col">Pulled</th></tr>
+{{range .Peers}}<tr id="{{.ID}}"><th scope="row">{{.Name}}</th>{{if .Stale}}<td colspan="3"><span class="chip warn">{{.Stale}}</span></td>{{else}}<td class="wrap">{{range $i, $t := .Tasks}}{{if $i}}, {{end}}<code>{{$t.Task}}</code> {{$t.State}}{{else}}none running{{end}}</td><td>{{template "set-peer-role" .Planner}}</td><td>{{template "set-peer-role" .Boss}}</td>{{end}}<td>{{if .Pulled}}{{.Pulled}} ago{{else}}never{{end}}</td></tr>
 {{end -}}
 </table></div>
 </section>{{end}}
