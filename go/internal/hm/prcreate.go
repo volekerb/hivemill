@@ -173,7 +173,11 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		}
 	}
 	if rc != 0 {
-		return out, fmt.Errorf("gh pr %s exited %d: %s", action, rc, strings.TrimSpace(errs))
+		verb := action
+		if updated != "" {
+			verb = "edit"
+		}
+		return out, fmt.Errorf("gh pr %s exited %d: %s", verb, rc, strings.TrimSpace(errs))
 	}
 	eventAction := action
 	if updated != "" {
