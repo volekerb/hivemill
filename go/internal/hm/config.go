@@ -52,7 +52,7 @@ var Defaults = map[string]string{
 	"usage_max_age_s":          "600",  // a usage reading older than this is unknown: dispatch is held (fail closed)
 	"usage_require_5h":         "on",   // on: an empty 5-hour field is unknown and holds dispatch
 	"retry_max":                "2",    // `hivemill task retry` attempts per task after its first run; then the owner decides
-	"task_budget_usd":          "5",    // a run whose sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
+	"task_budget_usd":          "5",    // a run whose coding sessions cost more (API prices) is stopped and marked FAIL "budget"; off = none
 	"project_daily_budget_usd": "off",  // per project, sessions started today; reached = no new run in that project
 	"weekly_budget_usd":        "off",  // all runs, sessions started in the last 7 days; reached = no new run
 	"pass_interval_s":          "60",   // `hivemill daemon`: seconds between passes
@@ -101,6 +101,10 @@ var Defaults = map[string]string{
 	// PR sweep (prcontinue.go): hours a run that failed on a spec defect keeps its PR open for the planner's in-place retry;
 	// 0 = closed after the usual 30 minutes like any other failure
 	"spec_defect_grace": "72",
+	// budget guards (budget_guard.go), next to task_budget_usd; off = none for each
+	"budget_warn_pct":        "50,75", // % of the task limit at which the task session is told: push and open the PR, then wrap up
+	"retry_min_headroom_pct": "33",    // `task retry` refuses a task with less than this % of its limit left (raise its budget first)
+	"judge_budget_usd":       "6",     // judge sessions of a task cost this much: no further judge, the run is held for the owner
 }
 
 // DefaultKeys returns the config keys, sorted.

@@ -49,7 +49,10 @@ var limitDefs = []struct {
 	defs     []limitDef
 }{
 	{"money", "Money", []limitDef{
-		{"task_budget_usd", "Cost cap per task", "A task whose sessions cost more is stopped and fails.", "$"},
+		{"task_budget_usd", "Cost cap per task", "A task whose coding sessions cost more is stopped and fails. Judge sessions have their own cap.", "$"},
+		{"budget_warn_pct", "Budget warnings", "Parts of the task cap at which the task session is told to push and open its PR, then to wrap up. Each is sent once per run.", "%"},
+		{"retry_min_headroom_pct", "Budget left for a retry", "A task with less of its cap left is not retried until its budget is raised.", "%"},
+		{"judge_budget_usd", "Judge cost cap per task", "When the judge sessions of a task cost this much, no further judge starts and the run is held for you.", "$"},
 		{"project_daily_budget_usd", "Daily cap per project", "No new run in a project that has spent this much today.", "$"},
 		{"weekly_budget_usd", "Weekly cap", "No new run once all projects have spent this much in 7 days.", "$"},
 	}},
