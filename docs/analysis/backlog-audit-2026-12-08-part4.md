@@ -1,6 +1,6 @@
 # Backlog audit 2026-12-08, part 4: goals G-063 to G-073 and three drafts
 
-Verdicts only. Every file and line cited below is as of origin/main 285a3a3a9. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
+Verdicts only. Task and goal statuses are a snapshot read on 2026-12-09, not tied to the commit. Every file and line cited below is as of origin/main 285a3a3a9. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
 
 Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python path it targets is gone), DONE-ELSEWHERE (already on main), OWNER (needs a decision).
 
@@ -39,7 +39,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 | T-1782 | G-064 | hm-spend before/after metrics | done | DONE-ELSEWHERE | PR 877 MERGED, commit 0ccb8e6d5 | None |
 | T-1783 | G-064 | Go test renders real role settings and asserts limits | todo | KEEP | `git grep CacheTtl origin/main -- 'go/**/*_test.go'` finds no test that asserts limits in `go/internal/hm/assets/*.json.in` | One Go test in `go/internal/hm` that renders each template and asserts the cache TTL and context caps |
 | T-1784 | G-064 | research: cache TTL for short-lived workers | blocked | DONE-ELSEWHERE | `docs/option-b-runner.md:154`: `promptCacheTtl` and `subagentPromptCacheTtl` are `5m`; set in `go/internal/hm/assets/task.json.in` | Cancel |
-| T-1785 | G-064 | role text: one CI watch, no acks | todo | OBSOLETE | Targets reviewer/judge/qa/director role text; the runner watches CI itself | Cancel |
+| T-1785 | G-064 | role text: one CI watch, no acks | todo | OBSOLETE | Targets reviewer, qa and director role text, which the runner does not run; the runner watches CI itself | Cancel |
 | T-1786 | G-064 | apply 5-minute TTL to worker roles | todo | DONE-ELSEWHERE | Same as T-1784 (`task.json.in`) | Cancel |
 | T-1787 | G-064 | before/after spend report | todo | OBSOLETE | The run window (2026-11-23/24) is past and the spend page and waste detector (commit 1997ecb50, #1287) replaced it | Cancel |
 | T-1823 | G-064 | max_day_pct daily cap | blocked | DONE-ELSEWHERE | Commit 99419e717 (#1366); `go/internal/hm/config.go:47`; `docs/daily-usage-cap.md` | Cancel |
@@ -82,7 +82,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 
 ### T-2377 (G-081, hivemill-www): catalog drift check
 
-**KEEP, but blocked on the owner.** v0.6.0 is released, so the check is no longer deferred by the release. The job edits `.github/workflows/site.yml`, which the factory push token cannot push. The owner must either grant workflow-file push access (or push the one job by hand), or accept a non-workflow check. No hivemill release-check step covers it: `go/cmd/ci-release-check` checks this repo's release, not the site catalog. Question for the owner: grant workflow push access for hivemill-www, or run `python3 tools/catalog.py check --src <path to main>` from a hivemill release step?
+**KEEP (counted as KEEP above; it cannot start until the owner answers).** v0.6.0 is released, so the check is no longer deferred by the release. The job edits `.github/workflows/site.yml`, which the factory push token cannot push. The owner must either grant workflow-file push access (or push the one job by hand), or accept a non-workflow check. No hivemill release-check step covers it: `go/cmd/ci-release-check` checks this repo's release, not the site catalog. Question for the owner: grant workflow push access for hivemill-www, or run `python3 tools/catalog.py check --src <path to main>` from a hivemill release step?
 
 ## Summary
 
