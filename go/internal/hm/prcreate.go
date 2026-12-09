@@ -158,9 +158,15 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	rc, out, errs := r.Tools.GH(input, argv...)
 	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
 		// the PR opened since the lookup (or the lookup failed): rewrite its title and body the same way
-		if url, err := r.ownOpenPR(repo, branch); err == nil && url != "" {
+		url, lerr := r.ownOpenPR(repo, branch)
+		if lerr != nil {
+			return "", lerr
+		}
+		if url != "" {
 			argv, updated = ghEditArgv(url, PRTitleOf(argv)), url
 			rc, out, errs = r.Tools.GH(input, argv...)
+		} else {
+			return out, fmt.Errorf("gh pr create: a PR for %s exists but could not be found to rewrite its body: %s", branch, strings.TrimSpace(errs))
 		}
 	}
 	if rc != 0 {
