@@ -463,7 +463,11 @@ func (r *Runner) Start(id string) error {
 		if pr == "" {
 			pr = r.openPR(run)
 		}
-		kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
+		if o, _ := r.freshSource(run); o != "" && old != nil && old.Branch != branch {
+			kick = freshRetryBrief(m.N+1, old, branch, m.Note) + kick
+		} else {
+			kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
+		}
 	}
 	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err

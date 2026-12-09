@@ -241,3 +241,45 @@ func TestRefileOfHumanClosedPRStartsFresh(t *testing.T) {
 		t.Errorf("closed PR: started on %q", got)
 	}
 }
+
+// A person reopened and closed again a PR the runner had closed: the runner's older event record is not this close.
+func TestRefileOfPersonReclosedPRStartsFresh(t *testing.T) {
+	r, s, f, _ := freshCase(t, "clean")
+	id := refileOf1(t, s)
+	for url, p := range f.prs {
+		p.State = "CLOSED"
+		f.transitions[url] = 3 // runner close, person reopen, person close
+		if err := s.SetMeta(prClosedKey+url, "event:transition-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := startFor(t, r, s, id); got != "factory/"+strings.ToLower(id) {
+		t.Errorf("person's later close: started on %q", got)
+	}
+}
+
+// A re-file already continuing the old branch is scanned again: a scan that could not run the first time must not keep
+// it on a branch the gate refuses for good.
+func TestRefileContinuedFlaggedBranchStartsFresh(t *testing.T) {
+	r, s, _, _ := freshCase(t, "id "+ptKey)
+	id := refileOf1(t, s)
+	if _, err := s.db.Exec(`UPDATE tasks SET branch='factory/t-0001', pr_url=? WHERE id=?`, openPRof(1, "factory/t-0001").URL, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := startFor(t, r, s, id); got != "factory/"+strings.ToLower(id) {
+		t.Errorf("continued flagged branch: started on %q", got)
+	}
+}
+
+func TestFreshRetryBriefNamesTheOldBranch(t *testing.T) {
+	old := &Run{Task: "T-0002", Branch: "factory/t-0001", State: Failed, FailReason: "guard"}
+	b := freshRetryBrief(2, old, "factory/t-0002", "n")
+	for _, want := range []string{"attempt 2", "factory/t-0001", "fresh branch factory/t-0002", "does not hold", "Planner note: n"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q: %s", want, b)
+		}
+	}
+	if strings.Contains(b, "Do not start over") {
+		t.Errorf("brief contradicts the fresh branch: %s", b)
+	}
+}

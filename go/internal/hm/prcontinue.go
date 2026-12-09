@@ -165,7 +165,7 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
 			return "", err
 		}
-		if r.needsFreshBranch(t, branch, url, true) {
+		if r.needsFreshBranch(t, branch, url) {
 			return "", nil
 		}
 		return branch, nil
@@ -180,17 +180,21 @@ const FreshBranchKey = "refile_fresh:"
 // needsFreshBranch says that the re-file t must not continue the old branch (and PR): the planner asked for a fresh
 // one, a commit of the old branch is refused by the public-text guard (removing it needs a force-push, which no worker
 // may do), or its PR was closed by a person. The old branch is never changed: the re-file reads files from it.
-func (r *Runner) needsFreshBranch(t *Task, branch, url string, scan bool) bool {
+func (r *Runner) needsFreshBranch(t *Task, branch, url string) bool {
 	fresh := r.Store.Meta(FreshBranchKey+t.ID) != ""
 	if !fresh && url != "" {
-		// a close the runner made itself (a split) is continued and reopened; one that cannot be read is not a person's
+		// a close the runner made itself (a split) is continued and reopened; one that cannot be read is not a person's,
+		// nor is one an older runner recorded without its close event
 		if pr, err := PRView(r.Tools, url); err == nil && pr.State == "CLOSED" {
 			own, err := r.verifiedPRClose(url, pr)
-			fresh = err == nil && !own && r.Store.Meta(prClosedKey+url) == ""
+			rec := r.Store.Meta(prClosedKey + url)
+			legacy := rec != "" && !strings.HasPrefix(rec, "event:")
+			fresh = err == nil && !own && !legacy
 		}
 	}
-	// the commits of a branch already continued were the re-file's own pushes, which the pre-push guard let through
-	if !fresh && scan {
+	// scanned on every start, a continued branch too: a scan that could not run, or an owner term added since, must
+	// not keep the re-file on a branch the gate refuses for good
+	if !fresh {
 		fresh = r.branchFlagged(t, branch)
 	}
 	if fresh {
@@ -232,7 +236,7 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 		if r.continuesFrom(t.ID, t.Branch) == "" {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
-		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL, false)) {
+		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
 			return t.Branch, err
 		}
 	}
@@ -262,6 +266,19 @@ func freshNote(old, branch string) string {
 	return fmt.Sprintf("\n\nThis task files %s again but starts on its own fresh branch from the base: the old branch %s is kept "+
 		"unchanged as a read-only source. Read it with `git fetch origin %s` and `git show origin/%s:<path>`; bring over only the "+
 		"final file contents you need, never its commits, and never push to it.", strings.ToUpper(old), branch, branch, branch)
+}
+
+// freshRetryBrief is the retry brief of a re-file whose earlier attempt worked on the old branch and which now starts on
+// its own fresh branch: that branch does not hold the earlier commits.
+func freshRetryBrief(attempt int, old *Run, branch, note string) string {
+	b := fmt.Sprintf("\n\nThis is attempt %d of this task. The previous attempt worked on %s and ended: %s\nThis attempt starts "+
+		"on its own fresh branch %s from the base, which does not hold that attempt's commits: bring over the final file "+
+		"contents you need as the note below says, push to %s and open a new PR.\n", attempt, old.Branch,
+		truncate(or(priorFail(old), "not failed"), 600), branch, branch)
+	if note != "" {
+		b += "Planner note: " + note + "\n"
+	}
+	return b
 }
 
 // freshSource is the old task and branch a re-file that started on its own branch reads from; "" = none.
