@@ -449,6 +449,8 @@ func (r *Runner) Start(id string) error {
 	kick := Kickoff(run, t)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
+	} else if o, b := r.freshSource(run); o != "" {
+		kick += freshNote(o, b)
 	}
 	if old == nil {
 		if m := r.retryMark(id); m.Of == "initial" && m.Note != "" {

@@ -165,9 +165,43 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
 			return "", err
 		}
+		if r.needsFreshBranch(t, branch, url) {
+			return "", nil
+		}
 		return branch, nil
 	}
 	return "", nil
+}
+
+// FreshBranchKey + task: the planner asked (`task add --refile-of T --fresh-branch`) for the re-file to start on its own
+// branch from the base, whatever the old branch holds.
+const FreshBranchKey = "refile_fresh:"
+
+// needsFreshBranch says that the re-file t must not continue the old branch (and PR): the planner asked for a fresh
+// one, a commit of the old branch is refused by the public-text guard (removing it needs a force-push, which no worker
+// may do), or its PR was closed by a person. The old branch is never changed: the re-file reads files from it.
+func (r *Runner) needsFreshBranch(t *Task, branch, url string) bool {
+	if r.Store.Meta(FreshBranchKey+t.ID) != "" {
+		return true
+	}
+	if url != "" {
+		if pr, err := PRView(r.Tools, url); err == nil && pr.State == "CLOSED" && !r.closedByUs(url, pr) {
+			return true
+		}
+	}
+	return r.branchFlagged(t, branch)
+}
+
+// branchFlagged runs the public-text guard over the commits of the old branch past the base. A branch that cannot be
+// fetched or a guard that cannot run is not flagged: the guard then still stops the push itself.
+func (r *Runner) branchFlagged(t *Task, branch string) bool {
+	g := r.Tools.Git
+	ref := "refs/remotes/origin/" + branch
+	if rc, _, _ := g(t.RepoPath, "fetch", "-q", "origin", "+refs/heads/"+branch+":"+ref); rc != 0 {
+		return false
+	}
+	_, _, hit := r.publicTextAt(t.GHRepo, t.RepoPath, t.Base, ref, nil)
+	return hit
 }
 
 // startBranch is the branch of a new run: the one recorded for the task, else the branch of the task it files again,
@@ -187,7 +221,7 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 		if r.continuesFrom(t.ID, t.Branch) == "" {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
-		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || ok {
+		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || (ok && !r.needsFreshBranch(t, t.Branch, t.PRURL)) {
 			return t.Branch, err
 		}
 	}
@@ -210,6 +244,32 @@ func withNote(body, note string) string {
 		return body
 	}
 	return strings.TrimRight(body, "\n") + "\n\n" + note + "\n"
+}
+
+// freshNote tells the session of a re-file that starts on its own branch where the old work is.
+func freshNote(old, branch string) string {
+	return fmt.Sprintf("\n\nThis task files %s again but starts on its own fresh branch from the base: the old branch %s is kept "+
+		"unchanged as a read-only source. Read it with `git fetch origin %s` and `git show origin/%s:<path>`; bring over only the "+
+		"final file contents you need, never its commits, and never push to it.", strings.ToUpper(old), branch, branch, branch)
+}
+
+// freshSource is the old task and branch a re-file on its own branch reads from; "" = none.
+func (r *Runner) freshSource(run *Run) (string, string) {
+	if run.Continues != "" {
+		return "", ""
+	}
+	for _, o := range r.refileChain(run.Task) {
+		if old, err := r.Store.Task(o); err == nil {
+			b := old.Branch
+			if x, _ := r.Store.Run(o); x != nil && x.Branch != "" {
+				b = x.Branch
+			}
+			if b != "" && b != run.Branch {
+				return o, b
+			}
+		}
+	}
+	return "", ""
 }
 
 // continuedNote tells the session of a re-filed task where its work goes.
