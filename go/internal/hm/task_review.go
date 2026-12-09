@@ -96,14 +96,37 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 	if rc, _, errs := r.Tools.Git(run.Worktree, "fetch", "-q", "origin", branch); rc != 0 {
 		return "", fmt.Errorf("fetch %s: %s", branch, firstLine(errs))
 	}
-	if rc, _, errs := r.Tools.Git(run.Worktree, "checkout", "-q", "-f", "-B", branch, "origin/"+branch); rc != 0 {
+	if rc, status, _ := r.Tools.Git(run.Worktree, "status", "--porcelain", "--untracked-files=normal"); rc != 0 || strings.TrimSpace(status) != "" {
+		return "", fmt.Errorf("%w: %s: worktree is dirty or unreadable; preserve its work before reviewing", ErrRefused, id)
+	}
+	if rc, _, _ := r.Tools.Git(run.Worktree, "merge-base", "--is-ancestor", "HEAD", "origin/"+branch); rc != 0 {
+		return "", fmt.Errorf("%w: %s: local commits are not contained in the PR branch; preserve them before reviewing", ErrRefused, id)
+	}
+	if rc, _, errs := r.Tools.Git(run.Worktree, "checkout", "-q", "--no-overwrite-ignore", "-B", branch, "origin/"+branch); rc != 0 {
 		return "", fmt.Errorf("checkout %s: %s", branch, firstLine(errs))
 	}
 	if rc, out, _ := r.Tools.Git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || !strings.EqualFold(strings.TrimSpace(out), head) {
 		return "", fmt.Errorf("%w: %s: the PR moved while it was fetched: its head is no longer %s", ErrRefused, id, head)
 	}
-	_ = os.RemoveAll(filepath.Join(run.Worktree, ".hivemill"))
-	_ = os.MkdirAll(filepath.Join(run.Worktree, ".hivemill"), 0o755)
+	artifacts := filepath.Join(run.Worktree, ".hivemill")
+	if _, err := os.Lstat(artifacts); err == nil {
+		parent := filepath.Join(r.Env.StateDir(), "runs", id)
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return "", err
+		}
+		archive, err := os.MkdirTemp(parent, "review-artifacts-")
+		if err != nil {
+			return "", err
+		}
+		if err := os.Rename(artifacts, filepath.Join(archive, ".hivemill")); err != nil {
+			return "", err
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.MkdirAll(artifacts, 0o755); err != nil {
+		return "", err
+	}
 	run.Risky, run.RiskWhy = r.CoderRisk(t, nil)
 	if run.Model, run.Effort, err = r.ModelFor(run.Risky); err != nil {
 		return "", err
