@@ -34,13 +34,14 @@ func TestBossBudgetOwnDecision(t *testing.T) {
 			t.Fatalf("%v: a refused call changed task_budget_usd", args)
 		}
 	}
+	c.ok("config", "boss_budget_max_usd", "30") // the owner's ceiling (the default is 40)
 	t.Setenv("FACTORY_AGENT", "boss")
 	c.run(`{"session_id":"sid-1"}`, "run", "hook-session")
 
 	// owner words that do not name the key or value still do not fit, and point at --reason
 	c.run(`{"session_id":"sid-1","prompt":"change boss settings to control budget, set it on your own"}`, "boss", "hook")
 	refused("--reason", "config", "task_budget_usd", "18", "--owner-words", "change boss settings to control budget, set it on your own")
-	// at or below boss_budget_max_usd (default 30): no owner words, a reason, an alert
+	// at or below boss_budget_max_usd (30 here): no owner words, a reason, an alert
 	c.ok("config", "task_budget_usd", "18", "--reason", "the queue's tasks need longer sessions")
 	if cfg("task_budget_usd") != "18" || decisions() != 1 {
 		t.Fatalf("task_budget_usd %q, decisions %d", cfg("task_budget_usd"), decisions())

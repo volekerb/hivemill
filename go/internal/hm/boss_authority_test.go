@@ -354,6 +354,9 @@ func TestBossTaskBudgetUpToCeiling(t *testing.T) {
 	if err := s.AgentLive(BossName, BossName, BossName, "", "", "claude-opus-5-5", "sid-1", "/tmp", "{}"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetCfg("boss_budget_max_usd", "30"); err != nil { // the owner's ceiling (the default is 40)
+		t.Fatal(err)
+	}
 	r.BossReason = "the task needs a bigger session"
 	if err := r.SetTaskBudget("T-0001", 31); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "boss_budget_max_usd") {
 		t.Fatalf("above the ceiling: %v", err)

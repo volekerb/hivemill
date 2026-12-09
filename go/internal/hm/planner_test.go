@@ -13,8 +13,9 @@ import (
 
 // fakeHC is an hc that lists the given terminals and records every call.
 type fakeHC struct {
-	terms []Terminal
-	calls [][]string
+	terms   []Terminal
+	calls   [][]string
+	screens map[string]string // hc read <name>; a name not in it reads as an empty screen
 }
 
 func (f *fakeHC) hc(args ...string) (int, string, string) {
@@ -25,6 +26,8 @@ func (f *fakeHC) hc(args ...string) (int, string, string) {
 		return 0, string(b), ""
 	case "server":
 		return 0, `{"core":{"name":"core-a"}}`, ""
+	case "read":
+		return 0, f.screens[args[len(args)-1]], ""
 	}
 	return 0, "", ""
 }
