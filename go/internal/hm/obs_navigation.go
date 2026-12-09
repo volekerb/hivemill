@@ -75,6 +75,16 @@ func (p *obsPage) SectionNav() []obsNavItem {
 		}
 		items = append(items, item)
 	}
+	if p.Task != nil {
+		item := obsNavItem{Label: "Investigate", Href: p.InvestigateQ("")}
+		if p.Investigation != nil {
+			item.Current = "page"
+			for i := range items {
+				items[i].Current = ""
+			}
+		}
+		items = append(items, item)
+	}
 	return items
 }
 
