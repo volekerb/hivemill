@@ -155,7 +155,12 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
 		// a retry in place continues the task's own open PR: the push already updated the code, and the title and
 		// body may have been fixed since, so rewrite them (a closed or merged PR is never listed, so never edited)
-		if url := r.TaskPR(&Task{ID: tid, Branch: branch, GHRepo: repo}); url != "" {
+		// the lookup uses the branch the create just tried, so the edit hits the PR gh named
+		if lrc, lout, _ := r.listOpenPR(repo, branch); lrc == 0 && strings.TrimSpace(lout) != "" {
+			url := strings.TrimSpace(lout)
+			if old != "" {
+				editBody = input // keeps the refile note
+			}
 			erc, _, eerrs := r.Tools.GH(editBody, "pr", "edit", url, "--title", editTitle, "--body-file", "-")
 			if erc != 0 {
 				return "", fmt.Errorf("gh pr edit exited %d: %s", erc, strings.TrimSpace(eerrs))
