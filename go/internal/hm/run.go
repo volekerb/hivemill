@@ -58,6 +58,10 @@ type Runner struct {
 	// BossReason is the boss's --reason of a decision the boss takes on its own, without the owner's words: a merge of a
 	// hold the boss may settle and a task budget up to boss_budget_max_usd (boss_authority.go).
 	BossReason string
+	// OwnerApproved is the owner's plain approval of a proposal (an ask with an action) that BindOwnerApproval bound to
+	// this one command: the command runs with the owner's authority without the command-shaped message checks of the
+	// direct --owner-words path (owner_approval.go). Only AnswerAction sets it, never a flag.
+	OwnerApproved *OwnerApproval
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).
