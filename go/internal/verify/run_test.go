@@ -140,7 +140,8 @@ func TestCLITimeoutKillsChildren(t *testing.T) {
 	h := newHarness(t)
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	h.environ = append(h.environ, "VERIFY_TEST_PIDFILE="+pidfile)
-	code, stdout, lines := h.run("cli", "--tree", h.tree(), "--timeout", "400ms", "--", "sleep")
+	// Include setup and process startup under parallel full-suite load.
+	code, stdout, lines := h.run("cli", "--tree", h.tree(), "--timeout", "3s", "--", "sleep")
 	if code != 1 || !strings.Contains(lastLine(lines), "result FAIL") || !strings.Contains(lastLine(lines), "timeout") {
 		t.Fatalf("code=%d\n%s", code, stdout)
 	}
