@@ -84,11 +84,17 @@ func (r *Runner) OwnerMergeWords(task string) string {
 	if utf8.RuneCountInString(text) >= ownerSaidMax {
 		return "the message is too long to be read whole"
 	}
-	if text == "" || normWords(text) != normWords(ScrubSecrets(r.OwnerWords)) {
-		return "the quote is not the owner's whole latest message"
+	if text == "" {
+		return "the quote is not the owner's latest message"
 	}
-	if !mergeMessageRe.MatchString(text) {
-		return "the owner's latest message is not just a request to merge"
+	// the request may follow a lead-in ("I typed this already: merge it") that cannot turn it around (ownerRequestTail);
+	// every task id and number in the whole message is still checked below
+	req, ok := ownerRequestTail(text, mergeMessageRe)
+	if !quotesRequest(r.OwnerWords, text, req) {
+		return "the quote is not the owner's whole latest message or the whole merge request in it"
+	}
+	if !ok {
+		return "the owner's latest message is not just a request to merge (a lead-in before it may not turn it around)"
 	}
 	// one message, one target: every task and number it names must be this task's, or "merge A, hold B" would merge B
 	for _, n := range taskNameRe.FindAllString(text, -1) {
@@ -181,7 +187,16 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 		return refuse("is %s, not held or merging", run.State)
 	}
 	said := r.ownerSaidID("") // the message the words were checked against: nothing typed since may be ignored
-	if r.ownerMessageUsed(said) {
+	if appr := r.OwnerApproved; appr != nil {
+		// the owner's plain approval of this proposal (BindOwnerApproval checked and spends the message); a T3 hard
+		// limit still needs an approving word of the owner's own, as an answer to its held question does
+		if said != appr.Said {
+			return refuse("the owner typed again after the approving message; read that message first")
+		}
+		if limitHeld(run) && !ownerWordsApprove(r.OwnerWords) {
+			return refuse("a T3 hard limit is settled only by the owner's own approving word (\"yes\", \"ok\" or \"approve N\"); the quoted words %q are not one", r.OwnerWords)
+		}
+	} else if r.ownerMessageUsed(said) {
 		return refuse("that owner message was already used for a merge; the owner must say it again")
 	}
 	if r.OwnerWordsSHA != "" && said != "" && !strings.HasSuffix(said, " "+r.OwnerWordsSHA) {
@@ -222,10 +237,14 @@ func (r *Runner) OwnerMergeTask(task string) (*Run, error) {
 	return run, r.Store.PutRun(run)
 }
 
-// spendUnchanged spends the message the command started with, unless the owner typed again meanwhile ("wait").
+// spendUnchanged spends the message the command started with, unless the owner typed again meanwhile ("wait"). An
+// approval of a proposal is spent by its answer (AnswerAction), once the action ran.
 func (r *Runner) spendUnchanged(task, said string) error {
 	if r.ownerSaidID("") != said {
 		return fmt.Errorf("%w: %s: the owner typed again while the merge ran; read that message first", ErrRefused, task)
+	}
+	if r.OwnerApproved != nil {
+		return nil
 	}
 	return r.useOwnerMessage(said)
 }
