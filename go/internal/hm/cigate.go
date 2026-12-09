@@ -301,15 +301,35 @@ func keyMarker(text string) bool {
 // drift from it.
 const pushAndStop = "push and stop; the runner watches CI"
 
-// RetryGate retries only the gate after owner repair, without starting a coding session.
+// BossGateRetried reports whether the boss has used its own gate retry of task id at head (hm_boss_gate_retry). An
+// unreadable record reads as used, so a failed read never grants a second retry.
+func (r *Runner) BossGateRetried(id, head string) bool {
+	if head == "" {
+		return false
+	}
+	s, err := r.sq()
+	if err != nil {
+		return true
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM hm_boss_gate_retry WHERE task=? AND head=?`, id, head).Scan(&n); err != nil {
+		return true
+	}
+	return n > 0
+}
+
+// RetryGate retries only the gate after owner repair, without starting a coding session. The boss runs it on the
+// owner's words (OwnerWordsSHA, checked by ownerWordsGate), on the owner's plain approval of its proposal
+// (OwnerApproved), or as its own decision with --reason (owner 2026-12-09), once per head.
 func (r *Runner) RetryGate(id string) error {
-	// The boss acts here on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA), or on
-	// its own with --reason (BossReason), once per task and head (bossGateRetry).
-	isBoss := r.Env.Actor != "" && r.Env.Actor != "owner" && r.Store.AgentRole(r.Env.Actor) == BossName
-	boss := isBoss && r.OwnerWordsSHA != ""
-	own := isBoss && r.OwnerWordsSHA == ""
-	if r.Env.Actor != "" && r.Env.Actor != "owner" && !isBoss {
-		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+	approved := r.OwnerApproved != nil && r.isBoss()
+	boss := !approved && r.OwnerWordsSHA != "" && r.isBoss()
+	own := false // the boss's own decision with --reason (BossReason), once per task and head (hm_boss_gate_retry)
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss && !approved {
+		if !r.isBoss() {
+			return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+		}
+		own = true
 	}
 	reason := ""
 	if own {
@@ -335,7 +355,7 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
-	if why := r.reservedWork(id); (boss || own) && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+	if why := r.reservedWork(id); (boss || approved || own) && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
 		if own {
 			return bossGateRefusal(id, why)
 		}
@@ -350,6 +370,10 @@ func (r *Runner) RetryGate(id string) error {
 			return bossGateRefusal(id, "only a held gate infrastructure or baseline failure can be retried")
 		}
 		return fmt.Errorf("%w: only a held gate infrastructure or baseline failure can be retried", ErrRefused)
+	}
+	if own && r.BossGateRetried(id, run.LocalCI.Head) {
+		return bossGateRefusal(id, fmt.Sprintf("the boss already retried the gate at head %.12s once: another retry at this head is the owner's (propose it with `hivemill ask add --task %s --action 'gate retry %s'`, after fixing what failed)",
+			run.LocalCI.Head, id, id))
 	}
 	pr, err := r.prView(run)
 	if err != nil {
@@ -405,8 +429,11 @@ func (r *Runner) RetryGate(id string) error {
 		return nil
 	}
 	data := map[string]any{"head": head, "by": "owner"}
-	if boss {
+	switch {
+	case boss:
 		data["by"], data["sha256"] = ownerViaBoss, r.OwnerWordsSHA
+	case approved:
+		data["by"], data["sha256"], data["ask"] = ownerViaBoss, r.OwnerWordsSHA, r.OwnerApproved.Ask
 	}
 	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: data})
 	return nil
@@ -536,7 +563,7 @@ func (r *Runner) OwnerGateRetryWords(task string) (said, why string) {
 func (r *Runner) ownerGateRetry(task string) (string, error) {
 	said, why := r.OwnerGateRetryWords(task)
 	if why != "" {
-		return "", fmt.Errorf("%w: gate retry %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that", ErrRefused, task, why, task)
+		return "", fmt.Errorf("%w: gate retry %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that; or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer", ErrRefused, task, why, task)
 	}
 	return said, nil
 }

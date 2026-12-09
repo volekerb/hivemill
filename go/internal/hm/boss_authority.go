@@ -17,6 +17,8 @@ import (
 //     judge HOLD;
 //   - set task_budget_usd, or one task's budget, up to boss_budget_max_usd (lowering task_budget_usd is always allowed);
 //   - bring back a held run that `run stop` ended (`hivemill task retry T`), which the owner and the planner may too.
+//   - retry the gate of a run held on a gate infrastructure or baseline failure (`hivemill gate retry T --reason WHY`),
+//     once per head (RetryGate).
 //
 // And (owner 2026-12-09, a second decision) with --reason (boss_decisions.go):
 //   - reserve a task for an outside owner to finish by hand, and give it back (`task update T --reserve|--unreserve`);
