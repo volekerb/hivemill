@@ -31,7 +31,7 @@
 <p class="note">A memory floor only rises here. To lower a floor, use the boss chat. These capacity settings apply across the factory.</p>
 </section>
 
-{{if not $solo}}<section aria-labelledby="mach-h">
+{{if not $solo}}<section class="card" aria-labelledby="mach-h">
 <h2 id="mach-h">Machines</h2>
 <p class="note">Placement list (<code>session_machines</code>, owner-reserved): {{if .Placement}}<code>{{.List}}</code>{{else}}empty, so every session runs on this machine{{end}}.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Machines"><table class="smach">
@@ -41,7 +41,7 @@
 </table></div>
 </section>{{end}}
 
-{{if .Peers}}<section aria-labelledby="peers-h">
+{{if .Peers}}<section class="card" aria-labelledby="peers-h">
 <h2 id="peers-h">Other factories</h2>
 <p class="note">These machines run their own runner; this runner places no session on them. Their sessions come from the event log the console pulled last (<code>hivemill obs pull</code>), not from this runner.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Other factories"><table class="smach">
@@ -83,7 +83,7 @@
 
 {{define "set-skills"}}{{with .Console.Skills}}
 <p class="note">Registered third-party skills on this machine. Descriptions come from installed <code>SKILL.md</code> files. Installing runs the author's code, so commands stay in the terminal. Add a skill through a reviewed change to <code>kit/skills.json</code>.</p>
-<section aria-labelledby="sk-h">
+<section class="card" aria-labelledby="sk-h">
 <h2 id="sk-h">Third-party skills {{template "set-src" .Src}}</h2>
 <form class="fbar skill-search" method="get" action="/settings/skills" role="search" aria-label="Search registered skills">
 {{range $.SettingsContext}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}<label for="skill-query">Search skills</label><input id="skill-query" type="search" name="q" value="{{.Query}}" aria-describedby="skill-search-help"><button type="submit" class="primary">Search skills</button>{{if .Query}}<a class="btn" href="{{$.Q "/settings/skills"}}">Clear search</a>{{end}}
@@ -102,7 +102,7 @@
 {{end}}{{end}}{{end}}
 </section>
 
-<section aria-labelledby="rp-h">
+<section class="card" aria-labelledby="rp-h">
 <h2 id="rp-h">Role plugins</h2>
 {{if .RolePlugins}}<p class="note">Skill plugins per role, in <code>roles/plugins</code>.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Role plugins"><table class="splug">
@@ -112,7 +112,7 @@
 </table></div>{{else if .NoRepo}}<p class="empty">No repo checkout in the factory home, so <code>roles/plugins</code> cannot be listed. A standalone install has the built-in role settings only.</p>{{else}}<p class="empty">No plugin in <code>roles/plugins</code>. A role plugin is a folder with <code>.claude-plugin/plugin.json</code>; see <code>roles/plugins/AUTHORING.md</code>.</p>{{end}}
 </section>
 
-<section aria-labelledby="kp-h">
+<section class="card" aria-labelledby="kp-h">
 <h2 id="kp-h">Kit plugins</h2>
 {{if .KitPlugins}}<div class="scroll" tabindex="0" role="region" aria-label="Kit plugins"><table class="splug">
 <tr><th scope="col">Plugin</th><th scope="col">Version</th><th scope="col" class="num">Skills</th><th scope="col">Where</th><th scope="col">What it is</th></tr>
@@ -124,7 +124,7 @@
 
 {{define "set-mcp"}}{{with .MCP}}
 <p class="note">No MCP servers are loaded into runner-launched sessions. This page is read-only. Enabling a server requires a reviewed change to the role settings and launch flags.</p>
-<section aria-labelledby="mr-h">
+<section class="card" aria-labelledby="mr-h">
 <h2 id="mr-h">Effective session configuration</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="MCP servers per role"><table class="smcp">
 <tr><th scope="col">Role</th><th scope="col">Settings template</th><th scope="col">MCP servers</th><th scope="col">claude.ai connector setting</th></tr>

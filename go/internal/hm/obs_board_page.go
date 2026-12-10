@@ -112,8 +112,10 @@ func holdsCard(cards []BoardCard, pn *boardPanel) bool {
 // panelSteps is how many of the latest steps the panel lists.
 const panelSteps = 6
 
-// boardPanel is one task beside the board (/board?t=<key>): the head of its page (state, facts), the phase it is
-// in and its latest steps. Task is empty when the key names no task.
+// boardPanel is one task beside the board (/board?t=<key>): a compact Investigate summary of its run (state, the
+// phase it is in, its latest steps, then its facts). Every stage fact is read from the run view, which walks the one
+// stage machine (stageSpans) that Investigate and Flow walk; the panel computes no stage of its own. Task is empty
+// when the key names no task.
 type boardPanel struct {
 	Key, Task, Title, PR string
 	Foreign              bool // from another machine's log: its title is not here
@@ -142,11 +144,7 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 	tr.UsageRead = o.UsageRead
 	pn.Run = runViewLimits(rd.trace(tr), o.Now, StuckLimits(s.r.Store))
 	pn.Run.Facts = taskFacts(t, pn.Run, o.TaskSessions(t))
-	for i := range pn.Run.Phases {
-		if ph := &pn.Run.Phases[i]; ph.Now || (ph.Reached && (pn.Phase == nil || !pn.Phase.Now)) {
-			pn.Phase = ph
-		}
-	}
+	pn.Phase = panelPhase(pn.Run)
 	if len(pn.Run.Attempts) > 0 {
 		rows := pn.Run.Attempts[0].Rows
 		for i := len(rows) - 1; i >= 0 && len(pn.Steps) < panelSteps; i-- {
@@ -155,6 +153,21 @@ func (s *obsServer) boardPanel(o *Obs, key string) *boardPanel {
 		pn.Earlier = len(rows) - len(pn.Steps)
 	}
 	return pn
+}
+
+// panelPhase picks the phase the run view marks current, or else the last one it reached. It only selects from
+// RunView.Phases: the run view decides where the task is.
+func panelPhase(v *RunView) *RunPhase {
+	var last *RunPhase
+	for i := range v.Phases {
+		switch ph := &v.Phases[i]; {
+		case ph.Now:
+			return ph
+		case ph.Reached:
+			last = ph
+		}
+	}
+	return last
 }
 
 // The compact board spends lane width on work; all stages remain available as a

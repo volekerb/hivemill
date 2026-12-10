@@ -3,6 +3,7 @@ package hm
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -22,7 +23,7 @@ type TaskDecision struct {
 }
 
 func (s *obsServer) taskActions(w http.ResponseWriter, req *http.Request, p *obsPage) {
-	d := &TaskActions{Back: "/task?k=" + url.QueryEscape(p.Task.Key) + "#decisions", Inbox: p.Q("/") + "#inbox"}
+	d := &TaskActions{Back: taskBack(p.Task.Key, req.URL.Query()), Inbox: p.Q("/") + "#inbox"}
 	p.Decisions = d
 	if p.Foreign {
 		d.Unavailable = "Decisions belong to the origin factory. This copy shows recorded activity and cannot answer or approve that factory's task."
@@ -163,7 +164,26 @@ func (s *obsServer) actionBack(req *http.Request) string {
 	if task == "" || u.Query().Get("k") != s.r.Machine()+"/"+task {
 		return "/"
 	}
-	return "/task?k=" + url.QueryEscape(s.r.Machine()+"/"+task) + "#decisions"
+	return taskBack(s.r.Machine()+"/"+task, u.Query())
+}
+
+var investigationStepRe = regexp.MustCompile(`^[0-9a-f]{24}$`)
+
+// taskBack is where a decision on a task returns: the view it was taken from
+// (Investigate keeps its selected step) with the decisions in view. Only the
+// known view names and a well-formed step ID are carried over.
+func taskBack(key string, from url.Values) string {
+	v := url.Values{"k": {key}}
+	switch from.Get("view") {
+	case "history":
+		v.Set("view", "history")
+	default:
+		v.Set("view", "investigate")
+		if step := from.Get("step"); investigationStepRe.MatchString(step) {
+			v.Set("step", step)
+		}
+	}
+	return "/task?" + v.Encode() + "#decisions"
 }
 
 // The existing confirm page keeps the task named and its evidence one link away.

@@ -24,7 +24,13 @@ func newCarry(t *testing.T, by, answer string) *carryFixture {
 
 func newCarryHold(t *testing.T, by, answer, hold string) *carryFixture {
 	t.Helper()
-	f := newT3(t, t3Clean)
+	return newCarryOn(t, by, answer, hold, t3Base, t3Clean)
+}
+
+// newCarryOn is newCarryHold for a PR making change on base.
+func newCarryOn(t *testing.T, by, answer, hold string, base, change map[string]string) *carryFixture {
+	t.Helper()
+	f := newT3On(t, base, change)
 	run := f.run
 	run.State, run.JudgeHead, run.MergeHold = Held, run.Head, hold
 	run.Dispatched = time.Now().Add(-time.Hour).Format(time.RFC3339)

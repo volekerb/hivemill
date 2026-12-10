@@ -76,7 +76,7 @@ func TestObsSpendTokensMetersAndHalt(t *testing.T) {
 	}
 	// No reading: the meters say so and the empty state links to Limits.
 	_, page := obsGet(t, h, "/spend")
-	lim := spendPart(t, page, `<section class="panel sp-limits"`, "</section>")
+	lim := spendPart(t, page, `<section class="card sp-limits"`, "</section>")
 	if !strings.Contains(lim, "No usage reading yet.") || !strings.Contains(lim, `<a href="/limits">Limits</a>`) ||
 		!strings.Contains(lim, `<span class="chip warn">no reading</span>`) {
 		t.Errorf("no reading: want the empty state and a link to Limits:\n%s", lim)
@@ -86,7 +86,7 @@ func TestObsSpendTokensMetersAndHalt(t *testing.T) {
 		"five_hour_pct": 41, "seven_day_pct": 88, "updated_at": now.Add(-3 * time.Minute).Unix(),
 		"seven_day_resets_at": now.Add(50 * time.Hour).Unix(), "five_hour_resets_at": now.Add(2 * time.Hour).Unix()})
 	_, page = obsGet(t, h, "/spend")
-	lim = spendPart(t, page, `<section class="panel sp-limits"`, "</section>")
+	lim = spendPart(t, page, `<section class="card sp-limits"`, "</section>")
 	for _, want := range []string{
 		`<span class="n">read 3m ago</span>`,
 		`<meter min="0" max="100" low="82" high="92" optimum="0" value="41" aria-label="5-hour usage">41%</meter>`,
@@ -113,7 +113,7 @@ func TestObsSpendTokensMetersAndHalt(t *testing.T) {
 	spendWrite(t, filepath.Join(r.Env.UserHome, ".local", "state", "hivemill-halt.json"), map[string]any{"halted": true,
 		"since": now.Add(-time.Hour).Format("2006-01-02T15:04:05-0700"), "pct": 21, "until": now.Add(5 * time.Hour).Unix()})
 	_, page = obsGet(t, h, "/spend")
-	lim = spendPart(t, page, `<section class="panel sp-limits"`, "</section>")
+	lim = spendPart(t, page, `<section class="card sp-limits"`, "</section>")
 	for _, want := range []string{
 		`<p class="banner is-trouble" role="status">Full stop: the usage halt fired at 21% weekly usage on `,
 		`<p class="banner">Today's override: the full stop is at 20% weekly usage until `,
@@ -135,7 +135,7 @@ func TestObsSpendTokensMetersAndHalt(t *testing.T) {
 func TestObsSpendTokensWaste(t *testing.T) {
 	h, r := obsFixture(t)
 	_, page := obsGet(t, h, "/spend")
-	waste := spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
+	waste := spendPart(t, page, `<section class="card sp-waste"`, "</section>")
 	if !strings.Contains(waste, `<p class="empty">No cost-pattern report yet.`) || !strings.Contains(waste, "<code>hivemill waste --since 24h</code>") {
 		t.Errorf("no report: want the empty state with the command:\n%s", waste)
 	}
@@ -144,16 +144,19 @@ func TestObsSpendTokensWaste(t *testing.T) {
 		Findings: []WasteFinding{
 			{Kind: WasteIdleWake, Subject: "planner", USD: 6.25, Count: 4, Hint: "wake the planner only for a decision"},
 			{Kind: WasteCIChurn, Subject: "T-7", USD: 3.25, Count: 1, Hint: "red CI rounds reached ci_rounds_max"},
+			{Kind: WasteReviewChurn, Subject: "T-107", USD: 2, Count: 1, Hint: "the judge rejected the same head"},
 			{Kind: WasteMainRed, Subject: "main", Soft: true, Hint: "main is red"},
 		}}
 	spendWrite(t, r.Env.WastePath(), rep)
 	_, page = obsGet(t, h, "/spend")
-	waste = spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
+	waste = spendPart(t, page, `<section class="card sp-waste"`, "</section>")
 	for _, want := range []string{
 		`<span class="n">$9.50 of $40.00 in the 24 h report window (24%)</span>`,
 		`<th scope="col">Kind</th><th scope="col" class="num">$ in 24 h</th><th scope="col">Item</th><th scope="col">Suggested action</th>`,
 		`<tr><td>idle wake</td><td class="num">$6.25</td><td><code>planner</code> <span class="muted">×4</span></td><td class="hint">wake the planner only for a decision</td></tr>`,
-		`<tr><td>ci churn</td><td class="num">$3.25</td><td><code>T-7</code></td>`,
+		`<tr><td>ci churn</td><td class="num">$3.25</td><td><code>T-7</code></td>`, // no such task here: no link
+		// a task of this factory: the row is that run's cost, so it opens the run in Investigate
+		`<td><a href="/task?k=box-a%2FT-107"><code>T-107</code></a><span class="trace-link"><a href="/task?k=box-a%2FT-107&amp;view=investigate">Investigate</a></span></td>`,
 		`<tr><td>main red <span class="chip">context</span></td><td class="num"><span class="muted">not counted</span></td>`,
 	} {
 		if !strings.Contains(waste, want) {
@@ -166,7 +169,7 @@ func TestObsSpendTokensWaste(t *testing.T) {
 	rep.WasteUSD, rep.Findings = 0, []WasteFinding{}
 	spendWrite(t, r.Env.WastePath(), rep)
 	_, page = obsGet(t, h, "/spend")
-	waste = spendPart(t, page, `<section class="panel sp-waste"`, "</section>")
+	waste = spendPart(t, page, `<section class="card sp-waste"`, "</section>")
 	if !strings.Contains(waste, `<p class="empty">No cost patterns flagged in the 24 h report window.</p>`) || strings.Contains(waste, `<table class="waste">`) {
 		t.Errorf("no waste: want the one empty line:\n%s", waste)
 	}
@@ -263,6 +266,43 @@ func TestObsSpendTokensEmpty(t *testing.T) {
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the empty page lacks %s", want)
+		}
+	}
+}
+
+// Spend takes the Investigate look: the totals are one card of facts, every section is a card with a card head, and a
+// row that is one task's cost (group by task) opens that run in Investigate.
+func TestObsSpendSectionsAreCardsAndTaskRowsLinkInvestigate(t *testing.T) {
+	h, _ := obsFixture(t)
+	_, page := obsGet(t, h, "/spend?by=task")
+	if strings.Contains(page, `class="panel`) || strings.Contains(page, `class="stat"`) {
+		t.Error("Spend draws cards, not panels or stat tiles")
+	}
+	for _, head := range []string{
+		`<section class="card sp-limits" aria-labelledby="sp-lim">` + "\n" + `<div class="card-head"><h2 id="sp-lim">`,
+		`<section class="card sp-estimates" aria-labelledby="sp-estimates">` + "\n" + `<div class="card-head"><h2 id="sp-estimates">`,
+		`<section class="card" id="sp-totals" aria-labelledby="sp-totals-h"><div class="card-head"><h2 id="sp-totals-h">Costs and tokens</h2>`,
+		`<section class="card" id="sp-daily"><div class="card-head"><h2>Cost per day, by role</h2>`,
+		`<section class="card" id="sp-tokens"><div class="card-head"><h2>Tokens per day</h2>`,
+		`<section class="card" id="sp-groups"><div class="card-head"><h2>Cost and tokens by task</h2>`,
+		`<section class="card" id="sp-models"><div class="card-head"><h2>Cost by project and model</h2>`,
+	} {
+		if !strings.Contains(page, head) {
+			t.Errorf("no card %s", head)
+		}
+	}
+	totals := spendPart(t, page, `<section class="card" id="sp-totals"`, "</section>")
+	if strings.Count(totals, "<dt>") != 4 || strings.Count(totals, `<span class="value-lg">`) != 4 || !strings.Contains(totals, `<dl class="facts-grid">`) {
+		t.Errorf("the totals are four large values in a facts grid:\n%s", totals)
+	}
+	groups := spendPart(t, page, `<table class="groups">`, "</table>")
+	rows := regexp.MustCompile(`<tr><td><a href="/task\?k=([^"]+)">[^<]+</a>(<span class="trace-link"><a href="/task\?k=([^"&]+)&amp;view=investigate">Investigate</a></span>)?</td>`).FindAllStringSubmatch(groups, -1)
+	if len(rows) == 0 {
+		t.Fatalf("no task rows:\n%s", groups)
+	}
+	for _, m := range rows {
+		if m[2] == "" || m[3] != m[1] {
+			t.Errorf("a task row does not open its own run in Investigate: %s", m[0])
 		}
 	}
 }

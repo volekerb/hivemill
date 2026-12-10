@@ -37,6 +37,8 @@ type TaskRow struct {
 	GoalHref string   `json:"-"`
 	// InvestigateHref is the task's investigate view: timeline, steps and evidence ("" for a task that never ran).
 	InvestigateHref string `json:"-"`
+	// HistoryHref is the task's long page (view=history): every attempt's prompts and actions, decisions, sessions.
+	HistoryHref string `json:"-"`
 }
 
 // taskState is one state of a task: its word, its chip and whether the task is still open.
@@ -187,6 +189,7 @@ func (s *obsServer) work(o *Obs, p *obsPage) *workData {
 		if r.Key != "" {
 			r.Href = p.Q("/task", "k", r.Key)
 			r.InvestigateHref = p.InvestigateTaskQ(r.Key)
+			r.HistoryHref = p.Q("/task", "k", r.Key, "view", "history")
 		}
 		if r.Goal != "" {
 			r.GoalHref = p.Q("/goal", "g", r.Goal)
