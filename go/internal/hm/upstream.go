@@ -119,7 +119,7 @@ func (r *Runner) UpstreamAdd(t UpstreamTask) (string, error) {
 	if !utf8.ValidString(title) || !utf8.ValidString(t.Acceptance) || !utf8.ValidString(from) {
 		return "", fmt.Errorf("%w: the title, the criteria and the machine name must be UTF-8", ErrRefused)
 	}
-	if probs := append(FilingProblems(t.Acceptance), SizeProblems(t.Acceptance, r.Store.Cfg)...); len(probs) > 0 {
+	if probs := append(FilingProblems(t.Acceptance), SizeProblems(t.Spec, t.Acceptance, r.Store.Cfg)...); len(probs) > 0 {
 		return "", fmt.Errorf("%w: the criteria fail the spec gate:\n  - %s", ErrRefused, strings.Join(probs, "\n  - "))
 	}
 	args := upstreamAddArgs(goal, title, t.Acceptance, from, t.Priority)

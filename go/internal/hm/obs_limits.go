@@ -138,6 +138,7 @@ var limitDefs = []struct {
 		{"task_goal", "Start task sessions with a goal", "Read-only: changes session behavior; change it in the boss chat.", ""},
 		{"task_goal_turns", "Turns per task goal", "Read-only: changes the task execution limit; change it in the boss chat.", ""},
 		{"spec_max_criteria", "Most criteria per filed task", "A task filed with more is refused and must be split; tasks already filed still run. Read-only: loosening the spec gate is the owner's; change it in the boss chat.", ""},
+		{"spec_max_files", "Most FILES: paths per filed task", "A task whose spec FILES: line lists more paths (a directory counts as one) is refused and must be split; tasks already filed still run. Read-only: loosening the spec gate is the owner's; change it in the boss chat.", ""},
 		{"spec_manual_rule", "Manual criteria may not outnumber automatic ones", "On: a task filed with more manual: criteria than cmd:/test:/flow: ones is refused and must be split; tasks already filed still run. Read-only: change it in the boss chat.", ""},
 	}},
 }
