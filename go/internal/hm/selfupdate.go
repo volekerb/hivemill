@@ -388,7 +388,9 @@ func suSlug(url string) string {
 	return s
 }
 
-// suPick is the newest commit of origin/main (first parent) with a passed tests.yml push run.
+// suPick is the newest commit of origin/main (first parent) with a passed main CI run: a passed tests.yml push run, or
+// the green head of this runner's own main CI of the repo (mainCI.Green), which is the only main CI of a project whose
+// gate runs locally. Without it such a runner never finds a commit to install.
 func (r *Runner) suPick(home, remote, slug string) (string, error) {
 	rc, out, errs := r.Tools.Git(home, "rev-list", "--first-parent", "-n", "50", remote+"/main")
 	if rc != 0 {
@@ -396,12 +398,15 @@ func (r *Runner) suPick(home, remote, slug string) (string, error) {
 	}
 	rc, gout, gerrs := r.Tools.GH("", "run", "list", "-R", slug, "--workflow", "tests.yml", "--branch", "main", "--event", "push",
 		"--limit", "50", "--json", "status,conclusion,headSha")
-	if rc != 0 {
+	local := r.suLocalGreen(slug)
+	if rc != 0 && len(local) == 0 {
 		return "", fmt.Errorf("gh run list: exit %d: %s", rc, firstLine(gerrs))
 	}
 	var runs []struct{ Status, Conclusion, HeadSha string }
-	if err := json.Unmarshal([]byte(gout), &runs); err != nil {
-		return "", fmt.Errorf("gh run list: unreadable output: %v", err)
+	if rc == 0 {
+		if err := json.Unmarshal([]byte(gout), &runs); err != nil && len(local) == 0 {
+			return "", fmt.Errorf("gh run list: unreadable output: %v", err)
+		}
 	}
 	green, seen := map[string]bool{}, map[string]bool{}
 	for _, x := range runs { // newest first: the latest run of a sha decides
@@ -411,12 +416,31 @@ func (r *Runner) suPick(home, remote, slug string) (string, error) {
 		seen[x.HeadSha] = true
 		green[x.HeadSha] = x.Status == "completed" && x.Conclusion == "success"
 	}
+	for _, c := range local { // this runner tested exactly that head; a push run of the same head decides before it
+		if !seen[c] {
+			green[c] = true
+		}
+	}
 	for _, c := range strings.Fields(out) {
 		if shaRe.MatchString(c) && green[c] {
 			return c, nil
 		}
 	}
 	return "", fmt.Errorf("no recent main commit has a passed main CI run")
+}
+
+// suLocalGreen is the green heads this runner's own main CI recorded for the repo slug (one per project of that repo).
+func (r *Runner) suLocalGreen(slug string) []string {
+	files, _ := filepath.Glob(filepath.Join(r.mainCIDir(), "*.json"))
+	var out []string
+	for _, f := range files {
+		m, err := r.readMainCI(strings.TrimSuffix(filepath.Base(f), ".json"))
+		if err != nil || m.Green == "" || !strings.EqualFold(m.Slug, slug) || !shaRe.MatchString(m.Green) {
+			continue
+		}
+		out = append(out, m.Green)
+	}
+	return out
 }
 
 // suInstalled is the installed commit as the installed binary reports it ("" = unknown). build.json only supplies the

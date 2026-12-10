@@ -228,3 +228,37 @@ func TestSelfUpdateCheck(t *testing.T) {
 		t.Fatal("--check built something")
 	}
 }
+
+// A runner whose gate is local has no tests.yml push runs: the green head of its own main CI is the commit to install.
+func TestSelfUpdatePicksLocalMainCIGreen(t *testing.T) {
+	f := newSuFix(t, suOld)
+	f.runs = `[]`
+	if _, _, err := f.r.suResolve(f.bin); err == nil || !strings.Contains(err.Error(), "no recent main commit") {
+		t.Fatalf("no push run and no local green: err = %v", err)
+	}
+	write := func(m mainCI) {
+		t.Helper()
+		if err := f.r.saveMainCI(&m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(mainCI{Project: "other", Slug: "zz-test/else", Green: suNew}) // another repo's green head is not ours
+	if _, _, err := f.r.suResolve(f.bin); err == nil {
+		t.Fatal("the green head of another repo was picked")
+	}
+	write(mainCI{Project: "factory", Slug: "ZZ-Test/hivemill", Green: suMid})
+	target, _, err := f.r.suResolve(f.bin)
+	if err != nil || target != suMid {
+		t.Fatalf("target = %q, %v; want the local green head", target, err)
+	}
+	// a failed push run of the same head decides before the local record
+	f.runs = `[{"status":"completed","conclusion":"failure","headSha":"` + suMid + `"}]`
+	if _, _, err := f.r.suResolve(f.bin); err == nil {
+		t.Fatal("a head with a failed push run was picked")
+	}
+	// gh cannot be read: the local green head still serves
+	f.r.Tools.GH = func(string, ...string) (int, string, string) { return 1, "", "no network" }
+	if target, _, err := f.r.suResolve(f.bin); err != nil || target != suMid {
+		t.Fatalf("gh down: target = %q, %v", target, err)
+	}
+}
