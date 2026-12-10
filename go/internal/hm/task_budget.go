@@ -192,6 +192,11 @@ func (r *Runner) kickoffBudgetNote(task string) string {
 	if !ok || limit <= 0 {
 		return ""
 	}
+	if sp := r.taskSpendOf(task); sp.err == nil && sp.Coding >= limit/2 {
+		// an earlier round already spent half: the rule cannot be met, so ask for the push now
+		return fmt.Sprintf("\nTask limit: $%.2f, of which an estimated $%.2f is already spent by earlier rounds. Push your branch and open the PR now; later rounds continue that branch.\n",
+			limit, sp.Coding)
+	}
 	return fmt.Sprintf("\nTask limit: $%.2f. Push your branch and open the PR before half of it ($%.2f) is spent; later rounds continue that branch.\n",
 		limit, limit/2)
 }
