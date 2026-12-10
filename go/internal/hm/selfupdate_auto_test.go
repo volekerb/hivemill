@@ -1,8 +1,11 @@
 package hm
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +20,8 @@ type autoFix struct {
 	target   string
 	inst     string
 	installs atomic.Int32
+	machines atomic.Int32
+	gotTgt   string // the target the last install was handed
 	failWith error
 	block    chan struct{} // non-nil: the install waits on it
 	started  chan struct{} // the install began
@@ -42,7 +47,10 @@ func newAutoFix(t *testing.T) *autoFix {
 		defer f.mu.Unlock()
 		return f.target, f.inst, nil
 	}
-	suAutoInstall = func(*Runner, SelfUpdateOpts) error {
+	oldMachines := suAutoMachines
+	t.Cleanup(func() { suAutoMachines = oldMachines })
+	suAutoMachines = func(*Runner, string) { f.machines.Add(1) }
+	suAutoInstall = func(_ *Runner, o SelfUpdateOpts) error {
 		f.installs.Add(1)
 		f.started <- struct{}{}
 		if f.block != nil {
@@ -53,7 +61,9 @@ func newAutoFix(t *testing.T) *autoFix {
 		if f.failWith != nil {
 			return f.failWith
 		}
+		f.gotTgt = o.Target
 		f.inst = f.target
+		*o.Did = "installed"
 		return nil
 	}
 	return f
@@ -61,7 +71,7 @@ func newAutoFix(t *testing.T) *autoFix {
 
 // tick runs the trigger at now and waits for the attempt it started.
 func (f *autoFix) tick(now time.Time) bool {
-	ok := f.r.AutoUpdate(now)
+	ok := f.r.AutoUpdate(context.Background(), now)
 	f.r.AutoUpdateWait()
 	return ok
 }
@@ -78,6 +88,9 @@ func TestAutoUpdate(t *testing.T) {
 		}
 		if n := f.installs.Load(); n != 1 {
 			t.Fatalf("installs = %d, want 1", n)
+		}
+		if f.gotTgt != suNew {
+			t.Fatalf("install handed target %q, want the checked %q", f.gotTgt, suNew)
 		}
 		ev := f.checks(t)
 		if len(ev) != 1 {
@@ -111,6 +124,9 @@ func TestAutoUpdate(t *testing.T) {
 		}
 		if ev := f.checks(t); len(ev) != 1 || ev[0].Data["result"] != "up to date" {
 			t.Fatalf("update.check = %v", ev)
+		}
+		if n := f.machines.Load(); n != 1 {
+			t.Fatalf("machine pushes retried = %d, want 1", n)
 		}
 	})
 
@@ -177,17 +193,17 @@ func TestAutoUpdateOnce(t *testing.T) {
 	t.Run("two updates never run at once", func(t *testing.T) {
 		f := newAutoFix(t)
 		f.block = make(chan struct{})
-		if !f.r.AutoUpdate(t0) {
+		if !f.r.AutoUpdate(context.Background(), t0) {
 			t.Fatal("first trigger did not start")
 		}
 		<-f.started
 		// past the interval while the first still runs: no second in this process
-		if f.r.AutoUpdate(t0.Add(time.Hour)) {
+		if f.r.AutoUpdate(context.Background(), t0.Add(time.Hour)) {
 			t.Fatal("a second update started beside the first")
 		}
 		// another process (a second runner on the same home) finds the lock file held
 		other := &Runner{Env: f.r.Env, Store: f.s, Tools: f.r.Tools, Log: f.r.Log, Out: f.r.Out}
-		if !other.AutoUpdate(t0) {
+		if !other.AutoUpdate(context.Background(), t0) {
 			t.Fatal("the other runner did not try")
 		}
 		other.AutoUpdateWait()
@@ -212,7 +228,7 @@ func TestAutoUpdateOnce(t *testing.T) {
 
 	t.Run("a failed commit is tried once", func(t *testing.T) {
 		f := newAutoFix(t)
-		f.failWith = suStep("build", os.ErrInvalid)
+		f.failWith = suBuildErr{suStep("build", os.ErrInvalid)}
 		f.tick(t0)
 		f.tick(t0.Add(15 * time.Minute))
 		f.tick(t0.Add(30 * time.Minute))
@@ -235,4 +251,46 @@ func TestAutoUpdateOnce(t *testing.T) {
 			t.Fatalf("failed mark kept after a good install: %v", err)
 		}
 	})
+}
+
+func TestAutoUpdateOnceRetriesOtherErrors(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	f := newAutoFix(t)
+	f.failWith = suStep("build", errors.New("another update is running")) // a held update.lock, not a broken build
+	f.tick(t0)
+	f.tick(t0.Add(15 * time.Minute))
+	if n := f.installs.Load(); n != 2 {
+		t.Fatalf("installs = %d, want 2: only a failed build or smoke blocks a commit", n)
+	}
+	if _, err := os.Stat(suAutoFailed(f.r.Env.StateDir())); !os.IsNotExist(err) {
+		t.Fatalf("a lock error marked the commit failed: %v", err)
+	}
+}
+
+func TestSelfUpdateTargetAndStop(t *testing.T) {
+	f := newSuFix(t, suOld)
+	var did string
+	// a stopping daemon: the update ends before the build and installs nothing
+	err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid, Stop: func() bool { return true }, Did: &did})
+	if err != nil || did != "stopped" {
+		t.Fatalf("stop: err %v, did %q", err, did)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, " build ") || strings.HasPrefix(c, "git fetch") {
+			t.Fatalf("a stopped update with a target ran %q", c)
+		}
+	}
+	if a, _ := f.installedBytes(t); a != "old-hm" {
+		t.Fatalf("a stopped update swapped the binary: %q", a)
+	}
+	// a failed build is a suBuildErr: the daemon does not try the commit again
+	f.buildRC = 1
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid}); !errors.Is(err, errSuBuild) {
+		t.Fatalf("failed build: %v, want errSuBuild", err)
+	}
+	f.buildRC = 0
+	did = ""
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid, Did: &did}); err != nil || did != "installed" {
+		t.Fatalf("install: err %v, did %q", err, did)
+	}
 }

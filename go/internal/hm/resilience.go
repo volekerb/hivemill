@@ -302,7 +302,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
-	defer r.AutoUpdateWait()                               // an update in flight finishes its swap before the daemon exits
+	defer r.AutoUpdateWait()                               // an update in flight stops before its next build, or finishes its swap
 	defer r.reapWG.Wait()                                  // before the daemon lock is released: a reap in its grace ends with its SIGKILL
 	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
@@ -393,7 +393,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 			}
 		}
 		r.StandbyPass(bin, time.Now())
-		r.AutoUpdate(time.Now()) // a newer CI-green main commit: build and install it beside the passes (update_every_min)
+		r.AutoUpdate(ctx, time.Now()) // a newer CI-green main commit: build and install it beside the passes (update_every_min)
 		sdNotify("WATCHDOG=1")
 		// a new build was installed: once no gate, judge, merge or clean is in flight, stop like a clean stop and re-exec
 		if to := r.newBuild(); to != "" && ctx.Err() == nil { // a stop in progress takes the normal path
