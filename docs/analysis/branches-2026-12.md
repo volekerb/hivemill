@@ -44,7 +44,7 @@ Remote (origin), 748 branches:
 | keep (owner) | unmerged commits, no PR: see Owner list | 27 |
 | keep (owner) | unmerged commits, head is not the head of a PR | 5 |
 
-Total prune would delete on origin: **707** of 748; it keeps 41 (9 by keep reason, 32 for the owner).
+Total prune would delete on origin: **at most 707** of 748 (task-database keeps may lower it, see below); it keeps at least 41 (9 by keep reason, 32 for the owner).
 
 Local: prune would delete 0 of 1 local branches (`factory/t-2440` has a live worktree and an unfinished task) and 0 worktrees: a worktree stays with `hivemill clean`.
 
