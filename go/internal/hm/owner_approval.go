@@ -3,6 +3,7 @@ package hm
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -45,6 +46,9 @@ var declineRe = regexp.MustCompile(`(?i)\b(?:no|nope|not|don['’]?t|do\s+not|ne
 
 // allWordRe is how an owner message approves every open proposal at once.
 var allWordRe = regexp.MustCompile(`(?i)\b(?:all|both)\b`)
+
+// bothRe is "both": it covers exactly two.
+var bothRe = regexp.MustCompile(`(?i)\bboth\b`)
 
 // plainApproval reports whether the owner's whole message plainly approves, after a lead-in that cannot turn it
 // around (ownerRequestTail), and returns the approval (the tail).
@@ -177,7 +181,7 @@ func (r *Runner) BindOwnerApproval(a *Ask) (approve bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	var proposals []Ask // open proposals, and those asked no later than the message (second-granular, as namesSeveral)
+	var proposals []Ask // open proposals, and those asked no later than the message (second-granular)
 	before := map[int64]Ask{}
 	for _, x := range open {
 		if x.Action == "" {
@@ -366,4 +370,158 @@ func (r *Runner) GateRetryActionWhy(task string) string {
 		return "a gate retry is your own decision, once per head: `hivemill gate retry " + task + " --reason 'WHY'`"
 	}
 	return ""
+}
+
+// BindOwnerAnswer says whether the owner's message the boss quoted (r.OwnerWords, found by AcceptOwnerWords) settles
+// question a, an open question without an action (a judge HOLD, a tier hold, a required-check hold, a planner question)
+// that the boss answers as approved. It returns the message ("TS SHA") the answer spends for a ("" = no message to
+// spend), or a refusal. One owner message settles each question it covers once (owner 2026-12-10: one "approve all"):
+//   - a plain approval that names numbers ("approve 165 and 170") covers exactly those questions (by number, or a held
+//     run's question by its PR number), each asked no later than the message;
+//   - a plain approval that says "all" or "both" ("approve all", "approve all 5", "yes to all") covers every question
+//     asked no later than the message; a count ("all 5", "both") must be the number of questions open when it was sent;
+//   - any other approval (a bare "approved", "merge it") settles one question, the first it is used for.
+//
+// A message reused for another question must still be the owner's latest. A negation, condition, hedge or question
+// approves nothing, and a message used by a direct --owner-words command is spent. The T3 hard-limit check
+// (ownerOnlyRefusal) runs before this.
+func (r *Runner) BindOwnerAnswer(a *Ask) (string, error) {
+	refuse := func(format string, x ...any) (string, error) {
+		return "", fmt.Errorf("%w: question #%d: "+format, append([]any{ErrRefused, a.ID}, x...)...)
+	}
+	var msg *ownerSaid
+	latest := false
+	if r.OwnerWordsSHA != "" {
+		msg, latest = r.ownerMessage(r.OwnerWordsSHA)
+	} else if id := r.ownerSaidID(""); id != "" { // words set without a quote check: the latest message
+		_, sha, _ := strings.Cut(id, " ")
+		msg, latest = r.ownerMessage(sha)
+	}
+	if msg == nil {
+		return "", nil // no recorded message to spend, as before: the CLI checked the quote (AcceptOwnerWords)
+	}
+	said := msg.TS + " " + msg.SHA256
+	text := msg.Text
+	_, plain := plainApproval(text)
+	if !plain {
+		_, plain = ownerRequestTail(text, mergeMessageRe)
+	}
+	numbers := numberRe.FindAllString(taskNameRe.ReplaceAllString(text, " "), -1)
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	all := allWordRe.MatchString(text)
+	if !plain {
+		if leadTurnRe.MatchString(text) || declineRe.MatchString(text) {
+			return refuse("the owner's message is no plain approval (a negation, condition, hedge or question may turn it around): nothing was recorded; ask the owner again in plain words")
+		}
+		if all {
+			return refuse("the owner's message says \"all\" or \"both\" but is no plain approval, so what it covers is unclear: ask the owner again in plain words (\"approve all\")")
+		}
+		numbers = nil // a number in a longer approval ("approve 22, the error text is minor") scopes nothing: one use
+	}
+	this, direct, used := r.approvalUsed(said, a.ID)
+	switch {
+	case this:
+		return refuse("that owner message already settled this question; the owner must say it again")
+	case direct:
+		return refuse("that owner message was already used for another command; the owner must say it again")
+	case used && !latest:
+		return refuse("the owner typed again after the approving message; read that message first")
+	}
+	at, terr := time.Parse(time.RFC3339, msg.TS)
+	asked, aerr := time.Parse(time.RFC3339, a.Asked)
+	before := terr == nil && aerr == nil && !asked.After(at)
+	switch {
+	case all && len(numbers) > 1:
+		return refuse("the owner's message names numbers and \"all\": ask the owner which ones, in plain words")
+	case all:
+		if !before {
+			return refuse("the question was asked after the owner's message: \"all\" covers only what was open when the owner said it")
+		}
+		open, err := r.asksOpenAt(at)
+		if err != nil {
+			return "", err
+		}
+		if len(numbers) == 1 && numbers[0] != strconv.Itoa(len(open)) {
+			return refuse("the owner said \"all %s\" while %d questions were open: nothing was recorded; ask the owner which ones", numbers[0], len(open))
+		}
+		if bothRe.MatchString(text) && len(open) != 2 {
+			return refuse("the owner said \"both\" while %d questions were open: ask the owner which ones", len(open))
+		}
+	case len(numbers) > 0:
+		if !before {
+			return refuse("the question was asked after the owner's message: the message cannot settle it")
+		}
+		open, err := r.asksOpenAt(at)
+		if err != nil {
+			return "", err
+		}
+		// every number must name exactly one question open when the owner said it: its own number, or the PR of the
+		// held run it asks about (PR numbers are per repo, so one may name two holds, or a hold and a question)
+		prs := r.heldPRs()
+		covered := false
+		for _, n := range numbers {
+			var hits []int64
+			for _, x := range open {
+				if strconv.FormatInt(x.ID, 10) == n || (prs[x.Ref] != "" && prs[x.Ref] == n) {
+					hits = append(hits, x.ID)
+				}
+			}
+			switch {
+			case len(hits) == 0:
+				return refuse("the owner's message names %s, which is no question open when the owner said it: nothing in it is settled; ask the owner which ones", n)
+			case len(hits) > 1:
+				return refuse("the owner's message names %s, which fits %d open questions (a question number and a PR number): ask the owner which one, by question number", n, len(hits))
+			}
+			covered = covered || hits[0] == a.ID
+		}
+		if !covered {
+			return refuse("the owner's message names %s, not this question: it settles only the questions it names", strings.Join(numbers, ", "))
+		}
+	case used:
+		return refuse("that bare approval already settled another question; it settles no other one: the owner must say it again, or name the numbers or say \"all\"")
+	}
+	if a.Task != "" { // a task id the message names must be this question's
+		names := taskNameRe.FindAllString(text, -1)
+		if len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, a.Task) }) {
+			return refuse("the owner's message names %s, not %s", strings.Join(names, ", "), a.Task)
+		}
+	}
+	return said, nil
+}
+
+// asksOpenAt are the questions that were open at time at: asked no later, and answered or withdrawn no earlier.
+func (r *Runner) asksOpenAt(at time.Time) ([]Ask, error) {
+	s, err := r.sq()
+	if err != nil {
+		return nil, err
+	}
+	asks, err := s.Asks("")
+	if err != nil {
+		return nil, err
+	}
+	var open []Ask
+	for _, x := range asks {
+		asked, err := time.Parse(time.RFC3339, x.Asked)
+		if err != nil || asked.After(at) {
+			continue
+		}
+		if closed, err := time.Parse(time.RFC3339, x.Answered); x.Status != "open" && (err != nil || closed.Before(at)) {
+			continue
+		}
+		open = append(open, x)
+	}
+	return open, nil
+}
+
+// heldPRs maps the held question ref of each run to its PR number: "merge 1712" names that hold too.
+func (r *Runner) heldPRs() map[string]string {
+	out := map[string]string{}
+	runs, _ := r.Store.Runs()
+	for i := range runs {
+		if runs[i].PRURL != "" {
+			out[heldRef(&runs[i])] = path.Base(runs[i].PRURL)
+		}
+	}
+	return out
 }
