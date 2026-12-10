@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -310,25 +312,54 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	return nil
 }
 
-// suResolve fetches origin main (the remote-tracking ref only, never the home checkout or its working tree) and returns
-// the newest main commit whose main CI run passed and the installed commit ("" = unknown).
+// suResolve fetches main from the remote of the install source that is the hivemill repo (the remote-tracking ref
+// only, never the home checkout or its working tree) and returns the newest main commit whose main CI run passed and
+// the installed commit ("" = unknown).
 func (r *Runner) suResolve(bin string) (target, installed string, err error) {
 	home := r.Env.Home
-	if rc, _, errs := r.Tools.Git(home, "fetch", "origin", "main"); rc != 0 {
-		return "", "", suStep("fetch", fmt.Errorf("git fetch origin main: exit %d: %s", rc, firstLine(errs)))
+	remote, slug, serr := r.suSource()
+	if serr != nil {
+		return "", "", suStep("source", serr)
 	}
-	rc, url, errs := r.Tools.Git(home, "remote", "get-url", "origin")
-	if rc != 0 {
-		return "", "", suStep("fetch", fmt.Errorf("no origin remote: %s", firstLine(errs)))
+	if rc, _, errs := r.Tools.Git(home, "fetch", remote, "main"); rc != 0 {
+		return "", "", suStep("fetch", fmt.Errorf("git fetch %s main: exit %d: %s", remote, rc, firstLine(errs)))
 	}
-	slug := suSlug(strings.TrimSpace(url))
-	if slug == "" {
-		return "", "", suStep("fetch", fmt.Errorf("origin %q is not a GitHub repository", firstLine(url)))
-	}
-	if target, err = r.suPick(home, slug); err != nil {
+	if target, err = r.suPick(home, remote, slug); err != nil {
 		return "", "", suStep("pick", err)
 	}
 	return target, r.suInstalled(r.Env.StateDir(), bin), nil
+}
+
+// errSuNoSource marks an install source that has no remote for the hivemill repo.
+var errSuNoSource = errors.New("update source not tracking main")
+
+// suRepoName is the repository name an update source remote must point at (any owner: forks are sources too).
+const suRepoName = "hivemill"
+
+// suSourceFix is the one step that makes the update source track main.
+const suSourceFix = "add the hivemill repo as a remote (git remote add upstream https://github.com/volekerb/hivemill.git) in the install source checkout, or reinstall from a clone of it"
+
+// suSource is the remote of the install source checkout whose URL is the hivemill repo, with its OWNER/NAME. origin
+// comes first. The checkout may be on any branch and origin may point elsewhere. A source that is not a git checkout,
+// or has no such remote, gives errSuNoSource with the reason.
+func (r *Runner) suSource() (remote, slug string, err error) {
+	home := r.Env.Home
+	rc, out, errs := r.Tools.Git(home, "remote")
+	if rc != 0 {
+		return "", "", fmt.Errorf("%w: %s is not a git checkout (%s)", errSuNoSource, home, firstLine(errs))
+	}
+	names := strings.Fields(out)
+	sort.SliceStable(names, func(i, j int) bool { return names[i] == "origin" && names[j] != "origin" })
+	for _, n := range names {
+		rc, url, _ := r.Tools.Git(home, "remote", "get-url", n)
+		if rc != 0 {
+			continue
+		}
+		if sl := suSlug(strings.TrimSpace(url)); sl != "" && strings.EqualFold(path.Base(sl), suRepoName) {
+			return n, sl, nil
+		}
+	}
+	return "", "", fmt.Errorf("%w: no remote of %s is the hivemill repo", errSuNoSource, home)
 }
 
 func short(s string) string {
@@ -358,10 +389,10 @@ func suSlug(url string) string {
 }
 
 // suPick is the newest commit of origin/main (first parent) with a passed tests.yml push run.
-func (r *Runner) suPick(home, slug string) (string, error) {
-	rc, out, errs := r.Tools.Git(home, "rev-list", "--first-parent", "-n", "50", "origin/main")
+func (r *Runner) suPick(home, remote, slug string) (string, error) {
+	rc, out, errs := r.Tools.Git(home, "rev-list", "--first-parent", "-n", "50", remote+"/main")
 	if rc != 0 {
-		return "", fmt.Errorf("git rev-list origin/main: exit %d: %s", rc, firstLine(errs))
+		return "", fmt.Errorf("git rev-list %s/main: exit %d: %s", remote, rc, firstLine(errs))
 	}
 	rc, gout, gerrs := r.Tools.GH("", "run", "list", "-R", slug, "--workflow", "tests.yml", "--branch", "main", "--event", "push",
 		"--limit", "50", "--json", "status,conclusion,headSha")
@@ -850,6 +881,10 @@ func (r *Runner) autoUpdateOnce(ctx context.Context) {
 		return
 	}
 	target, installed, err := suAutoResolve(r, o)
+	if errors.Is(err, errSuNoSource) { // nothing to fetch from: health names the step, the update does nothing
+		emit(installed, target, "skipped: "+errSuNoSource.Error())
+		return
+	}
 	if err != nil {
 		emit(installed, target, "error: "+err.Error())
 		return

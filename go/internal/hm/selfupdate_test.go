@@ -56,7 +56,10 @@ func newSuFix(t *testing.T, installed string) *suFix {
 			case "fetch":
 				return 0, "", ""
 			case "remote":
-				return 0, "https://github.com/zz-test/factory.git\n", ""
+				if len(args) == 1 {
+					return 0, "origin\n", ""
+				}
+				return 0, "https://github.com/zz-test/hivemill.git\n", ""
 			case "rev-list":
 				if args[1] == "--count" {
 					return 0, "2\n", ""
