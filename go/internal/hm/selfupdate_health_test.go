@@ -148,6 +148,15 @@ func TestHealthBuildBehind(t *testing.T) {
 	if b := f.r.SelfBuild(now); !b.Dev() || b.HasRecord || !strings.Contains(b.Line(), "dev build") {
 		t.Errorf("dev build: %+v", b)
 	}
+	// a modified build of this runner does not run its build.json's commit
+	if err := os.WriteFile(filepath.Join(f.r.Env.StateDir(), "build.json"), []byte(`{"installed":"`+bbSelf+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selfVersion = func() string { return versionModified }
+	if b := f.r.SelfBuild(now); b.Commit != "" || !strings.Contains(b.Line(), "modified build") {
+		t.Errorf("modified self build: %+v %q", b, b.Line())
+	}
+	selfVersion = func() string { return "dev" }
 	if l := f.r.PeerBuild("P", "\x1b]0;x\x07\nproblem: x", now).Line(); strings.ContainsAny(l, "\x1b\x07\n") {
 		t.Errorf("peer version not cleaned: %q", l)
 	}

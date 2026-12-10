@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,8 +39,17 @@ type BuildState struct {
 // Dev reports a build without a commit: reported, never alerted.
 func (b BuildState) Dev() bool { return b.Commit == "dev" }
 
-// selfVersion is a test seam: the commit this binary was built from.
-var selfVersion = buildVersion
+// selfVersion is a test seam: the commit this binary was built from, versionModified for a build from a dirty tree.
+var selfVersion = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.modified" && s.Value == "true" {
+				return versionModified
+			}
+		}
+	}
+	return buildVersion()
+}
 
 // buildCommitRe is a commit id a peer or machine may report; anything else never reaches git.
 var buildCommitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
@@ -128,7 +138,11 @@ func (r *Runner) SelfBuild(now time.Time) BuildState {
 	raw, _ := os.ReadFile(filepath.Join(r.Env.StateDir(), "build.json"))
 	rec, has := readBuildRecord(string(raw))
 	b.HasRecord = has
-	b.Commit = installedCommit(rec, has, selfVersion())
+	v := selfVersion()
+	if v == versionModified {
+		b.Err = "this hivemill is a modified build"
+	}
+	b.Commit = installedCommit(rec, has, v)
 	r.fill(&b, now)
 	return b
 }
