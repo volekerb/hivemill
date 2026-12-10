@@ -40,8 +40,19 @@ func stuckLimitsText(limits map[string]time.Duration) string {
 	return strings.Join(parts, ", ")
 }
 
-// FlowStages are the stages of a task, in order. A run sits in "held" while it waits for the owner.
-var FlowStages = []string{"dispatched", "gate", "ci", "judge", "merge"}
+// FlowStages are the stages of a task, in order: the stage machine's phases under their Flow names (flowStage). A run
+// sits in "held" while it waits for the owner; Flow shows that column apart.
+var FlowStages = flowStages()
+
+func flowStages() []string {
+	var out []string
+	for _, ph := range phaseOrder {
+		if ph != "held" {
+			out = append(out, flowStage(ph))
+		}
+	}
+	return out
+}
 
 // FlowTask is one task's time per stage, from its events.
 type FlowTask struct {
