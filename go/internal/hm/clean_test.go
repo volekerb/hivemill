@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -679,6 +680,43 @@ func TestHealthCleanStaleAlert(t *testing.T) {
 			t.Fatal(err)
 		}
 		if a := r.cleanCheck(now); a != nil {
+			t.Errorf("clean_every_min=%s: alert %+v", off, a)
+		}
+	}
+}
+
+func TestHealthCleanNeverRan(t *testing.T) {
+	t.Parallel()
+	r, s := testRunner(t, "")
+	start := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if err := s.SetCfg("clean_every_min", "60"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCfg("session_machines", "zz-never,zz-ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMeta(cleanStartMeta, strconv.FormatInt(start.Unix(), 10)); err != nil {
+		t.Fatal(err)
+	}
+	r.recordCleanRun("zz-ok", start.Add(3*time.Hour), nil)
+	if a := r.cleanCheck(start.Add(3 * time.Hour)); a != nil {
+		t.Fatalf("alert at exactly 3 intervals: %+v", a)
+	}
+	a := r.cleanCheck(start.Add(3*time.Hour + time.Minute))
+	if a == nil || !strings.Contains(a.Text, "zz-never: never cleaned") || !strings.Contains(a.Text, r.Machine()+": never cleaned") || strings.Contains(a.Text, "zz-ok") {
+		t.Fatalf("alert = %+v", a)
+	}
+	if err := s.SetCfg("session_machines", "zz-ok"); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.cleanCheck(start.Add(4 * time.Hour)); a == nil || strings.Contains(a.Text, "zz-never") {
+		t.Errorf("removed machine still named: %+v", a)
+	}
+	for _, off := range []string{"off", "0"} {
+		if err := s.SetCfg("clean_every_min", off); err != nil {
+			t.Fatal(err)
+		}
+		if a := r.cleanCheck(start.Add(9 * time.Hour)); a != nil {
 			t.Errorf("clean_every_min=%s: alert %+v", off, a)
 		}
 	}
