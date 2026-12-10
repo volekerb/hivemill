@@ -85,6 +85,7 @@ var Defaults = map[string]string{
 	"planner_busy_max_s":    "1800", // a planner not idle for longer while a work item is due is restarted; 0 = no limit
 	"idle_alert_min":        "20",   // `health --alert`: no dispatch for this many minutes while an active goal exists
 	"idle_alert_h":          "2",    // used in hours instead when idle_alert_min is 0
+	"reservation_quiet_h":   "2",    // `health --alert`: a reserved task whose PR head moved and stayed quiet this long is due to hand back
 	"ask_alert_h":           "1",    // `health --alert`: open owner questions older than this go out in one digest
 	// session placement (placement.go, docs/hivemill-machines.md): task sessions on other hc machines
 	"session_machines":     "",     // hc machines for task sessions in order, e.g. worker1,local; empty = local core only
