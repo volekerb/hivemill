@@ -495,3 +495,26 @@ func TestSettingsNotifications(t *testing.T) {
 		t.Error("alert_cmd changed")
 	}
 }
+
+// G-092: the guardrails, keys and notifications sections that are a bare head and a table are cards; the form
+// sections keep their .rows look and still post.
+func TestSettingsMoreTableSectionsAreCards(t *testing.T) {
+	t.Parallel()
+	c := newConsoleRig(t)
+	sess := c.login()
+	for p, ids := range map[string][]string{
+		"/settings/guardrails":    {"g-modes", "g-deny", "g-allow"},
+		"/settings/keys":          {"k-factory"},
+		"/settings/notifications": {"n-ev", "n-int2"},
+	} {
+		body := c.do("GET", p, nil, sess, nil).Body.String()
+		for _, id := range ids {
+			if !strings.Contains(body, `<section class="card" aria-labelledby="`+id+`">`+"\n"+`<h2 id="`+id+`">`) {
+				t.Errorf("%s: section %s is not a card with its head", p, id)
+			}
+		}
+		if strings.Contains(body, `<section class="card" aria-labelledby="g-add">`) || strings.Contains(body, `<section class="card" aria-labelledby="n-int">`) {
+			t.Errorf("%s: a form section is wrapped again", p)
+		}
+	}
+}

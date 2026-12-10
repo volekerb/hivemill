@@ -106,7 +106,7 @@ func TestObsTraceIncludesRecordedLifecycle(t *testing.T) {
 		ev(day+"T05:02:00Z", "task.retried", "T-2", "G-1", "www", "", "", map[string]any{"attempt": 2.0}),
 		ev(day+"T05:03:00Z", "run.approved", "T-2", "G-1", "www", "", "", map[string]any{"ask": 42.0}),
 		ev(day+"T05:04:00Z", "ask.answered", "", "", "www", "", "", map[string]any{"task": "T-2", "id": 42.0, "answer": "PRIVATE-ANSWER"}))
-	body := pageBody(t, r, "/task?k=box-a/T-2")
+	body := pageBody(t, r, "/task?k=box-a/T-2&view=history")
 	for _, want := range []string{"Task cancelled", "Retry queued for attempt 2", "Merge approved after question #42", "Questions &amp; decisions", "Question #42 answered", "view=tools"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("task page lacks %q", want)

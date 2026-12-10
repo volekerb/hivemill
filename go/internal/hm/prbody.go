@@ -70,6 +70,13 @@ func isCommand(text string) bool {
 	return false
 }
 
+// bodyBlock is the gate note for a body that departs from the template. It names the one allowed way to replace the
+// body of the session's own PR: `hivemill pr body` changes the body only (raw `gh pr edit` stays denied).
+func bodyBlock(probs []string) string {
+	return strings.TrimRight(strings.Join(probs, "; "), ". ") + ". To fix: run `hivemill pr body --body -` with the whole new " +
+		"body as a quoted heredoc: it replaces the body of your own open PR only, not the title; `gh pr edit` is denied"
+}
+
 // BodyProblems lists how a PR body departs from the template; testsDropped adds the `Tests removed:` rule.
 func BodyProblems(body string, testsDropped bool) []string {
 	var probs []string
