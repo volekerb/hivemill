@@ -773,7 +773,8 @@ func (r *Runner) suHivemillHome() bool {
 
 // AutoUpdate is the daemon's update trigger, called after each pass: at most once per update_every_min it starts one
 // update in its own goroutine, never with drain on, never while a new build has not proven itself (its rollback may
-// still come) and never beside another update. It reports whether it started one. The restart is the daemon's (step 2).
+// still come), never over a dev or modified build and never beside another update. It reports whether it started
+// one. The restart is the daemon's (step 2).
 func (r *Runner) AutoUpdate(ctx context.Context, now time.Time) bool {
 	every := r.suAutoEvery()
 	if every == 0 || r.Draining() || !r.suHivemillHome() {
@@ -834,16 +835,18 @@ func (r *Runner) autoUpdateOnce(ctx context.Context) {
 		emit(installed, target, "error: "+err.Error())
 		return
 	}
+	if installed == "" { // a dev or modified build (or one that cannot say): only the owner replaces it, by hand
+		emit(installed, target, "skipped: installed build unknown or modified")
+		return
+	}
 	upToDate := target == "" || installed == target
-	if !upToDate && installed != "" {
+	if !upToDate {
 		rc, _, _ := r.Tools.Git(r.Env.Home, "merge-base", "--is-ancestor", target, installed)
 		upToDate = rc == 0
 	}
 	if upToDate {
 		emit(installed, target, "up to date")
-		if installed != "" {
-			suAutoMachines(r, installed) // a session machine whose push failed gets the build now
-		}
+		suAutoMachines(r, installed) // a session machine whose push failed gets the build now
 		return
 	}
 	if b, err := os.ReadFile(suAutoFailed(state)); err == nil && strings.TrimSpace(string(b)) == target {

@@ -174,6 +174,34 @@ func TestAutoUpdate(t *testing.T) {
 		})
 	}
 
+	t.Run("a dev or modified installed build is left alone", func(t *testing.T) {
+		f := newAutoFix(t)
+		f.inst = ""
+		f.tick(t0)
+		if n := f.installs.Load(); n != 0 {
+			t.Fatalf("installs = %d, want 0", n)
+		}
+		if ev := f.checks(t); len(ev) != 1 || ev[0].Data["result"] != "skipped: installed build unknown or modified" {
+			t.Fatalf("update.check = %v", ev)
+		}
+	})
+
+	t.Run("a stopped daemon's attempt is told to stop", func(t *testing.T) {
+		f := newAutoFix(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		var stop func() bool
+		suAutoInstall = func(_ *Runner, o SelfUpdateOpts) error { stop = o.Stop; return nil }
+		f.r.AutoUpdate(ctx, t0)
+		f.r.AutoUpdateWait()
+		if stop == nil || stop() {
+			t.Fatal("a live daemon's attempt must not be stopped")
+		}
+		cancel()
+		if !stop() {
+			t.Fatal("a cancelled daemon context must stop the attempt")
+		}
+	})
+
 	t.Run("a commit marked bad is skipped", func(t *testing.T) {
 		f := newAutoFix(t)
 		_ = writeBuildRecord(f.r.Env.StateDir(), BuildRecord{Installed: suOld, Bad: []string{suNew}})
