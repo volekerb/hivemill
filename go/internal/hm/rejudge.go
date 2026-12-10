@@ -141,7 +141,7 @@ func (r *Runner) bodyOnlyGate(run *Run) (rec *GateRecord, undecided bool) {
 	}
 	dropped := rec.TestsBase >= 0 && rec.TestsHead >= 0 && rec.TestsHead < rec.TestsBase
 	if probs := BodyProblems(pr.Body, dropped); len(probs) > 0 {
-		add("body", false, strings.Join(probs, "; "))
+		add("body", false, bodyBlock(probs))
 	} else {
 		add("body", true, "follows docs/pr-descriptions.md")
 	}

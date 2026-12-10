@@ -123,8 +123,6 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-buildvcs=false", "-trimpath", "-o", newGuard, "./cmd/worker-guard"); rc != 0 {
 		return suStep("build", fmt.Errorf("go build worker-guard: exit %d: %s", rc, firstLine(out)))
 	}
-	_, tree, _ := r.Tools.Git(home, "rev-parse", target+":go")
-	tree = strings.TrimSpace(tree)
 
 	// (5) smoke: the new binary must report the target commit
 	rc2, vout := r.Tools.Sh("", time.Minute, nil, newHM, "--version")
@@ -179,9 +177,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 			return suStep("install", err)
 		}
 	}
-	if tree != "" {
-		_ = writeFile(filepath.Join(lib, "worker-guard.stamp"), tree+"\n", 0o644)
-	}
+	// worker-guard.stamp is the builder's and tracks the home checkout (docs/worker-guard-go.md): left alone here.
 	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644); err != nil {
@@ -190,6 +186,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	_ = os.RemoveAll(prev)
 	if err := os.Rename(prevTmp, prev); err != nil {
+		restore()
 		return suStep("install", err)
 	}
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
@@ -206,14 +203,16 @@ func short(s string) string {
 	return s
 }
 
-// suSlug is OWNER/NAME of a GitHub remote URL (https or ssh form).
+// suSlug is OWNER/NAME of a GitHub remote URL (https form; factory git is https only).
 func suSlug(url string) string {
 	url = strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git")
-	i := strings.Index(url, "github.com")
-	if i < 0 {
+	var s string
+	switch {
+	case strings.HasPrefix(url, "https://github.com/"):
+		s = strings.TrimPrefix(url, "https://github.com/")
+	default:
 		return ""
 	}
-	s := strings.Trim(url[i+len("github.com"):], ":/")
 	if strings.Count(s, "/") != 1 {
 		return ""
 	}
@@ -235,11 +234,13 @@ func (r *Runner) suPick(home, slug string) (string, error) {
 	if err := json.Unmarshal([]byte(gout), &runs); err != nil {
 		return "", fmt.Errorf("gh run list: unreadable output: %v", err)
 	}
-	green := map[string]bool{}
-	for _, x := range runs {
-		if x.Status == "completed" && x.Conclusion == "success" {
-			green[x.HeadSha] = true
+	green, seen := map[string]bool{}, map[string]bool{}
+	for _, x := range runs { // newest first: the latest run of a sha decides
+		if seen[x.HeadSha] {
+			continue
 		}
+		seen[x.HeadSha] = true
+		green[x.HeadSha] = x.Status == "completed" && x.Conclusion == "success"
 	}
 	for _, c := range strings.Fields(out) {
 		if shaRe.MatchString(c) && green[c] {
@@ -260,7 +261,8 @@ func (r *Runner) suInstalled(state, bin string) string {
 	if i < 0 {
 		return ""
 	}
-	rev := strings.Fields(strings.TrimRight(out[i+5:], ")\n "))
+	head, _, _ := strings.Cut(out[i+5:], ")")
+	rev := strings.Fields(head)
 	if len(rev) == 0 || rev[0] == "unknown" {
 		return ""
 	}
