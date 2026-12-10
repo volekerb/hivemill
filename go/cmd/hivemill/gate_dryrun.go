@@ -44,24 +44,6 @@ func gateDryRun(r *hm.Runner, s *hm.SQLite, project, cmd string, stdout io.Write
 	if p.RepoPath == "" {
 		return false, fmt.Errorf("%w: project %s has no checkout path to clone from", hm.ErrRefused, project)
 	}
-	base := p.Base
-	if base == "" {
-		base = "main"
-	}
-	// the origin holds what main is now; a checkout without one is cloned itself (its committed base branch only)
-	src, local := p.RepoPath, ""
-	gctx, gcancel := context.WithTimeout(context.Background(), time.Minute)
-	out, err := gitOut(gctx, p.RepoPath, "remote", "get-url", "origin")
-	gcancel()
-	switch {
-	case err == nil && out != "":
-		src = out
-	case strings.Contains(out, "No such remote"):
-		local = " (the checkout has no origin: its committed branch)"
-	default:
-		return false, fmt.Errorf("dry run: read the origin of %s: %v: %s", project, err, redactText(out))
-	}
-	shown := redactURL(src)
 	// Ctrl-C, SIGTERM or a closed terminal kills the command's group and still removes the clone
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -70,15 +52,12 @@ func gateDryRun(r *hm.Runner, s *hm.SQLite, project, cmd string, stdout io.Write
 		return false, err
 	}
 	defer os.RemoveAll(tmp)
-	clone := filepath.Join(tmp, "clone")
-	cctx, cancel := context.WithTimeout(ctx, gateDryRunCloneLimit)
-	defer cancel()
-	// from the checkout, so a relative origin URL resolves as git resolves it there
-	if out, err := gitOut(cctx, p.RepoPath, "clone", "--quiet", "--no-hardlinks", "--branch", base, "--", src, clone); err != nil {
+	clone, shown, local, base, err := cloneProjectBase(ctx, p, tmp)
+	if err != nil {
 		if ctx.Err() != nil {
 			return false, fmt.Errorf("dry run interrupted; the gate of %s is unchanged", project)
 		}
-		return false, fmt.Errorf("dry run: clone %s of %s: %v: %s", base, shown, err, redactText(strings.ReplaceAll(out, src, shown)))
+		return false, err
 	}
 	fmt.Fprintf(stdout, "dry run: %q in a fresh clone of %s %s%s on this machine\n", cmd, shown, base, local)
 	rc, text, err := r.DryRunProjectGate(ctx, project, clone, cmd)
@@ -93,6 +72,38 @@ func gateDryRun(r *hm.Runner, s *hm.SQLite, project, cmd string, stdout io.Write
 		fmt.Fprintln(stdout, tail)
 	}
 	return rc == 0, nil
+}
+
+// cloneProjectBase clones the project's base branch from its origin (a checkout without one: its committed base branch)
+// into tmp/clone. It returns the clone, the origin shown without credentials, a note for a checkout without an origin and
+// the branch cloned. A clone that fails is an error whose text holds no credentials.
+func cloneProjectBase(ctx context.Context, p hm.Project, tmp string) (clone, shown, local, base string, err error) {
+	base = p.Base
+	if base == "" {
+		base = "main"
+	}
+	// the origin holds what main is now; a checkout without one is cloned itself (its committed base branch only)
+	src := p.RepoPath
+	gctx, gcancel := context.WithTimeout(ctx, time.Minute)
+	out, err := gitOut(gctx, p.RepoPath, "remote", "get-url", "origin")
+	gcancel()
+	switch {
+	case err == nil && out != "":
+		src = out
+	case strings.Contains(out, "No such remote"):
+		local = " (the checkout has no origin: its committed branch)"
+	default:
+		return "", "", "", "", fmt.Errorf("dry run: read the origin of %s: %v: %s", p.ID, err, redactText(out))
+	}
+	shown = redactURL(src)
+	clone = filepath.Join(tmp, "clone")
+	cctx, cancel := context.WithTimeout(ctx, gateDryRunCloneLimit)
+	defer cancel()
+	// from the checkout, so a relative origin URL resolves as git resolves it there
+	if out, err := gitOut(cctx, p.RepoPath, "clone", "--quiet", "--no-hardlinks", "--branch", base, "--", src, clone); err != nil {
+		return "", "", "", "", fmt.Errorf("dry run: clone %s of %s: %v: %s", base, shown, err, redactText(strings.ReplaceAll(out, src, shown)))
+	}
+	return clone, shown, local, base, nil
 }
 
 // gitOut runs git (in dir when it is set) without the caller's repository variables and returns its trimmed output.
