@@ -602,6 +602,7 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 	probs = append(probs, hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	probs = append(probs, hm.ProofProgramProblems(acceptance, repo)...)
+	probs = append(probs, hm.ModuleDirProblems(acceptance, repo)...)
 	probs = append(probs, hm.LiteralDollarProblems(acceptance)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
@@ -643,6 +644,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 			probs = append(probs, hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.ProofProgramProblems(t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.ModuleDirProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.LiteralDollarProblems(t.Acceptance)...)
 			if len(probs) > 0 {
 				failed++
@@ -871,6 +873,12 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if probs := lintReport(&lint, r.Store.Cfg, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
 			fmt.Fprint(stderr, lint.String())
 			return fail(stderr, fmt.Errorf("%w: the criteria fail the spec gate; fix them, or file it with --draft", hm.ErrRefused))
+		}
+		if !*draft {
+			if probs := proofDryRun(r, s, projectOfGoal(s, strings.ToUpper(*goal)), sp, a, stderr); len(probs) > 0 {
+				fmt.Fprintf(stderr, "new task: proof dry run on the base commit FAIL\n  - %s\n", strings.Join(probs, "\n  - "))
+				return fail(stderr, fmt.Errorf("%w: a proof cannot run on the base commit; fix it, or file it with --draft", hm.ErrRefused))
+			}
 		}
 		if *from != "" { // the filer cannot see this goal: a task in a goal that is not active would never start
 			g, err := s.Goal(strings.ToUpper(*goal))
@@ -1166,6 +1174,12 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())
 				return fail(stderr, fmt.Errorf("%w: %s would be %s with criteria that fail the spec gate", hm.ErrRefused, id, newStatus))
+			}
+			if newStatus == "todo" && (accChanged || stChanged && t.Status == "draft") {
+				if probs := proofDryRun(r, s, t.Project, newSpec, newAcc, stderr); len(probs) > 0 {
+					fmt.Fprintf(stderr, "%s: proof dry run on the base commit FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
+					return fail(stderr, fmt.Errorf("%w: %s has a proof that cannot run on the base commit; fix it before it is todo", hm.ErrRefused, id))
+				}
 			}
 		}
 		if accChanged && r.OwnerWords == "" && r.IsBoss() {

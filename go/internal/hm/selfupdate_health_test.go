@@ -57,6 +57,11 @@ func newBBFix(t *testing.T, now time.Time, self string) *bbFix {
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		f.git = append(f.git, strings.Join(args, " "))
 		switch args[0] {
+		case "remote":
+			if len(args) == 1 {
+				return 0, "origin\n", ""
+			}
+			return 0, "https://github.com/zz-test/hivemill.git\n", ""
 		case "rev-parse":
 			ref := strings.TrimSuffix(args[len(args)-1], "^{commit}")
 			if _, ok := find(ref); ok || ref == "origin/main" {
@@ -139,7 +144,13 @@ func TestHealthBuildBehind(t *testing.T) {
 		}
 	}
 	// a home that never fetched origin/main says so, and a dev build has no commit to compare
-	f.r.Tools.Git = func(string, ...string) (int, string, string) { return 1, "", "" }
+	gitOK := f.r.Tools.Git
+	f.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[0] == "remote" {
+			return gitOK(repo, args...)
+		}
+		return 1, "", ""
+	}
 	if b := f.r.SelfBuild(now); b.Behind != -1 || !strings.Contains(b.Line(), "no origin/main (run hivemill update --check)") {
 		t.Errorf("no origin/main: %q", b.Line())
 	}

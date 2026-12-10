@@ -25,7 +25,7 @@ var reviewTimingKeys = []struct{ key, name, help, unit string }{
 	{"ci_timeout_s", "CI pending alert after", "Checks still pending after this send you one alert; the run stays.", "s"},
 	{"ci_queue_max_min", "Longest CI queue", "The PR flow controller's limit for a PR queued for CI.", "min"},
 	{"merge_train", "Merge train length", "PRs that share no file merge one after another without a fresh CI run each.", ""},
-	{"merge_refresh_max", "Base refreshes per run", "Successful refreshes onto a moved main per run, then the run is held for you.", ""},
+	{"merge_refresh_max", "Base refreshes per run", "Successful refreshes onto a moved main per run, then a clean head merges behind main.", ""},
 	{"stale_pr_min", "PR counts as stale after", "The PR flow controller's age for a PR with no progress.", "min"},
 }
 

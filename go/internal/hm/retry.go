@@ -121,6 +121,11 @@ func (r *Runner) Retry(id, note string) (string, error) { return r.retryTask(id,
 func (r *Runner) Requeue(id, note string) (string, error) { return r.retryTask(id, note, true) }
 
 func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
+	return r.retryTaskH(id, note, requeue, false)
+}
+
+// retryTaskH is retryTask; skipHeadroom lets the retry of an automatic budget extension past retry_min_headroom_pct.
+func (r *Runner) retryTaskH(id, note string, requeue, skipHeadroom bool) (string, error) {
 	l := r.lock(id, false)
 	if l == nil {
 		return "", fmt.Errorf("%w: %s is busy", ErrRefused, id)
@@ -148,7 +153,7 @@ func (r *Runner) retryTask(id, note string, requeue bool) (string, error) {
 	if why := r.taskBudgetReason(id); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
-	if why := r.retryHeadroomReason(id); why != "" {
+	if why := r.retryHeadroomReason(id); why != "" && !skipHeadroom {
 		return "", fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	reopen := requeue && t.Status == "cancelled"

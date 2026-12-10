@@ -71,4 +71,5 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [analysis/retries-and-budgets-2026-12.md](analysis/retries-and-budgets-2026-12.md): G-091 synthesis: patterns, root causes ranked by cost, proposed fixes and owner decisions for retries and budget overruns.
 - [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
 - [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
+- [analysis/branches-2026-12.md](analysis/branches-2026-12.md): branch cleanup report: counts before, the prune plan, and the owner list, built from read-only git.
 - [research/transitions-dev.md](research/transitions-dev.md): whether to adopt transitions.dev for UI transitions, with verdicts for the owner.

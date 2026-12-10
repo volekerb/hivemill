@@ -283,7 +283,8 @@ var (
 		"issue": {"list": true, "view": true}, "run": {"list": true, "view": true}, "repo": {"view": true}}
 	hmPlanner = map[string]map[string]bool{"goal": nil, "task": nil, "report": nil, "health": nil,
 		"lesson": {"list": true, "show": true}, "run": {"status": true, "handoff": true}, "planner": {"done": true, "wake": true}, "ask": {"add": true, "list": true, "answer": true, "withdraw": true},
-		"upstream": {"add": true, "status": true}, "config": nil, "drain": nil}
+		"upstream": {"add": true, "status": true}, "config": nil, "drain": nil,
+		"branches": {"audit": true}}
 )
 
 func plannerCommand(argv []string) string {
@@ -298,7 +299,7 @@ func plannerCommand(argv []string) string {
 		}
 		subs, ok := hmPlanner[argv[1]]
 		if !ok {
-			return fmt.Sprintf("the planner may run hivemill goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config and drain, not %q", argv[1])
+			return fmt.Sprintf("the planner may run hivemill goal, task, run status|handoff, report, health, upstream add|status, ask add|list|answer|withdraw, config, drain and branches audit, not %q", argv[1])
 		}
 		if argv[1] == "config" {
 			return PlannerConfigRefused(argv[2:])

@@ -111,7 +111,7 @@ A signed-in owner can edit the six effective Review timing keys through the exis
 | ci_poll_s | 30–3600 seconds | either | Read cadence; the floor prevents aggressive API polling. |
 | ci_queue_max_min | 1–1440 minutes | decrease only | A slow queue holds refreshes earlier. |
 | merge_train | 1–20 | decrease only | Fewer merges may proceed while main CI is pending. |
-| merge_refresh_max | 1–100 | decrease only | Fewer refresh attempts before the owner hold. |
+| merge_refresh_max | 1–100 | decrease only | Fewer refresh attempts before a clean head merges behind main. |
 | stale_pr_min | 1–10080 minutes | either | Changes when stale events are reported, without bypassing a merge gate. |
 
 The legacy gate_wait_s key is read-only and labeled unused by the current runner. CI pending timeout links to its existing Notifications editor. Duplicate owner-reserved rows on Limits link to existing Agents, Machines, Review or Guardrails controls; those destinations retain their own confirmation and tightening rules. No other owner-reserved policy or access changes.
