@@ -26,7 +26,8 @@ import (
 )
 
 // `hivemill clean` (and the daemon, every clean_every_min) frees disk space without an agent: task worktrees of
-// finished tasks (dirty or unmerged ones are saved to the attic first), Go build caches over go_cache_max_gb or idle on
+// finished tasks (dirty or unmerged ones are saved to the attic first) and of blocked, in_review or todo tasks idle for
+// clean_stale_days (always saved to the attic first, branch kept), Go build caches over go_cache_max_gb or idle on
 // a full disk, temp leftovers (and, on a temp filesystem over clean_tmp_pressure_pct, known idle build/test leftovers), Xcode DerivedData and simulator
 // clones of removed worktrees, old Maestro output, and old session transcripts (gzipped, never deleted). The other session machines get the same through the DB-free `hivemill local clean`.
 // Every check fails closed: what cannot be read is kept, with the reason.
@@ -310,10 +311,20 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 // cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile.
 func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanReport, now time.Time) {
 	keep := func(why string) { r.keepWorktree(rep, wt, why) }
-	// the lock of an unfinished task is never taken: its passes must not find it busy
-	if status, _, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
-		if run, err := r.Store.Run(id); err != nil || !failedTask(status, run) {
+	// the lock of an unfinished task is never taken: its passes must not find it busy (a failed task, or one idle for
+	// clean_stale_days, is not in its passes)
+	if status, updated, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
+		if !exists1(filepath.Join(wt, ".git")) {
+			keep("no .git, task open")
+			return
+		}
+		run, err := r.Store.Run(id)
+		if err != nil {
 			keep("task is " + status)
+			return
+		}
+		if why, ok := r.staleCandidate(status, updated, run, now); !failedTask(status, run) && !ok {
+			keep(why)
 			return
 		}
 	}
@@ -347,34 +358,56 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	failed := failedTask(status, run)
-	if status != "done" && status != "cancelled" && !failed {
-		keep("task is " + status)
-		return
-	}
-	if run != nil && Active(run.State) {
+	open := status != "done" && status != "cancelled"
+	if run != nil && (Active(run.State) || run.State == Held) {
 		keep("a run of the task is " + run.State)
 		return
 	}
-	keepFor, keepWhy := r.keepAge(rep.DiskPressure)
-	since := parseTS(updated)
-	if since.IsZero() {
-		keep("unknown time of the last task change: " + updated)
-		return
-	}
-	if now.Sub(since) < keepFor {
-		keep(status + " " + keepWhy)
-		return
-	}
-	aged := r.atticAgedUnder(run, updated, now, rep.DiskPressure)
-	if failed && !aged {
-		if rep.DiskPressure {
-			keep("the run failed less than clean_pressure_age_h hours ago (disk pressure)")
-		} else {
-			keep("the run failed less than clean_attic_after_d days ago")
+	stale := "" // the stale rule's reason: an open task idle for clean_stale_days
+	if open && !failed {
+		if why, ok := r.staleCandidate(status, updated, run, now); !ok {
+			keep(why)
+			return
 		}
-		return
+		idle, err := r.idleSince(wt, updated, run)
+		if err != nil {
+			keep("task is " + status + ", last activity unknown: " + err.Error())
+			return
+		}
+		days, limit := int(now.Sub(idle)/(24*time.Hour)), r.staleDays()
+		if days < limit {
+			keep(fmt.Sprintf("task is %s, idle %d days (clean_stale_days %d)", status, days, limit))
+			return
+		}
+		stale = fmt.Sprintf("stale: task %s idle %d days (clean_stale_days %d)", status, days, limit)
+	}
+	aged := stale != ""
+	if stale == "" {
+		keepFor, keepWhy := r.keepAge(rep.DiskPressure)
+		since := parseTS(updated)
+		if since.IsZero() {
+			keep("unknown time of the last task change: " + updated)
+			return
+		}
+		if now.Sub(since) < keepFor {
+			keep(status + " " + keepWhy)
+			return
+		}
+		aged = r.atticAgedUnder(run, updated, now, rep.DiskPressure)
+		if failed && !aged {
+			if rep.DiskPressure {
+				keep("the run failed less than clean_pressure_age_h hours ago (disk pressure)")
+			} else {
+				keep("the run failed less than clean_attic_after_d days ago")
+			}
+			return
+		}
 	}
 	fi, err := os.Lstat(filepath.Join(wt, ".git"))
+	if errors.Is(err, fs.ErrNotExist) && !open {
+		r.removeLeftover(root, wt, rep)
+		return
+	}
 	if err != nil {
 		keep("not a git worktree: no .git")
 		return
@@ -404,7 +437,13 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	item := CleanItem{Kind: cleanWorktrees, Path: wt, Bytes: size.Bytes}
-	if unsaved != "" {
+	switch {
+	case stale != "" && unsaved != "":
+		item.Kind, item.Reason = cleanAttic, stale+", saved to the attic first: "+unsaved
+	case stale != "": // the task may still go on: its branch and commits stay
+		item.Kind, item.Reason = cleanAttic, stale+", saved to the attic first"
+		unsaved = stale
+	case unsaved != "":
 		item.Kind, item.Reason = cleanAttic, "saved to the attic first: "+unsaved
 	}
 	if rep.DryRun {
@@ -467,6 +506,116 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			}
 		}
 	}
+}
+
+// staleStatuses are the open task states whose worktree goes to the attic after clean_stale_days without activity.
+var staleStatuses = []string{"blocked", "in_review", "todo"}
+
+// staleDays is clean_stale_days; 0 (or off) turns the stale rule off.
+func (r *Runner) staleDays() int {
+	if strings.TrimSpace(r.Store.Cfg("clean_stale_days")) == "off" {
+		return 0
+	}
+	return max(0, cfgInt(r.Store, "clean_stale_days"))
+}
+
+// staleCandidate says whether an open task may fall under the stale rule, from the DB alone (no lock, no walk): its
+// state is one of staleStatuses, no run of it is active or held, and neither the task nor its run changed for
+// clean_stale_days. A reserved task is checked after the lock, as for every worktree. When it may not, why is the keep
+// line.
+func (r *Runner) staleCandidate(status, updated string, run *Run, now time.Time) (why string, ok bool) {
+	why = "task is " + status
+	days := r.staleDays()
+	if days == 0 || !slices.Contains(staleStatuses, status) || run != nil && (Active(run.State) || run.State == Held) {
+		return why, false
+	}
+	last := lastChange(updated, run)
+	if last.IsZero() {
+		return why, false
+	}
+	if idle := int(now.Sub(last) / (24 * time.Hour)); idle < days {
+		return fmt.Sprintf("%s, idle %d days (clean_stale_days %d)", why, idle, days), false
+	}
+	return "", true
+}
+
+// lastChange is the newest of the task's last change and the times its run records (zero when the task's is unknown).
+func lastChange(updated string, run *Run) time.Time {
+	last := parseTS(updated)
+	if last.IsZero() || run == nil {
+		return last
+	}
+	for _, s := range []string{run.Dispatched, run.Gated, run.Merged, run.Ended, run.IdleSince, run.RoundStart, run.HeldAt} {
+		if t := parseTS(s); t.After(last) {
+			last = t
+		}
+	}
+	return last
+}
+
+// idleSince is the last activity of a task's worktree: the newest of lastChange and the mtime of every file in wt.
+// Inside .git only the HEAD reflog counts (commits, checkouts): a fetch or an index refresh by a reader is no work.
+// Symlinks are not followed; anything unreadable is an error, so the worktree stays.
+func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
+	last := lastChange(updated, run)
+	if last.IsZero() {
+		return last, errors.New("unknown time of the last task change: " + updated)
+	}
+	if fi, err := os.Lstat(filepath.Join(wt, ".git", "logs", "HEAD")); err == nil && fi.ModTime().After(last) {
+		last = fi.ModTime()
+	}
+	err := filepath.WalkDir(wt, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == ".git" && filepath.Dir(p) == wt {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if fi.ModTime().After(last) {
+			last = fi.ModTime()
+		}
+		return nil
+	})
+	return last, err
+}
+
+// removeLeftover removes a worktree directory without .git of a done or cancelled task, aged like any other (the
+// caller checked that); a process with its cwd inside keeps it.
+func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
+	keep := func(why string) { r.keepWorktree(rep, wt, why) }
+	if why := r.cwdBusy(wt); why != "" {
+		keep(why)
+		return
+	}
+	rel := filepath.Base(wt)
+	size, err := fsx.Size(root, rel)
+	if err != nil {
+		keep("cannot measure: " + err.Error())
+		return
+	}
+	item := CleanItem{Kind: cleanWorktrees, Path: wt, Bytes: size.Bytes, Reason: "no .git, task ended"}
+	if rep.DryRun {
+		rep.Removed = append(rep.Removed, item)
+		return
+	}
+	makeWritable(wt)
+	ident, err := root.Identity(rel)
+	if err == nil {
+		_, err = fsx.Remove(root, rel, ident)
+	}
+	if err != nil {
+		keep("remove: " + err.Error())
+		return
+	}
+	rep.Removed = append(rep.Removed, item)
+	_ = r.Store.SetMeta("kept:"+rel, "")
 }
 
 // makeWritable gives the owner write access to every directory under dir; symlinks are not followed.
