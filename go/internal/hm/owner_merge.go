@@ -66,17 +66,6 @@ func (r *Runner) useOwnerMessage(id string) error {
 	return r.Store.SetMeta(ownerMergeUsed, used)
 }
 
-// namesSeveral reports a message that lists several question numbers, this one among them, and was typed after the
-// question was asked ("approve 12 and 13"): it may answer each of them once. A task id beside its own number is one
-// target, so task ids do not count.
-func namesSeveral(text string, a Ask, at time.Time) bool {
-	numbers := numberRe.FindAllString(taskNameRe.ReplaceAllString(text, " "), -1)
-	slices.Sort(numbers)
-	asked, err := time.Parse(time.RFC3339, a.Asked)
-	return err == nil && !asked.After(at) && len(slices.Compact(numbers)) > 1 &&
-		slices.Contains(numbers, strconv.FormatInt(int64(a.ID), 10))
-}
-
 // OwnerMergeWords says why the owner's latest message does not ask to merge this task ("" = it does). The quote must be
 // that whole message: "merge it" cut out of "do not merge it", or said before "wait", asks for something else.
 func (r *Runner) OwnerMergeWords(task string) string {

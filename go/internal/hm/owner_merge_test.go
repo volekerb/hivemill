@@ -216,21 +216,6 @@ func TestBossMerge(t *testing.T) {
 			t.Fatalf("a spent message approved again: %v", err)
 		}
 	})
-	t.Run("a message naming two questions answers each", func(t *testing.T) {
-		now := time.Now()
-		q := Ask{ID: 13, Task: "T-9", Asked: now.Add(-time.Minute).Format(time.RFC3339)}
-		for text, want := range map[string]bool{
-			"approve 12 and 13": true, "approve 13": false, "merge T-9 13": false,
-			"approve T-8 and T-9": false, "approve 11 and 12": false, "merge it": false,
-		} {
-			if got := namesSeveral(text, q, now); got != want {
-				t.Errorf("namesSeveral(%q) = %v", text, got)
-			}
-		}
-		if namesSeveral("approve 12 and 13", q, now.Add(-time.Hour)) {
-			t.Error("a message older than the question answered it")
-		}
-	})
 	t.Run("approved for another question merges nothing", func(t *testing.T) {
 		c := newLimitHold(t)
 		if err := c.s.SetMeta("boss_sid", "sid-1"); err != nil {

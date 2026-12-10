@@ -2,6 +2,7 @@ package hm
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,7 +62,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	via, spend := "", ""
+	via, spend, scoped := "", "", ""
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -75,7 +76,8 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			}
 		}
 		// an approving answer spends the quoted message, shared with `hivemill merge`: an "approved" said about one
-		// question never merges another PR. Only a held run's question refuses a spent message: no other one merges.
+		// question never merges another PR. One message settles each open question it covers once (BindOwnerAnswer):
+		// "approve all" every question open when it was said, "approve 12 and 13" those two, a bare "approved" one.
 		if approves(text) {
 			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
 			if one == nil {
@@ -83,11 +85,13 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			}
 			defer one.Close()
 			spend = r.ownerSaidID(r.OwnerWordsSHA)
-			if q, ok := r.openHeldAsk(id); ok {
-				ts, _, _ := strings.Cut(spend, " ")
-				at, _ := time.Parse(time.RFC3339, ts)
-				if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q, at) {
-					return fmt.Errorf("%w: that owner message already approved something; the owner must say it again", ErrRefused)
+			if q, ok := r.openPlainAsk(id); ok {
+				said, err := r.BindOwnerAnswer(&q)
+				if err != nil {
+					return err
+				}
+				if said != "" {
+					spend, scoped = said, said+" #"+strconv.FormatInt(id, 10)
 				}
 			}
 		}
@@ -96,17 +100,19 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if err := r.closeAsk(id, answered, text, by, via); err != nil {
 		return err
 	}
+	// the question it settled first ("TS SHA #N", as AnswerAction records a proposal), then the message itself, so no
+	// direct --owner-words command takes it again
+	if err := r.useOwnerMessage(scoped); err != nil {
+		return err
+	}
 	return r.useOwnerMessage(spend)
 }
 
-// openHeldAsk is the open question id when it asks about a held run.
-func (r *Runner) openHeldAsk(id int64) (Ask, bool) {
+// openPlainAsk is question id when it is open and carries no action (a held run's question, a planner question).
+func (r *Runner) openPlainAsk(id int64) (Ask, bool) {
 	if s, err := r.sq(); err == nil {
-		asks, _ := s.Asks("open")
-		for _, a := range asks {
-			if int64(a.ID) == id && strings.HasPrefix(a.Ref, "held:") {
-				return a, true
-			}
+		if a, err := s.Ask(id); err == nil && a != nil && a.Status == "open" && a.Action == "" {
+			return *a, true
 		}
 	}
 	return Ask{}, false
