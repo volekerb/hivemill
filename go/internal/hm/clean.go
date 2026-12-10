@@ -53,9 +53,10 @@ const (
 	userCacheIdle  = 7 * 24 * time.Hour
 	maestroKeep    = 7 * 24 * time.Hour
 	diskWarnPct    = 85
-	diskUsageMeta  = "disk_usage" // what the last clean saw, for `hivemill health`
-	cleanRunMeta   = "clean_runs" // per machine: when its clean last succeeded and its last error, for `hivemill health`
-	cleanStaleN    = 3            // intervals without a successful clean before health alerts
+	diskUsageMeta  = "disk_usage"         // what the last clean saw, for `hivemill health`
+	cleanStartMeta = "clean_daemon_start" // unix seconds the daemon's clean loop started, for the never-cleaned alert
+	cleanRunMeta   = "clean_runs"         // per machine: when its clean last succeeded and its last error, for `hivemill health`
+	cleanStaleN    = 3                    // intervals without a successful clean before health alerts
 	// the spec for a session machine is one command argument (128 KiB at most), so its lists are bounded
 	specTasks = 2000
 	specAttic = 200
@@ -277,6 +278,7 @@ func (r *Runner) CleanDue(now time.Time) bool {
 
 // keepClean runs the daemon's clean beside the passes: removing many worktrees must not stall the pass loop.
 func (r *Runner) keepClean(ctx context.Context) {
+	_ = r.Store.SetMeta(cleanStartMeta, strconv.FormatInt(time.Now().Unix(), 10))
 	for {
 		if now := time.Now(); r.CleanDue(now) {
 			if _, err := r.Clean(ctx, false, now); err != nil && !errors.Is(err, ErrRefused) && ctx.Err() == nil {
@@ -2557,7 +2559,7 @@ func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
 		return nil
 	}
 	runs := map[string]cleanRun{}
-	if json.Unmarshal([]byte(r.Store.Meta(cleanRunMeta)), &runs) != nil {
+	if raw := r.Store.Meta(cleanRunMeta); raw != "" && json.Unmarshal([]byte(raw), &runs) != nil {
 		return nil
 	}
 	known := append([]string{r.Machine()}, r.otherMachines()...) // a machine that left session_machines is forgotten
@@ -2584,6 +2586,15 @@ func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
 		}
 		stale = append(stale, m)
 		lines = append(lines, fmt.Sprintf("  %s: %s; last error: %s", m, last, or(c.Err, "none recorded")))
+	}
+	// A machine with no entry at all never ran a clean: counted from the daemon start.
+	if start, err := strconv.ParseInt(r.Store.Meta(cleanStartMeta), 10, 64); err == nil && start > 0 && now.Sub(time.Unix(start, 0)) > cleanStaleN*every {
+		for _, m := range known {
+			if _, ok := runs[m]; !ok && !slices.Contains(stale, m) {
+				stale = append(stale, m)
+				lines = append(lines, fmt.Sprintf("  %s: never cleaned (no clean recorded since the daemon started)", m))
+			}
+		}
 	}
 	if len(stale) == 0 {
 		return nil
