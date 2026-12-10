@@ -220,3 +220,8 @@ func inProcessGuard(args []string, payload []byte) (int, string, string) {
 	code := HookMain(args, bytes.NewReader(payload), &so, &se)
 	return code, so.String(), se.String()
 }
+
+// taskBlockTail ends a block in a hivemill task session (T-2451, blockTail in errors.go). The session has no lead and
+// no factory CLI; its role (roles/hivemill/task.md) routes a block it cannot work around to a file the planner reads.
+const taskBlockTail = ". If the task cannot be finished without this command, write .hivemill/blocked.md with the " +
+	"exact command and the reason on its first line, then stop; the planner reads it.\n"

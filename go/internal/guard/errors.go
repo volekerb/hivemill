@@ -55,11 +55,6 @@ func isPublicBlock(err error) bool {
 	return errors.As(err, &p)
 }
 
-// taskBlockTail ends a block in a hivemill task session (T-2451). The session has no lead and no factory CLI; its role
-// (roles/hivemill/task.md) routes a block it cannot work around to .hivemill/blocked.md, which the planner reads.
-const taskBlockTail = ". If the task cannot be finished without this command, write .hivemill/blocked.md with the " +
-	"exact command and the reason on its first line, then stop; the planner reads it.\n"
-
 // factoryTail ends a block outside a hivemill task session: the old factory's route through the lead.
 const factoryTail = ". Workers may not run herdr or manage factory/herdr systemd units directly; use the factory CLI " +
 	"(factory done, factory msg, ...). Tell your lead if this is wrong.\n"
@@ -71,7 +66,7 @@ func HivemillTaskSession(role string, hq bool) bool {
 	return !hq && role == "coder" && os.Getenv("FACTORY_ROLE") == "task"
 }
 
-// blockTail is taskBlockTail in a hivemill task session and old otherwise.
+// blockTail is taskBlockTail (hookmain.go) in a hivemill task session and old otherwise.
 func blockTail(task bool, old string) string {
 	if task {
 		return taskBlockTail
@@ -85,7 +80,8 @@ func Explain(err error) string {
 }
 
 // ExplainFor is Explain with the tail of a hivemill task session when task is set: the same reason, then the
-// blocked.md route in place of the lead and the factory CLI. Texts that name neither are the same either way.
+// task role's route (taskBlockTail) in place of the lead and the factory CLI. Texts that name neither are the same
+// either way.
 func ExplainFor(err error, task bool) string {
 	var u *UnitBlock
 	var d *DynamicBlock
