@@ -47,23 +47,24 @@ func HookMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 	hookPath, args := splitPyHook(args)
 	SetHookPath(hookPath)
 	role, hq := ParseHookArgs(args)
+	task := HivemillTaskSession(role, hq)
 	raw, err := io.ReadAll(io.LimitReader(stdin, MaxHookInput+1))
 	if err != nil {
-		return failClosed(stderr, "hook error, failing closed: reading stdin: "+err.Error())
+		return failClosed(stderr, task, "hook error, failing closed: reading stdin: "+err.Error())
 	}
 	if len(raw) > MaxHookInput {
-		return failClosed(stderr, "hook error, failing closed: input larger than 1 MiB")
+		return failClosed(stderr, task, "hook error, failing closed: input larger than 1 MiB")
 	}
 	if os.Getenv(HookTestPanicEnv) != "" {
 		panic("injected by " + HookTestPanicEnv)
 	}
 	// Python reads stdin as UTF-8 text and fails closed on bad bytes; encoding/json would replace them.
 	if !utf8.Valid(raw) {
-		return failClosed(stderr, "hook error, failing closed: stdin is not valid UTF-8")
+		return failClosed(stderr, task, "hook error, failing closed: stdin is not valid UTF-8")
 	}
 	// Python's json.load error text is reproduced (PyJSONError) so stderr matches the Python hook's.
 	if msg := PyJSONError(string(raw)); msg != "" {
-		return failClosed(stderr, "hook error, failing closed: "+msg)
+		return failClosed(stderr, task, "hook error, failing closed: "+msg)
 	}
 	var data map[string]any // json.Unmarshal also refuses trailing data, as json.load does
 	if err := json.Unmarshal(raw, &data); err != nil || data == nil {
@@ -72,12 +73,12 @@ func HookMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 		if err != nil && !errors.As(err, &ute) {
 			reason = "invalid payload: " + err.Error()
 		}
-		return failClosed(stderr, "hook error, failing closed: "+reason)
+		return failClosed(stderr, task, "hook error, failing closed: "+reason)
 	}
 	switch tool := data["tool_name"].(type) {
 	case []any, map[string]any:
 		// Python: `tool_name in {set}` raises TypeError on an unhashable value, which fails closed.
-		return failClosed(stderr, "hook error, failing closed: TypeError: unhashable type: '"+pyTypeName(tool)+"'")
+		return failClosed(stderr, task, "hook error, failing closed: TypeError: unhashable type: '"+pyTypeName(tool)+"'")
 	case string:
 		return dispatch(tool, data, role, hq, stderr)
 	}
@@ -85,6 +86,7 @@ func HookMain(args []string, stdin io.Reader, stdout, stderr io.Writer) (code in
 }
 
 func dispatch(tool string, data map[string]any, role string, hq bool, stderr io.Writer) int {
+	task := HivemillTaskSession(role, hq)
 	switch {
 	case !hq && IsResearcher(role) && (IsPersistEditTool(tool) || tool == "Read" || tool == "Grep"):
 		SessionID, _ = data["session_id"].(string)
@@ -110,11 +112,11 @@ func dispatch(tool string, data map[string]any, role string, hq bool, stderr io.
 	// (data.get("tool_input") or {}).get("command"): a truthy non-dict has no .get
 	ti, isMap := data["tool_input"].(map[string]any)
 	if v := data["tool_input"]; !isMap && pyTruthy(v) {
-		return failClosed(stderr, "hook error, failing closed: AttributeError: '"+pyTypeName(v)+"' object has no attribute 'get'")
+		return failClosed(stderr, task, "hook error, failing closed: AttributeError: '"+pyTypeName(v)+"' object has no attribute 'get'")
 	}
 	cmd, ok := ti["command"].(string)
 	if !ok {
-		return failClosed(stderr, "hook error, failing closed: ValueError: no command string")
+		return failClosed(stderr, task, "hook error, failing closed: ValueError: no command string")
 	}
 	cwd := ""
 	switch c := data["cwd"].(type) {
@@ -128,7 +130,7 @@ func dispatch(tool string, data map[string]any, role string, hq bool, stderr io.
 			if t := pyTypeName(c); t == "list" || t == "dict" {
 				why = "unhashable type: '" + t + "'"
 			}
-			return failClosed(stderr, "hook error, failing closed: TypeError: "+why)
+			return failClosed(stderr, task, "hook error, failing closed: TypeError: "+why)
 		}
 	}
 	SessionID, _ = data["session_id"].(string)
@@ -136,7 +138,7 @@ func dispatch(tool string, data map[string]any, role string, hq bool, stderr io.
 		if IsDelegate(err) { // the only Delegate left is the fail-closed refusal (guard export unusable)
 			return closedExit(stderr, err.Error())
 		}
-		fmt.Fprint(stderr, Explain(err))
+		fmt.Fprint(stderr, ExplainFor(err, task))
 		return 2
 	}
 	return 0
@@ -186,9 +188,9 @@ func closedExit(stderr io.Writer, why string) int {
 	return 2
 }
 
-func failClosed(stderr io.Writer, why string) int {
-	fmt.Fprintf(stderr, "worker-guard(go): blocked (%s). Workers may not run herdr or manage factory/herdr systemd units "+
-		"directly; use the factory CLI (factory done, factory msg, ...). Tell your lead if this is wrong.\n", why)
+// failClosed blocks a payload the hook cannot read; task: the hook runs for a hivemill task session (blockTail).
+func failClosed(stderr io.Writer, task bool, why string) int {
+	fmt.Fprintf(stderr, "worker-guard(go): blocked (%s)%s", why, blockTail(task, factoryTail))
 	return 2
 }
 
@@ -218,3 +220,8 @@ func inProcessGuard(args []string, payload []byte) (int, string, string) {
 	code := HookMain(args, bytes.NewReader(payload), &so, &se)
 	return code, so.String(), se.String()
 }
+
+// taskBlockTail ends a block in a hivemill task session (T-2451, blockTail in errors.go). The session has no lead and
+// no factory CLI; its role (roles/hivemill/task.md) routes a block it cannot work around to a file the planner reads.
+const taskBlockTail = ". If the task cannot be finished without this command, write .hivemill/blocked.md with the " +
+	"exact command and the reason on its first line, then stop; the planner reads it.\n"
