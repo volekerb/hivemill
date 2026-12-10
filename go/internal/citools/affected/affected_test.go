@@ -208,6 +208,17 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		})
 	}
 
+	t.Run("baseline test that panics on the head: fails", func(t *testing.T) {
+		out, _ := json.Marshal(map[string]string{"Action": "output", "Package": pkg, "Test": "TestTable/case1", "Output": "panic: boom\n"})
+		dir := fakeGoRun(t, true, string(out), ev("fail", pkg, "TestTable/case1"), ev("fail", pkg, "TestTable"), ev("fail", pkg, ""))
+		var asked []TestID
+		var so, se strings.Builder
+		rc := runGoTests(dir, 10*time.Second, fakeBase(base, &asked), &so, &se)
+		if rc != 1 || strings.Contains(so.String(), "baseline failure") || !strings.Contains(se.String(), "panicked on the head; its later checks never ran): "+table.String()) {
+			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", rc, so.String(), se.String())
+		}
+	})
+
 	t.Run("base unavailable: every failure counts", func(t *testing.T) {
 		dir := fakeGoRun(t, true, ev("fail", pkg, "TestOld"), ev("fail", pkg, ""))
 		var se strings.Builder
