@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1438,15 +1439,10 @@ func (r *Runner) GoalCheck(run *Run) {
 	if err != nil || open > 0 {
 		return
 	}
-	var checks []Criterion
-	for _, c := range Criteria(crit) {
-		if c.Kind == "cmd" {
-			checks = append(checks, c)
-		}
-	}
+	checks, manual := goalProofs(Criteria(crit))
 	if len(checks) == 0 {
 		run.GoalCheck = "skipped: the goal defines no cmd: check"
-		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria"}})
+		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria", "manual": manual}})
 		return
 	}
 	here := *run // merged main is checked here, for a clone-mode run too
@@ -1463,7 +1459,20 @@ func (r *Runner) GoalCheck(run *Run) {
 		ok = ok && x.OK != nil && *x.OK
 	}
 	run.GoalCheck = map[bool]string{true: "pass", false: "fail"}[ok]
-	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res}})
+	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res, "manual": manual}})
+}
+
+// goalProofs splits a goal's criteria into the command proofs a goal check runs and the ids of the others, which are
+// manual: prose, and a cmd: marker whose text is no shell command (it fails bash -n) never runs.
+func goalProofs(crit []Criterion) (cmds []Criterion, manual []int) {
+	for _, c := range crit {
+		if c.Kind == "cmd" && strings.TrimSpace(c.Proof) != "" && exec.Command("bash", "-n", "-c", c.Proof).Run() == nil {
+			cmds = append(cmds, c)
+		} else {
+			manual = append(manual, c.ID)
+		}
+	}
+	return cmds, manual
 }
 
 // RevertCheck (auto_revert=on): a runner merge that is the head of a failed main push run, and the newest runner merge

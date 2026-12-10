@@ -867,12 +867,7 @@ func (r *Runner) releaseGoalCheck(t *Task) (result string) {
 	if err != nil {
 		return "fail: cannot read goal checks"
 	}
-	var checks []Criterion
-	for _, c := range Criteria(criteria) {
-		if c.Kind == "cmd" {
-			checks = append(checks, c)
-		}
-	}
+	checks, _ := goalProofs(Criteria(criteria))
 	if len(checks) == 0 {
 		return "skipped: the goal defines no cmd: check"
 	}

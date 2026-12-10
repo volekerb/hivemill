@@ -20,7 +20,7 @@ var (
 	// cutURLRe is an address the summary's cut left unfinished at the end of a text.
 	cutURLRe = regexp.MustCompile(`\s*(?:\bPR )?https://\S*$`)
 	// heldAskEnds are where the reason of a held run's question ends and its standing advice starts.
-	heldAskEnds = []string{". PR https://", ". PR -.", ". It has no open PR", ". Merge it by hand", ". Automatic retries are exhausted"}
+	heldAskEnds = []string{". PR https://", ". PR -.", ". It has no open PR", ". Merge it by hand", ". The gate ran this head", ". Automatic retries are exhausted"}
 )
 
 // askTask is the task a question names in its first word ("" when it names none).

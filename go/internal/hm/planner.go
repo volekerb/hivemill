@@ -1308,8 +1308,8 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		if c.baseline() {
 			repair = "No coding session can fix this head: " + baselineWayOut + ". Run hivemill gate retry for this task once main passes; if the head still fails then, the gate sends it to a coding session as an ordinary failure."
 		}
-		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
-			x.Task, why, pr, repair, tail)
+		q = fmt.Sprintf("%s is held for you: %s. %s. %s %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
+			x.Task, why, pr, r.automaticRuns(x, c.Head), repair, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed
@@ -1319,6 +1319,21 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		}
 		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
 	}
+}
+
+// automaticRuns says how many times the gate ran this head by itself (a first run, plus a re-queue after exit 75 or a
+// timeout) and calls the retries exhausted only when the job used its re-queue.
+func (r *Runner) automaticRuns(x *Run, head string) string {
+	runs, spent := 1, false
+	if j := r.localJobOf(x.Task, head); j != nil {
+		runs += j.Restarts + j.Timeouts
+		spent = j.Restarts > 0 || j.Timeouts > 0
+	}
+	text := fmt.Sprintf("The gate ran this head %d time(s) automatically.", runs)
+	if spent {
+		text += " Automatic retries are exhausted."
+	}
+	return text
 }
 
 // heldAskSlot stands for a held question's own number in its text until AddAsk gives it one.

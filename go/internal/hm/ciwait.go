@@ -29,6 +29,7 @@ type CIWait struct {
 	Since, Polled int64 // unix seconds: the wait began, the last poll
 	Green         int64 // unix seconds: the first of the green reads in a row (0: the last read was not green)
 	Alerted       bool  // the timeout alert was sent
+	QueueNoted    bool  // the queue wait of the local job was reported (ci.queue_wait)
 }
 
 // ciInterval is ci_poll_s less a little slack: the daemon passes about that often, and a pass that comes a moment early
@@ -109,10 +110,28 @@ func (r *Runner) localCIWaits(run *Run, head string, now time.Time) {
 	r.ciOverdue(run, now)
 }
 
-// ciOverdue alerts the owner once per wait.
+// ciOverdue alerts the owner once per wait. A local CI job that has not started is waiting for a gate slot, not
+// running: its wait is reported as ci.queue_wait with the queue depth, and the CI budget counts from its start.
 func (r *Runner) ciOverdue(run *Run, now time.Time) {
 	limit := int64(cfgInt(r.Store, "ci_timeout_s"))
-	if run.CI.Alerted || now.Unix()-run.CI.Since < limit {
+	since := run.CI.Since
+	if j := r.localJobOf(run.Task, run.CI.Head); j != nil {
+		if j.Started.IsZero() {
+			if !run.CI.QueueNoted && now.Unix()-since >= limit {
+				run.CI.QueueNoted = true
+				depth := 0
+				for _, q := range r.ciJobs() {
+					if q.Started.IsZero() && !q.Dropped && q.Failed == "" {
+						depth++
+					}
+				}
+				_ = r.Log.Emit("ci.queue_wait", run, Event{Data: map[string]any{"head": run.CI.Head, "waited_s": now.Unix() - since, "queue_depth": depth}})
+			}
+			return
+		}
+		since = j.Started.Unix()
+	}
+	if run.CI.Alerted || now.Unix()-since < limit {
 		return
 	}
 	run.CI.Alerted = true
@@ -123,6 +142,19 @@ func (r *Runner) ciOverdue(run *Run, now time.Time) {
 	}
 	r.ownerAlert("hivemill-ci", text)
 	_ = r.Log.Emit("ci.timeout", run, Event{Data: map[string]any{"head": run.Head, "limit_s": limit}})
+}
+
+// localJobOf is the local CI job of a task's head, nil when it has none.
+func (r *Runner) localJobOf(task, head string) *ciJob {
+	if head == "" {
+		return nil
+	}
+	for _, j := range r.ciJobs() {
+		if j.Task == task && j.Head == head && j.Main == "" {
+			return j
+		}
+	}
+	return nil
 }
 
 // ciRed counts a red CI round and resumes the task session with the failed jobs and their log tails.
