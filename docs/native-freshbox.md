@@ -14,7 +14,15 @@ go build -o /tmp/hivemill-freshbox ./cmd/ci-freshbox
 ```
 
 Supply the absolute path to a Go installation readable/executable by the new
-account. The tool does not change permissions on your Go installation. The
+account. The tool does not change permissions on your Go installation. Before
+it creates the account, a preflight follows `--go-bin` through any symlinks
+and checks that every directory it passes grants `o+x` and the final file is
+regular with `o+rx`,
+since the disposable account is neither owner nor group member. Otherwise it
+stops with `fresh-box refused: --go-bin PATH is not usable by the disposable
+account: BLOCKER is not searchable by other users (needs o+x); install Go under
+a world-readable prefix such as /usr/local/go, or pass --go-bin pointing to
+one`, naming the first blocking directory or file. The
 following command creates and later removes the named account; run it only on a
 Linux test machine where that account and its home do not exist:
 
@@ -25,9 +33,34 @@ sudo /tmp/hivemill-freshbox --user fbtest --go-bin /opt/go/bin/go --ref main
 The default repository is this project's public repository. Use `--repo` and
 `--ref` to validate a particular checkout source and revision. The installer
 runs as the disposable user, installs missing verified dependencies, then stops
-at its authentication boundary. Complete Claude login and exit Claude when
-prompted, followed by GitHub login. Each login has a 900-second deadline,
-configurable with `--login-timeout`. Interactive login output is not saved.
+at its authentication boundary. The tool then prints every interactive prompt
+and its answer before the first login, and each step label as it begins.
+Prompt, then answer, in order:
+
+1. Claude theme: Choose the text style that looks best with your terminal → any
+   theme, then Enter
+2. Claude login: Select login method → choose your account type, open the link
+   and paste the code back (if Claude starts without asking, type /login)
+3. Claude security notes: Security notes → press Enter to continue
+4. Claude folder trust: Do you trust the files in this folder? → yes, trust this
+   folder (the disposable account's home)
+5. Leave Claude: /exit → type /exit after login succeeds
+6. GitHub host: Where do you use GitHub? → GitHub.com
+7. GitHub protocol: What is your preferred protocol for Git operations on this
+   host? → HTTPS
+8. GitHub Git credentials: Authenticate Git with your GitHub credentials? → yes
+9. GitHub authentication: How would you like to authenticate GitHub CLI? → Login
+   with a web browser
+10. GitHub device code: First copy your one-time code → open
+    https://github.com/login/device and enter the one-time device code
+11. GitHub browser: Press Enter to open → press Enter; if no browser opens, open
+    https://github.com/login/device on any device yourself
+12. Login deadline: each login must finish within --login-timeout (default 900
+    seconds) → on timeout the trial stops, reports FAIL and cleans up the
+    disposable account
+
+With `--gh-token-file`, steps 6-11 are skipped. Interactive login output is not
+saved.
 
 For a short-lived GitHub token, use `--gh-token-file PATH` or
 `--gh-token-file -` for hidden terminal input. The token goes to GitHub CLI on
@@ -90,7 +123,7 @@ probe does not create GitHub work.
 
 | Legacy contract | Native implementation and evidence |
 | --- | --- |
-| Root, TTY, absent user/home/mailbox, distinct invoker, free port | `Preflight`; table-driven refusal tests. Lookup failures refuse rather than imply absence. |
+| Root, TTY, absent user/home/mailbox, distinct invoker, free port, reachable `--go-bin` | `Preflight` and `CheckGoBinary`; table-driven refusal tests. Lookup failures refuse rather than imply absence. |
 | Results outside disposable home; no owner-home scratch | Resolved path checks, exclusive results creation, fixed isolated scratch root; path/symlink tests. |
 | Useradd race, timeout, and account identity | Started-command evidence, preserved exit 9, numeric UID plus home checks before cleanup; orchestration and identity tests. |
 | Cleanup after failure, panic, closed terminal, signal | Deferred cleanup, context cancellation, SIGPIPE handling, retained startup handles; fake failure tests plus actual timed-out-login container cleanup. Authenticated signal paths still need integration evidence. |

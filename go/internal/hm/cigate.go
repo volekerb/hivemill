@@ -36,11 +36,65 @@ func (c *LocalCI) blocked(head string) bool {
 	return c != nil && c.Head == head && (c.TimedOut || c.Blocked != "")
 }
 
+// baselineFails starts LocalCI.Blocked for a head whose failing tests fail on main too (gate_cmd exit 76).
+const baselineFails = "main baseline fails the same tests"
+
+// baselineWayOut is how a baseline hold ends: main is fixed elsewhere, and the gate of this same head runs again.
+const baselineWayOut = "main fails the same tests: fix main in its own task, then gate retry once (the gate fetches the new main)"
+
+// failedTestRe finds a failing test's name in go test output; only a test name's own characters are taken.
+var failedTestRe = regexp.MustCompile(`--- FAIL: ((?:Test|Example|Fuzz)[\w/.+=-]*)`)
+
+// baselineMark starts the main run in the gate log (ci-go-baseline): failures before it are the head's.
+const baselineMark = "gate: checking failing packages on main"
+
+func failedTests(log string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, m := range failedTestRe.FindAllStringSubmatch(log, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			names = append(names, m[1])
+		}
+	}
+	return names
+}
+
+// baselineBlocked is the Blocked text of a baseline failure: it names the tests that fail on the head and on main alike
+// (at most 10), read from the scrubbed gate log.
+func baselineBlocked(log string) string {
+	names := failedTests(log)
+	if head, main, ok := strings.Cut(log, baselineMark); ok {
+		onMain := map[string]bool{}
+		for _, n := range failedTests(main) {
+			onMain[n] = true
+		}
+		names = nil
+		for _, n := range failedTests(head) {
+			if onMain[n] {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return baselineFails
+	}
+	if len(names) > 10 {
+		names = append(names[:10], fmt.Sprintf("and %d more", len(names)-10))
+	}
+	return baselineFails + ": " + strings.Join(names, ", ")
+}
+
+func (c *LocalCI) baseline() bool { return c != nil && strings.HasPrefix(c.Blocked, baselineFails) }
+
 // holdGateTimeout parks a run whose head timed out twice: one owner question with the end of the log, and no resume.
 func (r *Runner) holdGateTimeout(run *Run) {
 	why := fmt.Sprintf("the local gate timed out twice on head %.12s", run.LocalCI.Head)
 	if run.LocalCI.Blocked != "" {
 		why = fmt.Sprintf("%s on head %.12s", run.LocalCI.Blocked, run.LocalCI.Head)
+	}
+	if run.LocalCI.baseline() {
+		why += "; " + baselineWayOut
 	}
 	if run.Eval {
 		r.fail(run, why)
@@ -301,12 +355,29 @@ func keyMarker(text string) bool {
 // drift from it.
 const pushAndStop = "push and stop; the runner watches CI"
 
-// RetryGate retries only the gate after owner repair, without starting a coding session.
+// bossGateRetryMeta is the meta key of the head at which the boss last retried a task's gate on its own: once per head.
+func bossGateRetryMeta(id string) string { return "boss_gate_retry_" + id }
+
+// BossGateRetried reports whether the boss has used its own gate retry of task id at head.
+func (r *Runner) BossGateRetried(id, head string) bool {
+	return head != "" && r.Store.Meta(bossGateRetryMeta(id)) == head
+}
+
+// RetryGate retries only the gate after owner repair, without starting a coding session. The boss runs it on the
+// owner's words (OwnerWordsSHA, checked by ownerWordsGate), on the owner's plain approval of its proposal
+// (OwnerApproved), or as its own decision with --reason (owner 2026-12-09), once per head.
 func (r *Runner) RetryGate(id string) error {
-	// The boss acts here only on the owner's words, which ownerWordsGate accepted for this command (OwnerWordsSHA).
-	boss := r.OwnerWordsSHA != "" && r.Store.AgentRole(r.Env.Actor) == BossName
-	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss {
-		return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+	approved := r.OwnerApproved != nil && r.isBoss()
+	boss := !approved && r.OwnerWordsSHA != "" && r.isBoss()
+	own, reason := false, ""
+	if r.Env.Actor != "" && r.Env.Actor != "owner" && !boss && !approved {
+		if !r.isBoss() {
+			return fmt.Errorf("%w: gate retry is owner-only", ErrRefused)
+		}
+		own, reason = true, strings.TrimSpace(ScrubSecrets(r.BossReason))
+		if reason == "" {
+			return fmt.Errorf("%w: gate retry is owner-only: the boss retries a gate on its own decision only with --reason 'WHY' (the owner is told it)", ErrRefused)
+		}
 	}
 	said := ""
 	if boss {
@@ -325,7 +396,7 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: task is busy", ErrRefused)
 	}
 	defer l.Close()
-	if why := r.reservedWork(id); boss && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
+	if why := r.reservedWork(id); (boss || approved || own) && why != "" { // under the task lock, as Reserve takes it; the owner's own command may still retry
 		return fmt.Errorf("%w: %s: %s", ErrRefused, id, why)
 	}
 	run, err := r.Store.Run(id)
@@ -335,6 +406,10 @@ func (r *Runner) RetryGate(id string) error {
 	if run == nil || run.State != Held || run.LocalCI == nil || !run.LocalCI.blocked(run.LocalCI.Head) {
 		return fmt.Errorf("%w: only a held gate infrastructure or baseline failure can be retried", ErrRefused)
 	}
+	if own && r.BossGateRetried(id, run.LocalCI.Head) {
+		return fmt.Errorf("%w: %s: the boss already retried the gate at head %.12s once: another retry at this head is the owner's (propose it with `hivemill ask add --task %s --action 'gate retry %s'`, after fixing what failed)",
+			ErrRefused, id, run.LocalCI.Head, id, id)
+	}
 	pr, err := r.prView(run)
 	if err != nil {
 		return err
@@ -343,6 +418,11 @@ func (r *Runner) RetryGate(id string) error {
 		return fmt.Errorf("%w: PR must still be open at the timed-out head", ErrRefused)
 	}
 	head := run.LocalCI.Head
+	if own {
+		if err := r.Store.SetMeta(bossGateRetryMeta(id), head); err != nil {
+			return err
+		}
+	}
 	if boss { // spent before the run changes, and only while it is still the owner's latest message ("wait")
 		if r.ownerSaidID("") != said {
 			return fmt.Errorf("%w: %s: the owner typed again while the gate retry ran; read that message first", ErrRefused, id)
@@ -360,10 +440,19 @@ func (r *Runner) RetryGate(id string) error {
 		return err
 	}
 	data := map[string]any{"head": head, "by": "owner"}
-	if boss {
+	switch {
+	case boss:
 		data["by"], data["sha256"] = ownerViaBoss, r.OwnerWordsSHA
+	case approved:
+		data["by"], data["sha256"], data["ask"] = ownerViaBoss, r.OwnerWordsSHA, r.OwnerApproved.Ask
+	case own:
+		data["by"], data["reason"] = BossName, reason
 	}
 	_ = r.Log.Emit("ci_gate.owner_retry", run, Event{Data: data})
+	if own {
+		r.bossDecision(run, "gate retry", reason, fmt.Sprintf("boss retried the gate of %s at %.7s: %s", id, head, reason),
+			map[string]any{"task": id, "head": head})
+	}
 	return nil
 }
 
@@ -399,6 +488,15 @@ func GateRetryWords(task, words string) string {
 	return ""
 }
 
+// GateRetryRequest is the gate retry request at the end of owner words after a lead-in that cannot turn it around
+// (ownerRequestTail), or the words themselves.
+func GateRetryRequest(words string) string {
+	if req, ok := ownerRequestTail(words, gateRetryRe); ok {
+		return req
+	}
+	return words
+}
+
 // OwnerGateRetryWords says why the owner's latest message does not ask to retry the gate of task ("" = it does), and
 // gives the id of that message, to spend once. The boss's quote is a part of the message, so the message itself must
 // ask for this retry: a "retry T-1" cut out of "don't retry T-1" asks for nothing.
@@ -420,7 +518,11 @@ func (r *Runner) OwnerGateRetryWords(task string) (said, why string) {
 	case utf8.RuneCountInString(last.Text) >= ownerSaidMax:
 		return "", "the message is too long to be read whole"
 	}
-	if why := GateRetryWords(task, last.Text); why != "" {
+	req, ok := ownerRequestTail(last.Text, gateRetryRe) // a lead-in that cannot turn it around may come first
+	if !ok {
+		req = last.Text // the whole message is checked, and refused with the reason why
+	}
+	if why := GateRetryWords(task, req); why != "" {
 		return "", "in the owner's whole message " + why
 	}
 	return last.TS + " " + last.SHA256, ""
@@ -430,7 +532,7 @@ func (r *Runner) OwnerGateRetryWords(task string) (said, why string) {
 func (r *Runner) ownerGateRetry(task string) (string, error) {
 	said, why := r.OwnerGateRetryWords(task)
 	if why != "" {
-		return "", fmt.Errorf("%w: gate retry %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that", ErrRefused, task, why, task)
+		return "", fmt.Errorf("%w: gate retry %s: %s: ask the owner to say it explicitly (for example \"gate retry %s\"), then quote that; or propose it (`hivemill ask add --action '...'`) and record the owner's plain answer", ErrRefused, task, why, task)
 	}
 	return said, nil
 }
