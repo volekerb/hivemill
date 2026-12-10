@@ -142,43 +142,22 @@ func investigationTiming(v *Investigation, steps []InvestigationStep, now time.T
 			return
 		}
 	}
-	from, to := ts[0], ts[len(ts)-1]
-	stage := ""
-	for _, s := range steps {
-		stage = stageAfter(s.TraceStep, stage)
+	trace := make([]TraceStep, len(steps))
+	for i, s := range steps {
+		trace[i] = s.TraceStep
 	}
-	if stage != "" {
-		to = now
-	}
+	// Dispatch/resume are attempt boundaries even when the phase stays Build.
+	walk := stageSpans(trace, ts, "", now, func(st TraceStep) bool {
+		return st.Kind == "task.dispatched" || promptKind(st) == "resume"
+	})
+	intervals := walk.Spans
+	from, to := ts[0], walk.End // a stage still open runs to now
 	v.Start = from.Format(time.RFC3339)
 	v.End = to.Format(time.RFC3339)
 	total := to.Sub(from).Seconds()
 	if total <= 0 {
 		v.TimingNote = "Not enough elapsed time to draw stage intervals."
 		return
-	}
-	type interval struct {
-		start, end time.Time
-		stage      string
-		step       int
-	}
-	intervals := []interval{}
-	stage = ""
-	began := from
-	at := 0
-	for i, s := range steps {
-		next := stageAfter(s.TraceStep, stage)
-		// Dispatch/resume are attempt boundaries even when the phase stays Build.
-		boundary := s.Kind == "task.dispatched" || promptKind(s.TraceStep) == "resume"
-		if next != stage || boundary {
-			if stage != "" && ts[i].After(began) {
-				intervals = append(intervals, interval{began, ts[i], stage, at})
-			}
-			stage, began, at = next, ts[i], i
-		}
-	}
-	if stage != "" && to.After(began) {
-		intervals = append(intervals, interval{began, to, stage, at})
 	}
 	v.TimingNote = "Stage residence from recorded transitions. CI includes waiting and repairs; these are not agent execution spans."
 	if len(intervals) > 120 {
