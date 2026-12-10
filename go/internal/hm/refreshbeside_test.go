@@ -265,6 +265,37 @@ func TestMergeBesideRefreshHeldOnStrictBase(t *testing.T) {
 	}
 }
 
+// The owner's "follow GitHub" rule: a strict flag with no required status checks is not enforced, so a PR behind main
+// that shares no file with what main changed merges without a refresh, also beside another run's refresh; with required
+// checks it stays strict and the PR waits to refresh as before.
+func TestBehindMergesWhenStrictIsNotEnforced(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		protection string
+		merges     bool
+	}{{"no-required-checks", true}, {"true", false}} {
+		t.Run(tc.protection, func(t *testing.T) {
+			f := newBesideFixture(t, map[string]string{"a.txt": "a refreshed\n"}, map[string]string{"c.txt": "c\n"})
+			gh := f.r.Tools.GH
+			f.r.Tools.GH = func(in string, args ...string) (int, string, string) {
+				if args[0] == "api" && strings.HasSuffix(args[1], "/protection") {
+					return 0, tc.protection, ""
+				}
+				return gh(in, args...)
+			}
+			f.mainCommit(t, "d.txt", "d\n") // S is behind main now, with no shared file
+			S := f.runs[1]
+			f.merge1(t, S)
+			if tc.merges && (S.State != Merged || S.Refreshes != 0 || f.branchHead(t, S) != f.heads[1]) {
+				t.Fatalf("state %s, refreshes %d, hold %q: a behind PR needed a refresh under an unenforced strict flag", S.State, S.Refreshes, S.MergeHold)
+			}
+			if !tc.merges && (len(f.merge) != 0 || S.MergeHold != "hold: waiting for T-0001 to merge (one refresh at a time per repo)") {
+				t.Fatalf("enforced strict: merged %v, hold %q", f.merge, S.MergeHold)
+			}
+		})
+	}
+}
+
 func TestMergeBesideRefreshUnknownFilesHeld(t *testing.T) {
 	t.Parallel()
 	f := newBesideFixture(t, map[string]string{"a.txt": "a refreshed\n"}, map[string]string{"c.txt": "c\n"})

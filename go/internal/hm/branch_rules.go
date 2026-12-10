@@ -9,6 +9,10 @@ import (
 
 // A non-strict classic rule alone says nothing about organization/repository
 // rulesets. Both observations must permit avoiding a base refresh.
+//
+// A classic rule is strict only as GitHub enforces it: "require branches to be up to date" with required status checks
+// on (REST: required_status_checks present with strict true). The strict flag of a rule that requires no status checks
+// is not enforced, so it does not force a refresh (owner 2026-12-10: follow GitHub). An unreadable rule is strict.
 func (r *Runner) protectionNotStrict(repo, base string) bool {
 	if !slugRe.MatchString(repo) || base == "" {
 		return false
@@ -19,9 +23,10 @@ func (r *Runner) protectionNotStrict(repo, base string) bool {
 			return false
 		}
 	} else {
-		rc, out, errs := r.Tools.GH("", "api", "repos/"+repo+"/branches/"+url.PathEscape(base)+"/protection", "--jq", ".required_status_checks.strict")
+		rc, out, errs := r.Tools.GH("", "api", "repos/"+repo+"/branches/"+url.PathEscape(base)+"/protection", "--jq",
+			`if has("required_status_checks") and .required_status_checks != null then (.required_status_checks.strict|tostring) else "no-required-checks" end`)
 		absent := rc != 0 && strings.Contains(errs, "Branch not protected") && strings.Contains(errs, "HTTP 404")
-		if !absent && (rc != 0 || strings.TrimSpace(out) != "false") {
+		if v := strings.TrimSpace(out); !absent && (rc != 0 || (v != "false" && v != "no-required-checks")) {
 			return false
 		}
 	}
