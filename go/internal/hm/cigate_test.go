@@ -27,6 +27,7 @@ type localCIFake struct {
 	prHead   string   // the PR's head on GitHub
 	checks   string   // statusCheckRollup of the PR
 	gateRC   int      // gate_cmd exit code
+	gateOut  string   // gate_cmd output, when set
 	gateAt   []string // HEAD of the directory of each gate_cmd run
 	gh       []string
 	comments []string
@@ -73,7 +74,7 @@ func newLocalCIFake(t *testing.T, ciGate, gateCmd string) *localCIFake {
 				at = f.gateHead
 			}
 			f.gateAt = append(f.gateAt, at)
-			return f.gateRC, "building\nzz-gate-output-line\n"
+			return f.gateRC, or(f.gateOut, "building\nzz-gate-output-line\n")
 		}
 		return 0, ""
 	}
@@ -337,6 +338,95 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 				t.Fatalf("infrastructure reached coder/judge/merge: %+v", f.run)
 			}
 		})
+	}
+}
+
+// TestBaselineHoldTextNamesWayOut: a head held because main fails the same tests tells the owner the way out (fix main,
+// then gate retry once) in its hold reason and its filed question, and names the failing tests.
+func TestBaselineHoldTextNamesWayOut(t *testing.T) {
+	f := newLocalCIFake(t, "none", "gate")
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	f.gateRC = 76
+	f.gateOut = "--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestOther/sub (0.00s)\n" + baselineMark + " 0123456789ab\n" +
+		"--- FAIL: TestMainBroken (0.01s)\n--- FAIL: TestOther/sub (0.00s)\n--- FAIL: TestOnlyOnMain (0.00s)\n" +
+		"gate: same named tests fail on main; no coder repair round\n"
+	f.r.gated(f.run)
+	if f.run.State != Held {
+		t.Fatalf("not held: %+v", f.run)
+	}
+	way := "main fails the same tests: fix main in its own task, then gate retry once (the gate fetches the new main)"
+	for _, name := range []string{"TestMainBroken", "TestOther/sub", way} {
+		if !strings.Contains(f.run.MergeHold, name) {
+			t.Errorf("hold reason %q lacks %q", f.run.MergeHold, name)
+		}
+	}
+	if strings.Contains(f.run.MergeHold, "TestOnlyOnMain") {
+		t.Errorf("hold reason names a test the head passes: %q", f.run.MergeHold)
+	}
+	if strings.Count(f.run.MergeHold, "TestMainBroken") != 1 {
+		t.Errorf("hold reason repeats a test name: %q", f.run.MergeHold)
+	}
+	asks, err := f.s.Asks("open")
+	if err != nil || len(asks) != 1 {
+		t.Fatalf("asks %+v %v", asks, err)
+	}
+	q := asks[0].Question
+	for _, name := range []string{"TestMainBroken", way, "hivemill gate retry"} {
+		if !strings.Contains(q, name) {
+			t.Errorf("question %q lacks %q", q, name)
+		}
+	}
+	if strings.Contains(q, "Repair the gate infrastructure") {
+		t.Errorf("baseline question asks for an infrastructure repair: %q", q)
+	}
+	// a log without test names still reads as a baseline failure
+	if got := baselineBlocked("no test names here"); got != baselineFails {
+		t.Errorf("baseline without names: %q", got)
+	}
+	if got := baselineBlocked("--- FAIL: ghp_notatest\n"); got != baselineFails {
+		t.Errorf("a non-test name reached the hold: %q", got)
+	}
+	// a log the public-text guard withholds names no test in the hold either
+	p := newLocalCIFake(t, "none", "gate")
+	terms := filepath.Join(t.TempDir(), "terms.txt")
+	if err := os.WriteFile(terms, []byte("zz-example-term\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.factoryCfg(t, "scrub_terms_file", terms)
+	if err := p.s.PutRun(p.run); err != nil {
+		t.Fatal(err)
+	}
+	p.gateRC = 76
+	p.gateOut = "--- FAIL: TestDial/zz-example-term (0.01s)\n" + baselineMark + " 0123456789ab\n--- FAIL: TestDial/zz-example-term (0.01s)\n"
+	p.r.gated(p.run)
+	if !p.run.LocalCI.Private || p.run.State != Held || strings.Contains(p.run.MergeHold, "TestDial") || !strings.Contains(p.run.MergeHold, way) {
+		t.Errorf("private log: private %v, hold %q", p.run.LocalCI.Private, p.run.MergeHold)
+	}
+}
+
+// TestBaselineHoldGateRetryAllowed: gate retry accepts a held baseline failure; an ordinary gate failure stays refused.
+func TestBaselineHoldGateRetryAllowed(t *testing.T) {
+	f, _ := jobFake(t)
+	f.r.Env.Actor = ""
+	f.run.State, f.run.LocalCI = Held, &LocalCI{Head: headA, RC: 1}
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); !errors.Is(err, ErrRefused) {
+		t.Fatalf("ordinary gate failure retried: %v", err)
+	}
+	f.run.LocalCI = &LocalCI{Head: headA, RC: 76, Blocked: baselineBlocked("--- FAIL: TestMainBroken (0.01s)\n")}
+	if err := f.s.PutRun(f.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.RetryGate(f.run.Task); err != nil {
+		t.Fatalf("baseline hold refused: %v", err)
+	}
+	run, err := f.s.Run(f.run.Task)
+	if err != nil || run.State != Gated || run.LocalCI != nil {
+		t.Fatalf("retry: %+v %v", run, err)
 	}
 }
 
