@@ -329,9 +329,12 @@ func TestBuildBehindAlertStaleFetch(t *testing.T) {
 		t.Fatalf("fresh fetch alerted: %+v", a)
 	}
 	_ = os.Chtimes(fetchHead, now.Add(-50*time.Hour), now.Add(-50*time.Hour))
-	a := buildAlert(f.r.OwnerChecks(now.Add(time.Second)))
-	if a == nil || !strings.Contains(a.Text, "this home last fetched origin/main 50h0m0s ago (update_behind_hours 24)") {
-		t.Fatalf("stale fetch: %+v", a)
+	// a stale fetch is a health line, never an alert: nothing runs update on a schedule to clear it
+	if a := buildAlert(f.r.OwnerChecks(now.Add(time.Second))); a != nil {
+		t.Fatalf("stale fetch alerted: %+v", a)
+	}
+	if l := strings.Join(f.r.HealthBuildLines(now.Add(time.Second)), "\n"); !strings.Contains(l, "build: this home last fetched origin/main 50h0m0s ago (update_behind_hours 24)") {
+		t.Fatalf("stale fetch line:\n%s", l)
 	}
 	// build.json from an update, then another binary put in place: the binary's commit counts, restart pending or not
 	if c := installedCommit(BuildRecord{Installed: bbW1, PendingRestart: true}, true, bbSelf[:12]); c != bbSelf[:12] {
@@ -339,12 +342,17 @@ func TestBuildBehindAlertStaleFetch(t *testing.T) {
 	}
 	// a machine whose hivemill --version prints no commit, or a modified build, does not run its build.json's commit
 	f.machines(t)
+	step := 0
 	for ver, why := range map[string]string{"": "printed no commit", "hivemill dev (git " + bbW1[:12] + ") modified": "modified build"} {
 		f.ssh["w1"] = `{"installed":"` + bbW1 + `"}` + "\n---hivemill-version---\n" + ver
 		for _, b := range f.r.MachineBuilds(now) {
-			if b.Machine == "w1" && (b.Commit != "" || b.Behind != -1 || !strings.Contains(b.Err, why) || b.Unread) {
+			if b.Machine == "w1" && (b.Commit != "" || b.Behind != -1 || !strings.Contains(b.Err, why) || !b.Broken) {
 				t.Errorf("w1 with --version %q: %+v", ver, b)
 			}
+		}
+		step++ // a new time: the build states are memoized per check time
+		if a := buildAlert(f.r.OwnerChecks(now.Add(time.Duration(step) * time.Minute))); a == nil || !strings.Contains(a.Ref, "machine w1 at none") || !strings.Contains(a.Text, "machine Studio: ") || !strings.Contains(a.Text, why) {
+			t.Errorf("broken w1 not alerted: %+v", a)
 		}
 	}
 	// held entries: only a runner that cannot be read now, matched by machine name, never by a shared label

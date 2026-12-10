@@ -31,6 +31,7 @@ type BuildState struct {
 	Oldest    time.Duration
 	Err       string // why Behind is unknown
 	Down      bool   // a peer that did not answer: kept for the alert, not printed
+	Broken    bool   // a machine whose hivemill printed no commit or is a modified build: alerted, not compared
 	Unread    bool   // its build could not be read now (ssh failed, peer down), as against read and not comparable
 	URL       string // a peer's address
 	Machine   string // a session machine's name
@@ -198,9 +199,9 @@ func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 		v := versionCommit(ver)
 		switch v {
 		case versionModified:
-			b.Err = "its hivemill is a modified build"
+			b.Err, b.Broken = "its hivemill is a modified build", true
 		case versionMissing:
-			b.Err = "its hivemill --version printed no commit"
+			b.Err, b.Broken = "its hivemill --version printed no commit", true
 		}
 		b.Commit = oneLineText(installedCommit(record, has, v), 64)
 		r.fill(&b, now)
@@ -335,6 +336,9 @@ func (r *Runner) HealthBuildLines(now time.Time) []string {
 		}
 		out = append(out, b.Line())
 	}
+	if s := r.staleFetch(now); s != "" {
+		out = append(out, "build: "+s)
+	}
 	return out
 }
 
@@ -370,7 +374,8 @@ func (r *Runner) behindLimit(b BuildState) string {
 // buildBehindCheck is the build_behind owner check over this runner, its clone-mode machines and reachable peers.
 func (r *Runner) buildBehindCheck(now time.Time) *OwnerAlert {
 	_, open := r.openBuildRef()
-	return r.buildBehindAlert(r.BuildStates(now), r.staleFetch(now), open)
+	// a stale fetch is a health line, not an alert: nothing runs update on a schedule, so it would never clear
+	return r.buildBehindAlert(r.BuildStates(now), "", open)
 }
 
 const buildRefPrefix = "build behind main: "
@@ -436,6 +441,11 @@ func (r *Runner) buildBehindAlert(all []BuildState, stale string, open []string)
 			if b.Kind == "peer" {
 				dev = append(dev, b.Label)
 			}
+			continue
+		}
+		if b.Broken {
+			refs = append(refs, fmt.Sprintf("%s %s at none", b.Kind, b.key()))
+			lines = append(lines, fmt.Sprintf("  %s %s: %s; %s", b.Kind, b.Label, b.Err, buildStep(b)))
 			continue
 		}
 		if b.Behind < 0 {
