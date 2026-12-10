@@ -1037,8 +1037,9 @@ func (r *Runner) cleanGoCaches(ctx context.Context, spec MachineSpec, gate func(
 		}
 		if !idle && over {
 			freed, err := goCacheTrim(ctx, dir, before, limit*8/10, now, rep.DryRun)
-			if err != nil {
-				rep.Errors = append(rep.Errors, "trim of "+dir+": "+err.Error())
+			if err != nil { // one entry that cannot go keeps the rest of the clean a success
+				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanGoCache, Path: dir, Reason: "an entry cannot be removed: " +
+					err.Error()})
 			}
 			if freed > 0 {
 				rep.Removed = append(rep.Removed, CleanItem{Kind: cleanGoCache, Path: dir, Bytes: freed})

@@ -893,3 +893,25 @@ func TestCleanTmpPreservesGitWorkAndCancelledScan(t *testing.T) {
 		t.Fatal("unreadable tree allowed cleanup")
 	}
 }
+
+func TestCleanGoCacheTrimKeepsAnUnremovableEntry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes entries of a read-only directory")
+	}
+	f := newCleanFix(t)
+	dir, ents := zzTrimCache(t, f.r)
+	sub := filepath.Dir(ents[0])
+	if err := os.Chmod(sub, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+	rep := f.cleanAt(t, false, zzCacheNow) // fails on any entry of rep.Errors
+	if !exists(ents[0]) || exists(ents[1]) || exists(ents[2]) {
+		t.Errorf("want only the unremovable oldest entry left of the old ones: %v", ents[:3])
+	}
+	if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
+		return x.Path == dir && strings.Contains(x.Reason, "an entry cannot be removed")
+	}) {
+		t.Errorf("no keep line for the unremovable entry: %+v", rep.Kept)
+	}
+}
