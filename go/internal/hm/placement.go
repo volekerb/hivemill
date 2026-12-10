@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"factory/go/internal/gate"
+	"factory/go/internal/shlex"
 )
 
 // Session placement: a task session may run on another hc machine (session_machines). A worker machine shares the
@@ -55,13 +57,14 @@ type Probe struct {
 	Home, OS, Marker, Coordinator string
 	MemMB                         int // -1 = unreadable
 	Load                          Load
-	DiskPct                       int // used share of the disk of the user home, -1 = unreadable
-	SwapMB                        int // swap in use, -1 = unreadable
+	DiskPct                       int   // used share of the disk of the user home, -1 = unreadable
+	DiskFreeKB                    int64 // available KiB on the disk of the user home, -1 = unreadable
+	SwapMB                        int   // swap in use, -1 = unreadable
 }
 
 // ParseProbe reads the output of probeScript.
 func ParseProbe(out string) Probe {
-	p := Probe{MemMB: -1, DiskPct: -1, SwapMB: -1}
+	p := Probe{MemMB: -1, DiskPct: -1, DiskFreeKB: -1, SwapMB: -1}
 	head, mem, _ := strings.Cut(out, "---mem\n")
 	avg, cpus, swap := "", 0, ""
 	for _, line := range strings.Split(head, "\n") {
@@ -85,10 +88,17 @@ func ParseProbe(out string) Probe {
 			cpus, _ = strconv.Atoi(v)
 		case "swap":
 			swap = v
-		case "disk": // the data line of df -P: its capacity column is the one that ends in %
-			for _, f := range strings.Fields(v) {
+		case "disk": // the data line of df -Pk: its capacity column is the one that ends in %, after the available KiB
+			fs := strings.Fields(v)
+			for i, f := range fs {
 				if n, err := strconv.Atoi(strings.TrimSuffix(f, "%")); err == nil && strings.HasSuffix(f, "%") {
 					p.DiskPct = n
+					if i >= 3 { // a filesystem of no size (an automount map) has no free space to read
+						total, terr := strconv.ParseInt(fs[i-3], 10, 64)
+						if kb, err := strconv.ParseInt(fs[i-1], 10, 64); terr == nil && total > 0 && err == nil && kb >= 0 {
+							p.DiskFreeKB = kb
+						}
+					}
 					break
 				}
 			}
@@ -412,4 +422,103 @@ func machineLabel(m string) string {
 		return localMachine
 	}
 	return m
+}
+
+// machineReapScript ends, on a session machine, the processes whose cwd is in the clone ($wt) and whose run marker names
+// the task with a round up to the run's. SIGKILL goes only to a process the first scan found: one that appears during
+// the grace may belong to a new attempt in the same clone. It prints the pids it signalled. Without /proc it fails.
+const machineReapScript = `[ -d /proc/self ] || { echo 'no /proc here: processes not reaped' >&2; exit 3; }
+wt=$(cd "$wt" 2>/dev/null && pwd -P || printf %s "$wt")
+scan() {
+  for d in /proc/[0-9]*; do
+    case "$(readlink "$d/cwd" 2>/dev/null)" in "$wt"|"$wt (deleted)"|"$wt"/*) ;; *) continue ;; esac
+    n=$(cat "$d/environ" 2>/dev/null | tr '\000' '\n' | sed -n "s|^$var=$task/\([0-9][0-9]*\)\$|\1|p" | head -n 1)
+    if [ -n "$n" ] && [ "$n" -le "$round" ]; then echo "${d#/proc/}"; fi
+  done
+}
+found=$(scan | tr '\n' ' ')
+[ -n "$found" ] || exit 0
+kill -TERM $found 2>/dev/null
+echo $found
+end=$(($(date +%s)+grace))
+while [ "$(date +%s)" -le "$end" ] && [ -n "$(scan)" ]; do sleep 1; done
+rc=0
+for p in $(scan); do
+  case " $found " in *" $p "*) kill -KILL "$p" || rc=4 ;; esac
+done
+exit $rc`
+
+// machineReapLimit bounds one remote reap, and for a new attempt also its wait for a reap in flight: hc exec would end
+// it after 60 s unasked, and RealTools after 90 s.
+const machineReapLimit = 80 * time.Second
+
+// machineExt: <task>.groups.machine says that a session machine still has to be reaped for the task. launchTask writes
+// it, so reapEnded finds a run whose reap never ran or died with its process.
+const machineExt = ".machine"
+
+// reapOnMachine is reapRun's part for a run whose session was on a session machine: the process table here does not
+// show its processes. It is best effort: a reap that ran and failed is logged, is not retried and refuses nothing. One
+// reap of a task runs at a time, across processes; it reports false when another one holds the task, after a new
+// attempt waited reapWaitMax for it, so an old reap never takes the new attempt's processes.
+func (r *Runner) reapOnMachine(run *Run, why string) bool {
+	pending := r.procFile(run.Task) + machineExt
+	if !path.IsAbs(run.Worktree) || path.Clean(run.Worktree) == "/" {
+		_ = os.Remove(pending)
+		return true // without a clone of its own the cwd match would take any process
+	}
+	if os.MkdirAll(r.procDir(), 0o700) != nil {
+		return false
+	}
+	attempt, start := why == reapNewAttempt, time.Now()
+	unlock, locked := lockReap(r.procDir(), run.Task+machineExt)
+	for ; !locked; unlock, locked = lockReap(r.procDir(), run.Task+machineExt) {
+		if !attempt || time.Since(start) > reapWaitMax {
+			return false
+		}
+		time.Sleep(reapPoll)
+	}
+	_ = touchGroups(pending)
+	limit := machineReapLimit - time.Since(start)                  // a new attempt holds the dispatch lock
+	grace := min(max(0, cfgInt(r.Store, "proc_reap_grace_s")), 30) // leaves room for the scans in machineReapLimit
+	script := fmt.Sprintf("wt=%s var=%s task=%s round=%d grace=%d\n", shlex.Quote(path.Clean(run.Worktree)), runMarkerVar,
+		shlex.Quote(run.Task), run.Round, grace) + machineReapScript
+	cp := *run // the background reap must not read a Run the pass goes on changing
+	reap := func() {
+		var rc int
+		var out, errs string
+		if cp.cloned() {
+			rc, out, errs = r.rsh(cp.Machine, "", limit, script)
+		} else {
+			rc, out, errs = r.Tools.HC("exec", "--on", cp.Machine, "--timeout", strconv.Itoa(int(limit.Seconds())),
+				"sh", "-c", script)
+		}
+		data := map[string]any{"machine": cp.Machine, "why": why, "grace_s": grace}
+		var pids []int
+		for _, f := range strings.Fields(out) {
+			if pid, err := strconv.Atoi(f); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+		if len(pids) > 0 {
+			data["pids"] = pids
+		}
+		if rc != 0 {
+			data["errors"] = []string{fmt.Sprintf("exit %d: %s", rc, firstLine(errs+out))}
+		}
+		if len(pids) > 0 || rc != 0 {
+			_ = r.Log.Emit("run.reaped", &cp, Event{Data: data})
+		}
+	}
+	finish := func() {
+		defer unlock()
+		reap()
+		_ = os.Remove(pending)
+	}
+	if r.inDaemon && !attempt {
+		r.reapWG.Add(1)
+		go func() { defer r.reapWG.Done(); finish() }()
+		return true
+	}
+	finish()
+	return true
 }
