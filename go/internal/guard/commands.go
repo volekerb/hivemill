@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -946,7 +948,7 @@ func (a *Analyzer) cmd(words []string, depth int, piped, inLoose bool, hstrs, en
 		if err := a.kill(rest); err != nil {
 			return err
 		}
-	case strings.Contains(w, "/") && !inLoose:
+	case strings.Contains(w, "/") && !inLoose && !a.isPathBuildWrapper(w, name):
 		if err := a.execPath(w, depth); err != nil {
 			return err
 		}
@@ -1148,7 +1150,10 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 			if IsClaude(v) {
 				return &ClaudeBlock{Msg: "claude assigned as a command (alias/env)"}
 			}
-			if v != "" {
+			// env NAME="$1" cmd (T-2280 reading of a file-name positional): before the command word of a wrapper whose
+			// options are known, the value is data handed to the command, not a command line
+			envPositional := argsFrom >= 0 && k < argsFrom && positionalOnly(v)
+			if v != "" && !envPositional {
 				// the value may be a whole command line (alias c="claude -p", alias c="ls;claude",
 				// alias c='"claude"'): judge it like a top-level command, quotes and backslashes removed
 				if err := a.script(v, depth+1); err != nil {
@@ -1157,7 +1162,7 @@ func (a *Analyzer) loose(rest []string, depth int, envAssigns []string, stdin *s
 				whole = false
 			}
 		}
-		if whole && hasSpace(rest[k]) {
+		if whole && hasSpace(rest[k]) { // (an env positional assignment has no blank: positionalOnly)
 			if err := a.script(rest[k], depth+1); err != nil {
 				return err
 			}
@@ -1368,6 +1373,7 @@ func (a *Analyzer) xargs(rest []string) error {
 // shell is a port of Analyzer.shell.
 func (a *Analyzer) shell(rest []string, depth int, piped bool, hstrs []string) error {
 	i := 0
+	noexec := false // -n: read the script and check its syntax, run nothing
 loop:
 	for i < len(rest) {
 		x := rest[i]
@@ -1381,6 +1387,9 @@ loop:
 					return blockf("shell -c without a payload: content cannot be inspected")
 				}
 				return a.script(rest[i+1], depth+1)
+			}
+			if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "n") && !strings.ContainsAny(x[1:], "oO") {
+				noexec = true
 			}
 			if x == "-o" || x == "-O" || x == "--rcfile" || x == "--init-file" {
 				i++
@@ -1400,6 +1409,9 @@ loop:
 		if i == 0 && a.installDryRun(rest, a.shellAssigns) { // T-0331: the one unparsed script
 			return nil
 		}
+		if noexec && a.syntaxCheckOnly(rest[:i], rest[i]) {
+			return nil
+		}
 		return a.file(rest[i], depth)
 	case len(hstrs) > 0:
 		return nil
@@ -1407,6 +1419,35 @@ loop:
 		return blockf("shell reading a pipe: content cannot be inspected")
 	}
 	return nil
+}
+
+// syntaxCheckOnly reports whether `sh -n <file>` (flags before the file, none of them +n or an option that could
+// turn noexec off again) only syntax-checks a plain regular file inside the working directory: the shell parses it
+// and runs nothing, so its contents need no inspection. A dynamic path, a file outside the working directory or
+// anything but a regular file is read like any script.
+func (a *Analyzer) syntaxCheckOnly(flags []string, path string) bool {
+	for _, f := range flags {
+		if strings.HasPrefix(f, "+") || f == "-o" || f == "-O" || (strings.HasPrefix(f, "--") && f != "--") {
+			return false
+		}
+	}
+	if IsDynamic(path, true) || strings.HasPrefix(path, "+") || strings.HasPrefix(path, "-") {
+		return false
+	}
+	p := expandUser(path)
+	if !strings.HasPrefix(p, "/") {
+		p = pyJoin(a.Cwd, p)
+	}
+	rp, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	cwd, err := filepath.EvalSymlinks(a.Cwd)
+	if err != nil || !pathWithin(rp, cwd) {
+		return false
+	}
+	st, err := os.Stat(rp)
+	return err == nil && st.Mode().IsRegular()
 }
 
 // read is a port of Analyzer.read: the text of a script file (universal newlines, undecodable bytes replaced).
@@ -1437,6 +1478,40 @@ func (a *Analyzer) file(path string, depth int) error {
 		return err
 	}
 	return a.script(text, depth+1)
+}
+
+// isPathBuildWrapper reports whether w, a command word with a slash, names the very file the bare word `heavy`
+// resolves to on the hook's PATH: the build-slot wrapper (T-2328) spelled by its path. The bare spelling is already
+// trusted by name and only the command it runs is judged; the same file by path must not be read as a script, whose
+// `kill -0 "$pid"` slot probe and `"$@"` would be refused. Any other file named heavy, one inside the working
+// directory, or a PATH with no heavy on it, is read like any script. The command the wrapper runs stays judged by
+// the wrapper handling in command().
+func (a *Analyzer) isPathBuildWrapper(w, name string) bool {
+	if name != "heavy" || IsDynamic(w, true) {
+		return false
+	}
+	onPath, err := exec.LookPath("heavy")
+	if err != nil {
+		return false
+	}
+	p := expandUser(w)
+	if !strings.HasPrefix(p, "/") {
+		p = pyJoin(a.Cwd, p)
+	}
+	rp, err1 := filepath.EvalSymlinks(p)
+	rw, err2 := filepath.EvalSymlinks(onPath)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if cwd, err := filepath.EvalSymlinks(a.Cwd); err == nil && pathWithin(rp, cwd) {
+		return false
+	}
+	return rp == rw
+}
+
+// pathWithin reports whether p is dir or below it.
+func pathWithin(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // execPath is a port of Analyzer.exec_path: a path run as a command whose first line is a sh-family shebang is read.
