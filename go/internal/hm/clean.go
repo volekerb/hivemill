@@ -87,6 +87,8 @@ type CleanReport struct {
 	Absent  []string // attic call: worktree names that are not on the machine
 	Disks   []MachineDisk
 	Tmp     []TmpUse // the temp filesystems
+	// TmpSessions are the largest session directories of the Claude session temp folder, with their largest children.
+	TmpSessions []TmpSession `json:",omitempty"`
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
 	// Usage is the full measure of each machine: in a dry run of every machine, otherwise of those above diskWarnPct.
@@ -177,6 +179,9 @@ func (c *CleanReport) Print(w io.Writer) {
 	}
 	for _, u := range c.Tmp {
 		fmt.Fprintln(w, u)
+	}
+	for _, s := range c.TmpSessions {
+		s.lines(w)
 	}
 	if c.FreeGB >= 0 {
 		fmt.Fprintf(w, "disk pressure: %t (%d GB free at the start)\n", c.DiskPressure, c.FreeGB)
@@ -1974,6 +1979,8 @@ func (r *Runner) cleanHere(ctx context.Context, spec MachineSpec, gate func() st
 	r.cleanGoCaches(ctx, spec, gate, rep, now)
 	r.cleanTmpLeftovers(ctx, rep, now)
 	r.cleanTmpPressure(ctx, spec.TmpPressure, rep, now)
+	r.cleanTmpSizeTrim(ctx, spec, rep, now)
+	r.reportTmpSessions(ctx, rep)
 	rep.Tmp = append(rep.Tmp, r.tmpUse()...)
 	if GOOS == "darwin" {
 		r.cleanDerivedData(ctx, spec, rep)
@@ -3071,6 +3078,10 @@ func (c *CleanReport) merge(machine string, got *CleanReport) {
 	for _, u := range got.Tmp {
 		u.Machine = machine
 		c.Tmp = append(c.Tmp, u)
+	}
+	for _, s := range got.TmpSessions {
+		s.Machine = machine
+		c.TmpSessions = append(c.TmpSessions, s)
 	}
 	if u := got.Usage[""]; u != nil {
 		c.usage(machine, u)
