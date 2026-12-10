@@ -778,6 +778,9 @@ func (r *Runner) resume(run *Run, text string) { r.resumeAs(run, "resume", text)
 
 // resumeAs is resume with the kind a prompt to the warm session is recorded under (a relaunch records its own).
 func (r *Runner) resumeAs(run *Run, kind, text string) {
+	if r.mergedNoRound(run) {
+		return
+	}
 	// The last round's findings describe an older head: keep them as findings-rN.json, so the new round's mid-work stops
 	// are deferred until the session writes fresh findings.
 	if run.Worktree != "" {
@@ -817,6 +820,26 @@ func (r *Runner) resumeAs(run *Run, kind, text string) {
 		r.recordPrompt(run, "task", kind, text)
 	}
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-resume", truncate(text, 300))
+}
+
+// mergedNoRound ends a run whose PR is MERGED as done, the way a runner merge does, and reports whether it did: no new
+// round starts on work that is already on main. An unreadable PR or a PR in another state starts the round as before.
+func (r *Runner) mergedNoRound(run *Run) bool {
+	if run.PRURL == "" || run.Eval {
+		return false
+	}
+	pr, err := r.prView(run)
+	if err != nil || pr.State != "MERGED" || run.Worktree == "" {
+		return false
+	}
+	// a local head the PR does not hold is not on main: it needs its round (an unreadable head ends nothing)
+	if rc, head, _ := r.at(run).git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || strings.TrimSpace(head) != pr.HeadRefOid {
+		return false
+	}
+	run.Unattended = false
+	_ = r.Log.Emit("run.reconciled", run, Event{Data: map[string]any{"repaired": []string{"PR merged before a new round"}}})
+	r.finish(run, pr)
+	return true // an unsaved merge leaves the run as it was with a hold: the next pass reconciles it, no round starts
 }
 
 func truncate(s string, n int) string {
