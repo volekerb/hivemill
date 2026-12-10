@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- After the runner refreshes a judged run itself, it re-runs the project's required checks on the refreshed head (only when that head merely merges the base in) instead of holding the run for the owner over missing records; a failing re-run still holds.
 - A judge that gives no valid verdict (malformed output twice in one session) is replaced by a fresh judge on the same head once, without a REJECT round; only a second invalid verdict at that head fails the task. Before, one malformed judge output failed work whose gate and CI had passed.
 - An owner or boss approval of a held run now carries over a refresh that only merged main when main also changed a file the PR touches: the own-diff compare ignores blob ids and hunk positions, which only name main's side, and still keeps every added, removed and context line. Before, such refreshes asked again each time until the refresh limit handed the PR to the owner.
 - A red main no longer refreshes the runs waiting on it: a behind run is held first, so a red main costs no refresh, CI run or refresh-limit step. While main CI holds main red, a main that moved without a runner merge (a direct push) is tested again at its new head, and any gate job (a PR head or main) that exits 75 (it could not test) runs once more at the same head before it counts. On 2026-12-08 single exit-75 results kept main red for 25 h and held T-2385 and T-2387 for the owner for 23 h each.
