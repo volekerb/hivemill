@@ -550,6 +550,9 @@ func TestMainCIKeepsFullStepLogNotSummary(t *testing.T) {
 	if f.gateDir != "" || len(f.r.ciJobs()) != 0 {
 		t.Fatal("worktree or job still there")
 	}
+	if _, err := os.Stat(filepath.Join(dir, "reports", stepLogsName)); err == nil {
+		t.Fatal("the unscrubbed step log was left beside the scrubbed copy")
+	}
 	if g, _ := os.ReadFile(filepath.Join(dir, "gate-cmd.log")); strings.Contains(string(g), "TestOnlyInStepLog") {
 		t.Fatal("the name is in the summary: the test proves nothing")
 	}

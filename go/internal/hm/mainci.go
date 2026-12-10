@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"factory/go/internal/shlex"
 )
 
 // Main after merge (docs/judge-ci-gate.md): nothing else tests main of a ci_gate none project, so after a run merges
@@ -356,6 +358,9 @@ func (r *Runner) keepFailingOutput(j *ciJob) {
 	}
 	b, err := read(filepath.Join("reports", stepLogsName), path.Join("reports", stepLogsName))
 	note := ""
+	if err == nil && strings.TrimSpace(string(b)) == "" {
+		err = fs.ErrNotExist // an empty step log says nothing
+	}
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.printf("main CI %s: failing step logs: %v\n", j.Task, err)
@@ -375,6 +380,12 @@ func (r *Runner) keepFailingOutput(j *ciJob) {
 	_ = os.MkdirAll(j.Dir, 0o700)
 	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), note+text, 0o600); err != nil {
 		r.printf("main CI %s: failing output: %v\n", j.Task, err)
+		return
+	}
+	// the raw step logs are not kept beside the scrubbed copy
+	_ = os.Remove(filepath.Join(j.Dir, "reports", stepLogsName))
+	if j.Machine != "" {
+		_, _, _ = r.jobPlace(j, nil).rsh("", 30*time.Second, "rm -f "+shlex.Quote(path.Join(j.RDir, "reports", stepLogsName)))
 	}
 }
 
