@@ -101,6 +101,9 @@ func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 		if !strings.Contains(working, `href="/task?k=box-a%2F`+id+`&amp;view=history#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("live %s lacks history link", id)
 		}
+		if !strings.Contains(working, `&amp;view=history#steps">Prompts &amp; actions</a> · <a href="/task?k=box-a%2F`+id+`&amp;view=investigate">Investigate</a>`) {
+			t.Errorf("live %s lacks the Investigate link beside the history link", id)
+		}
 	}
 	r, now := workRunner(t)
 	_, home, _ := workGet(t, r, "/", now)
