@@ -713,3 +713,123 @@ func TestRaiseOwnerAlertsCleanStale(t *testing.T) {
 		t.Errorf("row not closed: %v, open rows %d", err, open())
 	}
 }
+
+func TestCleanDryRunSizesEveryMachine(t *testing.T) {
+	t.Parallel()
+	f := newCleanFix(t)
+	f.r.TmpRoots = []string{t.TempDir()}
+	me := f.r.Machine()
+	rep := f.clean(t, true) // the disk is 10% used
+	u := rep.Usage[me]
+	if u == nil || u.SizesMB[cleanWorktrees] < 2 || u.UsedPct != 10 || u.TotalMB != 1000<<10 {
+		t.Fatalf("dry run usage: %+v", u)
+	}
+	var out bytes.Buffer
+	rep.Print(&out)
+	for _, want := range []string{"sizes on " + me + ": disk 1024000 MB total, 10% used", "  worktrees "} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if b, err := json.Marshal(rep); err != nil || !strings.Contains(string(b), `"disk_total_mb"`) {
+		t.Errorf("json lacks the usage: %v %s", err, b)
+	}
+
+	// a session machine answers a dry run with its sizes, a scheduled clean below the level with none
+	now := time.Now()
+	remote := f.r.Env
+	got, err := f.r.LocalClean(context.Background(), MachineSpec{Home: remote.Home, DryRun: true}, now)
+	if err != nil || got.Usage[""] == nil || got.Usage[""].SizesMB[cleanWorktrees] < 2 {
+		t.Fatalf("dry run of a machine: %v %+v", err, got.Usage)
+	}
+	merged := &CleanReport{}
+	merged.merge("zz-worker", got)
+	if merged.Usage["zz-worker"] == nil || merged.Sizes["zz-worker"][cleanWorktrees] < 2 {
+		t.Errorf("merge lost the sizes: %+v", merged.Usage)
+	}
+	got, err = f.r.LocalClean(context.Background(), MachineSpec{Home: remote.Home}, now)
+	if err != nil || got.Usage != nil || got.Sizes != nil {
+		t.Errorf("a scheduled clean below the level measured: %v %+v", err, got.Usage)
+	}
+	f.clean(t, false)
+	if len(f.events(t, "clean.done")) != 1 || f.s.Meta(diskUsageMeta) == "" {
+		t.Error("clean did not record")
+	}
+	var last diskUsage
+	if err := json.Unmarshal([]byte(f.s.Meta(diskUsageMeta)), &last); err != nil || len(last.Sizes) != 0 {
+		t.Errorf("a clean below the level recorded sizes: %v %+v", err, last.Sizes)
+	}
+}
+
+func TestCategorySizesNewKinds(t *testing.T) {
+	t.Parallel()
+	f := newCleanFix(t)
+	f.r.TmpRoots = []string{t.TempDir()}
+	h := f.r.Env.Home
+	mb := strings.Repeat("x", 2<<20)
+	zzWrite(t, filepath.Join(f.wt, "node_modules", "a", "f"), mb)
+	zzWrite(t, filepath.Join(f.wt, "web", "node_modules", "f"), mb)
+	zzWrite(t, filepath.Join(f.r.Env.UserHome, ".local", "share", "pnpm", "store", "f"), mb)
+	zzWrite(t, filepath.Join(h, "logs", "x.log"), mb)
+	zzWrite(t, filepath.Join(h, "backups", "b.tgz"), mb)
+	zzGit(t, f.repo, "branch", "codex/one")
+	zzGit(t, f.repo, "branch", "factory/two")
+	u := f.r.measureUsage([]string{f.repo, filepath.Join(h, "no-such-clone")})
+	if u.SizesMB[sizeDeps] != 6 || u.SizesMB[sizeLogs] != 2 || u.SizesMB[sizeBackups] != 2 {
+		t.Errorf("sizes: %+v", u.SizesMB)
+	}
+	if len(u.Branches) != 1 || u.Branches[f.repo] != 2 {
+		t.Errorf("branches: %+v", u.Branches)
+	}
+}
+
+func TestCleanDryRunOtherBigDirs(t *testing.T) {
+	f := newCleanFix(t) // not parallel: it changes the limits
+	tmp := t.TempDir()
+	f.r.TmpRoots = []string{tmp}
+	old := otherDirMin
+	t.Cleanup(func() { otherDirMin = old })
+	otherDirMin = 1 << 20
+	h := f.r.Env.Home
+	zzWrite(t, filepath.Join(h, "mystery", "big"), strings.Repeat("x", 3<<20))
+	zzWrite(t, filepath.Join(h, "small", "f"), "x")
+	zzWrite(t, filepath.Join(h, "logs", "x.log"), strings.Repeat("x", 3<<20)) // counted
+	zzWrite(t, filepath.Join(tmp, "stray", "big"), strings.Repeat("x", 3<<20))
+	zzWrite(t, filepath.Join(tmp, "hm-leftover", "big"), strings.Repeat("x", 3<<20)) // clean removes it
+	zzWrite(t, filepath.Join(f.r.Env.UserHome, ".cache", "other-tool", "big"), strings.Repeat("x", 3<<20))
+	me := f.r.Machine()
+	rep := f.clean(t, true)
+	var got []string
+	for _, d := range rep.Usage[me].Other {
+		got = append(got, d.Path)
+	}
+	want := []string{filepath.Join(h, "mystery"), filepath.Join(f.r.Env.UserHome, ".cache", "other-tool")}
+	if real, err := filepath.EvalSymlinks(tmp); err == nil {
+		want = append(want, filepath.Join(real, "stray"))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("other = %v, want %v", got, want)
+	}
+	var out bytes.Buffer
+	rep.Print(&out)
+	if !strings.Contains(out.String(), "other") || !strings.Contains(out.String(), "3 MB "+filepath.Join(h, "mystery")) {
+		t.Errorf("output lacks the other list:\n%s", out.String())
+	}
+
+	// a tree still walking after the limit is unknown
+	oldLimit := sizeWalkLimit
+	t.Cleanup(func() { sizeWalkLimit = oldLimit })
+	sizeWalkLimit = -time.Second
+	rep = f.clean(t, true)
+	u := rep.Usage[me]
+	if len(u.Unknown) == 0 || len(u.Other) == 0 || !u.Other[0].Unknown {
+		t.Fatalf("slow trees: %+v", u)
+	}
+	out.Reset()
+	rep.Print(&out)
+	if !strings.Contains(out.String(), "unknown "+u.Other[0].Path) {
+		t.Errorf("output lacks unknown:\n%s", out.String())
+	}
+}

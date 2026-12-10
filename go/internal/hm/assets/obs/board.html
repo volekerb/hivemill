@@ -29,7 +29,7 @@
 <p class="muted">A card is one task. Cards sit under the reason they wait; a reason in red is trouble. The longest wait is first. A card opens its task beside the board.</p>
 </div>
 {{with $.Panel}}<aside class="task tpanel" aria-label="{{if .Task}}Task {{.Task}}{{else}}Task not found{{end}}">
-<p class="pbar">{{if .Task}}<a class="btn" href="{{$.Q "/task" "k" .Key}}">Open full task</a>{{end}}<a class="btn" href="{{$.BoardQ}}#c-{{.Key}}">Close</a></p>
+<p class="pbar">{{if .Task}}<a class="btn primary" href="{{$.Q "/task" "k" .Key "view" "investigate"}}">Investigate</a><a class="btn quiet" href="{{$.Q "/task" "k" .Key}}">Full history</a>{{end}}<a class="btn quiet" href="{{$.BoardQ}}#c-{{.Key}}">Close</a></p>
 {{if .Task}}<p class="ttl"><code>{{.Task}}</code> {{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
 <p class="state"><b{{if .Run.StateClass}} class="{{.Run.StateClass}}"{{end}}>{{.Run.State}}</b>{{if .Run.More}} <span class="more">{{.Run.More}}</span>{{end}}</p>
 {{with safeURL .PR}}<p><a href="{{.}}" rel="noreferrer">Open PR {{prNum $.Panel.PR}}</a></p>{{end}}
@@ -42,7 +42,7 @@
 <ul class="psteps">
 {{range .Steps}}<li{{if .Bad}} class="bad"{{end}}><code>{{.Clock}}</code><span>{{.Text}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}</span></li>
 {{end}}</ul>
-{{if .Earlier}}<p class="muted">{{plural .Earlier "earlier step is" "earlier steps are"}} on the full task page.</p>{{end}}{{end}}
+{{if .Earlier}}<p class="muted">{{plural .Earlier "earlier step is" "earlier steps are"}} in the full history.</p>{{end}}{{end}}
 {{else}}<p class="ttl">Task not found</p>
 <p class="muted">No task has this key in the loaded data. Close the panel and pick a card.</p>{{end}}
 </aside>{{end}}

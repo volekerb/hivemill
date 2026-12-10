@@ -80,10 +80,13 @@ func TestInvestigationBoundedStepsAndTheme(t *testing.T) {
 func TestInvestigationPageAndSafePrompt(t *testing.T) {
 	r, _ := summaryRunner(t)
 	body := pageBody(t, r, "/task?k=box-a%2FT-4&view=investigate&theme=light")
-	for _, want := range []string{`class="investigation-page"`, `Selected step / evidence`, `Stage residence from recorded transitions`, `Full task history &amp; decisions`, `Machine resources &amp; capacity`, `Model-priced estimates, not actual billed spend`, `aria-label="Work"`} {
+	for _, want := range []string{`<section class="investigation" aria-label="Task investigation">`, `Selected step / evidence`, `Stage residence from recorded transitions`, `Full task history &amp; decisions`, `Machine resources &amp; capacity`, `Model-priced estimates, not actual billed spend`, `aria-label="Work"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	if strings.Contains(body, `investigation-page`) {
+		t.Error("the investigate view scopes its own look; every page shares one")
 	}
 	missing := pageBody(t, r, "/task?k=box-a%2FT-4&view=investigate&step=gone")
 	if !strings.Contains(missing, "Selected evidence is unavailable") {

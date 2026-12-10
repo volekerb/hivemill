@@ -1,27 +1,30 @@
 {{define "drill"}}
 {{if eq .Kind "project"}}
-<h2>Goals</h2>
-<div class="scroll"><table>
+<section class="card task" aria-labelledby="project-goals-h"><h3 id="project-goals-h">Goals</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="goals of this project"><table>
 <tr><th>goal</th><th>title</th><th class="num">tasks</th><th class="num">merged</th><th class="num">active</th><th class="num">failed</th><th class="num">$</th><th class="num">rounds</th><th>machines</th></tr>
 {{range .Goals}}<tr><td><a href="{{$.Q "/goal" "g" .Goal "p" $.Project}}">{{if .Goal}}{{.Goal}}{{else}}(no goal){{end}}</a></td><td class="wrap">{{.Title}}</td>
 <td class="num">{{.Tasks}}</td><td class="num">{{.Merged}}</td><td class="num">{{.Active}}</td><td class="num">{{.Failed}}</td><td class="num">{{$.UsageRead.Cost .USD}}</td><td class="num">{{.Rounds}}</td><td>{{.MachineList}}</td></tr>
 {{else}}<tr><td colspan="9" class="muted">no tasks</td></tr>{{end}}
 </table></div>
+</section>
 {{end}}
 
 {{if and (eq .Kind "task") .Task}}{{if .Investigation}}{{template "investigate" .}}{{else}}{{template "task" .}}{{end}}{{end}}
 
 {{if and (eq .Kind "session") .Session}}{{with .Session}}
-<dl class="kv">
+<section class="card task" aria-labelledby="session-facts-h"><h3 id="session-facts-h">Session</h3>
+<dl class="facts-grid">
 <dt>role / model / effort</dt><dd>{{.Role}} / {{.Model}} / {{.Effort}}</dd>
 <dt>machine / harness</dt><dd>{{.Machine}} / {{.Harness}}</dd>
 <dt>span</dt><dd>{{when .Start}} to {{if .End}}{{when .End}}{{else}}(open){{end}}</dd>
 <dt>$</dt><dd>{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}pending{{end}}</dd>
 <dt>tokens</dt><dd>in {{$.UsageRead.Tokens .Usage.Input}}, out {{$.UsageRead.Tokens .Usage.Output}}, cache read {{$.UsageRead.Tokens .Usage.CacheRead}}, cache write {{$.UsageRead.Tokens .Usage.CacheWrite}}</dd>
 </dl>
+</section>
 {{end}}
 {{template "originevidence" .}}
-<h2 id="transcript">Transcript</h2>
+<section class="card task" id="transcript" aria-labelledby="transcript-h"><h3 id="transcript-h">Transcript</h3>
 {{with .Task}}<p class="summary"><a href="{{$.EvidenceQ "/task" "k" .Key}}#steps">Back to task prompts &amp; actions</a>{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}</p>{{end}}
 {{if .TermsNote}}<p class="muted">{{.TermsNote}}</p>{{end}}
 {{with .Transcript}}{{if .Missing}}<p class="muted">{{.Missing}}</p>{{else}}
@@ -32,13 +35,15 @@
 {{if and $tools (not .ToolCount)}}<p class="empty">No tool calls are recorded in this excerpt. Open Conversation to read the messages.</p>{{end}}
 <div class="tx">
 {{range .Turns}}{{if eq .Kind "tool"}}<details class="tool"><summary><b>{{.Tool}}</b>{{if .Clip}} <code>{{.Clip}}</code>{{end}}<span class="tool-meta {{if .Error}}bad{{else}}muted{{end}}">{{if .TS}}<time datetime="{{.TS}}" title="{{.TS}}">{{when .TS}}</time>{{else}}Time not recorded{{end}} · {{.Status}}{{with .Elapsed}} · {{.}}{{end}}</span></summary>
-<h3>Input</h3><pre>{{.Input}}</pre>{{if .InputCut}}<p class="muted">Input cut at 64 KB.</p>{{end}}
-<h3>Result{{if .ResultTS}} · {{when .ResultTS}}{{end}}</h3>{{if .HasResult}}<pre>{{.Result}}</pre>{{if .ResultCut}}<p class="muted">Result cut at 64 KB.</p>{{end}}{{else}}<p class="muted">No result recorded.</p>{{end}}
+<h3>Input</h3><pre class="evidence-pre">{{.Input}}</pre>{{if .InputCut}}<p class="muted">Input cut at 64 KB.</p>{{end}}
+<h3>Result{{if .ResultTS}} · {{when .ResultTS}}{{end}}</h3>{{if .HasResult}}<pre class="evidence-pre">{{.Result}}</pre>{{if .ResultCut}}<p class="muted">Result cut at 64 KB.</p>{{end}}{{else}}<p class="muted">No result recorded.</p>{{end}}
 </details>{{else if not $tools}}<div class="turn {{.Kind}}"><span class="who">{{.Kind}}</span><div class="say">{{if .TS}}<time class="muted" datetime="{{.TS}}" title="{{.TS}}">{{when .TS}}</time><br>{{end}}{{.Text}}</div>{{if .Cut}}<p class="muted">Cut at 64 KB.</p>{{end}}</div>{{end}}
 {{end}}</div>
 {{end}}{{end}}
-<h2>Timeline</h2>
+</section>
+<section class="card task" id="timeline" aria-labelledby="timeline-h"><h3 id="timeline-h">Timeline</h3>
 {{template "events" .}}
+</section>
 {{end}}
 {{end}}
 
@@ -51,8 +56,8 @@
 {{/* A task's page, top to bottom: what it is and its state in one sentence, where the time and the money went,
      what happened (the latest attempt open), then the reference data. Built by obs_trace_page.go. */}}
 {{define "task"}}{{$run := .Run}}{{with .Task}}
-<section class="task" aria-label="Task">
-<p class="ttl"><code>{{.Task}}</code> {{if $.TaskTitle}}{{$.TaskTitle}}{{else}}<span class="muted">{{if $.Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
+<section class="task investigation-head" aria-label="Task">
+<h2>{{.Task}} · {{if $.TaskTitle}}{{$.TaskTitle}}{{else}}<span class="muted">{{if $.Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</h2>
 <p class="state"><b{{if $run.StateClass}} class="{{$run.StateClass}}"{{end}}>{{$run.State}}</b>{{if $run.More}} <span class="more">{{$run.More}}</span>{{end}}</p>
 <p class="act"><a class="btn" href="{{$.InvestigateQ ""}}">Investigate run</a>{{with safeURL .PR}}<a class="btn" href="{{.}}" rel="noreferrer">Open PR {{prNum $.Task.PR}}</a>{{end}}
 <span>project {{with index $.Crumbs 1}}<a href="{{.Href}}">{{.Label}}</a>{{end}}</span>
@@ -61,7 +66,7 @@
 {{if and $.TermsNote (not $.Foreign)}}<p class="muted">{{$.TermsNote}}</p>{{end}}
 {{if $.Foreign}}<p class="muted">This task is from the log of {{.Origin}}. Its title and the texts of its prompts stay on that machine.</p>{{end}}
 {{template "originevidence" $}}
-{{if $run.Facts}}<dl class="kv facts">
+{{if $run.Facts}}<dl class="facts-grid">
 {{range $run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
 <nav class="toc" aria-label="On this page"><span>On this page</span>{{range $run.Jumps}}<a href="{{.Href}}">{{.Label}}</a>{{end}}{{if $run.Attempts}}<a href="#phases">Phases</a><a href="#steps">Prompts &amp; actions</a>{{end}}{{if $.Decisions}}<a href="#decisions">Decide &amp; verify</a>{{end}}{{if $run.Questions}}<a href="#questions">Decision activity</a>{{end}}<a href="#sessions">{{if $.Foreign}}Sessions &amp; events{{else}}Transcripts &amp; tool calls{{end}}</a><a href="#reference">All events</a></nav>
@@ -69,8 +74,9 @@
 {{end}}
 {{template "taskdecisions" .}}
 {{if $run.Attempts}}
-<h2 id="phases">Phases</h2>
+<section class="card task" id="phases" aria-labelledby="phases-h"><h3 id="phases-h">Phases</h3>
 <p class="summary">{{$run.Lede}}</p>
+<p class="summary"><a href="{{$.InvestigateQ ""}}">Open the timeline in Investigate</a></p>
 <div class="scroll" tabindex="0" role="region" aria-label="time and cost by phase"><table class="phases">
 <tr><th scope="col">phase</th><th scope="col" class="num">time</th><th scope="col"><span class="vh">share of the longest phase</span></th><th scope="col" class="num">cost</th><th scope="col">what happened</th></tr>
 {{range $run.Phases}}<tr{{if .Now}} class="now"{{end}}><th scope="row">{{.Name}}</th>{{if .Reached}}<td class="num">{{if .Sec}}{{dur .Sec}}{{end}}</td><td class="bar">{{if and .Sec $run.MaxSec}}<progress max="{{$run.MaxSec}}" value="{{.Sec}}" aria-hidden="true"></progress>{{end}}</td><td class="num">{{if .USD}}{{$.UsageRead.Cost .USD}}{{end}}</td><td class="wrap">{{.Text}}</td>{{else}}<td colspan="4" class="muted">not reached</td>{{end}}</tr>
@@ -78,8 +84,9 @@
 <details><summary>What the phases mean</summary>
 <p class="muted">Build: the agent works on the task, also after the judge rejects. Gate: it fixes what the gate blocked. CI: the gate passed and the PR waits for CI or repairs it. Judge: the judge session runs. Merge: the judge approved and the PR waits for the merge. Held: the run waits for you. Times come from the events, costs from the sessions.</p>
 </details>
+</section>
 
-<h2 id="steps">Prompts &amp; actions</h2>
+<section class="card task" id="steps" aria-labelledby="steps-h"><h3 id="steps-h">Prompts &amp; actions</h3>
 <p class="summary">Expand a prompt to read what the agent was asked. Open a transcript for its conversation, tool inputs and results.</p>
 <p class="summary muted">{{if gt (len $run.Attempts) 1}}The latest attempt is open. A new attempt starts at each dispatch or resume.{{else}}One attempt so far, oldest step first.{{end}}</p>
 {{range $run.Attempts}}<details class="att" id="attempt-{{.N}}"{{if .Open}} open{{end}}>
@@ -87,18 +94,21 @@
 <div class="scroll" tabindex="0" role="region" aria-label="steps of attempt {{.N}}"><table class="steps">
 <tr><th scope="col">time</th><th scope="col">phase</th><th scope="col">what happened</th></tr>
 {{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.EvidenceQ "/session" "s" .Session}}">{{if $.Foreign}}View session events{{else}}Read transcript &amp; tool calls{{end}}</a></span>{{end}}{{with .Prompt}}
-<details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre>{{.Text}}</pre></details>{{end}}</td></tr>
+<details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre class="evidence-pre">{{.Text}}</pre></details>{{end}}</td></tr>
 {{end}}</table></div>
+<p class="summary"><a href="{{$.InvestigateQ ""}}">Inspect attempt {{.N}} in Investigate</a></p>
 </details>
-{{end}}{{end}}
+{{end}}
+</section>
+{{end}}
 
-{{if $run.Questions}}<h2 id="questions">Questions &amp; decisions</h2>
+{{if $run.Questions}}<section class="card task" id="questions" aria-labelledby="questions-h"><h3 id="questions-h">Questions &amp; decisions</h3>
 <p class="summary">Question activity recorded for this task.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="task questions"><table><tr><th scope="col">time</th><th scope="col">what happened</th></tr>
 {{range $run.Questions}}<tr><td>{{when .TS}}</td><td>{{.Summary}}</td></tr>{{end}}
-</table></div>{{end}}
+</table></div></section>{{end}}
 
-<h2 id="sessions">{{if .Foreign}}Sessions &amp; events{{else}}Transcripts &amp; tool calls{{end}}</h2>
+<section class="card task" id="sessions" aria-labelledby="sessions-h"><h3 id="sessions-h">{{if .Foreign}}Sessions &amp; events{{else}}Transcripts &amp; tool calls{{end}}</h3>
 {{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
 <tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
 {{range .Sessions}}<tr><td><a href="{{$.EvidenceQ "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link">{{if $.Foreign}}<a href="{{$.EvidenceQ "/session" "s" .ID}}">View session events</a>{{else}}<a href="{{$.EvidenceQ "/session" "s" .ID}}#transcript">Read transcript</a> · <a href="{{$.EvidenceQ "/session" "s" .ID "view" "tools"}}#transcript">Tool calls</a>{{end}}</span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
@@ -106,15 +116,17 @@
 {{end}}</table></div>
 <p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
 {{else}}<p class="muted">No session has started for this task.</p>{{end}}
+</section>
 
-<h2 id="reference">Reference</h2>
-<dl class="kv">
+<section class="card task" id="reference" aria-labelledby="reference-h"><h3 id="reference-h">Reference</h3>
+<dl class="facts-grid">
 <dt>Trace id</dt><dd><code>{{traceID .Task.Key}}</code></dd>
 <dt>Data</dt><dd><a href="{{.Q "/api/obs/v1/task" "k" .Task.Key}}">This page as JSON</a></dd>
 </dl>
 <details class="raw" id="events"><summary>All events ({{len .Events}})</summary>
 {{template "events" .}}
 </details>
+</section>
 {{end}}
 
 {{define "taskdecisions"}}{{with .Decisions}}
