@@ -367,3 +367,113 @@ func TestObsWritesOnlyOnConsolePrefixes(t *testing.T) {
 		}
 	}
 }
+
+// obsRuleBodies is every declaration block whose selector list names sel exactly, inside a media block or not. The
+// stylesheet repeats some selectors, so a rule is checked against all of them, not the first.
+func obsRuleBodies(css, sel string) []string {
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	var out []string
+	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		for _, s := range strings.Split(m[1], ",") {
+			if strings.TrimSpace(s) == sel {
+				out = append(out, m[2])
+				break
+			}
+		}
+	}
+	return out
+}
+
+func obsRuleHas(css, sel, decl string) bool {
+	for _, b := range obsRuleBodies(css, sel) {
+		if strings.Contains(b, decl) {
+			return true
+		}
+	}
+	return false
+}
+
+// The selected item (current nav entry, target row, nav hover) has a fill of its own: equal to --head it could not be
+// told from a button or a header band. Its contrast is held by TestObsShellContrastAA.
+func TestObsSelectionHasItsOwnFill(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	light, dark := obsThemes(t, css)
+	for name, set := range map[string]map[string]string{"light": light, "dark": dark} {
+		if set["--sel"] == set["--head"] {
+			t.Errorf("%s: --sel is --head (%s); a selected item looks like a header surface", name, set["--sel"])
+		}
+	}
+}
+
+// At a phone's 390px nothing pushes the page wider than the screen: rows of actions wrap, a button and its label stay
+// inside the row, data text (names, paths, URLs) breaks inside its box, value columns may shrink, and every table
+// scrolls inside its own region.
+func TestObsPhoneWidthRules(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	for _, sel := range []string{".phead .acts", ".tpanel .pbar", ".hconfirm .acts", ".rows .foot", ".panel > .ph", ".frow .ctl",
+		".fbar form", ".iact", ".hship .shh", ".home-work .shh", ".task .act", ".decision-controls", ".investigation-paging"} {
+		if !obsRuleHas(css, sel, "flex-wrap:wrap") {
+			t.Errorf("%s: a row of actions or a head must wrap (flex-wrap:wrap)", sel)
+		}
+	}
+	for _, sel := range []string{"main", ".ibx > li", ".qtext", ".btn", ".side nav a", ".task"} {
+		if !obsRuleHas(css, sel, "overflow-wrap:anywhere") {
+			t.Errorf("%s: long data text must break inside its box (overflow-wrap:anywhere)", sel)
+		}
+	}
+	for _, c := range [][2]string{
+		{".btn", "max-width:100%"},
+		{"pre", "overflow-x:auto"},
+		{".scroll", "overflow-x:auto"},
+		{"main", "min-width:0"},
+		{".crumb h1", "min-width:0"},
+		{".meter", "minmax(0,max-content)"},
+		{".machine .meter", "minmax(0,max-content)"},
+		{".mgrid.solo .meters", "minmax(min(100%,300px),1fr)"},
+		{"dl.kv", "max-content minmax(0,1fr)"},
+		{"html", "text-size-adjust:100%"},
+	} {
+		if !obsRuleHas(css, c[0], c[1]) {
+			t.Errorf("%s: want %s", c[0], c[1])
+		}
+	}
+	// Every table in a page template sits in a .scroll region, so a wide table scrolls in its box, not the page.
+	files, err := filepath.Glob(filepath.Join("assets", "obs", "*.html"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("templates: %v", err)
+	}
+	wrapped := regexp.MustCompile(`class="[^"]*\bscroll\b[^"]*"[^>]*>\s*<table`)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, w := strings.Count(string(b), "<table"), len(wrapped.FindAllString(string(b), -1)); n != w {
+			t.Errorf("%s: %d tables, %d inside a .scroll region", f, n, w)
+		}
+	}
+}
+
+// Cards: stacked cards keep 16px between them without the .task class (at zero specificity, so .task's 24px still
+// wins), and an h2 that opens a card is drawn exactly as the card's h3 head, so a template can raise the heading level
+// without a visual change.
+func TestObsCardStackAndH2Head(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	if !obsRuleHas(css, ":where(.card) + :where(.card)", "margin-top:16px") {
+		t.Error("stacked cards: want :where(.card) + :where(.card) { margin-top:16px }")
+	}
+	for _, d := range []string{"margin:0 0 16px", "font-size:var(--t-m)", "font-weight:600", "line-height:1.4"} {
+		if !obsRuleHas(css, ".card > h2:first-child", d) {
+			t.Errorf(".card > h2:first-child: want %s, as the card h3 head", d)
+		}
+	}
+	if !obsRuleHas(css, ".card h3", "margin:0 0 16px") || !obsRuleHas(css, ".card h3", "font-size:var(--t-m)") {
+		t.Error(".card h3: the head the h2 rule copies changed; update both")
+	}
+	if !obsRuleHas(css, ".side nav a", "overflow-wrap:anywhere") || !strings.Contains(css, "--nav-w:205px") {
+		t.Error("the 205px sidebar wraps a long project name inside its entry")
+	}
+}

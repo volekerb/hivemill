@@ -43,7 +43,7 @@ Palette (both themes use the same names):
 | `--rail` | `#f6f7f8` | `#18191c` | the sidebar (the same tone as the page; a hairline divides them) |
 | `--col` | `#eeeff1` | `#1c1d20` | a board lane |
 | `--card` | `#ffffff` | `#26272b` | a board card |
-| `--sel` | `#eeeff1` | `#303137` | the selected item: current nav entry, target row, hover in the nav |
+| `--sel` | `#e5ebf4` | `#34383f` | the selected item: current nav entry, target row, hover in the nav and on buttons. A faint cool tint of its own, so a selected entry is never the `--head` grey of a button or a header band (a test holds that they differ); `--muted` on it stays above 4.5:1 |
 | `--lift` | `#ffffff` | `#36373d` | the raised option of a segmented control |
 | `--fg` | `#25262a` | `#e9eaed` | text; also the primary button's fill |
 | `--muted` | `#656972` | `#a8abb4` | secondary text, labels, table heads (the text colour at about 65%, made opaque) |
@@ -83,16 +83,17 @@ Inter for text, JetBrains Mono for what is read character by character (ids, tim
 | `--t-h1` | 28px | the page title (`h1`, 1.2 line height) |
 | `--mono-s` | 12.5px | mono text |
 
-Shared components first drawn for Investigate: `.card` (a padded surface, 24px or 16px on a phone, with a 14px/600 `h3` head; `.investigation-panel` is its alias), `.facts-grid` (a two-column `dl` of facts between dividers), `.evidence-pre` (recorded text on the sunken fill, 12px) and `.value-lg` (one large number, 26px). A `.panel > .ph` head is 14px/600 to match a card head; bare section titles stay `h2` at 17px.
+Shared components first drawn for Investigate: `.card` (a padded surface, 24px or 16px on a phone, with a 14px/600 `h3` head, or an `h2` as the card's first child drawn the same way, so a template can raise the heading level without a visual change; `.investigation-panel` is its alias, and a later `h2` in a card stays a 16px title; stacked cards keep 16px between them without the `.task` class, by a zero-specificity rule so `.task`'s 24px still wins, and cards in a grid take the grid gap), `.facts-grid` (a two-column `dl` of facts between dividers), `.evidence-pre` (recorded text on the sunken fill, 12px) and `.value-lg` (one large number, 26px). A `.panel > .ph` head is 14px/600 to match a card head; bare section titles stay `h2` at 17px.
 
 Weights: 400 for text, 500 for labels and controls, 600 for names, titles and values. Nothing renders below 12px. Tracking tightens slightly with size (−0.006em on body text, −0.015em on titles, −0.02em on stat values). Prose stops at 72ch. Numbers that line up use `font-variant-numeric: tabular-nums` and align right. No uppercase eyebrows.
 
 ### Space, size and density
 
 - Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 28px, 24px below 1200px and 16px below 900px. It is set only in the base `:root` blocks, never under a page class, so the width steps always win (a test holds this).
-- Sizes: `--bar` is the 64px top bar, `--nav-w` the 205px sidebar (232px is the fallback if long project names wrap badly), `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
+- Sizes: `--bar` is the 64px top bar, `--nav-w` the 205px sidebar (a long project or factory name wraps inside its entry rather than scrolling the sidebar sideways; 232px is the fallback if names wrap badly), `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
 - Content is capped at 1800px wide, except the board. Prose still stops at its `ch` measure.
 - Phone (600px and below): the top bar is one compact block (a 20px title, no render time), the settings sub-nav scrolls on one line, and page introductions step down to 13px, so the first card starts in the first screen.
+- Width: at 390px (and 320px) no page scrolls sideways, whatever the data. Data text in `main` (a project name, a path, a URL) breaks anywhere inside its box; a table keeps its words and scrolls in its `.scroll` region (every template table has one); a bare `pre` scrolls in its own box. Rows of actions and heads wrap (`.phead .acts`, `.tpanel .pbar`, `.hconfirm .acts`, `.rows .foot`, `.panel > .ph`, `.frow .ctl`, `.fbar form`, `.iact`), a `.btn` is never wider than its row and wraps its label, and a value column in a meter grid may shrink below its content (`minmax(0,max-content)`). Short constant labels (chips, nav entries, tabs) stay on one line. `TestObsPhoneWidthRules` holds the rules.
 
 ### Radius and elevation
 
