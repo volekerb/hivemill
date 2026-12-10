@@ -48,11 +48,12 @@ func cmdBossGuard(stdin io.Reader, stderr io.Writer) int {
 }
 
 // cmdBrief is `hivemill brief [--since-cursor]`: the factory at a glance, or (with --since-cursor) only what changed
-// since the last cursor read, which moves the cursor (the boss hook reads it the same way).
+// since the last cursor read, which moves the cursor (the boss hook reads it the same way). The whole brief prints every
+// line: it is where the capped hook text sends the reader for the lines it cut ("+N more").
 func cmdBrief(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
-		fmt.Fprintln(stdout, hm.BriefText(r.Brief(time.Now())))
+		fmt.Fprintln(stdout, strings.Join(r.Brief(time.Now()), "\n"))
 	case len(args) == 1 && args[0] == "--since-cursor":
 		fmt.Fprintln(stdout, r.BriefDelta(time.Now()))
 	default:
