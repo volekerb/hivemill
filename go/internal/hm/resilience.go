@@ -283,7 +283,8 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
 		pendingBuild, buildSha = true, rec.Installed
 		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
-			r.printf("update health: %v\n", err) // counted after the next pass instead
+			r.printf("update health: %v\n", err) // counted after the next pass instead, unless it was counted
+			startCounted = errors.Is(err, ErrUpdateRollback)
 		} else if startCounted = true; rolled {
 			return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
 		}
@@ -354,6 +355,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 			} else if r.passSkipped { // another process held the pass lock: no verdict on this build
 			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), !startCounted); e != nil {
 				r.printf("update health: %v\n", e)
+				startCounted = startCounted || errors.Is(e, ErrUpdateRollback)
 			} else if startCounted = true; rolled {
 				sdNotify("STOPPING=1")
 				return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")

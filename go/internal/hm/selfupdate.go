@@ -6,6 +6,7 @@ package hm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -517,7 +518,7 @@ func (r *Runner) rollbackLocked(o SelfUpdateOpts, now time.Time) error {
 		reason = "rolled back by hand"
 	}
 	r.suAlert("hivemill update rolled back", fmt.Sprintf("build %s rolled back to %s and marked bad: %s", short(bad), short(rec.Installed), reason))
-	fmt.Fprintf(out, "rolled back %s to %s; %s marked bad\n", short(bad), short(rec.Installed), short(bad))
+	fmt.Fprintf(out, "rolled back %s to %s; %s marked bad; restart the hivemill service to run it\n", short(bad), short(rec.Installed), short(bad))
 	return nil
 }
 
@@ -545,9 +546,7 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 	}
 	if start {
 		rec.Starts++
-		if rec.StartedAt == "" {
-			rec.StartedAt = now.UTC().Format(time.RFC3339)
-		}
+		rec.StartedAt = now.UTC().Format(time.RFC3339) // each start gets the full window: time with no daemon is no failure
 	}
 	why := ""
 	since := ""
@@ -587,10 +586,13 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 	}
 	o.Reason = why
 	if err := r.rollbackLocked(o, now); err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %v", ErrUpdateRollback, err)
 	}
 	return true, nil
 }
+
+// ErrUpdateRollback is an UpdateHealth error after the rule was applied (a start is counted) and the rollback failed.
+var ErrUpdateRollback = errors.New("update health: rollback failed")
 
 // suHealthMin is update_health_min; 0 or off = no time limit.
 func (r *Runner) suHealthMin() int {

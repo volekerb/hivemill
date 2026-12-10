@@ -154,6 +154,16 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 		t.Fatal("UpdateReplaced does not see the rollback")
 	}
 
+	// a later start gets its own window: time with no daemon running is no failure
+	w, _ := suRollbackFix(t)
+	_ = w.r.Store.SetCfg("update_health_min", "5")
+	if rolled, err := w.r.UpdateHealth(o(w), at.Add(time.Minute), true); err != nil || rolled {
+		t.Fatalf("first start: rolled %v err %v", rolled, err)
+	}
+	if rolled, err := w.r.UpdateHealth(o(w), at.Add(2*time.Hour), true); err != nil || rolled {
+		t.Fatalf("second start after a long stop: rolled %v err %v", rolled, err)
+	}
+
 	// an old daemon still finishing good passes after the install holds the clock back
 	hb, _ := suRollbackFix(t)
 	_ = hb.r.Store.SetCfg("update_health_min", "5")
