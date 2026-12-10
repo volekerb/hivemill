@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -257,9 +258,67 @@ func TestBuildBehindAlert(t *testing.T) {
 	if strings.Contains(a.Text, "w4") {
 		t.Errorf("w4 held without having been alerted:\n%s", a.Text)
 	}
+	// this runner catches up while w1 is still held: fewer runners, same alert, not sent again
+	f.missing[bbSelf] = nil
+	if sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(13*time.Second))); err != nil || len(sent) != 0 || open() != 1 {
+		t.Fatalf("runner caught up: sent %v, err %v, open %d", sent, err, open())
+	}
+	// a peer past the hours limit joins (sent), then stops answering: held by its address, not sent, not closed
+	_ = f.s.SetCfg("update_behind_hours", "24")
+	var down atomic.Bool
+	sum := Summary{API: ObsAPI, Runner: RunnerInfo{ID: "r-workshop", Label: "Workshop", Version: bbPeer[:8]}}
+	ps := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sum)
+	}))
+	t.Cleanup(ps.Close)
+	_ = f.s.SetCfg("obs_peers", ps.URL)
+	if sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(14*time.Second))); err != nil || len(sent) != 1 || open() != 1 {
+		t.Fatalf("peer joins: sent %v, err %v, open %d", sent, err, open())
+	}
+	down.Store(true)
+	a = buildAlert(f.r.OwnerChecks(now.Add(15 * time.Second)))
+	if a == nil || !strings.Contains(a.Text, "peer "+ps.URL+" at "+bbPeer[:8]+": cannot be read now (unreachable)") {
+		t.Fatalf("peer down: %+v", a)
+	}
+	if sent, err := f.r.RaiseOwnerAlerts(now, []OwnerAlert{*a}); err != nil || len(sent) != 0 || open() != 1 {
+		t.Fatalf("peer down raise: sent %v, err %v, open %d", sent, err, open())
+	}
+	_ = f.s.SetCfg("obs_peers", "")
 	_ = f.s.SetCfg("session_machines", "")
 	_ = f.s.SetCfg("update_behind_max", "0")
 	if _, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(6*time.Second))); err != nil || open() != 0 {
 		t.Fatalf("cleared: err %v, open %d", err, open())
+	}
+}
+
+func TestBuildBehindAlertStaleFetch(t *testing.T) {
+	now := time.Now()
+	f := newBBFix(t, now, bbFresh)
+	fetchHead := filepath.Join(t.TempDir(), "FETCH_HEAD")
+	if err := os.WriteFile(fetchHead, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		if args[len(args)-1] == "FETCH_HEAD" {
+			return 0, fetchHead + "\n", ""
+		}
+		return git(repo, args...)
+	}
+	if a := buildAlert(f.r.OwnerChecks(now)); a != nil {
+		t.Fatalf("fresh fetch alerted: %+v", a)
+	}
+	_ = os.Chtimes(fetchHead, now.Add(-50*time.Hour), now.Add(-50*time.Hour))
+	a := buildAlert(f.r.OwnerChecks(now.Add(time.Second)))
+	if a == nil || !strings.Contains(a.Text, "this home last fetched origin/main 50h0m0s ago (update_behind_hours 24)") {
+		t.Fatalf("stale fetch: %+v", a)
+	}
+	// build.json from an update, then another binary put in place: the binary's commit counts, restart pending or not
+	if c := installedCommit(BuildRecord{Installed: bbW1, PendingRestart: true}, true, bbSelf[:12]); c != bbSelf[:12] {
+		t.Errorf("installedCommit trusted a stale build.json: %s", c)
 	}
 }

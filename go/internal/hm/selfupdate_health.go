@@ -30,6 +30,7 @@ type BuildState struct {
 	Oldest    time.Duration
 	Err       string // why Behind is unknown
 	Down      bool   // a peer that did not answer: kept for the alert, not printed
+	URL       string // a peer's address
 }
 
 // Dev reports a build without a commit: reported, never alerted.
@@ -55,7 +56,7 @@ func (r *Runner) mainBehind(commit string, now time.Time) (int, time.Duration, e
 	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", commit+"^{commit}"); rc != 0 {
 		return -1, 0, fmt.Errorf("commit %s is not in this home (run hivemill update --check)", short(commit))
 	}
-	rc, out, errs := r.Tools.Git(home, "log", "--format=%ct", commit+".."+buildLogRef)
+	rc, out, errs := r.Tools.Git(home, "log", "--first-parent", "--format=%ct", commit+".."+buildLogRef)
 	if rc != 0 {
 		return -1, 0, fmt.Errorf("git log: exit %d: %s", rc, firstLine(errs))
 	}
@@ -105,11 +106,11 @@ func readBuildRecord(s string) (BuildRecord, bool) {
 	return rec, true
 }
 
-// installedCommit is the commit a runner runs: its build.json's when that is the binary's commit or a restart is
-// pending, else the binary's own (another install path leaves build.json stale).
+// installedCommit is the commit a runner runs: its build.json's when that is the binary's commit or the binary carries
+// none, else the binary's own (a binary put in place another way leaves build.json stale).
 func installedCommit(rec BuildRecord, has bool, binary string) string {
 	switch {
-	case has && (binary == "" || binary == "dev" || binary == "unknown" || strings.HasPrefix(rec.Installed, binary) || rec.PendingRestart):
+	case has && (binary == "" || binary == "dev" || binary == "unknown" || strings.HasPrefix(rec.Installed, binary)):
 		return rec.Installed
 	case binary == "unknown":
 		return ""
@@ -227,10 +228,12 @@ func (r *Runner) peerBuilds(rows []HubRow, now time.Time) []BuildState {
 	for _, row := range rows {
 		label := oneLineText(row.Label, 80)
 		if row.Error != "" || row.Summary == nil {
-			out = append(out, BuildState{Kind: "peer", Label: label, Behind: -1, Down: true, Err: "unreachable"})
+			out = append(out, BuildState{Kind: "peer", Label: label, URL: row.URL, Behind: -1, Down: true, Err: "unreachable"})
 			continue
 		}
-		out = append(out, r.PeerBuild(label, row.Summary.Runner.Version, now))
+		b := r.PeerBuild(label, row.Summary.Runner.Version, now)
+		b.URL = row.URL
+		out = append(out, b)
 	}
 	return out
 }
@@ -328,32 +331,62 @@ func (r *Runner) behindLimit(b BuildState) string {
 
 // buildBehindCheck is the build_behind owner check over this runner, its clone-mode machines and reachable peers.
 func (r *Runner) buildBehindCheck(now time.Time) *OwnerAlert {
-	return r.buildBehindAlert(r.BuildStates(now), r.openBuildRefs())
+	open, entries := r.openBuildRef()
+	return r.buildBehindAlert(r.BuildStates(now), r.staleFetch(now), open, entries)
 }
 
 const buildRefPrefix = "build behind main: "
 
-// openBuildRefs are the runners the open build_behind alert names, one "<kind> <label> at <commit>" each.
-func (r *Runner) openBuildRefs() []string {
+// openBuildRef is the open build_behind alert's ref and the runners it names, one "<kind> <key> at <commit>" each.
+func (r *Runner) openBuildRef() (string, []string) {
 	s, err := r.sq()
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	var ref string
 	if s.db.QueryRow(`SELECT ref FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL ORDER BY rowid DESC LIMIT 1`).Scan(&ref) != nil {
-		return nil
+		return "", nil
 	}
-	ref, ok := strings.CutPrefix(ref, buildRefPrefix)
-	if !ok || ref == "" {
-		return nil
+	rest, ok := strings.CutPrefix(ref, buildRefPrefix)
+	if !ok || rest == "" {
+		return "", nil
 	}
-	return strings.Split(ref, "; ")
+	return ref, strings.Split(rest, "; ")
+}
+
+// staleFetch says when this home's origin/main was last fetched longer than update_behind_hours ago ("" = recently,
+// limit off, or never fetched): every behind count is then measured against an old main.
+func (r *Runner) staleFetch(now time.Time) string {
+	hours := cfgInt(r.Store, "update_behind_hours")
+	if hours <= 0 {
+		return ""
+	}
+	rc, out, _ := r.Tools.Git(r.Env.Home, "rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD")
+	if rc != 0 || strings.TrimSpace(out) == "" {
+		return ""
+	}
+	st, err := os.Stat(strings.TrimSpace(out))
+	if err != nil {
+		return ""
+	}
+	if age := now.Sub(st.ModTime()); age > time.Duration(hours)*time.Hour {
+		return fmt.Sprintf("this home last fetched origin/main %s ago (update_behind_hours %d), so behind counts are stale; read the update log: hivemill update --check", age.Round(time.Minute), hours)
+	}
+	return ""
+}
+
+// key is what names b in the alert's ref: a peer's address, since a peer that does not answer has no runner label.
+func (b BuildState) key() string {
+	if b.Kind == "peer" && b.URL != "" {
+		return b.URL
+	}
+	return b.Label
 }
 
 // buildBehindAlert names each runner past a limit. A runner the open alert names that cannot be read now (ssh failed,
-// peer down) stays in it as it was, so a short outage neither closes the alert nor sends it again. The ref holds no
-// count, so a runner falling further behind does not send it again either.
-func (r *Runner) buildBehindAlert(all []BuildState, open []string) *OwnerAlert {
+// peer down) stays in it as it was, so a short outage does not close the alert. While no runner joins the open alert,
+// its ref is kept, so a runner falling further behind, catching up or going quiet does not send it again.
+func (r *Runner) buildBehindAlert(all []BuildState, stale, openRef string, open []string) *OwnerAlert {
 	var refs, lines, dev []string
 	for _, b := range all {
 		if b.Dev() {
@@ -364,7 +397,7 @@ func (r *Runner) buildBehindAlert(all []BuildState, open []string) *OwnerAlert {
 		}
 		if b.Behind < 0 {
 			for _, o := range open {
-				if strings.HasPrefix(o, b.Kind+" "+b.Label+" at ") {
+				if strings.HasPrefix(o, b.Kind+" "+b.key()+" at ") {
 					refs = append(refs, o)
 					lines = append(lines, fmt.Sprintf("  %s: cannot be read now (%s), last seen past the limit; %s", o, b.Err, buildStep(b)))
 					break
@@ -376,8 +409,12 @@ func (r *Runner) buildBehindAlert(all []BuildState, open []string) *OwnerAlert {
 		if why == "" {
 			continue
 		}
-		refs = append(refs, fmt.Sprintf("%s %s at %s", b.Kind, b.Label, short(b.Commit)))
+		refs = append(refs, fmt.Sprintf("%s %s at %s", b.Kind, b.key(), short(b.Commit)))
 		lines = append(lines, fmt.Sprintf("  %s %s at %s: %s; %s", b.Kind, b.Label, short(b.Commit), why, buildStep(b)))
+	}
+	if stale != "" {
+		refs = append(refs, "origin/main fetch")
+		lines = append(lines, "  "+stale)
 	}
 	if len(refs) == 0 {
 		return nil
@@ -386,5 +423,23 @@ func (r *Runner) buildBehindAlert(all []BuildState, open []string) *OwnerAlert {
 	if len(dev) > 0 {
 		text += "\n  dev build, not checked: " + strings.Join(dev, ", ")
 	}
-	return &OwnerAlert{Kind: "build_behind", Ref: truncate(buildRefPrefix+strings.Join(refs, "; "), 1500), Text: text}
+	ref := truncate(buildRefPrefix+strings.Join(refs, "; "), 1500)
+	if openRef != "" && subset(refs, open) {
+		ref = openRef
+	}
+	return &OwnerAlert{Kind: "build_behind", Ref: ref, Text: text}
+}
+
+// subset reports whether every one of a is in b.
+func subset(a, b []string) bool {
+	in := map[string]bool{}
+	for _, x := range b {
+		in[x] = true
+	}
+	for _, x := range a {
+		if !in[x] {
+			return false
+		}
+	}
+	return true
 }
