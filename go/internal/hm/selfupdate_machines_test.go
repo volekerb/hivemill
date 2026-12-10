@@ -66,9 +66,9 @@ func newMuFix(t *testing.T) *muFix {
 
 func (f *muFix) record(t *testing.T) BuildRecord {
 	t.Helper()
-	rec, ok := readBuildRecord(f.state)
-	if !ok {
-		t.Fatal("no build.json")
+	rec, err := readBuildRecord(f.state)
+	if err != nil {
+		t.Fatalf("build.json: %v", err)
 	}
 	return rec
 }
