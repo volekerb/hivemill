@@ -9,8 +9,8 @@ import (
 )
 
 // Scope is the set of files a task declares it may touch. It is read from two places the specs already use:
-//   - a scope criterion, a cmd: proof `git diff --name-only ... | grep -v[xE] '<allowed>' => empty` (allow-list), or
-//     `... | grep -E '<forbidden>' => empty` (deny-list);
+//   - a scope criterion, a cmd: proof `git diff --name-only ... >/dev/null && git diff --name-only ... | grep -v[xE] '<allowed>' => exit 1` (allow-list), or
+//     `... | grep -E '<forbidden>' => exit 1` (deny-list); an older `=> empty` reads the same;
 //   - the spec's `FILES:` line, a prose list of paths, globs and directories.
 //
 // A file is out of scope when it matches a deny pattern, when allow patterns exist and it matches none, or when a
@@ -39,10 +39,17 @@ var (
 func DeclaredScope(t *Task) Scope {
 	var s Scope
 	for _, c := range Criteria(t.Acceptance) {
-		if c.Kind != "cmd" || !strings.Contains(c.Proof, "git diff --name-only") || !emptyExpect(c.Expect) {
+		if c.Kind != "cmd" || !strings.Contains(c.Proof, "git diff --name-only") || !noMatchExpect(c.Expect) {
 			continue
 		}
 		i := strings.Index(c.Proof, "git diff --name-only")
+		if loc := grepRe.FindStringIndex(c.Proof[i:]); loc != nil {
+			i = strings.LastIndex(c.Proof[:i+loc[0]], "git diff --name-only") // the one feeding grep, not a guard before it
+		}
+		negated := strings.HasSuffix(strings.TrimRight(c.Proof[:i], " ({"), "!")
+		if negated && exitRe.MatchString(strings.TrimSpace(c.Expect)) {
+			continue // `!` flips the status, so an exit code declares nothing; `=> empty` reads only the output
+		}
 		for _, m := range grepRe.FindAllStringSubmatch(c.Proof[i:], -1) {
 			flags := strings.Join(strings.Fields(strings.ReplaceAll(m[1], "-", " ")), "")
 			pat := m[2] + m[3]
@@ -90,7 +97,11 @@ func DeclaredScope(t *Task) Scope {
 	return s
 }
 
-func emptyExpect(e string) bool {
+// noMatchExpect reports an expectation that the last grep matched nothing: exit 1, or no output.
+func noMatchExpect(e string) bool {
+	if m := exitRe.FindStringSubmatch(strings.TrimSpace(e)); m != nil {
+		return m[1] == "1"
+	}
 	switch strings.ToLower(strings.TrimSpace(e)) {
 	case "empty", "no output", "nothing":
 		return true
