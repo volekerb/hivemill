@@ -131,9 +131,12 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
 		return nil
 	}
-	if old.PendingRestart { // a second install would replace the proven previous build with an unproven one
-		fmt.Fprintf(out, "build %s from the last update has not completed a pass yet: restart the hivemill service (or hivemill update --rollback) first\n", short(old.Installed))
-		return nil
+	// the last install has not completed a pass yet: keep its previous build, the last one known to run, as previous
+	keepPrev := false
+	if old.PendingRestart && old.Previous != "" {
+		if _, err := os.Stat(filepath.Join(builds, "previous", "hivemill")); err == nil {
+			keepPrev = true
+		}
 	}
 	wt := filepath.Join(builds, short(target))
 	_ = os.RemoveAll(wt)
@@ -214,6 +217,19 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	// worker-guard.stamp is the builder's and tracks the home checkout (docs/worker-guard-go.md): left alone here.
 	// previous is swapped first and build.json written last; a failure undoes the binaries and previous.
+	prevInRec := installed
+	if keepPrev {
+		prevInRec = old.Previous
+		rec := BuildRecord{Installed: target, Previous: prevInRec, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad}
+		if err := writeBuildRecord(state, rec); err != nil {
+			restore()
+			_ = os.RemoveAll(prevTmp)
+			return suStep("install", err)
+		}
+		_ = os.RemoveAll(prevTmp)
+		fmt.Fprintf(out, "installed %s (was %s, not yet run; previous stays %s); restart pending\n", short(target), short(installed), short(prevInRec))
+		return nil
+	}
 	prevOld := prev + ".old"
 	_ = os.RemoveAll(prevOld)
 	hadPrev := os.Rename(prev, prevOld) == nil
@@ -523,10 +539,11 @@ func (r *Runner) rollbackLocked(o SelfUpdateOpts, now time.Time) error {
 }
 
 // UpdateHealth applies the new-build rule while build.json has pending_restart: a daemon start (start) counts; the
-// third start without a completed pass, or no completed pass update_health_min after the first start, rolls back.
-// Before any start the minutes count from the install, but only while no daemon runs: an old daemon still running
-// means the restart has not happened yet. It reports whether it rolled back. The daemon calls it at start and after a
-// pass that did not complete; `health --alert` calls it too, so a build whose daemon never starts is still caught.
+// third start without a completed pass, or no completed pass update_health_min after the latest start, rolls back.
+// Before any start (health --alert) the minutes count from the install or the old daemon's last good pass, whichever
+// is later: a heartbeat means the restart has not happened yet. It reports whether it rolled back. The daemon calls
+// it at start and after a pass that did not complete; `health --alert` calls it too, so a build whose daemon never
+// starts is still caught.
 func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool, error) {
 	state := r.Env.StateDir()
 	if _, err := os.Stat(filepath.Join(state, "build.json")); err != nil {

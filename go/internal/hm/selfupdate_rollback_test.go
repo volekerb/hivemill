@@ -237,20 +237,21 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 }
 
 func TestSelfUpdateSkipsBadWhilePending(t *testing.T) {
-	// a second update while the last build has not passed keeps the proven previous build
+	// a second update while the last build has not passed keeps the proven previous build as previous
 	f, _ := suRollbackFix(t)
 	f.runs = `[{"status":"completed","conclusion":"success","headSha":"` + suNew + `"}]`
 	f.smokeOut = "hivemill dev (git " + suNew[:12] + ")"
-	f.calls = nil
-	var out strings.Builder
-	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Out: &out}); err != nil {
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "has not completed a pass") {
-		t.Fatalf("output %q", out.String())
+	if rec := suRecord(t, f.state); rec.Installed != suNew || rec.Previous != suOld || !rec.PendingRestart {
+		t.Fatalf("pending update: %+v", rec)
 	}
-	if rec := suRecord(t, f.state); rec.Installed != suMid || rec.Previous != suOld {
-		t.Fatalf("pending build replaced: %+v", rec)
+	if err := f.r.Rollback(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := f.installedBytes(t); a != "old-hm" {
+		t.Fatalf("rollback did not reach the proven build: %q", a)
 	}
 }
 
