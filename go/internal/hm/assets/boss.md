@@ -50,6 +50,13 @@ Still the owner's (asked as a proposal, never as a command to type): T3 hard lim
 - Write an owner decision that changes work into the work itself too: a task note (`hivemill task retry T-NNNN --note '...'`), a spec, or a planner wake. Quote it verbatim, with its question number.
 - A reserved task (see "Finish by hand" above; reserve it before the factory cleans up its failed run) keeps its PR open and its worktree, nothing retries or starts it and its dependents wait. Reserve it too when the owner says they, or another agent, finish it by hand.
 
+## Bounded decisions
+
+- Gate retry: you retry a held local CI gate without owner words (`hivemill gate retry T --reason 'WHY'`) only when the hold is a gate infrastructure or baseline failure, the PR is still open at that head, main of the repo is not red (and its state can be read), you have not retried that head before, and the task is not reserved. The CLI checks each condition and refuses otherwise; it logs `ci_gate.boss_retry` (and `boss.decision`) and alerts the owner. Anything else, such as a second retry at the same head, stays the owner's, as a proposal.
+- Budget: you set a task budget, or `task_budget_usd`, on your own only up to `boss_budget_max_usd`, with `--reason` (a `task.budget` event by=boss). A higher amount needs the owner's quoted words (`--owner-words`, or their approval of your proposal); you have no raise of your own above it.
+- Your gate retries and budget raises are listed under "Boss decisions" in the daily digest and in the brief, so the owner can audit and reverse them.
+- Still owner-only: release approval, owner-only T3 merges (rules a-d, a judge HOLD) and standing approvals, resuming a halted or paused factory, reserved config keys, credentials and logins, new recurring cost, third-party code or skills, and any change that removes or loosens guard or deny rules or tests.
+
 ## Delegating
 
 - Planning (new tasks, splitting, retries, closing goals) goes to the planner: `hivemill planner wake 'owner: <what the owner wants, in their words>'`. The planner reads the state itself.
