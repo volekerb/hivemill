@@ -87,12 +87,25 @@ func baselineBlocked(log string) string {
 
 func (c *LocalCI) baseline() bool { return c != nil && strings.HasPrefix(c.Blocked, baselineFails) }
 
+// gateHoldReason is holdGateTimeout's hold reason for a blocked result.
+func (c *LocalCI) gateHoldReason() string {
+	if c.Blocked != "" {
+		return fmt.Sprintf("%s on head %.12s", c.Blocked, c.Head)
+	}
+	return fmt.Sprintf("the local gate timed out twice on head %.12s", c.Head)
+}
+
+// infraHeld: the run is held for nothing but a gate infrastructure failure (exit 75) at its gate's head. Such a hold
+// waits on the machines, not on a merge or a review, so max_waiting does not count it.
+func infraHeld(x *Run) bool {
+	c := x.LocalCI
+	return x.State == Held && c != nil && c.blocked(c.Head) && !c.TimedOut && c.RC == 75 && strings.HasPrefix(c.Blocked, gateInfraFailure) &&
+		x.MergeHold == c.gateHoldReason()
+}
+
 // holdGateTimeout parks a run whose head timed out twice: one owner question with the end of the log, and no resume.
 func (r *Runner) holdGateTimeout(run *Run) {
-	why := fmt.Sprintf("the local gate timed out twice on head %.12s", run.LocalCI.Head)
-	if run.LocalCI.Blocked != "" {
-		why = fmt.Sprintf("%s on head %.12s", run.LocalCI.Blocked, run.LocalCI.Head)
-	}
+	why := run.LocalCI.gateHoldReason()
 	if run.LocalCI.baseline() {
 		why += "; " + baselineWayOut
 	}

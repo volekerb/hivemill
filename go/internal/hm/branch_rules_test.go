@@ -20,6 +20,9 @@ func TestEffectiveBranchRules(t *testing.T) {
 		{"missing strict parameter", "false", `[[{"type":"required_status_checks","parameters":{}}]]`, 0, false},
 		{"merge queue", "false", `[[{"type":"merge_queue"}]]`, 0, false},
 		{"strict classic", "true", "[[]]", 0, false},
+		{"strict flag without required checks", "no-required-checks", "[[]]", 0, true},
+		{"unreadable classic output", "", "[[]]", 0, false},
+		{"null strict", "null", "[[]]", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := testRunner(t, "")
@@ -90,6 +93,9 @@ func TestEffectiveRulesBatchedProtectionEvidence(t *testing.T) {
 		{"confirmed absence", `{"branchProtectionRule":null}`, 0, true},
 		{"non-strict", `{"branchProtectionRule":{"requiresStrictStatusChecks":false}}`, 0, true},
 		{"strict", `{"branchProtectionRule":{"requiresStrictStatusChecks":true}}`, 0, false},
+		{"strict with required checks", `{"branchProtectionRule":{"requiresStatusChecks":true,"requiresStrictStatusChecks":true}}`, 0, false},
+		{"strict flag without required checks", `{"branchProtectionRule":{"requiresStatusChecks":false,"requiresStrictStatusChecks":true}}`, 0, true},
+		{"no required checks, strict unknown", `{"branchProtectionRule":{"requiresStatusChecks":false}}`, 0, false},
 		{"missing field", `{}`, 0, false},
 		{"missing strict", `{"branchProtectionRule":{}}`, 0, false},
 		{"partial error", `{"branchProtectionRule":null}`, 1, false},
