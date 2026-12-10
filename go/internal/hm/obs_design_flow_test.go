@@ -60,10 +60,10 @@ func TestObsFlowDesignStuckLeadsWithTask(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("two stuck rows:\n%s", sec)
 	}
-	lead := regexp.MustCompile(`^<tr><td><a href="/task\?k=[^"]+">[^<]+</a></td><td class="num warn">(\d+h \d\dm|\d+m|\d+s)</td>`)
+	lead := regexp.MustCompile(`^<tr><td><a href="/task\?k=[^"]+">[^<]+</a><span class="trace-link"><a href="/task\?k=[^"&]+&amp;view=investigate">Investigate</a></span></td><td class="num warn">(\d+h \d\dm|\d+m|\d+s)</td>`)
 	for _, row := range rows {
 		if !lead.MatchString(row) {
-			t.Errorf("a stuck row leads with the task link and the time in stage: %s", row)
+			t.Errorf("a stuck row leads with the task link, its Investigate link and the time in stage: %s", row)
 		}
 	}
 	// An empty stuck table ignores the range, so it never blames the range and it says where to look next.

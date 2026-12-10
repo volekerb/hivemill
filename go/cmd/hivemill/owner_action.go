@@ -11,8 +11,9 @@ import (
 // The commands a boss proposal (`hivemill ask add --action`) may carry, and how an approved one runs
 // (hm/owner_approval.go). A proposal carries only an owner-only command that the owner may approve in plain words:
 // a task budget above boss_budget_max_usd, a merge of a hold only the owner settles, a project's gate or required
-// checks, a reserved config key, resume, a requeue of a cancelled task, a standing approval and a gate retry the boss
-// already used at this head. Public releases ("release build N"), the guard and deny keys, the weekly usage halt and
+// checks, a reserved config key, resume, a requeue of a cancelled task, a standing approval, a gate retry the boss
+// already used at this head and the acceptance change of a task that has a run (the new criteria inline, so the owner
+// approves exactly the text the question carries). Public releases ("release build N"), the guard and deny keys, the weekly usage halt and
 // what the boss decides itself are never one.
 
 // actionNoOverride are reserved config keys no proposal sets: the usage halt has no override, and the guard, merge-rule
@@ -54,6 +55,14 @@ func actionWhy(r *hm.Runner, args []string) string {
 			return "only the requeue of a cancelled task is the owner's; retry or requeue others yourself"
 		}
 		return ""
+	case arg(0) == "task" && arg(1) == "update" && len(args) >= 4 && taskRe.MatchString(arg(2)) && setsAcceptance(args[3:]):
+		if !inlineAcceptance(args[3:]) {
+			return "a proposed acceptance change carries the new criteria inline and nothing else: `task update T --acceptance 'CRITERIA'` (no --acceptance-file: a file can change after the owner reads the question)"
+		}
+		if run, err := r.Store.Run(strings.ToUpper(arg(2))); err == nil && run == nil {
+			return strings.ToUpper(arg(2)) + " has no run: change its acceptance yourself"
+		}
+		return ""
 	case arg(0) == "project" && arg(1) == "gate" && len(args) >= 4:
 		return ""
 	case arg(0) == "project" && arg(1) == "checks" && len(args) >= 4:
@@ -81,7 +90,19 @@ func actionWhy(r *hm.Runner, args []string) string {
 	}
 	return "not an owner-only command a proposal may carry: one of `task budget T USD` (above boss_budget_max_usd), `merge T` (a hold only the owner settles), " +
 		"`project gate P ...`, `project checks P ...`, `config KEY VALUE` (a reserved key), `resume [--project P]`, `task requeue T` (a cancelled task), " +
-		"`goal approve G-N --tasks T-1,T-2` or `gate retry T` (after your own retry at this head)"
+		"`goal approve G-N --tasks T-1,T-2`, `gate retry T` (after your own retry at this head) or `task update T --acceptance 'CRITERIA'` (a task with a run)"
+}
+
+// inlineAcceptance reports whether the flags of a proposed `task update T` are exactly the new criteria given inline:
+// --acceptance TEXT or --acceptance=TEXT, in either dash spelling, and no other flag.
+func inlineAcceptance(flags []string) bool {
+	switch len(flags) {
+	case 1:
+		return strings.HasPrefix(flags[0], "--acceptance=") || strings.HasPrefix(flags[0], "-acceptance=")
+	case 2:
+		return (flags[0] == "--acceptance" || flags[0] == "-acceptance") && strings.TrimSpace(flags[1]) != ""
+	}
+	return false
 }
 
 // runAction runs an approved proposal's command in this process with the owner's authority (r.OwnerApproved), never

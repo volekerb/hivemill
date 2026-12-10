@@ -66,6 +66,9 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 		if !strings.Contains(body, `href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("%s lacks explicit run history link", path)
 		}
+		if !strings.Contains(body, `href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) {
+			t.Errorf("%s lacks the Investigate link beside the history link", path)
+		}
 		if strings.Contains(strings.ToLower(body), "acme") {
 			t.Errorf("%s leaks owner term", path)
 		}
@@ -78,12 +81,12 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 			t.Error("linked history no longer redacts owner terms")
 		}
 	}
-	for _, want := range []string{`<h2 id="steps">Prompts &amp; actions</h2>`, `<h2 id="sessions">Transcripts &amp; tool calls</h2>`, `href="/session?s=s-task-1">Read transcript &amp; tool calls</a>`, `href="/session?s=s-task-1#transcript">Read transcript</a>`, "Show the prompt"} {
+	for _, want := range []string{`id="steps" aria-labelledby="steps-h"><h3 id="steps-h">Prompts &amp; actions</h3>`, `id="sessions" aria-labelledby="sessions-h"><h3 id="sessions-h">Transcripts &amp; tool calls</h3>`, ">Inspect attempt 1 in Investigate</a>", `href="/session?s=s-task-1">Read transcript &amp; tool calls</a>`, `href="/session?s=s-task-1#transcript">Read transcript</a>`, "Show the prompt"} {
 		if !strings.Contains(task, want) {
 			t.Errorf("task lacks %q", want)
 		}
 	}
-	for _, want := range []string{`<h2 id="transcript">Transcript</h2>`, `<details class="tool">`, `<h3>Input</h3>`, `<h3>Result</h3>`, "echo [redacted]"} {
+	for _, want := range []string{`id="transcript" aria-labelledby="transcript-h"><h3 id="transcript-h">Transcript</h3>`, `<details class="tool">`, `<h3>Input</h3><pre class="evidence-pre">`, `<h3>Result</h3>`, "echo [redacted]"} {
 		if !strings.Contains(session, want) {
 			t.Errorf("session lacks %q", want)
 		}
@@ -104,6 +107,9 @@ func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 	for _, id := range []string{"T-1", "T-4"} {
 		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("question/held %s lacks history link", id)
+		}
+		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`&amp;view=investigate">Investigate</a>`) {
+			t.Errorf("question/held %s lacks the Investigate link", id)
 		}
 	}
 	if strings.Contains(home, `<form method="post"`) || strings.Contains(working, `<form method="post"`) {
