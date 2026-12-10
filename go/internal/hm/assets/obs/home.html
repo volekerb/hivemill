@@ -11,7 +11,7 @@
   <details class="question-context"><summary>Full question</summary><p class="qtext">{{$r.Text}}</p></details>
   {{else if or (ne $r.Kind "held") (ne $r.Text $r.Why)}}<p class="qtext">{{$r.Text}}</p>{{end}}
   <div class="iact">
-  {{if $r.TaskHref}}<a class="btn" href="{{$r.TaskHref}}#steps">Prompts &amp; actions</a>{{end}}
+  {{if $r.TaskHref}}<a class="btn" href="{{$r.TaskHref}}#steps">Prompts &amp; actions</a><a class="btn" href="{{$.InvestigateTaskQ $r.Key}}">Investigate</a>{{end}}
   {{if $.HomePg.Signed}}{{if $r.Held}}{{if $r.Approve}}<form method="post" action="/act/approve" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}">{{template "holdbind" $r}}<button type="submit" class="primary">Approve merge{{if $r.T3}}…{{end}}</button></form>
   {{else}}<span class="btn" aria-disabled="true">Approve merge</span><span class="whynot">{{$r.NoApprove}}</span>
   {{end}}<form method="post" action="/act/hold" class="inline"><input type="hidden" name="csrf" value="{{$.HomePg.CSRF}}"><input type="hidden" name="back" value="{{$.HomePg.Back}}"><input type="hidden" name="task" value="{{$r.Run}}"><button type="submit">Keep holding</button></form>

@@ -1,6 +1,6 @@
 # obs UI design, v2: the product console
 
-The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2 turns the read-only dashboard into the product console for three kinds of reader: an enterprise team, a power user with several machines, and a single-Mac user. The functional reference is a team dashboard for coding agents: a left sidebar, a state-first agent list, settings as compact label-and-control rows, policy-source badges and admin tables with filters. Every colour, size and radius here is a token, so a retune is a token edit. The look was retuned in December 2026 against reference captures of such a dashboard (dark theme only; the light theme here is derived): warm graphite neutrals, borderless-looking 16px cards, a 264px sidebar, 28px page titles, 16/24 body text, 14/20 tables, 32px controls and a 32px page stack. Structure and spacing follow the reference; its fonts, names, logos and icons do not. What it has and this console lacks is in `docs/design/obs-gap-list.md`.
+The look and behaviour of `hivemill obs`, for the tasks that build its pages. v2 turns the read-only dashboard into the product console for three kinds of reader: an enterprise team, a power user with several machines, and a single-Mac user. The functional reference is a team dashboard for coding agents: a left sidebar, a state-first agent list, settings as compact label-and-control rows, policy-source badges and admin tables with filters. Every colour, size and radius here is a token, so a retune is a token edit. The look was retuned in December 2026 against reference captures of such a dashboard (dark theme only; the light theme here is derived): warm graphite neutrals, borderless-looking 16px cards, a 264px sidebar, 28px page titles, 16/24 body text, 14/20 tables, 32px controls and a 32px page stack. On 10 December 2026 the Investigate look (Direction A, `docs/design/obs-investigation.md`) became every page's look: cool neutrals, 11px cards, a 205px sidebar, 14/20 body text, a 28px gutter and content up to 1800px wide. Structure and spacing follow the reference; its fonts, names, logos and icons do not. What it has and this console lacks is in `docs/design/obs-gap-list.md`.
 
 What is built and what is spec:
 
@@ -37,19 +37,19 @@ Palette (both themes use the same names):
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--bg` | `#f5f5f3` | `#1e1d1d` | the page (elevation 0) |
-| `--panel` | `#ffffff` | `#282726` | surfaces: panels, tiles, inputs (elevation 1) |
-| `--head` | `#efefec` | `#302f2e` | the second surface: buttons, row hover, segmented-control track, form footer |
-| `--rail` | `#f5f5f3` | `#1e1d1d` | the sidebar (the same tone as the page; a hairline divides them) |
-| `--col` | `#efefec` | `#242322` | a board lane |
-| `--card` | `#ffffff` | `#2e2d2c` | a board card |
-| `--sel` | `#e7e6e2` | `#353433` | the selected item: current nav entry, target row, hover in the nav |
-| `--lift` | `#ffffff` | `#3c3b39` | the raised option of a segmented control |
-| `--fg` | `#1e1d1d` | `#e6e5e3` | text; also the primary button's fill |
-| `--muted` | `#686763` | `#a8a7a4` | secondary text, labels, table heads (the text colour at about 65%, made opaque) |
-| `--line` | `#dedcd8` | `#383836` | borders of surfaces, the rule under table heads |
-| `--line2` | `#ebeae6` | `#31302f` | dividers between rows |
-| `--edge` | `#81807b` | `#82817d` | control edges (3:1 on the page, the surfaces and the selection) |
+| `--bg` | `#f6f7f8` | `#18191c` | the page (elevation 0) |
+| `--panel` | `#ffffff` | `#202125` | surfaces: panels, tiles, inputs (elevation 1) |
+| `--head` | `#eeeff1` | `#303137` | the second surface: buttons, row hover, segmented-control track, form footer |
+| `--rail` | `#f6f7f8` | `#18191c` | the sidebar (the same tone as the page; a hairline divides them) |
+| `--col` | `#eeeff1` | `#1c1d20` | a board lane |
+| `--card` | `#ffffff` | `#26272b` | a board card |
+| `--sel` | `#eeeff1` | `#303137` | the selected item: current nav entry, target row, hover in the nav |
+| `--lift` | `#ffffff` | `#36373d` | the raised option of a segmented control |
+| `--fg` | `#25262a` | `#e9eaed` | text; also the primary button's fill |
+| `--muted` | `#656972` | `#a8abb4` | secondary text, labels, table heads (the text colour at about 65%, made opaque) |
+| `--line` | `#dfe1e6` | `#3a3c43` | borders of surfaces, the rule under table heads |
+| `--line2` | `#e9eaed` | `#313238` | dividers between rows |
+| `--edge` | `#7d818a` | `#80838c` | control edges (3:1 on the page, the surfaces and the selection) |
 | `--honey` | `#b7791f` | `#f0b23a` | what waits for you: the waits dot, the banner dot, the open board card's outline |
 | `--honey-fg` | `#85560c` | `#f0b23a` | text that waits for you (ages, counts, the held lane) and the focus ring |
 | `--honey-bg` | `#f6ead2` | `#3a2e14` | honey tint: the "waits for you" pill, a user turn, selection |
@@ -58,6 +58,7 @@ Palette (both themes use the same names):
 | `--ok` / `--ok-bg` | `#256b39` / `#e4f2e7` | `#6cc686` / `#1a2a1e` | success word and its tint |
 | `--warn` / `--warn-bg` | `#7a5000` / `#f8ecd2` | `#e8b64a` / `#302814` | held, pending, near a limit |
 | `--bad` / `--bad-bg` | `#a8221b` / `#fbe5e2` | `#ff8a80` / `#3b1e1c` | failure, down, past a limit, a destructive action |
+| `--stage-build` `--stage-gate` `--stage-judge` | `#e4f3fc` `#e2f5ef` `#f1e8fb` | `#243c4d` `#233f38` `#3a2e47` | the stage tints of a run's timeline (build, CI gate, judge) |
 | `--s0` `--s1` `--s2` | `#b7791f` `#2a78d6` `#199e70` | `#c98500` `#3987e5` `#199e70` | chart series (see Charts) |
 
 Semantic aliases: `--surface` (panel), `--surface-2` (head), `--sunken` (bg), `--nav-bg` (rail), `--selected` (sel), `--raised` (lift), `--text`, `--text-2`, `--border` (line), `--divider` (line2), `--control` (edge), `--accent`, `--accent-text`, `--accent-bg` (the honey set), `--on-accent`, `--focus`, `--link` (blue-fg), `--on` (blue), `--primary` (fg) and `--on-primary` (bg).
@@ -74,26 +75,28 @@ Inter for text, JetBrains Mono for what is read character by character (ids, tim
 |---|---|---|
 | `--t-xs` | 12px | labels, table heads, badges, sidebar group names, chart text |
 | `--t-s` | 13px | secondary text, help under a label, notes, the breadcrumb |
-| `--t-m` | 14px | tables (20px line), controls and buttons, the sidebar |
-| `--t-l` | 16px | body text (24px line), settings labels, names, the lead sentence |
+| `--t-m` | 14px | body text and prose (20px line), tables, controls and buttons, the sidebar, the lead sentence, panel and card heads |
+| `--t-l` | 16px | names that stand out (the brand, a machine, a factory card) |
 | `--t-h2` | 17px | section titles (`h2`) |
 | `--t-xl` | 20px | a task's title |
 | `--t-2xl` | 24px | the value in a stat tile |
 | `--t-h1` | 28px | the page title (`h1`, 1.2 line height) |
 | `--mono-s` | 12.5px | mono text |
 
+Shared components first drawn for Investigate: `.card` (a padded surface, 24px or 16px on a phone, with a 14px/600 `h3` head; `.investigation-panel` is its alias), `.facts-grid` (a two-column `dl` of facts between dividers), `.evidence-pre` (recorded text on the sunken fill, 12px) and `.value-lg` (one large number, 26px). A `.panel > .ph` head is 14px/600 to match a card head; bare section titles stay `h2` at 17px.
+
 Weights: 400 for text, 500 for labels and controls, 600 for names, titles and values. Nothing renders below 12px. Tracking tightens slightly with size (−0.006em on body text, −0.015em on titles, −0.02em on stat values). Prose stops at 72ch. Numbers that line up use `font-variant-numeric: tabular-nums` and align right. No uppercase eyebrows.
 
 ### Space, size and density
 
-- Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 48px, 24px below 1200px and 16px below 900px.
-- Sizes: `--bar` is the 64px top bar, `--nav-w` the 264px sidebar, `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
-- Content is capped at 1280px wide, except the board.
+- Space: 4, 8, 12, 16, 24, 32, 48px (`--sp1` to `--sp7`). Use 4 or 8 inside a group, 12 or 16 between items, and 32 above a section (`--sec`), with less below it. The page gutter `--gut` is 28px, 24px below 1200px and 16px below 900px. It is set only in the base `:root` blocks, never under a page class, so the width steps always win (a test holds this).
+- Sizes: `--bar` is the 64px top bar, `--nav-w` the 205px sidebar (232px is the fallback if long project names wrap badly), `--row` a 36px table row (8px above and below a 20px line), `--ctl` and `--ctl-s` a 32px control (buttons, inputs, selects). A touch target is never under 24px, and on a phone, nav entries and buttons are 36 to 44px.
+- Content is capped at 1800px wide, except the board. Prose still stops at its `ch` measure.
 - Phone (600px and below): the top bar is one compact block (a 20px title, no render time), the settings sub-nav scrolls on one line, and page introductions step down to 13px, so the first card starts in the first screen.
 
 ### Radius and elevation
 
-- Radius: `--r1` 4px (badges, the focus ring), `--r2` 8px (buttons, board cards, nav entries), `--r-in` 10px (inputs, selects, a wrapping segmented control), `--r3` 16px (panels, tiles, lanes, popovers), `--pill` (chips, counts, meters, a one-line segmented control).
+- Radius: `--r1` 4px (badges, the focus ring), `--r2` 8px (buttons, board cards, nav entries), `--r-in` 10px (inputs, selects, a wrapping segmented control), `--r3` 11px (panels, cards, tiles, lanes, popovers), `--pill` (chips, counts, meters, a one-line segmented control).
 - Elevation, without shadows (the stylesheet has no `box-shadow`, and a test holds that):
   - Level 0 is the page (`--sunken`).
   - Level 1 is a surface (`--surface` with a `--border` hairline).
