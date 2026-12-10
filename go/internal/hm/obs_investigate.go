@@ -49,7 +49,11 @@ func investigationID(st TraceStep) string {
 }
 
 func (p *obsPage) InvestigateQ(id string) string {
-	return p.EvidenceQ("/task", "k", p.Task.Key, "view", "investigate", "step", id)
+	kv := []string{"k", p.Task.Key, "view", "investigate"}
+	if id != "" {
+		kv = append(kv, "step", id)
+	}
+	return p.EvidenceQ("/task", kv...)
 }
 
 func buildInvestigation(p *obsPage, tr *TraceV1, now time.Time) *Investigation {

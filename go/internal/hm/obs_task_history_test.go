@@ -66,6 +66,9 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 		if !strings.Contains(body, `href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("%s lacks explicit run history link", path)
 		}
+		if !strings.Contains(body, `href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) {
+			t.Errorf("%s lacks the Investigate link beside the history link", path)
+		}
 		if strings.Contains(strings.ToLower(body), "acme") {
 			t.Errorf("%s leaks owner term", path)
 		}
@@ -104,6 +107,9 @@ func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 	for _, id := range []string{"T-1", "T-4"} {
 		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("question/held %s lacks history link", id)
+		}
+		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`&amp;view=investigate">Investigate</a>`) {
+			t.Errorf("question/held %s lacks the Investigate link", id)
 		}
 	}
 	if strings.Contains(home, `<form method="post"`) || strings.Contains(working, `<form method="post"`) {
