@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,8 @@ func TestTaskPageLayout(t *testing.T) {
 		ev(at(10), "gate.blocked", "T-5", "G-1", "www", "s-task-5", "task", map[string]any{"problems": []any{long}}))
 	body := pageBody(t, r, "/task?k=box-a%2FT-5")
 	for _, want := range []string{
-		`<p class="ttl"><code>T-5</code> Queue drains in order</p>`,
+		`<section class="task investigation-head" aria-label="Task">`, `<h2>T-5 · Queue drains in order</h2>`,
+		`<dl class="facts-grid">`,
 		`<p class="state"><b>Fixing what the gate blocked for 10m.</b> <span class="more">The limit is 15m. This is attempt 2. Attempt 1 failed: stalled: the task session stayed idle.</span></p>`,
 		`<span>project <a href="/project?p=www">www</a></span>`,
 		`<nav class="toc" aria-label="On this page"><span>On this page</span><a href="#trouble">Latest trouble</a><a href="#phases">Phases</a>`,
@@ -127,8 +129,10 @@ func TestTaskPageLayout(t *testing.T) {
 		`<span class="bad">failed: stalled: the task session stayed idle</span></summary>`,
 		`<tr id="trouble" class="np">`, `<details class="long"><summary><span>Gate blocked: the check fails`,
 		`<a href="/session?s=s-task-5">Read transcript &amp; tool calls</a>`,
-		`<h2 id="sessions">Transcripts &amp; tool calls</h2>`, `<th scope="col" class="num">tokens</th>`,
-		`<h2 id="reference">Reference</h2>`, `<dt>Trace id</dt><dd><code>` + TraceID("box-a/T-5") + `</code></dd>`,
+		`<section class="card task" id="phases" aria-labelledby="phases-h"><h3 id="phases-h">Phases</h3>`,
+		`<section class="card task" id="steps" aria-labelledby="steps-h"><h3 id="steps-h">Prompts &amp; actions</h3>`,
+		`<section class="card task" id="sessions" aria-labelledby="sessions-h"><h3 id="sessions-h">Transcripts &amp; tool calls</h3>`, `<th scope="col" class="num">tokens</th>`,
+		`<section class="card task" id="reference" aria-labelledby="reference-h"><h3 id="reference-h">Reference</h3>`, `<dt>Trace id</dt><dd><code>` + TraceID("box-a/T-5") + `</code></dd>`,
 		`<details class="raw" id="events"><summary>All events (5)</summary>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -138,14 +142,46 @@ func TestTaskPageLayout(t *testing.T) {
 	if strings.Index(body, `id="attempt-2"`) > strings.Index(body, `id="attempt-1"`) {
 		t.Error("the latest attempt comes first")
 	}
-	for _, old := range []string{"<h2>Timeline</h2>", "<th>cache write</th>", "<dt>trace id</dt>", `style="`} {
+	// the timeline in Investigate: one link under Phases, one per attempt in Prompts & actions
+	timeline := regexp.MustCompile(`<a href="/task\?k=box-a%2FT-5&amp;[^"]*view=investigate[^"]*">Open the timeline in Investigate</a>`)
+	if !timeline.MatchString(body) || strings.Index(body, "Open the timeline in Investigate") < strings.Index(body, `id="phases"`) ||
+		strings.Index(body, "Open the timeline in Investigate") > strings.Index(body, `id="steps"`) {
+		t.Error("Phases lacks its one-line link to the Investigate timeline")
+	}
+	for _, n := range []string{"1", "2"} {
+		inspect := regexp.MustCompile(`<a href="(/task\?k=box-a%2FT-5&amp;[^"]*view=investigate[^"]*)">Inspect attempt ` + n + ` in Investigate</a>`)
+		m := inspect.FindStringSubmatch(body)
+		if m == nil {
+			t.Errorf("attempt %s lacks its Inspect in Investigate link", n)
+			continue
+		}
+		if inv := pageBody(t, r, strings.ReplaceAll(m[1], "&amp;", "&")); !strings.Contains(inv, `<section class="investigation"`) || strings.Contains(inv, "Selected evidence is unavailable") {
+			t.Errorf("attempt %s link does not open Investigate on recorded evidence", n)
+		}
+	}
+	for _, old := range []string{`id="timeline"`, `<p class="ttl">`, `<dl class="kv`, "<th>cache write</th>", "<dt>trace id</dt>", `style="`} {
 		if strings.Contains(body, old) {
 			t.Errorf("task page still has %s", old)
 		}
 	}
 	// the session page keeps its timeline open
-	if sess := pageBody(t, r, "/session?s=s-task-5"); !strings.Contains(sess, "<h2>Timeline</h2>") || !strings.Contains(sess, "gate.blocked") || strings.Contains(sess, `<details class="raw"`) {
+	sess := pageBody(t, r, "/session?s=s-task-5")
+	if !strings.Contains(sess, `<section class="card task" id="timeline" aria-labelledby="timeline-h"><h3 id="timeline-h">Timeline</h3>`) || !strings.Contains(sess, "gate.blocked") || strings.Contains(sess, `<details class="raw"`) {
 		t.Error("the session page shows its events under Timeline")
+	}
+	// the session page reads like Investigate: its facts a facts grid in a card, transcript and timeline as cards
+	for _, want := range []string{`<section class="card task" aria-labelledby="session-facts-h"><h3 id="session-facts-h">Session</h3>
+<dl class="facts-grid">`, `<section class="card task" id="transcript" aria-labelledby="transcript-h"><h3 id="transcript-h">Transcript</h3>`} {
+		if !strings.Contains(sess, want) {
+			t.Errorf("session page lacks %s", want)
+		}
+	}
+	if strings.Contains(sess, `<dl class="kv">`) || strings.Contains(sess, `style="`) {
+		t.Error("the session page keeps the old facts list")
+	}
+	// the project page holds its goals in a card
+	if prj := pageBody(t, r, "/project?p=www"); !strings.Contains(prj, `<section class="card task" aria-labelledby="project-goals-h"><h3 id="project-goals-h">Goals</h3>`) {
+		t.Error("the project page lacks its goals card")
 	}
 	// a task with a PR has it as the one button; a held task says why
 	held := pageBody(t, r, "/task?k=box-a%2FT-4")
@@ -172,7 +208,7 @@ func TestTaskPageOfAnotherMachinesTask(t *testing.T) {
 	writeEvents(t, filepath.Join(r.Env.ObsDir(), "box-b", "events.jsonl"), evs...)
 	body := pageBody(t, r, "/task?k=box-b%2FT-7")
 	for _, want := range []string{
-		`<p class="ttl"><code>T-7</code> <span class="muted">No title on this machine</span></p>`,
+		`<h2>T-7 · <span class="muted">No title on this machine</span></h2>`,
 		`This task is from the log of box-b. Its title and the texts of its prompts stay on that machine.`,
 		"First prompt to the task session", "<b>Building for 30m.</b>", `<span>machine box-b</span>`,
 		`<details class="raw" id="events"><summary>All events (2)</summary>`,

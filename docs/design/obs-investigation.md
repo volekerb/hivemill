@@ -1,6 +1,6 @@
 # Task investigation — Direction A
 
-The owner approved Direction A on 9 December 2026: pale neutral surfaces, compact type, softly colored stage intervals and a persistent evidence inspector. This is a contextual view of a task under Work, not a new primary navigation destination. Other console pages retain their current styling.
+The owner approved Direction A on 9 December 2026: pale neutral surfaces, compact type, softly colored stage intervals and a persistent evidence inspector. This is a contextual view of a task under Work, not a new primary navigation destination. Direction A is the console default: on 10 December 2026 its palette, 14px body text, 11px radii, 205px sidebar, 28px gutter and 1800px content width moved from a class scoped to this view into the base tokens, so every page shares it (see `docs/design/obs-ui.md`).
 
 ## First implementation
 

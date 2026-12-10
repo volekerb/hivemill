@@ -192,8 +192,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 		`<div class="bwrap has-panel">`, `<li id="c-box-a/T-4" class="on">`,
 		`href="/board?t=box-a%2FT-4&amp;theme=dark#c-box-a%2fT-4" aria-current="true"`,
 		`<aside class="task tpanel" aria-label="Task T-4">`,
-		`<a class="btn" href="/task?k=box-a%2FT-4&amp;theme=dark">Open full task</a>`,
-		`<a class="btn" href="/board?theme=dark#c-box-a%2fT-4">Close</a>`,
+		`<p class="pbar"><a class="btn primary" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=investigate">Investigate</a><a class="btn quiet" href="/task?k=box-a%2FT-4&amp;theme=dark">Full history</a><a class="btn quiet" href="/board?theme=dark#c-box-a%2fT-4">Close</a></p>`,
 		`<b class="warn">Held for you for `, `Tier T3 is above T2; the owner merges.`,
 		`<dt>Cost</dt>`, `<h3>Current phase</h3>`, `<b>Held</b>`, `<h3>Latest steps</h3>`,
 		`<a href="/board?t=box-a%2FT-4&amp;theme=light">light</a>`, // the theme switch keeps the panel
@@ -206,7 +205,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 		t.Errorf("one card is marked as open, got %d", n)
 	}
 	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
-	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, "Open full task") || !strings.Contains(gone, `<a class="btn" href="/board#c-box-z%2fT-999">Close</a>`) {
+	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, `class="btn primary"`) || strings.Contains(gone, "Full history") || !strings.Contains(gone, `<a class="btn quiet" href="/board#c-box-z%2fT-999">Close</a>`) {
 		t.Error("an unknown task still renders the board, with a short note and a close link in the panel")
 	}
 	if !strings.Contains(gone, `<h2 id="col-held">Held for you `) {
@@ -295,8 +294,8 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 	writeEvents(t, r.Log.Path,
 		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
 	body := pageBody(t, r, "/task?k=box-a%2FT-4")
-	for _, want := range []string{`<h2 id="phases">Phases</h2>`, `<h2 id="steps">Prompts &amp; actions</h2>`, `<th scope="row">Build</th>`, "First prompt to the task session",
-		"<summary>Show the prompt (24 characters)</summary><pre>Build the &lt;thing&gt; first.</pre>"} {
+	for _, want := range []string{`<h3 id="phases-h">Phases</h3>`, `<h3 id="steps-h">Prompts &amp; actions</h3>`, `<th scope="row">Build</th>`, "First prompt to the task session",
+		`<summary>Show the prompt (24 characters)</summary><pre class="evidence-pre">Build the &lt;thing&gt; first.</pre>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("task page lacks %q", want)
 		}
