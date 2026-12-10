@@ -141,6 +141,7 @@ func TestSpecMaxFiles(t *testing.T) {
 		{"spaces and semicolons", "FILES: a.go b.go; c.go; d.go e.go f.go, g.go", "6", "lists 7 paths"},
 		{"every FILES line counts", "FILES: a.go, b.go, c.go\nFILES: d.go, e.go, f.go, g.go", "6", "lists 7 paths"},
 		{"a path named twice counts once", "FILES: a.go, b.go, c.go, d.go, e.go, f.go\nFILES: a.go, dir/, dir", "6", "lists 7 paths"},
+		{"dotted prose is no path", "FILES: a.go, b.go, c.go, d.go, e.go, f.go (e.g. the parser, i.e. v1.2), *.md.", "6", "lists 7 paths"},
 		{"negated clause and prose are no paths", "FILES: x.go. No roles/, .github/, docs/, bin/, tests/ or ci/ change.", "1", ""},
 	} {
 		probs := strings.Join(SizeProblems(c.spec, specAcc(2, 0), cfg(c.limit)), "\n")

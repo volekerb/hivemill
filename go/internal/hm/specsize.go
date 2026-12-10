@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 func init() {
@@ -46,22 +47,42 @@ func SizeProblems(spec, acceptance string, cfg func(string) string) []string {
 // FileCountProblems is the spec_max_files rule of SizeProblems; task update of a filed task's spec applies it alone.
 func FileCountProblems(spec string, cfg func(string) string) []string {
 	if limit := specLimit(cfg("spec_max_files"), "spec_max_files"); limit > 0 {
-		if n := specFileCount(spec); n > limit {
+		if n := SpecFileCount(spec); n > limit {
 			return []string{fmt.Sprintf("task spec FILES: line lists %d paths, over spec_max_files %d: split it into smaller tasks", n, limit)}
 		}
 	}
 	return nil
 }
 
-// specFileCount counts the distinct paths the spec's FILES: lines declare, read as DeclaredScope reads them (a
+// SpecFileCount counts the distinct paths the spec's FILES: lines declare, read as DeclaredScope reads them (a
 // directory is one path; every FILES: line counts; negated clauses such as "No roles/ change" do not); 0 when the spec
-// has no FILES: line.
-func specFileCount(spec string) int {
+// has no FILES: line. Dotted prose words ("e.g.", "v1.2") are no paths.
+func SpecFileCount(spec string) int {
 	seen := map[string]bool{}
 	for _, f := range DeclaredScope(&Task{Spec: spec}).Files {
-		seen[strings.TrimSuffix(f, "/")] = true
+		if fileLike(f) {
+			seen[strings.TrimSuffix(f, "/")] = true
+		}
 	}
 	return len(seen)
+}
+
+// fileLike reports a FILES: token that names a path: one with a slash, or a dotted name whose extension holds a letter
+// and that is not made only of one-letter parts (a.go and *.md, not e.g, i.e or v1.2).
+func fileLike(tok string) bool {
+	if strings.Contains(tok, "/") {
+		return true
+	}
+	parts := strings.Split(strings.Trim(tok, "."), ".")
+	if len(parts) < 2 || !strings.ContainsFunc(parts[len(parts)-1], unicode.IsLetter) && !strings.Contains(parts[len(parts)-1], "*") {
+		return false
+	}
+	for _, p := range parts {
+		if len(p) > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // specLimit is a size limit read from config key: 0 = none (off, 0 or empty); a value that is no number is the default.

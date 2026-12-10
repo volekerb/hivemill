@@ -1138,7 +1138,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				}
 				if specChanged {
 					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
-					probs = append(probs, hm.FileCountProblems(newSpec, r.Store.Cfg)...)
+					if hm.SpecFileCount(newSpec) > hm.SpecFileCount(t.Spec) { // an edit that adds no FILES: path keeps a filed task's spec
+						probs = append(probs, hm.FileCountProblems(newSpec, r.Store.Cfg)...)
+					}
 				}
 			}
 			if len(probs) > 0 {
