@@ -18,6 +18,7 @@ const (
 	FlowCIQueued   = "ci_queued"
 	FlowCIRunning  = "ci_running"
 	FlowJudge      = "judge"
+	FlowReview     = "review" // the project review command runs (review.go)
 	FlowMergeReady = "merge_ready"
 	FlowMainWait   = "main_wait"
 	FlowRefresh    = "refresh"
@@ -138,6 +139,8 @@ func (r *Runner) flowOfRun(run *Run) (state, head string, ok bool) {
 		return "", "", true
 	}
 	switch {
+	case run.Review != nil && run.Review.State == reviewRunning:
+		return FlowReview, run.Head, true
 	case heldForOwner(run):
 		return FlowHeldOwner, run.Head, true
 	case run.State == Gated:
@@ -167,6 +170,8 @@ func (r *Runner) flowBudget(state string) int64 {
 		return int64(cfgInt(r.Store, "ci_timeout_s"))
 	case FlowHeldOwner:
 		return int64(cfgInt(r.Store, "ask_alert_h")) * 3600
+	case FlowReview:
+		return int64(cfgInt(r.Store, "review_timeout_s"))
 	}
 	return int64(cfgInt(r.Store, "stale_pr_min")) * 60
 }

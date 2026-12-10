@@ -35,11 +35,15 @@ func TestTaskSessionReadOnlyReports(t *testing.T) {
 		for _, args := range [][]string{
 			{"waste", "--alert"}, {"digest", "--send"}, {"digest", "-send=true"}, {"goal", "close", "G-001"},
 			{"goal", "new", "--project", "sample", "--title", "x"}, {"run", "stop", "T-0001"}, {"drain"},
-			{"branches", "audit"}, // the worker guard does not admit it: an owner decision
+			{"branches", "prune"}, {"branches"}, // T-2406: only branches audit is admitted
 		} {
 			if code, _, errs := c.run("", args...); code != 3 || !strings.Contains(errs, "is for the owner or the director") {
 				t.Errorf("%s %v: code %d %s", role, args, code, errs)
 			}
 		}
+	}
+	// T-2406: the owner admitted the read-only branches audit (it needs a reachable remote, so only the gate is run here)
+	if !taskReadOnly([]string{"branches", "audit"}) || taskReadOnly([]string{"branches", "prune"}) {
+		t.Error("taskReadOnly must admit branches audit and no other branches form")
 	}
 }

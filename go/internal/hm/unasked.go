@@ -43,18 +43,19 @@ func clearedUnasked(c Change) bool {
 
 // unaskedRisk says, for one cleared change of the run's diff, why it may touch a risk-tier path ("" = it does not).
 // While the diff changes such a path, every cleared change counts: the file field is the judge's own claim, so it is
-// only shown in the reason and never clears a change. Anything the runner cannot decide counts as risk.
-func (r *Runner) unaskedRisk(run *Run) func(Change) string {
+// only shown in the reason and never clears a change. undecided is true when the runner cannot tell (the tier rules or
+// the changed files cannot be read): that case still holds the run, since only a decided one is a note.
+func (r *Runner) unaskedRisk(run *Run) func(Change) (why string, undecided bool) {
 	rules, _, err := r.TierRules(run.Project)
 	if err != nil {
-		return func(Change) string { return "the tier rules cannot be read" }
+		return func(Change) (string, bool) { return "the tier rules cannot be read", true }
 	}
 	// --no-renames: a file moved out of a risk path still counts under its old name
 	// -z: no quoting of unusual names. The judged head, not HEAD: the clone may have moved on since.
 	rc, out, _ := r.Tools.Git(run.Worktree, "diff", "--name-only", "--no-renames", "-z", "origin/"+run.Base+"..."+run.JudgeHead)
 	files := strings.FieldsFunc(out, func(c rune) bool { return c == 0 })
 	if rc != 0 || len(files) == 0 {
-		return func(Change) string { return "the changed files cannot be listed" }
+		return func(Change) (string, bool) { return "the changed files cannot be listed", true }
 	}
 	only := risktier.Rules{SensitivePaths: append(slices.Clone(unaskedRiskPaths), rules.SensitivePaths...)}
 	var risky []string
@@ -63,30 +64,35 @@ func (r *Runner) unaskedRisk(run *Run) func(Change) string {
 			risky = append(risky, f)
 		}
 	}
-	return func(c Change) string {
+	return func(c Change) (string, bool) {
 		if len(risky) == 0 {
-			return ""
+			return "", false
 		}
 		why := "the diff changes the risk-tier path " + risky[0]
 		if f := strings.TrimSpace(c.File); f != "" {
 			why += "; the judge names the file " + truncate(f, 200)
 		}
-		return why
+		return why, false
 	}
 }
 
-// overruleMerge holds a MERGE to its unasked changes. One without unasked_ok and a why turns it into a REJECT: an
-// unasked change never merges unmarked. A marked one in a risk-tier path turns it into a HOLD. Otherwise it stays.
-func overruleMerge(v *Verdict, risk func(Change) string) {
+// overruleMerge checks a MERGE against its unasked changes. One without unasked_ok and a why turns it into a REJECT:
+// an unasked change never merges unmarked. A marked one that may touch a risk-tier path no longer holds the merge (the
+// judge read it and the owner approved 65 of 71 such holds): the MERGE stays and the change becomes a note in the
+// verdict (Verdict.Notes, merge_note.go). One the runner cannot place (undecided) still turns it into a HOLD.
+func overruleMerge(v *Verdict, risk func(Change) (string, bool)) {
 	var rejected, held []string
+	v.Notes = nil // the runner's own list: never what the judge wrote
 	for _, c := range v.Changes {
 		switch {
 		case !unmappedChange(c):
 		case !clearedUnasked(c):
 			rejected = append(rejected, truncate(c.Change, 200))
 		default:
-			if why := risk(c); why != "" {
+			if why, undecided := risk(c); undecided {
 				held = append(held, truncate(c.Change, 200)+" ("+why+")")
+			} else if why != "" {
+				v.Notes = append(v.Notes, oneLine(c.Change, 200)+" ("+why+")")
 			}
 		}
 	}
@@ -96,11 +102,12 @@ func overruleMerge(v *Verdict, risk func(Change) string) {
 		verdict, reason = VerdictReject, "the judge said MERGE, but these changes map to no task criterion and are not marked "+
 			"unasked_ok with a why; remove them, or the owner adds a criterion that asks for them: "+strings.Join(rejected, " | ")
 	case len(held) > 0:
-		verdict, reason = VerdictHold, "the judge said MERGE, but these unasked changes may touch a risk-tier path, where the "+
-			"owner decides: "+strings.Join(held, " | ")
+		verdict, reason = VerdictHold, "the judge said MERGE, but the runner cannot tell whether these unasked changes touch a "+
+			"risk-tier path, where the owner decides: "+strings.Join(held, " | ")
 	default:
 		return
 	}
+	v.Notes = nil
 	v.JudgeVerdict, v.Verdict = v.Verdict, verdict
 	v.Reasons = append([]string{reason}, v.Reasons...)
 }

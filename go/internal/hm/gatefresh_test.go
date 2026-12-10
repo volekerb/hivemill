@@ -137,7 +137,7 @@ func TestJudgeBlocksUnrerunCriterion(t *testing.T) {
 
 	// a T3 run is not held for an approval that could not supply the missing rerun
 	in := MergeInput{Tier: "T3", T3Auto: true, PRState: "OPEN", LaneVerdict: "pass", Unrerun: []int{2}}
-	if guarded, _, _ := f.r.t3Guard(f.run, in, MergeDecision{"resume", unrerunWhy(in.Unrerun)}); guarded {
+	if guarded, _, _, _ := f.r.t3Guard(f.run, in, MergeDecision{"resume", unrerunWhy(in.Unrerun)}); guarded {
 		t.Error("an unrerun T3 run went to the owner")
 	}
 

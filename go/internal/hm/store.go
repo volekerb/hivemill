@@ -74,15 +74,17 @@ type Run struct {
 	CIPosted string   `json:",omitempty"`
 	CI       *CIWait  `json:",omitempty"` // the wait for the gated head's checks (ciwait.go)
 	// the PR flow controller (prflow.go): the flow state, what it re-ran, and a merge that rode the train
-	Flow       *FlowState  `json:",omitempty"`
-	Rerun      *RerunState `json:",omitempty"`
-	Rode       bool        `json:",omitempty"`
-	Car        *trainCar   `json:",omitempty"` // a merge asked of gh and not yet on the train
-	mergeStage string      // set by Merge for the flow state of this step
-	prRead     bool        // PR read attempted this pass, including failures
-	pr         *PR         // the PR as read in this pass, for status.json
+	Flow       *FlowState   `json:",omitempty"`
+	Review     *ReviewState `json:",omitempty"` // the project's review stage on the gated head (review.go)
+	Rerun      *RerunState  `json:",omitempty"`
+	Rode       bool         `json:",omitempty"`
+	Car        *trainCar    `json:",omitempty"` // a merge asked of gh and not yet on the train
+	mergeStage string       // set by Merge for the flow state of this step
+	prRead     bool         // PR read attempted this pass, including failures
+	pr         *PR          // the PR as read in this pass, for status.json
 	// T3 auto-merge (merge.go)
 	Guarded    string `json:",omitempty"` // head and limits of the last merge.guarded event
+	Noted      string `json:",omitempty"` // head and notes of the last merge.note events (merge_note.go)
 	Unattended bool   `json:",omitempty"` // the runner merges this T3 run without the owner
 	// clone mode (clonemachine.go): Worktree is then a path on Machine, and Mirror this machine's clone of the task
 	Mirror, RemoteHome string `json:",omitempty"`

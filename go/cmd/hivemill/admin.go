@@ -169,6 +169,7 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
 		"project gate ID --gate CMD [--gate CMD]... [--no-check] | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
+		"project review ID --cmd CMD | project review ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -241,6 +242,23 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
 		} else {
 			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "review":
+		fs := newFlags("project review", stderr)
+		cmd := fs.String("cmd", "", "review command run after the gate and before the judge (exit 0 pass, 10 changes requested, other = infrastructure failure)")
+		clearFlag := fs.Bool("clear", false, "remove the review stage")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (strings.TrimSpace(*cmd) == "") == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectReview(args[1], *cmd); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no review stage\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: review %q\n", args[1], *cmd)
 		}
 		return 0
 	case len(args) >= 2 && args[0] == "add":
@@ -526,6 +544,13 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		line += " " + run.Flow.String()
 	}
 	fmt.Fprintln(stdout, line)
+	if rv := run.Review; rv != nil && (run.State == hm.Gated || run.State == hm.Held || rv.State == "running") {
+		if rv.State == "running" {
+			fmt.Fprintf(stdout, "waiting on review since %s (head %.12s)\n", rv.Since, rv.Head)
+		} else {
+			fmt.Fprintf(stdout, "%s\n", rv)
+		}
+	}
 	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
 	}
@@ -602,6 +627,7 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 	probs = append(probs, hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	probs = append(probs, hm.ProofProgramProblems(acceptance, repo)...)
+	probs = append(probs, hm.ModuleDirProblems(acceptance, repo)...)
 	probs = append(probs, hm.LiteralDollarProblems(acceptance)...)
 	if len(probs) > 0 {
 		fmt.Fprintf(w, "%s: spec gate FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
@@ -643,6 +669,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 			probs = append(probs, hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.ProofProgramProblems(t.Acceptance, t.RepoPath)...)
+			probs = append(probs, hm.ModuleDirProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.LiteralDollarProblems(t.Acceptance)...)
 			if len(probs) > 0 {
 				failed++
@@ -871,6 +898,12 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if probs := lintReport(&lint, r.Store.Cfg, "new task", sp, a, goalRepo(s, strings.ToUpper(*goal))); len(probs) > 0 && !*draft {
 			fmt.Fprint(stderr, lint.String())
 			return fail(stderr, fmt.Errorf("%w: the criteria fail the spec gate; fix them, or file it with --draft", hm.ErrRefused))
+		}
+		if !*draft {
+			if probs := proofDryRun(r, s, projectOfGoal(s, strings.ToUpper(*goal)), sp, a, stderr); len(probs) > 0 {
+				fmt.Fprintf(stderr, "new task: proof dry run on the base commit FAIL\n  - %s\n", strings.Join(probs, "\n  - "))
+				return fail(stderr, fmt.Errorf("%w: a proof cannot run on the base commit; fix it, or file it with --draft", hm.ErrRefused))
+			}
 		}
 		if *from != "" { // the filer cannot see this goal: a task in a goal that is not active would never start
 			g, err := s.Goal(strings.ToUpper(*goal))
@@ -1166,6 +1199,12 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())
 				return fail(stderr, fmt.Errorf("%w: %s would be %s with criteria that fail the spec gate", hm.ErrRefused, id, newStatus))
+			}
+			if newStatus == "todo" && (accChanged || stChanged && t.Status == "draft") {
+				if probs := proofDryRun(r, s, t.Project, newSpec, newAcc, stderr); len(probs) > 0 {
+					fmt.Fprintf(stderr, "%s: proof dry run on the base commit FAIL\n  - %s\n", id, strings.Join(probs, "\n  - "))
+					return fail(stderr, fmt.Errorf("%w: %s has a proof that cannot run on the base commit; fix it before it is todo", hm.ErrRefused, id))
+				}
 			}
 		}
 		if accChanged && r.OwnerWords == "" && r.IsBoss() {

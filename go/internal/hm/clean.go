@@ -79,7 +79,8 @@ type CleanItem struct {
 // CleanReport is the outcome of one clean.
 type CleanReport struct {
 	DryRun  bool
-	noLock  bool // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
+	early   string // early disk pressure (clean_pressure.go): the reason an early reclaim names; "" = the ordinary pass
+	noLock  bool   // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
 	Removed []CleanItem
 	Kept    []CleanItem
 	Errors  []string
@@ -87,6 +88,8 @@ type CleanReport struct {
 	Absent  []string // attic call: worktree names that are not on the machine
 	Disks   []MachineDisk
 	Tmp     []TmpUse // the temp filesystems
+	// TmpSessions are the largest session directories of the Claude session temp folder, with their largest children.
+	TmpSessions []TmpSession `json:",omitempty"`
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
 	// Usage is the full measure of each machine: in a dry run of every machine, otherwise of those above diskWarnPct.
@@ -178,6 +181,9 @@ func (c *CleanReport) Print(w io.Writer) {
 	for _, u := range c.Tmp {
 		fmt.Fprintln(w, u)
 	}
+	for _, s := range c.TmpSessions {
+		s.lines(w)
+	}
 	if c.FreeGB >= 0 {
 		fmt.Fprintf(w, "disk pressure: %t (%d GB free at the start)\n", c.DiskPressure, c.FreeGB)
 	} else {
@@ -244,6 +250,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	if err := r.cleanOldTranscripts(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "transcripts: "+err.Error())
 	}
+	r.earlyReclaim(ctx, rep, now)
 	r.dropDeps(ctx, rep)
 	if !dryRun && ctx.Err() != nil { // a clean cut short is not done: the next one is due at once
 		return rep, ctx.Err()
@@ -454,7 +461,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("no .git, a run of the task is " + run.State)
 			return
 		}
-		if !noGit && !failedTask(status, run) {
+		if !noGit && !failedTask(status, run) && rep.early != "" {
+			if why, ok := r.earlyCandidate(status, run); !ok {
+				keep(why)
+				return
+			}
+		} else if !noGit && !failedTask(status, run) {
 			why, ok := r.staleCandidate(status, updated, run, now)
 			if !ok {
 				r.endStaleRemoval(wt) // the task went on: a later loss of its .git is not a stale removal's rest
@@ -512,7 +524,24 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
-	if open && !failed {
+	if rep.early != "" {
+		if why, ok := r.earlyCandidate(status, run); !ok {
+			keep(why)
+			return
+		}
+		if exists1(filepath.Join(wt, ".git")) {
+			var err error
+			if idle, err = r.idleSince(wt, updated, run); err != nil {
+				keep("task is " + status + ", last activity unknown: " + err.Error())
+				return
+			}
+			if now.Sub(idle) < earlyRecent {
+				keep("written in the last 30 minutes")
+				return
+			}
+			stale = fmt.Sprintf("%s: task %s idle %d minutes", rep.early, status, int(now.Sub(idle)/time.Minute))
+		}
+	} else if open && !failed {
 		if why, ok := r.staleCandidate(status, updated, run, now); !ok {
 			r.endStaleRemoval(wt)
 			keep(why)
@@ -1974,6 +2003,8 @@ func (r *Runner) cleanHere(ctx context.Context, spec MachineSpec, gate func() st
 	r.cleanGoCaches(ctx, spec, gate, rep, now)
 	r.cleanTmpLeftovers(ctx, rep, now)
 	r.cleanTmpPressure(ctx, spec.TmpPressure, rep, now)
+	r.cleanTmpSizeTrim(ctx, spec, rep, now)
+	r.reportTmpSessions(ctx, rep)
 	rep.Tmp = append(rep.Tmp, r.tmpUse()...)
 	if GOOS == "darwin" {
 		r.cleanDerivedData(ctx, spec, rep)
@@ -3072,6 +3103,10 @@ func (c *CleanReport) merge(machine string, got *CleanReport) {
 		u.Machine = machine
 		c.Tmp = append(c.Tmp, u)
 	}
+	for _, s := range got.TmpSessions {
+		s.Machine = machine
+		c.TmpSessions = append(c.TmpSessions, s)
+	}
 	if u := got.Usage[""]; u != nil {
 		c.usage(machine, u)
 	} else if s := got.Sizes[""]; s != nil {
@@ -3247,4 +3282,19 @@ func (r *Runner) tmpCheck() *OwnerAlert {
 	}
 	return &OwnerAlert{Kind: "hivemill-tmp", Ref: fmt.Sprintf("temp above %d%% on %s", tmpWarnPct, strings.Join(names, ", ")),
 		Text: fmt.Sprintf("temp filesystem above %d%% (see `hivemill clean --dry-run`):\n%s", tmpWarnPct, strings.Join(lines, "\n"))}
+}
+
+// earlyCandidate says whether early disk pressure may take the worktree of a task: no active or held run, not the
+// mirror of a clone-mode run, and an open task is one of staleStatuses. A reserved task is checked after the lock.
+func (r *Runner) earlyCandidate(status string, run *Run) (why string, ok bool) {
+	why = "task is " + status
+	switch {
+	case run != nil && (Active(run.State) || run.State == Held):
+		return "a run of the task is " + run.State, false
+	case run != nil && run.cloned():
+		return why + ", the mirror of a clone-mode run", false
+	case status != "done" && status != "cancelled" && !failedTask(status, run) && !slices.Contains(staleStatuses, status):
+		return why, false
+	}
+	return "", true
 }

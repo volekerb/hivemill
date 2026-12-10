@@ -12,7 +12,7 @@ import (
 // FilingProblems is the spec gate of a task being filed or checked (`task lint|show|add|update`): LintProblems, plus
 // proofs too costly to file. Dispatch adds transport validation but omits cost-only rules, so an older valid full-module proof still runs.
 func FilingProblems(acceptance string) []string {
-	probs := LintProblems(acceptance)
+	probs := append(LintProblems(acceptance), PipefailProblems(acceptance)...)
 	for _, c := range Criteria(acceptance) {
 		if (c.Kind == "cmd" || c.Kind == "test") && wholeModuleGoTest(c.Proof) {
 			probs = append(probs, fmt.Sprintf("criterion %d: name the packages the task touches (go test ./internal/hm/...); "+
