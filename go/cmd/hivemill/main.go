@@ -17,6 +17,7 @@
 //	hivemill merge T-1234          one merge attempt of a run in state merging (or print its decision with --dry-run);
 //	                               the boss merges a held run on its own with --reason TEXT (BossMergeTask)
 //	hivemill report [--json]       scoreboard
+//	hivemill report flow [--days N] [--project P] [--json]   first-try merge rate and hours held by hold reason
 //	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
 //	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module, at most spec_max_criteria criteria and spec_max_files FILES: paths, manual: ones not outnumbering the rest (--all: todo and draft tasks)
@@ -100,7 +101,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdBoundedProof(args[2:], stdout, stderr)
 	}
 	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|handoff T-1234|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
-		"redmain fix OWNER/NAME T-id | mainci recheck PROJECT --reason TEXT [--again] | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | branches audit [--project ID] [--json] | branches prune [--project ID] [--apply] [--remote|--local|--all] [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel|budget | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
+		"redmain fix OWNER/NAME T-id | mainci recheck PROJECT --reason TEXT [--again] | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | report flow [--days N] [--project P] [--json] | branches audit [--project ID] [--json] | branches prune [--project ID] [--apply] [--remote|--local|--all] [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel|budget | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
 		"project add|list|gate|checks | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
 		"update [--check] | clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|body|ready | " +
@@ -564,6 +565,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	case "branches":
 		return cmdBranches(r, args[1:], stdout, stderr)
 	case "report":
+		if arg(1) == "flow" {
+			return cmdReportFlow(r, args[2:], stdout, stderr)
+		}
 		err = r.Report(arg(1) == "--json")
 	case "task":
 		return cmdTask(r, args[1:], stdin, stdout, stderr)
