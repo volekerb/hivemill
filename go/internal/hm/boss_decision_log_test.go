@@ -61,8 +61,8 @@ func TestDigestListsBossDecisions(t *testing.T) {
 	}
 	md := d.Markdown(time.Now())
 	for _, want := range []string{"## Boss decisions (2)",
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or holds the run",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: the owner sets the task budget (`hivemill task budget T-0102 USD`)"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or stops the run (`hivemill run stop T-0101`)",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: a task budget only rises, so the owner stops the task's run (`hivemill run stop T-0102`)"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("digest lacks %q:\n%s", want, md)
 		}
@@ -81,8 +81,8 @@ func TestBriefListsBossDecisions(t *testing.T) {
 	writeBossDecisions(t, r, now.Add(-2*time.Hour))
 	got := strings.Join(r.Brief(now), "\n")
 	for _, want := range []string{
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or holds the run",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: the owner sets the task budget"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or stops the run (`hivemill run stop T-0101`)",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: a task budget only rises"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief lacks %q:\n%s", want, got)
 		}
@@ -118,5 +118,31 @@ func TestBossDecisionsExcludeOwnerWords(t *testing.T) {
 	}
 	if later, _ := r.BossDecisions(now); len(later) != 0 {
 		t.Errorf("decisions since now: %+v", later)
+	}
+}
+
+// TestBossDecisionsReadTheLogTail: a log larger than the first window still yields every decision since the time, and
+// none from before it.
+func TestBossDecisionsReadTheLogTail(t *testing.T) {
+	r, _, _ := plannerRunner(t, "")
+	now := time.Now()
+	writeBossEvent(t, r, now.Add(-72*time.Hour), "task.budget", "T-0190", map[string]any{"usd": 9.0, "by": BossName, "reason": "too old"})
+	pad := strings.Repeat("x", 4096)
+	for i := 0; i < 600; i++ { // about 2.5 MiB before the window opens
+		writeBossEvent(t, r, now.Add(-48*time.Hour), "task.dispatched", "T-0300", map[string]any{"pad": pad})
+	}
+	writeBossDecisions(t, r, now.Add(-time.Hour))
+	for i := 0; i < 400; i++ { // about 1.6 MiB inside the window, after the decisions
+		writeBossEvent(t, r, now.Add(-time.Minute), "task.dispatched", "T-0301", map[string]any{"pad": pad})
+	}
+	got, err := r.BossDecisions(now.Add(-24 * time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Task != "T-0101" || got[1].Task != "T-0102" {
+		t.Fatalf("decisions: %+v", got)
+	}
+	if all, _ := r.BossDecisions(time.Time{}); len(all) != 3 || all[0].Task != "T-0190" {
+		t.Fatalf("decisions since the start: %+v", all)
 	}
 }

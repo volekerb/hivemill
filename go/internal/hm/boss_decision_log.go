@@ -1,7 +1,11 @@
 package hm
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"time"
 )
 
@@ -47,9 +51,10 @@ func bossDecisionOf(e Event) (BossDecision, bool) {
 	return d, true
 }
 
-// BossDecisions are the boss's own gate retries and budget raises since a time, oldest first.
+// BossDecisions are the boss's own gate retries and budget raises since a time, oldest first. The boss brief calls it
+// on every owner prompt, so it reads only the end of the event log that reaches back to since.
 func (r *Runner) BossDecisions(since time.Time) ([]BossDecision, error) {
-	evs, err := r.Log.Read()
+	evs, err := eventsSince(r.Log.Path, since)
 	if err != nil {
 		return nil, err
 	}
@@ -62,15 +67,64 @@ func (r *Runner) BossDecisions(since time.Time) ([]BossDecision, error) {
 	return out, nil
 }
 
+// eventsSince reads the parseable events of the log at path from its end back to the first line written before since
+// (lines are appended in time order): a window that doubles from 1 MiB until it starts before since or holds the file.
+func eventsSince(path string, since time.Time) ([]Event, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := st.Size()
+	var buf []byte
+	for window := int64(1 << 20); ; window *= 2 {
+		start := max(0, size-window)
+		buf = make([]byte, size-start)
+		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
+			return nil, err
+		}
+		if start == 0 {
+			break
+		}
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 { // the window's first line may be cut: drop it
+			buf = buf[i+1:]
+		} else {
+			continue
+		}
+		var first Event
+		line, _, _ := bytes.Cut(buf, []byte{'\n'})
+		if json.Unmarshal(line, &first) == nil {
+			if at, err := time.Parse(time.RFC3339, first.TS); err == nil && at.Before(since) {
+				break
+			}
+		}
+	}
+	var out []Event
+	for _, line := range bytes.Split(buf, []byte{'\n'}) {
+		var e Event
+		if len(line) > 0 && json.Unmarshal(line, &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 // Line is the decision in one line, with how the owner reverses it.
 func (d BossDecision) Line() string {
 	at := d.At.Format("2006-01-02 15:04") // the event's own clock, as the other digest lines show it
 	switch d.Kind {
 	case bossKindGateRetry:
-		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse: the owner closes the PR or holds the run",
-			at, d.Task, d.Head, d.Reason)
+		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse: the owner closes the PR or stops the run (`hivemill run stop %s`)",
+			at, d.Task, d.Head, d.Reason, d.Task)
 	default:
-		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse: the owner sets the task budget (`hivemill task budget %s USD`)",
+		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse: a task budget only rises, so the owner stops the task's run (`hivemill run stop %s`)",
 			at, d.Task, d.USD, d.Reason, d.Task)
 	}
 }
