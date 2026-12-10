@@ -45,7 +45,8 @@ var (
 // too, not only its ssh client. A check's own exit 255 becomes 254, so it is never taken for a lost ssh connection.
 // $3 is the build-slot wrapper (config build_slot_wrapper, empty when none): the check runs as its argument, so the
 // wrapper's exit is the check's own exit. Keep it a bare command name found on every machine's PATH; it is word-split. The timeout stays outside, so the cap covers the wait for a slot too.
-const requiredSh = `if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" $3 bash -o pipefail -c "$2"; else $3 bash -o pipefail -c "$2"; fi
+const requiredSh = `if [ -n "$3" ] && ! command -v "$3" >/dev/null 2>&1; then echo "build_slot_wrapper $3 not found on this machine" >&2; exit 127; fi
+if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" $3 bash -o pipefail -c "$2"; else $3 bash -o pipefail -c "$2"; fi
 rc=$?; if [ "$rc" -eq 255 ]; then echo "the check exited 255 (reported as 254)" >&2; exit 254; fi; exit "$rc"`
 
 // buildSlotWrapper is the configured build-slot wrapper command ("heavy" on a worker), or "" when none is set.
