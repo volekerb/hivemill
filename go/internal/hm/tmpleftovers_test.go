@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // internal/guard and the three cmd/ci-* test packages leave nothing of their builds in the temp directory. They run with a private TMPDIR, so the
@@ -17,16 +18,24 @@ func TestNoTmpLeftoversFromBuildHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmp) })
-	// The go tool's own work files go to a separate directory, so only what the nested tests leave in TMPDIR is checked.
+	// The go tool's own work files (go-build*) go to a separate directory, so only what the nested tests leave in TMPDIR is checked.
 	gotmp, err := os.MkdirTemp("", "ng-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(gotmp) })
 
+	// A generous limit for the nested runs, but never beyond the deadline of this test binary: its panic would skip the cleanup.
+	nestedTimeout := 20 * time.Minute
+	if d, ok := t.Deadline(); ok {
+		if left := time.Until(d) - 30*time.Second; left < nestedTimeout {
+			nestedTimeout = max(left, time.Minute)
+		}
+	}
+
 	run := func(args []string, mustRun ...string) {
 		t.Helper()
-		cmd := exec.Command("go", append([]string{"test", "-count=1", "-v", "-timeout=20m"}, args...)...)
+		cmd := exec.Command("go", append([]string{"test", "-count=1", "-v", "-timeout=" + nestedTimeout.String()}, args...)...)
 		cmd.Dir = "../.." // the module root
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "GOTMPDIR="+gotmp)
 		out, err := cmd.CombinedOutput()
