@@ -457,6 +457,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 				fmt.Fprintf(stdout, "owner alert: %s\n", strings.Join(sent, ", "))
 			}
 		}
+		if arg(1) == "--alert" && (env.Actor == "" || env.Actor == "owner") {
+			if sent, e := r.RaiseHandbackAlerts(time.Now()); e != nil {
+				fmt.Fprintln(stderr, "hivemill: hand-back alert:", e)
+			} else if len(sent) > 0 {
+				fmt.Fprintf(stdout, "hand-back alert: %s\n", strings.Join(sent, ", "))
+			}
+		}
 		down := r.ObsDown()
 		if down != "" {
 			fmt.Fprintf(stdout, "problem: %s\n", down)
