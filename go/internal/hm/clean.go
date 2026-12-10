@@ -317,7 +317,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	// meanwhile finds the task free
 	walked := time.Time{}
 	if status, updated, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
-		if !exists1(filepath.Join(wt, ".git")) {
+		if !exists1(filepath.Join(wt, ".git")) && r.Store.Meta(staleRemoving+filepath.Base(wt)) == "" {
 			keep("no .git, task open")
 			return
 		}
@@ -329,6 +329,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		if !failedTask(status, run) {
 			why, ok := r.staleCandidate(status, updated, run, now)
 			if !ok {
+				r.endStaleRemoval(wt) // the task went on: a later loss of its .git is not a stale removal's rest
 				keep(why)
 				return
 			}
@@ -337,6 +338,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 				return
 			}
 			if days, limit := idleDays(now, walked), r.staleDays(); days < limit {
+				r.endStaleRemoval(wt)
 				keep(fmt.Sprintf("task is %s, idle %d days (clean_stale_days %d)", status, days, limit))
 				return
 			}
@@ -375,6 +377,10 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	open := status != "done" && status != "cancelled"
 	if run != nil && (Active(run.State) || open && run.State == Held) {
 		keep("a run of the task is " + run.State)
+		return
+	}
+	if r.Store.Meta(staleRemoving+filepath.Base(wt)) != "" && !exists1(filepath.Join(wt, ".git")) {
+		r.removeLeftover(root, wt, rep, "no .git, the rest of a stale removal (saved to the attic)")
 		return
 	}
 	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
@@ -423,7 +429,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	}
 	fi, err := os.Lstat(filepath.Join(wt, ".git"))
 	if errors.Is(err, fs.ErrNotExist) && !open {
-		r.removeLeftover(root, wt, rep)
+		r.removeLeftover(root, wt, rep, "no .git, task ended")
 		return
 	}
 	if err != nil {
@@ -481,11 +487,23 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			}
 		}
 	}
-	if unsaved != "" { // saved again on each try: a worktree whose removal failed may have changed since
+	// a stale worktree whose removal failed is saved again on the next try only when its work changed: its HEAD,
+	// status, diff, refs or newest mtime
+	fp, fpOK := "", false
+	if stale != "" {
+		fp, fpOK = r.staleFingerprint(wt, idle)
+	}
+	if unsaved != "" && (!fpOK || fp != r.Store.Meta(staleSaved+id) || !r.atticHas(id)) {
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
 			return
 		}
+		if fpOK {
+			_ = r.Store.SetMeta(staleSaved+id, fp)
+		}
+	}
+	if stale != "" { // a removal that stops half way, after .git went, is finished by the next clean
+		_ = r.Store.SetMeta(staleRemoving+rel, "1")
 	}
 	if unsaved != "" {
 		branch = "" // saved work, and a stale task's branch, stay: the task may go on from it
@@ -520,6 +538,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		rep.Errors = append(rep.Errors, "remove clone trust: "+trustErr.Error())
 	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
+	_ = r.Store.SetMeta(staleRemoving+rel, "")
+	_ = r.Store.SetMeta(staleSaved+id, "")
 	if t.RepoPath != "" {
 		if rc, _, errs := r.Tools.Git(t.RepoPath, "worktree", "prune"); rc != 0 {
 			rep.Errors = append(rep.Errors, "git worktree prune in "+t.RepoPath+": "+firstLine(errs))
@@ -646,6 +666,53 @@ func idleDays(now, last time.Time) int {
 // atticName matches an attic entry and names its task.
 var atticName = regexp.MustCompile(`^(T-\d+)(?:-\d+)?\.(?:staged\.)?(?:patch|bundle)$`)
 
+// meta keys of the stale rule: the fingerprint of a task's last stale save, and a worktree whose removal began
+const (
+	staleSaved    = "stale-saved:"
+	staleRemoving = "stale-removing:"
+)
+
+// staleFingerprint sums what a stale save holds: HEAD, the status with untracked files, the diff, the local refs and
+// the newest activity. ok is false when git cannot tell, and the worktree is saved again.
+func (r *Runner) staleFingerprint(wt string, idle time.Time) (string, bool) {
+	h := sha256.New()
+	for _, args := range [][]string{
+		{"rev-parse", "HEAD"},
+		{"status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none"},
+		{"diff", "HEAD", "--binary"},
+		{"for-each-ref", "refs/heads", "refs/tags", "refs/stash"},
+	} {
+		rc, out, _ := r.Tools.Git(wt, args...)
+		if rc != 0 {
+			return "", false
+		}
+		fmt.Fprintf(h, "%d\x00%s\x00", len(out), out)
+	}
+	fmt.Fprintf(h, "%d", idle.UnixNano())
+	return fmt.Sprintf("%x", h.Sum(nil)), true
+}
+
+// endStaleRemoval forgets that a stale removal of wt began.
+func (r *Runner) endStaleRemoval(wt string) {
+	if key := staleRemoving + filepath.Base(wt); r.Store.Meta(key) != "" {
+		_ = r.Store.SetMeta(key, "")
+	}
+}
+
+// atticHas says whether the attic holds an entry of task.
+func (r *Runner) atticHas(task string) bool {
+	ents, err := os.ReadDir(r.atticDir())
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if m := atticName.FindStringSubmatch(e.Name()); m != nil && m[1] == task {
+			return true
+		}
+	}
+	return false
+}
+
 // atticOpen says whether the attic entry name belongs to a task that is still open and not failed: a stale worktree's
 // save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
 func (r *Runner) atticOpen(name string) bool {
@@ -666,7 +733,7 @@ func (r *Runner) atticOpen(name string) bool {
 
 // removeLeftover removes a worktree directory without .git of a done or cancelled task, aged like any other (the
 // caller checked that); a process with its cwd inside keeps it.
-func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
+func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport, reason string) {
 	keep := func(why string) { r.keepWorktree(rep, wt, why) }
 	if why := r.cwdBusy(wt); why != "" {
 		keep(why)
@@ -678,7 +745,7 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
 		keep("cannot measure: " + err.Error())
 		return
 	}
-	item := CleanItem{Kind: cleanWorktrees, Path: wt, Bytes: size.Bytes, Reason: "no .git, task ended"}
+	item := CleanItem{Kind: cleanWorktrees, Path: wt, Bytes: size.Bytes, Reason: reason}
 	if rep.DryRun {
 		rep.Removed = append(rep.Removed, item)
 		return
@@ -701,6 +768,7 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
 		rep.Errors = append(rep.Errors, "remove clone trust: "+trustErr.Error())
 	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
+	_ = r.Store.SetMeta(staleRemoving+rel, "")
 }
 
 // makeWritable gives the owner write access to every directory under dir; symlinks are not followed.

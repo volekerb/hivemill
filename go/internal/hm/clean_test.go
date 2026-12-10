@@ -851,6 +851,41 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("attic = %v, want a new save beside the earlier one", got)
 		}
 	})
+	t.Run("an unchanged worktree is not saved twice", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		f.idle(t, "blocked", 10*24*time.Hour)
+		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0001.patch"), "the earlier save")
+		fp, ok := f.r.staleFingerprint(f.wt, staleNow.Add(-10*24*time.Hour))
+		if !ok {
+			t.Fatal("no fingerprint")
+		}
+		if err := f.s.SetMeta(staleSaved+"T-0001", fp); err != nil {
+			t.Fatal(err)
+		}
+		f.cleanAt(t)
+		if exists(f.wt) {
+			t.Fatal("stale worktree still there")
+		}
+		if got := f.attic(t); len(got) != 1 {
+			t.Fatalf("attic = %v, want only the earlier save", got)
+		}
+	})
+	t.Run("the rest of a stale removal without .git is removed", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		if err := os.RemoveAll(filepath.Join(f.wt, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		f.idle(t, "blocked", 10*24*time.Hour)
+		if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), "1"); err != nil {
+			t.Fatal(err)
+		}
+		rep := f.cleanAt(t)
+		if exists(f.wt) || len(rep.Removed) != 1 || !strings.Contains(rep.Removed[0].Reason, "the rest of a stale removal") {
+			t.Fatalf("removed = %+v kept = %+v", rep.Removed, rep.Kept)
+		}
+	})
 	t.Run("clean_attic_after_d off keeps unsaved work", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)
