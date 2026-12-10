@@ -2,6 +2,7 @@ package hm
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func reviewRunner(t *testing.T, prState string) (*Runner, *SQLite, *int) {
 	g := r.Tools.Git
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		switch args[0] {
-		case "fetch", "checkout", "status", "merge-base":
+		case "fetch", "checkout", "status", "merge-base", "ls-files":
 			return 0, "", ""
 		}
 		return g(repo, args...)
@@ -170,5 +171,115 @@ func TestTaskReviewArchivesPriorEvidence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(old, "evidence.json")); !os.IsNotExist(err) {
 		t.Fatal("prior evidence reused by new gate")
+	}
+}
+
+// gitReviewWorktree makes a real repository whose HEAD tracks .hivemill/x.json, with an untracked artifact beside it.
+func gitReviewWorktree(t *testing.T, r *Runner) string {
+	t.Helper()
+	run := mustRun(t, r.Store.(*SQLite))
+	dir := run.Worktree
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "t"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".hivemill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".hivemill", "x.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".hivemill/*\n!.hivemill/x.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".hivemill", "evidence.json"), []byte("prior"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// only the steps that need a remote are stubbed: ls-files, status and checkout of paths run for real
+	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		switch args[0] {
+		case "fetch", "merge-base":
+			return 0, "", ""
+		case "checkout":
+			if args[2] == "--no-overwrite-ignore" {
+				return 0, "", ""
+			}
+		case "rev-parse":
+			return 0, reviewHead, ""
+		}
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		if err != nil {
+			return 1, string(out), err.Error()
+		}
+		return 0, string(out), ""
+	}
+	return dir
+}
+
+func gitStatus(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--untracked-files=normal").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestTaskReviewKeepsTrackedHivemillFiles(t *testing.T) {
+	r, _, _ := reviewRunner(t, "OPEN")
+	dir := gitReviewWorktree(t, r)
+	var seen []string
+	r.reviewGate = func(run *Run) *GateRecord {
+		if _, err := os.Stat(filepath.Join(dir, ".hivemill", "x.json")); err != nil {
+			seen = append(seen, "tracked file missing during gate")
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".hivemill", "evidence.json")); err == nil {
+			seen = append(seen, "prior artifact visible to gate")
+		}
+		if st := gitStatus(t, dir); st != "" {
+			seen = append(seen, "dirty: "+st)
+		}
+		return &GateRecord{Head: run.Head, Tier: "low", Checks: map[string]string{}}
+	}
+	if _, err := r.TaskReview("T-0001", reviewHead); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) > 0 {
+		t.Fatal(strings.Join(seen, "; "))
+	}
+	if st := gitStatus(t, dir); st != "" {
+		t.Errorf("status %q", st)
+	}
+	paths, _ := filepath.Glob(filepath.Join(r.Env.StateDir(), "runs", "T-0001", "review-artifacts-*", ".hivemill", "*"))
+	if len(paths) != 1 || filepath.Base(paths[0]) != "evidence.json" {
+		t.Errorf("only the artifact moves: %v", paths)
+	}
+}
+
+func TestTaskReviewRefusalLeavesWorktreeClean(t *testing.T) {
+	r, _, _ := reviewRunner(t, "OPEN")
+	dir := gitReviewWorktree(t, r)
+	r.reviewGate = func(run *Run) *GateRecord {
+		_ = os.Remove(filepath.Join(dir, ".hivemill", "x.json")) // a gate that damages a tracked file
+		_ = os.WriteFile(filepath.Join(dir, ".hivemill", "evidence.json"), []byte("gate wrote"), 0o644)
+		return &GateRecord{Head: run.Head, Problems: []string{"ci: red"}}
+	}
+	if _, err := r.TaskReview("T-0001", reviewHead); err == nil || !strings.Contains(err.Error(), "ci: red") {
+		t.Fatalf("refusal expected: %v", err)
+	}
+	if st := gitStatus(t, dir); st != "" {
+		t.Errorf("status %q", st)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".hivemill", "x.json")); err != nil {
+		t.Errorf("tracked file gone: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".hivemill", "evidence.json")); err != nil || string(data) != "prior" {
+		t.Errorf("archived artifact not back: %q %v", data, err)
 	}
 }

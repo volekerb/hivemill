@@ -9,10 +9,10 @@ func TestPlainApproval(t *testing.T) {
 	}{
 		{"yes", true}, {"ok", true}, {"OK.", true}, {"approve", true}, {"go ahead", true}, {"do it", true},
 		{"approve 12", true}, {"approve #12 and #13", true}, {"yes to all", true}, {"approve all", true},
-		{"yes, approve 12", true}, {"I read it, approve 12", true}, {"ok so: yes to all", true},
+		{"yes, approve 12", true}, {"I read it, approve 12", true}, {"ok so: yes to all", true}, {"allow and run", true}, {"proceed", true}, {"yes, run it", true}, {"allow 12", true},
 		{"no", false}, {"don't do it", false}, {"do it?", false}, {"approve it if CI passes", false},
 		{"if it passes, approve 12", false}, {"maybe yes", false}, {"yes, but later", false},
-		{"not now, approve 12 later", false}, {"wait, do it", false}, {"change X first", false},
+		{"not now, approve 12 later", false}, {"wait, do it", false}, {"change X first", false}, {"don't allow it", false}, {"allow and run if green", false},
 	} {
 		if _, got := plainApproval(c.text); got != c.ok {
 			t.Errorf("%q: plain approval %v, want %v", c.text, got, c.ok)

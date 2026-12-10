@@ -62,6 +62,10 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
+- [analysis/backlog-audit-2026-12-08-part4.md](analysis/backlog-audit-2026-12-08-part4.md): backlog audit part 4, verdicts for goals G-063 to G-073 and three drafts.
+- [analysis/backlog-audit-2026-12-08-part2.md](analysis/backlog-audit-2026-12-08-part2.md): backlog audit part 2, a verdict for each open task of goals G-018 to G-058.
+- [analysis/flow-2026-12-09.md](analysis/flow-2026-12-09.md): day 3 flow study of the last 24h, compared with days 1 and 2; model-priced estimates.
+- [analysis/backlog-audit-2026-12-08-part3.md](analysis/backlog-audit-2026-12-08-part3.md): backlog audit part 3 (goals G-059 to G-062): one verdict per open task, with evidence and run order.
 - [analysis/g091-prompts.md](analysis/g091-prompts.md): G-091 prompt and spec review: what the task, judge and planner texts do to cause extra rounds, rereads and long sessions.
 - [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
 - [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
