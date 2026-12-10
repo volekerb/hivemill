@@ -15,7 +15,7 @@ import (
 var rolesCommandTree = map[string][]string{
 	"affected": nil, "backup": nil, "brief": nil, "clean": nil, "config": nil, "console": nil, "daemon": nil,
 	"digest": nil, "drain": nil, "eval": nil, "health": nil, "inbox": nil, "init": nil, "merge": nil,
-	"release-run": nil, "report": nil, "restore": nil, "resume": nil, "waste": nil, "worker-credential": nil,
+	"release-run": nil, "report": nil, "restore": nil, "branches": {"audit"}, "resume": nil, "waste": nil, "worker-credential": nil,
 	"ask":      {"add", "list", "answer", "withdraw"},
 	"boss":     {"start", "stop", "status", "guard", "hook"},
 	"check":    {"public-text"},

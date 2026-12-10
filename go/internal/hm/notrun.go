@@ -81,6 +81,9 @@ var (
 	clauseEndRe = regexp.MustCompile(`;|[.!?](?:\s|$)`)
 	critNumRe   = regexp.MustCompile(`\d+`)
 	walkNumRe   = regexp.MustCompile(`^\s*(?:[-*]\s*)?(?:\*\*)?(\d+)[.)](?:\*\*)?`)
+	// walkTitleRe follows the number of a walk line "N. TITLE - `COMMAND` -> RESULT": group 1 is the criterion's title,
+	// which is spec text ("accepted, not run"), not a result.
+	walkTitleRe = regexp.MustCompile("^(.*?)\\s-\\s+`[^`]*`\\s*->")
 )
 
 const countWords = `(?:tests?|cases?|subtests?|files?|items?|checks?)`
@@ -118,21 +121,27 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 	// a command in backticks is not prose (`go test -run X`): it is masked, keeping offsets, so clauses map to the line
 	masked := codeSpanRe.ReplaceAllStringFunc(line, func(s string) string { return strings.Repeat("x", len(s)) })
 	// an acceptance-walk line ("3. Not run: ...") numbers its criterion: the number is not a clause of its own
-	start, walk := 0, ""
+	start, walk, subjects := 0, "", masked
 	if m := walkNumRe.FindStringSubmatchIndex(masked); m != nil {
 		start, walk = m[1], masked[m[2]:m[3]]
+		// a title that holds a " - `command`" of its own is a report on that command, not a title
+		if t := walkTitleRe.FindStringSubmatchIndex(line[start:]); t != nil && !strings.Contains(line[start:start+t[3]], " - `") {
+			// a line of the walk's shape is a walk line, in <details> or not; its title can still name what was not run
+			inDetails = true
+			masked = masked[:start] + strings.Repeat("x", t[3]) + masked[start+t[3]:]
+		}
 	}
 	ends := clauseEndRe.FindAllStringIndex(masked[start:], -1)
 	ends = append(ends, []int{len(masked) - start, len(masked) - start})
 	base := start
 	for i, end := range ends {
-		prose, orig := masked[start:base+end[0]], line[start:base+end[0]]
+		prose, named, orig := masked[start:base+end[0]], subjects[start:base+end[0]], line[start:base+end[0]]
 		first := i == 0
 		start = base + end[1]
 		if !admitsNotRun(prose, inDetails) {
 			continue
 		}
-		if c := notRunSubject(crit, walk, first, inDetails, prose, orig); c != "" {
+		if c := notRunSubject(crit, walk, first, inDetails, named, orig); c != "" {
 			return c
 		}
 	}

@@ -119,6 +119,9 @@ func TestBlockedMdUsesRemoteWorktree(t *testing.T) {
 	run := &Run{Task: "T-0001", Agent: "a", State: Working, Worktree: "/remote/task", Mirror: t.TempDir(), Machine: "w1"}
 	called := false
 	r.SSH = func(machine, stdin string, timeout time.Duration, command string) (int, string, string) {
+		if machine == "w1" && strings.Contains(command, runMarkerVar) {
+			return 0, "", "" // the failed run's process reap
+		}
 		if machine != "w1" || !strings.Contains(command, "/remote/task/.hivemill/blocked.md") {
 			t.Fatalf("unexpected read %s %s", machine, command)
 		}
