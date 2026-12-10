@@ -141,12 +141,14 @@ type goEvents struct {
 	passedPkgs map[string]bool // packages that passed
 	failedPkgs map[string]bool // packages that failed
 	failed     []TestID        // top-level tests that failed
-	results    map[TestID]string
+	failedSubs map[TestID][]string
+	results    map[string]map[string]string // package -> full test name -> action
 	malformed  bool
 }
 
 func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
-	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{}, results: map[TestID]string{}}
+	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{},
+		failedSubs: map[TestID][]string{}, results: map[string]map[string]string{}}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 16<<20)
 	for scanner.Scan() {
@@ -169,12 +171,22 @@ func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 		case e.Action == "pass":
 			ev.tests++
 		}
-		if e.Test != "" && !strings.Contains(e.Test, "/") {
-			id := TestID{e.Package, e.Test}
-			ev.results[id] = e.Action
-			if e.Action == "fail" {
-				ev.failed = append(ev.failed, id)
-			}
+		if e.Test == "" {
+			continue
+		}
+		if ev.results[e.Package] == nil {
+			ev.results[e.Package] = map[string]string{}
+		}
+		ev.results[e.Package][e.Test] = e.Action
+		if e.Action != "fail" {
+			continue
+		}
+		top, _, sub := strings.Cut(e.Test, "/")
+		if sub {
+			id := TestID{e.Package, top}
+			ev.failedSubs[id] = append(ev.failedSubs[id], e.Test)
+		} else {
+			ev.failed = append(ev.failed, TestID{e.Package, e.Test})
 		}
 	}
 	return ev, scanner.Err()
@@ -193,6 +205,36 @@ func (ev *goEvents) failedOutsideTests() bool {
 		}
 	}
 	return false
+}
+
+func runPattern(tests []string) string {
+	quoted := make([]string, len(tests))
+	for i, t := range tests {
+		quoted[i] = regexp.QuoteMeta(t)
+	}
+	return "^(" + strings.Join(quoted, "|") + ")$"
+}
+
+// passesWithout re-runs pkg on the head with the named top-level tests skipped. A
+// baseline test that panics stops the rest of its package, and a TestMain or leak check
+// can fail after it; this run shows whether anything else in the package fails.
+func passesWithout(ctx context.Context, dir, pkg string, skip []string) bool {
+	timeout := time.Second
+	if dl, ok := ctx.Deadline(); ok {
+		timeout = max(time.Until(dl), time.Second)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := goTestCmd(ctx, dir, timeout, "-skip", runPattern(skip), pkg)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return false
+	}
+	ev, scanErr := scanGoEvents(pipe, io.Discard)
+	if scanErr != nil {
+		cancel()
+	}
+	return cmd.Wait() == nil && scanErr == nil && !ev.malformed && ev.passedPkgs[pkg] && len(ev.failedPkgs) == 0
 }
 
 // runGoTests runs every package; with base set, a failing test that also fails on the
@@ -226,16 +268,31 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 			fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
 			return 1
 		}
-		regressions, baseline, berr := SplitBaseline(ctx, ev.failed, base)
-		if ctx.Err() != nil {
-			fmt.Fprintln(stderr, "affected: test execution incomplete (deadline during the merge-base re-run)")
-			return ExitBudget
-		}
+		// The head run is complete and failed: a base re-run that errors or runs out of
+		// budget leaves every failure counted, as before baseline detection.
+		regressions, baseline, berr := SplitBaseline(ctx, ev.failed, ev.failedSubs, base)
 		if berr != nil {
 			fmt.Fprintf(stderr, "affected: merge-base re-run failed, every failure counts: %v\n", berr)
 		}
 		for _, id := range baseline {
 			fmt.Fprintf(stdout, "baseline failure (also fails on the merge base): %s\n", id)
+		}
+		if len(regressions) == 0 {
+			skip := map[string][]string{}
+			var order []string
+			for _, id := range baseline {
+				if skip[id.Pkg] == nil {
+					order = append(order, id.Pkg)
+				}
+				skip[id.Pkg] = append(skip[id.Pkg], id.Test)
+			}
+			for _, pkg := range order {
+				if !passesWithout(ctx, dir, pkg, skip[pkg]) {
+					fmt.Fprintf(stderr, "affected: package fails with its baseline tests skipped: %s\n", pkg)
+					fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
+					return 1
+				}
+			}
 		}
 		if len(regressions) > 0 {
 			for _, id := range regressions {
@@ -268,21 +325,19 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[str
 			return nil, err
 		}
 		dir := filepath.Join(parent, "tree")
-		if _, err := Git(b.root, "worktree", "add", "--detach", "--quiet", dir, b.commit); err != nil {
+		if _, err := Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", dir, b.commit); err != nil {
 			os.RemoveAll(parent)
 			return nil, err
 		}
 		b.parent, b.dir = parent, dir
 	}
-	quoted := make([]string, len(tests))
-	for i, t := range tests {
-		quoted[i] = regexp.QuoteMeta(t)
-	}
 	timeout := time.Minute
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = max(time.Until(dl), time.Second)
 	}
-	cmd := goTestCmd(ctx, filepath.Join(b.dir, b.rel), timeout, "-run", "^("+strings.Join(quoted, "|")+")$", pkg)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := goTestCmd(runCtx, filepath.Join(b.dir, b.rel), timeout, "-run", runPattern(tests), pkg)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -291,6 +346,9 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[str
 		return nil, err
 	}
 	ev, scanErr := scanGoEvents(pipe, io.Discard)
+	if scanErr != nil {
+		cancel() // stop a child blocked on the unread pipe
+	}
 	cmd.Wait() // a failing test exits non-zero; its events carry the result
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -299,10 +357,8 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[str
 		return nil, scanErr
 	}
 	res := map[string]string{}
-	for id, action := range ev.results {
-		if id.Pkg == pkg {
-			res[id.Test] = action
-		}
+	for name, action := range ev.results[pkg] {
+		res[name] = action
 	}
 	return res, nil
 }
@@ -311,7 +367,7 @@ func (b *baseTree) close() {
 	if b.dir == "" {
 		return
 	}
-	Git(b.root, "worktree", "remove", "--force", b.dir)
+	Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", b.dir)
 	os.RemoveAll(b.parent)
-	Git(b.root, "worktree", "prune")
+	Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "prune")
 }

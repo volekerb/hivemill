@@ -134,3 +134,28 @@ func TestNativeGoDependentPackageFailure(t *testing.T) {
 		t.Fatalf("dependent test missed: %d %s %s", rc, out, errs)
 	}
 }
+
+func TestNativeGoBaselineFailure(t *testing.T) {
+	f := newFixture(t)
+	f.write("go/go.mod", "module example.test/baseline\n\ngo 1.23\n")
+	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { t.Fatal(\"broken on main\") }\n")
+	base := f.commit("base")
+	f.write("README.md", "changed\n")
+	f.commit("docs change")
+	t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
+	args := []string{"--root", f.dir, "--base", base, "--run"}
+	out, errs, rc := runGo(Main, args...)
+	if rc != 0 || !strings.Contains(out, "baseline failure (also fails on the merge base): example.test/baseline TestOld") {
+		t.Fatalf("baseline: %d %s %s", rc, out, errs)
+	}
+	if wt := f.git("worktree", "list"); strings.Count(wt, "\n") != 0 {
+		t.Fatalf("base worktree left behind: %s", wt)
+	}
+	// A baseline test that panics stops its package; the new failure after it must still count.
+	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { panic(\"broken on main\") }\nfunc TestZNew(t *testing.T) { t.Fatal(\"new\") }\n")
+	f.commit("panic hides a new failure")
+	out, errs, rc = runGo(Main, args...)
+	if rc != 1 || !strings.Contains(errs, "baseline tests skipped") {
+		t.Fatalf("hidden failure passed: %d %s %s", rc, out, errs)
+	}
+}

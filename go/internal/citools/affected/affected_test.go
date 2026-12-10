@@ -3,7 +3,6 @@ package affected
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,15 +95,24 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
-// fakeGoRun puts a fake `go` on PATH that prints the head's test events and exits 1.
-func fakeGoRun(t *testing.T, events ...string) string {
+// fakeGoRun puts a fake `go` on PATH. The full run prints the head's test events and
+// exits 1; a `-skip` run (the head re-run without baseline tests) passes its package
+// when skipPasses is set and fails it otherwise.
+func fakeGoRun(t *testing.T, skipPasses bool, events ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	stream := filepath.Join(dir, "events.json")
 	if err := os.WriteFile(stream, []byte(strings.Join(events, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncat '" + stream + "'\nexit 1\n"
+	skipAction, skipRC := "fail", "1"
+	if skipPasses {
+		skipAction, skipRC = "pass", "0"
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in *-skip*) for a; do pkg=$a; done; " +
+		"printf '{\"Action\":\"" + skipAction + "\",\"Package\":\"%s\"}\\n' \"$pkg\"; exit " + skipRC + ";; esac\n" +
+		"cat '" + stream + "'\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +125,19 @@ func ev(action, pkg, test string) string {
 	return string(b)
 }
 
-// fakeBase answers from a fixed table of base results and records what it was asked.
-func fakeBase(results map[TestID]string, asked *[]TestID) BaseRunner {
+// fakeBase answers from a fixed table of base results by full test name and records
+// which top-level tests it was asked to re-run.
+func fakeBase(results map[string]string, asked *[]TestID) BaseRunner {
 	return func(_ context.Context, pkg string, tests []string) (map[string]string, error) {
-		res := map[string]string{}
 		for _, test := range tests {
 			*asked = append(*asked, TestID{pkg, test})
-			if r, ok := results[TestID{pkg, test}]; ok {
-				res[test] = r
+		}
+		res := map[string]string{}
+		for name, r := range results {
+			for _, test := range tests {
+				if name == test || strings.HasPrefix(name, test+"/") {
+					res[name] = r
+				}
 			}
 		}
 		return res, nil
@@ -133,27 +146,37 @@ func fakeBase(results map[TestID]string, asked *[]TestID) BaseRunner {
 
 func TestAffectedBaselineFailure(t *testing.T) {
 	const pkg = "example.test/m/p"
-	old, reg, added := TestID{pkg, "TestOld"}, TestID{pkg, "TestReg"}, TestID{pkg, "TestNew"}
-	base := map[TestID]string{old: "fail", reg: "pass"} // TestNew is absent on the base
+	old, reg, added, table := TestID{pkg, "TestOld"}, TestID{pkg, "TestReg"}, TestID{pkg, "TestNew"}, TestID{pkg, "TestTable"}
+	// TestNew is absent on the base; TestTable fails there only in case1.
+	base := map[string]string{"TestOld": "fail", "TestReg": "pass",
+		"TestTable": "fail", "TestTable/case1": "fail", "TestTable/case7": "pass"}
 	cases := []struct {
-		name     string
-		failing  []TestID
-		want     int
-		baseline []TestID
-		counted  []TestID
+		name       string
+		failing    []TestID
+		subs       []string // failing subtests of TestTable on the head
+		skipPasses bool
+		want       int
+		baseline   []TestID
+		counted    []TestID
 	}{
-		{"fails on base too: baseline", []TestID{old}, 0, []TestID{old}, nil},
-		{"passes on base: fails", []TestID{reg}, 1, nil, []TestID{reg}},
-		{"new test: always counts", []TestID{added}, 1, nil, []TestID{added}},
-		{"baseline beside a regression: fails", []TestID{old, reg}, 1, []TestID{old}, []TestID{reg}},
+		{"fails on base too: baseline", []TestID{old}, nil, true, 0, []TestID{old}, nil},
+		{"passes on base: fails", []TestID{reg}, nil, true, 1, nil, []TestID{reg}},
+		{"new test: always counts", []TestID{added}, nil, true, 1, nil, []TestID{added}},
+		{"baseline beside a regression: fails", []TestID{old, reg}, nil, true, 1, []TestID{old}, []TestID{reg}},
+		{"same failing subtest: baseline", []TestID{table}, []string{"TestTable/case1"}, true, 0, []TestID{table}, nil},
+		{"new failing subtest under a baseline test: fails", []TestID{table}, []string{"TestTable/case1", "TestTable/case7"}, true, 1, nil, []TestID{table}},
+		{"package still fails without its baseline tests: fails", []TestID{old}, nil, false, 1, []TestID{old}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			events := []string{ev("pass", pkg, "TestOk")}
-			for _, id := range c.failing {
-				events = append(events, ev("fail", id.Pkg, id.Test+"/sub"), ev("fail", id.Pkg, id.Test))
+			for _, sub := range c.subs {
+				events = append(events, ev("fail", pkg, sub))
 			}
-			dir := fakeGoRun(t, append(events, ev("fail", pkg, ""))...)
+			for _, id := range c.failing {
+				events = append(events, ev("fail", id.Pkg, id.Test))
+			}
+			dir := fakeGoRun(t, c.skipPasses, append(events, ev("fail", pkg, ""))...)
 			var asked []TestID
 			var so, se strings.Builder
 			rc := runGoTests(dir, 10*time.Second, fakeBase(base, &asked), &so, &se)
@@ -176,6 +199,9 @@ func TestAffectedBaselineFailure(t *testing.T) {
 					t.Errorf("counted failure %s not named in stderr: %s", id, se.String())
 				}
 			}
+			if !c.skipPasses && !strings.Contains(se.String(), "package fails with its baseline tests skipped: "+pkg) {
+				t.Errorf("skip-run failure not named: %s", se.String())
+			}
 			if c.want == 0 && !strings.Contains(so.String(), "Ran 2 tests in 1 packages: OK") {
 				t.Errorf("baseline-only run summary: %s", so.String())
 			}
@@ -183,16 +209,18 @@ func TestAffectedBaselineFailure(t *testing.T) {
 	}
 
 	t.Run("base unavailable: every failure counts", func(t *testing.T) {
-		regs, bl, err := SplitBaseline(context.Background(), []TestID{old}, func(context.Context, string, []string) (map[string]string, error) {
-			return nil, errors.New("no base")
-		})
-		if err == nil || len(bl) != 0 || !reflect.DeepEqual(regs, []TestID{old}) {
-			t.Fatalf("regressions %v baseline %v err %v", regs, bl, err)
+		dir := fakeGoRun(t, true, ev("fail", pkg, "TestOld"), ev("fail", pkg, ""))
+		var se strings.Builder
+		rc := runGoTests(dir, 10*time.Second, func(context.Context, string, []string) (map[string]string, error) {
+			return nil, context.DeadlineExceeded
+		}, &strings.Builder{}, &se)
+		if rc != 1 || !strings.Contains(se.String(), "every failure counts") {
+			t.Fatalf("exit %d, want 1: %s", rc, se.String())
 		}
 	})
 
 	t.Run("package failure outside tests: no baseline", func(t *testing.T) {
-		dir := fakeGoRun(t, ev("fail", pkg, "TestOld"), ev("fail", pkg, ""), ev("fail", "example.test/m/broken", ""))
+		dir := fakeGoRun(t, true, ev("fail", pkg, "TestOld"), ev("fail", pkg, ""), ev("fail", "example.test/m/broken", ""))
 		var asked []TestID
 		if rc := runGoTests(dir, 10*time.Second, fakeBase(base, &asked), &strings.Builder{}, &strings.Builder{}); rc != 1 || len(asked) != 0 {
 			t.Fatalf("exit %d asked %v; a build failure must fail without a base re-run", rc, asked)
