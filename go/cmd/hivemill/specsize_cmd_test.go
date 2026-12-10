@@ -66,6 +66,16 @@ func TestTaskSizeGate(t *testing.T) {
 	}
 	c.ok("task", "update", "T-0001", "--spec", "WHY: w.\nFILES: a.go, b.go, c.go, d.go, e.go, dir/.")
 
+	// a task filed over spec_max_files keeps its criteria changes while its spec is untouched
+	c.ok("config", "spec_max_files", "off")
+	c.ok("task", "update", "T-0001", "--spec", files7)
+	c.ok("config", "spec_max_files", "6")
+	c.ok("task", "update", "T-0001", "--acceptance", sizeAcc(5, 0))
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code != 1 || !strings.Contains(out, "over spec_max_files 6") {
+		t.Errorf("lint of a filed task over spec_max_files: exit %d %q", code, out)
+	}
+	c.ok("task", "update", "T-0001", "--spec", "s")
+
 	// a draft may be oversized; promoting it is filing
 	if out := c.ok("task", "add", "--goal", "G-001", "--title", "d", "--acceptance", sizeAcc(8, 0), "--draft"); !strings.Contains(out, "T-0002 draft") {
 		t.Errorf("oversized draft: %q", out)

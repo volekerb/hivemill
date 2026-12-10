@@ -53,23 +53,15 @@ func FileCountProblems(spec string, cfg func(string) string) []string {
 	return nil
 }
 
-// specFileCount counts the comma-separated paths on the spec's FILES: line (a directory is one path); 0 when the spec
+// specFileCount counts the distinct paths the spec's FILES: lines declare, read as DeclaredScope reads them (a
+// directory is one path; every FILES: line counts; negated clauses such as "No roles/ change" do not); 0 when the spec
 // has no FILES: line.
 func specFileCount(spec string) int {
-	for _, line := range strings.Split(spec, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "FILES:")
-		if !ok {
-			continue
-		}
-		n := 0
-		for _, p := range strings.Split(rest, ",") {
-			if strings.Trim(strings.TrimSpace(p), ".") != "" {
-				n++
-			}
-		}
-		return n
+	seen := map[string]bool{}
+	for _, f := range DeclaredScope(&Task{Spec: spec}).Files {
+		seen[strings.TrimSuffix(f, "/")] = true
 	}
-	return 0
+	return len(seen)
 }
 
 // specLimit is a size limit read from config key: 0 = none (off, 0 or empty); a value that is no number is the default.

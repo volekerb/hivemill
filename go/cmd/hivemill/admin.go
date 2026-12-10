@@ -1120,8 +1120,17 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if (accChanged || stChanged || specChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
 			t.Kind != hm.KindRelease { // a release task has no session, so no spec gate
 			var lint strings.Builder
-			probs := lintReport(&lint, r.Store.Cfg, id, newSpec, newAcc, t.RepoPath)
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
+			cfg := r.Store.Cfg
+			if filed && !specChanged { // the spec_max_files rule reads the spec: an untouched spec of a filed task keeps running
+				cfg = func(k string) string {
+					if k == "spec_max_files" {
+						return "off"
+					}
+					return r.Store.Cfg(k)
+				}
+			}
+			probs := lintReport(&lint, cfg, id, newSpec, newAcc, t.RepoPath)
 			if !accChanged && filed { // a status or spec change of a filed task: the dispatch gate
 				probs = nil
 				if stChanged {

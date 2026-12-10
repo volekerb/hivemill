@@ -138,6 +138,10 @@ func TestSpecMaxFiles(t *testing.T) {
 		{"not a number", seven, "many", "over spec_max_files 6"},
 		{"no FILES line", "WHY: x.\nBUILD: touch a.go, b.go, c.go, d.go, e.go, f.go, g.go, h.go.", "1", ""},
 		{"empty spec", "", "1", ""},
+		{"spaces and semicolons", "FILES: a.go b.go; c.go; d.go e.go f.go, g.go", "6", "lists 7 paths"},
+		{"every FILES line counts", "FILES: a.go, b.go, c.go\nFILES: d.go, e.go, f.go, g.go", "6", "lists 7 paths"},
+		{"a path named twice counts once", "FILES: a.go, b.go, c.go, d.go, e.go, f.go\nFILES: a.go, dir/, dir", "6", "lists 7 paths"},
+		{"negated clause and prose are no paths", "FILES: x.go. No roles/, .github/, docs/, bin/, tests/ or ci/ change.", "1", ""},
 	} {
 		probs := strings.Join(SizeProblems(c.spec, specAcc(2, 0), cfg(c.limit)), "\n")
 		if c.want == "" && probs != "" {
