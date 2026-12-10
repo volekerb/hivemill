@@ -107,6 +107,8 @@ For an individual held run only the owner settles, the boss proposes the merge a
 | `pass_interval_s` | `60` | daemon: seconds between passes |
 | `ci_queue_max_min` | `40` | minutes a PR's checks may wait for a runner before `ci.queue_slow`; while any PR is over it, no other PR is refreshed (see [pr-flow.md](pr-flow.md)) |
 | `merge_train` | `3` | merges that may go out while main's push run is pending, when no two change the same file |
+| `buildcop` | `on` | `off` files no build cop task and raises no build cop alert (see [Build cop](#build-cop)) |
+| `buildcop_held_hours` | `2` | hours a run may be held for a mechanical reason (gate infrastructure, main baseline, required check missing, red main) with no question to a person open before the build cop files an incident; `0` turns that rule off |
 | `review_timeout_s` | `1800` | seconds the project's review command may run before it counts as an infrastructure failure (see the review stage under `project review`) |
 | `merge_refresh_max` | `4` | successful base refreshes per run before a clean head merges behind main (never a hold for the owner); invalid or nonpositive values use 4 |
 | `stale_pr_min` | `90` | minutes without a flow state change before one `pr.stale` event |
@@ -557,3 +559,14 @@ A `test:` proof that starts with a JavaScript or TypeScript test file (`x.test.t
 Baseline diagnostics use a sibling checkout named `<task-worktree>.hivemill-base`, so dependency lookup does not walk through the task checkout. Setup, proofs and cleanup share an eight-minute wall-clock budget. Cleanup has reserved time; an interrupted cleanup is attempted again at the next gate. Outputs retain timing measurements; only the baseline checkout path is normalized. Trusted diagnostics are stored separately from proof output, tied to the checked commit, and cleared by a superseding or deferred gate or a resumed round. Budget and unrelated failures are not relabeled.
 
 Remote diagnostics require the updated worker binary's coordinator/owner-only `hivemill gate exec DURATION -- COMMAND` helper. It needs no factory database and runs no session. Its native deadline cancels the command process group on the worker independently of the SSH client. Older workers that lack the helper cannot run the baseline diagnostic; this does not turn a failed proof into a pass. Update worker binaries before relying on remote diagnostics. This is process lifetime control, not a sandbox against commands that deliberately escape their process group.
+
+## Build cop
+
+A failure outside any task used to wait for a person. After the runner's own retry has not cleared it, the pass (no new timer, no resident session) files one top-priority task, in the project's standing `Build cop` goal, for each open incident:
+
+- main red by its main CI, with no main job queued or running (a timed-out job is re-run once and a moved main is retested first). The task is also named as the `hivemill redmain fix` task, through the same audited write;
+- a gate infrastructure failure (exit 75) that repeated after its one retry, only when one project's gate failed on two machines or for three runs (otherwise the retry and the hold stand);
+- a worker guard shim refusal ("binary is missing or stale") that a run's session hit. No task: a PR cannot fix a machine. The runner runs `ci/build_guard.sh` (Linux home) or the build push (clone-mode machine) once per incident and records `buildcop.guard_rebuilt`; if there is no helper or it fails, one owner alert names the machine and the command;
+- a run held longer than `buildcop_held_hours` for a mechanical reason with no question to a person open besides the hold's own notice.
+
+The task's spec states the incident, the evidence (failing job, log tail, head) and a narrow scope: CI, the gate, main and the toolchain only, never product code. Its fix is a normal PR through the normal gate and judge. While an incident's task is open nothing more is filed. A failed task is retried once in place (`hivemill task retry`); when it has failed twice the owner gets one `buildcop` alert with the diagnosis and no further task is filed for that incident. A task that merged while its incident is still reported after `buildcop_held_hours` gets the same one alert. The task's acceptance is two `cmd:` proofs, never `manual:`, which would wait for the owner at merge. A held run's incident clears only when its cause is gone; the entries live in the `buildcop` meta row.

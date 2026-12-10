@@ -184,9 +184,35 @@ func stoppedOnGuard(h HookInput) (string, string) {
 // the newest transcript of the run's task sessions (remote machines share ~/.claude/projects). Only an error result
 // counts: a command that merely prints a marker was not blocked.
 func (r *Runner) guardBlock(run *Run) (string, string) {
+	newest := r.newestTranscript(run)
+	if newest == "" {
+		return "", ""
+	}
+	text, isError, identity, _ := lastToolResult(newest)
+	if !isError || !isGuardBlock(text) {
+		return "", ""
+	}
+	return text, identity
+}
+
+// guardShimBlock is the guard shim's refusal for a missing or stale binary that the run's task session stopped on, or
+// "": isGuardBlock does not know it, because it is not a policy block and no remedy in the session helps.
+func (r *Runner) guardShimBlock(run *Run) string {
+	newest := r.newestTranscript(run)
+	if newest == "" {
+		return ""
+	}
+	if text, isError, _, _ := lastToolResult(newest); isError && guardShimRefusal(text) {
+		return text
+	}
+	return ""
+}
+
+// newestTranscript is the newest transcript of the run's task sessions ("" = none).
+func (r *Runner) newestTranscript(run *Run) string {
 	sess, err := r.Store.Sessions(run.Task)
 	if err != nil {
-		return "", ""
+		return ""
 	}
 	newest, at := "", time.Time{}
 	for _, s := range sess {
@@ -200,14 +226,7 @@ func (r *Runner) guardBlock(run *Run) (string, string) {
 			}
 		}
 	}
-	if newest == "" {
-		return "", ""
-	}
-	text, isError, identity, _ := lastToolResult(newest)
-	if !isError || !isGuardBlock(text) {
-		return "", ""
-	}
-	return text, identity
+	return newest
 }
 
 // onGuardBlock prepares the first remedy; only successful delivery records it. A new denial

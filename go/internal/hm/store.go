@@ -1529,6 +1529,30 @@ func (s *SQLite) AddReleaseBucketTask(project, title, spec, status, depends stri
 	return id, goal, nil
 }
 
+// AddBuildCopTask files a todo coding task, at the top priority, in the project's standing build cop goal (created on
+// first use), atomically.
+func (s *SQLite) AddBuildCopTask(project, title, spec, acceptance string) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var goal string
+	err = tx.QueryRow(`SELECT id FROM goals WHERE project_id=? AND title=? AND intent=? AND status='active' ORDER BY id LIMIT 1`,
+		project, buildCopGoal, buildCopIntent).Scan(&goal)
+	if errors.Is(err, sql.ErrNoRows) {
+		goal, err = s.newGoal(tx, project, buildCopGoal, buildCopIntent, "", 0)
+	}
+	if err != nil {
+		return "", err
+	}
+	id, err := s.addTaskTx(tx, goal, title, spec, acceptance, "todo", "[]", 0, "", false)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
 // ProjectIDs are the ids of the projects, in order; it needs no column an older factory DB may lack.
 func (s *SQLite) ProjectIDs() ([]string, error) {
 	rows, err := s.db.Query(`SELECT id FROM projects ORDER BY id`)

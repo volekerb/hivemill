@@ -122,6 +122,9 @@ var Defaults = map[string]string{
 	// reachable peer past either limit; 0 turns that limit off
 	"update_behind_max":   "20", // main commits not installed
 	"update_behind_hours": "24", // hours since the oldest main commit not installed
+	// build cop (buildcop.go): one top-priority task per open CI, gate, main or toolchain incident
+	"buildcop":            "on", // off: no build cop task is filed and no incident alert is raised
+	"buildcop_held_hours": "2",  // a run held this long for a mechanical reason with no question to a person is an incident; 0 turns that rule off
 }
 
 // DefaultKeys returns the config keys, sorted.
