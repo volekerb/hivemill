@@ -54,6 +54,8 @@ type ciJob struct {
 	TimedOut bool `json:",omitempty"`
 	// Timeouts: the earlier runs of this job that ended at the limit and were queued again
 	Timeouts int `json:",omitempty"`
+	// InfraRetries: the earlier runs of this job that exited 75 (the gate could not test) and were queued again
+	InfraRetries int `json:",omitempty"`
 	// StartLost: the machine stopped answering during a start, so a process may run there that no pid here names
 	StartLost bool `json:",omitempty"`
 	// Main: the project whose main head this job tests (mainci.go); it has no run
@@ -890,26 +892,38 @@ func (r *Runner) timeOutCIJob(j *ciJob, limit time.Duration) error {
 // ciRequeued is why a job that ended at its limit runs again.
 const ciRequeued = "gate timed out, re-queued"
 
+// ciInfraRequeued is why a job whose gate exited 75 runs again.
+const ciInfraRequeued = "gate could not test (exit 75), re-queued"
+
 // secondTimeout: the job ended at its limit again, so its 124 is final and the owner decides.
 func (j *ciJob) secondTimeout(rc int) bool { return j.TimedOut && rc == 124 && j.Timeouts > 0 }
 
 // requeueTimedOut queues a job again after its first end at the limit: a timeout (mostly a wait for a gate slot, or a
 // slow machine) says nothing about the head, so it is not a result. An exit code of gate_cmd's own stays one.
 func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
-	if !j.TimedOut || rc != 124 || j.Timeouts > 0 {
+	// exit 75 (a package timeout under load, a failed fetch) says as little about the head: one more run first. On
+	// 2026-12-08 single exit-75 results held T-2385 and T-2387 for the owner for 23 h and froze main for 25 h.
+	infra := rc == 75 && j.InfraRetries == 0
+	if !infra && (!j.TimedOut || rc != 124 || j.Timeouts > 0) {
 		return false
 	}
 	was := *j
-	j.Timeouts, j.TimedOut, j.Started, j.PID = 1, false, time.Time{}, 0
-	j.Reason, j.Seen = ciRequeued, "" // until a look says why it still waits
-	r.scrubJobLog(j)                  // the job may wait a long time with this log
+	why := ciRequeued
+	if infra {
+		j.InfraRetries, why = 1, ciInfraRequeued
+	} else {
+		j.Timeouts, j.TimedOut = 1, false
+	}
+	j.Started, j.PID = time.Time{}, 0
+	j.Reason, j.Seen = why, "" // until a look says why it still waits
+	r.scrubJobLog(j)           // the job may wait a long time with this log
 	if err := r.saveCIJob(j); err != nil {
 		r.printf("%s: %v\n", j.Task, err)
 		*j = was
 		return true // still not a result: the job stays the timeout it is on disk, and a later look queues it again
 	}
-	r.printf("%s: %s (head %.12s)\n", j.Task, ciRequeued, j.Head)
-	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": ciRequeued}})
+	r.printf("%s: %s (head %.12s)\n", j.Task, why, j.Head)
+	_ = r.Log.Emit("ci_gate.requeued", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "why": why}})
 	return true
 }
 

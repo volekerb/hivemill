@@ -95,6 +95,10 @@ func Decide(in MergeInput) MergeDecision {
 		// before a refresh: a refresh restarts CI and cancels the run in flight, so a PR behind a fast-moving main never
 		// finished CI (2026-11-26). Refresh once the current head is green, then CI runs once on the combined tree.
 		return MergeDecision{"hold", ciPending}
+	case in.Behind && !in.BehindOK && in.RedMain && !in.FixTask:
+		// a red main merges nothing, so a refresh now only spends a CI run and one of merge_refresh_max: every direct
+		// push to main refreshed all waiters again while main stayed red for 25 h (2026-12-09); hold as below instead
+		return redMainHold(in)
 	case in.Behind && !in.BehindOK:
 		return MergeDecision{"refresh", "the head does not contain the base branch; a merge of it is clean"}
 	case len(in.MissingChecks) > 0:
@@ -104,10 +108,7 @@ func Decide(in MergeInput) MergeDecision {
 	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved || in.Standing != 0)):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
-		if in.MainCI {
-			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
-		}
-		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
+		return redMainHold(in)
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
 	case in.MainRun == "red" && !in.FixTask:
@@ -591,6 +592,14 @@ func (r *Runner) holdDraft(run *Run, why string) {
 	r.ownerAlert("hivemill-draft-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), or(run.PRURL, "-")))
 }
 
+// redMainHold is the hold of a run that waits for main to turn green.
+func redMainHold(in MergeInput) MergeDecision {
+	if in.MainCI {
+		return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
+	}
+	return MergeDecision{"hold", "main is red; merges wait for a green push run"}
+}
+
 // mergeStageOf is the flow state a merge decision leaves the run in.
 func mergeStageOf(in MergeInput, d MergeDecision) string {
 	switch {
@@ -1027,7 +1036,9 @@ func (r *Runner) approveHeld(run *Run, head string) {
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
 // the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
-// PR's own diff against its merge base is byte-identical at both heads after ownDiffKey. A git failure is an error, which the caller logs;
+// either every one of those merges is git's own clean merge of its two parents (replayed with merge-tree, so no
+// merge commit holds a hand-made change) or the PR's own diff against its merge base is byte-identical at both
+// heads. A git failure is an error, which the caller logs;
 // it does not carry the approval but asks the owner again.
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	// an unset base is main, as the held question names it (fileHeldAsk)
@@ -1065,8 +1076,10 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		return false, fmt.Errorf("git rev-list: %s", firstLine(errs))
 	}
 	next := head
+	var merges [][]string
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Fields(l)
+		merges = append(merges, f)
 		if len(f) != 3 || f[0] != next { // a commit with one parent is the PR's own; an octopus is not a plain merge
 			return false, nil
 		}
@@ -1078,12 +1091,20 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	if next != approved {
 		return false, nil
 	}
+	// every merge is git's own clean merge of its parents: its tree is what merge-tree writes for them, so no merge
+	// commit holds a change of its own, and the approved changes reach head only through git's merge. This carries a
+	// refresh whose main changes sit next to the PR's (a CHANGELOG entry, a file both touch), which the byte compare
+	// below cannot: there main's blob ids and lines show inside the PR's own diff (2026-12-10, T-2407: four
+	// approvals lost to refreshes). A merge git cannot replay cleanly, or a failed replay, falls to the byte compare.
+	if mergesReplay(g, wt, merges) {
+		return true, nil
+	}
 	tmp, err := os.MkdirTemp("", "hm-carry-")
 	if err != nil {
 		return false, err
 	}
 	defer os.RemoveAll(tmp)
-	// the diff goes to a file: the Git tool trims its output; the compare is byte for byte after ownDiffKey
+	// the diff goes to a file: the Git tool trims its output, and the compare is byte for byte
 	own := func(x string) (string, error) {
 		rc, mb, errs := g(wt, "merge-base", base, x)
 		if rc != 0 || mb == "" {
@@ -1094,7 +1115,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 			return "", fmt.Errorf("git diff: %s", firstLine(errs))
 		}
 		d, err := os.ReadFile(out)
-		return ownDiffKey(string(d)), err
+		return string(d), err
 	}
 	before, err := own(approved)
 	if err != nil {
@@ -1107,52 +1128,17 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	return before == after, nil
 }
 
-// hunkHeader is a unified-diff hunk header: its start lines and the section text after it come from main's file.
-var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
-
-// ownDiffKey is the part of a PR's own diff (git diff --full-index --binary) that is the PR's: every added, removed and
-// context line and every other file header line stays, byte for byte. What only names main's side goes: a file's
-// `index` line (its blob ids change whenever main changes a file the PR also touches) and the start lines and section
-// text of each hunk header (they move when main adds or removes lines above the hunk); the hunk lengths stay. A binary
-// file's patch is kept whole, index line included: its delta is against main's blob. (2026-12-10: T-2407 lost four
-// approvals to refreshes whose own diff differed only in the index line of a file main had also changed.)
-func ownDiffKey(diff string) string {
-	var b strings.Builder
-	for _, f := range splitFileDiffs(diff) {
-		if strings.Contains(f, "\nGIT binary patch\n") || strings.Contains(f, "\nBinary files ") {
-			b.WriteString(f)
-			continue
-		}
-		header := true // the lines before a file's first hunk are its header
-		for _, l := range strings.SplitAfter(f, "\n") {
-			switch {
-			case strings.HasPrefix(l, "@@ "):
-				header = false
-				if m := hunkHeader.FindStringSubmatch(l); m != nil {
-					l = "@@ -" + or(m[1], "1") + " +" + or(m[2], "1") + " @@\n"
-				}
-			case header && strings.HasPrefix(l, "index "):
-				continue
-			}
-			b.WriteString(l)
+// mergesReplay reports whether each merge (its sha, first and second parent) has exactly the tree git's clean merge of
+// those parents writes. Any exit other than 0 (a conflict, an old git without --write-tree) or another tree is a no.
+func mergesReplay(g func(string, ...string) (int, string, string), wt string, merges [][]string) bool {
+	for _, m := range merges {
+		rc, tree, _ := g(wt, "merge-tree", "--write-tree", "--no-messages", m[1], m[2])
+		rc2, want, _ := g(wt, "rev-parse", m[0]+"^{tree}")
+		if rc != 0 || rc2 != 0 || firstLine(tree) == "" || firstLine(tree) != firstLine(want) {
+			return false
 		}
 	}
-	return b.String()
-}
-
-// splitFileDiffs cuts a git diff into one piece per file, each starting at its "diff --git " line.
-func splitFileDiffs(diff string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(diff); {
-		j := strings.Index(diff[i:], "\ndiff --git ")
-		if j < 0 {
-			break
-		}
-		out = append(out, diff[start:i+j+1])
-		start, i = i+j+1, i+j+1
-	}
-	return append(out, diff[start:])
+	return len(merges) > 0
 }
 
 // sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
