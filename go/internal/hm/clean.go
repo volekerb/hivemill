@@ -79,7 +79,8 @@ type CleanItem struct {
 // CleanReport is the outcome of one clean.
 type CleanReport struct {
 	DryRun  bool
-	noLock  bool // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
+	early   string // early disk pressure (clean_pressure.go): the reason an early reclaim names; "" = the ordinary pass
+	noLock  bool   // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
 	Removed []CleanItem
 	Kept    []CleanItem
 	Errors  []string
@@ -249,6 +250,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	if err := r.cleanOldTranscripts(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "transcripts: "+err.Error())
 	}
+	r.earlyReclaim(ctx, rep, now)
 	r.dropDeps(ctx, rep)
 	if !dryRun && ctx.Err() != nil { // a clean cut short is not done: the next one is due at once
 		return rep, ctx.Err()
@@ -459,7 +461,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("no .git, a run of the task is " + run.State)
 			return
 		}
-		if !noGit && !failedTask(status, run) {
+		if !noGit && !failedTask(status, run) && rep.early != "" {
+			if why, ok := r.earlyCandidate(status, run); !ok {
+				keep(why)
+				return
+			}
+		} else if !noGit && !failedTask(status, run) {
 			why, ok := r.staleCandidate(status, updated, run, now)
 			if !ok {
 				r.endStaleRemoval(wt) // the task went on: a later loss of its .git is not a stale removal's rest
@@ -517,7 +524,24 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
-	if open && !failed {
+	if rep.early != "" {
+		if why, ok := r.earlyCandidate(status, run); !ok {
+			keep(why)
+			return
+		}
+		if exists1(filepath.Join(wt, ".git")) {
+			var err error
+			if idle, err = r.idleSince(wt, updated, run); err != nil {
+				keep("task is " + status + ", last activity unknown: " + err.Error())
+				return
+			}
+			if now.Sub(idle) < earlyRecent {
+				keep("written in the last 30 minutes")
+				return
+			}
+			stale = fmt.Sprintf("%s: task %s idle %d minutes", rep.early, status, int(now.Sub(idle)/time.Minute))
+		}
+	} else if open && !failed {
 		if why, ok := r.staleCandidate(status, updated, run, now); !ok {
 			r.endStaleRemoval(wt)
 			keep(why)
@@ -3258,4 +3282,19 @@ func (r *Runner) tmpCheck() *OwnerAlert {
 	}
 	return &OwnerAlert{Kind: "hivemill-tmp", Ref: fmt.Sprintf("temp above %d%% on %s", tmpWarnPct, strings.Join(names, ", ")),
 		Text: fmt.Sprintf("temp filesystem above %d%% (see `hivemill clean --dry-run`):\n%s", tmpWarnPct, strings.Join(lines, "\n"))}
+}
+
+// earlyCandidate says whether early disk pressure may take the worktree of a task: no active or held run, not the
+// mirror of a clone-mode run, and an open task is one of staleStatuses. A reserved task is checked after the lock.
+func (r *Runner) earlyCandidate(status string, run *Run) (why string, ok bool) {
+	why = "task is " + status
+	switch {
+	case run != nil && (Active(run.State) || run.State == Held):
+		return "a run of the task is " + run.State, false
+	case run != nil && run.cloned():
+		return why + ", the mirror of a clone-mode run", false
+	case status != "done" && status != "cancelled" && !failedTask(status, run) && !slices.Contains(staleStatuses, status):
+		return why, false
+	}
+	return "", true
 }

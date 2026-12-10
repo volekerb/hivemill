@@ -317,3 +317,157 @@ func TestCleanPressureDepRegenerableFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// earlyDisk pins the disk of the worktrees to the used percent that used() returns on each reading.
+func earlyDisk(f *cleanFix, used func() int) {
+	f.r.DiskFree = func(string) (uint64, uint64, error) { return 1000 << 30, uint64(100-used()) * 10 << 30, nil }
+}
+
+// earlyIdle makes the task todo and idle for ago: the task, and every file of its worktree.
+func earlyIdle(t *testing.T, f *cleanFix, ago time.Duration) {
+	t.Helper()
+	f.exec(t, `UPDATE tasks SET status='todo'`)
+	f.setUpdated(t, ago)
+	f.touch(t, time.Now().Add(-ago))
+}
+
+// earlyXcodeFix adds a DerivedData folder (3 MB) and a simulator clone (2 MB) of T-0001 to the idle fixture, on a
+// pretend macOS; a fake simctl lists and deletes the clone.
+func earlyXcodeFix(t *testing.T, f *cleanFix, age time.Duration) (dd, simData string) {
+	t.Helper()
+	zzDarwin(t)
+	dd = filepath.Join(f.r.Env.UserHome, "Library", "Developer", "Xcode", "DerivedData", "App-abc")
+	zzWrite(t, filepath.Join(dd, "info.plist"), "<key>WorkspacePath</key><string>"+f.wt+"/App.xcworkspace</string>")
+	zzWrite(t, filepath.Join(dd, "Build", "x"), strings.Repeat("d", 3<<20))
+	simData = filepath.Join(f.r.Env.UserHome, "Library", "Developer", "CoreSimulator", "Devices", "AAA", "data")
+	zzWrite(t, filepath.Join(simData, "x"), strings.Repeat("s", 2<<20))
+	at := time.Now().Add(-age)
+	for _, root := range []string{dd, simData} {
+		_ = filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, at, at) })
+	}
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, timeout time.Duration, env []string, argv ...string) (int, string) {
+		if len(argv) > 0 && argv[0] == "lsof" {
+			return 0, ""
+		}
+		if len(argv) < 3 || argv[0] != "xcrun" {
+			return sh(dir, timeout, env, argv...)
+		}
+		switch argv[2] {
+		case "list":
+			if !exists(simData) {
+				return 0, `{"devices":{}}`
+			}
+			return 0, `{"devices":{"r":[{"name":"clone T-0001","udid":"AAA","state":"Shutdown","dataPath":"` + simData + `"}]}}`
+		case "delete":
+			if argv[3] == "AAA" {
+				_ = os.RemoveAll(simData)
+			}
+		}
+		return 0, ""
+	}
+	return dd, simData
+}
+
+func TestEarlyPressureReclaimsDerivedAndSimulatorsFirst(t *testing.T) {
+	f := newCleanFix(t)
+	earlyIdle(t, f, 2*time.Hour)
+	dd, sim := earlyXcodeFix(t, f, 2*time.Hour)
+	earlyDisk(f, func() int { // under disk_trim_pct 80 only once both are gone
+		switch {
+		case exists(dd):
+			return 84
+		case exists(sim):
+			return 82
+		}
+		return 70
+	})
+	rep := f.clean(t, false)
+	if exists(dd) || exists(sim) || !exists(filepath.Join(f.wt, "a.txt")) {
+		t.Fatalf("derived %v, simulator %v, worktree kept %v; removed %+v kept %+v", exists(dd), exists(sim),
+			exists(filepath.Join(f.wt, "a.txt")), rep.Removed, rep.Kept)
+	}
+	var kinds []string
+	for _, x := range rep.Removed {
+		kinds = append(kinds, x.Kind)
+		if !strings.Contains(x.Reason, "disk pressure") || x.Bytes < 2<<20 {
+			t.Errorf("removed %+v: want the reason disk pressure and its size", x)
+		}
+	}
+	if !slices.Equal(kinds, []string{cleanDerived, cleanSim}) { // the larger first
+		t.Fatalf("removed kinds %v, want derived data then simulators", kinds)
+	}
+	var out strings.Builder
+	rep.Print(&out)
+	if !strings.Contains(out.String(), "early disk pressure") {
+		t.Errorf("report: %s", out.String())
+	}
+}
+
+func TestEarlyPressureAtticsIdleWorktreeUnderADay(t *testing.T) {
+	f := newCleanFix(t)
+	earlyIdle(t, f, 2*time.Hour)
+	earlyDisk(f, func() int {
+		if exists(f.wt) {
+			return 83
+		}
+		return 70
+	})
+	rep := f.clean(t, false)
+	if exists(f.wt) || len(f.attic(t)) == 0 {
+		t.Fatalf("worktree there %v, attic %v; removed %+v kept %+v", exists(f.wt), f.attic(t), rep.Removed, rep.Kept)
+	}
+	if len(rep.Removed) != 1 || rep.Removed[0].Kind != cleanAttic || !strings.Contains(rep.Removed[0].Reason, "disk pressure") ||
+		rep.Removed[0].Bytes <= 0 {
+		t.Fatalf("removed %+v", rep.Removed)
+	}
+}
+
+func TestEarlyPressureKeepsActiveReservedAndRecent(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"active run", "a run of the task is working"},
+		{"reserved", "reserved for an outside owner"},
+		{"recent", "written in the last 30 minutes"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCleanFix(t)
+			earlyIdle(t, f, 2*time.Hour)
+			dd, sim := earlyXcodeFix(t, f, 2*time.Hour)
+			earlyDisk(f, func() int { return 83 })
+			switch c.name {
+			case "active run":
+				if err := f.s.PutRun(&Run{Task: "T-0001", Goal: "G-001", State: Working, Worktree: f.wt, Base: "main"}); err != nil {
+					t.Fatal(err)
+				}
+			case "reserved":
+				if err := f.s.SetMeta(reservePrefix+"T-0001", "an outside owner finishes it"); err != nil {
+					t.Fatal(err)
+				}
+			case "recent":
+				f.touch(t, time.Now().Add(-5*time.Minute))
+				at := time.Now().Add(-5 * time.Minute)
+				for _, p := range []string{dd, sim} {
+					_ = filepath.WalkDir(p, func(q string, _ os.DirEntry, _ error) error { return os.Chtimes(q, at, at) })
+				}
+			}
+			rep := f.clean(t, false)
+			if !exists(filepath.Join(f.wt, "a.txt")) || !exists(dd) || !exists(sim) || len(rep.Removed) != 0 {
+				t.Fatalf("removed %+v", rep.Removed)
+			}
+			if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool { return strings.Contains(x.Reason, c.want) }) {
+				t.Fatalf("kept %+v, want reason %q", rep.Kept, c.want)
+			}
+		})
+	}
+}
+
+func TestEarlyPressureNothingBelowLevel(t *testing.T) {
+	f := newCleanFix(t)
+	earlyIdle(t, f, 2*time.Hour)
+	dd, sim := earlyXcodeFix(t, f, 2*time.Hour)
+	earlyDisk(f, func() int { return 79 })
+	rep := f.clean(t, false)
+	if !exists(filepath.Join(f.wt, "a.txt")) || !exists(dd) || !exists(sim) || len(rep.Removed) != 0 {
+		t.Fatalf("removed %+v", rep.Removed)
+	}
+}
