@@ -48,11 +48,11 @@ func TestSpendShortOutputEstimatesHaveDistinctCohorts(t *testing.T) {
 		}
 	}
 	// The fixture includes a useful short Read: its cost remains an estimate, outside recorded findings.
-	estimates := spendPart(t, body, `<section class="panel sp-estimates"`, "</section>")
+	estimates := spendPart(t, body, `<section class="card sp-estimates"`, "</section>")
 	if !strings.Contains(estimates, "<td>Read</td>") {
 		t.Fatal("fixture did not include useful short Read")
 	}
-	recorded := spendPart(t, body, `<section class="panel sp-waste"`, "</section>")
+	recorded := spendPart(t, body, `<section class="card sp-waste"`, "</section>")
 	if strings.Contains(recorded, "<td>Read</td>") || strings.Contains(recorded, "Session-start estimate") {
 		t.Fatal("heuristic mixed into recorded findings")
 	}
@@ -121,7 +121,7 @@ func TestSpendRecordedReportKeepsItsOwnWindowAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body := obsGet(t, s, path)
-	recorded := spendPart(t, body, `<section class="panel sp-waste"`, "</section>")
+	recorded := spendPart(t, body, `<section class="card sp-waste"`, "</section>")
 	for _, want := range []string{"Recorded cost patterns", "$1.25 of $8.00", "2 h report window", "Factory-wide", "2026-02-02T03:04:05Z", "do not follow the page filters"} {
 		if !strings.Contains(recorded, want) {
 			t.Errorf("report missing %q", want)

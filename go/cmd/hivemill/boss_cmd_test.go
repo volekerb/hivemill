@@ -226,6 +226,25 @@ func TestBossGateRetryNeedsOwnerWords(t *testing.T) {
 	}
 }
 
+// TestBossGateRetryOwnReason: the boss retries a held gate on its own with --reason, once per head; the planner may not.
+func TestBossGateRetryOwnReason(t *testing.T) {
+	c, _, _, take := gateRetryFixture(t)
+	t.Setenv("FACTORY_AGENT", "planner")
+	if code, _, _ := c.run("", "gate", "retry", "T-0001", "--reason", "runner out of disk"); code == 0 {
+		t.Fatal("the planner retried a gate")
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	if code, _, errs := c.run("", "gate", "retry", "T-0001", "--reason", "runner out of disk"); code != 0 {
+		t.Fatalf("boss gate retry with --reason: %d %s", code, errs)
+	}
+	if s := take(); s != "gated" {
+		t.Fatalf("the gate was not retried: %s", s)
+	}
+	if code, _, errs := c.run("", "gate", "retry", "T-0001", "--reason=again"); code != 3 || !strings.Contains(errs, "already retried") {
+		t.Fatalf("second boss retry of one head: %d %s", code, errs)
+	}
+}
+
 func TestBossGateRetryWordsNameTask(t *testing.T) {
 	c, _, say, take := gateRetryFixture(t)
 	for _, words := range []string{"gate retry T-0002", "gate retry T-00012", "look at the gate of T-0001", "the gate of T-0001 timed out again", "retry T-0001 T-0002"} {
