@@ -867,9 +867,9 @@ func (r *Runner) releaseGoalCheck(t *Task) (result string) {
 	if err != nil {
 		return "fail: cannot read goal checks"
 	}
-	checks, manual := goalProofs(Criteria(criteria))
+	checks, _ := goalProofs(Criteria(criteria))
 	if len(checks) == 0 {
-		return fmt.Sprintf("skipped: the goal defines no runnable cmd: check (manual: %v)", manual)
+		return "skipped: the goal defines no runnable cmd: check"
 	}
 	if rc, _, _ := r.Tools.Git(t.RepoPath, "fetch", "--quiet", "origin", t.Base); rc != 0 {
 		return "fail: cannot fetch goal-check base"

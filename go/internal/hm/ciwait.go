@@ -150,12 +150,14 @@ func (r *Runner) localJobOf(task, head string, dead ...bool) *ciJob {
 	if head == "" {
 		return nil
 	}
+	var found *ciJob
 	for _, j := range r.ciJobs() {
-		if j.Task == task && j.Head == head && j.Main == "" && (len(dead) > 0 || (!j.Dropped && j.Failed == "")) {
-			return j
+		if j.Task == task && j.Head == head && j.Main == "" && (len(dead) > 0 || (!j.Dropped && j.Failed == "")) &&
+			(found == nil || j.Queued.After(found.Queued)) { // the newest of a head's jobs
+			found = j
 		}
 	}
-	return nil
+	return found
 }
 
 // ciRed counts a red CI round and resumes the task session with the failed jobs and their log tails.

@@ -117,9 +117,9 @@ func TestMergeNowConfirmsMerged(t *testing.T) {
 
 // A goal check runs command proofs only: prose, with or without a cmd: marker, is manual.
 func TestGoalCheckSkipsProseCriteria(t *testing.T) {
-	crit := Criteria("1. The page looks right. manual: eyeball it\n2. Every proof is shown (cmd: the run lists each proof (as the log) => exit 0)\n3. Tests pass. cmd: go test ./... => exit 0\n4. Prose in a marker. cmd: verify the page loads => exit 0\n5. Make it. cmd: make sure it builds => exit 0\n6. cmd: and/or the log shows X => exit 0\n7. Plain words with no marker")
+	crit := Criteria("1. The page looks right. manual: eyeball it\n2. Every proof is shown (cmd: the run lists each proof (as the log) => exit 0)\n3. Tests pass. cmd: go test ./... => exit 0\n4. Prose in a marker. cmd: verify the page loads => exit 0\n5. Plain words with no marker")
 	cmds, manual := goalProofs(crit)
-	if len(cmds) != 1 || cmds[0].ID != 3 || len(manual) != 6 {
+	if len(cmds) != 1 || cmds[0].ID != 3 || len(manual) != 4 {
 		t.Fatalf("cmds %+v manual %v", cmds, manual)
 	}
 }

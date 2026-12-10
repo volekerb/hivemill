@@ -1324,8 +1324,12 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 // automaticRuns says how many times the gate ran this head by itself (a first run, plus a re-queue after exit 75 or a
 // timeout) and calls the retries exhausted only when the job used its re-queue.
 func (r *Runner) automaticRuns(x *Run, head string) string {
+	j := r.localJobOf(x.Task, head, true)
+	if j == nil {
+		return ""
+	}
 	runs, spent := 1, false
-	if j := r.localJobOf(x.Task, head, true); j != nil {
+	{
 		runs += j.Timeouts + j.InfraRetries
 		spent = j.Timeouts > 0 || j.InfraRetries > 0
 	}

@@ -1427,8 +1427,8 @@ func (r *Runner) GoalCheck(run *Run) {
 	}
 	checks, manual := goalProofs(Criteria(crit))
 	if len(checks) == 0 {
-		run.GoalCheck = fmt.Sprintf("skipped: the goal defines no runnable cmd: check (manual: %v)", manual)
-		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria", "manual": manual}})
+		run.GoalCheck = "skipped: the goal defines no runnable cmd: check"
+		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no runnable cmd: check in the goal's success criteria", "manual": manual}})
 		return
 	}
 	here := *run // merged main is checked here, for a clone-mode run too
@@ -1458,18 +1458,9 @@ func runnableProof(proof string) bool {
 	if len(f) == 0 {
 		return false
 	}
-	proseWord := regexp.MustCompile(`^[A-Za-z][A-Za-z'.,;:-]*$`)
-	prose := len(f) >= 3
-	for _, w := range f {
-		prose = prose && proseWord.MatchString(w) && !strings.HasPrefix(w, "-")
-	}
-	if prose { // plain words only: no flag, path, operator or quoting, so it is a sentence, not a command
-		return false
-	}
 	w := f[0]
-	if strings.HasPrefix(w, "/") || strings.HasPrefix(w, "./") || strings.HasPrefix(w, "~") || strings.HasPrefix(w, "$") ||
-		regexp.MustCompile(`^[A-Za-z_]\w*=`).MatchString(w) {
-		return true
+	if strings.Contains(w, "/") || strings.HasPrefix(w, "~") || strings.HasPrefix(w, "$") || assignRe.MatchString(w) {
+		return true // a path, a variable or an assignment: not a word of prose
 	}
 	return exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
 }
