@@ -295,7 +295,7 @@ func TestWorkingTimeStopFires(t *testing.T) {
 	// 181 minutes in working: past the limit, inside the grace, so not failed yet
 	r, _, run, sent := longRun(t, now, 181*time.Minute)
 	if r.workingExpired(run, now) || run.State != Working {
-		t.Fatalf("under the deadline: state %s", run.State)
+		t.Fatalf("inside the grace: workingExpired must not stop it, state %s", run.State)
 	}
 	if !r.workingLimit(run, now) || run.State != Working || len(*sent) != 1 || run.LongResumed == "" {
 		t.Fatalf("inside the grace: state %s, sends %v", run.State, *sent)
