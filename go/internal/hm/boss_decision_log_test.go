@@ -61,8 +61,8 @@ func TestDigestListsBossDecisions(t *testing.T) {
 	}
 	md := d.Markdown(time.Now())
 	for _, want := range []string{"## Boss decisions (2)",
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or stops the run (`hivemill run stop T-0101`)",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: a task budget only rises, so the owner stops the task's run (`hivemill run stop T-0102`)"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner cancels the task, closing its PR (`hivemill task cancel T-0101`), or stops its run and reserves it",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse (a task budget only rises): the owner cancels the task, closing its PR (`hivemill task cancel T-0102`), or stops its run and reserves it (`hivemill run stop T-0102`, then `hivemill task update T-0102 --reserve 'WHY'`)"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("digest lacks %q:\n%s", want, md)
 		}
@@ -81,8 +81,8 @@ func TestBriefListsBossDecisions(t *testing.T) {
 	writeBossDecisions(t, r, now.Add(-2*time.Hour))
 	got := strings.Join(r.Brief(now), "\n")
 	for _, want := range []string{
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner closes the PR or stops the run (`hivemill run stop T-0101`)",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse: a task budget only rises"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner cancels the task",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse (a task budget only rises): the owner cancels the task"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief lacks %q:\n%s", want, got)
 		}

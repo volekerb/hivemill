@@ -116,15 +116,21 @@ func eventsSince(path string, since time.Time) ([]Event, error) {
 	return out, nil
 }
 
+// bossReverse is how the owner undoes a boss decision on task: a stopped run alone restarts on the next pass, and a
+// reservation is refused while a run works, so the task is cancelled, or its run stopped and the task reserved.
+func bossReverse(task string) string {
+	return fmt.Sprintf("the owner cancels the task, closing its PR (`hivemill task cancel %[1]s`), or stops its run and reserves it "+
+		"(`hivemill run stop %[1]s`, then `hivemill task update %[1]s --reserve 'WHY'`)", task)
+}
+
 // Line is the decision in one line, with how the owner reverses it.
 func (d BossDecision) Line() string {
 	at := d.At.Format("2006-01-02 15:04") // the event's own clock, as the other digest lines show it
 	switch d.Kind {
 	case bossKindGateRetry:
-		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse: the owner closes the PR or stops the run (`hivemill run stop %s`)",
-			at, d.Task, d.Head, d.Reason, d.Task)
+		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse: %s", at, d.Task, d.Head, d.Reason, bossReverse(d.Task))
 	default:
-		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse: a task budget only rises, so the owner stops the task's run (`hivemill run stop %s`)",
-			at, d.Task, d.USD, d.Reason, d.Task)
+		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse (a task budget only rises): %s", at, d.Task, d.USD, d.Reason,
+			bossReverse(d.Task))
 	}
 }
