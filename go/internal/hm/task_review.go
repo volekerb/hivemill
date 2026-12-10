@@ -160,13 +160,28 @@ func (r *Runner) archiveReviewArtifacts(worktree, id string) (func(), error) {
 		}
 		return noop, os.MkdirAll(root, 0o755)
 	}
+	if fi, err := os.Lstat(root); err == nil && !fi.IsDir() { // a symlink or file: archive it whole, as before
+		parent := filepath.Join(r.Env.StateDir(), "runs", id)
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return noop, err
+		}
+		archive, err := os.MkdirTemp(parent, "review-artifacts-")
+		if err != nil {
+			return noop, err
+		}
+		if err := os.Rename(root, filepath.Join(archive, ".hivemill")); err != nil {
+			return noop, err
+		}
+		return noop, os.MkdirAll(root, 0o755)
+	}
 	tracked := map[string]bool{}
-	rc, out, _ := r.Tools.Git(worktree, "ls-files", "-z", "--", ".hivemill")
-	if rc == 0 {
-		for _, f := range strings.Split(out, "\x00") {
-			if f != "" {
-				tracked[filepath.FromSlash(f)] = true
-			}
+	rc, out, errs := r.Tools.Git(worktree, "ls-files", "-z", "--", ".hivemill")
+	if rc != 0 { // without the list every file would look untracked and be moved
+		return noop, fmt.Errorf("ls-files .hivemill: %s", firstLine(errs))
+	}
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			tracked[filepath.FromSlash(f)] = true
 		}
 	}
 	parent := filepath.Join(r.Env.StateDir(), "runs", id)
@@ -207,12 +222,7 @@ func (r *Runner) archiveReviewArtifacts(worktree, id string) (func(), error) {
 		}
 		return os.Rename(from, to)
 	}
-	moved := untracked()
-	for _, rel := range moved {
-		if err := move(filepath.Join(worktree, rel), filepath.Join(dest, strings.TrimPrefix(rel, ".hivemill"+string(filepath.Separator)))); err != nil {
-			return noop, err
-		}
-	}
+	var moved []string
 	restore := func() {
 		for _, rel := range untracked() {
 			_ = os.RemoveAll(filepath.Join(worktree, rel))
@@ -223,6 +233,15 @@ func (r *Runner) archiveReviewArtifacts(worktree, id string) (func(), error) {
 		for _, rel := range moved {
 			_ = move(filepath.Join(dest, strings.TrimPrefix(rel, ".hivemill"+string(filepath.Separator))), filepath.Join(worktree, rel))
 		}
+	}
+	for _, rel := range untracked() {
+		if err := move(filepath.Join(worktree, rel), filepath.Join(dest, strings.TrimPrefix(rel, ".hivemill"+string(filepath.Separator)))); err != nil {
+			for _, back := range moved { // put back what moved; the rest never left
+				_ = move(filepath.Join(dest, strings.TrimPrefix(back, ".hivemill"+string(filepath.Separator))), filepath.Join(worktree, back))
+			}
+			return noop, err
+		}
+		moved = append(moved, rel)
 	}
 	return restore, os.MkdirAll(root, 0o755)
 }

@@ -21,7 +21,7 @@ func reviewRunner(t *testing.T, prState string) (*Runner, *SQLite, *int) {
 	g := r.Tools.Git
 	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
 		switch args[0] {
-		case "fetch", "checkout", "status", "merge-base":
+		case "fetch", "checkout", "status", "merge-base", "ls-files":
 			return 0, "", ""
 		}
 		return g(repo, args...)
