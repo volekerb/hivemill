@@ -43,17 +43,19 @@ const (
 	cleanMaestro     = "maestro"
 	// cleanDeps (clean_pressure.go): gitignored build directories of idle tasks under disk pressure
 
-	goCacheIdle   = 7 * 24 * time.Hour
-	atticKeep     = 60 * 24 * time.Hour
-	tmpIdle       = 3 * time.Hour
-	tmpPressIdle  = 2 * time.Hour // on a temp filesystem under pressure
-	tmpWarnPct    = 90
-	userCacheIdle = 7 * 24 * time.Hour
-	maestroKeep   = 7 * 24 * time.Hour
-	diskWarnPct   = 85
-	diskUsageMeta = "disk_usage" // what the last clean saw, for `hivemill health`
-	cleanRunMeta  = "clean_runs" // per machine: when its clean last succeeded and its last error, for `hivemill health`
-	cleanStaleN   = 3            // intervals without a successful clean before health alerts
+	goCacheIdle    = 7 * 24 * time.Hour
+	atticKeep      = 60 * 24 * time.Hour
+	tmpIdle        = 3 * time.Hour
+	tmpPressIdle   = 2 * time.Hour       // on a temp filesystem under pressure
+	tmpScratchIdle = 24 * time.Hour      // hivemill-* dirs and session scratch dirs
+	unknownWtIdle  = 14 * 24 * time.Hour // an entry of worktrees/ that is no task worktree
+	tmpWarnPct     = 90
+	userCacheIdle  = 7 * 24 * time.Hour
+	maestroKeep    = 7 * 24 * time.Hour
+	diskWarnPct    = 85
+	diskUsageMeta  = "disk_usage" // what the last clean saw, for `hivemill health`
+	cleanRunMeta   = "clean_runs" // per machine: when its clean last succeeded and its last error, for `hivemill health`
+	cleanStaleN    = 3            // intervals without a successful clean before health alerts
 	// the spec for a session machine is one command argument (128 KiB at most), so its lists are bounded
 	specTasks = 2000
 	specAttic = 200
@@ -308,17 +310,113 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 	if err != nil {
 		return err
 	}
+	var inUsePaths []string
+	inUseWhy, scanned := "", false
+	busy := func() ([]string, string) { // the processes are scanned once, when the first old unknown entry needs it
+		if !scanned {
+			scanned = true
+			inUsePaths, inUseWhy = r.inUse()
+		}
+		return inUsePaths, inUseWhy
+	}
 	for _, e := range ents {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		m := worktreeName.FindStringSubmatch(e.Name())
 		if m == nil || !e.IsDir() {
+			r.cleanUnknownEntry(ctx, root, dir, e, busy, rep, now)
 			continue
 		}
 		r.cleanWorktree(root, filepath.Join(dir, e.Name()), m[1], m[2], rep, now)
 	}
 	return nil
+}
+
+// cleanUnknownEntry reports one entry of worktrees/ that is no task worktree; busy gives the paths processes use.
+func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir string, e fs.DirEntry, busy func() ([]string, string), rep *CleanReport, now time.Time) {
+	path := filepath.Join(dir, e.Name())
+	if strings.HasPrefix(e.Name(), "release-") { // release worktrees and checks of the runner: git registers them
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "release worktree of the runner"})
+		return
+	}
+	fi, err := os.Lstat(path)
+	if err != nil || !(e.IsDir() || e.Type().IsRegular()) {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "unknown entry of worktrees/, not a file or directory"})
+		return
+	}
+	if now.Sub(fi.ModTime()) < unknownWtIdle && e.Type().IsRegular() {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path,
+			Reason: fmt.Sprintf("unknown entry of worktrees/ (%d MB, %d days old), kept: newer than 14 days", fi.Size()>>20, int(now.Sub(fi.ModTime())/(24*time.Hour)))})
+		return
+	}
+	size, err := fsx.Size(root, e.Name())
+	if err != nil {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "unknown entry of worktrees/, cannot be measured: " + err.Error()})
+		return
+	}
+	newest := fi.ModTime()
+	if size.Newest.After(newest) {
+		newest = size.Newest
+	}
+	age := now.Sub(newest)
+	desc := fmt.Sprintf("unknown entry of worktrees/ (%d MB, %d days old)", size.Bytes>>20, int(age/(24*time.Hour)))
+	keep := func(why string) {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: desc + ", kept: " + why})
+	}
+	if age < unknownWtIdle {
+		keep("newer than 14 days")
+		return
+	}
+	paths, why := busy()
+	if why != "" {
+		keep(why)
+		return
+	}
+	if inside(paths, path) {
+		keep("a process uses it")
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	item := CleanItem{Kind: cleanWorktrees, Path: path, Bytes: size.Bytes, Reason: desc + ", removed"}
+	if e.IsDir() {
+		item.Kind, item.Reason = cleanAttic, desc+", moved to the attic"
+		if !rep.DryRun {
+			if err := r.atticMove(path, e.Name()); err != nil {
+				rep.Errors = append(rep.Errors, "attic "+path+": "+err.Error())
+				return
+			}
+		}
+	} else if !rep.DryRun {
+		ident, err := root.Identity(e.Name())
+		if err == nil {
+			_, err = fsx.Remove(root, e.Name(), ident)
+		}
+		if err != nil {
+			rep.Errors = append(rep.Errors, "remove "+path+": "+err.Error())
+			return
+		}
+	}
+	rep.Removed = append(rep.Removed, item)
+}
+
+// atticMove moves an unknown directory of worktrees/ into the attic as unknown-<name>, never over an earlier entry.
+func (r *Runner) atticMove(path, name string) error {
+	dir := r.atticDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, "unknown-"+name)
+	for i := 2; exists1(dst); i++ {
+		dst = filepath.Join(dir, fmt.Sprintf("unknown-%s-%d", name, i))
+	}
+	if err := os.Rename(path, dst); err != nil {
+		return err
+	}
+	now := time.Now() // the attic ages an entry from its move, not from the old time of the directory
+	return os.Chtimes(dst, now, now)
 }
 
 // cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile.
@@ -1257,12 +1355,18 @@ func (r *Runner) expireAttic(rep *CleanReport, now time.Time) {
 	}
 	for _, e := range ents {
 		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < atticKeep {
+		if err != nil || !(fi.Mode().IsRegular() || fi.IsDir() && strings.HasPrefix(e.Name(), "unknown-")) || now.Sub(fi.ModTime()) < atticKeep {
 			continue
 		}
 		path := filepath.Join(r.atticDir(), e.Name())
 		if !rep.DryRun {
-			if err := os.Remove(path); err != nil {
+			if fi.IsDir() {
+				makeWritable(path)
+				err = os.RemoveAll(path)
+			} else {
+				err = os.Remove(path)
+			}
+			if err != nil {
 				rep.Errors = append(rep.Errors, "attic: "+err.Error())
 				continue
 			}
@@ -1552,11 +1656,22 @@ func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now ti
 		}
 		return ""
 	}
+	envPaths := processEnvPaths()
+	scratchBusy := func(path string) string {
+		if why := busy(path); why != "" {
+			return why
+		}
+		if inside(envPaths, path) {
+			return "a running session uses it"
+		}
+		return ""
+	}
 	for _, dir := range r.tmpRoots() {
 		removeStale(ctx, rep, cleanTmp, now, dir, tmpIdle, busy, func(name string) bool {
 			return slices.ContainsFunc(tmpPatterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
 		})
 	}
+	r.cleanTmpScratch(ctx, r.tmpRoots(), tmpScratchIdle, scratchBusy, nil, rep, now)
 	// the containers themselves stay: sessions point TMPDIR and GOTMPDIR into them
 	keep := []string{"tmp", "go", "build", "go-build", "mod"}
 	other := func(name string) bool { return !slices.Contains(keep, name) }
@@ -1585,6 +1700,7 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 			continue
 		}
 		paths = append(paths, r.homes()...)
+		scratchEnv := processEnvPaths()
 		listed := map[string]bool{} // what the leftovers step already reported (a dry run leaves it there)
 		for _, list := range [][]CleanItem{rep.Removed, rep.Kept} {
 			for _, x := range list {
@@ -1602,10 +1718,55 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 				!listed[filepath.Join(dir, name)] &&
 				!slices.ContainsFunc(tmpKeep, func(p string) bool { return strings.HasPrefix(name, p) })
 		})
+		r.cleanTmpScratch(ctx, []string{dir}, tmpPressIdle, func(path string) string {
+			if inside(append(paths, scratchEnv...), path) {
+				return "a process uses it"
+			}
+			return ""
+		}, listed, rep, now)
 		for i := from; i < len(rep.Removed); i++ {
 			rep.Removed[i].Reason = full
 		}
 	}
+}
+
+// cleanTmpScratch removes the hivemill-* directories of each temp root and the per-session scratch directories of
+// agent sessions (<root>/claude-<uid>/s/*) that nothing wrote for idle and no live process uses. skip are paths an
+// earlier step already reported.
+func (r *Runner) cleanTmpScratch(ctx context.Context, roots []string, idle time.Duration, busy func(string) string,
+	skip map[string]bool, rep *CleanReport, now time.Time) {
+	for _, dir := range roots {
+		removeStale(ctx, rep, cleanTmp, now, dir, idle, busy, func(name string) bool {
+			ok, _ := filepath.Match("hivemill-*", name)
+			return ok && !skip[filepath.Join(dir, name)]
+		})
+		sessions := filepath.Join(dir, "claude-"+strconv.Itoa(os.Getuid()), "s")
+		removeStale(ctx, rep, cleanTmp, now, sessions, idle, busy, func(name string) bool {
+			return !skip[filepath.Join(sessions, name)]
+		})
+	}
+}
+
+// processEnvPaths lists the absolute paths in the environments of this user's processes on Linux: a session keeps its
+// scratchpad in TMPDIR-like variables, though its cwd is elsewhere. Unreadable processes are skipped.
+func processEnvPaths() (out []string) {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, kv := range strings.Split(string(b), "\x00") {
+			if _, v, ok := strings.Cut(kv, "="); ok {
+				for _, p := range strings.Split(v, ":") {
+					if strings.HasPrefix(p, "/") {
+						out = append(out, filepath.Clean(p))
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // tmpTreeProtected preserves Git work, recent directory changes, and unreadable trees.
