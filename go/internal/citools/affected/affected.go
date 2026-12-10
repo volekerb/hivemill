@@ -2,9 +2,13 @@
 package affected
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -62,4 +66,110 @@ func pyLines(s string) []string {
 	}
 	s = strings.TrimSuffix(s, "\n")
 	return strings.Split(s, "\n")
+}
+
+// TestID names one top-level Go test by its package import path.
+type TestID struct{ Pkg, Test string }
+
+func (id TestID) String() string { return id.Pkg + " " + id.Test }
+
+// BaseResult is what a merge-base re-run of one package reports.
+type BaseResult struct {
+	Results  map[string]string   // full test name (subtests included) -> "pass", "fail" or "skip"
+	Messages map[string][]string // top-level test -> its failure messages, see FailureMessage
+}
+
+// BaseRunner re-runs the named top-level tests of one package on the merge base. A
+// test missing from Results did not run on the base: it is new in the task or its
+// package does not build there.
+type BaseRunner func(ctx context.Context, pkg string, tests []string) (BaseResult, error)
+
+var failureLine = regexp.MustCompile(`^\s+([\w.-]+\.go):\d+: (.*)$`)
+
+// FailureMessage normalises one line of test output to "file.go: message", without the
+// line number, which moves with unrelated edits; ok is false for any other line.
+func FailureMessage(line string) (msg string, ok bool) {
+	m := failureLine.FindStringSubmatch(strings.TrimRight(line, "\n"))
+	if m == nil {
+		return "", false
+	}
+	return m[1] + ": " + m[2], true
+}
+
+var (
+	pathLineNumber = regexp.MustCompile(`(^|[\s"'(=])((?:<root>|<tmp>|/)[^\s:]*\.go):\d+`) // a trace location
+	tempSuffix     = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`)                            // t.TempDir and os.MkdirTemp names
+)
+
+// NormaliseMessage drops what differs between the head checkout and the merge-base
+// tree for the same failure: the repository top (root) and the temp dir, as given and
+// with symlinks resolved, become fixed placeholders; random temp-dir suffixes are
+// dropped; and an absolute path's "file.go:N" loses its line number, as in
+// testify's Error Trace. Values and relative file names in the message stay as written.
+func NormaliseMessage(msg, root string) string {
+	msg = replacePath(msg, root, "<root>")
+	msg = replacePath(msg, os.TempDir(), "<tmp>")
+	msg = tempSuffix.ReplaceAllString(msg, "$1/")
+	return pathLineNumber.ReplaceAllString(msg, "$1$2")
+}
+
+func replacePath(msg, dir, placeholder string) string {
+	dir = strings.TrimRight(dir, "/")
+	if dir == "" {
+		return msg
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		msg = strings.ReplaceAll(msg, real, placeholder)
+	}
+	return strings.ReplaceAll(msg, dir, placeholder)
+}
+
+// SplitBaseline sorts head failures by their result on the merge base. A test is
+// baseline when it fails there too, so does every subtest that failed on the head
+// (subs, keyed by top-level test, full subtest names), and every failure message it
+// printed on the head (msgs) also appears on the base: a new assertion, or a base
+// failure for another reason such as a file missing from the base checkout, counts
+// against the task. When the base cannot be run, every failure counts.
+func SplitBaseline(ctx context.Context, failed []TestID, subs, msgs map[TestID][]string, base BaseRunner) (regressions, baseline []TestID, err error) {
+	byPkg := map[string][]string{}
+	var order []string
+	for _, id := range failed {
+		if _, ok := byPkg[id.Pkg]; !ok {
+			order = append(order, id.Pkg)
+		}
+		byPkg[id.Pkg] = append(byPkg[id.Pkg], id.Test)
+	}
+	for _, pkg := range order {
+		res, err := base(ctx, pkg, byPkg[pkg])
+		if err != nil {
+			return failed, nil, err
+		}
+		for _, test := range byPkg[pkg] {
+			id := TestID{pkg, test}
+			same := res.Results[test] == "fail"
+			for _, sub := range subs[id] {
+				same = same && res.Results[sub] == "fail"
+			}
+			// Each head message needs its own copy on the base. A head failure without a
+			// "file.go:N:" message (an Example's got/want, plain stdout) cannot be
+			// compared, so it always counts.
+			onBase := map[string]int{}
+			for _, m := range res.Messages[test] {
+				onBase[m]++
+			}
+			for _, m := range msgs[id] {
+				same = same && onBase[m] > 0
+				onBase[m]--
+			}
+			if len(msgs[id]) == 0 {
+				same = false
+			}
+			if same {
+				baseline = append(baseline, id)
+			} else {
+				regressions = append(regressions, id)
+			}
+		}
+	}
+	return regressions, baseline, nil
 }
