@@ -1298,7 +1298,8 @@ func (r *Runner) gateHoldKeep(run *Run, why string, keepJudge bool) {
 	if s, err := r.sq(); err == nil {
 		r.gateHeldAsk(s, run, why, keepJudge)
 	}
-	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
+	// the boss settles a gate hold: the owner reads it in the digest, and is alerted only for a hold of the owner list
+	r.bossLog("hivemill-gate-hold", run, fmt.Sprintf("%s is held for the boss: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
 	r.closeSessions(run)
 }
@@ -1318,8 +1319,8 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string, keptJudge ...bool) {
 	if len(keptJudge) > 0 && keptJudge[0] {
 		tail = "The judge's MERGE verdict of the run's head stands; the hold is about the worker's report."
 	}
-	q := fmt.Sprintf("%s is held for you: %s. %s. %s", x.Task, why, pr, tail)
-	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
+	q := fmt.Sprintf("%s is held for the boss: %s. %s. %s", x.Task, why, pr, tail)
+	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner", To: AskToBoss})
 	switch {
 	case err != nil:
 		r.printf("%s: cannot file the gate hold question: %v\n", x.Task, err)

@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS hm_project (id TEXT PRIMARY KEY, sensitive_paths TEXT
 CREATE TABLE IF NOT EXISTS hm_asks (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '',
   goal TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, asked_by TEXT NOT NULL, asked TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered TEXT NOT NULL DEFAULT '',
-  approved_head TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '');
+  approved_head TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', to_role TEXT NOT NULL DEFAULT 'owner', owner_item INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS hm_asks_status ON hm_asks(status);
 CREATE TABLE IF NOT EXISTS planner_work (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT NOT NULL,
   opened TEXT NOT NULL, delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, closed TEXT, close_reason TEXT);
@@ -243,6 +243,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if err := addAskAction(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("cannot add hm_asks.action in %s: %w", path, err)
+	}
+	if err := addAskRoute(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("cannot add hm_asks.to_role in %s: %w", path, err)
 	}
 	if err := addGoalTokenLimit(db); err != nil {
 		db.Close()
@@ -328,6 +332,23 @@ func addAskAction(db *sql.DB) error {
 		return nil
 	}
 	return err
+}
+
+// addAskRoute adds hm_asks.to_role and owner_item to a DB that has the table without them: questions asked before are
+// addressed to the owner, as they were.
+func addAskRoute(db *sql.DB) error {
+	var cols, have int
+	const q = `SELECT COUNT(*), COALESCE(SUM(name='to_role'),0) FROM pragma_table_info('hm_asks')`
+	if err := db.QueryRow(q).Scan(&cols, &have); err != nil || cols == 0 || have > 0 {
+		return err
+	}
+	for _, stmt := range []string{`ALTER TABLE hm_asks ADD COLUMN to_role TEXT NOT NULL DEFAULT 'owner'`,
+		`ALTER TABLE hm_asks ADD COLUMN owner_item INTEGER NOT NULL DEFAULT 0`} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
 }
 
 // addPRGateCmd adds projects.pr_gate_cmd (empty = PR heads run gate_cmd) to a factory DB that has the table without it.
@@ -1289,14 +1310,19 @@ type Ask struct {
 	// Action is the command the boss proposes with the question (owner_approval.go): an owner-only hivemill command, as
 	// a JSON array of its arguments, that the owner's plain approval runs ("" = a plain question).
 	Action string
+	// To is who the question is addressed to: owner, boss or planner ("" = owner, as every question before the field
+	// was). OwnerItem names the owner-list item (OwnerList, ask_route.go) an owner-addressed question is about, 0 when
+	// the filer did not name one.
+	To        string
+	OwnerItem int
 }
 
-const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head, action`
+const askCols = `id, ref, project, goal, task, question, asked_by, asked, status, answer, answered_by, answered, approved_head, action, to_role, owner_item`
 
 func scanAsk(sc interface{ Scan(...any) error }) (*Ask, error) {
 	var a Ask
 	err := sc.Scan(&a.ID, &a.Ref, &a.Project, &a.Goal, &a.Task, &a.Question, &a.AskedBy, &a.Asked, &a.Status, &a.Answer, &a.AnsweredBy,
-		&a.Answered, &a.ApprovedHead, &a.Action)
+		&a.Answered, &a.ApprovedHead, &a.Action, &a.To, &a.OwnerItem)
 	return &a, err
 }
 
@@ -1313,8 +1339,8 @@ func (s *SQLite) AddAsk(a Ask) (int64, bool, error) {
 			return 0, false, err
 		}
 	}
-	res, err := s.db.Exec(`INSERT INTO hm_asks(ref,project,goal,task,question,asked_by,asked,action) VALUES(?,?,?,?,?,?,?,?)`,
-		a.Ref, a.Project, a.Goal, a.Task, a.Question, a.AskedBy, s.now(), a.Action)
+	res, err := s.db.Exec(`INSERT INTO hm_asks(ref,project,goal,task,question,asked_by,asked,action,to_role,owner_item) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		a.Ref, a.Project, a.Goal, a.Task, a.Question, a.AskedBy, s.now(), a.Action, or(a.To, AskToOwner), a.OwnerItem)
 	if err != nil {
 		return 0, false, err
 	}

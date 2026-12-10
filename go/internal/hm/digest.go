@@ -18,8 +18,9 @@ type Digest struct {
 	USD        float64            `json:"usd"` // every session started that day, at API prices (failed runs and the planner included)
 	USDByRole  map[string]float64 `json:"usd_by_role"`
 	Failed     []DigestRun        `json:"failed"`
-	Held       []DigestRun        `json:"held"` // runs held for the owner now
-	Asks       []Ask              `json:"asks"` // open owner questions
+	Held       []DigestRun        `json:"held"`      // runs held for the owner now
+	Asks       []Ask              `json:"asks"`      // open questions addressed to the owner (owner list items only)
+	BossAsks   []Ask              `json:"boss_asks"` // open questions addressed to the boss or the planner: decided there, shown here
 	Goals      []DigestGoal       `json:"goals"`
 	Dispatched int                `json:"dispatched"`
 	GHCalls    int                `json:"gh_calls"`       // gh calls of the daemon's passes that day
@@ -148,7 +149,13 @@ func (r *Runner) BuildDigest(day time.Time) (*Digest, error) {
 			running[x.Goal]++
 		}
 	}
-	d.Asks, _ = s.Asks("open")
+	open, _ := s.Asks("open")
+	d.Asks = ownerAsks(open)
+	for _, a := range open {
+		if a.ToWho() != AskToOwner {
+			d.BossAsks = append(d.BossAsks, a)
+		}
+	}
 	goals, err := s.Goals("active")
 	if err != nil {
 		return nil, err
@@ -252,6 +259,10 @@ func (d *Digest) Markdown(now time.Time) string {
 	}
 	fmt.Fprintf(&b, "\n## Open owner questions (%d)\n", len(d.Asks))
 	for _, a := range d.Asks {
+		fmt.Fprintf(&b, "- %s\n", AskLine(a, now))
+	}
+	fmt.Fprintf(&b, "\n## Open for the boss and the planner (%d)\n", len(d.BossAsks))
+	for _, a := range d.BossAsks {
 		fmt.Fprintf(&b, "- %s\n", AskLine(a, now))
 	}
 	fmt.Fprintf(&b, "\n## Goals (%d active)\n", len(d.Goals))

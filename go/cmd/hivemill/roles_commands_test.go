@@ -32,7 +32,7 @@ var rolesCommandTree = map[string][]string{
 	"otel":     {"export"},
 	"planner":  {"start", "stop", "status", "wake", "done", "hook"},
 	"pr":       {"create", "body", "ready"},
-	"project":  {"add", "gate", "checks", "list", "profile"},
+	"project":  {"add", "gate", "checks", "list", "profile", "review"},
 	"proofs":   {"touched"},
 	"redmain":  {"fix"},
 	"mainci":   {"recheck"},
@@ -47,7 +47,7 @@ var rolesCommandTree = map[string][]string{
 // rolesHidden is what hivemill dispatches but leaves out of its usage text.
 var rolesHidden = []string{
 	"console", "release-run", "worker-credential", "local", "local coordinator", "local trust", "local clean", "boss guard", "boss hook", "gate exec", "planner hook",
-	"project profile", "run hook-session", "task retry", "task requeue",
+	"project profile", "project review", "run hook-session", "task retry", "task requeue",
 }
 
 // rolesProse is English that reads like a command.

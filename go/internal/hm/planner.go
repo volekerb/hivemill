@@ -1311,13 +1311,18 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		q = fmt.Sprintf("%s is held for you: %s. %s. %s %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
 			x.Task, why, pr, r.automaticRuns(x, c.Head), repair, tail)
 	}
-	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
+	to, item := heldAskRoute(x)
+	if to != AskToOwner { // worded by addressee: a question to the boss does not read as the owner's
+		q = strings.Replace(q, " is held for you: ", " is held for the "+to+": ", 1)
+		q = strings.ReplaceAll(q, "settle it here: only you can", "settle it here: only the owner can")
+	}
+	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner", To: to, OwnerItem: item}); err == nil && created {
 		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed
 			if _, err := s.db.Exec(`UPDATE hm_asks SET question=REPLACE(question, ?, ?) WHERE id=?`, heldAskSlot, strconv.FormatInt(id, 10), id); err != nil {
 				r.printf("held question #%d keeps its number placeholder: %v\n", id, err)
 			}
 		}
-		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task}})
+		_ = r.Log.Emit("ask.added", nil, Event{Project: x.Project, Data: map[string]any{"id": id, "by": "runner", "task": x.Task, "to": to}})
 	}
 }
 

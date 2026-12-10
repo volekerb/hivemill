@@ -12,7 +12,7 @@ import (
 
 var (
 	// heldAskRe is the start of the question the runner files for a held run (fileHeldAsk).
-	heldAskRe = regexp.MustCompile(`^(T-\d+) is held for you: `)
+	heldAskRe = regexp.MustCompile(`^(T-\d+) is held for (?:you|the boss|the planner): `)
 	// leadTaskRe is a task id as the first word of a question.
 	leadTaskRe = regexp.MustCompile(`^(T-\d+)\b`)
 	// askPRRe is a pull request's address, with "PR " before it when the text says so.

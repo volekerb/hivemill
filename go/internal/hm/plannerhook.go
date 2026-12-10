@@ -422,12 +422,12 @@ func PlannerConfigRefused(args []string) string {
 	k := args[0]
 	if len(args) < 2 {
 		if plannerConfigSecret[k] {
-			return fmt.Sprintf("config %s is owner-only: ask the owner (`hivemill ask add`)", k)
+			return fmt.Sprintf("config %s is owner-only: the boss decides what the owner list does not cover (`hivemill ask add --to boss`)", k)
 		}
 		return ""
 	}
 	if !plannerConfigAllowed[k] {
-		return fmt.Sprintf("config %s is owner-reserved: ask the owner (`hivemill ask add`)", k)
+		return fmt.Sprintf("config %s is owner-reserved (owner list item 5): ask the boss, who raises it with the owner only when it is on the list (`hivemill ask add --to boss`)", k)
 	}
 	return ""
 }

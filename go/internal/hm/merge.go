@@ -796,7 +796,7 @@ func (r *Runner) holdLimits(run *Run, limits []Limit) {
 	if s, err := r.sq(); err == nil {
 		r.fileHeldAsk(s, run, truncate(why, 1500))
 	}
-	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), run.PRURL))
+	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), run.PRURL)) // a T3 hold is rare: the owner is told at once, whoever settles it
 }
 
 // HeldApproval is the owner's approval of a T3 hard-limit hold, as approveHeld accepted it: the hold it approved, the
@@ -1219,7 +1219,12 @@ func sameHold(a Ask, hold, prURL string) bool {
 		return false
 	}
 	// only a question that shows the hold whole: a cut one (holdLimits, syncHeldAsks) hides what changed past the cut
-	return strings.HasPrefix(a.Question, a.Task+" is held for you: "+hold+". PR "+or(prURL, "-")+". Merge it by hand")
+	for _, who := range []string{"you", "the boss", "the planner"} { // fileHeldAsk words it by addressee
+		if strings.HasPrefix(a.Question, a.Task+" is held for "+who+": "+hold+". PR "+or(prURL, "-")+". Merge it by hand") {
+			return true
+		}
+	}
+	return false
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold

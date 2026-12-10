@@ -188,7 +188,7 @@ func (r *Runner) judgeBudgetAsk(s *SQLite, x *Run, why string) {
 	q := fmt.Sprintf("%s is held for you: %s. %s. Its head passed the gate, but the factory starts no further judge "+
 		"session for this task. To have it judged again, raise judge_budget_usd first (it is not per task), then answer "+
 		"with what to do.", x.Task, why, pr)
-	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
+	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner", To: AskToOwner, OwnerItem: 5}) // judge_budget_usd is a reserved key
 	switch {
 	case err != nil:
 		r.printf("%s: cannot file the judge budget question: %v\n", x.Task, err)
