@@ -1009,6 +1009,7 @@ func (r *Runner) pass(only string, startNew bool) error {
 		r.stepErrs++
 		r.printf("revert check: %v\n", err)
 	}
+	r.buildCop(mine)
 	if only == "" {
 		r.sweepPRs()
 		r.repointRefiles() // a cancel by another tool, or a new dependency on an old id
@@ -1482,6 +1483,9 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	if run.CIRounds > 0 && r.localCIPending(run) {
 		run.IdleNudges = 0
 		return
+	}
+	if text := r.guardShimBlock(run); text != "" {
+		r.buildCopGuard(run, text)
 	}
 	if block, identity := r.guardBlock(run); block != "" && !r.guardAlreadyHandled(run, block, identity) {
 		if prompt := r.onGuardBlock(run, block, identity); prompt != "" {

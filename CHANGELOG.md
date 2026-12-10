@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- A build cop task: when main stays red after the runner's own retest, a gate infrastructure failure repeats after its retry, a machine's worker guard binary is missing or stale, or a run sits held for a mechanical reason beyond `buildcop_held_hours`, the pass files one top-priority task for the incident (CI, gate, main and toolchain only) and alerts the owner once if it fails twice. `buildcop` off turns it off.
 - Filing refuses manual criteria no worker can prove (a review tied to one head, an owner confirmation, a manual capture) and names the flow:, test: or cmd: proof to use; [owner-checked at merge] marks a deliberate exception. The planner prompt writes visual checks as flow: or test: proofs.
 - A coder's not-run note that quotes a criterion's own proof, such as one the session guard denies it, no longer holds the run when the gate reran that proof green on the same head.
 - After the runner refreshes a judged run itself, it re-runs the project's required checks on the refreshed head (only when that head merely merges the base in) instead of holding the run for the owner over missing records; a failing re-run still holds.
