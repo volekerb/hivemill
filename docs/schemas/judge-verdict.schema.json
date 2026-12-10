@@ -37,7 +37,7 @@
           },
           "unasked_ok": {"type": "boolean", "description": "A null-criterion change that adds no new risk and fits the task's intent: it merges and is listed for the owner."},
           "why": {"type": "string", "description": "One line: why the unasked change is fine. Required with unasked_ok."},
-          "file": {"type": "string", "description": "The changed file of an unasked_ok change. Shown in the HOLD reason; it never clears a change."}
+          "file": {"type": "string", "description": "The changed file of an unasked_ok change. Shown in the merge note; it never clears a change."}
         }
       }
     }

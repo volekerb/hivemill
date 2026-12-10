@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// guardChange edits a Go guard source file: limit d of the T3 hard limits ("changes the Go guard"), as in T-2406.
-var guardChange = map[string]string{"go/internal/guard/zz_guard.go": "package guard\n\n// changed\n"}
+// guardChange edits an existing guard test case: limit b of the T3 hard limits, which only the owner settles (a change
+// to Go guard source alone is rule g, which the boss settles too).
+var guardChange = map[string]string{"go/internal/guard/zz_test.go": "package guard\n\nfunc TestZZ(t *testing.T) {\n\tcheck(\"zz edited\")\n}\n"}
 
 // newTierLimitHold is a T3 run with t3_auto_merge off, so that the tier holds it first and, once the owner approved
 // the tier, the hard limit holds it. The fake GitHub reports the branch head of the origin, as a refresh moves it.
@@ -81,8 +82,8 @@ func TestApprovalFollowsRefreshedHeads(t *testing.T) {
 	if c.run.State != Merging || c.run.TierApproved != c.approved {
 		t.Fatalf("state %s, tier approval %q: the tier approval was not read", c.run.State, c.run.TierApproved)
 	}
-	c.r.Merge(c.run) // the hard limit holds it, as T-2406's "go/internal/guard/...: changes the Go guard"
-	if c.run.State != Held || !strings.HasPrefix(c.run.MergeHold, "T3 hard limits: d) go/internal/guard/zz_guard.go: changes the Go guard") {
+	c.r.Merge(c.run) // the hard limit holds it, as T-2406's guard hold, now rule b
+	if c.run.State != Held || !strings.HasPrefix(c.run.MergeHold, "T3 hard limits: b) go/internal/guard/zz_test.go: removes or edits 1 test case line(s)") {
 		t.Fatalf("state %s, hold %q: want the limit hold", c.run.State, c.run.MergeHold)
 	}
 	putRuns(t, c.s, c.run)

@@ -83,6 +83,7 @@ type Run struct {
 	pr         *PR         // the PR as read in this pass, for status.json
 	// T3 auto-merge (merge.go)
 	Guarded    string `json:",omitempty"` // head and limits of the last merge.guarded event
+	Noted      string `json:",omitempty"` // head and notes of the last merge.note events (merge_note.go)
 	Unattended bool   `json:",omitempty"` // the runner merges this T3 run without the owner
 	// clone mode (clonemachine.go): Worktree is then a path on Machine, and Mirror this machine's clone of the task
 	Mirror, RemoteHome string `json:",omitempty"`

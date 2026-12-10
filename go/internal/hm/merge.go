@@ -425,7 +425,7 @@ func (r *Runner) Merge(run *Run) {
 		guardDecision.Action = "merge"
 	}
 	mergeAllowed := guardDecision.Action == "merge"
-	guarded, limits, wait := r.t3Guard(run, in, guardDecision)
+	guarded, limits, notes, wait := r.t3Guard(run, in, guardDecision)
 	if wait != "" {
 		run.MergeHold = "hold: " + wait
 		return
@@ -482,6 +482,9 @@ func (r *Runner) Merge(run *Run) {
 				return
 			}
 		}
+	}
+	if mergeAllowed {
+		r.recordMergeNotes(run, in.Head, notes)
 	}
 	switch d.Action {
 	case "done":
@@ -652,36 +655,38 @@ func mergeStageOf(in MergeInput, d MergeDecision) string {
 // at, since a PR that removes or renames the job would wait for ever: only a limit c makes that a decision. guarded is
 // false when no T3 decision is due; wait names why one cannot be taken yet. Below T3 only limit f is checked, since the
 // gate's own files are not sensitive paths of the tier rules.
-func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool, limits []Limit, wait string) {
+func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool, limits, notes []Limit, wait string) {
 	if d.Action == "merge" && !tierAbove(in.Tier, MaxMechTier) {
 		diff, err := r.readDiff(run.Worktree, run.Base, in.Head)
 		if err != nil {
-			return false, nil, "the merge guard cannot read the diff: " + err.Error()
+			return false, nil, nil, "the merge guard cannot read the diff: " + err.Error()
 		}
+		var all []Limit
 		for _, l := range Check(diff, PRStatus{CI: "green", Mergeable: "MERGEABLE"}) {
 			if l.Rule == "f" {
-				limits = append(limits, l)
+				all = append(all, l)
 			}
 		}
-		return len(limits) > 0, limits, ""
+		limits, notes = splitLimits(all)
+		return len(limits) > 0, limits, notes, ""
 	}
 	// only the session can produce a missing rerun: an owner's approval cannot, so asking for one would loop
 	if len(in.Unrerun) > 0 && d == (MergeDecision{"resume", unrerunWhy(in.Unrerun)}) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
 	// a standing approval covers a merge only: a red CI or a conflict goes back to the coder as it would without it. A
 	// missing required check is guarded too, so a removed required job reaches limit c and the owner.
 	standing := in.Standing != 0 && (d.Action == "merge" || missing)
 	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved || standing) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}
 	if in.Behind && !in.MergeClean {
 		st.Mergeable = "CONFLICTING"
 	}
 	if d.Action == "merge" && st.Mergeable != "MERGEABLE" && st.Mergeable != "CONFLICTING" {
-		return false, nil, "GitHub has not decided yet whether the PR is mergeable"
+		return false, nil, nil, "GitHub has not decided yet whether the PR is mergeable"
 	}
 	// off the merge path only a definite state is a limit: pending CI and undecided mergeability just wait
 	if d.Action != "merge" {
@@ -694,9 +699,9 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 	}
 	diff, err := r.readDiff(run.Worktree, run.Base, in.Head)
 	if err != nil {
-		return false, nil, "the T3 guard cannot read the diff: " + err.Error()
+		return false, nil, nil, "the T3 guard cannot read the diff: " + err.Error()
 	}
-	limits = Check(diff, st)
+	limits, notes = splitLimits(Check(diff, st))
 	if st.CI == "red" && r.ciNone(run.Project) && run.LocalCI != nil {
 		for i, l := range limits {
 			if isCILimit(l) {
@@ -705,9 +710,9 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		}
 	}
 	if missing && !slices.ContainsFunc(limits, func(l Limit) bool { return l.Rule == "c" }) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
-	return true, limits, ""
+	return true, limits, notes, ""
 }
 
 // ciLimitPrefix starts the why of limit e's red-CI limit (Check); the local gate's wording keeps it.
@@ -983,7 +988,7 @@ func (r *Runner) hold(run *Run, why string) {
 }
 
 // ownerOnlyHold reports a hold only the owner settles: a T3 hard limit of rule a, b, c or d, or one whose rules cannot
-// be read (t3OwnerOnly). The boss settles a T3 hard limit of rules e and f alone (owner 2026-12-09).
+// be read (t3OwnerOnly). The boss settles a T3 hard limit of rules e, f and g alone (owner 2026-12-09, narrowed 2026-12-10).
 func ownerOnlyHold(x *Run) bool {
 	return limitHeld(x) && t3OwnerOnly(x.MergeHold)
 }
@@ -1696,7 +1701,7 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		return in, MergeDecision{}, err
 	}
 	d := Decide(in)
-	if _, limits, wait := r.t3Guard(run, in, d); wait != "" {
+	if _, limits, _, wait := r.t3Guard(run, in, d); wait != "" {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 && !(d.Action == "merge" && approvedHold(run, in.Head, limits)) {
 		ha := run.HeldApproval
