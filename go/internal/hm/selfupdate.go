@@ -133,7 +133,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	// the last install has not completed a pass yet: keep its previous build, the last one known to run, as previous
 	keepPrev := false
-	if old.PendingRestart && old.Previous != "" {
+	if old.PendingRestart {
 		if _, err := os.Stat(filepath.Join(builds, "previous", "hivemill")); err == nil {
 			keepPrev = true
 		}
