@@ -1122,7 +1122,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			var lint strings.Builder
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
 			cfg := r.Store.Cfg
-			if filed && !specChanged { // the spec_max_files rule reads the spec: an untouched spec of a filed task keeps running
+			if filed { // a filed task's spec is checked against spec_max_files only for the paths an edit adds, below
 				cfg = func(k string) string {
 					if k == "spec_max_files" {
 						return "off"
@@ -1138,10 +1138,14 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				}
 				if specChanged {
 					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
-					if hm.SpecFileCount(newSpec) > hm.SpecFileCount(t.Spec) { // an edit that adds no FILES: path keeps a filed task's spec
-						probs = append(probs, hm.FileCountProblems(newSpec, r.Store.Cfg)...)
-					}
 				}
+			}
+			if filed && specChanged {
+				added := hm.AddedFileProblems(t.Spec, newSpec, r.Store.Cfg)
+				for _, p := range added {
+					fmt.Fprintf(&lint, "  - %s\n", p)
+				}
+				probs = append(probs, added...)
 			}
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())

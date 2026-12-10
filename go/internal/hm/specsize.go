@@ -54,35 +54,50 @@ func FileCountProblems(spec string, cfg func(string) string) []string {
 	return nil
 }
 
-// SpecFileCount counts the distinct paths the spec's FILES: lines declare, read as DeclaredScope reads them (a
-// directory is one path; every FILES: line counts; negated clauses such as "No roles/ change" do not); 0 when the spec
-// has no FILES: line. Dotted prose words ("e.g.", "v1.2") are no paths.
-func SpecFileCount(spec string) int {
+// SpecFiles are the distinct paths the spec's FILES: lines declare, read as DeclaredScope reads them (a directory is
+// one path; every FILES: line counts; negated clauses such as "No roles/ change" do not); none when the spec has no
+// FILES: line. Dotted prose ("e.g.", "v1.2") is no path.
+func SpecFiles(spec string) map[string]bool {
 	seen := map[string]bool{}
 	for _, f := range DeclaredScope(&Task{Spec: spec}).Files {
 		if fileLike(f) {
 			seen[strings.TrimSuffix(f, "/")] = true
 		}
 	}
-	return len(seen)
+	return seen
 }
 
+// SpecFileCount is the number of SpecFiles.
+func SpecFileCount(spec string) int { return len(SpecFiles(spec)) }
+
+// AddedFileProblems is the spec_max_files rule for a spec edit of a filed task: the new spec is refused only when it
+// names a path the old one did not and is over the limit, so a task filed before the rule keeps its other spec edits.
+func AddedFileProblems(oldSpec, newSpec string, cfg func(string) string) []string {
+	old := SpecFiles(oldSpec)
+	for f := range SpecFiles(newSpec) {
+		if !old[f] {
+			return FileCountProblems(newSpec, cfg)
+		}
+	}
+	return nil
+}
+
+// proseAbbrev are dotted words of prose that the scope tokenizer reads as names.
+var proseAbbrev = map[string]bool{"e.g": true, "i.e": true, "a.k.a": true, "n.b": true, "cf": true, "etc": true, "vs": true}
+
 // fileLike reports a FILES: token that names a path: one with a slash, or a dotted name whose extension holds a letter
-// and that is not made only of one-letter parts (a.go and *.md, not e.g, i.e or v1.2).
+// or a glob and that is no prose abbreviation (a.go, *.c and x.h, not e.g, i.e or v1.2).
 func fileLike(tok string) bool {
 	if strings.Contains(tok, "/") {
 		return true
 	}
-	parts := strings.Split(strings.Trim(tok, "."), ".")
-	if len(parts) < 2 || !strings.ContainsFunc(parts[len(parts)-1], unicode.IsLetter) && !strings.Contains(parts[len(parts)-1], "*") {
+	tok = strings.Trim(tok, ".")
+	if proseAbbrev[strings.ToLower(tok)] {
 		return false
 	}
-	for _, p := range parts {
-		if len(p) > 1 {
-			return true
-		}
-	}
-	return false
+	parts := strings.Split(tok, ".")
+	ext := parts[len(parts)-1]
+	return len(parts) >= 2 && (strings.ContainsFunc(ext, unicode.IsLetter) || strings.Contains(ext, "*"))
 }
 
 // specLimit is a size limit read from config key: 0 = none (off, 0 or empty); a value that is no number is the default.

@@ -142,6 +142,7 @@ func TestSpecMaxFiles(t *testing.T) {
 		{"every FILES line counts", "FILES: a.go, b.go, c.go\nFILES: d.go, e.go, f.go, g.go", "6", "lists 7 paths"},
 		{"a path named twice counts once", "FILES: a.go, b.go, c.go, d.go, e.go, f.go\nFILES: a.go, dir/, dir", "6", "lists 7 paths"},
 		{"dotted prose is no path", "FILES: a.go, b.go, c.go, d.go, e.go, f.go (e.g. the parser, i.e. v1.2), *.md.", "6", "lists 7 paths"},
+		{"one-letter names count", "FILES: a.go, b.go, c.go, d.go, e.go, f.go, *.c, x.h", "6", "lists 8 paths"},
 		{"negated clause and prose are no paths", "FILES: x.go. No roles/, .github/, docs/, bin/, tests/ or ci/ change.", "1", ""},
 	} {
 		probs := strings.Join(SizeProblems(c.spec, specAcc(2, 0), cfg(c.limit)), "\n")
@@ -153,6 +154,21 @@ func TestSpecMaxFiles(t *testing.T) {
 		}
 		if got := strings.Join(FileCountProblems(c.spec, cfg(c.limit)), "\n"); (got == "") != (c.want == "") {
 			t.Errorf("%s: FileCountProblems %q, SizeProblems %q", c.name, got, probs)
+		}
+	}
+	seven7 := "FILES: a.go, b.go, c.go, d.go, e.go, f.go, g.go"
+	for _, c := range []struct {
+		name, newSpec string
+		refused       bool
+	}{
+		{"same paths", "WHY: reworded.\n" + seven7, false},
+		{"a path dropped", "FILES: a.go, b.go, c.go, d.go, e.go, f.go, g.go, a.go", false},
+		{"a path swapped", "FILES: a.go, b.go, c.go, d.go, e.go, f.go, z.go", true},
+		{"a path added", seven7 + ", z.go", true},
+		{"swapped under the limit", "FILES: a.go, z.go", false},
+	} {
+		if got := AddedFileProblems(seven7, c.newSpec, cfg("")); (len(got) > 0) != c.refused {
+			t.Errorf("AddedFileProblems %s: %q, refused want %v", c.name, got, c.refused)
 		}
 	}
 	if Defaults["spec_max_files"] != "6" {

@@ -78,6 +78,11 @@ func TestTaskSizeGate(t *testing.T) {
 	if code, _, errs := c.run("", "task", "update", "T-0001", "--spec", files7+", z.go"); code != 3 || !strings.Contains(errs, "lists 8 paths") {
 		t.Errorf("filed task spec edit adding a path: exit %d %q", code, errs)
 	}
+	c.ok("task", "update", "T-0001", "--spec", files7+"\nkeep-draft: yes", "--acceptance", sizeAcc(4, 0)) // both at once, no path added
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--spec", strings.Replace(files7, "a.go", "z.go", 1), "--acceptance", sizeAcc(3, 0)); code != 3 ||
+		!strings.Contains(errs, "over spec_max_files 6") {
+		t.Errorf("filed task spec and criteria edit swapping a path: exit %d %q", code, errs)
+	}
 	c.ok("task", "update", "T-0001", "--spec", "s")
 
 	// a draft may be oversized; promoting it is filing
