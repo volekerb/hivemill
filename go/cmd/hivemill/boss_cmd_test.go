@@ -49,6 +49,11 @@ func TestBossResumeNeedsOwnerWords(t *testing.T) {
 	if code, _, _ := c.run("", "config", "max_seven_day_pct", "99"); code != 3 {
 		t.Fatalf("boss set the usage halt without the owner's words: %d", code)
 	}
+	for _, k := range []string{"budget_auto_week_usd", "budget_auto_extend_pct", "budget_auto_ceiling_usd"} {
+		if code, _, _ := c.run("", "config", k, "100"); code != 3 {
+			t.Fatalf("boss set %s without the owner's words: %d", k, code)
+		}
+	}
 	if code, _, _ := c.run("", "config", "max_concurrent", "3"); code != 0 {
 		t.Fatalf("boss could not set a queue knob: %d", code)
 	}
