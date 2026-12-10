@@ -16,6 +16,7 @@ var Defaults = map[string]string{
 	// the PR flow controller (docs/pr-flow.md)
 	"ci_queue_max_min": "40", "merge_train": "3", "stale_pr_min": "90",
 	"merge_refresh_max": "4",                 // successful base refreshes per run before an owner hold
+	"merge_batch_max":   "4",                 // ci_gate none: waiting runs refreshed and re-checked together in one CI run (mergebatch.go); 1 = one at a time
 	"max_concurrent":    "2",                 // working runs at one time (working, judging)
 	"max_waiting":       "20",                // waiting runs (CI, merge, held for the owner): reached = no new run
 	"projects":          "",                  // project ids a plain `hivemill run` may pick ready tasks from; empty = explicit ids only

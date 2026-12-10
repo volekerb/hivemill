@@ -60,6 +60,9 @@ type ciJob struct {
 	StartLost bool `json:",omitempty"`
 	// Main: the project whose main head this job tests (mainci.go); it has no run
 	Main string `json:",omitempty"`
+	// Batch: the repo whose merge batch's combined commit this job tests (mergebatch.go); it has no run either, and the
+	// batch, not adoptFinished, reads its result
+	Batch string `json:",omitempty"`
 	// Reason: why the last scheduling look did not start this queued job; empty once it starts
 	Reason string `json:",omitempty"`
 	// Seen: what the last scheduling look found of a started job: "" (running), jobDone or jobUnknown. health reads it
@@ -788,6 +791,10 @@ func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
 	merging := map[*ciJob]bool{}
 	refreshing := map[*ciJob]bool{}
 	for _, j := range queued {
+		if j.Batch != "" { // a merge batch holds its repo's refresh slot for this one run
+			merging[j], refreshing[j] = true, true
+			continue
+		}
 		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && run != nil {
 			merging[j] = run.State == Merging
 			if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task == run.Task {
@@ -1180,6 +1187,12 @@ func (r *Runner) sweepLocalCI() {
 		return
 	}
 	for _, j := range r.ciJobs() {
+		if j.Batch != "" {
+			if b := r.loadBatch(j.Batch); b == nil || b.State != batchTesting || b.Job != j.key() {
+				r.dropCIJob(j) // its batch ended or moved on
+			}
+			continue
+		}
 		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && (run == nil || !Active(run.State)) && !r.ciWaited(j.Task) {
 			r.dropCIJob(j)
 		}
@@ -1190,7 +1203,7 @@ func (r *Runner) sweepLocalCI() {
 	jobs := r.ciJobs()
 	l.Close() // a task lock is never taken while holding this one: its holder may be waiting for it
 	for _, j := range jobs {
-		if j.Main == "" {
+		if j.Main == "" && j.Batch == "" {
 			r.adoptFinished(j)
 		}
 	}
