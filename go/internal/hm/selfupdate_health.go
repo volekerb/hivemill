@@ -31,6 +31,7 @@ type BuildState struct {
 	Err       string // why Behind is unknown
 	Down      bool   // a peer that did not answer: kept for the alert, not printed
 	URL       string // a peer's address
+	Machine   string // a session machine's name
 }
 
 // Dev reports a build without a commit: reported, never alerted.
@@ -152,7 +153,7 @@ func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 	}
 	reads := make([]read, len(machines))
 	rec := path.Join("hivemill", "state", "hivemill", "build.json")
-	script := fmt.Sprintf(`cat "$HOME"/%s 2>/dev/null; echo; echo ---hivemill-version---; hivemill --version`, rec)
+	script := fmt.Sprintf(`cat "$HOME"/%s 2>/dev/null; echo; echo ---hivemill-version---; "$HOME"/.local/bin/hivemill --version || true`, rec)
 	// One ssh round per machine, all at once: health is the dead-man check and must not wait machine after machine.
 	var wg sync.WaitGroup
 	for i, m := range machines {
@@ -166,7 +167,7 @@ func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 	wg.Wait()
 	var out []BuildState
 	for i, m := range machines {
-		b := BuildState{Kind: "machine", Label: oneLineText(or(labels[m], m), 80)}
+		b := BuildState{Kind: "machine", Label: oneLineText(or(labels[m], m), 80), Machine: m}
 		if err := reads[i].err; err != nil {
 			b.Err = oneLineText(err.Error(), 200)
 			b.Behind = -1
@@ -305,6 +306,8 @@ func (r *Runner) HealthBuildLines(now time.Time) []string {
 // buildStep is what a runner past the limit needs.
 func buildStep(b BuildState) string {
 	switch {
+	case b.Kind == "machine":
+		return "update it from this runner: hivemill machine add " + b.Machine + " --mode clone"
 	case b.Kind == "peer":
 		return "on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log (hivemill update --check)"
 	case !b.HasRecord:
@@ -331,8 +334,8 @@ func (r *Runner) behindLimit(b BuildState) string {
 
 // buildBehindCheck is the build_behind owner check over this runner, its clone-mode machines and reachable peers.
 func (r *Runner) buildBehindCheck(now time.Time) *OwnerAlert {
-	open, entries := r.openBuildRef()
-	return r.buildBehindAlert(r.BuildStates(now), r.staleFetch(now), open, entries)
+	_, open := r.openBuildRef()
+	return r.buildBehindAlert(r.BuildStates(now), r.staleFetch(now), open)
 }
 
 const buildRefPrefix = "build behind main: "
@@ -384,9 +387,9 @@ func (b BuildState) key() string {
 }
 
 // buildBehindAlert names each runner past a limit. A runner the open alert names that cannot be read now (ssh failed,
-// peer down) stays in it as it was, so a short outage does not close the alert. While no runner joins the open alert,
-// its ref is kept, so a runner falling further behind, catching up or going quiet does not send it again.
-func (r *Runner) buildBehindAlert(all []BuildState, stale, openRef string, open []string) *OwnerAlert {
+// peer down) stays in it as it was, so a short outage does not close the alert. The ref holds no count, and
+// narrowBuildRef keeps a ref with fewer runners from sending it again.
+func (r *Runner) buildBehindAlert(all []BuildState, stale string, open []string) *OwnerAlert {
 	var refs, lines, dev []string
 	for _, b := range all {
 		if b.Dev() {
@@ -409,7 +412,7 @@ func (r *Runner) buildBehindAlert(all []BuildState, stale, openRef string, open 
 		if why == "" {
 			continue
 		}
-		refs = append(refs, fmt.Sprintf("%s %s at %s", b.Kind, b.key(), short(b.Commit)))
+		refs = append(refs, fmt.Sprintf("%s %s at %.8s", b.Kind, b.key(), b.Commit))
 		lines = append(lines, fmt.Sprintf("  %s %s at %s: %s; %s", b.Kind, b.Label, short(b.Commit), why, buildStep(b)))
 	}
 	if stale != "" {
@@ -423,11 +426,7 @@ func (r *Runner) buildBehindAlert(all []BuildState, stale, openRef string, open 
 	if len(dev) > 0 {
 		text += "\n  dev build, not checked: " + strings.Join(dev, ", ")
 	}
-	ref := truncate(buildRefPrefix+strings.Join(refs, "; "), 1500)
-	if openRef != "" && subset(refs, open) {
-		ref = openRef
-	}
-	return &OwnerAlert{Kind: "build_behind", Ref: ref, Text: text}
+	return &OwnerAlert{Kind: "build_behind", Ref: truncate(buildRefPrefix+strings.Join(refs, "; "), 1500), Text: text}
 }
 
 // subset reports whether every one of a is in b.
@@ -442,4 +441,21 @@ func subset(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// narrowBuildRef rewrites the open build_behind row's ref to ref when ref names no runner the open one does not: a
+// runner catching up narrows the alert without sending it again, and the ref keeps naming only runners still behind.
+func (s *SQLite) narrowBuildRef(ref string) error {
+	var id int64
+	var open string
+	if s.db.QueryRow(`SELECT id, ref FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL ORDER BY id DESC LIMIT 1`).Scan(&id, &open) != nil {
+		return nil
+	}
+	have, ok := strings.CutPrefix(open, buildRefPrefix)
+	want, ok2 := strings.CutPrefix(ref, buildRefPrefix)
+	if !ok || !ok2 || open == ref || !subset(strings.Split(want, "; "), strings.Split(have, "; ")) {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE owner_alert_feed SET ref=? WHERE id=?`, ref, id)
+	return err
 }

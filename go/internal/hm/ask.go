@@ -407,6 +407,11 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			default:
 				next = "hivemill clean --dry-run"
 			}
+			if a.Kind == "build_behind" {
+				if err := s.narrowBuildRef(a.Ref); err != nil {
+					return sent, err
+				}
+			}
 			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
 			if err != nil {
 				return sent, err

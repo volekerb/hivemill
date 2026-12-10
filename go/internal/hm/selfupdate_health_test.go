@@ -180,7 +180,7 @@ func TestBuildBehindAlert(t *testing.T) {
 		t.Fatal("no build_behind check")
 	}
 	for _, w := range []string{
-		"machine Studio at " + bbW1[:12] + ": 25 commits behind (update_behind_max 20); its build predates the update command: run hivemill update once by hand there",
+		"machine Studio at " + bbW1[:12] + ": 25 commits behind (update_behind_max 20); update it from this runner: hivemill machine add w1 --mode clone",
 		"peer Workshop at " + bbPeer[:8] + ": oldest main commit not installed is 30h0m0s old (update_behind_hours 24); on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log",
 		"dev build, not checked: Laptop",
 	} {
@@ -248,7 +248,7 @@ func TestBuildBehindAlert(t *testing.T) {
 	}
 	delete(f.ssh, "w1")
 	a = buildAlert(f.r.OwnerChecks(now.Add(12 * time.Second)))
-	if a == nil || !strings.Contains(a.Text, "machine Studio at "+bbW1[:12]+": cannot be read now (ssh w1: exit 255") {
+	if a == nil || !strings.Contains(a.Text, "machine Studio at "+bbW1[:8]+": cannot be read now (ssh w1: exit 255") {
 		t.Fatalf("blip: %+v", a)
 	}
 	if sent, err := f.r.RaiseOwnerAlerts(now, []OwnerAlert{*a}); err != nil || len(sent) != 0 || open() != 1 {
@@ -262,6 +262,13 @@ func TestBuildBehindAlert(t *testing.T) {
 	f.missing[bbSelf] = nil
 	if sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(13*time.Second))); err != nil || len(sent) != 0 || open() != 1 {
 		t.Fatalf("runner caught up: sent %v, err %v, open %d", sent, err, open())
+	}
+	var ref string
+	if err := f.s.db.QueryRow(`SELECT ref FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL`).Scan(&ref); err != nil {
+		t.Fatal(err)
+	}
+	if ref != "build behind main: machine Studio at "+bbW1[:8] {
+		t.Fatalf("narrowed ref %q", ref)
 	}
 	// a peer past the hours limit joins (sent), then stops answering: held by its address, not sent, not closed
 	_ = f.s.SetCfg("update_behind_hours", "24")
@@ -320,5 +327,13 @@ func TestBuildBehindAlertStaleFetch(t *testing.T) {
 	// build.json from an update, then another binary put in place: the binary's commit counts, restart pending or not
 	if c := installedCommit(BuildRecord{Installed: bbW1, PendingRestart: true}, true, bbSelf[:12]); c != bbSelf[:12] {
 		t.Errorf("installedCommit trusted a stale build.json: %s", c)
+	}
+	// a machine whose hivemill --version fails still reports the build.json it has
+	f.machines(t)
+	f.ssh["w1"] = `{"installed":"` + bbW1 + `"}` + "\n---hivemill-version---\n"
+	for _, b := range f.r.MachineBuilds(now) {
+		if b.Machine == "w1" && (b.Commit != bbW1 || b.Behind != 25) {
+			t.Errorf("w1 without --version: %+v", b)
+		}
 	}
 }
