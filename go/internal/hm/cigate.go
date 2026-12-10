@@ -139,7 +139,7 @@ func (r *Runner) atHead(run *Run, head string) bool {
 // worktree now) is queued or running. A job that cannot be looked at counts: nothing says it ended.
 func (r *Runner) localCIPending(run *Run) bool {
 	for _, j := range r.ciJobs() {
-		if j.Task != run.Task || j.Dropped || (j.Head != run.Head && !r.atHead(run, j.Head)) {
+		if j.Task != run.Task || j.Review || j.Dropped || (j.Head != run.Head && !r.atHead(run, j.Head)) {
 			continue
 		}
 		if st, _, err := r.ciJobState(j); err != nil || (st != jobDone && st != jobFailed) {

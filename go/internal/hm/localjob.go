@@ -74,6 +74,9 @@ type ciJob struct {
 	Avoid []string `json:",omitempty"`
 	// InfraFrom: the machine where gate_cmd first exited 75 at this head; this job is its one retry on another machine
 	InfraFrom string `json:",omitempty"`
+	// Review: the job is the project's review command of this head (review.go), not gate_cmd: it is never adopted as a
+	// gate result and never queued again for a timeout
+	Review bool `json:",omitempty"`
 }
 
 const (
@@ -132,7 +135,13 @@ func lockHeld(file string) bool {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
 }
 
-func (j *ciJob) key() string { return j.Task + "-" + fmt.Sprintf("%.12s", j.Head) }
+func (j *ciJob) key() string {
+	k := j.Task + "-" + fmt.Sprintf("%.12s", j.Head)
+	if j.Review {
+		k += "-review"
+	}
+	return k
+}
 
 func (r *Runner) ciJobDir() string { return filepath.Join(r.Env.StateDir(), "localci") }
 
@@ -905,6 +914,9 @@ func (j *ciJob) secondTimeout(rc int) bool { return j.TimedOut && rc == 124 && j
 func (r *Runner) requeueTimedOut(j *ciJob, rc int) bool {
 	// exit 75 (a package timeout under load, a failed fetch) says as little about the head: one more run first. On
 	// 2026-12-08 single exit-75 results held T-2385 and T-2387 for the owner for 23 h and froze main for 25 h.
+	if j.Review {
+		return false // the review stage counts its own tries
+	}
 	infra := rc == 75 && j.InfraRetries == 0
 	if !infra && (!j.TimedOut || rc != 124 || j.Timeouts > 0) {
 		return false
@@ -974,7 +986,7 @@ func (r *Runner) requestCIJob(run *Run, head, cmd string, limit time.Duration, l
 	timeouts, restarts := 0, 0
 	for _, j := range r.ciJobs() {
 		switch {
-		case j.Task != run.Task:
+		case j.Task != run.Task || j.Review: // a review job is the review stage's (review.go)
 		case j.key() != want.key() || j.Head != head || (retry && j.Failed != ""):
 			r.dropCIJob(j) // an older head's job has no use any more
 		case r.staleCIJob(j, cmd, limit):
@@ -1237,7 +1249,7 @@ func (r *Runner) sweepLocalCI() {
 	jobs := r.ciJobs()
 	l.Close() // a task lock is never taken while holding this one: its holder may be waiting for it
 	for _, j := range jobs {
-		if j.Main == "" {
+		if j.Main == "" && !j.Review {
 			r.adoptFinished(j)
 		}
 	}
