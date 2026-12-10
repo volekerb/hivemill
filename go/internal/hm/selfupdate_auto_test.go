@@ -221,6 +221,22 @@ func TestAutoUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("a stopping daemon starts no attempt", func(t *testing.T) {
+		f := newAutoFix(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if f.r.AutoUpdate(ctx, t0) {
+			t.Fatal("an update started after the daemon was told to stop")
+		}
+		f.r.AutoUpdateWait()
+		if n := f.installs.Load(); n != 0 {
+			t.Fatalf("installs = %d, want 0", n)
+		}
+		if ev := f.checks(t); len(ev) != 0 {
+			t.Fatalf("update.check logged: %v", ev)
+		}
+	})
+
 	t.Run("a commit marked bad is skipped", func(t *testing.T) {
 		f := newAutoFix(t)
 		_ = writeBuildRecord(f.r.Env.StateDir(), BuildRecord{Installed: suOld, Bad: []string{suNew}})

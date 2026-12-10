@@ -262,7 +262,9 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		fmt.Fprintf(out, "installed %s (was %s, not yet run; previous stays %s); restart pending\n", short(target), short(installed), short(prevInRec))
 		release()
 		did("installed")
-		r.updateMachines(state, bin, target, out)
+		if !stopped() { // a stopped daemon's machines get the build at its next up-to-date check
+			r.updateMachines(state, bin, target, out)
+		}
 		return nil
 	}
 	prevOld := prev + ".old"
@@ -290,7 +292,9 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
 	release()
 	did("installed")
-	r.updateMachines(state, bin, target, out)
+	if !stopped() {
+		r.updateMachines(state, bin, target, out)
+	}
 	return nil
 }
 
@@ -777,7 +781,7 @@ func (r *Runner) suHivemillHome() bool {
 // one. The restart is the daemon's (step 2).
 func (r *Runner) AutoUpdate(ctx context.Context, now time.Time) bool {
 	every := r.suAutoEvery()
-	if every == 0 || r.Draining() || !r.suHivemillHome() {
+	if ctx.Err() != nil || every == 0 || r.Draining() || !r.suHivemillHome() {
 		return false
 	}
 	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
@@ -830,6 +834,9 @@ func (r *Runner) autoUpdateOnce(ctx context.Context) {
 	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	var did string
 	o := SelfUpdateOpts{Stop: func() bool { return ctx.Err() != nil }, Did: &did}
+	if ctx.Err() != nil {
+		return
+	}
 	target, installed, err := suAutoResolve(r, o)
 	if err != nil {
 		emit(installed, target, "error: "+err.Error())
@@ -852,6 +859,9 @@ func (r *Runner) autoUpdateOnce(ctx context.Context) {
 	}
 	if upToDate {
 		emit(installed, target, "up to date")
+		if ctx.Err() != nil {
+			return
+		}
 		suAutoMachines(r, installed) // a session machine whose push failed gets the build now
 		return
 	}
