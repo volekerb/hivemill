@@ -26,7 +26,7 @@ func TestT3RedCIResumesWorkerKeepsApproval(t *testing.T) {
 			if asks, _ := f.s.Asks("open"); len(asks) != 0 || f.alerts != 0 {
 				t.Errorf("owner asks %+v, alerts %d", asks, f.alerts)
 			}
-			if len(*sent) != 1 || !strings.Contains((*sent)[0], ciRed) {
+			if len(*sent) != 1 || !strings.Contains((*sent)[0], "CI is red on your PR: unit") {
 				t.Fatalf("prompts %q", *sent)
 			}
 			if len(change) == len(guard) && f.run.HeldApproval == nil {
@@ -62,8 +62,6 @@ func TestReaskSameHeadNamesDecisionReason(t *testing.T) {
 		t.Errorf("superseded why %q, want %q", got, why)
 	}
 	// another head keeps the old wording
-	b := &HeldApproval{Head: landHead, Hold: hold, Ask: asks[0].ID}
-	_ = b
 }
 
 func TestLimitENamesLocalGateFailure(t *testing.T) {
@@ -77,5 +75,33 @@ func TestLimitENamesLocalGateFailure(t *testing.T) {
 	}
 	if !isCILimit(Limit{Rule: "e", Why: localGateWhy(c, "abc")}) || isCILimit(conflictLimit) {
 		t.Error("isCILimit")
+	}
+}
+
+// ci_gate none: the red result is the local gate's, and its log tail goes to the session
+func TestT3RedLocalGateResumesWorkerWithTail(t *testing.T) {
+	t.Parallel()
+	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
+	if _, err := f.s.db.Exec(`ALTER TABLE projects ADD COLUMN gate_cmd TEXT NOT NULL DEFAULT ''`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec(`ALTER TABLE projects ADD COLUMN gate_timeout_s INTEGER NOT NULL DEFAULT 3600`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec(`UPDATE projects SET gate_cmd='make test', ci_gate='none' WHERE id='www'`); err != nil {
+		t.Fatal(err)
+	}
+	sent := conflictSession(f)
+	f.run.LocalCI = &LocalCI{Cmd: "make test", LimitS: 3600, Head: f.run.Head, RC: 1, Tail: "--- FAIL: TestZZTiming (0.1s)\nFAIL"}
+	f.run.HeldApproval = &HeldApproval{Head: f.run.Head, Hold: limitHoldPrefix + "f) go/internal/hm/merguard.go: changes the merge guard"}
+	f.r.Merge(f.run)
+	if f.run.State != Working || len(f.merges) != 0 || f.run.HeldApproval == nil {
+		t.Fatalf("state %s (%s), approval %v", f.run.State, f.run.MergeHold, f.run.HeldApproval)
+	}
+	if asks, _ := f.s.Asks("open"); len(asks) != 0 || f.alerts != 0 {
+		t.Errorf("owner asks %+v, alerts %d", asks, f.alerts)
+	}
+	if len(*sent) != 1 || !strings.Contains((*sent)[0], "--- FAIL: TestZZTiming") || !strings.Contains((*sent)[0], "gate_cmd exit 1") {
+		t.Fatalf("prompts %q", *sent)
 	}
 }

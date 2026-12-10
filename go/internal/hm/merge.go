@@ -525,7 +525,11 @@ func (r *Runner) Merge(run *Run) {
 			r.redCI(run, failed)
 			return
 		}
-		if redResume { // the round cap of redCI applies to a red that comes back
+		if _, failed := ciRows(pr.Checks); redResume && len(failed) > 0 && !r.ciNone(run.Project) {
+			r.ciRed(run, failed) // the failed jobs, their log tails and the round cap
+			return
+		}
+		if redResume { // a red without a failed job row: the round cap of redCI applies all the same
 			run.CIRounds++
 			if run.CIRounds > cfgInt(r.Store, "ci_rounds_max") {
 				r.fail(run, fmt.Sprintf("CI red %d times", run.CIRounds))
