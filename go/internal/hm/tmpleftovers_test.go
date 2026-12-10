@@ -17,12 +17,18 @@ func TestNoTmpLeftoversFromBuildHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmp) })
+	// The go tool's own work files go to a separate directory, so only what the nested tests leave in TMPDIR is checked.
+	gotmp, err := os.MkdirTemp("", "ng-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(gotmp) })
 
 	run := func(args []string, mustRun ...string) {
 		t.Helper()
-		cmd := exec.Command("go", append([]string{"test", "-count=1", "-v"}, args...)...)
+		cmd := exec.Command("go", append([]string{"test", "-count=1", "-v", "-timeout=20m"}, args...)...)
 		cmd.Dir = "../.." // the module root
-		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "GOTMPDIR="+gotmp)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("go test %v: %v\n%s", args, err, out)
