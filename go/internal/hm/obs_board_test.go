@@ -192,7 +192,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 		`<div class="bwrap has-panel">`, `<li id="c-box-a/T-4" class="on">`,
 		`href="/board?t=box-a%2FT-4&amp;theme=dark#c-box-a%2fT-4" aria-current="true"`,
 		`<aside class="task tpanel" aria-label="Task T-4">`,
-		`<p class="pbar"><a class="btn" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=investigate">Investigate</a><a class="btn quiet" href="/task?k=box-a%2FT-4&amp;theme=dark">Full history</a><a class="btn quiet" href="/board?theme=dark#c-box-a%2fT-4">Close</a></p>`,
+		`<p class="pbar"><a class="btn primary" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=investigate">Investigate</a><a class="btn quiet" href="/task?k=box-a%2FT-4&amp;theme=dark">Full history</a><a class="btn quiet" href="/board?theme=dark#c-box-a%2fT-4">Close</a></p>`,
 		`<b class="warn">Held for you for `, `Tier T3 is above T2; the owner merges.`,
 		`<dt>Cost</dt>`, `<h3>Current phase</h3>`, `<b>Held</b>`, `<h3>Latest steps</h3>`,
 		`<a href="/board?t=box-a%2FT-4&amp;theme=light">light</a>`, // the theme switch keeps the panel
