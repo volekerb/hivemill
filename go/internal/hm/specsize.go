@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"factory/go/internal/shlex"
 )
 
 func init() {
@@ -121,7 +123,8 @@ func specLimit(v, key string) int {
 
 // proofEnv is what a proof's first program is looked up in: lookPath is the PATH search and repoHas tells whether a
 // relative path exists in the project repo at its default branch (nil = unknown here, so such a path is not checked).
-// Tests inject both; SizeProblems uses the live host.
+// Tests inject both; SizeProblems uses the live host PATH. It has no project repo (the caller of task add and lint
+// checks relative paths in ProofProgramProblems with the repo), so repoHas is nil there and such a path is not checked.
 type proofEnv struct {
 	lookPath func(string) error
 	repoHas  func(path string) bool
@@ -143,23 +146,46 @@ func specProofProblems(crit []Criterion, env proofEnv) []string {
 		if (c.Kind != "cmd" && c.Kind != "test") || c.Proof == "" {
 			continue
 		}
+		w, ok := firstProofWord(c.Proof)
+		if !ok || slices.Contains(shellWords, w) || proofWordResolves(w, env) {
+			continue
+		}
+		if c.Kind == "test" && len(strings.Fields(c.Proof)) == 1 {
+			continue // a bare test name or file, not a command
+		}
 		if proseProofRe.MatchString(c.Proof) {
 			probs = append(probs, fmt.Sprintf("criterion %d: %s: proof starts as prose: write the exact command", c.ID, c.Kind))
-			continue
-		}
-		fields := strings.Fields(c.Proof)
-		for len(fields) > 0 && assignRe.MatchString(fields[0]) {
-			fields = fields[1:]
-		}
-		if len(fields) == 0 || (c.Kind == "test" && len(strings.Fields(c.Proof)) == 1) || slices.Contains(shellWords, fields[0]) {
-			continue
-		}
-		if w := fields[0]; !proofWordResolves(w, env) {
+		} else if c.Kind == "test" && len(strings.Fields(c.Proof)) == 2 && assignRe.MatchString(strings.Fields(c.Proof)[0]) {
+			continue // NAME=value TestName
+		} else {
 			probs = append(probs, fmt.Sprintf("criterion %d: %s: program %q is no shell builtin, program on PATH or existing path: "+
 				"write the exact command", c.ID, c.Kind, truncate(w, 60)))
 		}
 	}
 	return probs
+}
+
+// firstProofWord is the first program word of a proof, past leading NAME=value assignments, `!`, `{` and subshell
+// openers; ok is false when only the shell can tell (PATH=, $(...), arithmetic, a redirect) or there is none.
+func firstProofWord(proof string) (string, bool) {
+	words, err := shlex.Script(proof)
+	if err != nil {
+		words = strings.Fields(proof)
+	}
+	for _, w := range words {
+		switch {
+		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&|") == "":
+		case assignRe.MatchString(w):
+			if strings.ContainsAny(w, "`$") || strings.HasPrefix(w, "PATH=") || strings.HasPrefix(w, "PATH+=") {
+				return "", false
+			}
+		case strings.HasPrefix(w, "((") || strings.ContainsAny(w, "<>"):
+			return "", false
+		default:
+			return w, true
+		}
+	}
+	return "", false
 }
 
 func proofWordResolves(w string, env proofEnv) bool {
