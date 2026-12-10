@@ -31,6 +31,8 @@ func taskReadOnly(args []string) bool {
 		return true
 	case sub(0) == "goal" && (sub(1) == "show" || sub(1) == "tokens"):
 		return true
+	case sub(0) == "branches" && sub(1) == "audit": // T-2406
+		return true
 	}
 	return false
 }

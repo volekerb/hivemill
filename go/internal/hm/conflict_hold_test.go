@@ -76,8 +76,8 @@ func TestOtherT3LimitsStillHoldForOwner(t *testing.T) {
 		ci        string
 		want      []string
 	}{
-		{"red CI and another limit", map[string]string{"go/internal/hm/merguard.go": "package hm\n"}, "", "FAILURE",
-			[]string{"e) CI is not all green (red)", "f) go/internal/hm/merguard.go"}},
+		{"red CI and another limit", map[string]string{"go/internal/hm/config.go": t3DefaultEdit}, "", "FAILURE",
+			[]string{"e) CI is not all green (red)", "f) go/internal/hm/config.go"}},
 		{"red CI and a conflict", t3Clean, "CONFLICTING", "FAILURE", []string{"e) CI is not all green (red)", conflict}},
 		{"deny removal", deny, "", "SUCCESS", []string{"a) roles/settings/zz.json.in: removes or edits deny entry"}},
 		{"deny removal and a conflict", deny, "CONFLICTING", "SUCCESS", []string{"a) roles/settings/zz.json.in: removes or edits deny entry", conflict}},
@@ -85,9 +85,9 @@ func TestOtherT3LimitsStillHoldForOwner(t *testing.T) {
 			[]string{"b) go/internal/guard/zz_test.go: deletes a guard test file", conflict}},
 		{"workflow skip and a conflict", skip, "CONFLICTING", "SUCCESS", []string{"c) .github/workflows/tests.yml: adds if: false", conflict}},
 		{"guard source and a conflict", map[string]string{"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"}, "CONFLICTING", "SUCCESS",
-			[]string{"d) go/internal/guard/zz_guard.go: changes the Go guard", conflict}},
-		{"merge guard and a conflict", map[string]string{"go/internal/hm/merguard.go": "package hm\n"}, "CONFLICTING", "SUCCESS",
-			[]string{"f) go/internal/hm/merguard.go: changes the merge guard", conflict}},
+			[]string{"g) go/internal/guard/zz_guard.go: changes the Go guard", conflict}},
+		{"merge guard and a conflict", map[string]string{"go/internal/hm/config.go": t3DefaultEdit}, "CONFLICTING", "SUCCESS",
+			[]string{"f) go/internal/hm/config.go: changes the t3_auto_merge default", conflict}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

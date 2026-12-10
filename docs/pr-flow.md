@@ -182,14 +182,15 @@ Compare the merged count, the open-to-merge median and the `open over 6 h` count
 
 `merge_refresh_max` defaults to 4 successful base refreshes per run. A positive
 integer overrides it; malformed, zero, or negative values use 4. The counter is
-stored on the run and survives daemon restarts. When another refresh would exceed
-the limit, the runner holds the task for the owner before taking a refresh slot
-or pushing another commit. It does not resume a coder or restart CI for that hold.
-Already-ready PRs can still merge at the limit: it restricts further refreshes,
-not merges. Failed pushes do not consume this successful-refresh counter.
-
-This owner hold is resolved by reviewing and merging the PR manually; it is not
-an automatic retry budget reset. Existing runs with four or more refreshes are
-held the next time they need another refresh. No GitHub check, conflict, identity,
-public-text, or exact-head requirement is bypassed. The old Python
+stored on the run and survives daemon restarts. When a run that has used them is
+behind main again, the runner does not refresh once more and does not hold the
+task for the owner: a head that merges cleanly into the base, with its judge MERGE
+and green gate or CI on the head, merges behind main (only the refresh rule is
+skipped; every other merge rule still applies). A head that does not merge cleanly
+goes back to its coder with the conflict, as any conflict does. Where GitHub
+requires an up-to-date branch or `stale_policy` is `strict`, a merge behind main is
+not possible and the run keeps refreshing. Failed pushes do not consume the
+successful-refresh counter. An approval of a tier hold or of T3 hard limits follows
+a refreshed head that only merged the base in with the same own diff and the same
+reasons, so the owner is not asked again about the same change. The old Python
 `judge_max_refreshes` setting is separate and is not read by the native runner.

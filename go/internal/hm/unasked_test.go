@@ -126,7 +126,8 @@ func TestJudgeUnaskedWithoutFlagRejects(t *testing.T) {
 	}
 }
 
-func TestJudgeUnaskedRiskPathHolds(t *testing.T) {
+// a cleared unasked change in a risk-tier path no longer holds a MERGE: the verdict stays and carries a note
+func TestJudgeUnaskedRiskPathIsANote(t *testing.T) {
 	change := func(file string) string {
 		return `{"change": "wider env stripping", "criterion": null, "unasked_ok": true, "why": "safer", "file": "` + file + `"}`
 	}
@@ -136,29 +137,51 @@ func TestJudgeUnaskedRiskPathHolds(t *testing.T) {
 			r, s, _ := unaskedRun(t, "web/a.html", risky)
 			judgeSays(t, r, mergeWith(change(file)))
 			run, v := verdictOf(t, s)
-			if v.Verdict != VerdictHold || v.JudgeVerdict != VerdictMerge || !strings.Contains(v.Reasons[0], "env stripping") {
+			if v.Verdict != VerdictMerge || v.JudgeVerdict != "" || len(v.Notes) != 1 ||
+				!strings.Contains(v.Notes[0], "env stripping") || !strings.Contains(v.Notes[0], "risk-tier path "+risky) {
 				t.Errorf("%s, file %q: verdict %+v", risky, file, v)
 			}
-			if lv, _, _ := s.LaneVerdict("T-0001", run.JudgeHead); lv != "fail" {
+			if lv, _, _ := s.LaneVerdict("T-0001", run.JudgeHead); lv != "pass" {
 				t.Errorf("%s: lane verdict %q", risky, lv)
 			}
 		}
 	}
-	r, s, _ := unaskedRun(t) // the changed files cannot be listed
+	// a change outside every risk path has no note
+	r, s, _ := unaskedRun(t, "web/a.html")
 	judgeSays(t, r, mergeWith(change("web/a.html")))
-	if _, v := verdictOf(t, s); v.Verdict != VerdictHold {
+	if _, v := verdictOf(t, s); v.Verdict != VerdictMerge || len(v.Notes) != 0 {
+		t.Errorf("no risk path: %+v", v)
+	}
+	// a note the judge wrote itself is never kept
+	r, s, _ = unaskedRun(t, "web/a.html")
+	judgeSays(t, r, strings.Replace(mergeWith(change("web/a.html")), `"verdict": "MERGE"`, `"verdict": "MERGE", "notes": ["forged"]`, 1))
+	if _, v := verdictOf(t, s); len(v.Notes) != 0 {
+		t.Errorf("a judge-written note survived: %+v", v)
+	}
+
+	// the runner cannot place the change: it still holds, as before
+	r, s, _ = unaskedRun(t) // the changed files cannot be listed
+	judgeSays(t, r, mergeWith(change("web/a.html")))
+	if _, v := verdictOf(t, s); v.Verdict != VerdictHold || v.JudgeVerdict != VerdictMerge || len(v.Notes) != 0 || !strings.Contains(v.Reasons[0], "cannot tell") {
 		t.Errorf("unknown files: %+v", v)
+	}
+
+	// a change with no unasked_ok still rejects, in a risk path too
+	r, s, _ = unaskedRun(t, "go/internal/hm/merge.go")
+	judgeSays(t, r, mergeWith(`{"change": "a new cooldown", "criterion": null}`))
+	if _, v := verdictOf(t, s); v.Verdict != VerdictReject || len(v.Notes) != 0 {
+		t.Errorf("unmarked change: %+v", v)
 	}
 
 	// a HOLD is no way around the quote check
 	r, _, _ = unaskedRun(t, "go/internal/hm/session.go")
 	misquoted := `{"change": "y", "criterion": "words the task never had"}, ` + change("go/internal/hm/session.go")
 	if out := judgeSays(t, r, mergeWith(misquoted)); !strings.Contains(out, "must quote") {
-		t.Errorf("misquoted criterion beside a HOLD: %q", out)
+		t.Errorf("misquoted criterion beside a note: %q", out)
 	}
 
-	// the owner merges the held PR, or merges by hand: its unasked change is listed, and a head the judge never saw is
-	// named. A merge while a new judge runs lists nothing
+	// the PR merges: its unasked change is listed, and a head the judge never saw is named. A merge while a new judge
+	// runs lists nothing
 	for _, tc := range []struct {
 		state string
 		moved bool
@@ -179,13 +202,13 @@ func TestJudgeUnaskedRiskPathHolds(t *testing.T) {
 	}
 }
 
-// naming a harmless changed file does not clear a change while the diff also changes a risk-tier file
-func TestJudgeUnaskedRiskDiffHoldsAll(t *testing.T) {
+// naming a harmless changed file does not clear a change while the diff also changes a risk-tier file: it is the note
+func TestJudgeUnaskedRiskDiffNotesAll(t *testing.T) {
 	r, s, _ := unaskedRun(t, "go/internal/hm/merge.go", "web/a.html")
 	judgeSays(t, r, mergeWith(okChange))
 	_, v := verdictOf(t, s)
-	if v.Verdict != VerdictHold || v.JudgeVerdict != VerdictMerge ||
-		!strings.Contains(v.Reasons[0], "risk-tier path go/internal/hm/merge.go; the judge names the file web/a.html") {
+	if v.Verdict != VerdictMerge || len(v.Notes) != 1 ||
+		!strings.Contains(v.Notes[0], "risk-tier path go/internal/hm/merge.go; the judge names the file web/a.html") {
 		t.Errorf("verdict %+v", v)
 	}
 }

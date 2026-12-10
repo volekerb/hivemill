@@ -1281,14 +1281,14 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
 	}
-	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, or a later head that only merged origin/%s in with the same own diff and the same hold (not after a tier hold), unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), or(x.Base, "main"))
+	q := fmt.Sprintf("%s is held for you: %s. PR %s. Merge it by hand, close it, or answer with what to change. Answer approved to merge it: after a judge HOLD or a tier hold, an answer that starts with approved or merge it merges the judged head as it is, or a later head that only merged origin/%s in with the same own diff and the same hold, unless another merge rule still holds it.", x.Task, why, or(x.PRURL, "-"), or(x.Base, "main"))
 	if x.State == Held && x.Handoff != "" {
 		q = fmt.Sprintf("%s is %s. PR %s. When the outside reviewer is done with that head, run hivemill run handoff %s; or answer with what to change. An approval does not release it.", x.Task, why, or(x.PRURL, "-"), x.Task)
 	} else if limitHeld(x) {
 		// a T3 hard limit settles only on an approving word (ownerWordsApprove for the owner's): never offer lettered
 		// options, which the boss would record as owner words that cannot settle the hold. It keeps the opening
 		// sameHold matches, so an approval still carries over a main merge. Rules a-d are the owner's alone; the boss
-		// may settle rules e and f (owner 2026-12-09).
+		// may settle rules e, f and g (owner 2026-12-09, 2026-12-10).
 		who := "only you can settle a T3 hard limit of rules a-d (deny/hooks, guard tests, workflows, merge rights)"
 		if !ownerOnlyHold(x) {
 			who = "you or the boss can settle this T3 hard limit (it hits no deny/hooks, guard test, workflow or merge-rights rule)"
