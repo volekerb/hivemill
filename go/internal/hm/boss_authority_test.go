@@ -80,7 +80,7 @@ func TestT3LimitRules(t *testing.T) {
 		"T3 hard limits: z) a rule this binary does not know":                                                                           true,
 		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard":                                                              false,
 		"T3 hard limits: e) CI is not all green (red); g) go/cmd/worker-guard/main.go: changes the Go guard":                            false,
-		"T3 hard limits: g) roles/hooks/worker-guard.py: adds 1 guard line(s); b) go/internal/guard/zz_test.go: removes test TestZZ":    true,
+		"T3 hard limits: d) roles/hooks/worker-guard.py: adds 1 guard line(s); b) go/internal/guard/zz_test.go: removes test TestZZ":    true,
 		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; d) roles/settings/zz.json.in: adds an allow":                 true,
 		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; a) roles/settings/zz.json.in: removes or edits deny entry x": true,
 		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; c) .github/workflows/t.yml: removes job unit":                true,

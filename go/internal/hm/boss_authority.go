@@ -13,7 +13,7 @@ import (
 // The boss's own decisions (owner 2026-12-09: "these I want boss to be unblocked. i want to be informed about such but
 // not approve each such action"). Without the owner's words the boss may:
 //   - merge a held run (`hivemill merge T --reason WHY`): a tier hold, a refresh-limit hold and a T3 hard limit of rules e,
-//     f and g (PR state, the t3_auto_merge default, guard code that touches no guard test case, deny rule or hook entry),
+//     f and g (PR state, the gate's own rule files and the t3_auto_merge default, Go guard source that touches no guard test case, deny rule or hook entry),
 //     never one of rules a-d (deny/ask/hooks, guard tests, workflows, merge rights) and never over a judge HOLD;
 //   - set task_budget_usd, or one task's budget, up to boss_budget_max_usd (lowering task_budget_usd is always allowed);
 //   - bring back a held run that `run stop` ended (`hivemill task retry T`), which the owner and the planner may too.
@@ -83,7 +83,7 @@ func t3LimitRules(hold string) (rules []string, ok bool) {
 // t3OwnerOnly reports a T3 hard-limit hold only the owner settles: one of its limits is of rule a, b, c or d (or any
 // rule but e, f and g), or its rules cannot be read (fail closed). Rules a-d are a removed or loosened protection (a
 // deny rule or hook entry, a guard test case, a workflow, merge rights); the boss settles e (PR state), f (the
-// t3_auto_merge default) and g (guard code that leaves every one of those untouched: a guard change that edits no
+// t3_auto_merge default, the merge guard's, tier and boss-authority rule files) and g (Go guard source that leaves every one of those untouched: a guard change that edits no
 // existing test case cannot silently loosen pinned behaviour, and one that does carries rule b as well).
 func t3OwnerOnly(hold string) bool {
 	rules, ok := t3LimitRules(hold)

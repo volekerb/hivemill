@@ -35,6 +35,10 @@ var ownerOnlyChanges = []struct {
 		".github/workflows/tests.yml": "on: push\njobs:\n  unit:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n"}},
 	{"merge rights widened", "T3 hard limits: d) roles/settings/zz.json.in", map[string]string{
 		"roles/settings/zz.json.in": `{"permissions":{"allow":["Read","Bash(gh pr merge --admin:*)"],"deny":["Bash(rm:*)","Bash(sudo:*)"]}}`}},
+	{"worker-guard hook line added", "T3 hard limits: d) roles/hooks/worker-guard.py", map[string]string{
+		"roles/hooks/worker-guard.py": "sys.exit(0)\n"}},
+	{"worker-guard hook line edited", "T3 hard limits: d) roles/hooks/worker-guard.py", map[string]string{
+		"roles/hooks/worker-guard.py": "deny(b)\n"}},
 	{"guard source plus an edited test case", "T3 hard limits: g) go/internal/guard/zz_guard.go", map[string]string{
 		"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n",
 		"go/internal/guard/zz_test.go":  "package guard\n\nfunc TestZZ(t *testing.T) {\n\tcheck(\"zz edited\")\n}\n"}},
@@ -43,6 +47,9 @@ var ownerOnlyChanges = []struct {
 func holdBase(name string) map[string]string {
 	base := map[string]string{}
 	maps.Copy(base, t3Base)
+	if name == "worker-guard hook line edited" {
+		base["roles/hooks/worker-guard.py"] = "deny(a)\n"
+	}
 	if name == "hook entry removed" {
 		base["roles/settings/zz.json.in"] = hookBase
 	}
@@ -91,8 +98,7 @@ func TestNarrowedHoldsOwnerOnlyCasesStayOwnerOnly(t *testing.T) {
 func TestNarrowedHoldsGuardCodeIsBossSettled(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]map[string]string{
-		"go guard source":   {"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"},
-		"worker-guard hook": {"roles/hooks/worker-guard.py": "sys.exit(0)\n"},
+		"go guard source": {"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"},
 		"guard with only added test cases": {
 			"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n",
 			"go/internal/guard/zz_test.go":  "package guard\n\nfunc TestZZ(t *testing.T) {\n\tcheck(\"zz one\")\n\tcheck(\"zz two\")\n}\n"},
@@ -116,6 +122,32 @@ func TestNarrowedHoldsGuardCodeIsBossSettled(t *testing.T) {
 			}
 			if run.State != Merged || len(c.merges) != 1 {
 				t.Fatalf("state %s (%s), merges %d", run.State, run.MergeHold, len(c.merges))
+			}
+		})
+	}
+}
+
+// the guard's own rule files and the tier classification hold, rule f: the boss settles them, the planner may not
+func TestNarrowedHoldsRuleFilesAreBossSettled(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"go/internal/hm/merguard.go", "go/internal/hm/boss_authority.go", "go/internal/hm/tierrules.go",
+		"go/internal/hm/assets/tier_rules.json", "ci/tier_rules.json", "go/internal/citools/risktier/zz.go"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			change := map[string]string{file: "package hm\n"}
+			c := newLimitHoldOf(t, change, "T3 hard limits: f) "+file)
+			if ownerOnlyHold(c.run) {
+				t.Fatalf("hold %q is owner-only", c.run.MergeHold)
+			}
+			p := newLimitHoldOf(t, change, "T3 hard limits: f) "+file)
+			p.answer(t, PlannerName, "approved")
+			p.r.checkHeld(p.run)
+			if p.run.State != Held || p.run.HeldApproval != nil {
+				t.Fatalf("the planner settled it: state %s", p.run.State)
+			}
+			c.r.Env.Actor, c.r.OwnerWords = BossName, ""
+			if run, err := c.r.BossMergeTask(c.run.Task, "reviewed"); err != nil || run.State != Merged {
+				t.Fatalf("boss merge: %v", err)
 			}
 		})
 	}

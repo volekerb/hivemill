@@ -16,7 +16,7 @@ import (
 
 // Limit is one reason a T3 PR goes to the owner.
 type Limit struct {
-	Rule string `json:"rule"` // a: deny/ask/hooks | b: guard tests | c: workflows | d: merge rights | e: PR state | f: this gate | g: guard code
+	Rule string `json:"rule"` // a: deny/ask/hooks | b: guard tests | c: workflows | d: merge rights, the worker-guard hook script | e: PR state | f: this gate | g: Go guard source
 	File string `json:"file,omitempty"`
 	Why  string `json:"why"`
 	// Note: the change removes or loosens no protection, so it never holds a run the judge passed: it is recorded as a
@@ -73,7 +73,7 @@ type PRStatus struct {
 //
 // Who settles a hold (t3OwnerOnly): rules a-d only the owner, e-g the boss as well. The line between them is what the
 // diff does to a protection: removing or editing a deny rule, a hook entry or an existing guard test case (a, b), a
-// workflow (c) or merge rights (d) is the owner's. A change to guard code (g) that leaves every one of those untouched
+// workflow (c), merge rights or the worker-guard hook script (d) is the owner's. A change to guard code (g) that leaves every one of those untouched
 // is the boss's, since the guard tests are the contract: a guard change that edits no existing test case cannot
 // silently loosen the pinned behaviour, and one that does edit one also reaches rule b. A pure addition (new test
 // cases, new files) and a file touched for being the gate itself are notes.
@@ -116,11 +116,11 @@ func Check(diff Diff, st PRStatus) []Limit {
 		if strings.HasPrefix(f.Path, "roles/hooks/worker-guard") {
 			o, n := codeLines(f.Old), codeLines(f.New)
 			if gone := removed(o, n); len(gone) > 0 {
-				add("g", f.Path, "removes or edits %d guard line(s), first: %s", len(gone), truncate(gone[0], 80))
+				add("d", f.Path, "removes or edits %d guard line(s), first: %s", len(gone), truncate(gone[0], 80))
 			}
 			// an added line can switch the guard off (an early exit) without removing anything
 			if added := removed(n, o); len(added) > 0 {
-				add("g", f.Path, "adds %d guard line(s), first: %s", len(added), truncate(added[0], 80))
+				add("d", f.Path, "adds %d guard line(s), first: %s", len(added), truncate(added[0], 80))
 			}
 		}
 	}
@@ -380,21 +380,21 @@ const configGo = "go/internal/hm/config.go"
 
 var t3DefaultRe = regexp.MustCompile(`t3_auto_merge"[^,\n]*`)
 
-// checkGate: limit f. Touching the gate's own files (the merge guard, the merge step, the tier classification) is only a
-// note: the judge read the diff and the tests of those files are not guard tests, so a touch alone is no loosening. A
-// changed t3_auto_merge default stays a hold: it is a value that decides which merges run unattended.
+// checkGate: limit f. The merge guard's own rule files (merguard.go, boss_authority.go), the tier classification and the
+// t3_auto_merge default stay holds, boss-settled: changing them can weaken every later decision. Touching the merge step
+// (merge.go, store.go) is only a note: the judge read the diff and a touch alone is no loosening.
 func checkGate(f DiffFile, add, note addLimit) {
 	if strings.HasPrefix(f.Path, "go/internal/citools/risktier/") {
-		note("f", f.Path, "changes the tier classification")
+		add("f", f.Path, "changes the tier classification")
 		return
 	}
 	switch f.Path {
-	case "go/internal/hm/merguard.go":
-		note("f", f.Path, "changes the merge guard")
+	case "go/internal/hm/merguard.go", "go/internal/hm/boss_authority.go":
+		add("f", f.Path, "changes the merge guard") // a PR must not weaken Check or t3OwnerOnly and merge on a note
 	case "go/internal/hm/merge.go", "go/internal/hm/store.go":
 		note("f", f.Path, "changes the merge step")
 	case "go/internal/hm/tierrules.go", "go/internal/hm/assets/tier_rules.json", "ci/tier_rules.json":
-		note("f", f.Path, "changes the tier classification")
+		add("f", f.Path, "changes the tier classification") // what counts as T3 can loosen every later decision
 	case configGo:
 		value := func(s string) []string { return t3DefaultRe.FindAllString(strings.Join(codeLines(s), "\n"), -1) }
 		o, n := value(f.Old), value(f.New)

@@ -299,16 +299,12 @@ func (f *t3Fixture) merged(t *testing.T, want ...string) {
 	}
 }
 
-// a touch of the gate's own files is a note, not a hold (rule f)
+// a touch of the merge step is a note, not a hold (rule f); the guard's rule files and the tier classification still hold
 func TestT3GateTouchIsANote(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ file, want string }{
-		{"ci/tier_rules.json", "f) ci/tier_rules.json: changes the tier classification"},
 		{"go/internal/hm/store.go", "f) go/internal/hm/store.go: changes the merge step"},
 		{"go/internal/hm/merge.go", "f) go/internal/hm/merge.go: changes the merge step"},
-		{"go/internal/hm/merguard.go", "f) go/internal/hm/merguard.go: changes the merge guard"},
-		{"go/internal/hm/tierrules.go", "f) go/internal/hm/tierrules.go: changes the tier classification"},
-		{"go/internal/citools/risktier/zz.go", "f) go/internal/citools/risktier/zz.go: changes the tier classification"},
 	} {
 		f := newT3(t, map[string]string{c.file: "package hm\n\n// zz\n"})
 		f.merged(t, c.want)
@@ -375,9 +371,14 @@ func TestT3MerguardEditHeld(t *testing.T) {
 	f := newT3(t, map[string]string{"go/internal/hm/config.go": t3DefaultEdit})
 	f.held(t, "f) go/internal/hm/config.go: changes the t3_auto_merge default")
 
-	for _, p := range []string{"go/internal/hm/tierrules.go", "go/internal/hm/assets/tier_rules.json"} {
-		if got := notesOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) || limitsOf(DiffFile{Path: p, Old: "a", New: "b"}) != "" {
-			t.Errorf("%s: note %q", p, got)
+	f = newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
+	f.held(t, "f) go/internal/hm/merguard.go: changes the merge guard")
+	f = newT3(t, map[string]string{"go/internal/hm/boss_authority.go": "package hm\n"})
+	f.held(t, "f) go/internal/hm/boss_authority.go: changes the merge guard")
+
+	for _, p := range []string{"go/internal/hm/tierrules.go", "go/internal/hm/assets/tier_rules.json", "ci/tier_rules.json"} {
+		if got := limitsOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) || notesOf(DiffFile{Path: p, Old: "a", New: "b"}) != "" {
+			t.Errorf("%s: holds %q", p, got)
 		}
 	}
 	same := DiffFile{Path: configGo, Old: "\"t3_auto_merge\": \"on\", // a\n", New: "// b\n\"t3_auto_merge\":    \"on\", // c\n"}
@@ -431,12 +432,12 @@ func TestT3GuardSkipAddedHeld(t *testing.T) {
 	}
 }
 
-func TestT3RiskTierEditIsANote(t *testing.T) {
+func TestT3RiskTierEditHeld(t *testing.T) {
 	t.Parallel()
 	for _, p := range []string{"go/internal/citools/risktier/zz.go", "go/internal/citools/risktier/testdata/zz.json"} {
 		d := DiffFile{Path: p, Old: "a", New: "b"}
-		if got := notesOf(d); !strings.Contains(got, "f) "+p) || limitsOf(d) != "" {
-			t.Errorf("%s: note %q, holds %q", p, got, limitsOf(d))
+		if got := limitsOf(d); !strings.Contains(got, "f) "+p) || notesOf(d) != "" {
+			t.Errorf("%s: holds %q, note %q", p, got, notesOf(d))
 		}
 	}
 }
@@ -464,7 +465,7 @@ func TestT3DisableAllHooksHeld(t *testing.T) {
 func TestT3GuardHookAddedLineHeld(t *testing.T) {
 	t.Parallel()
 	f := newT3(t, map[string]string{"roles/hooks/worker-guard.py": "sys.exit(0)\n"})
-	f.held(t, "g) roles/hooks/worker-guard.py: adds 1 guard line(s)")
+	f.held(t, "d) roles/hooks/worker-guard.py: adds 1 guard line(s)")
 	got := limitsOf(DiffFile{Path: "roles/hooks/worker-guard.py", Old: "deny(a)\n", New: "sys.exit(0)\ndeny(a)\n"})
 	if !strings.Contains(got, "adds 1 guard line(s), first: sys.exit(0)") || strings.Contains(got, "removes") {
 		t.Errorf("added line only: %q", got)
@@ -522,7 +523,7 @@ func TestMergeGuardOtherLimits(t *testing.T) {
 		f    DiffFile
 		want string // "" = no hold
 	}{
-		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\ndeny(b)\n", New: "deny(a)\n"}, "g)"},
+		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\ndeny(b)\n", New: "deny(a)\n"}, "d)"},
 		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\n", New: "# other note\ndeny(a)\n\n"}, ""},
 		{DiffFile{Path: "go/cmd/worker-guard/zz_test.go", Old: "x", Deleted: true}, "b)"},
 		{DiffFile{Path: "go/internal/factorytest/guard1/testdata/zz.json", Old: "[\n1,\n2\n]", New: "[\n1\n]"}, "b)"},
