@@ -61,7 +61,6 @@ func TestReaskSameHeadNamesDecisionReason(t *testing.T) {
 	if got != why {
 		t.Errorf("superseded why %q, want %q", got, why)
 	}
-	// another head keeps the old wording
 }
 
 func TestLimitENamesLocalGateFailure(t *testing.T) {

@@ -1232,9 +1232,12 @@ func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask, w
 			continue
 		}
 		retired = true
-		reason := why
-		if reason == "" && a.ApprovedHead != head {
+		reason := truncate(why, 200)
+		if a.ApprovedHead != head { // the heads differ: that is the reason, the caller's text follows it
 			reason = "the approval was given for another judged head"
+			if why != "" {
+				reason += " (" + truncate(why, 200) + ")"
+			}
 		} else if reason == "" {
 			reason = "the approval no longer stands for this hold"
 		}
