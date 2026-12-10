@@ -29,6 +29,9 @@ type BuildRecord struct {
 	Previous       string `json:"previous"`
 	At             string `json:"at"`
 	PendingRestart bool   `json:"pending_restart"`
+	// Machines is the commit installed on each clone-mode session machine; MachineFails counts failed pushes (G-094 step 5).
+	Machines     map[string]string      `json:"machines,omitempty"`
+	MachineFails map[string]MachineFail `json:"machine_fails,omitempty"`
 }
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -79,6 +82,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if installed != "" {
 		if rc, _, _ := r.Tools.Git(home, "merge-base", "--is-ancestor", target, installed); rc == 0 {
 			fmt.Fprintf(out, "up to date: installed %s, target %s\n", short(installed), short(target))
+			r.updateMachines(state, bin, installed, out)
 			return nil
 		}
 		if rc, n, _ := r.Tools.Git(home, "rev-list", "--count", installed+".."+target); rc == 0 {
@@ -203,6 +207,9 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	saved = prev
 	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true}
+	if old, ok := readBuildRecord(state); ok {
+		rec.Machines, rec.MachineFails = old.Machines, old.MachineFails
+	}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644); err != nil {
 		restore() // before undoPrev: the saved binaries are read from previous
@@ -211,6 +218,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	_ = os.RemoveAll(prevOld)
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
+	r.updateMachines(state, bin, target, out)
 	return nil
 }
 
