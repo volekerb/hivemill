@@ -396,6 +396,9 @@ func TestGateRerunMatchRules(t *testing.T) {
 			t.Errorf("%q: %v, want %v", c.quote, got, c.want)
 		}
 	}
+	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the e2e smoke test") {
+		t.Error("an unrelated named check must not be settled by a criterion rerun")
+	}
 	rec.Required[0].OK = &fail
 	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the required builds") {
 		t.Error("a failed required build must not settle an admission that names it")

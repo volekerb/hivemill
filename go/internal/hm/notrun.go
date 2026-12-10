@@ -316,6 +316,8 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	return true
 }
 
+var otherSubjectRe = regexp.MustCompile(`\b(?:suite|smoke|e2e|lint|step|integration|unit\s+tests?|tests?)\b`)
+
 // gateReran: the admission is about criterion N, and the gate record of the same head has a passing rerun of N and, when
 // the admitting line names the required commands, a passing run of each of them. The worker's "I did not run it, the
 // gate does" is then true and settled: the gate ran it.
@@ -351,6 +353,10 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool 
 		}
 	}
 	low := strings.ToLower(quote)
+	// another thing the line names in plain words (a suite, a step, a lint) is not something the gate record covers
+	if otherSubjectRe.MatchString(low) {
+		return false
+	}
 	named := strings.Contains(low, "required") || strings.Contains(low, "build")
 	for _, c := range checks {
 		named = named || strings.Contains(quote, c)
