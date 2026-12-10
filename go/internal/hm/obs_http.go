@@ -965,7 +965,8 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		s.taskActions(w, req, p)
 		s.originEvidence(req, p)
-		if q.Get("view") == "investigate" {
+		// Investigate is a task's default view; the long page is view=history.
+		if !p.TaskHistory() {
 			p.Investigation = buildInvestigation(p, trace, o.Now)
 		}
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},

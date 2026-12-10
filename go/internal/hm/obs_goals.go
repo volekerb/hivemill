@@ -346,6 +346,7 @@ func (s *obsServer) goalsPage(o *Obs, p *obsPage, q url.Values) *GoalsPage {
 // GoalBlock is one thing that holds a goal up.
 type GoalBlock struct {
 	Kind, Task, Href, Text, Since string
+	InvestigateHref               string // the run in the Investigate view; empty when the task has no run here
 }
 
 // GoalCount is a machine or a team and how many of the goal's tasks it has.
@@ -449,9 +450,9 @@ func (s *obsServer) goalPage(w http.ResponseWriter, req *http.Request, o *Obs, p
 		}
 		switch {
 		case r.State == "waiting" && r.Note != askedNote:
-			gp.Blocking = append(gp.Blocking, GoalBlock{Kind: "Held for you", Task: r.Task, Href: r.Href, Text: r.Note, Since: r.Updated})
+			gp.Blocking = append(gp.Blocking, GoalBlock{Kind: "Held for you", Task: r.Task, Href: r.Href, InvestigateHref: r.InvestigateHref, Text: r.Note, Since: r.Updated})
 		case r.State == "queued" && r.Note != "":
-			gp.Blocking = append(gp.Blocking, GoalBlock{Kind: "Blocked", Task: r.Task, Href: r.Href, Text: r.Note})
+			gp.Blocking = append(gp.Blocking, GoalBlock{Kind: "Blocked", Task: r.Task, Href: r.Href, InvestigateHref: r.InvestigateHref, Text: r.Note})
 		}
 	}
 	for _, a := range d.asks {
@@ -460,7 +461,7 @@ func (s *obsServer) goalPage(w http.ResponseWriter, req *http.Request, o *Obs, p
 		}
 		b := GoalBlock{Kind: "Question", Task: a.Task, Text: truncate(d.rd.text(a.Question), 240), Since: a.Asked}
 		if t := o.Tasks[TaskKey(d.me, a.Task)]; t != nil {
-			b.Href = p.Q("/task", "k", t.Key)
+			b.Href, b.InvestigateHref = p.Q("/task", "k", t.Key), p.InvestigateTaskQ(t.Key)
 		}
 		gp.Blocking = append(gp.Blocking, b)
 	}

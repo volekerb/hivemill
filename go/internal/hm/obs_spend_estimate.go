@@ -31,3 +31,15 @@ func (p *obsPage) SpendSessionQ(id string) string {
 	}
 	return p.Q("/session", "s", id, "view", "tools") + "#transcript"
 }
+
+// LocalTaskKey is the key of a task this factory has loaded, or "" when id names no such task. A waste finding's
+// subject can also be a machine, a session or the planner, so Spend and Quality link a row to Investigate only through it.
+func (p *obsPage) LocalTaskKey(id string) string {
+	if p.obs == nil || id == "" {
+		return ""
+	}
+	if k := TaskKey(p.Me, id); p.obs.Tasks[k] != nil {
+		return k
+	}
+	return ""
+}

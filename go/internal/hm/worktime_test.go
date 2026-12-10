@@ -316,3 +316,28 @@ func TestWorkingTimeStopFires(t *testing.T) {
 		t.Fatalf("under the limit: state %s, sends %v", run.State, *sent)
 	}
 }
+
+func TestIdleNudgeNamesGateBlock(t *testing.T) {
+	nudge := func(block string) string {
+		r, _, run, sent := longRun(t, time.Now(), time.Minute)
+		noOpenPR(r)
+		run.LastBlock = block
+		run.IdleSince = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		r.idleWatch(run, []Terminal{{Name: run.Agent, Status: "idle"}})
+		if run.IdleNudges != 1 || len(*sent) != 1 {
+			t.Fatalf("nudges %d sent %q state %s (%s)", run.IdleNudges, *sent, run.State, run.FailReason)
+		}
+		return (*sent)[0]
+	}
+	if got := nudge(""); !strings.Contains(got, "Continue your role steps") || strings.Contains(got, "first missing item") {
+		t.Errorf("no block: %q", got)
+	}
+	got := nudge("\nfindings.json is missing\nsecond problem")
+	if !strings.Contains(got, "first missing item first: findings.json is missing") || strings.Contains(got, "second problem") {
+		t.Errorf("block: %q", got)
+	}
+	long := strings.Repeat("x", 500)
+	if got := nudge(long); strings.Contains(got, strings.Repeat("x", 301)) || !strings.Contains(got, strings.Repeat("x", 300)) {
+		t.Errorf("cap: %q", got)
+	}
+}
