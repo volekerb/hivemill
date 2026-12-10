@@ -33,7 +33,7 @@
 {{if .Task}}<p class="ttl"><code>{{.Task}}</code> {{if .Title}}{{.Title}}{{else}}<span class="muted">{{if .Foreign}}No title on this machine{{else}}No title recorded{{end}}</span>{{end}}</p>
 <p class="state"><b{{if .Run.StateClass}} class="{{.Run.StateClass}}"{{end}}>{{.Run.State}}</b>{{if .Run.More}} <span class="more">{{.Run.More}}</span>{{end}}</p>
 {{with safeURL .PR}}<p><a href="{{.}}" rel="noreferrer">Open PR {{prNum $.Panel.PR}}</a></p>{{end}}
-{{if .Run.Facts}}<dl class="facts-grid">
+{{if .Run.Facts}}<dl class="kv facts">
 {{range .Run.Facts}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>
 {{end}}</dl>{{end}}
 {{with .Phase}}<h3>{{if .Now}}Current phase{{else}}Last phase{{end}}</h3>
