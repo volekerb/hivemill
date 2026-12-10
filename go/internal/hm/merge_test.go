@@ -114,3 +114,16 @@ func TestMergeNowConfirmsMerged(t *testing.T) {
 		t.Fatalf("state %s (%s), merges %v", f.run.State, f.run.MergeHold, f.merges)
 	}
 }
+
+// A goal check runs command proofs only: prose, with or without a cmd: marker, is manual.
+func TestGoalCheckSkipsProseCriteria(t *testing.T) {
+	crit := Criteria("1. The page looks right. manual: eyeball it\n2. Every proof is shown (cmd: the run lists each proof (as the log) => exit 0)\n3. Tests pass. cmd: go test ./... => exit 0\n4. Prose in a marker. cmd: verify the page loads => exit 0\n5. Plain words with no marker")
+	cmds, manual := goalProofs(crit)
+	if len(cmds) != 1 || cmds[0].ID != 3 || len(manual) != 4 {
+		t.Fatalf("cmds %+v manual %v", cmds, manual)
+	}
+	shell := Criteria("1. Subshell. cmd: (cd go && go test ./...) => exit 0\n2. Quoted. cmd: \"$BIN\" --check => exit 0\n3. Tool. cmd: pnpm test --silent => exit 0")
+	if cmds, manual := goalProofs(shell); len(cmds) != 3 || len(manual) != 0 {
+		t.Fatalf("shell proofs: cmds %+v manual %v", cmds, manual)
+	}
+}

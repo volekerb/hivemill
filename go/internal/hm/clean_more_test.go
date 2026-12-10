@@ -164,9 +164,86 @@ func zzGoCache(t *testing.T, r *Runner, size int64) string {
 	return dir
 }
 
-func TestCleanGoCacheCapSkipsWhileGateRuns(t *testing.T) {
+// zzCacheNow is the fixed clock of the age trim tests.
+var zzCacheNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+// zzCacheEntry adds a sparse entry file of size bytes to the build cache dir, last used age before zzCacheNow.
+func zzCacheEntry(t *testing.T, dir, name string, size int64, age time.Duration) string {
+	t.Helper()
+	p := filepath.Join(dir, name[:2], name)
+	zzWrite(t, p, "")
+	if err := os.Truncate(p, size); err != nil {
+		t.Fatal(err)
+	}
+	when := zzCacheNow.Add(-age)
+	if err := os.Chtimes(p, when, when); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// zzTrimCache is a build cache of 14 GB: three old entries of 3 GB and one of 5 GB used an hour ago, with README and
+// trim.txt. It returns the cache and its entries, oldest first.
+func zzTrimCache(t *testing.T, r *Runner) (string, []string) {
+	t.Helper()
+	dir := filepath.Join(r.Env.UserHome, ".cache", "hivemill", "go", "build")
+	zzWrite(t, filepath.Join(dir, "README"), "This directory holds cached build artifacts from the Go build system.\n")
+	zzWrite(t, filepath.Join(dir, "trim.txt"), "0")
+	return dir, []string{zzCacheEntry(t, dir, "a1-d", 3<<30, 50*time.Hour), zzCacheEntry(t, dir, "b2-d", 3<<30, 40*time.Hour),
+		zzCacheEntry(t, dir, "c3-d", 3<<30, 30*time.Hour), zzCacheEntry(t, dir, "d4-d", 5<<30, time.Hour)}
+}
+
+func (f *cleanFix) cleanDryAt(t *testing.T, dry bool, now time.Time) *CleanReport {
+	t.Helper()
+	rep, err := f.r.Clean(context.Background(), dry, now)
+	if err != nil || len(rep.Errors) > 0 {
+		t.Fatalf("clean: %v %v", err, rep)
+	}
+	return rep
+}
+
+func goCacheRemoved(rep *CleanReport, dir string) (n int64) {
+	for _, x := range rep.Removed {
+		if x.Kind == cleanGoCache && x.Path == dir {
+			n += x.Bytes
+		}
+	}
+	return n
+}
+
+func TestCleanGoCacheAgeTrim(t *testing.T) {
 	f := newCleanFix(t)
-	dir := zzGoCache(t, f.r, 13<<30)
+	dir, ents := zzTrimCache(t, f.r)
+	rep := f.cleanDryAt(t, false, zzCacheNow)
+	if exists(ents[0]) || exists(ents[1]) {
+		t.Errorf("the two oldest entries stay: %v", ents[:2])
+	}
+	for _, p := range []string{ents[2], ents[3], filepath.Join(dir, "README"), filepath.Join(dir, "trim.txt")} {
+		if !exists(p) {
+			t.Errorf("%s was removed", p)
+		}
+	}
+	if got := goCacheRemoved(rep, dir); got != 6<<30 {
+		t.Errorf("removed %d bytes, want %d", got, int64(6<<30))
+	}
+	if size := dirSize(dir); size > 12<<30*8/10 {
+		t.Errorf("cache is %d bytes after trim, over 80 percent of the cap", size)
+	}
+	if slices.ContainsFunc(rep.Kept, func(x CleanItem) bool { return x.Path == dir }) {
+		t.Errorf("a cache under the cap has a keep line: %+v", rep.Kept)
+	}
+	// under the cap now: nothing more goes, though c3 is old
+	if rep := f.cleanDryAt(t, false, zzCacheNow); goCacheRemoved(rep, dir) != 0 || !exists(ents[2]) {
+		t.Errorf("a cache under the cap was trimmed: %+v", rep.Removed)
+	}
+}
+
+func TestCleanGoCacheTrimWhileGateRuns(t *testing.T) {
+	f := newCleanFix(t)
+	dir := filepath.Join(f.r.Env.UserHome, ".cache", "hivemill", "go", "build")
+	zzWrite(t, filepath.Join(dir, "trim.txt"), "0")
+	old := []string{zzCacheEntry(t, dir, "0a-d", 1<<30, 48*time.Hour), zzCacheEntry(t, dir, "0b-d", 1<<30, 25*time.Hour)}
+	fresh := []string{zzCacheEntry(t, dir, "1c-d", 7<<30, 23*time.Hour), zzCacheEntry(t, dir, "2d-d", 7<<30, time.Minute)}
 	var cleaned []string
 	sh := f.r.Tools.Sh
 	f.r.Tools.Sh = func(d string, timeout time.Duration, env []string, argv ...string) (int, string) {
@@ -176,35 +253,48 @@ func TestCleanGoCacheCapSkipsWhileGateRuns(t *testing.T) {
 		}
 		return sh(d, timeout, env, argv...)
 	}
-	if err := f.s.PutRun(&Run{Task: "T-0009", Goal: "G-001", State: Gated, HookStarted: "2026-01-01T00:00:00Z"}); err != nil {
-		t.Fatal(err)
-	}
-	lock := f.r.lock("T-0009", false)
-	if lock == nil {
-		t.Fatal("no lock")
-	}
 	release := f.r.holdGate(&Run{Task: "T-0001"}) // a manual gate or a proof rerun holds no task lock
-	if rep := f.clean(t, false); len(cleaned) != 0 || !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
-		return x.Path == dir && strings.Contains(x.Reason, "a gate or a proof rerun runs")
+	defer release()
+	rep := f.cleanDryAt(t, false, zzCacheNow)
+	if len(cleaned) != 0 {
+		t.Fatalf("go clean -cache ran for %v", cleaned)
+	}
+	for _, p := range old {
+		if exists(p) {
+			t.Errorf("old entry %s stays while a gate runs", p)
+		}
+	}
+	for _, p := range fresh {
+		if !exists(p) {
+			t.Errorf("entry %s used in the last 24 hours was removed", p)
+		}
+	}
+	if got := goCacheRemoved(rep, dir); got != 2<<30 {
+		t.Errorf("removed %d bytes, want %d", got, int64(2<<30))
+	}
+	want := "over 12 GB after trim, 14.0 GB used in the last 24 hours"
+	if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
+		return x.Path == dir && strings.Contains(x.Reason, want) && strings.Contains(x.Reason, "a gate or a proof rerun runs")
 	}) {
-		t.Fatalf("while a rerun runs: cleaned %v, kept %+v", cleaned, rep.Kept)
+		t.Fatalf("kept %+v, want %q", rep.Kept, want)
 	}
-	release()
-	rep := f.clean(t, false)
-	if len(cleaned) != 0 || !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
-		return x.Path == dir && strings.Contains(x.Reason, "the gate of T-0009 runs")
-	}) {
-		t.Fatalf("while the gate runs: cleaned %v, kept %+v", cleaned, rep.Kept)
+}
+
+func TestCleanGoCacheTrimDryRun(t *testing.T) {
+	f := newCleanFix(t)
+	dir, ents := zzTrimCache(t, f.r)
+	before := dirSize(dir)
+	rep := f.cleanDryAt(t, true, zzCacheNow)
+	if got := goCacheRemoved(rep, dir); got != 6<<30 {
+		t.Errorf("dry run reports %d bytes, want %d", got, int64(6<<30))
 	}
-	lock.Close() // a killed hook leaves HookStarted, not the lock
-	f.clean(t, false)
-	if len(cleaned) != 1 || cleaned[0] != "GOCACHE="+dir {
-		t.Fatalf("go clean ran for %v, want %s", cleaned, dir)
+	for _, p := range ents {
+		if !exists(p) {
+			t.Errorf("dry run removed %s", p)
+		}
 	}
-	zzGoCache(t, f.r, 11<<30)
-	f.clean(t, false)
-	if len(cleaned) != 1 {
-		t.Fatal("a cache below the cap was emptied")
+	if after := dirSize(dir); after != before {
+		t.Errorf("dry run changed the cache from %d to %d bytes", before, after)
 	}
 }
 
@@ -801,5 +891,27 @@ func TestCleanTmpPreservesGitWorkAndCancelledScan(t *testing.T) {
 	}
 	if !tmpTreeProtected(context.Background(), filepath.Join(t.TempDir(), "missing"), time.Now()) {
 		t.Fatal("unreadable tree allowed cleanup")
+	}
+}
+
+func TestCleanGoCacheTrimKeepsAnUnremovableEntry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes entries of a read-only directory")
+	}
+	f := newCleanFix(t)
+	dir, ents := zzTrimCache(t, f.r)
+	sub := filepath.Dir(ents[0])
+	if err := os.Chmod(sub, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+	rep := f.cleanDryAt(t, false, zzCacheNow) // fails on any entry of rep.Errors
+	if !exists(ents[0]) || exists(ents[1]) || exists(ents[2]) {
+		t.Errorf("want only the unremovable oldest entry left of the old ones: %v", ents[:3])
+	}
+	if !slices.ContainsFunc(rep.Kept, func(x CleanItem) bool {
+		return x.Path == dir && strings.Contains(x.Reason, "an entry cannot be removed")
+	}) {
+		t.Errorf("no keep line for the unremovable entry: %+v", rep.Kept)
 	}
 }

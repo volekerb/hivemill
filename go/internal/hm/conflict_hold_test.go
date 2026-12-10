@@ -76,7 +76,8 @@ func TestOtherT3LimitsStillHoldForOwner(t *testing.T) {
 		ci        string
 		want      []string
 	}{
-		{"red CI", t3Clean, "", "FAILURE", []string{"e) CI is not all green (red)"}},
+		{"red CI and another limit", map[string]string{"go/internal/hm/merguard.go": "package hm\n"}, "", "FAILURE",
+			[]string{"e) CI is not all green (red)", "f) go/internal/hm/merguard.go"}},
 		{"red CI and a conflict", t3Clean, "CONFLICTING", "FAILURE", []string{"e) CI is not all green (red)", conflict}},
 		{"deny removal", deny, "", "SUCCESS", []string{"a) roles/settings/zz.json.in: removes or edits deny entry"}},
 		{"deny removal and a conflict", deny, "CONFLICTING", "SUCCESS", []string{"a) roles/settings/zz.json.in: removes or edits deny entry", conflict}},
