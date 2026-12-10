@@ -1325,9 +1325,9 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 // timeout) and calls the retries exhausted only when the job used its re-queue.
 func (r *Runner) automaticRuns(x *Run, head string) string {
 	runs, spent := 1, false
-	if j := r.localJobOf(x.Task, head); j != nil {
-		runs += j.Restarts + j.Timeouts + j.InfraRetries
-		spent = j.Restarts > 0 || j.Timeouts > 0 || j.InfraRetries > 0
+	if j := r.localJobOf(x.Task, head, true); j != nil {
+		runs += j.Timeouts + j.InfraRetries
+		spent = j.Timeouts > 0 || j.InfraRetries > 0
 	}
 	text := fmt.Sprintf("The gate ran this head %d time(s) automatically.", runs)
 	if spent {

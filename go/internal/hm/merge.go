@@ -1458,8 +1458,17 @@ func runnableProof(proof string) bool {
 	if len(f) == 0 {
 		return false
 	}
+	proseWord := regexp.MustCompile(`^[A-Za-z][A-Za-z'.,;:-]*$`)
+	prose := len(f) >= 3
+	for _, w := range f {
+		prose = prose && proseWord.MatchString(w) && !strings.HasPrefix(w, "-")
+	}
+	if prose { // plain words only: no flag, path, operator or quoting, so it is a sentence, not a command
+		return false
+	}
 	w := f[0]
-	if strings.ContainsAny(w, "/=$~(){!") || w == "[" || w == "[[" {
+	if strings.HasPrefix(w, "/") || strings.HasPrefix(w, "./") || strings.HasPrefix(w, "~") || strings.HasPrefix(w, "$") ||
+		regexp.MustCompile(`^[A-Za-z_]\w*=`).MatchString(w) {
 		return true
 	}
 	return exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil

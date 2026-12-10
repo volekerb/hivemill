@@ -146,12 +146,12 @@ func (r *Runner) ciOverdue(run *Run, now time.Time) {
 }
 
 // localJobOf is the local CI job of a task's head, nil when it has none.
-func (r *Runner) localJobOf(task, head string) *ciJob {
+func (r *Runner) localJobOf(task, head string, dead ...bool) *ciJob {
 	if head == "" {
 		return nil
 	}
 	for _, j := range r.ciJobs() {
-		if j.Task == task && j.Head == head && j.Main == "" && !j.Dropped && j.Failed == "" {
+		if j.Task == task && j.Head == head && j.Main == "" && (len(dead) > 0 || (!j.Dropped && j.Failed == "")) {
 			return j
 		}
 	}
