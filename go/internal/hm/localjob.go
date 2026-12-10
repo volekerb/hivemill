@@ -254,7 +254,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 	case j.Machine != "":
 		rcFile := path.Join(j.RDir, "rc")
 		script := fmt.Sprintf("mkdir -p %[1]s && rm -f %[2]s && cd %[3]s || exit 1\n", shlex.Quote(j.RDir), shlex.Quote(rcFile),
-			shlex.Quote(j.Checkout)) + remoteCleanEnv + "export " + gateTimeoutValue(time.Duration(j.LimitS)*time.Second) + ";\nnohup $(command -v setsid) bash -c " +
+			shlex.Quote(j.Checkout)) + remoteCleanEnv + "export GATE_REPORT_DIR=" + shlex.Quote(path.Join(j.RDir, "reports")) + " " + gateTimeoutValue(time.Duration(j.LimitS)*time.Second) + ";\nnohup $(command -v setsid) bash -c " +
 			quoteAll([]string{ciWrapper, "hivemill-localci", j.Cmd, rcFile}) + " >" + shlex.Quote(path.Join(j.RDir, "log")) +
 			" 2>&1 </dev/null &\necho $! >" + shlex.Quote(path.Join(j.RDir, "pid")) + "\necho $!"
 		rc, out, errs := p.rsh("", 60*time.Second, script)
@@ -277,7 +277,7 @@ func (r *Runner) startCIJob(j *ciJob) error {
 				env = r.markEnv(run, env)
 			}
 		}
-		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second),
+		pid, err := r.Tools.Detach(j.Checkout, filepath.Join(j.Dir, "gate-cmd.log"), filepath.Join(j.Dir, "lock"), append(gateTimeoutEnv(env, time.Duration(j.LimitS)*time.Second), "GATE_REPORT_DIR="+filepath.Join(j.Dir, "reports")),
 			"bash", "-c", ciWrapper, "hivemill-localci", j.Cmd, result)
 		if err != nil {
 			return fail("%v", err)

@@ -2,11 +2,13 @@ package hm
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var headD = strings.Repeat("d", 40)
@@ -414,5 +416,141 @@ func TestMainCIKeepsFailingStepOutputScrubbed(t *testing.T) {
 	}
 	if f.gateDir != "" {
 		t.Fatal("worktree still there")
+	}
+}
+
+// preUpgradeState turns the saved main CI state of www into what the version before Tested wrote: no Tested, Green at
+// green, the other fields as they were.
+func preUpgradeState(t *testing.T, f *localCIFake, green string) {
+	t.Helper()
+	file := filepath.Join(f.r.mainCIDir(), "www.json")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	delete(raw, "Tested")
+	raw["Green"] = green
+	if b, err = json.Marshal(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := f.r.readMainCI("www"); err != nil || m.Tested != "" || m.Green != green {
+		t.Fatalf("state %+v %v", m, err)
+	}
+}
+
+// redMainAt: main of www failed at headC and the job is adopted; the state is then rewritten as pre-upgrade state.
+func redMainAt(t *testing.T, green string) *localCIFake {
+	f := newLocalCIFake(t, "none", "make test")
+	recheckBoss(f, t)
+	f.gateRC = 2
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if f.redSHA() != headC || len(f.r.ciJobs()) != 0 {
+		t.Fatal("main not red")
+	}
+	preUpgradeState(t, f, green)
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if args[0] == "merge-base" && args[len(args)-2] == headC && args[len(args)-1] == headA {
+			return 1, "", "" // headC does not contain headA's successor: headA is the older head
+		}
+		return git(dir, args...)
+	}
+	return f
+}
+
+func TestMainCIRecheckPreUpgradeRedState(t *testing.T) {
+	f := redMainAt(t, headA)
+	f.gateRC = 0
+	head, err := f.r.MainCIRecheck("www", "intermittent", false)
+	if err != nil || head != headC {
+		t.Fatalf("recheck: %q %v", head, err)
+	}
+	if got := f.mainJobs(); len(got) != 1 || !strings.HasPrefix(got[0], headC[:1]+" ") {
+		t.Fatalf("jobs %v", got)
+	}
+	f.r.sweepLocalCI()
+	if f.redSHA() != "" {
+		t.Fatal("main still red after the green recheck")
+	}
+}
+
+func TestMainCIRecheckFailsClosedOnUnknownState(t *testing.T) {
+	refused := func(t *testing.T, f *localCIFake, want string) {
+		t.Helper()
+		_, err := f.r.MainCIRecheck("www", "r", false)
+		if err == nil || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want a refusal with %q: %v", want, err)
+		}
+		if len(f.r.ciJobs()) != 0 {
+			t.Fatal("a job was queued")
+		}
+		if m, _ := f.r.readMainCI("www"); len(m.Rechecks) != 0 || m.Want {
+			t.Fatalf("state changed: %+v", m)
+		}
+	}
+	t.Run("no failure and no green", func(t *testing.T) {
+		f := redMainAt(t, "")
+		if err := f.s.SetRedMain("zz-test/www", nil); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "unknown")
+	})
+	t.Run("failure at another head", func(t *testing.T) {
+		f := redMainAt(t, headA)
+		if err := f.s.SetRedMain("zz-test/www", map[string]any{"by": mainCIBy, "sha": headD, "run": "x",
+			"main_failures": map[string]any{"www": headD}}); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "last tested at")
+	})
+	t.Run("red-main record unreadable", func(t *testing.T) {
+		f := redMainAt(t, headA)
+		if _, err := f.s.db.Exec(`UPDATE config SET value='{not json' WHERE key='red_main:zz-test/www'`); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "cannot be read")
+	})
+}
+
+func TestMainCIKeepsFullStepLogNotSummary(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	const key = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, d time.Duration, env []string, a ...string) (int, string) {
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "GATE_REPORT_DIR="); ok { // what the gate script leaves from the run directory
+				_ = os.MkdirAll(v, 0o700)
+				steps := "===== step go-test =====\n" + strings.Repeat("x", failingOutputMax) + "\n--- FAIL: TestOnlyInStepLog (0.01s)\ntoken " + key + "\n"
+				_ = os.WriteFile(filepath.Join(v, stepLogsName), []byte(steps), 0o600)
+			}
+		}
+		return sh(dir, d, env, a...)
+	}
+	f.gateOut = "===== go-test: exit 1, 90 s =====\nFAIL\tfactory/go/internal/hm\t1.2s\n" // the summary names no test
+	f.gateRC = 1
+	f.mergeRun("8", headC)
+	j := theJob(t, f.r, "main-www")
+	dir := j.Dir
+	f.r.sweepLocalCI()
+	b, err := os.ReadFile(filepath.Join(dir, "failing-output.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "--- FAIL: TestOnlyInStepLog") || strings.Contains(string(b), key) || len(b) > failingOutputMax+200 {
+		t.Fatalf("kept %d bytes, key present %v", len(b), strings.Contains(string(b), key))
+	}
+	if f.gateDir != "" || len(f.r.ciJobs()) != 0 {
+		t.Fatal("worktree or job still there")
+	}
+	if g, _ := os.ReadFile(filepath.Join(dir, "gate-cmd.log")); strings.Contains(string(g), "TestOnlyInStepLog") {
+		t.Fatal("the name is in the summary: the test proves nothing")
 	}
 }

@@ -216,6 +216,7 @@ step() {
   "$@" >"$run/logs/$name.log" 2>&1 &
   wait "$!" || r=$?
   RC[$name]=$r; SECS[$name]=$((SECONDS - s)); order+=("$name")
+  echo "$r" >"$run/logs/$name.rc"  # remote_gate.sh reads the failing steps' logs back by these (T-2442)
   show "$name"
 }
 echo "remote-gate-driver: $(hostname) cpus $ncpu, using $cores ($(taskset -cp $$ 2>&1 || :)), jobs $jobs" \

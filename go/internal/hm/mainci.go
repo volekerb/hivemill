@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -341,30 +340,74 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 // failingOutputMax bounds the output kept of a failing main job: its last bytes, where a failure shows.
 const failingOutputMax = 256 << 10
 
-// keepFailingOutput saves the full output of a failed main job, bounded and scrubbed, as failing-output.log in the job
-// directory: the checkout and its step files go with the job, the failing test's name must not.
+// stepLogsName is the file in a job's reports directory (GATE_REPORT_DIR) where the gate script leaves the full logs of
+// its failing steps (ci/remote_gate.sh); gate-cmd.log holds only the step summaries.
+const stepLogsName = "failing-steps.log"
+
+// keepFailingOutput saves the full output of the failing steps of a failed main job, bounded and scrubbed, as
+// failing-output.log in the job directory: the checkout and the run directory go with the job, the failing test's name must
+// not. Without step logs the gate-cmd.log summary is kept and says so.
 func (r *Runner) keepFailingOutput(j *ciJob) {
-	var b []byte
-	var err error
-	if j.Machine == "" {
-		b, err = os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
-	} else {
-		b, err = r.jobPlace(j, nil).read(path.Join(j.RDir, "log"))
+	read := func(local, remote string) ([]byte, error) {
+		if j.Machine == "" {
+			return os.ReadFile(filepath.Join(j.Dir, local))
+		}
+		return r.jobPlace(j, nil).read(path.Join(j.RDir, remote))
 	}
+	b, err := read(filepath.Join("reports", stepLogsName), path.Join("reports", stepLogsName))
+	note := ""
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			r.printf("main CI %s: failing output: %v\n", j.Task, err)
+			r.printf("main CI %s: failing step logs: %v\n", j.Task, err)
 		}
-		return
+		note = "[no step logs were left by the gate: only its summary follows]\n"
+		if b, err = read("gate-cmd.log", "log"); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				r.printf("main CI %s: failing output: %v\n", j.Task, err)
+			}
+			return
+		}
 	}
 	text := ScrubSecrets(string(b)) // whole, before the cut: a cut must not split a key block
 	if len(text) > failingOutputMax {
 		text = fmt.Sprintf("[%d bytes cut from the start]\n", len(text)-failingOutputMax) + text[len(text)-failingOutputMax:]
 	}
 	_ = os.MkdirAll(j.Dir, 0o700)
-	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), text, 0o600); err != nil {
+	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), note+text, 0o600); err != nil {
 		r.printf("main CI %s: failing output: %v\n", j.Task, err)
 	}
+}
+
+// testedMainHead is the main head the project's last main job finished on. State written before Tested existed has no
+// such field: the recorded main failure of the project (the red-main record) is then the authority, and only when none is
+// recorded the last green head. Anything unknown or ambiguous is an error: nothing is queued on a guess.
+func (r *Runner) testedMainHead(m *mainCI) (string, error) {
+	if m.Tested != "" {
+		return m.Tested, nil
+	}
+	st, red := r.Store.RedMain(m.Slug)
+	if red {
+		if st["run"] == "?" && len(st) == 1 {
+			return "", fmt.Errorf("the red-main record of %s cannot be read: the last tested head of %s is unknown", m.Slug, m.Project)
+		}
+		if raw, has := st["main_failures"]; has {
+			failures, ok := raw.(map[string]any)
+			if !ok {
+				return "", fmt.Errorf("the red-main record of %s has unreadable main failures: the last tested head of %s is unknown", m.Slug, m.Project)
+			}
+			if v, has := failures[m.Project]; has {
+				sha, _ := v.(string)
+				if sha == "" {
+					return "", fmt.Errorf("the recorded main failure of %s names no head", m.Project)
+				}
+				return sha, nil
+			}
+		}
+	}
+	if m.Green == "" {
+		return "", fmt.Errorf("no failure and no green head are recorded for %s: its last tested head is unknown", m.Project)
+	}
+	return m.Green, nil
 }
 
 // MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. The
@@ -413,7 +456,11 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 	if head = strings.TrimSpace(head); rc != 0 || head == "" {
 		return "", fmt.Errorf("cannot read origin/%s: %s", m.Base, firstLine(errs))
 	}
-	if tested := cmp.Or(m.Tested, m.Green); tested != head {
+	tested, err := r.testedMainHead(m)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrRefused, err)
+	}
+	if tested != head {
 		return "", fmt.Errorf("%w: main of %s is at %.12s, last tested at %q: a changed or untested head queues by itself after a merge", ErrRefused, project, head, tested)
 	}
 	if prior, done := m.Rechecks[head]; done && !again {
