@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- A coder's not-run note that quotes a criterion's own proof, such as one the session guard denies it, no longer holds the run when the gate reran that proof green on the same head.
 - After the runner refreshes a judged run itself, it re-runs the project's required checks on the refreshed head (only when that head merely merges the base in) instead of holding the run for the owner over missing records; a failing re-run still holds.
 - A judge that gives no valid verdict (malformed output twice in one session) is replaced by a fresh judge on the same head once, without a REJECT round; only a second invalid verdict at that head fails the task. Before, one malformed judge output failed work whose gate and CI had passed.
 - An owner or boss approval of a held run now carries over a refresh that only merged main when main also changed a file the PR touches: the own-diff compare ignores blob ids and hunk positions, which only name main's side, and still keeps every added, removed and context line. Before, such refreshes asked again each time until the refresh limit handed the PR to the owner.
