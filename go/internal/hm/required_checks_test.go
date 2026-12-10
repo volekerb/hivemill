@@ -439,7 +439,9 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 	}
 }
 
-func TestResumeForGateNamesGateRerunWording(t *testing.T) { TestMissingRequiredMergeCheckResumesOrdinaryRun(t) }
+func TestResumeForGateNamesGateRerunWording(t *testing.T) {
+	TestMissingRequiredMergeCheckResumesOrdinaryRun(t)
+}
 
 func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
 	f := gatedOn(t, Merging)
