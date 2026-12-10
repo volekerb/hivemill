@@ -154,7 +154,7 @@ func (r *Runner) SelfBuild(now time.Time) BuildState {
 		b.Err = "this hivemill is a modified build"
 	}
 	b.Commit = installedCommit(rec, has, v)
-	if _, _, err := r.suSource(); errors.Is(err, errSuNoSource) {
+	if _, _, err := r.suSource(); v != versionModified && errors.Is(err, errSuNoSource) {
 		b.Behind, b.NoSource = -1, true
 		b.Err = suNoSourceLine(strings.TrimPrefix(err.Error(), errSuNoSource.Error()+": "))
 		return b
