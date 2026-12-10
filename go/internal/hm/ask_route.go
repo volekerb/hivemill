@@ -17,10 +17,10 @@ const (
 // OwnerList is the one list of what only the owner decides (owner 2026-12-10). A question addressed to the owner names
 // its item (Ask.OwnerItem, 1-based); every role file and message refers to this list instead of keeping its own.
 var OwnerList = [...]string{
-	"approving a goal's design or technical design",
+	"approving a goal's design or technical design, and a product or architecture choice the approved design does not settle",
 	"removing or loosening a protection: a deny rule or hook entry, an existing guard test case, a workflow job or check, merge rights, the worker-guard hook script (the hard limits a-d of the merge guard)",
-	"a public release, a new recurring cost, credentials or accounts",
-	"the weekly budget envelope and the usage hard stop (never lifted by an agent)",
+	"a public release, a new recurring cost, credentials or accounts, a new external service, third-party code or skills, an irreversible or destructive action on the owner's machines, accounts or data, and a change to how the owner works",
+	"the weekly budget envelope and the usage hard stop (never lifted by an agent), and resuming a halted or paused factory",
 	"the config keys the code reserves for the owner (bossReservedCfg and the owner-reserved project settings)",
 }
 
@@ -99,7 +99,7 @@ func actionOwnerItem(act []string) int {
 	}
 	switch act[0] {
 	case "merge", "project":
-		return 2 // a hold only the owner settles; project gate and project checks that remove or replace a check
+		return 2 // a hold only the owner settles; project gate and project checks that remove or replace a check (project review is no proposal)
 	case "config":
 		return 5
 	case "resume":

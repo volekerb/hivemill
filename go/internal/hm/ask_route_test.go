@@ -187,3 +187,14 @@ func TestRolesCarryOwnerList(t *testing.T) {
 		t.Error("planner.md lacks the keep-draft rule for a project with a review command")
 	}
 }
+
+// A question to the boss or the planner is worded by addressee, not as the owner's.
+func TestHeldAskWordedByAddressee(t *testing.T) {
+	for hold, want := range map[string]string{"judge HOLD": "is held for the boss: ", "T3 hard limits: a) deny rule removed": "is held for you: "} {
+		r, s, run := heldFor(t, hold, nil)
+		r.fileHeldAsk(s, run, run.MergeHold)
+		if q := openAskOf(t, s).Question; !strings.Contains(q, want) {
+			t.Errorf("%q: %q lacks %q", hold, q, want)
+		}
+	}
+}

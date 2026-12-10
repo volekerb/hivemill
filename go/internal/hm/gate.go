@@ -1319,7 +1319,7 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string, keptJudge ...bool) {
 	if len(keptJudge) > 0 && keptJudge[0] {
 		tail = "The judge's MERGE verdict of the run's head stands; the hold is about the worker's report."
 	}
-	q := fmt.Sprintf("%s is held for you: %s. %s. %s", x.Task, why, pr, tail)
+	q := fmt.Sprintf("%s is held for the boss: %s. %s. %s", x.Task, why, pr, tail)
 	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner", To: AskToBoss})
 	switch {
 	case err != nil:

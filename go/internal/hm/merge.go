@@ -1219,7 +1219,12 @@ func sameHold(a Ask, hold, prURL string) bool {
 		return false
 	}
 	// only a question that shows the hold whole: a cut one (holdLimits, syncHeldAsks) hides what changed past the cut
-	return strings.HasPrefix(a.Question, a.Task+" is held for you: "+hold+". PR "+or(prURL, "-")+". Merge it by hand")
+	for _, who := range []string{"you", "the boss", "the planner"} { // fileHeldAsk words it by addressee
+		if strings.HasPrefix(a.Question, a.Task+" is held for "+who+": "+hold+". PR "+or(prURL, "-")+". Merge it by hand") {
+			return true
+		}
+	}
+	return false
 }
 
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold

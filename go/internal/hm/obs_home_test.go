@@ -214,7 +214,7 @@ func TestHomeApproveHeldRunMergesOnTheNextPass(t *testing.T) {
 	sess, form := homeSignIn(c)
 	body := homeGet(c, "/", formCookie(form)).Body.String()
 	for _, want := range []string{`<form method="post" action="/act/approve"`, `<input type="hidden" name="task" value="T-0001"><input type="hidden" name="hold_ask" value="1"><input type="hidden" name="head" value="` + landHead + `"><input type="hidden" name="round" value="1"><button type="submit" class="primary">Approve merge</button>`,
-		`<form method="post" action="/act/hold"`, `Answer with what to change`, "T-0001 is held for you: judge HOLD."} {
+		`<form method="post" action="/act/hold"`, `Answer with what to change`, "T-0001 is held for the boss: judge HOLD."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held row lacks %q", want)
 		}
