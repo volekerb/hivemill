@@ -337,9 +337,9 @@ func cmdProofs(args []string, stdout, stderr io.Writer) int {
 	return run.Run()
 }
 
-// cmdPR is `hivemill pr create --title TITLE --body - | pr ready` for a task session.
+// cmdPR is `hivemill pr create --title TITLE --body - | pr body --body - | pr ready` for a task session.
 func cmdPR(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	usage := "usage: hivemill pr create --title 'T-1234: what the change does' --body - (body on stdin) | pr ready"
+	usage := "usage: hivemill pr create --title 'T-1234: what the change does' --body - (body on stdin) | pr body --body - (replace the body of your open PR) | pr ready"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -359,6 +359,18 @@ func cmdPR(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Write
 			return fail(stderr, err)
 		}
 		title, body = *t, string(raw)
+	case "body": // the body of the own open PR only: no title, no PR number
+		fs := newFlags("pr body", stderr)
+		b := fs.String("body", "", "`-`: read the new body from stdin")
+		if fs.Parse(args[1:]) != nil || fs.NArg() > 0 || *b != "-" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		raw, err := io.ReadAll(stdin)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		body = string(raw)
 	case "ready":
 		if len(args) > 1 {
 			fmt.Fprintln(stderr, "`hivemill pr ready` takes no arguments: it targets the PR of your own branch")
