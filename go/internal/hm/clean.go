@@ -278,9 +278,13 @@ func (r *Runner) CleanDue(now time.Time) bool {
 
 // keepClean runs the daemon's clean beside the passes: removing many worktrees must not stall the pass loop.
 func (r *Runner) keepClean(ctx context.Context) {
-	_ = r.Store.SetMeta(cleanStartMeta, strconv.FormatInt(time.Now().Unix(), 10))
-	for {
-		if now := time.Now(); r.CleanDue(now) {
+	for first := true; ; first = false {
+		now := time.Now()
+		if v := strings.TrimSpace(r.Store.Cfg("clean_every_min")); first || v == "off" || v == "0" {
+			// the never-cleaned clock runs from the daemon start, or from when clean was switched on
+			_ = r.Store.SetMeta(cleanStartMeta, strconv.FormatInt(now.Unix(), 10))
+		}
+		if r.CleanDue(now) {
 			if _, err := r.Clean(ctx, false, now); err != nil && !errors.Is(err, ErrRefused) && ctx.Err() == nil {
 				r.printf("clean: %v\n", err)
 			}
@@ -2549,7 +2553,8 @@ func (r *Runner) recordCleanRun(machine string, now time.Time, err error) {
 }
 
 // cleanCheck is the health warning for machines whose clean has not succeeded for cleanStaleN intervals. A machine
-// that was never recorded counts from the first recorded try; none is checked while clean_every_min is off.
+// with a first failed try counts from that try, one with no record at all from the daemon start (or from when clean was
+// switched on); none is checked while clean_every_min is off.
 func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
 	if v := strings.TrimSpace(r.Store.Cfg("clean_every_min")); v == "off" || v == "0" {
 		return nil
@@ -2592,7 +2597,7 @@ func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
 		for _, m := range known {
 			if _, ok := runs[m]; !ok && !slices.Contains(stale, m) {
 				stale = append(stale, m)
-				lines = append(lines, fmt.Sprintf("  %s: never cleaned (no clean recorded since the daemon started)", m))
+				lines = append(lines, fmt.Sprintf("  %s: never cleaned (no clean recorded)", m))
 			}
 		}
 	}
