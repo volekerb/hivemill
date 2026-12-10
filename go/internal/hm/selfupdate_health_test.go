@@ -147,6 +147,9 @@ func TestHealthBuildBehind(t *testing.T) {
 	if b := f.r.SelfBuild(now); !b.Dev() || b.HasRecord || !strings.Contains(b.Line(), "dev build") {
 		t.Errorf("dev build: %+v", b)
 	}
+	if l := f.r.PeerBuild("P", "\x1b]0;x\x07\nproblem: x", now).Line(); strings.ContainsAny(l, "\x1b\x07\n") {
+		t.Errorf("peer version not cleaned: %q", l)
+	}
 	if versionCommit("hivemill dev (git 0123456789ab) modified") != "" || versionCommit("hivemill dev (git 0123456789ab)") != "0123456789ab" {
 		t.Error("versionCommit: a modified build must not count as its commit")
 	}
@@ -231,6 +234,30 @@ func TestBuildBehindAlert(t *testing.T) {
 			t.Fatalf("raise %d: sent %v, err %v, open %d", i, sent, err, open())
 		}
 	}
+	// main moves on: the runner is further behind, the alert is not sent again
+	f.missing[bbSelf] = append(f.missing[bbSelf], now.Unix())
+	if sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(10*time.Second))); err != nil || len(sent) != 0 || open() != 1 {
+		t.Fatalf("main moved: sent %v, err %v, open %d", sent, err, open())
+	}
+	// a machine past the limit, then ssh to it fails once: the alert holds it, is not closed and not sent again
+	f.machines(t)
+	delete(f.ssh, "w4")
+	if sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(11*time.Second))); err != nil || len(sent) != 1 || open() != 1 {
+		t.Fatalf("machine alert: sent %v, err %v, open %d", sent, err, open())
+	}
+	delete(f.ssh, "w1")
+	a = buildAlert(f.r.OwnerChecks(now.Add(12 * time.Second)))
+	if a == nil || !strings.Contains(a.Text, "machine Studio at "+bbW1[:12]+": cannot be read now (ssh w1: exit 255") {
+		t.Fatalf("blip: %+v", a)
+	}
+	if sent, err := f.r.RaiseOwnerAlerts(now, []OwnerAlert{*a}); err != nil || len(sent) != 0 || open() != 1 {
+		t.Fatalf("blip raise: sent %v, err %v, open %d", sent, err, open())
+	}
+	// w4 was never in the alert: its ssh failure adds nothing
+	if strings.Contains(a.Text, "w4") {
+		t.Errorf("w4 held without having been alerted:\n%s", a.Text)
+	}
+	_ = f.s.SetCfg("session_machines", "")
 	_ = f.s.SetCfg("update_behind_max", "0")
 	if _, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(6*time.Second))); err != nil || open() != 0 {
 		t.Fatalf("cleared: err %v, open %d", err, open())

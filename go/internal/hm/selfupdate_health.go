@@ -29,6 +29,7 @@ type BuildState struct {
 	Behind    int    // main commits not installed; -1 = unknown
 	Oldest    time.Duration
 	Err       string // why Behind is unknown
+	Down      bool   // a peer that did not answer: kept for the alert, not printed
 }
 
 // Dev reports a build without a commit: reported, never alerted.
@@ -143,22 +144,38 @@ func (r *Runner) cloneMachines() []string {
 // MachineBuilds reads the build.json and `hivemill --version` of every clone-mode session machine over ssh.
 func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 	labels := MachineLabels(r.Store.Cfg("obs_machine_labels"))
+	machines := r.cloneMachines()
+	type read struct {
+		res string
+		err error
+	}
+	reads := make([]read, len(machines))
+	rec := path.Join("hivemill", "state", "hivemill", "build.json")
+	script := fmt.Sprintf(`cat "$HOME"/%s 2>/dev/null; echo; echo ---hivemill-version---; hivemill --version`, rec)
+	// One ssh round per machine, all at once: health is the dead-man check and must not wait machine after machine.
+	var wg sync.WaitGroup
+	for i, m := range machines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := r.rshOK(m, "", 15*time.Second, script)
+			reads[i] = read{res, err}
+		}()
+	}
+	wg.Wait()
 	var out []BuildState
-	for _, m := range r.cloneMachines() {
-		b := BuildState{Kind: "machine", Label: or(labels[m], m)}
-		rec := path.Join("hivemill", "state", "hivemill", "build.json")
-		script := fmt.Sprintf(`cat "$HOME"/%s 2>/dev/null; echo; echo ---hivemill-version---; hivemill --version`, rec)
-		res, err := r.rshOK(m, "", 30*time.Second, script)
-		if err != nil {
-			b.Err = err.Error()
+	for i, m := range machines {
+		b := BuildState{Kind: "machine", Label: oneLineText(or(labels[m], m), 80)}
+		if err := reads[i].err; err != nil {
+			b.Err = oneLineText(err.Error(), 200)
 			b.Behind = -1
 			out = append(out, b)
 			continue
 		}
-		js, ver, _ := strings.Cut(res, "---hivemill-version---")
+		js, ver, _ := strings.Cut(reads[i].res, "---hivemill-version---")
 		record, has := readBuildRecord(js)
 		b.HasRecord = has
-		b.Commit = installedCommit(record, has, versionCommit(ver))
+		b.Commit = oneLineText(installedCommit(record, has, versionCommit(ver)), 64)
 		r.fill(&b, now)
 		out = append(out, b)
 	}
@@ -185,7 +202,7 @@ func versionCommit(v string) string {
 
 // PeerBuild is a peer's build from the version its obs summary reports.
 func (r *Runner) PeerBuild(label, version string, now time.Time) BuildState {
-	b := BuildState{Kind: "peer", Label: label, Commit: strings.TrimSpace(version)}
+	b := BuildState{Kind: "peer", Label: label, Commit: oneLineText(version, 64)}
 	if b.Commit == "" {
 		b.Commit = "dev"
 	}
@@ -193,20 +210,27 @@ func (r *Runner) PeerBuild(label, version string, now time.Time) BuildState {
 	return b
 }
 
-// peerBuilds are the builds of the reachable obs_peers.
-func (r *Runner) peerBuilds(now time.Time) []BuildState {
+// peerRows fetches the obs_peers' summaries (network only, so it runs beside the machine reads).
+func (r *Runner) peerRows() []HubRow {
 	peers, err := ParsePeers(r.Store.Cfg("obs_peers"))
 	if err != nil || len(peers) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	return BuildHubPage(NewHub(peers).Factories(ctx, nil)).Rows
+}
+
+// peerBuilds are the builds of the obs_peers; one that did not answer is Down.
+func (r *Runner) peerBuilds(rows []HubRow, now time.Time) []BuildState {
 	var out []BuildState
-	for _, row := range BuildHubPage(NewHub(peers).Factories(ctx, nil)).Rows {
+	for _, row := range rows {
+		label := oneLineText(row.Label, 80)
 		if row.Error != "" || row.Summary == nil {
+			out = append(out, BuildState{Kind: "peer", Label: label, Behind: -1, Down: true, Err: "unreachable"})
 			continue
 		}
-		out = append(out, r.PeerBuild(oneLineText(row.Label, 80), row.Summary.Runner.Version, now))
+		out = append(out, r.PeerBuild(label, row.Summary.Runner.Version, now))
 	}
 	return out
 }
@@ -255,8 +279,10 @@ func (r *Runner) BuildStates(now time.Time) []BuildState {
 	if buildMemo.r == r && buildMemo.now.Equal(now) {
 		return buildMemo.states
 	}
+	rows := make(chan []HubRow, 1)
+	go func() { rows <- r.peerRows() }()
 	all := append([]BuildState{r.SelfBuild(now)}, r.MachineBuilds(now)...)
-	all = append(all, r.peerBuilds(now)...)
+	all = append(all, r.peerBuilds(<-rows, now)...)
 	buildMemo.r, buildMemo.now, buildMemo.states = r, now, all
 	return all
 }
@@ -265,6 +291,9 @@ func (r *Runner) BuildStates(now time.Time) []BuildState {
 func (r *Runner) HealthBuildLines(now time.Time) []string {
 	var out []string
 	for _, b := range r.BuildStates(now) {
+		if b.Down {
+			continue
+		}
 		out = append(out, b.Line())
 	}
 	return out
@@ -299,10 +328,32 @@ func (r *Runner) behindLimit(b BuildState) string {
 
 // buildBehindCheck is the build_behind owner check over this runner, its clone-mode machines and reachable peers.
 func (r *Runner) buildBehindCheck(now time.Time) *OwnerAlert {
-	return r.buildBehindAlert(r.BuildStates(now))
+	return r.buildBehindAlert(r.BuildStates(now), r.openBuildRefs())
 }
 
-func (r *Runner) buildBehindAlert(all []BuildState) *OwnerAlert {
+const buildRefPrefix = "build behind main: "
+
+// openBuildRefs are the runners the open build_behind alert names, one "<kind> <label> at <commit>" each.
+func (r *Runner) openBuildRefs() []string {
+	s, err := r.sq()
+	if err != nil {
+		return nil
+	}
+	var ref string
+	if s.db.QueryRow(`SELECT ref FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL ORDER BY rowid DESC LIMIT 1`).Scan(&ref) != nil {
+		return nil
+	}
+	ref, ok := strings.CutPrefix(ref, buildRefPrefix)
+	if !ok || ref == "" {
+		return nil
+	}
+	return strings.Split(ref, "; ")
+}
+
+// buildBehindAlert names each runner past a limit. A runner the open alert names that cannot be read now (ssh failed,
+// peer down) stays in it as it was, so a short outage neither closes the alert nor sends it again. The ref holds no
+// count, so a runner falling further behind does not send it again either.
+func (r *Runner) buildBehindAlert(all []BuildState, open []string) *OwnerAlert {
 	var refs, lines, dev []string
 	for _, b := range all {
 		if b.Dev() {
@@ -311,11 +362,21 @@ func (r *Runner) buildBehindAlert(all []BuildState) *OwnerAlert {
 			}
 			continue
 		}
+		if b.Behind < 0 {
+			for _, o := range open {
+				if strings.HasPrefix(o, b.Kind+" "+b.Label+" at ") {
+					refs = append(refs, o)
+					lines = append(lines, fmt.Sprintf("  %s: cannot be read now (%s), last seen past the limit; %s", o, b.Err, buildStep(b)))
+					break
+				}
+			}
+			continue
+		}
 		why := r.behindLimit(b)
 		if why == "" {
 			continue
 		}
-		refs = append(refs, fmt.Sprintf("%s %s at %s: %d behind", b.Kind, b.Label, short(b.Commit), b.Behind))
+		refs = append(refs, fmt.Sprintf("%s %s at %s", b.Kind, b.Label, short(b.Commit)))
 		lines = append(lines, fmt.Sprintf("  %s %s at %s: %s; %s", b.Kind, b.Label, short(b.Commit), why, buildStep(b)))
 	}
 	if len(refs) == 0 {
@@ -325,5 +386,5 @@ func (r *Runner) buildBehindAlert(all []BuildState) *OwnerAlert {
 	if len(dev) > 0 {
 		text += "\n  dev build, not checked: " + strings.Join(dev, ", ")
 	}
-	return &OwnerAlert{Kind: "build_behind", Ref: truncate("build behind main: "+strings.Join(refs, "; "), 1500), Text: text}
+	return &OwnerAlert{Kind: "build_behind", Ref: truncate(buildRefPrefix+strings.Join(refs, "; "), 1500), Text: text}
 }
