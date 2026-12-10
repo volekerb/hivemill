@@ -23,7 +23,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 | T-1757 | G-063 | prcheck flaky-lint row | todo | OBSOLETE | Depends on T-1748 (obsolete) and stores into the old prcheck event | Cancel |
 | T-1763 | G-063 | Red-main baseline | blocked | OBSOLETE | Measures red main before a quarantine that does not exist; blocked on T-1760; main CI changed completely since the question was set | Cancel |
 | T-1764 | G-063 | Evidence review of T-1763 | todo | OBSOLETE | Reviews T-1763 | Cancel with T-1763 |
-| T-1765 | G-063 | flaky-lint false-positive review | todo | OBSOLETE | Needs 7 days of observe data from T-1757 | Cancel; re-file after T-1754 if it ships |
+| T-1765 | G-063 | flaky-lint false-positive review | todo | OBSOLETE | Needs 7 days of observe data from the T-1754 observe step | Cancel; re-file after T-1754 if it ships |
 | T-1766 | G-063 | Evidence review of T-1765 | todo | OBSOLETE | Reviews T-1765 | Cancel |
 | T-1767 | G-063 | Red-main after measurement | todo | OBSOLETE | Compares with the T-1763 baseline | Cancel |
 | T-1768 | G-063 | Evidence review of T-1767 | todo | OBSOLETE | Reviews T-1767 | Cancel |
@@ -52,7 +52,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 |---|---|---|---|---|---|---|
 | T-1863 | G-066 | hivemill-www reduced-motion gate | todo | OWNER | Repo hivemill-www, outside this repo; depends on T-1870, which edits a workflow the push token cannot push | Owner: should the site gates (Lighthouse, motion) still be built, and who pushes workflow files? |
 | T-1870 | G-066 | hivemill-www Lighthouse gate job | todo | OWNER | Workflow-only change | Same owner question as T-1863 |
-| T-1827 | G-070 | fast lane implementation | blocked | OWNER | PR 858 CLOSED; `git grep -iE 'fast.?lane' origin/main -- go roles docs` finds nothing; it was written for the old CLI | Same owner question as T-2124; cancel both if the answer is no |
+| T-1827 | G-070 | fast lane implementation | blocked | OWNER | PR 858 CLOSED; no fast-lane workflow exists on main (`git grep -iE 'fast[ -]lane' origin/main -- roles` finds nothing; the only `fastlane` hits are the unrelated Apple release tool); it was written for the old CLI | Same owner question as T-2124; cancel both if the answer is no |
 | T-2124 | G-070 | ship PR 858 | todo | OWNER | Same gap as T-1827 on main; Go port of an off-by-default lane | Owner: is a fast lane for docs and quick changes still wanted under the Option-B runner? If not, cancel and close G-070 |
 
 ## G-073 stall-proof runner (goal is done)
