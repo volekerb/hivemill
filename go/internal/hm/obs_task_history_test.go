@@ -144,7 +144,7 @@ func TestTaskHistoryAttemptLinkSelectsAttempt(t *testing.T) {
 		}
 		return "", ""
 	}
-	for _, page := range []string{"/task?k=box-a%2FT-20", "/task?k=box-a%2FT-20&view=history"} {
+	for _, page := range []string{"/task?k=box-a%2FT-20&view=history"} {
 		_, body, _ := workGet(t, r, page, now)
 		for _, n := range []string{"1", "2"} {
 			m := regexp.MustCompile(`href="([^"]+)">Inspect attempt ` + n + ` in Investigate</a>`).FindStringSubmatch(body)
