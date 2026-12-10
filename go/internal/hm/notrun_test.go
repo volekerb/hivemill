@@ -224,7 +224,10 @@ func TestNotRunPassBeforeSkipped(t *testing.T) {
 		}
 	}
 	admits := map[string]string{
-		"<details>\n2. TestX: skipped, needs network\n</details>": "criterion 2",
+		"Criterion 2 ok, proof 3 skipped: no network":                      "criterion 2",
+		"<details>\n2. TestA ok, TestB skipped: needs network\n</details>": "criterion 2",
+		"<details>\n2. TestX: pass, drafts skipped by design\n</details>":  "criterion 2",
+		"<details>\n2. TestX: skipped, needs network\n</details>":          "criterion 2",
 		"criterion 3 not run":                                               "criterion 3",
 		"1 pass; criterion 2 skipped (no network)":                          "criterion 2",
 		"pass for 1; criterion 2 skipped (no network)":                      "criterion 2",
