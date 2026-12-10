@@ -1288,7 +1288,7 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		// a T3 hard limit settles only on an approving word (ownerWordsApprove for the owner's): never offer lettered
 		// options, which the boss would record as owner words that cannot settle the hold. It keeps the opening
 		// sameHold matches, so an approval still carries over a main merge. Rules a-d are the owner's alone; the boss
-		// may settle rules e and f (owner 2026-12-09).
+		// may settle rules e, f and g (owner 2026-12-09, 2026-12-10).
 		who := "only you can settle a T3 hard limit of rules a-d (deny/hooks, guard tests, workflows, merge rights)"
 		if !ownerOnlyHold(x) {
 			who = "you or the boss can settle this T3 hard limit (it hits no deny/hooks, guard test, workflow or merge-rights rule)"

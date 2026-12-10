@@ -12,9 +12,9 @@ import (
 
 // The boss's own decisions (owner 2026-12-09: "these I want boss to be unblocked. i want to be informed about such but
 // not approve each such action"). Without the owner's words the boss may:
-//   - merge a held run (`hivemill merge T --reason WHY`): a tier hold, a refresh-limit hold and a T3 hard limit of rules e
-//     and f, never one of rules a-d (deny/ask/hooks, guard tests, workflows, merge rights and guard) and never over a
-//     judge HOLD;
+//   - merge a held run (`hivemill merge T --reason WHY`): a tier hold, a refresh-limit hold and a T3 hard limit of rules e,
+//     f and g (PR state, the t3_auto_merge default, guard code that touches no guard test case, deny rule or hook entry),
+//     never one of rules a-d (deny/ask/hooks, guard tests, workflows, merge rights) and never over a judge HOLD;
 //   - set task_budget_usd, or one task's budget, up to boss_budget_max_usd (lowering task_budget_usd is always allowed);
 //   - bring back a held run that `run stop` ended (`hivemill task retry T`), which the owner and the planner may too.
 //   - retry the gate of a run held on a gate infrastructure or baseline failure (`hivemill gate retry T --reason WHY`),
@@ -81,14 +81,17 @@ func t3LimitRules(hold string) (rules []string, ok bool) {
 }
 
 // t3OwnerOnly reports a T3 hard-limit hold only the owner settles: one of its limits is of rule a, b, c or d (or any
-// rule but e and f), or its rules cannot be read (fail closed).
+// rule but e, f and g), or its rules cannot be read (fail closed). Rules a-d are a removed or loosened protection (a
+// deny rule or hook entry, a guard test case, a workflow, merge rights); the boss settles e (PR state), f (the
+// t3_auto_merge default) and g (guard code that leaves every one of those untouched: a guard change that edits no
+// existing test case cannot silently loosen pinned behaviour, and one that does carries rule b as well).
 func t3OwnerOnly(hold string) bool {
 	rules, ok := t3LimitRules(hold)
 	if !ok {
 		return true
 	}
 	for _, x := range rules {
-		if x != "e" && x != "f" {
+		if x != "e" && x != "f" && x != "g" {
 			return true
 		}
 	}
@@ -96,7 +99,7 @@ func t3OwnerOnly(hold string) bool {
 }
 
 // mayApproveHold reports whether an approving answer by `by` settles run's hold: the owner's always; the planner's and
-// the boss's a judge HOLD and a tier hold; of a T3 hard limit, the boss's when it is not owner-only (rules e and f).
+// the boss's a judge HOLD and a tier hold; of a T3 hard limit, the boss's when it is not owner-only (rules e, f and g).
 func mayApproveHold(by string, run *Run) bool {
 	switch {
 	case by == "owner":

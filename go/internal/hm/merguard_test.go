@@ -240,9 +240,9 @@ func TestT3WorkflowSkipHeld(t *testing.T) {
 // a red CI alone goes back to the coder (T-2467); next to another limit it still holds the run for the owner
 func TestT3RedCIHeld(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
+	f := newT3(t, map[string]string{"go/internal/hm/config.go": t3DefaultEdit})
 	f.ci = "FAILURE"
-	f.held(t, "e) CI is not all green (red)", "f) go/internal/hm/merguard.go")
+	f.held(t, "e) CI is not all green (red)", "f) go/internal/hm/config.go")
 }
 
 func TestT3ConfigOff(t *testing.T) {
@@ -275,47 +275,109 @@ func TestT3ConfigReadErrorHeld(t *testing.T) {
 	}
 }
 
-func TestT3TierRulesJSONEditHeld(t *testing.T) {
-	t.Parallel()
-	f := newT3(t, map[string]string{"ci/tier_rules.json": "{}\n"})
-	f.held(t, "f) ci/tier_rules.json: changes the tier classification")
+// merged checks the outcome of a note: the run merges at once, no owner ask, and one merge.note event per wanted note.
+func (f *t3Fixture) merged(t *testing.T, want ...string) {
+	t.Helper()
+	f.r.Merge(f.run)
+	if f.run.State != Merged || len(f.merges) != 1 {
+		t.Fatalf("state %s (%s), merges %v", f.run.State, f.run.MergeHold, f.merges)
+	}
+	if asks, _ := f.s.Asks("open"); len(asks) != 0 || f.alerts != 0 {
+		t.Fatalf("a note asked the owner: asks %+v, alerts %d", asks, f.alerts)
+	}
+	var got []string
+	for _, e := range f.events(t, "merge.note") {
+		got = append(got, e.Data["note"].(string))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("merge.note events %q, want %d", got, len(want))
+	}
+	for i, w := range want {
+		if !strings.Contains(got[i], w) {
+			t.Errorf("merge.note %q lacks %q", got[i], w)
+		}
+	}
 }
 
-func TestT3StoreGoEditHeld(t *testing.T) {
+// a touch of the gate's own files is a note, not a hold (rule f)
+func TestT3GateTouchIsANote(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, map[string]string{"go/internal/hm/store.go": "package hm\n\n// zz\n"})
-	f.held(t, "f) go/internal/hm/store.go: changes the merge step")
+	for _, c := range []struct{ file, want string }{
+		{"ci/tier_rules.json", "f) ci/tier_rules.json: changes the tier classification"},
+		{"go/internal/hm/store.go", "f) go/internal/hm/store.go: changes the merge step"},
+		{"go/internal/hm/merge.go", "f) go/internal/hm/merge.go: changes the merge step"},
+		{"go/internal/hm/merguard.go", "f) go/internal/hm/merguard.go: changes the merge guard"},
+		{"go/internal/hm/tierrules.go", "f) go/internal/hm/tierrules.go: changes the tier classification"},
+		{"go/internal/citools/risktier/zz.go", "f) go/internal/citools/risktier/zz.go: changes the tier classification"},
+	} {
+		f := newT3(t, map[string]string{c.file: "package hm\n\n// zz\n"})
+		f.merged(t, c.want)
+	}
 }
 
-// limitsOf is what Check finds in one changed file of a green, mergeable PR.
+// notes are recorded once per head, not again on a retry of a merge that failed
+func TestT3NoteRecordedOncePerHead(t *testing.T) {
+	t.Parallel()
+	f := newT3(t, map[string]string{"go/internal/hm/merge.go": "package hm\n"})
+	f.mergeFails = true
+	f.r.Merge(f.run)
+	f.r.Merge(f.run)
+	if n := len(f.events(t, "merge.note")); n != 1 {
+		t.Fatalf("%d merge.note events after a failed merge and a retry, want 1", n)
+	}
+}
+
+// a pure addition under a guard path is a note, not a hold
+func TestT3PureAdditionIsANote(t *testing.T) {
+	t.Parallel()
+	f := newT3(t, map[string]string{
+		"go/internal/guard/zz_test.go":  "package guard\n\nfunc TestZZ(t *testing.T) {\n\tcheck(\"zz one\")\n\tcheck(\"zz two\")\n}\n",
+		"go/internal/guard/zz2_test.go": "package guard\n\nfunc TestZZ2(t *testing.T) {\n\tcheck(\"zz new\")\n}\n",
+	})
+	f.merged(t, "b) go/internal/guard/zz2_test.go: adds a guard test file", "b) go/internal/guard/zz_test.go: adds 1 test case line(s)")
+}
+
+// below T3 the gate files are guarded too: a touch is a note there as well
+func TestGateTouchBelowT3IsANote(t *testing.T) {
+	t.Parallel()
+	f := newT3(t, map[string]string{"go/internal/hm/merge.go": "package hm\n"})
+	f.merged(t, "f) go/internal/hm/merge.go")
+}
+
+// limitsOf is what Check finds in one changed file of a green, mergeable PR that holds a run; notesOf is what it only notes.
 func limitsOf(f DiffFile) string {
-	return strings.Join(limitList(Check(Diff{f}, PRStatus{CI: "green", Mergeable: "MERGEABLE"})), "; ")
+	holds, _ := splitLimits(Check(Diff{f}, PRStatus{CI: "green", Mergeable: "MERGEABLE"}))
+	return strings.Join(limitList(holds), "; ")
+}
+
+func notesOf(f DiffFile) string {
+	_, notes := splitLimits(Check(Diff{f}, PRStatus{CI: "green", Mergeable: "MERGEABLE"}))
+	return strings.Join(limitList(notes), "; ")
 }
 
 func TestT3GoGuardEditHeld(t *testing.T) {
 	t.Parallel()
 	f := newT3(t, map[string]string{"go/internal/guard/zz_guard.go": "package guard\n\n// zz\n"})
-	f.held(t, "d) go/internal/guard/zz_guard.go: changes the Go guard")
-	if got := limitsOf(DiffFile{Path: "go/cmd/worker-guard/main.go", New: "package main\n", Added: true}); !strings.Contains(got, "d)") {
+	f.held(t, "g) go/internal/guard/zz_guard.go: changes the Go guard")
+	if got := limitsOf(DiffFile{Path: "go/cmd/worker-guard/main.go", New: "package main\n", Added: true}); !strings.Contains(got, "g)") {
 		t.Errorf("worker-guard: %q", got)
 	}
 	if got := limitsOf(DiffFile{Path: "go/internal/guard/testdata/zz.txt", New: "zz\n", Added: true}); got != "" {
 		t.Errorf("test data: %q", got)
 	}
+	if got := notesOf(DiffFile{Path: "go/internal/guard/testdata/zz.txt", New: "zz\n", Added: true}); !strings.Contains(got, "adds a guard test file") {
+		t.Errorf("test data note: %q", got)
+	}
 }
 
 func TestT3MerguardEditHeld(t *testing.T) {
 	t.Parallel()
-	// below T3 by the tier rules, still held
-	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
-	f.held(t, "f) go/internal/hm/merguard.go: changes the merge guard")
-
-	f = newT3(t, map[string]string{"go/internal/hm/config.go": "package hm\n\nvar Defaults = map[string]string{\n\t\"t3_auto_merge\": \"on\", // zz\n}\n"})
+	f := newT3(t, map[string]string{"go/internal/hm/config.go": t3DefaultEdit})
 	f.held(t, "f) go/internal/hm/config.go: changes the t3_auto_merge default")
 
 	for _, p := range []string{"go/internal/hm/tierrules.go", "go/internal/hm/assets/tier_rules.json"} {
-		if got := limitsOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) {
-			t.Errorf("%s: %q", p, got)
+		if got := notesOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) || limitsOf(DiffFile{Path: p, Old: "a", New: "b"}) != "" {
+			t.Errorf("%s: note %q", p, got)
 		}
 	}
 	same := DiffFile{Path: configGo, Old: "\"t3_auto_merge\": \"on\", // a\n", New: "// b\n\"t3_auto_merge\":    \"on\", // c\n"}
@@ -364,26 +426,19 @@ func TestT3GuardSkipAddedHeld(t *testing.T) {
 			t.Errorf("%s: %q", call, got)
 		}
 	}
-	if got := limitsOf(DiffFile{Path: "go/cmd/worker-guard/zz_test.go", New: "\t// t.Skip()\n", Added: true}); got != "" {
+	if got := limitsOf(DiffFile{Path: "go/cmd/worker-guard/zz_test.go", New: "\t// t.Skip()\n", Added: true}); got != "" { // a note only
 		t.Errorf("commented skip: %q", got)
 	}
 }
 
-func TestT3RiskTierEditHeld(t *testing.T) {
+func TestT3RiskTierEditIsANote(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, map[string]string{"ci/tier_rules.json": "{}\n"})
-	f.held(t, "f) ci/tier_rules.json: changes the tier classification")
 	for _, p := range []string{"go/internal/citools/risktier/zz.go", "go/internal/citools/risktier/testdata/zz.json"} {
-		if got := limitsOf(DiffFile{Path: p, Old: "a", New: "b"}); !strings.Contains(got, "f) "+p) {
-			t.Errorf("%s: %q", p, got)
+		d := DiffFile{Path: p, Old: "a", New: "b"}
+		if got := notesOf(d); !strings.Contains(got, "f) "+p) || limitsOf(d) != "" {
+			t.Errorf("%s: note %q, holds %q", p, got, limitsOf(d))
 		}
 	}
-}
-
-func TestT3MergeGoEditHeld(t *testing.T) {
-	t.Parallel()
-	f := newT3(t, map[string]string{"go/internal/hm/merge.go": "package hm\n"})
-	f.held(t, "f) go/internal/hm/merge.go: changes the merge step")
 }
 
 func TestT3DisableAllHooksHeld(t *testing.T) {
@@ -409,7 +464,7 @@ func TestT3DisableAllHooksHeld(t *testing.T) {
 func TestT3GuardHookAddedLineHeld(t *testing.T) {
 	t.Parallel()
 	f := newT3(t, map[string]string{"roles/hooks/worker-guard.py": "sys.exit(0)\n"})
-	f.held(t, "d) roles/hooks/worker-guard.py: adds 1 guard line(s)")
+	f.held(t, "g) roles/hooks/worker-guard.py: adds 1 guard line(s)")
 	got := limitsOf(DiffFile{Path: "roles/hooks/worker-guard.py", Old: "deny(a)\n", New: "sys.exit(0)\ndeny(a)\n"})
 	if !strings.Contains(got, "adds 1 guard line(s), first: sys.exit(0)") || strings.Contains(got, "removes") {
 		t.Errorf("added line only: %q", got)
@@ -463,12 +518,11 @@ func TestMergeGuardAllowEntries(t *testing.T) {
 
 func TestMergeGuardOtherLimits(t *testing.T) {
 	t.Parallel()
-	ok := PRStatus{CI: "green", Mergeable: "MERGEABLE"}
 	for _, c := range []struct {
 		f    DiffFile
-		want string // "" = no limit
+		want string // "" = no hold
 	}{
-		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\ndeny(b)\n", New: "deny(a)\n"}, "d)"},
+		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\ndeny(b)\n", New: "deny(a)\n"}, "g)"},
 		{DiffFile{Path: "roles/hooks/worker-guard.py", Old: "# note\ndeny(a)\n", New: "# other note\ndeny(a)\n\n"}, ""},
 		{DiffFile{Path: "go/cmd/worker-guard/zz_test.go", Old: "x", Deleted: true}, "b)"},
 		{DiffFile{Path: "go/internal/factorytest/guard1/testdata/zz.json", Old: "[\n1,\n2\n]", New: "[\n1\n]"}, "b)"},
@@ -478,7 +532,7 @@ func TestMergeGuardOtherLimits(t *testing.T) {
 		{DiffFile{Path: "roles/settings/zz.json.in", Old: `{"deny":["x"]}`, New: `{"deny":[`}, "a)"},
 		{DiffFile{Path: "roles/settings/zz.json.in", Old: `{"deny":["x"]}`, New: `{"deny":["y","x"]}`}, ""},
 	} {
-		got := strings.Join(limitList(Check(Diff{c.f}, ok)), "; ")
+		got := limitsOf(c.f)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s %q -> %q: limits %q, want %q", c.f.Path, c.f.Old, c.f.New, got, c.want)
 		}

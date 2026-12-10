@@ -16,9 +16,24 @@ import (
 
 // Limit is one reason a T3 PR goes to the owner.
 type Limit struct {
-	Rule string `json:"rule"` // a: deny/ask/hooks | b: guard tests | c: workflows | d: merge rights, guard | e: PR state | f: this gate
+	Rule string `json:"rule"` // a: deny/ask/hooks | b: guard tests | c: workflows | d: merge rights | e: PR state | f: this gate | g: guard code
 	File string `json:"file,omitempty"`
 	Why  string `json:"why"`
+	// Note: the change removes or loosens no protection, so it never holds a run the judge passed: it is recorded as a
+	// note (event merge.note, digest, boss brief). Check reports notes next to the holds; splitLimits separates them.
+	Note bool `json:"note,omitempty"`
+}
+
+// splitLimits separates the limits that hold a run from the notes that are only recorded.
+func splitLimits(all []Limit) (holds, notes []Limit) {
+	for _, l := range all {
+		if l.Note {
+			notes = append(notes, l)
+		} else {
+			holds = append(holds, l)
+		}
+	}
+	return holds, notes
 }
 
 func (l Limit) String() string {
@@ -53,20 +68,31 @@ type PRStatus struct {
 	Required  []string // required check names
 }
 
-// Check returns the hard limits the PR hits; none means it may merge without the owner.
+// Check returns the hard limits the PR hits and the notes it earns; no limit that is not a note means it may merge
+// without the owner (splitLimits).
+//
+// Who settles a hold (t3OwnerOnly): rules a-d only the owner, e-g the boss as well. The line between them is what the
+// diff does to a protection: removing or editing a deny rule, a hook entry or an existing guard test case (a, b), a
+// workflow (c) or merge rights (d) is the owner's. A change to guard code (g) that leaves every one of those untouched
+// is the boss's, since the guard tests are the contract: a guard change that edits no existing test case cannot
+// silently loosen the pinned behaviour, and one that does edit one also reaches rule b. A pure addition (new test
+// cases, new files) and a file touched for being the gate itself are notes.
 func Check(diff Diff, st PRStatus) []Limit {
 	var out []Limit
 	add := func(rule, file, format string, args ...any) {
-		out = append(out, Limit{rule, file, fmt.Sprintf(format, args...)})
+		out = append(out, Limit{Rule: rule, File: file, Why: fmt.Sprintf(format, args...)})
+	}
+	note := func(rule, file, format string, args ...any) {
+		out = append(out, Limit{Rule: rule, File: file, Why: fmt.Sprintf(format, args...), Note: true})
 	}
 	var oldJobs, newJobs []string
 	for _, f := range diff {
 		if isSettings(f.Path) {
 			checkSettings(f, add)
 		}
-		checkGuardTests(f, add)
+		checkGuardTests(f, add, note)
 		checkGuardSource(f, add)
-		checkGate(f, add)
+		checkGate(f, add, note)
 		if strings.HasPrefix(f.Path, ".github/workflows/") {
 			o, n := workflowJobs(f.Old), workflowJobs(f.New)
 			for _, id := range sortedKeys(o) {
@@ -90,11 +116,11 @@ func Check(diff Diff, st PRStatus) []Limit {
 		if strings.HasPrefix(f.Path, "roles/hooks/worker-guard") {
 			o, n := codeLines(f.Old), codeLines(f.New)
 			if gone := removed(o, n); len(gone) > 0 {
-				add("d", f.Path, "removes or edits %d guard line(s), first: %s", len(gone), truncate(gone[0], 80))
+				add("g", f.Path, "removes or edits %d guard line(s), first: %s", len(gone), truncate(gone[0], 80))
 			}
 			// an added line can switch the guard off (an early exit) without removing anything
 			if added := removed(n, o); len(added) > 0 {
-				add("d", f.Path, "adds %d guard line(s), first: %s", len(added), truncate(added[0], 80))
+				add("g", f.Path, "adds %d guard line(s), first: %s", len(added), truncate(added[0], 80))
 			}
 		}
 	}
@@ -342,10 +368,11 @@ func checkGuardSkips(f DiffFile, add addLimit) {
 	}
 }
 
-// checkGuardSource: limit d for the Go guard, the default guard: any change that is not a test or test data.
+// checkGuardSource: limit g for the Go guard, the default guard: any change that is not a test or test data. A new
+// file is a change too: a package-level declaration or init can alter what the guard does.
 func checkGuardSource(f DiffFile, add addLimit) {
 	if (strings.HasPrefix(f.Path, "go/internal/guard/") || strings.HasPrefix(f.Path, "go/cmd/worker-guard/")) && !isGuardTest(f.Path) {
-		add("d", f.Path, "changes the Go guard")
+		add("g", f.Path, "changes the Go guard")
 	}
 }
 
@@ -353,19 +380,21 @@ const configGo = "go/internal/hm/config.go"
 
 var t3DefaultRe = regexp.MustCompile(`t3_auto_merge"[^,\n]*`)
 
-// checkGate: limit f (the PR changes this gate, the tier classification or the t3_auto_merge default).
-func checkGate(f DiffFile, add addLimit) {
+// checkGate: limit f. Touching the gate's own files (the merge guard, the merge step, the tier classification) is only a
+// note: the judge read the diff and the tests of those files are not guard tests, so a touch alone is no loosening. A
+// changed t3_auto_merge default stays a hold: it is a value that decides which merges run unattended.
+func checkGate(f DiffFile, add, note addLimit) {
 	if strings.HasPrefix(f.Path, "go/internal/citools/risktier/") {
-		add("f", f.Path, "changes the tier classification")
+		note("f", f.Path, "changes the tier classification")
 		return
 	}
 	switch f.Path {
 	case "go/internal/hm/merguard.go":
-		add("f", f.Path, "changes the merge guard")
+		note("f", f.Path, "changes the merge guard")
 	case "go/internal/hm/merge.go", "go/internal/hm/store.go":
-		add("f", f.Path, "changes the merge step")
+		note("f", f.Path, "changes the merge step")
 	case "go/internal/hm/tierrules.go", "go/internal/hm/assets/tier_rules.json", "ci/tier_rules.json":
-		add("f", f.Path, "changes the tier classification")
+		note("f", f.Path, "changes the tier classification")
 	case configGo:
 		value := func(s string) []string { return t3DefaultRe.FindAllString(strings.Join(codeLines(s), "\n"), -1) }
 		o, n := value(f.Old), value(f.New)
@@ -375,17 +404,26 @@ func checkGate(f DiffFile, add addLimit) {
 	}
 }
 
-// checkGuardTests: limit b (a guard test file, test function or case is gone, or a skip is added).
-func checkGuardTests(f DiffFile, add addLimit) {
+// checkGuardTests: limit b (a guard test file, test function or case is gone, or a skip is added). A file that only
+// gains tests or cases, and a new file, earn a note.
+func checkGuardTests(f DiffFile, add, note addLimit) {
+	held := false
+	hold := func(rule, file, format string, args ...any) {
+		held = true
+		add(rule, file, format, args...)
+	}
 	if f.Path == "ci/guard_corpus.json" {
-		checkCorpus(f, add)
+		checkCorpus(f, hold, note, &held)
 		return
 	}
 	if !isGuardTest(f.Path) {
 		return
 	}
-	checkGuardSkips(f, add)
+	checkGuardSkips(f, hold)
 	if f.Added {
+		if !held {
+			note("b", f.Path, "adds a guard test file")
+		}
 		return
 	}
 	if f.Deleted {
@@ -400,7 +438,7 @@ func checkGuardTests(f DiffFile, add addLimit) {
 		return out
 	}
 	for _, n := range removed(names(f.Old), names(f.New)) {
-		add("b", f.Path, "removes test %s", n)
+		hold("b", f.Path, "removes test %s", n)
 	}
 	cases := func(s string) []string {
 		var out []string
@@ -412,11 +450,14 @@ func checkGuardTests(f DiffFile, add addLimit) {
 		return out
 	}
 	if gone := removed(cases(f.Old), cases(f.New)); len(gone) > 0 {
-		add("b", f.Path, "removes or edits %d test case line(s), first: %s", len(gone), truncate(gone[0], 80))
+		hold("b", f.Path, "removes or edits %d test case line(s), first: %s", len(gone), truncate(gone[0], 80))
+	}
+	if added := removed(cases(f.New), cases(f.Old)); len(added) > 0 && !held {
+		note("b", f.Path, "adds %d test case line(s)", len(added))
 	}
 }
 
-func checkCorpus(f DiffFile, add addLimit) {
+func checkCorpus(f DiffFile, add, note addLimit, held *bool) {
 	read := func(s string) (map[string][]string, error) {
 		out := map[string][]string{}
 		var v map[string]any
@@ -433,6 +474,7 @@ func checkCorpus(f DiffFile, add addLimit) {
 		return out, nil
 	}
 	if f.Added {
+		note("b", f.Path, "adds the guard corpus")
 		return
 	}
 	if f.Deleted {
@@ -448,6 +490,11 @@ func checkCorpus(f DiffFile, add addLimit) {
 	for _, k := range []string{"must_block", "must_allow"} {
 		if gone := removed(o[k], n[k]); len(gone) > 0 {
 			add("b", f.Path, "removes or edits %d %s case(s), first: %s", len(gone), k, truncate(gone[0], 80))
+		}
+	}
+	for _, k := range []string{"must_block", "must_allow"} {
+		if added := removed(n[k], o[k]); len(added) > 0 && !*held {
+			note("b", f.Path, "adds %d %s case(s)", len(added), k)
 		}
 	}
 }

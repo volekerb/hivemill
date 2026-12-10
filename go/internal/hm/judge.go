@@ -25,8 +25,11 @@ type Verdict struct {
 	TS               string           `json:"ts,omitempty"`
 	Invalid          bool             `json:"invalid,omitempty"`
 	// JudgeVerdict is what the judge wrote when the runner overruled it: a MERGE turned into a REJECT (an unmarked unasked
-	// change) or a HOLD (a marked one that may touch a risk-tier path).
+	// change) or a HOLD for another reason.
 	JudgeVerdict string `json:"judge_verdict,omitempty"`
+	// Notes are set by the runner, never read from the judge: the cleared unasked changes of a MERGE that may touch a
+	// risk-tier path. They do not hold the merge; the merge records them (merge_note.go).
+	Notes []string `json:"notes,omitempty"`
 }
 
 // Change is one behaviour change the judge found in the diff, with the task criterion that asked for it (nil = none).

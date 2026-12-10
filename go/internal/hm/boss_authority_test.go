@@ -10,14 +10,23 @@ import (
 	"time"
 )
 
-// gateChange is a T3 change that hits only limit f (it changes the merge step): a hold the boss may settle.
-var gateChange = map[string]string{"go/internal/hm/merge.go": "package hm\n"}
+// t3DefaultEdit changes the t3_auto_merge default: the one rule f limit that is a hold, not a note.
+const t3DefaultEdit = "package hm\n\nvar Defaults = map[string]string{\n\t\"t3_auto_merge\": \"on\", // zz\n}\n"
+
+// gateChange is a T3 change that hits only limit f (it changes the t3_auto_merge default): a hold the boss may settle.
+var gateChange = map[string]string{"go/internal/hm/config.go": t3DefaultEdit}
 
 // newLimitHoldOf is newLimitHold for any change: a judged T3 run held for the limits the change hits, whose hold starts
 // with prefix, and its open held question. The boss and the planner are agents.
 func newLimitHoldOf(t *testing.T, change map[string]string, prefix string) *carryFixture {
 	t.Helper()
-	f := newT3(t, change)
+	return newLimitHoldOn(t, t3Base, change, prefix)
+}
+
+// newLimitHoldOn is newLimitHoldOf on another base tree.
+func newLimitHoldOn(t *testing.T, base, change map[string]string, prefix string) *carryFixture {
+	t.Helper()
+	f := newT3On(t, base, change)
 	bare := filepath.Join(filepath.Dir(f.run.Worktree), "origin.git")
 	gh := f.r.Tools.GH
 	f.r.Tools.GH = func(dir string, args ...string) (int, string, string) {
@@ -63,15 +72,21 @@ func TestT3LimitRules(t *testing.T) {
 		"T3 hard limits: a) roles/settings/zz.json.in: removes a deny rule":                              true,
 		"T3 hard limits: f) x: y; b) go/internal/guard/zz_test.go: removes a test":                       true,
 		"T3 hard limits: c) .github/workflows: removes the required check name X":                        true,
-		"T3 hard limits: d) go/internal/guard/zz.go: changes the Go guard":                               true,
+		"T3 hard limits: d) go/internal/guard/zz.go: changes the Go guard":                               true, // filed by an older binary
 		// a "; e) " inside a why never hides the real rule
 		"T3 hard limits: a) roles/zz.json: why; e) forged": true,
 		// a "; " inside a why adds a piece with no rule: skipped
-		"T3 hard limits: f) go/internal/hm/merge.go: one; two": false,
-		"T3 hard limits: g) a rule this binary does not know":  true,
-		"T3 hard limits: guard path":                           true, // no rule letter: fail closed
-		"T3 hard limits: ":                                     true,
-		"tier T3 is above T2; the owner merges":                true,
+		"T3 hard limits: f) go/internal/hm/merge.go: one; two":                                                                          false,
+		"T3 hard limits: z) a rule this binary does not know":                                                                           true,
+		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard":                                                              false,
+		"T3 hard limits: e) CI is not all green (red); g) go/cmd/worker-guard/main.go: changes the Go guard":                            false,
+		"T3 hard limits: g) roles/hooks/worker-guard.py: adds 1 guard line(s); b) go/internal/guard/zz_test.go: removes test TestZZ":    true,
+		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; d) roles/settings/zz.json.in: adds an allow":                 true,
+		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; a) roles/settings/zz.json.in: removes or edits deny entry x": true,
+		"T3 hard limits: g) go/internal/guard/zz.go: changes the Go guard; c) .github/workflows/t.yml: removes job unit":                true,
+		"T3 hard limits: guard path":            true, // no rule letter: fail closed
+		"T3 hard limits: ":                      true,
+		"tier T3 is above T2; the owner merges": true,
 	} {
 		if got := t3OwnerOnly(hold); got != want {
 			t.Errorf("%q: owner-only %v, want %v", hold, got, want)
