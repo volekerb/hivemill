@@ -379,7 +379,8 @@ func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) (ran
 	deadline := time.Now().Add(time.Duration(len(checks)) * proofTimeout)
 	var results []map[string]any
 	for _, x := range r.runRequiredChecks(at, run, checks, head, logdir, deadline, dirty == "", run.LastGate.Required) {
-		if x.OK != nil { // an unfinished check is no record
+		// an unfinished record (OK nil) is kept so the hold names its note; a finished one already on the head is not added twice
+		if prior := requiredRecord(run.LastGate.Required, x.Cmd, head); prior == nil || prior.OK == nil {
 			run.LastGate.Required = append(run.LastGate.Required, x)
 		}
 		results = append(results, map[string]any{"cmd": x.Cmd, "ok": x.OK != nil && *x.OK, "rc": x.RC})
