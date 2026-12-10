@@ -154,7 +154,7 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		}
 		var nums []int64
 		for _, w := range fs.Args() {
-			n, err := strconv.ParseInt(w, 10, 64)
+			n, err := strconv.ParseInt(strings.TrimPrefix(w, "#"), 10, 64)
 			if err != nil || n <= 0 {
 				fmt.Fprintln(stderr, usage)
 				return 2
@@ -179,7 +179,7 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 					continue
 				}
 				fmt.Fprintln(stdout, hm.AskLine(a, time.Now()))
-				if a.Status != "open" && a.Answered != "" {
+				if a.Status == "answered" && a.Answered != "" {
 					fmt.Fprintf(stdout, "    answered at %s\n", a.Answered)
 				}
 			}
