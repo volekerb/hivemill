@@ -495,12 +495,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	}
 	// a stale worktree whose removal failed is saved again on the next try only when its work changed: its HEAD,
 	// status, diff, refs or newest mtime; a removal that stopped half way changed it by its own deletions, so its
-	// tree is not saved over the first save
+	// tree (marked partial when the failed removal changed it) is not saved over the first save
 	fp, fpOK := "", false
 	if stale != "" {
 		fp, fpOK = r.staleFingerprint(wt, idle)
 	}
-	halfRemoved := stale != "" && r.Store.Meta(staleRemoving+rel) != "" && r.atticHas(id)
+	halfRemoved := stale != "" && r.Store.Meta(staleRemoving+rel) == stalePartial
 	if unsaved != "" && !halfRemoved && (!fpOK || fp != r.Store.Meta(staleSaved+id) || !r.atticHas(id)) {
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
@@ -510,8 +510,18 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			_ = r.Store.SetMeta(staleSaved+id, fp)
 		}
 	}
-	if stale != "" { // a removal that stops half way, after .git went, is finished by the next clean
+	if stale != "" && !halfRemoved { // a removal that stops half way, after .git went, is finished by the next clean
 		_ = r.Store.SetMeta(staleRemoving+rel, "1")
+	}
+	removeFailed := func(why string) {
+		if stale != "" && !halfRemoved && exists1(filepath.Join(wt, ".git")) {
+			mark := "" // nothing went: the next try saves again when the work changed
+			if now, ok := r.staleFingerprint(wt, idle); !fpOK || !ok || now != fp {
+				mark = stalePartial // the removal's own deletions are no work to save
+			}
+			_ = r.Store.SetMeta(staleRemoving+rel, mark)
+		}
+		keep(why)
 	}
 	if unsaved != "" {
 		branch = "" // saved work, and a stale task's branch, stay: the task may go on from it
@@ -525,7 +535,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			args = []string{"worktree", "remove", "--force", wt}
 		}
 		if rc, _, errs := r.Tools.Git(t.RepoPath, args...); rc != 0 {
-			keep("git worktree remove: " + firstLine(errs))
+			removeFailed("git worktree remove: " + firstLine(errs))
 			return
 		}
 	} else {
@@ -534,7 +544,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			_, err = fsx.Remove(root, rel, ident)
 		}
 		if err != nil {
-			keep("remove: " + err.Error())
+			removeFailed("remove: " + err.Error())
 			return
 		}
 	}
@@ -682,6 +692,7 @@ var atticName = regexp.MustCompile(`^(T-\d+)(?:-\d+)?\.(?:staged\.)?(?:patch|bun
 const (
 	staleSaved    = "stale-saved:"
 	staleRemoving = "stale-removing:"
+	stalePartial  = "partial" // the value of staleRemoving after a removal that deleted part of a tree with .git
 )
 
 // staleFingerprint sums what a stale save holds: HEAD, the status with untracked files, the diff, the local refs and

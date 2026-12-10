@@ -886,6 +886,19 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("removed = %+v kept = %+v", rep.Removed, rep.Kept)
 		}
 	})
+	t.Run("the deletions of a partial removal are not saved", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		zzGit(t, f.wt, "rm", "-q", "--cached", "a.txt") // stands for a file the removal deleted
+		f.idle(t, "blocked", 10*24*time.Hour)
+		if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), stalePartial); err != nil {
+			t.Fatal(err)
+		}
+		rep := f.cleanAt(t)
+		if exists(f.wt) || len(rep.Removed) != 1 || len(f.attic(t)) != 0 {
+			t.Fatalf("removed = %+v kept = %+v attic = %v", rep.Removed, rep.Kept, f.attic(t))
+		}
+	})
 	t.Run("the rest of a stale removal inside an active repository is removed", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)
