@@ -221,6 +221,38 @@ func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
 	}
 }
 
+// Every page has one look: the gutter and the page colours are set only in the base :root blocks (the palette, the
+// scales and the width steps), never under a page class, so a class cannot outrank the 1200px and 900px steps or give
+// one page its own background.
+func TestObsOneLookOnlyBaseRootSetsGutterAndPage(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	light, dark := obsThemes(t, css)
+	if light["--bg"] != "#f6f7f8" || dark["--bg"] != "#18191c" {
+		t.Errorf("--bg light %q, dark %q; want #f6f7f8 and #18191c", light["--bg"], dark["--bg"])
+	}
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	base := map[string]bool{`:root`: true, `:root[data-theme="dark"]`: true, `:root:not([data-theme="light"])`: true}
+	gut := 0
+	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		sel := strings.TrimSpace(m[1])
+		for _, tok := range []string{"--gut", "--bg", "--rail", "--panel"} {
+			if !regexp.MustCompile(regexp.QuoteMeta(tok) + `\s*:`).MatchString(m[2]) {
+				continue
+			}
+			if tok == "--gut" {
+				gut++
+			}
+			if !base[sel] {
+				t.Errorf("%s is set under %q; only the base :root blocks may set it", tok, sel)
+			}
+		}
+	}
+	if gut < 3 {
+		t.Errorf("--gut is set in %d :root blocks; want the base and the 1200px and 900px steps", gut)
+	}
+}
+
 func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	h := obsFixtureHandler(t)
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
