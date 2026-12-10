@@ -390,3 +390,193 @@ func TestBossTaskBudgetUpToCeiling(t *testing.T) {
 		t.Fatalf("lowering refused: %s", why)
 	}
 }
+
+// TestBossAuthorityKeepsOwnerReserved is the guard on the boss's own decisions (T-2407 gate retry, event
+// ci_gate.boss_retry): the boss as actor, with no owner words, is still refused each owner-reserved limit, and the
+// same call as the owner (or on owner words) still works, so the refusal is about the actor.
+//
+// Not CLI paths, so not tested here: credentials, accounts, external services, new recurring cost and third-party
+// code are policy in the boss role prompt only.
+//
+// Resume, a reserved config key and a release are refused by the command layer (cmd/hivemill ownerWordsGate), which
+// this package cannot reach: the cases below test the pieces in this package and skip what has no refusal here.
+func TestBossAuthorityKeepsOwnerReserved(t *testing.T) {
+	bossLive := func(t *testing.T, s *SQLite) {
+		t.Helper()
+		if err := s.AgentLive(BossName, BossName, BossName, "", "", "claude-opus-5-5", "sid-1", "/tmp", "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("public release needs the owner's words", func(t *testing.T) {
+		said := func(by, answer string) []Ask {
+			return []Ask{{Status: "answered", AnsweredBy: by, Answer: answer}}
+		}
+		if ReleaseAllowed(nil, "12") {
+			t.Fatal("a release with no answer")
+		}
+		if ReleaseAllowed(said(BossName, "release build 12"), "12") {
+			t.Fatal("the boss's own answer released build 12")
+		}
+		if !ReleaseAllowed(said("owner", "release build 12"), "12") {
+			t.Fatal("the owner's answer does not release build 12")
+		}
+	})
+
+	t.Run("T3 hard limit of an owner-only rule", func(t *testing.T) {
+		c := newLimitHold(t) // rule b: a guard test
+		bossLive(t, c.s)
+		c.r.Env.Actor, c.r.OwnerWords = BossName, ""
+		if _, err := c.r.BossMergeTask(c.run.Task, "evidence checked"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("boss merge of a rule b hold: %v", err)
+		}
+		if stored, err := c.s.Run(c.run.Task); err != nil || stored.State != Held || len(c.merges) != 0 {
+			t.Fatalf("run %+v %v, merges %d", stored, err, len(c.merges))
+		}
+		if mayApproveHold(BossName, c.run) || !mayApproveHold("owner", c.run) {
+			t.Fatal("the boss may settle a rule b hold, or the owner may not")
+		}
+	})
+
+	t.Run("resume after a halt or a drain", func(t *testing.T) {
+		r, s := testRunner(t, BossName)
+		bossLive(t, s)
+		if err := r.SetDrain(true); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetDrain(false); err == nil && !r.Draining() {
+			t.Skip("gap: Runner.SetDrain(false) has no actor check; the boss's resume is refused only by the command layer (cmd/hivemill bossOwnerOnly), not in package hm")
+		}
+	})
+
+	t.Run("owner-reserved config keys", func(t *testing.T) {
+		// a literal list, so dropping a key from bossReservedCfg fails here
+		keys := []string{"guard_paths", "my_guard_key", "max_day_pct", "max_five_hour_pct", "max_seven_day_pct", "task_budget_usd",
+			"weekly_budget_usd", "boss_budget_max_usd", "t3_auto_merge", "alert_cmd", "model", "boss_wake"}
+		for k := range bossReservedCfg {
+			keys = append(keys, k)
+		}
+		for _, k := range keys {
+			if !BossConfigReserved(k) {
+				t.Errorf("config key %s is not owner-reserved", k)
+			}
+		}
+		for _, k := range []string{"task_budget_usd", "boss_budget_max_usd", "t3_auto_merge"} {
+			if !bossReservedCfg[k] {
+				t.Errorf("%s is missing from bossReservedCfg", k)
+			}
+		}
+		r, s := testRunner(t, BossName)
+		bossLive(t, s)
+		if err := s.SetCfg("task_budget_usd", "18"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetCfg("boss_budget_max_usd", "40"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.BossSetTaskBudgetUSD("30", "  "); !errors.Is(err, ErrRefused) {
+			t.Errorf("no reason: %v", err)
+		}
+		if err := r.BossSetTaskBudgetUSD("41", "need more"); !errors.Is(err, ErrRefused) {
+			t.Errorf("above boss_budget_max_usd: %v", err)
+		}
+		if got := s.Cfg("task_budget_usd"); got != "18" {
+			t.Errorf("a refused call changed task_budget_usd to %s", got)
+		}
+		r.Env.Actor = PlannerName
+		if err := r.BossSetTaskBudgetUSD("19", "need more"); !errors.Is(err, ErrRefused) {
+			t.Errorf("a non-boss actor: %v", err)
+		}
+	})
+
+	t.Run("gate retry outside a gate failure, twice, or on red main", func(t *testing.T) {
+		f := bossGateFake(t)
+		held := func(hold string) {
+			f.run.State, f.run.LocalCI, f.run.MergeHold, f.prHead = Held, nil, hold, headA
+			if err := f.s.PutRun(f.run); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, hold := range []string{"judge HOLD: check the error text", "T3 hard limits: f)"} {
+			held(hold)
+			refusedWith(t, f.r.RetryGate(f.run.Task), "held gate infrastructure")
+			if s := runState(t, f); s != Held {
+				t.Fatalf("a refused retry changed the run: %s", s)
+			}
+		}
+		noASCEnv(t)
+		holdAt(t, f, headA)
+		if err := f.s.SetRedMain("zz-test/www", map[string]any{"run": "1"}); err != nil {
+			t.Fatal(err)
+		}
+		refusedWith(t, f.r.RetryGate(f.run.Task), "is red")
+		if err := f.s.SetRedMain("zz-test/www", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.r.RetryGate(f.run.Task); err != nil {
+			t.Fatalf("first boss retry: %v", err)
+		}
+		holdAt(t, f, headA)
+		refusedWith(t, f.r.RetryGate(f.run.Task), "already retried")
+		f.r.Env.Actor, f.r.BossReason = "owner", ""
+		if err := f.r.RetryGate(f.run.Task); err != nil {
+			t.Fatalf("the owner's retry of the same head: %v", err)
+		}
+	})
+
+	t.Run("task budget raise without owner words", func(t *testing.T) {
+		r, s := testRunner(t, BossName)
+		bossLive(t, s)
+		r.OwnerWords, r.BossReason = "", ""
+		if err := r.SetTaskBudget("T-0001", 5); !errors.Is(err, ErrRefused) {
+			t.Fatalf("no reason: %v", err)
+		}
+		r.BossReason = "the task needs more"
+		if err := r.SetTaskBudget("T-0001", 41); !errors.Is(err, ErrRefused) {
+			t.Fatalf("above the ceiling: %v", err)
+		}
+		r.Env.Actor = PlannerName
+		if err := r.SetTaskBudget("T-0001", 5); !errors.Is(err, ErrRefused) {
+			t.Fatalf("a non-boss actor: %v", err)
+		}
+		r.Env.Actor, r.BossReason = "owner", ""
+		if err := r.SetTaskBudget("T-0001", 5); !errors.Is(err, ErrRefused) {
+			t.Fatalf("the owner without words: %v", err)
+		}
+		r.OwnerWords = "set the budget of T-0001 to 30"
+		if err := r.SetTaskBudget("T-0001", 30); err != nil {
+			t.Fatalf("the owner with words: %v", err)
+		}
+	})
+
+	t.Run("project gate and required checks", func(t *testing.T) {
+		r, s := testRunner(t, "")
+		if err := r.SetProjectChecks("www", []string{"make build", "make test"}); err != nil {
+			t.Fatal(err)
+		}
+		bossLive(t, s)
+		r.Env.Actor, r.OwnerWords, r.BossReason = BossName, "", "tighten the checks"
+		if err := r.MaySetProjectGate("make ci"); !errors.Is(err, ErrRefused) {
+			t.Errorf("boss sets the project gate: %v", err)
+		}
+		for _, next := range [][]string{{"make build"}, {"make build", "make lint"}, nil} { // drops, replaces, clears
+			if err := r.SetProjectChecks("www", next); !errors.Is(err, ErrRefused) {
+				t.Errorf("boss sets checks %q: %v", next, err)
+			}
+		}
+		r.BossReason = ""
+		if err := r.SetProjectChecks("www", []string{"make build", "make test", "make lint"}); !errors.Is(err, ErrRefused) {
+			t.Errorf("boss adds a check with no reason: %v", err)
+		}
+		if got, _ := r.configRequiredChecks("www"); strings.Join(got, "|") != "make build|make test" {
+			t.Errorf("a refused call changed the checks: %q", got)
+		}
+		r.Env.Actor = "owner"
+		if err := r.MaySetProjectGate("make ci"); err != nil {
+			t.Errorf("owner sets the project gate: %v", err)
+		}
+		if err := r.SetProjectChecks("www", []string{"make build"}); err != nil {
+			t.Errorf("owner drops a check: %v", err)
+		}
+	})
+}
