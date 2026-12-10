@@ -477,9 +477,19 @@ func TestMainCIRecheckPreUpgradeRedState(t *testing.T) {
 	if got := f.mainJobs(); len(got) != 1 || !strings.HasPrefix(got[0], headC[:1]+" ") {
 		t.Fatalf("jobs %v", got)
 	}
+	job := theJob(t, f.r, "main-www")
+	oldSteps := filepath.Join(job.Dir, "failing-steps")
+	_ = os.MkdirAll(oldSteps, 0700)
+	_ = os.WriteFile(filepath.Join(oldSteps, "001.log"), []byte("old failure"), 0600)
+	_ = os.WriteFile(filepath.Join(job.Dir, "failing-output.log"), []byte("old failure"), 0600)
 	f.r.sweepLocalCI()
 	if f.redSHA() != "" {
 		t.Fatal("main still red after the green recheck")
+	}
+	for _, old := range []string{oldSteps, filepath.Join(job.Dir, "failing-output.log")} {
+		if _, err := os.Stat(old); !os.IsNotExist(err) {
+			t.Fatalf("stale failure survives green run: %s (%v)", old, err)
+		}
 	}
 }
 
@@ -528,9 +538,10 @@ func TestMainCIKeepsFullStepLogNotSummary(t *testing.T) {
 	const key = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
 	gate := `mkdir -p .gate-tmp
 { echo "=== RUN TestOnlyInStepLog"; echo "--- FAIL: TestOnlyInStepLog (0.01s)"; echo "token ` + strings.ReplaceAll(key, "\n", `\n`) + `"
-  for i in $(seq 30); do echo "tail line $i"; done; } > .gate-tmp/go-test.log
+  for i in $(seq 1600); do echo "successful sibling output $i"; done; } > .gate-tmp/go-test.log
 head -c 400000 /dev/zero | tr "\0" x > .gate-tmp/big.log; echo error >> .gate-tmp/big.log
-echo go-test > .gate-tmp/go-test.name
+{ echo "--- FAIL: TestOutsideTail (0.01s)"; head -c 9000000 /dev/zero | tr "\0" x; echo; } > .gate-tmp/huge.log
+printf "go-test 3\nbig 1\nhuge 1" > .gate-tmp/pr.steps
 echo "go-test FAIL"; tail -n 15 .gate-tmp/go-test.log; exit 3`
 	f := newLocalCIFake(t, "none", gate)
 	git := f.r.Tools.Git
@@ -568,10 +579,48 @@ echo "go-test FAIL"; tail -n 15 .gate-tmp/go-test.log; exit 3`
 	if !strings.Contains(string(b), "--- FAIL: TestOnlyInStepLog") || strings.Contains(string(b), "MIIBVgIBADANBgkq") || len(b) > failingOutputMax+200 {
 		t.Fatalf("kept %d bytes, name present %v", len(b), strings.Contains(string(b), "TestOnlyInStepLog"))
 	}
+	full, err := os.ReadFile(filepath.Join(dir, "failing-steps", "001.log"))
+	if err != nil || !strings.Contains(string(full), "successful sibling output 1600") || !strings.Contains(string(full), "TestOnlyInStepLog") || strings.Contains(string(full), "MIIBVgIBADANBgkq") {
+		t.Fatalf("complete failed step was lost or unsanitized: %v", err)
+	}
+	big, err := os.ReadFile(filepath.Join(dir, "failing-steps", "002.log"))
+	if err != nil || len(big) > failingOutputMax+200 || !strings.Contains(string(big), "bytes cut from the start") {
+		t.Fatalf("large step is not individually bounded: %d bytes, %v", len(big), err)
+	}
+	if !strings.Contains(string(b), "TestOutsideTail") {
+		t.Fatal("large log lost its early failing test name")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "failing-steps", "003.log")); err != nil {
+		t.Fatal("manifest's final non-newline entry was dropped:", err)
+	}
 	if g, _ := os.ReadFile(filepath.Join(dir, "gate-cmd.log")); strings.Contains(string(g), "TestOnlyInStepLog") {
 		t.Fatal("the name is in the summary: the test proves nothing")
 	}
 	if ev := mainEvents(t, f.r, "main_ci.red"); len(ev) != 1 || ev[0].Data["exit"] != float64(3) && ev[0].Data["exit"] != 3 {
 		t.Fatalf("red events %+v", ev)
+	}
+}
+
+func TestMainCIScrubsBeforeStepTruncation(t *testing.T) {
+	raw := "prefix\n-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat("SENSITIVEBODY", 2000) + "\n-----END " + "PRIVATE KEY-----\n--- FAIL: TestAfterKey (0.01s)\n"
+	got := scrubbedLogTail([]byte(raw), 6144)
+	if strings.Contains(got, "SENSITIVEBODY") || !strings.Contains(got, "TestAfterKey") {
+		t.Fatal("key block split before scrubbing")
+	}
+}
+
+func TestMainCIStepSliceDropsPartialKey(t *testing.T) {
+	raw := "SENSITIVEPARTIAL\nSENSITIVEBODY\n-----END " + "PRIVATE KEY-----\n--- FAIL: TestAfterKey (0.01s)\n"
+	got := scrubStepSlice([]byte(raw), true)
+	if strings.Contains(got, "SENSITIVE") || !strings.Contains(got, "TestAfterKey") {
+		t.Fatal("partial key block leaked or failure lost")
+	}
+}
+func TestMainCIStepIndexPrioritizesActualFailures(t *testing.T) {
+	strong := "--- FAIL: TestActualFailure (0.01s)\n"
+	tail := "error " + strings.Repeat("x", 9000) + "\n" + strings.Repeat("ordinary error detail\n", 600) + strong
+	got := stepDiagnosticIndex(strong, tail)
+	if !strings.HasPrefix(got, strong) || len(got) > 6144 {
+		t.Fatal("actual failure lost behind generic or long lines")
 	}
 }
