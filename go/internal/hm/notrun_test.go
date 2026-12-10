@@ -388,6 +388,7 @@ func TestNotRunAdmissionIgnoredWhenGateReranIt(t *testing.T) {
 func TestNotRunAdmissionStillHoldsUnproven(t *testing.T) {
 	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
 	rec := holdRec()
+	run.NotRunReturns = r.notRunReturnLimit() // the worker rounds are used up: the owner hold applies
 	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
 		t.Fatal("a criterion the gate saw fail was not held")
 	}
@@ -401,6 +402,7 @@ func TestNotRunAdmissionStillHoldsUnproven(t *testing.T) {
 func TestNotRunHoldKeepsJudgeMerge(t *testing.T) {
 	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
 	rec := holdRec()
+	run.NotRunReturns = r.notRunReturnLimit()
 	run.JudgeHead = rec.Head
 	if err := s.Verdict(run.Task, "u", rec.Head, "pass", "ok", "judge"); err != nil {
 		t.Fatal(err)
@@ -515,11 +517,77 @@ func TestGuardDeniedProofFailingStillBlocks(t *testing.T) {
 	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || *x.OK {
 		t.Fatalf("the gate's run of the failing guarded proof: %+v", x)
 	}
+	run.NotRunReturns = r.notRunReturnLimit() // the worker rounds are used up: the owner hold applies
 	if !r.holdNotRun(run, rec, "s-1", guardedNote) {
 		t.Fatal("a guarded proof the gate saw fail did not hold the run")
 	}
 	got, _ := s.Run("T-0001")
 	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 1") {
 		t.Fatalf("run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+// notRunReturnFixture is a run whose only problem is the cmd: criterion 2 admitted as not run, and the prompts sent.
+func notRunReturnFixture(t *testing.T, summary string) (*Runner, *SQLite, *Run, *GateRecord, *[]string) {
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	var sent []string
+	hc := r.Tools.HC
+	r.Tools.HC = func(args ...string) (int, string, string) {
+		if len(args) > 2 && args[0] == "send" {
+			sent = append(sent, args[2])
+			return 0, "", ""
+		}
+		return hc(args...)
+	}
+	return r, s, run, holdRec(), &sent
+}
+
+func TestRequiredCheckNotRunCmdCriterionReturnsRunToWorker(t *testing.T) {
+	r, s, run, rec, sent := notRunReturnFixture(t, "")
+	if !r.holdNotRun(run, rec, "s-1", "2. cmd: `make lint` => 0: not run, guard refused it") {
+		t.Fatal("the admission was not handled")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Working || got.Round != 2 || got.NotRunReturns != 1 || got.MergeHold != "" {
+		t.Fatalf("state %s round %d returns %d hold %q", got.State, got.Round, got.NotRunReturns, got.MergeHold)
+	}
+	if len(*sent) != 1 || !strings.Contains((*sent)[0], "criterion 2") || !strings.Contains((*sent)[0], "not run, guard refused it") ||
+		!strings.Contains((*sent)[0], "exactly as written") || !strings.Contains((*sent)[0], pushAndStop) {
+		t.Errorf("kickoff note: %q", *sent)
+	}
+}
+
+func TestRequiredCheckNotRunReturnFilesNoOwnerQuestion(t *testing.T) {
+	r, s, run, rec, _ := notRunReturnFixture(t, "")
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("not handled")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM hm_asks`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("owner questions filed: %d, %v", n, err)
+	}
+}
+
+func TestRequiredCheckNotRunMixedWithOtherHoldStillHoldsForOwner(t *testing.T) {
+	r, s, run, rec, sent := notRunReturnFixture(t, "")
+	rec.Problems = []string{"findings.json is missing"}
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("not handled")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 2") || len(*sent) != 0 {
+		t.Errorf("state %s hold %q prompts %q", got.State, got.MergeHold, *sent)
+	}
+}
+
+func TestRequiredCheckNotRunAtRoundLimitHoldsForOwner(t *testing.T) {
+	r, s, run, rec, sent := notRunReturnFixture(t, "")
+	run.NotRunReturns = r.notRunReturnLimit()
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("not handled")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 2") || len(*sent) != 0 {
+		t.Errorf("state %s hold %q prompts %q", got.State, got.MergeHold, *sent)
 	}
 }

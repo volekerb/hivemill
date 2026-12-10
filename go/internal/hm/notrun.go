@@ -305,20 +305,79 @@ func proofNamed(crit []Criterion, text string) string {
 // notRunWhy is the hold reason of a run whose PR body (pr, when non-nil) or session summary admits a required check
 // was not run, or "".
 func (r *Runner) notRunWhy(run *Run, rec *GateRecord, pr *PR, summary string) string {
+	why, _, _ := r.notRunFind(run, rec, pr, summary)
+	return why
+}
+
+// notRunFind is notRunWhy with the check and the admitted line, and the task's criteria.
+func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (why, check string, ids []int) {
 	body := ""
 	if pr != nil {
 		body = pr.Body
 	}
 	t, err := r.Store.Task(run.Task)
 	if err != nil {
-		return "" // without the criteria a manual: one cannot be told apart: no hold on a guess
+		return "", "", nil // without the criteria a manual: one cannot be told apart: no hold on a guess
 	}
 	crit := Criteria(t.Acceptance)
 	check, quote := notRunAdmissionSkip(crit, func(check, quote string) bool { return r.gateReran(run, rec, crit, check, quote) }, body, summary)
 	if check == "" {
-		return ""
+		return "", "", nil
 	}
-	return fmt.Sprintf("required check not run: %s: %q", check, strings.ToValidUTF8(quote, ""))
+	why = fmt.Sprintf("required check not run: %s: %q", check, strings.ToValidUTF8(quote, ""))
+	if n, ok := strings.CutPrefix(check, "criterion "); ok && len(crit) > 0 {
+		all := []string{n}
+		for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
+			all = append(all, critNumRe.FindAllString(m[1], -1)...)
+		}
+		primary := false
+		for _, c := range crit {
+			primary = primary || (fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test"))
+		}
+		if !primary {
+			return why, quote, nil
+		}
+		for _, a := range all {
+			for _, c := range crit {
+				if fmt.Sprint(c.ID) != a || slices.Contains(ids, c.ID) {
+					continue
+				}
+				if c.Kind != "cmd" && c.Kind != "test" { // not one the worker can run itself: the owner's hold
+					return why, quote, nil
+				}
+				ids = append(ids, c.ID)
+			}
+		}
+	}
+	return why, quote, ids
+}
+
+// notRunReturnLimit is how many times a not-run admission is sent back to the worker before the owner hold applies.
+func (r *Runner) notRunReturnLimit() int {
+	return min(cfgInt(r.Store, "gate_max_blocks"), cfgInt(r.Store, "ci_rounds_max"))
+}
+
+// returnNotRun sends a run whose only problem is a cmd:/test: criterion admitted as not run back to the worker for
+// another round, with no owner question. It reports whether it did.
+func (r *Runner) returnNotRun(run *Run, rec *GateRecord, why, quote string, ids []int) bool {
+	if run.Eval || len(ids) == 0 || len(rec.Problems) > 0 || run.NotRunReturns >= r.notRunReturnLimit() {
+		return false
+	}
+	run.NotRunReturns++
+	var list []string
+	for _, id := range ids {
+		list = append(list, fmt.Sprint(id))
+	}
+	run.LastGate = rec
+	run.History = append(run.History, fmt.Sprintf("round %d: required check not run (criterion %s): sent back to the worker", run.Round, strings.Join(list, ", ")))
+	_ = r.Log.Emit("gate.blocked", run, Event{Role: "task", Data: map[string]any{"problems": []string{why}, "returned": true}})
+	r.resumeAs(run, "not-run", fmt.Sprintf("Your PR says a required check was not run: criterion %s, in the line %q. The worker can run it, so run it "+
+		"exactly as written in the criterion on the final head, record the command and its exit code in the acceptance walk of the PR body, "+
+		"%s for the gate. The gate reruns every criterion on the new head.", strings.Join(list, ", "), strings.ToValidUTF8(quote, ""), pushAndStop))
+	if err := r.Store.PutRun(run); err != nil {
+		r.printf("%s: cannot save the not-run return: %v\n", run.Task, err)
+	}
+	return true
 }
 
 // holdNotRun fails the gate of a run that admits a required check was not run and holds the run for the planner
@@ -330,9 +389,12 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	if pr != nil && (pr.State != "OPEN" || pr.HeadRefOid != rec.Head) {
 		pr = nil
 	}
-	why := r.notRunWhy(run, rec, pr, summary)
+	why, quote, ids := r.notRunFind(run, rec, pr, summary)
 	if why == "" {
 		return false
+	}
+	if r.returnNotRun(run, rec, why, quote, ids) {
+		return true
 	}
 	rec.Checks["not-run"] = why
 	rec.Problems = append(rec.Problems, notRunProblem+why)
