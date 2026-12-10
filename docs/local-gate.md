@@ -48,6 +48,14 @@ allows at most one main job per project at a time. These limits belong to this
 runner's job records.
 Do not add another slot-waiting shell loop around `ci/local_go_gate.sh`.
 
+A gate exit 75 (gate infrastructure failure) is retried once per head on another
+machine before the run is held: a job that failed on a clone-mode machine runs
+again here, from the run's mirror, and the runner emits `ci_gate.infra_retry`
+with `from` and `to`. A second exit 75 at that head, or a run whose code is on
+no other machine (a shared-home run), is held as before, with a reason naming
+each attempt. A run held only for this does not count toward `max_waiting`.
+Exit 76 (baseline failure) is held without a retry.
+
 Task sessions run targeted checks and leave the full
 gate and CI watching to the runner. See [tests-and-ci.md](tests-and-ci.md).
 

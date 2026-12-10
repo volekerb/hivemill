@@ -56,6 +56,35 @@ func TestTaskSizeGate(t *testing.T) {
 	}
 	c.ok("task", "update", "T-0001", "--acceptance", sizeAcc(6, 0))
 
+	// a spec FILES: line over spec_max_files is refused on add and on a spec change of a filed task
+	files7 := "WHY: w.\nFILES: a.go, b.go, c.go, d.go, e.go, f.go, dir/."
+	if code, _, errs := add(sizeAcc(2, 0), "--spec", files7); code != 3 || !strings.Contains(errs, "lists 7 paths, over spec_max_files 6") {
+		t.Errorf("add with 7 files: exit %d %q", code, errs)
+	}
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--spec", files7); code != 3 || !strings.Contains(errs, "over spec_max_files 6") {
+		t.Errorf("update spec to 7 files: exit %d %q", code, errs)
+	}
+	c.ok("task", "update", "T-0001", "--spec", "WHY: w.\nFILES: a.go, b.go, c.go, d.go, e.go, dir/.")
+
+	// a task filed over spec_max_files keeps its criteria changes while its spec is untouched
+	c.ok("config", "spec_max_files", "off")
+	c.ok("task", "update", "T-0001", "--spec", files7)
+	c.ok("config", "spec_max_files", "6")
+	c.ok("task", "update", "T-0001", "--acceptance", sizeAcc(5, 0))
+	if code, out, _ := c.run("", "task", "lint", "T-0001"); code != 1 || !strings.Contains(out, "over spec_max_files 6") {
+		t.Errorf("lint of a filed task over spec_max_files: exit %d %q", code, out)
+	}
+	c.ok("task", "update", "T-0001", "--spec", files7+"\nkeep-draft: no") // an edit that adds no FILES: path
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--spec", files7+", z.go"); code != 3 || !strings.Contains(errs, "lists 8 paths") {
+		t.Errorf("filed task spec edit adding a path: exit %d %q", code, errs)
+	}
+	c.ok("task", "update", "T-0001", "--spec", files7+"\nkeep-draft: yes", "--acceptance", sizeAcc(4, 0)) // both at once, no path added
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--spec", strings.Replace(files7, "a.go", "z.go", 1), "--acceptance", sizeAcc(3, 0)); code != 3 ||
+		!strings.Contains(errs, "over spec_max_files 6") {
+		t.Errorf("filed task spec and criteria edit swapping a path: exit %d %q", code, errs)
+	}
+	c.ok("task", "update", "T-0001", "--spec", "s")
+
 	// a draft may be oversized; promoting it is filing
 	if out := c.ok("task", "add", "--goal", "G-001", "--title", "d", "--acceptance", sizeAcc(8, 0), "--draft"); !strings.Contains(out, "T-0002 draft") {
 		t.Errorf("oversized draft: %q", out)

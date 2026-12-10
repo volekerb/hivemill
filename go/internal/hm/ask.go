@@ -185,8 +185,20 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 			return fmt.Errorf("%w: the %s does not answer its own question; the owner does", ErrRefused, by)
 		}
 	}
+	var before *Ask
+	if answered {
+		before, _ = s.Ask(id)
+		if why := r.manualRewriteRefusal(s, before, text); why != "" {
+			return fmt.Errorf("%w: %s", ErrRefused, why)
+		}
+	}
 	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
 		return err
+	}
+	if before != nil && strings.HasPrefix(before.Ref, manualRefPrefix) && manualRewrite(text) { // the owner sends the task back to draft
+		if err := r.rewriteManual(s, before); err != nil {
+			return err
+		}
 	}
 	a, _ := s.Ask(id)
 	e := Event{Data: map[string]any{"id": id, "by": by}}
@@ -352,8 +364,8 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 			cause := "0 startable tasks in the dispatched projects"
 			if len(blocked) > 0 {
 				n := blockedCounts(blocked)
-				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run; `hivemill task list --blocked`)",
-					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun])
+				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run%s; `hivemill task list --blocked`)",
+					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun], reservedNote(n))
 			}
 			causes = append(causes, cause)
 		}
