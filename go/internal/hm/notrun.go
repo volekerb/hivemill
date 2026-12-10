@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -71,6 +72,11 @@ var (
 		`\brequired\s+checks?\b|\bacceptance\s+(?:checks?|tests?)\b`)
 	// passRe shows a check passing: inside <details> evidence a "skipped" in the same clause is not an admission.
 	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
+	// okRe is a pass the criterion's own text states before a skipped word.
+	okRe = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:pass(?:ed|es)?|ok)(?:$|[^\w-])|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
+	// colonRe ends the text before a walk line result: the title and its colon.
+	colonRe = regexp.MustCompile(`:\s*$`)
+	failRe  = regexp.MustCompile(`(?i)\b(?:fail(?:ed|s|ure)?|error(?:ed)?)\b`)
 	// negatedRe ends a prefix that negates a pass word ("could not pass", "never green").
 	negatedRe = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno)\s+(?:\w+\s+)?$`)
 	fenceRe   = regexp.MustCompile("^\\s*(?:```|~~~)")
@@ -91,6 +97,11 @@ const countWords = `(?:tests?|cases?|subtests?|files?|items?|checks?)`
 // notRunAdmission returns the first not-run admission in the texts (the PR body, then the session summary): the check
 // it names and the admitting line. check is "" when no text admits one.
 func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
+	return notRunAdmissionSkip(crit, nil, texts...)
+}
+
+// notRunAdmissionSkip is notRunAdmission that goes on past an admission for which ignore (when set) is true.
+func notRunAdmissionSkip(crit []Criterion, ignore func(check, quote string) bool, texts ...string) (check, quote string) {
 	for _, text := range texts {
 		depth, fence := 0, ""
 		for _, line := range strings.Split(text, "\n") {
@@ -107,7 +118,7 @@ func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
 			opens, closes := strings.Count(low, "<details"), strings.Count(low, "</details>")
 			inDetails := depth > 0 || opens > 0
 			depth = max(depth+opens-closes, 0)
-			if c := notRunLine(crit, line, inDetails); c != "" {
+			if c := notRunLine(crit, line, inDetails); c != "" && (ignore == nil || !ignore(c, line)) {
 				return c, strings.TrimSpace(line)
 			}
 		}
@@ -138,7 +149,7 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 		prose, named, orig := masked[start:base+end[0]], subjects[start:base+end[0]], line[start:base+end[0]]
 		first := i == 0
 		start = base + end[1]
-		if !admitsNotRun(prose, inDetails) {
+		if !admitsNotRun(prose, inDetails, walk != "") {
 			continue
 		}
 		if c := notRunSubject(crit, walk, first, inDetails, named, orig); c != "" {
@@ -149,7 +160,7 @@ func notRunLine(crit []Criterion, line string, inDetails bool) string {
 }
 
 // admitsNotRun: some not-run phrase in the clause is an admission, not a description, a skip count or passing evidence.
-func admitsNotRun(prose string, inDetails bool) bool {
+func admitsNotRun(prose string, inDetails, walk bool) bool {
 	for _, m := range notRunRe.FindAllStringSubmatchIndex(prose, -1) {
 		before := prose[:m[0]]
 		if i := strings.LastIndex(before, ","); i >= 0 {
@@ -171,11 +182,37 @@ func admitsNotRun(prose string, inDetails bool) bool {
 		case m[4] >= 0 && (subCountRe.MatchString(prose[:m[0]]) || subCountAfterRe.MatchString(prose[m[1]:])) &&
 			passes(expectRe.ReplaceAllString(prose, " ")):
 			continue // "criterion 3: 12 passed, 1 skipped"
+		case m[4] >= 0 && walk && passedBefore(prose[:m[0]], prose[m[1]:]):
+			continue // "2. TestX: pass (red CI commit skipped; ...)": the skip describes the tested behaviour
 		case m[4] >= 0 && inDetails && !otherCritRe.MatchString(prose[m[1]:]) &&
 			passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
 			continue // passing evidence after the skip: "3. cmd: ... => 0: skipped the cache warm-up, passed"
 		}
 		return true
+	}
+	return false
+}
+
+// passedBefore: the walk line's own result (pass, passed, ok, exit 0, a check mark) opens the result after the title's
+// colon and the matched word follows it inside an open parenthesis that describes behaviour, with no reason, further
+// not-run phrase, other criterion, proof subject or failure word around. "criterion 3 passed, criterion 4 skipped",
+// "TestA ok, proof 3 skipped" and "2. TestX: ok but half was skipped: needs network" still admit.
+func passedBefore(before, after string) bool {
+	before = expectRe.ReplaceAllString(before, " ")
+	if notRunReasonRe.MatchString(after) || notRunRe.MatchString(after) || failRe.MatchString(after) {
+		return false
+	}
+	for _, m := range okRe.FindAllStringIndex(before, -1) {
+		if !colonRe.MatchString(before[:m[0]]) || negatedRe.MatchString(before[:m[0]]) || zeroRe.MatchString(before[:m[0]]) {
+			continue
+		}
+		seg := before[m[1]:]
+		if otherCritRe.MatchString(seg) || notRunSubjectRe.MatchString(seg) || failRe.MatchString(seg) {
+			continue
+		}
+		if strings.Count(seg, "(") > strings.Count(seg, ")") {
+			return true
+		}
 	}
 	return false
 }
@@ -267,7 +304,7 @@ func proofNamed(crit []Criterion, text string) string {
 
 // notRunWhy is the hold reason of a run whose PR body (pr, when non-nil) or session summary admits a required check
 // was not run, or "".
-func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
+func (r *Runner) notRunWhy(run *Run, rec *GateRecord, pr *PR, summary string) string {
 	body := ""
 	if pr != nil {
 		body = pr.Body
@@ -277,7 +314,7 @@ func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
 		return "" // without the criteria a manual: one cannot be told apart: no hold on a guess
 	}
 	crit := Criteria(t.Acceptance)
-	check, quote := notRunAdmission(crit, body, summary)
+	check, quote := notRunAdmissionSkip(crit, func(check, quote string) bool { return r.gateReran(run, rec, check, quote) }, body, summary)
 	if check == "" {
 		return ""
 	}
@@ -293,7 +330,7 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	if pr != nil && (pr.State != "OPEN" || pr.HeadRefOid != rec.Head) {
 		pr = nil
 	}
-	why := r.notRunWhy(run, pr, summary)
+	why := r.notRunWhy(run, rec, pr, summary)
 	if why == "" {
 		return false
 	}
@@ -306,8 +343,80 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	run.GateBlocks, run.GateBlocksTotal, run.BlockStops = run.GateBlocks+1, run.GateBlocksTotal+1, run.BlockStops+1
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: sid, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems, "held": why}})
-	r.gateHold(run, why)
+	r.gateHoldKeep(run, why, r.judgeMergeStillHolds(run, rec.Head))
 	return true
+}
+
+var otherSubjectRe = regexp.MustCompile(`\b(?:suite|smoke|e2e|lint|step|integration|unit\s+tests?|tests?)\b`)
+
+// gateReran: the admission is about criterion N, and the gate record of the same head has a passing rerun of N and, when
+// the admitting line names the required commands, a passing run of each of them. The worker's "I did not run it, the
+// gate does" is then true and settled: the gate ran it.
+func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool {
+	id, ok := strings.CutPrefix(check, "criterion ")
+	if !ok || rec == nil || rec.Head == "" {
+		return false
+	}
+	// every criterion the line names must have passed, not only the first one admitted
+	ids := []string{id}
+	for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
+		ids = append(ids, critNumRe.FindAllString(m[1], -1)...)
+	}
+	for _, n := range ids {
+		passed := false
+		for _, x := range rec.Reruns {
+			if fmt.Sprint(x.ID) == n && x.OK != nil && *x.OK {
+				passed = true
+			}
+		}
+		if !passed {
+			return false
+		}
+	}
+	checks, _, err := r.RequiredChecks(run)
+	if err != nil {
+		return false
+	}
+	// a command in backticks that is no required check is something the gate did not run: fail closed
+	for _, span := range codeSpanRe.FindAllString(quote, -1) {
+		if !slices.Contains(checks, strings.Trim(span, "`")) {
+			return false
+		}
+	}
+	low := strings.ToLower(quote)
+	// another thing the line names in plain words (a suite, a step, a lint) is not something the gate record covers
+	if otherSubjectRe.MatchString(low) {
+		return false
+	}
+	named := strings.Contains(low, "required") || strings.Contains(low, "build")
+	for _, c := range checks {
+		named = named || strings.Contains(quote, c)
+	}
+	if !named {
+		return true
+	}
+	for _, c := range checks {
+		if x := requiredRecord(rec.Required, c, rec.Head); x == nil || x.OK == nil || !*x.OK {
+			return false
+		}
+	}
+	return true
+}
+
+// judgeMergeStillHolds: a not-run hold keeps a judge MERGE verdict whose head is the run's head, or a main-merge-only
+// ancestor of it. The hold is about the worker's words, not about the judged work.
+func (r *Runner) judgeMergeStillHolds(run *Run, head string) bool {
+	if run.JudgeHead == "" || run.Eval {
+		return false
+	}
+	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "pass" {
+		return false
+	}
+	if run.JudgeHead == head {
+		return true
+	}
+	ok, err := r.mainMergeOnly(run, run.JudgeHead, head)
+	return err == nil && ok
 }
 
 // notRunGate is the not-run problem of a gate record, or "": such a run is never judged.

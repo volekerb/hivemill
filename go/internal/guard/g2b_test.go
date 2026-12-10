@@ -339,7 +339,9 @@ func TestG2ResearcherNoPushRolePushPinStyleLoopholes(t *testing.T) {
 // FuzzCheck retro parsers.
 
 const g2bRmWhy = "the retro agent may not edit files under <live>/roles/; role prompts and hooks are changed only by the owner and the tick"
-const g2bRmTail = ". Workers may not run herdr or manage factory/herdr systemd units directly; use the factory CLI (factory done, factory msg, ...). Tell your lead if this is wrong.\n"
+
+// g2bRmTail: the retro agent is an old-factory role, so its blocks keep the factory tail (T-2451).
+const g2bRmTail = factoryTail
 
 var (
 	g2bRmRedirectBlock = "worker-guard: blocked (a redirect built by a substitution into a role file: " + g2bRmWhy + ")" + g2bRmTail
