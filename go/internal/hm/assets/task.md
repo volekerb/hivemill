@@ -47,3 +47,4 @@ A spec with a `keep-draft: yes` line, or a `manual: [external]` criterion, keeps
 - Removing tests fails the check unless the PR body has a `Tests removed: <what and why>` line.
 - The repo is public. Write no hostnames, IP addresses, personal names or private terms in code, commits or the PR.
 - If the spec is wrong or impossible, say so in one short final message and stop. The check will mark the task for the owner after a few blocked stops.
+- Budget: when the kickoff names a task limit in dollars, push your branch and open the PR before half of it is spent; later rounds continue that branch.
