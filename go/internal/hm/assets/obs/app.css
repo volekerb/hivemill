@@ -295,7 +295,9 @@ th[aria-sort="descending"] a::after { transform:translateY(-1px) rotate(45deg); 
 th[aria-sort] { color:var(--text); }
 
 /* Tables: hairline rows of 32px, small muted heads, row hover, no zebra, no vertical rules; numbers tabular and right-aligned. */
-.scroll { overflow-x:auto; }
+/* position:relative makes the region the containing block of a visually hidden (.vh) label inside a wide table, so it
+   scrolls with the table instead of widening the page. */
+.scroll { position:relative; overflow-x:auto; }
 table { border-collapse:collapse; width:100%; font-size:var(--t-m); line-height:20px; }
 th, td { text-align:left; padding:0 var(--sp3) 0 0; white-space:nowrap; }
 th { height:var(--row); padding-bottom:0; vertical-align:middle; border-bottom:1px solid var(--border); font-size:var(--t-xs); line-height:16px; font-weight:500; color:var(--text-2); }
@@ -960,8 +962,17 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
 /* An h2 that opens a card is its head, drawn as the h3 head; a later h2 in a card stays a 16px title. Stacked cards
    keep 16px between them at zero specificity, so .task (24px) still wins; grid children take the grid gap instead. */
 .card > h2:first-child { margin:0 0 16px; font-size:var(--t-m); line-height:1.4; font-weight:600; letter-spacing:inherit; }
-:where(.card) + :where(.card) { margin-top:16px; }
+:where(.view) > :where(.card), :where(.card) + :where(.card) { margin-top:var(--sp4); }
 :where(.investigation-lower, .investigation-layout, .mgrid) > .card { margin-top:0; }
+/* A card's head row: an h2 (drawn as the card h3 head), an optional count and an optional link on the right. */
+.card-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--sp2) var(--sp3); margin-bottom:var(--sp3); }
+.card-head h2 { min-width:0; margin:0; font-size:var(--t-m); line-height:1.4; font-weight:600; letter-spacing:inherit; }
+.card-head .n { color:var(--text-2); font-weight:400; font-variant-numeric:tabular-nums; }
+.card-head a { margin-left:auto; font-size:var(--t-s); }
+/* Inside a card, a wide table's region reaches 8px into the card padding; Spend's estimate disclosure runs its top
+   rule to the card edges and keeps its text on the card's content line. */
+.card .scroll { margin-inline:-8px; }
+:is(.card.sp-estimates, .card .sp-estimates) details.poll { margin-inline:-24px; padding-inline:24px; }
 .card .note, .investigation-panel .note { font-size:var(--t-xs); }
 .investigation-axis { display:flex; justify-content:space-between; margin:20px 0 12px 78px; color:var(--text-2); font-size:var(--t-xs); gap:8px; }
 .investigation-lane { display:grid; grid-template-columns:66px minmax(0,1fr); align-items:center; gap:12px; margin:12px 0; font-size:var(--t-xs); }
@@ -995,6 +1006,7 @@ table.steps pre.evidence-pre, .tx details.tool pre.evidence-pre { margin:0 0 var
 }
 @media(max-width:600px) {
   .card, .investigation-panel { padding:16px; }
+  :is(.card.sp-estimates, .card .sp-estimates) details.poll { margin-inline:-16px; padding-inline:16px; }
   .investigation-head h2 { font-size:20px; }
   .investigation-axis { margin-left:0; flex-wrap:wrap; }
   .investigation-lane { grid-template-columns:50px minmax(0,1fr); gap:8px; }

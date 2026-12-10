@@ -374,14 +374,34 @@ func obsRuleBodies(css, sel string) []string {
 	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
 	var out []string
 	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
-		for _, s := range strings.Split(m[1], ",") {
-			if strings.TrimSpace(s) == sel {
+		for _, s := range obsSplitSelectors(m[1]) {
+			if s == sel {
 				out = append(out, m[2])
 				break
 			}
 		}
 	}
 	return out
+}
+
+// obsSplitSelectors splits a selector list at its top-level commas, so :is(a, b) and :where(a, b) stay whole.
+func obsSplitSelectors(list string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i, r := range list {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(list[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(list[start:]))
 }
 
 func obsRuleHas(css, sel, decl string) bool {
@@ -462,8 +482,30 @@ func TestObsPhoneWidthRules(t *testing.T) {
 func TestObsCardStackAndH2Head(t *testing.T) {
 	h := obsFixtureHandler(t)
 	_, css := obsGet(t, h, "/assets/obs/app.css")
-	if !obsRuleHas(css, ":where(.card) + :where(.card)", "margin-top:16px") {
-		t.Error("stacked cards: want :where(.card) + :where(.card) { margin-top:16px }")
+	for _, sel := range []string{":where(.card) + :where(.card)", ":where(.view) > :where(.card)"} {
+		if !obsRuleHas(css, sel, "margin-top:var(--sp4)") {
+			t.Errorf("stacked cards: want %s { margin-top:var(--sp4) }", sel)
+		}
+	}
+	// The card head row (Insights): an h2 drawn as the card h3 head, a muted count and a link on the right.
+	for _, c := range [][2]string{
+		{".card-head", "flex-wrap:wrap"},
+		{".card-head", "align-items:baseline"},
+		{".card-head", "margin-bottom:var(--sp3)"},
+		{".card-head h2", "margin:0"},
+		{".card-head h2", "font-size:var(--t-m)"},
+		{".card-head h2", "font-weight:600"},
+		{".card-head .n", "color:var(--text-2)"},
+		{".card-head .n", "font-variant-numeric:tabular-nums"},
+		{".card-head a", "margin-left:auto"},
+		{".card .scroll", "margin-inline:-8px"},
+		{".scroll", "position:relative"},
+		{":is(.card.sp-estimates, .card .sp-estimates) details.poll", "margin-inline:-24px"},
+		{":is(.card.sp-estimates, .card .sp-estimates) details.poll", "margin-inline:-16px"},
+	} {
+		if !obsRuleHas(css, c[0], c[1]) {
+			t.Errorf("%s: want %s", c[0], c[1])
+		}
 	}
 	for _, d := range []string{"margin:0 0 16px", "font-size:var(--t-m)", "font-weight:600", "line-height:1.4"} {
 		if !obsRuleHas(css, ".card > h2:first-child", d) {
