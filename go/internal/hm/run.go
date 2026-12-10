@@ -459,7 +459,7 @@ func (r *Runner) Start(id string) error {
 		"machine": machineLabel(pl.Machine), "skipped": pl.Skipped, "workflow": run.WorkflowAgents > 0}})
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
-	kick := Kickoff(run, t)
+	kick := Kickoff(run, t) + r.kickoffBudgetNote(id)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
 	} else if o, b := r.freshSource(run); o != "" {
@@ -1488,6 +1488,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
 	switch {
+	case failed == "" && !undecided && firstBlockItem(run.LastBlock) != "":
+		nudge += " The gate last blocked this round; fix its first missing item first: " + firstBlockItem(run.LastBlock)
 	case failed != "":
 		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
 	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
@@ -1502,6 +1504,17 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}
 	_ = r.Log.Emit("session.nudged", run, Event{Role: "task"})
+}
+
+// firstBlockItem is the first problem of the run's last gate block (this round's: a new round clears it), scrubbed, on
+// one line and capped at 300 bytes; "" when the run has no recorded block.
+func firstBlockItem(block string) string {
+	for _, l := range strings.Split(block, "\n") {
+		if l = oneLine(ScrubSecrets(l), 300); l != "" {
+			return l
+		}
+	}
+	return ""
 }
 
 // usageAlert tells the owner once (until the gate opens again) that dispatch is held on usage and no probe can help:

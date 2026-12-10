@@ -10,9 +10,11 @@ import (
 
 // Why a pass skips a todo task.
 const (
-	BlockedRun  = "run"
-	BlockedLint = "lint"
-	BlockedDeps = "deps"
+	BlockedRun = "run"
+	// BlockedReserved is a task an outside owner finishes by hand: no run, so it is counted apart from BlockedRun.
+	BlockedReserved = "reserved"
+	BlockedLint     = "lint"
+	BlockedDeps     = "deps"
 )
 
 // BlockedTask is a todo task a pass skips: Kind is one of the Blocked constants, Reason is what the owner reads.
@@ -36,7 +38,7 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 	for _, t := range ts {
 		skip := func(kind, reason string) { blocked = append(blocked, BlockedTask{t, kind, reason}) }
 		if why := r.reservedWork(t.ID); why != "" {
-			skip(BlockedRun, why) // an outside owner works on it, as a run would
+			skip(BlockedReserved, why)
 			continue
 		}
 		if old, _ := r.Store.Run(t.ID); old != nil && !r.retryPending(t.ID, old) {
@@ -123,6 +125,14 @@ func (r *Runner) ListQueue(w io.Writer, showBlocked bool) error {
 	return nil
 }
 
+// reservedNote is ", N reserved for an outside owner" when n tasks are reserved, "" otherwise.
+func reservedNote(n map[string]int) string {
+	if n[BlockedReserved] == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d reserved for an outside owner", n[BlockedReserved])
+}
+
 func blockedCounts(blocked []BlockedTask) map[string]int {
 	n := map[string]int{}
 	for _, b := range blocked {
@@ -152,6 +162,9 @@ func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	why := fmt.Sprintf("none_startable:todo=%d,blocked_by_deps=%d,blocked_by_lint=%d", len(blocked), n[BlockedDeps], n[BlockedLint])
 	if n[BlockedRun] > 0 {
 		why += fmt.Sprintf(",have_a_run=%d", n[BlockedRun])
+	}
+	if n[BlockedReserved] > 0 {
+		why += fmt.Sprintf(",reserved=%d", n[BlockedReserved])
 	}
 	return why
 }
