@@ -368,7 +368,7 @@ func (r *Runner) keepFailingOutput(j *ciJob) {
 }
 
 // MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. Boss,
-// director or owner may ask; it is refused while a main job of the project is queued or running, when main moved since
+// boss or owner may ask; it is refused while a main job of the project is queued or running, when main moved since
 // the last result, and for a second recheck at the same head unless the owner themself passes again.
 func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, error) {
 	reason = strings.TrimSpace(reason)
@@ -380,8 +380,8 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 		actor = "owner"
 	}
 	owner := actor == "owner" && !r.Env.AgentSession
-	if role := r.Store.AgentRole(actor); !owner && role != "director" && role != "boss" {
-		return "", fmt.Errorf("%w: only owner, boss or director may recheck main", ErrRefused)
+	if role := r.Store.AgentRole(actor); !owner && role != "boss" {
+		return "", fmt.Errorf("%w: only owner or boss may recheck main", ErrRefused)
 	}
 	if again && !owner {
 		return "", fmt.Errorf("%w: only the owner may approve a second recheck at the same head", ErrRefused)
@@ -440,7 +440,6 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 		r.saveMainCI(m)
 		return "", fmt.Errorf("main CI of %s could not be queued", project)
 	}
-	_ = os.Remove(filepath.Join(r.mainCIDir(), project, fmt.Sprintf("%.12s", head), "failing-output.log")) // of the run before
 	if err := r.saveMainCI(m); err != nil {
 		return head, fmt.Errorf("queued, but the state is not saved: %w", err)
 	}
