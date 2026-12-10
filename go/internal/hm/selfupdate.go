@@ -122,9 +122,16 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if err := os.MkdirAll(builds, 0o755); err != nil {
 		return suStep("build", err)
 	}
-	release, err := suLock(state)
+	lockRelease, err := suLock(state)
 	if err != nil {
 		return suStep("build", err)
+	}
+	released := false
+	release := func() { // updateMachines takes the lock itself: released first
+		if !released {
+			released = true
+			lockRelease()
+		}
 	}
 	defer release()
 	// read again under the lock: a rollback since the first read added to the bad list
@@ -232,6 +239,8 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		}
 		_ = os.RemoveAll(prevTmp)
 		fmt.Fprintf(out, "installed %s (was %s, not yet run; previous stays %s); restart pending\n", short(target), short(installed), short(prevInRec))
+		release()
+		r.updateMachines(state, bin, target, out)
 		return nil
 	}
 	prevOld := prev + ".old"
@@ -257,6 +266,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	_ = os.RemoveAll(prevOld)
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
+	release()
 	r.updateMachines(state, bin, target, out)
 	return nil
 }

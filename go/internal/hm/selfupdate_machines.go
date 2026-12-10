@@ -112,7 +112,14 @@ func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 	if !changed {
 		return
 	}
-	// another update may have written build.json meanwhile: only the machine fields are ours
+	// another update or a rollback may have written build.json meanwhile: only the machine fields are ours, and the
+	// re-read and write happen under update.lock
+	release, err := suLock(state)
+	if err != nil {
+		fmt.Fprintf(out, "machine update: build.json: %v\n", err)
+		return
+	}
+	defer release()
 	if cur, err := readBuildRecord(state); err == nil {
 		cur.Machines, cur.MachineFails = rec.Machines, rec.MachineFails
 		rec = cur
