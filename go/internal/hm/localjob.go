@@ -747,7 +747,7 @@ func (r *Runner) localCIJobs(machine string) int {
 // ciAgedAfter is the age of a job's Order past which it goes ahead of the younger ones, so they cannot starve it.
 const ciAgedAfter = 20 * time.Minute
 
-// sortQueuedCIJobs orders queued jobs: merging runs, then aged jobs (Order, the time its gate passed or it was judged,
+// sortQueuedCIJobs orders queued jobs: the active refresh-slot owner, merging runs, then aged jobs (Order, the time its gate passed or it was judged,
 // else queued, more than ciAgedAfter ago), oldest first, whatever their rank and dependents; then by rank (judged before gated), then the job that unblocks more
 // todo tasks (directly or through a chain), then by the time its gate passed. The dependents come from one read of the
 // todo tasks per pass; nothing else is asked.
@@ -756,14 +756,24 @@ func (r *Runner) sortQueuedCIJobs(queued []*ciJob) {
 		return
 	}
 	merging := map[*ciJob]bool{}
+	refreshing := map[*ciJob]bool{}
 	for _, j := range queued {
-		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && run != nil && run.State == Merging {
-			merging[j] = true
+		if run, err := r.Store.Run(j.Task); j.Main == "" && err == nil && run != nil {
+			merging[j] = run.State == Merging
+			if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task == run.Task {
+				refreshing[j] = true
+			}
 		}
 	}
 	unblocks := r.todoDependents()
 	cutoff := time.Now().Add(-ciAgedAfter) // one reading, so a job cannot age in the middle of the sort
 	slices.SortStableFunc(queued, func(a, b *ciJob) int {
+		if refreshing[a] != refreshing[b] {
+			if refreshing[a] {
+				return -1
+			}
+			return 1
+		}
 		if merging[a] != merging[b] {
 			if merging[a] {
 				return -1
@@ -1042,7 +1052,10 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 	case 75:
 		run.LocalCI.Blocked = "gate infrastructure failure"
 	case 76:
-		run.LocalCI.Blocked = "main baseline fails the same tests"
+		run.LocalCI.Blocked = baselineFails
+		if !private { // a withheld log names no test either: the hold reason reaches alerts and the board
+			run.LocalCI.Blocked = baselineBlocked(ScrubSecrets(r.replaceHomes(text)))
+		}
 	}
 	if run.LocalCI.blocked(j.Head) {
 		stored, err := r.Store.Run(run.Task)

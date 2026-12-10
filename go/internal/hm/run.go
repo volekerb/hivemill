@@ -43,13 +43,14 @@ func Active(state string) bool {
 
 // Runner ties the store, the tools and the event log together.
 type Runner struct {
-	Env   Env
-	Store Store
-	Tools Tools
-	Log   Log
-	Out   io.Writer
-	Warn  io.Writer // warnings that must stay off Out (nil: dropped)
-	Poll  time.Duration
+	reviewGate func(*Run) *GateRecord // test seam of TaskReview; nil = EvalGate
+	Env        Env
+	Store      Store
+	Tools      Tools
+	Log        Log
+	Out        io.Writer
+	Warn       io.Writer // warnings that must stay off Out (nil: dropped)
+	Poll       time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
@@ -58,6 +59,10 @@ type Runner struct {
 	// BossReason is the boss's --reason of a decision the boss takes on its own, without the owner's words: a merge of a
 	// hold the boss may settle and a task budget up to boss_budget_max_usd (boss_authority.go).
 	BossReason string
+	// OwnerApproved is the owner's plain approval of a proposal (an ask with an action) that BindOwnerApproval bound to
+	// this one command: the command runs with the owner's authority without the command-shaped message checks of the
+	// direct --owner-words path (owner_approval.go). Only AnswerAction sets it, never a flag.
+	OwnerApproved *OwnerApproval
 	// RemoteUsage reads the usage file of a session machine (nil = the local reading only).
 	RemoteUsage func(machine string) ([]byte, error)
 	// SSH runs command on a clone-mode session machine, with stdin (clonemachine.go).
@@ -346,6 +351,14 @@ func (r *Runner) Start(id string) error {
 	if err != nil {
 		return err
 	}
+	if branch != t.Branch && t.PRURL != "" {
+		// a switch to a fresh branch drops the old PR link in the store; keep the copy in step
+		x, err := r.Store.Task(t.ID)
+		if err != nil {
+			return err
+		}
+		t.PRURL = x.PRURL
+	}
 	// a retry stays with the previous attempt's commits: while another run is on that branch, it waits
 	if retry && old.Branch != "" && old.Branch != branch {
 		user, err := r.branchUser(id, t.GHRepo, old.Branch, "")
@@ -449,6 +462,8 @@ func (r *Runner) Start(id string) error {
 	kick := Kickoff(run, t)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
+	} else if o, b := r.freshSource(run); o != "" {
+		kick += freshNote(o, b)
 	}
 	if old == nil {
 		if m := r.retryMark(id); m.Of == "initial" && m.Note != "" {
@@ -461,7 +476,11 @@ func (r *Runner) Start(id string) error {
 		if pr == "" {
 			pr = r.openPR(run)
 		}
-		kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
+		if o, _ := r.freshSource(run); o != "" && old != nil && old.Branch != branch {
+			kick = freshRetryBrief(m.N+1, old, branch, m.Note) + kick
+		} else {
+			kick = retryBrief(m.N+1, old, branch, pr, m.Note) + kick
+		}
 	}
 	if err := r.launchTask(run, r.goalPrompt(Harness, run, t, kick)); err != nil {
 		return err
@@ -522,8 +541,12 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
 	}
-	if run.Machine == "" && os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
-		_ = touchGroups(r.procFile(run.Task)) // never truncated: groups of an earlier round not reaped yet stay
+	if os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
+		file := r.procFile(run.Task)
+		if run.Machine != "" {
+			file += machineExt
+		}
+		_ = touchGroups(file) // never truncated: groups of an earlier round not reaped yet stay
 	}
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})

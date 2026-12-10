@@ -38,7 +38,8 @@ func testRunner(t *testing.T, actor string) (*Runner, *SQLite) {
 	home := t.TempDir()
 	dbp := filepath.Join(home, "db", "factory.db")
 	_ = os.MkdirAll(filepath.Dir(dbp), 0o700)
-	raw, err := sql.Open("sqlite", dbp)
+	// every statement of the schema commits on its own: without synchronous(OFF) each one waits for an fsync
+	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbp)+"?_pragma=synchronous(OFF)")
 	if err != nil {
 		t.Fatal(err)
 	}
