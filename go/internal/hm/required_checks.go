@@ -305,6 +305,10 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 		records = run.LastGate.Required
 	}
 	problems := requiredProblems(checks, records, head)
+	if len(problems) > 0 && r.runForBaseOnlyHead(run, checks, head) {
+		records = run.LastGate.Required
+		problems = requiredProblems(checks, records, head)
+	}
 	if len(problems) == 0 {
 		return false
 	}
@@ -323,6 +327,34 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 		"This is a new gate round: run /code-review on the current head, resolve any findings, and write .hivemill/findings.json for that head and .hivemill/evidence.json with the actual acceptance results. "+
 		"Then stop so the gate runs the required commands and records their results itself. Running the builds by hand alone does not create those records, and stopping without findings.json defers the gate. "+
 		"In your final summary, say of a criterion the gate will run \"the gate runs criterion N on this head\"; say \"not run\" only of a check that nothing will run. "+why+". "+pushAndStop)
+	return true
+}
+
+// runForBaseOnlyHead makes the record the final merge requires for a head the runner itself produced: run is approved
+// (an owner approval of a held run, or of its tier hold) at an earlier head, and head differs from it only by merges
+// of the base branch with the same own diff (mainMergeOnly). The runner runs every required check on head in the run's
+// clone and adds the records to the run's gate record; the caller then merges under the approval or holds with the
+// failing check named. A head whose own diff changed, or one nothing shows to be a base-only merge, is left alone: the
+// old rule (no merge under the old approval) stays. It reports whether it ran the checks.
+func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) bool {
+	approved := run.TierApproved
+	if ha := run.HeldApproval; ha != nil {
+		approved = ha.Head
+	}
+	if approved == "" || approved == head || run.LastGate == nil || run.Worktree == "" {
+		return false
+	}
+	if ok, err := r.mainMergeOnly(run, approved, head); err != nil || !ok {
+		return false
+	}
+	at := r.at(run)
+	rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no")
+	logdir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
+	_ = os.MkdirAll(logdir, 0o700)
+	deadline := time.Now().Add(time.Duration(len(checks)) * proofTimeout)
+	ran := r.runRequiredChecks(at, run, checks, head, logdir, deadline, rc == 0 && dirty == "", run.LastGate.Required)
+	run.LastGate.Required = append(run.LastGate.Required, ran...)
+	_ = r.Log.Emit("required.ran_on_refresh", run, Event{Data: map[string]any{"head": head, "approved_head": approved, "checks": len(checks)}})
 	return true
 }
 
