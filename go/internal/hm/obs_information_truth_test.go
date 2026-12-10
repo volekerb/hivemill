@@ -80,7 +80,7 @@ func TestObsSpendUnknownWindowIsNotMeasuredZero(t *testing.T) {
 		"seven_day_pct": 0, "updated_at": time.Now().Unix(),
 	})
 	_, page := obsGet(t, h, "/spend")
-	lim := spendPart(t, page, `<section class="panel sp-limits"`, "</section>")
+	lim := spendPart(t, page, `<section class="card sp-limits"`, "</section>")
 	five := spendPart(t, lim, `<span class="k">5-hour usage</span>`, `<div class="meter">`)
 	week := spendPart(t, lim, `<span class="k">Weekly usage</span>`, `</div>`)
 	if strings.Contains(five, "<meter") || strings.Contains(five, `class="mticks"`) || strings.Contains(five, `chip ok`) {

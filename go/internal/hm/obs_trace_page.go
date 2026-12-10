@@ -31,14 +31,15 @@ type RunRow struct {
 
 // RunAttempt is the steps from one dispatch (or resume) to the next.
 type RunAttempt struct {
-	N     int
-	Open  bool   // shown open: the latest attempt
-	When  string // "Jan 2 15:04 to 16:10"
-	Sec   int64
-	Steps int
-	End   string // how it ended, in words
-	Bad   bool
-	Rows  []RunRow
+	N      int
+	Open   bool   // shown open: the latest attempt
+	When   string // "Jan 2 15:04 to 16:10"
+	Sec    int64
+	Steps  int
+	End    string // how it ended, in words
+	Bad    bool
+	Rows   []RunRow
+	StepID string // Investigate's id of the attempt's first step (investigationID): its link selects that step
 }
 
 // RunPhase is one phase of the task over all its attempts.
@@ -183,6 +184,12 @@ func stageSeconds(spans []stageSpan) map[string]int64 {
 		secs[s.stage] += int64(s.end.Sub(s.start).Seconds())
 	}
 	return secs
+}
+
+// attemptStarts is true on a step that begins a new attempt (the first step of a trace always does): a dispatch or a
+// resume prompt. Investigate numbers attempts the same way, so attempt N here is attempt N there.
+func attemptStarts(st TraceStep) bool {
+	return st.Kind == "task.dispatched" || promptKind(st) == "resume"
 }
 
 var promptKindRe = regexp.MustCompile(`^prompt sent: (\S+)`)
@@ -357,8 +364,8 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 	for i, st := range steps {
 		at := ts[i]
 		count[st.Kind]++
-		if len(atts) == 0 || st.Kind == "task.dispatched" || promptKind(st) == "resume" {
-			atts = append(atts, &RunAttempt{N: len(atts) + 1})
+		if len(atts) == 0 || attemptStarts(st) {
+			atts = append(atts, &RunAttempt{N: len(atts) + 1, StepID: investigationID(st)})
 			attFrom, attTo = append(attFrom, at), append(attTo, at)
 		}
 		a := atts[len(atts)-1]
@@ -639,6 +646,18 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 		v.Attempts = append(v.Attempts, *atts[i])
 	}
 	return v
+}
+
+// SessionUsageView is one session's cost and tokens with the page's usage read: the argument of the "sessioncost" and
+// "sessiontokens" templates, so every place that prices a session says waiting, pending and unknown the same way.
+type SessionUsageView struct {
+	Read ObsUsageRead
+	S    *ObsSession
+}
+
+// SessionUsage pairs a session with the page's usage read for the "sessioncost" and "sessiontokens" templates.
+func (p *obsPage) SessionUsage(s *ObsSession) SessionUsageView {
+	return SessionUsageView{p.UsageRead, s}
 }
 
 // taskFacts are the key facts of a task's head, at most five lines of plain words. It also prices the phases from

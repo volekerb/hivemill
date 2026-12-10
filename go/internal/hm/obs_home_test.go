@@ -368,3 +368,29 @@ func TestAskOptions(t *testing.T) {
 		t.Error("releaseOf")
 	}
 }
+
+// G-092: Home's bare sections are cards with a head, and a running run links to its Investigate view next to its
+// prompts and actions.
+func TestHomeSectionsAreCardsAndRunningLinksInvestigate(t *testing.T) {
+	r, _ := summaryRunner(t)
+	at := time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339)
+	writeEvents(t, r.Log.Path, ev(at, "task.dispatched", "T-7", "G-1", "www", "", "task", nil))
+	look := pageBody(t, r, "/")
+	if !strings.Contains(look, `<section class="card" aria-labelledby="look-h"><h2 id="look-h">Worth a look</h2>`) {
+		t.Error("Worth a look is a card with its head")
+	}
+	act := pageBody(t, r, "/?tab=activity")
+	for _, want := range []string{
+		`<section class="card" aria-label="Running"><h2>Running</h2>`,
+		`<section class="card" aria-label="Planner"><h2>Planner</h2>`,
+		`<section class="card" aria-labelledby="machines"><h2 id="machines">Machines</h2>`,
+		`<span class="trace-link"><a href="/task?k=box-a%2FT-7&amp;view=history#steps">Prompts &amp; actions</a> · <a href="/task?k=box-a%2FT-7&amp;view=investigate">Investigate</a></span>`,
+	} {
+		if !strings.Contains(act, want) {
+			t.Errorf("activity tab lacks %q", want)
+		}
+	}
+	if res := pageBody(t, r, "/?tab=results"); !strings.Contains(res, `<section class="card" aria-label="Projects"><h2>Projects</h2>`) {
+		t.Error("the results tab's projects table is a card")
+	}
+}

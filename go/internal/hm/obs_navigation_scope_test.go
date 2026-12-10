@@ -47,7 +47,7 @@ func TestNavigationGroupsAndScopeBeforeContent(t *testing.T) {
 			t.Errorf("%s: Investigate must stay out of the primary nav", path)
 		}
 	}
-	_, task := obsGet(t, h, "/task?k=box-a%2FT-4")
+	_, task := obsGet(t, h, "/task?k=box-a%2FT-4&view=history")
 	if !strings.Contains(shellSection(t, task, `<nav class="section-nav" aria-label="Work">`, `</nav>`), `<a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) {
 		t.Error("a task page's Investigate item opens that task's view, with no empty step")
 	}
