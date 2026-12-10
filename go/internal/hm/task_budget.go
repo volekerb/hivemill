@@ -184,3 +184,14 @@ func (r *Runner) SetTaskBudget(task string, usd float64) error {
 	r.ownerAlert("hivemill-task-budget", text)
 	return nil
 }
+
+// kickoffBudgetNote tells a task session its cost limit in dollars (the one budgetWarn uses) and asks for a pushed branch
+// and an open PR before half of it is spent. "" when task_budget_usd is off. It reads the limit and never changes it.
+func (r *Runner) kickoffBudgetNote(task string) string {
+	limit, _, ok := r.taskLimit(task)
+	if !ok || limit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nTask limit: $%.2f. Push your branch and open the PR before half of it ($%.2f) is spent; later rounds continue that branch.\n",
+		limit, limit/2)
+}

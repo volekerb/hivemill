@@ -272,3 +272,28 @@ func TestJudgeBudgetStopsFurtherJudges(t *testing.T) {
 		t.Fatal("off still limits the judge:", why)
 	}
 }
+
+// The kickoff names the task's limit in dollars and asks for a pushed branch before half of it, for the global cap and
+// for a task's own, higher budget.
+func TestKickoffNamesBudgetCap(t *testing.T) {
+	r, s, _ := spentBeforeRetry(t)
+	if err := s.SetCfg("task_budget_usd", "18"); err != nil {
+		t.Fatal(err)
+	}
+	got := r.kickoffBudgetNote("T-0001")
+	for _, w := range []string{"$18.00", "before half of it ($9.00)", "open the PR", "later rounds continue that branch"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("global cap: %q lacks %q", got, w)
+		}
+	}
+	r.OwnerWords = "raise T-0001's budget to $30"
+	if err := r.SetTaskBudget("T-0001", 30); err != nil {
+		t.Fatal(err)
+	}
+	got = r.kickoffBudgetNote("T-0001")
+	for _, w := range []string{"$30.00", "before half of it ($15.00)", "open the PR"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("task override: %q lacks %q", got, w)
+		}
+	}
+}
