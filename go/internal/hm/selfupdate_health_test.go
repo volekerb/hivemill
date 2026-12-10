@@ -151,7 +151,7 @@ func TestHealthBuildBehind(t *testing.T) {
 	if l := f.r.PeerBuild("P", "\x1b]0;x\x07\nproblem: x", now).Line(); strings.ContainsAny(l, "\x1b\x07\n") {
 		t.Errorf("peer version not cleaned: %q", l)
 	}
-	if versionCommit("hivemill dev (git 0123456789ab) modified") != "" || versionCommit("hivemill dev (git 0123456789ab)") != "0123456789ab" {
+	if versionCommit("hivemill dev (git 0123456789ab) modified") != versionModified || versionCommit("hivemill dev (git 0123456789ab)") != "0123456789ab" {
 		t.Error("versionCommit: a modified build must not count as its commit")
 	}
 }
@@ -248,7 +248,7 @@ func TestBuildBehindAlert(t *testing.T) {
 	}
 	delete(f.ssh, "w1")
 	a = buildAlert(f.r.OwnerChecks(now.Add(12 * time.Second)))
-	if a == nil || !strings.Contains(a.Text, "machine Studio at "+bbW1[:8]+": cannot be read now (ssh w1: exit 255") {
+	if a == nil || !strings.Contains(a.Text, "machine w1 at "+bbW1[:8]+": cannot be read now (ssh w1: exit 255") {
 		t.Fatalf("blip: %+v", a)
 	}
 	if sent, err := f.r.RaiseOwnerAlerts(now, []OwnerAlert{*a}); err != nil || len(sent) != 0 || open() != 1 {
@@ -267,7 +267,7 @@ func TestBuildBehindAlert(t *testing.T) {
 	if err := f.s.db.QueryRow(`SELECT ref FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL`).Scan(&ref); err != nil {
 		t.Fatal(err)
 	}
-	if ref != "build behind main: machine Studio at "+bbW1[:8] {
+	if ref != "build behind main: machine w1 at "+bbW1[:8] {
 		t.Fatalf("narrowed ref %q", ref)
 	}
 	// a peer past the hours limit joins (sent), then stops answering: held by its address, not sent, not closed
@@ -328,12 +328,27 @@ func TestBuildBehindAlertStaleFetch(t *testing.T) {
 	if c := installedCommit(BuildRecord{Installed: bbW1, PendingRestart: true}, true, bbSelf[:12]); c != bbSelf[:12] {
 		t.Errorf("installedCommit trusted a stale build.json: %s", c)
 	}
-	// a machine whose hivemill --version fails still reports the build.json it has
+	// a machine whose hivemill --version prints no commit, or a modified build, does not run its build.json's commit
 	f.machines(t)
-	f.ssh["w1"] = `{"installed":"` + bbW1 + `"}` + "\n---hivemill-version---\n"
-	for _, b := range f.r.MachineBuilds(now) {
-		if b.Machine == "w1" && (b.Commit != bbW1 || b.Behind != 25) {
-			t.Errorf("w1 without --version: %+v", b)
+	for ver, why := range map[string]string{"": "printed no commit", "hivemill dev (git " + bbW1[:12] + ") modified": "modified build"} {
+		f.ssh["w1"] = `{"installed":"` + bbW1 + `"}` + "\n---hivemill-version---\n" + ver
+		for _, b := range f.r.MachineBuilds(now) {
+			if b.Machine == "w1" && (b.Commit != "" || b.Behind != -1 || !strings.Contains(b.Err, why) || b.Unread) {
+				t.Errorf("w1 with --version %q: %+v", ver, b)
+			}
 		}
+	}
+	// held entries: only a runner that cannot be read now, matched by machine name, never by a shared label
+	held := []string{"machine w1 at " + bbW1[:8]}
+	notInHome := BuildState{Kind: "machine", Machine: "w1", Label: "Studio", Behind: -1, Err: "commit is not in this home"}
+	if a := f.r.buildBehindAlert([]BuildState{notInHome}, "", held); a != nil {
+		t.Errorf("a runner read at a commit this home lacks was held: %+v", a)
+	}
+	sameLabel := BuildState{Kind: "machine", Machine: "w2", Label: "Studio", Behind: -1, Unread: true, Err: "ssh w2: exit 255"}
+	if a := f.r.buildBehindAlert([]BuildState{sameLabel}, "", held); a != nil {
+		t.Errorf("w2 held w1's entry through a shared label: %+v", a)
+	}
+	if k := (BuildState{Kind: "peer", URL: "http://x/a;b"}).key(); strings.Contains(k, ";") {
+		t.Errorf("key kept a ref separator: %q", k)
 	}
 }

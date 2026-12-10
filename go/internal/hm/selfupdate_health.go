@@ -30,6 +30,7 @@ type BuildState struct {
 	Oldest    time.Duration
 	Err       string // why Behind is unknown
 	Down      bool   // a peer that did not answer: kept for the alert, not printed
+	Unread    bool   // its build could not be read now (ssh failed, peer down), as against read and not comparable
 	URL       string // a peer's address
 	Machine   string // a session machine's name
 }
@@ -111,6 +112,8 @@ func readBuildRecord(s string) (BuildRecord, bool) {
 // none, else the binary's own (a binary put in place another way leaves build.json stale).
 func installedCommit(rec BuildRecord, has bool, binary string) string {
 	switch {
+	case binary == versionModified || binary == versionMissing:
+		return ""
 	case has && (binary == "" || binary == "dev" || binary == "unknown" || strings.HasPrefix(rec.Installed, binary)):
 		return rec.Installed
 	case binary == "unknown":
@@ -171,30 +174,48 @@ func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 		if err := reads[i].err; err != nil {
 			b.Err = oneLineText(err.Error(), 200)
 			b.Behind = -1
+			b.Unread = true
 			out = append(out, b)
 			continue
 		}
 		js, ver, _ := strings.Cut(reads[i].res, "---hivemill-version---")
 		record, has := readBuildRecord(js)
 		b.HasRecord = has
-		b.Commit = oneLineText(installedCommit(record, has, versionCommit(ver)), 64)
+		v := versionCommit(ver)
+		switch v {
+		case versionModified:
+			b.Err = "its hivemill is a modified build"
+		case versionMissing:
+			b.Err = "its hivemill --version printed no commit"
+		}
+		b.Commit = oneLineText(installedCommit(record, has, v), 64)
 		r.fill(&b, now)
 		out = append(out, b)
 	}
 	return out
 }
 
-// versionCommit is the commit of a `hivemill --version` line: "" when it has none, "unknown" when the build carries
-// none, and never a modified build's.
+// versionCommit sentinels: a binary that is a modified build, and one that printed no commit (missing or broken).
+// Neither runs the commit its build.json names.
+const (
+	versionModified = "modified"
+	versionMissing  = "missing"
+)
+
+// versionCommit is the commit of a `hivemill --version` line: versionMissing when it has none, versionModified for a
+// modified build, "unknown" when the build carries none.
 func versionCommit(v string) string {
 	i := strings.Index(v, "(git ")
 	if i < 0 {
-		return ""
+		return versionMissing
 	}
 	head, rest, _ := strings.Cut(v[i+5:], ")")
 	f := strings.Fields(head)
-	if len(f) != 1 || strings.HasPrefix(strings.TrimSpace(rest), "modified") {
-		return ""
+	if len(f) != 1 {
+		return versionMissing
+	}
+	if strings.HasPrefix(strings.TrimSpace(rest), "modified") {
+		return versionModified
 	}
 	if f[0] == "unknown" {
 		return "unknown"
@@ -229,7 +250,7 @@ func (r *Runner) peerBuilds(rows []HubRow, now time.Time) []BuildState {
 	for _, row := range rows {
 		label := oneLineText(row.Label, 80)
 		if row.Error != "" || row.Summary == nil {
-			out = append(out, BuildState{Kind: "peer", Label: label, URL: row.URL, Behind: -1, Down: true, Err: "unreachable"})
+			out = append(out, BuildState{Kind: "peer", Label: label, URL: row.URL, Behind: -1, Down: true, Unread: true, Err: "unreachable"})
 			continue
 		}
 		b := r.PeerBuild(label, row.Summary.Runner.Version, now)
@@ -378,12 +399,17 @@ func (r *Runner) staleFetch(now time.Time) string {
 	return ""
 }
 
-// key is what names b in the alert's ref: a peer's address, since a peer that does not answer has no runner label.
+// key is what names b in the alert's ref: a peer's address (a peer that does not answer has no runner label) and a
+// machine's name (labels may repeat), with no "; " that would split the ref.
 func (b BuildState) key() string {
-	if b.Kind == "peer" && b.URL != "" {
-		return b.URL
+	k := b.Label
+	switch {
+	case b.Kind == "peer" && b.URL != "":
+		k = b.URL
+	case b.Kind == "machine" && b.Machine != "":
+		k = b.Machine
 	}
-	return b.Label
+	return strings.ReplaceAll(k, ";", "%3B")
 }
 
 // buildBehindAlert names each runner past a limit. A runner the open alert names that cannot be read now (ssh failed,
@@ -399,6 +425,9 @@ func (r *Runner) buildBehindAlert(all []BuildState, stale string, open []string)
 			continue
 		}
 		if b.Behind < 0 {
+			if !b.Unread {
+				continue // read, but not comparable (say a commit this home has not fetched): not "last seen" behind
+			}
 			for _, o := range open {
 				if strings.HasPrefix(o, b.Kind+" "+b.key()+" at ") {
 					refs = append(refs, o)
