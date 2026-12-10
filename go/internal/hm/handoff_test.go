@@ -76,7 +76,7 @@ func TestPRReadySkippedForHoldDraftTask(t *testing.T) {
 		calls = append(calls, slices.Clone(args))
 		return 0, "https://github.com/zz-test/www/pull/7\n", ""
 	}
-	if _, err := r.PR("create", "T-0001: change", "body", "/wt"); err != nil || len(calls) != 1 || !slices.Contains(calls[0], "--draft") {
+	if _, err := r.PR("create", "T-0001: change", goodBody, "/wt"); err != nil || len(calls) != 1 || !slices.Contains(calls[0], "--draft") {
 		t.Fatalf("create: %v %v", err, calls)
 	}
 	out, err := r.PR("ready", "", "", "/wt")
