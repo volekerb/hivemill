@@ -80,7 +80,7 @@ type CleanItem struct {
 type CleanReport struct {
 	DryRun  bool
 	early   string // early disk pressure (clean_pressure.go): the reason an early reclaim names; "" = the ordinary pass
-	noLock  bool // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
+	noLock  bool   // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
 	Removed []CleanItem
 	Kept    []CleanItem
 	Errors  []string
