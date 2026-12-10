@@ -284,6 +284,18 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 		return err
 	}
 	defer release()
+	// a new build (build.json pending_restart): this start counts; the third without a completed pass, or one past
+	// update_health_min, rolls back and exits so the service starts the previous build
+	pendingBuild, buildSha, startCounted := false, "", false
+	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
+		pendingBuild, buildSha = true, rec.Installed
+		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
+			r.printf("update health: %v\n", err) // counted after the next pass instead, unless it was counted
+			startCounted = errors.Is(err, ErrUpdateRollback)
+		} else if startCounted = true; rolled {
+			return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+		}
+	}
 	r.startupBackup(time.Now()) // before the first pass, even when scheduled backups are off
 	bin, err := os.Executable()
 	if err != nil {
@@ -335,6 +347,29 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 			r.printf("pass: %v\n", err)
 		} else {
 			_ = r.Heartbeat(time.Now())
+		}
+		if pendingBuild && r.UpdateReplaced(buildSha) { // rolled back (or replaced) by another command: run what is on disk
+			sdNotify("STOPPING=1")
+			return fmt.Errorf("update: build %s was replaced on disk; exiting so the service starts the installed build", short(buildSha))
+		}
+		if pendingBuild {
+			if err == nil && !r.passSkipped { // the first completed pass of the new build
+				if e := r.UpdatePassed(buildSha); errors.Is(e, ErrUpdateReplaced) {
+					sdNotify("STOPPING=1")
+					return fmt.Errorf("%v; exiting so the service starts the installed build", e)
+				} else if e != nil {
+					r.printf("update health: %v\n", e)
+				} else {
+					pendingBuild = false
+				}
+			} else if r.passSkipped { // another process held the pass lock: no verdict on this build
+			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), !startCounted); e != nil {
+				r.printf("update health: %v\n", e)
+				startCounted = startCounted || errors.Is(e, ErrUpdateRollback)
+			} else if startCounted = true; rolled {
+				sdNotify("STOPPING=1")
+				return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+			}
 		}
 		// taken over during the pass: no planner, backup or standby check; the top of the loop ends this daemon
 		if errors.Is(r.refreshDaemonLock(host, time.Now()), ErrRefused) {
