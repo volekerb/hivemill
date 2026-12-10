@@ -384,7 +384,7 @@ func TestBoardPanelIsTheInvestigateSummary(t *testing.T) {
 	at(`<a href="/task?k=box-a%2FT-4&amp;view=investigate">Open the timeline and each step's evidence in Investigate</a>`)
 
 	phase := regexp.MustCompile(`<h3>Current phase</h3>\s*<p><b>(\w+)</b>`).FindStringSubmatch(panel)
-	now := regexp.MustCompile(`<tr class="now"><th scope="row">(\w+)</th>`).FindStringSubmatch(pageBody(t, r, "/task?k=box-a%2FT-4"))
+	now := regexp.MustCompile(`<tr class="now"><th scope="row">(\w+)</th>`).FindStringSubmatch(pageBody(t, r, "/task?k=box-a%2FT-4&view=history"))
 	if phase == nil || now == nil || phase[1] != now[1] {
 		t.Errorf("the panel's phase %v is not the run view's current phase %v", phase, now)
 	}
