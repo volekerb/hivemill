@@ -20,6 +20,12 @@ func (r *Runner) NameRedMainFix(slug, task string) error {
 	if (actor == "owner" && r.Env.AgentSession) || (actor != "owner" && role != "director" && role != "boss") {
 		return fmt.Errorf("%w: only owner, boss or director may designate a red-main fix", ErrRefused)
 	}
+	return r.nameRedMainFix(slug, task, actor)
+}
+
+// nameRedMainFix is the audited write of `hivemill redmain fix`, after the caller has settled who may designate. The
+// build cop (buildcop.go) names the task it files through it, so there is one path to the red-main record.
+func (r *Runner) nameRedMainFix(slug, task, actor string) error {
 	s, err := r.sq()
 	if err != nil {
 		return err

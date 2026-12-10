@@ -152,7 +152,7 @@ func (r *Runner) localJobOf(task, head string, dead ...bool) *ciJob {
 	}
 	var found *ciJob
 	for _, j := range r.ciJobs() {
-		if j.Task == task && j.Head == head && j.Main == "" && (len(dead) > 0 || (!j.Dropped && j.Failed == "")) &&
+		if j.Task == task && j.Head == head && j.Main == "" && !j.Review && (len(dead) > 0 || (!j.Dropped && j.Failed == "")) &&
 			(found == nil || j.Queued.After(found.Queued)) { // the newest of a head's jobs
 			found = j
 		}

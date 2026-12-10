@@ -212,7 +212,7 @@ func bossOwnerOnly(r *hm.Runner, args []string) string {
 			}
 		}
 	case "project":
-		if len(args) > 2 && (args[1] == "gate" || args[1] == "checks") {
+		if len(args) > 2 && (args[1] == "gate" || args[1] == "checks" || args[1] == "review") {
 			return "project " + args[1] + " " + args[2]
 		}
 	case "config":
@@ -236,6 +236,7 @@ var (
 	requeueWordsRe = regexp.MustCompile(`(?i)\b(requeue|retry|redo|again|reopen)\b`)
 	mergeWordsRe   = regexp.MustCompile(`(?i)\b(merge|approved?|ship)\b`)
 	gateWordsRe    = regexp.MustCompile(`(?i)\bgates?\b`)
+	reviewWordsRe  = regexp.MustCompile(`(?i)\breview\b`)
 	acceptWordsRe  = regexp.MustCompile(`(?i)\b(acceptance|criteri(on|a))\b`)
 	checksWordsRe  = regexp.MustCompile(`(?i)\brequired\s+checks?\b`)
 	// the required checks are only changed on words that ask for this change, not a complaint about them: a verb that
@@ -275,6 +276,9 @@ func ownerWordsFit(args []string, words string) string {
 				rest = cut // a match eats the separator after it, so ids side by side need another pass
 			}
 			ok = idRe.MatchString(words) && gateWordsRe.MatchString(rest)
+			if args[1] == "review" {
+				ok = idRe.MatchString(words) && reviewWordsRe.MatchString(rest) && !negationRe.MatchString(rest)
+			}
 			if args[1] == "checks" {
 				// the verb is chosen from the flags as `project checks` itself parses them, so "--check --clear" (a check
 				// named "--clear") or "--clear=false" cannot pass a set under words that ask to clear

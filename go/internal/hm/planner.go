@@ -1388,8 +1388,12 @@ func (r *Runner) PlannerStatus(now time.Time) error {
 	return nil
 }
 
-// isReleaseBucket reports whether g is the CLI's recurring release bucket: a "Releases" goal holding only release tasks.
+// isReleaseBucket reports whether g is a recurring bucket: the CLI's release bucket (a "Releases" goal holding only
+// release tasks) or the build cop's goal.
 func isReleaseBucket(g Goal, ts []Task) bool {
+	if g.Title == buildCopGoal && g.Intent == buildCopIntent {
+		return true // the build cop's goal is a standing bucket too: no queue-low or goal-complete wake for it
+	}
 	return g.Title == "Releases" && g.Intent == "release builds" &&
 		!slices.ContainsFunc(ts, func(t Task) bool { return t.Kind != KindRelease })
 }
