@@ -66,7 +66,7 @@ Counts (40 tasks):
 
 KEEP ids in run order: T-1831.
 
-The OBSOLETE and DONE-ELSEWHERE groups are the cancel list for the planner; Every task in DONE-ELSEWHERE shipped, so mark it done rather than cancelled where the task system allows; T-1622 and T-1641 merged by PR and need only a status change.
+The OBSOLETE rows are the cancel list for the planner. For DONE-ELSEWHERE rows, "Cancel" means close the task as already delivered; where the task system has a done status, use it instead. T-1622 and T-1641 merged by PR and need only a status change. Next step cells are recommendations for the planner, not actions this audit took.
 
 ## Goals
 
