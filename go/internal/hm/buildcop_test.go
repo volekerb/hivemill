@@ -2,6 +2,7 @@ package hm
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,16 @@ func bcInfraRun(task string) *Run {
 		MergeHold: c.gateHoldReason(), HeldAt: nowISO()}
 }
 
+// bcInfraGroup holds three runs of www at exit 75 after their retry: the gate script, not a loaded machine.
+func bcInfraGroup(t *testing.T, s *SQLite) {
+	t.Helper()
+	for _, id := range []string{"T-0901", "T-0902", "T-0903"} {
+		if err := s.PutRun(bcInfraRun(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBuildCopFilesOneTaskForRedMain(t *testing.T) {
 	r, s, _ := plannerRunner(t, "owner")
 	bcRed(t, r, s, false)
@@ -61,6 +72,9 @@ func TestBuildCopFilesOneTaskForRedMain(t *testing.T) {
 		if !strings.Contains(x.Spec, want) {
 			t.Errorf("spec lacks %q:\n%s", want, x.Spec)
 		}
+	}
+	if strings.Contains(x.Acceptance, "manual:") {
+		t.Fatalf("a manual: criterion waits for the owner at merge: %s", x.Acceptance)
 	}
 	if p := DispatchProblems(x.Acceptance); len(p) > 0 {
 		t.Fatalf("acceptance does not pass the spec gate: %v", p)
@@ -174,9 +188,7 @@ func TestBuildCopHeldTooLongForAMechanicalReason(t *testing.T) {
 
 func TestBuildCopEscalatesOnceAfterTwoFailures(t *testing.T) {
 	r, s, _ := plannerRunner(t, "owner")
-	if err := s.PutRun(bcInfraRun("T-0901")); err != nil {
-		t.Fatal(err)
-	}
+	bcInfraGroup(t, s)
 	r.buildCop(bcAll)
 	ts := bcTasks(t, s)
 	if len(ts) != 1 {
@@ -222,9 +234,7 @@ func TestBuildCopEscalatesOnceAfterTwoFailures(t *testing.T) {
 
 func TestBuildCopFirstFailureIsRetriedInPlace(t *testing.T) {
 	r, s, _ := plannerRunner(t, "owner")
-	if err := s.PutRun(bcInfraRun("T-0901")); err != nil {
-		t.Fatal(err)
-	}
+	bcInfraGroup(t, s)
 	r.buildCop(bcAll)
 	id := bcTasks(t, s)[0].ID
 	if err := s.PutRun(&Run{Task: id, Goal: "G-001", Project: "www", Repo: "zz-test/www", State: Failed, FailReason: "judge REJECT", Dispatched: nowISO()}); err != nil {
@@ -246,9 +256,7 @@ func TestBuildCopOffFilesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	bcRed(t, r, s, false)
-	if err := s.PutRun(bcInfraRun("T-0901")); err != nil {
-		t.Fatal(err)
-	}
+	bcInfraGroup(t, s)
 	r.buildCop(bcAll)
 	r.buildCopGuard(&Run{Task: "T-0901", Project: "www", Repo: "zz-test/www", Machine: "m1"}, "worker-guard shim: the Go guard binary is missing or stale; blocking.")
 	if n := len(bcTasks(t, s)); n != 0 {
@@ -262,31 +270,135 @@ func TestBuildCopOffFilesNothing(t *testing.T) {
 	}
 }
 
-func TestBuildCopStaleGuardBinaryIsOneIncidentPerMachine(t *testing.T) {
+func TestBuildCopGateInfrastructureNeedsTwoMachinesOrThreeRuns(t *testing.T) {
 	r, s, _ := plannerRunner(t, "owner")
+	if err := s.PutRun(bcInfraRun("T-0901")); err != nil { // one run, its machines: the retry and the hold stand
+		t.Fatal(err)
+	}
+	r.buildCop(bcAll)
+	if n := len(bcTasks(t, s)); n != 1 {
+		t.Fatalf("%d tasks: the run names two machines", n)
+	}
+	r2, s2, _ := plannerRunner(t, "owner")
+	one := bcInfraRun("T-0901")
+	one.LocalCI.Blocked = gateInfraFailure + " (exit 75 on m1; no other machine can run the gate)"
+	one.MergeHold = one.LocalCI.gateHoldReason()
+	two := *one
+	two.Task = "T-0902"
+	for _, x := range []*Run{one, &two} { // two runs on one machine: load, not the script
+		if err := s2.PutRun(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r2.buildCop(bcAll)
+	if n := len(bcTasks(t, s2)); n != 0 {
+		t.Fatalf("%d tasks for two runs on one machine", n)
+	}
+	three := two
+	three.Task = "T-0903"
+	if err := s2.PutRun(&three); err != nil {
+		t.Fatal(err)
+	}
+	r2.buildCop(bcAll)
+	if n := len(bcTasks(t, s2)); n != 1 {
+		t.Fatalf("%d tasks for three runs", n)
+	}
+}
+
+func TestBuildCopStaleGuardBinaryIsFixedOrAlertedNotATask(t *testing.T) {
 	shim := "PreToolUse:Bash hook error: [sh worker-guard]: worker-guard shim: the Go guard binary is missing or stale; blocking. Ask the owner to run ci/build_guard.sh"
 	if !guardShimRefusal(shim) || guardShimRefusal("worker-guard: blocked: public text") || isGuardBlock(shim) {
 		t.Fatal("the shim refusal is recognised by guardShimRefusal alone")
 	}
-	run := &Run{Task: "T-0901", Project: "www", Repo: "zz-test/www", Machine: "m1"}
-	r.buildCopGuard(run, shim)
-	r.buildCopGuard(run, shim)
-	if ts := bcTasks(t, s); len(ts) != 1 || !strings.Contains(ts[0].Title, "m1") || !strings.Contains(ts[0].Spec, "build_guard.sh") {
-		t.Fatalf("tasks %+v", ts)
+	alerts := func(r *Runner) string { b, _ := os.ReadFile(r.Env.AlertLog()); return string(b) }
+	run := &Run{Task: "T-0901", Project: "www", Repo: "zz-test/www"}
+
+	// a helper exists and works: it runs once per incident, an event is recorded, nobody is alerted
+	r, s, _ := plannerRunner(t, "owner")
+	old := GOOS
+	GOOS = "linux"
+	t.Cleanup(func() { GOOS = old })
+	if err := os.MkdirAll(filepath.Join(r.Env.Home, "ci"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	run2 := *run
-	run2.Machine = "m2"
-	r.buildCopGuard(&run2, shim)
-	if n := len(bcTasks(t, s)); n != 2 {
-		t.Fatalf("%d tasks: another machine is another incident", n)
+	if err := os.WriteFile(filepath.Join(r.Env.Home, "ci", "build_guard.sh"), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	rc := 0
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+		if argv[0] == "bash" {
+			calls = append(calls, argv)
+			return rc, "boom\n"
+		}
+		return 0, ""
+	}
+	r.buildCopGuard(run, shim)
+	r.buildCopGuard(run, shim)
+	if len(calls) != 1 || len(bcTasks(t, s)) != 0 || strings.Contains(alerts(r), buildCopAlert+": ") {
+		t.Fatalf("calls %v, tasks %v, alerts %q", calls, bcTasks(t, s), alerts(r))
+	}
+	if n := len(mainEvents(t, r, "buildcop.guard_rebuilt")); n != 1 {
+		t.Fatalf("%d rebuilt events", n)
+	}
+
+	// the helper fails: one alert naming the machine and the command, and still no task
+	r, s, _ = plannerRunner(t, "owner")
+	rc = 1
+	if err := os.MkdirAll(filepath.Join(r.Env.Home, "ci"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Env.Home, "ci", "build_guard.sh"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) { return rc, "boom\n" }
+	r.buildCopGuard(run, shim)
+	r.buildCopGuard(run, shim)
+	if got := alerts(r); strings.Count(got, buildCopAlert+": ") != 1 || !strings.Contains(got, localMachine) || !strings.Contains(got, "ci/build_guard.sh") || len(bcTasks(t, s)) != 0 {
+		t.Fatalf("alerts %q, tasks %v", got, bcTasks(t, s))
+	}
+
+	// no helper for another machine: one alert for it
+	remote := *run
+	remote.Machine = "m2"
+	r.buildCopGuard(&remote, shim)
+	r.buildCopGuard(&remote, shim)
+	if got := alerts(r); strings.Count(got, buildCopAlert+": ") != 2 || !strings.Contains(got, "m2") || len(bcTasks(t, s)) != 0 {
+		t.Fatalf("alerts %q", got)
+	}
+}
+
+func TestBuildCopDoneButStillReportedAlertsOnceAfterTheGrace(t *testing.T) {
+	r, s, _ := plannerRunner(t, "owner")
+	bcInfraGroup(t, s)
+	r.buildCop(bcAll)
+	id := bcTasks(t, s)[0].ID
+	if err := s.TaskStatus(id, "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	alerts := func() int { b, _ := os.ReadFile(r.Env.AlertLog()); return strings.Count(string(b), buildCopAlert+": ") }
+	r.buildCop(bcAll) // marks it done
+	r.buildCop(bcAll)
+	if alerts() != 0 {
+		t.Fatal("alert inside the grace")
+	}
+	state := r.buildCopRead()
+	for _, e := range state {
+		e.At = time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
+	}
+	if err := r.buildCopSave(state); err != nil {
+		t.Fatal(err)
+	}
+	r.buildCop(bcAll)
+	r.buildCop(bcAll)
+	if alerts() != 1 || len(bcTasks(t, s)) != 1 {
+		t.Fatalf("%d alerts, %d tasks", alerts(), len(bcTasks(t, s)))
 	}
 }
 
 func TestBuildCopForgetsAnIncidentThatIsOver(t *testing.T) {
 	r, s, _ := plannerRunner(t, "owner")
-	if err := s.PutRun(bcInfraRun("T-0901")); err != nil {
-		t.Fatal(err)
-	}
+	bcInfraGroup(t, s)
 	r.buildCop(bcAll)
 	id := bcTasks(t, s)[0].ID
 	if err := s.TaskStatus(id, "done", ""); err != nil {
@@ -296,10 +408,12 @@ func TestBuildCopForgetsAnIncidentThatIsOver(t *testing.T) {
 	if n := len(bcTasks(t, s)); n != 1 {
 		t.Fatalf("%d tasks", n)
 	}
-	run := bcInfraRun("T-0901")
-	run.State = Merged
-	if err := s.PutRun(run); err != nil { // the cause is gone
-		t.Fatal(err)
+	for _, id := range []string{"T-0901", "T-0902", "T-0903"} { // the cause is gone
+		run := bcInfraRun(id)
+		run.State = Merged
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.buildCop(bcAll)
 	if got := r.buildCopRead(); len(got) != 0 {

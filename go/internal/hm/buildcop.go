@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -50,10 +52,11 @@ judge, and nothing is merged around them.
 
 `
 
-// buildCopAcceptance is the acceptance of every build cop task: one proof the gate can run, and the real test, which the
-// runner makes itself (the incident clears or it does not).
+// buildCopAcceptance is the acceptance of every build cop task. Both criteria are proofs the gate reruns itself: a
+// manual: criterion is checked by the owner at merge and so never auto-merges, and a build cop task must not wait on the
+// owner. That the incident clears is the runner's own check, made after the merge.
 const buildCopAcceptance = "1. The fix is a commit on the task branch - cmd:git rev-parse HEAD => exit 0\n" +
-	"2. The incident clears - manual: [owner-checked at merge] the runner's own check (main CI, the gate, the guard binary) stops reporting it"
+	"2. Nothing is left uncommitted - cmd:git diff --quiet HEAD => exit 0\n"
 
 type buildCopIncident struct {
 	Key, Kind, Project, Slug, Title, Evidence string
@@ -135,24 +138,6 @@ func buildCopOld(e *buildCopEntry) bool {
 	return err == nil && time.Since(at) > buildCopGuardAge
 }
 
-// buildCopReport files the incident of one guard refusal seen outside the pass's own scan (a run's session reported it).
-func (r *Runner) buildCopReport(inc buildCopIncident) {
-	if !r.buildCopOn() {
-		return
-	}
-	l := r.lock("buildcop", true)
-	if l == nil {
-		return
-	}
-	defer l.Close()
-	state := r.buildCopRead()
-	if r.buildCopHandle(state, inc) {
-		if err := r.buildCopSave(state); err != nil {
-			r.printf("build cop: %v\n", err)
-		}
-	}
-}
-
 // Task states for an incident's task.
 const (
 	bcOpen = iota
@@ -204,8 +189,18 @@ func (r *Runner) buildCopHandle(state map[string]*buildCopEntry, inc buildCopInc
 	if e == nil {
 		return r.buildCopFile(state, inc)
 	}
-	if e.Esc || e.Done {
+	if e.Esc {
 		return false
+	}
+	if e.Done {
+		// its fix merged and the incident is still reported past the grace: the owner hears once, never silence
+		hours := max(cfgInt(r.Store, "buildcop_held_hours"), 2)
+		if at, err := time.Parse(time.RFC3339, e.At); err != nil || time.Since(at) < time.Duration(hours)*time.Hour {
+			return false
+		}
+		e.Esc, e.At = true, nowISO()
+		r.buildCopEscalate(inc, e, fmt.Sprintf("its task merged more than %dh ago and the incident is still reported", hours))
+		return true
 	}
 	st, run := r.buildCopTaskState(e.Task)
 	switch st {
@@ -233,14 +228,14 @@ func (r *Runner) buildCopHandle(state map[string]*buildCopEntry, inc buildCopInc
 			why += "; retry refused: " + firstLine(err.Error())
 		}
 		e.Esc, e.At = true, nowISO()
-		r.buildCopEscalate(inc, e, why)
+		r.buildCopEscalate(inc, e, "failed twice: "+why)
 		return true
 	}
 	return false
 }
 
 func (r *Runner) buildCopEscalate(inc buildCopIncident, e *buildCopEntry, why string) {
-	text := fmt.Sprintf("build cop: %s is still open after two failed attempts (task %s): %s. No further task is filed; fix it by hand. Evidence: %s",
+	text := fmt.Sprintf("build cop: %s is still open (task %s): %s. No further task is filed; fix it by hand. Evidence: %s",
 		inc.Title, e.Task, truncate(why, 800), truncate(strings.Join(strings.Fields(inc.Evidence), " "), 600))
 	if err := r.Store.AlertFeed(buildCopAlert, inc.Key, ""); err != nil {
 		r.printf("build cop: %v\n", err)
@@ -368,6 +363,7 @@ func (r *Runner) buildCopRunIncidents(runs []Run, mine func(string) bool) []buil
 	}
 	redSlug := func(slug string) bool { _, red := r.Store.RedMain(slug); return red }
 	var out []buildCopIncident
+	infra := map[string]*gateGroup{}
 	for i := range runs {
 		x := &runs[i]
 		if !mine(x.Project) || x.State != Held || x.Eval {
@@ -378,17 +374,27 @@ func (r *Runner) buildCopRunIncidents(runs []Run, mine func(string) bool) []buil
 			continue
 		}
 		slug := strings.ToLower(x.Repo)
-		if class != incGate {
-			at, err := time.Parse(time.RFC3339, x.HeldAt)
-			if limit <= 0 || err != nil || time.Since(at) < limit {
-				continue
+		if class == incGate {
+			g := infra[x.Project]
+			if g == nil {
+				g = &gateGroup{slug: slug, machines: map[string]bool{}}
+				infra[x.Project] = g
 			}
-			if slices.ContainsFunc(asks, func(a Ask) bool { return a.Task == x.Task && !strings.HasPrefix(a.Ref, "held:") }) {
-				continue // a person has been asked something beyond the hold's own notice
+			g.runs = append(g.runs, x)
+			for _, m := range gateMachineRe.FindAllStringSubmatch(cause, -1) {
+				g.machines[m[1]] = true
 			}
-			if class == "mainhold" && redSlug(slug) {
-				continue // main's own incident covers it
-			}
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, x.HeldAt)
+		if limit <= 0 || err != nil || time.Since(at) < limit {
+			continue
+		}
+		if slices.ContainsFunc(asks, func(a Ask) bool { return a.Task == x.Task && !strings.HasPrefix(a.Ref, "held:") }) {
+			continue // a person has been asked something beyond the hold's own notice
+		}
+		if class == "mainhold" && redSlug(slug) {
+			continue // main's own incident covers it
 		}
 		tail := ""
 		if c := x.LocalCI; c != nil && !c.Private {
@@ -396,20 +402,42 @@ func (r *Runner) buildCopRunIncidents(runs []Run, mine func(string) bool) []buil
 		}
 		inc := buildCopIncident{Project: x.Project, Slug: slug, Kind: incHeld}
 		held := fmt.Sprintf("Run %s (PR %s) is held: %s (since %s, head %.12s).", x.Task, or(x.PRURL, "-"), x.MergeHold, or(x.HeldAt, "?"), x.Head)
-		switch class {
-		case incGate:
-			inc.Kind, inc.Key = incGate, incKey(incGate, x.Project, shortHash(cause))
-			inc.Title = "the gate of " + x.Project + " cannot run (" + truncate(cause, 100) + ")"
-			inc.Evidence = held + "\nThe runner retried the gate job once; it failed again with exit 75, which is the gate's own infrastructure and not the head.\nLog tail:\n" + or(tail, "(withheld or none)")
-		default:
-			inc.Key = incKey(incHeld, class, slug, shortHash(cause))
-			inc.Title = fmt.Sprintf("runs of %s are held longer than %dh for a mechanical reason (%s)", x.Project, int(limit/time.Hour), class)
-			inc.Evidence = held + "\nNo question to a person is open for it.\nLog tail:\n" + or(tail, "(withheld or none)")
-		}
+		inc.Key = incKey(incHeld, class, slug, shortHash(cause))
+		inc.Title = fmt.Sprintf("runs of %s are held longer than %dh for a mechanical reason (%s)", x.Project, int(limit/time.Hour), class)
+		inc.Evidence = held + "\nNo question to a person is open for it.\nLog tail:\n" + or(tail, "(withheld or none)")
 		out = append(out, inc)
+	}
+	// Gate infrastructure: the existing retry and the hold stand for one failure. It is an incident when the same project's
+	// gate fails on two machines, or for three runs, which points at the gate script and not at a loaded machine.
+	for _, project := range slices.Sorted(maps.Keys(infra)) {
+		g := infra[project]
+		if len(g.machines) < 2 && len(g.runs) < 3 {
+			continue
+		}
+		var lines []string
+		tail := ""
+		for _, x := range g.runs {
+			lines = append(lines, fmt.Sprintf("Run %s (PR %s): %s (head %.12s).", x.Task, or(x.PRURL, "-"), x.MergeHold, x.Head))
+			if c := x.LocalCI; tail == "" && c != nil && !c.Private {
+				tail = truncate(ScrubSecrets(r.replaceHomes(lastLines(c.Tail, 40))), 1500)
+			}
+		}
+		out = append(out, buildCopIncident{Key: incKey(incGate, project), Kind: incGate, Project: project, Slug: g.slug,
+			Title:    fmt.Sprintf("the gate of %s cannot run (exit 75 on %d machines, %d runs)", project, len(g.machines), len(g.runs)),
+			Evidence: strings.Join(lines, "\n") + "\nThe runner retried each gate job once on another machine; it failed again with exit 75, which is the gate's own infrastructure and not the head.\nLog tail:\n" + or(tail, "(withheld or none)")})
 	}
 	return out
 }
+
+// gateGroup is the infrastructure-held runs of one project.
+type gateGroup struct {
+	slug     string
+	machines map[string]bool
+	runs     []*Run
+}
+
+// gateMachineRe finds each machine a hold reason names ("exit 75 on A, then on B").
+var gateMachineRe = regexp.MustCompile(`(?:exit 75 on|then on) ([^\s,;)]+)`)
 
 // guardShimRefusal says whether a tool result is the worker-guard shim's refusal for a binary that is missing or stale.
 func guardShimRefusal(text string) bool {
@@ -417,11 +445,66 @@ func guardShimRefusal(text string) bool {
 	return strings.HasPrefix(line, "worker-guard shim:") && strings.Contains(line, "missing or stale")
 }
 
-// buildCopGuard files the incident of a run whose session was refused by the guard shim, keyed by its machine: every
-// command there is refused until the binary is rebuilt.
+// buildCopGuard handles a run whose session was refused by the guard shim, once per machine and incident. A task session
+// cannot fix a machine through a PR, so no task is filed: the runner rebuilds the binary itself when a helper exists
+// (rebuildGuard) and records an event, and otherwise tells the owner once, naming the machine and the command.
 func (r *Runner) buildCopGuard(run *Run, text string) {
+	if !r.buildCopOn() {
+		return
+	}
 	machine := or(run.Machine, localMachine)
-	r.buildCopReport(buildCopIncident{Key: incKey(incGuard, machine), Kind: incGuard, Project: run.Project, Slug: strings.ToLower(run.Repo),
-		Title:    "the worker guard binary on " + machine + " is missing or stale",
-		Evidence: fmt.Sprintf("Run %s (machine %s) was refused by the guard shim:\n%s\nRebuild the guard binary for the checkout the machine runs (ci/build_guard.sh) and check it is current.", run.Task, machine, truncate(strings.TrimSpace(ScrubSecrets(text)), 600))})
+	key := incKey(incGuard, machine)
+	l := r.lock("buildcop", true)
+	if l == nil {
+		return
+	}
+	defer l.Close()
+	state := r.buildCopRead()
+	if e := state[key]; e != nil && !buildCopOld(e) {
+		return // this incident was handled; a fresh one starts after buildCopGuardAge
+	}
+	state[key] = &buildCopEntry{Project: run.Project, Kind: incGuard, Esc: true, At: nowISO()}
+	if err := r.buildCopSave(state); err != nil {
+		r.printf("build cop: %v\n", err)
+		return
+	}
+	how, err := r.rebuildGuard(run.Machine)
+	if err == nil {
+		_ = r.Log.Emit("buildcop.guard_rebuilt", run, Event{Project: run.Project, Data: map[string]any{"machine": machine, "how": how}})
+		r.printf("build cop: guard binary of %s rebuilt (%s)\n", machine, how)
+		return
+	}
+	_ = r.Log.Emit("buildcop.guard_rebuild_failed", run, Event{Project: run.Project, Data: map[string]any{"machine": machine, "why": truncate(err.Error(), 300)}})
+	if err := r.Store.AlertFeed(buildCopAlert, key, ""); err != nil {
+		r.printf("build cop: %v\n", err)
+	}
+	r.ownerAlert(buildCopAlert, fmt.Sprintf("build cop: the worker guard binary on %s is missing or stale and every command there is refused (run %s). The runner could not rebuild it: %s. Rebuild it on that machine: bash ci/build_guard.sh <checkout>. Refusal: %s",
+		machine, run.Task, truncate(firstLine(err.Error()), 300), truncate(strings.TrimSpace(ScrubSecrets(text)), 300)))
+}
+
+// rebuildGuard is the helper the runner has for a machine's guard: on this machine ci/build_guard.sh of the home checkout
+// (Linux), which builds and stamps the binary; on a clone-mode machine the build push of the self-update. It names how it
+// fixed the machine, or why it could not.
+func (r *Runner) rebuildGuard(machine string) (string, error) {
+	if machine != "" {
+		if !r.cloneMode(machine) {
+			return "", fmt.Errorf("no helper for machine %s (not clone mode)", machine)
+		}
+		self, err := SelfBinary()
+		if err != nil {
+			return "", err
+		}
+		if err := r.pushBuild(machine, self); err != nil {
+			return "", err
+		}
+		return "build push to " + machine, nil
+	}
+	script := filepath.Join(r.Env.Home, "ci", "build_guard.sh")
+	if _, err := os.Stat(script); err != nil || GOOS != "linux" || r.Tools.Sh == nil {
+		return "", fmt.Errorf("no helper here (ci/build_guard.sh needs a Linux home checkout)")
+	}
+	if rc, out := r.Tools.Sh(r.Env.Home, 10*time.Minute, os.Environ(), "bash", script, r.Env.Home); rc != 0 {
+		return "", fmt.Errorf("ci/build_guard.sh exited %d: %s", rc, firstLine(lastLines(out, 2)))
+	}
+	return "ci/build_guard.sh", nil
 }
