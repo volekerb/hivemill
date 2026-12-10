@@ -110,8 +110,8 @@ func (r *Runner) fill(b *BuildState, now time.Time) {
 	}
 }
 
-// readBuildRecord parses a build.json ("" = none).
-func readBuildRecord(s string) (BuildRecord, bool) {
+// parseBuildRecord parses a build.json ("" = none).
+func parseBuildRecord(s string) (BuildRecord, bool) {
 	var rec BuildRecord
 	if strings.TrimSpace(s) == "" || json.Unmarshal([]byte(s), &rec) != nil || !shaRe.MatchString(rec.Installed) {
 		return BuildRecord{}, false
@@ -137,7 +137,7 @@ func installedCommit(rec BuildRecord, has bool, binary string) string {
 func (r *Runner) SelfBuild(now time.Time) BuildState {
 	b := BuildState{Kind: "runner", Label: or(strings.TrimSpace(r.Store.Cfg("obs_label")), "this runner")}
 	raw, _ := os.ReadFile(filepath.Join(r.Env.StateDir(), "build.json"))
-	rec, has := readBuildRecord(string(raw))
+	rec, has := parseBuildRecord(string(raw))
 	b.HasRecord = has
 	v := selfVersion()
 	if v == versionModified {
@@ -194,7 +194,7 @@ func (r *Runner) MachineBuilds(now time.Time) []BuildState {
 			continue
 		}
 		js, ver, _ := strings.Cut(reads[i].res, "---hivemill-version---")
-		record, has := readBuildRecord(js)
+		record, has := parseBuildRecord(js)
 		b.HasRecord = has
 		v := versionCommit(ver)
 		switch v {
