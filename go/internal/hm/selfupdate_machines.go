@@ -27,21 +27,13 @@ type MachineFail struct {
 	Alerted bool   `json:"alerted,omitempty"`
 }
 
-func readBuildRecord(state string) (BuildRecord, bool) {
-	var rec BuildRecord
-	b, err := os.ReadFile(filepath.Join(state, "build.json"))
-	if err != nil || json.Unmarshal(b, &rec) != nil {
-		return rec, false
-	}
-	return rec, true
-}
-
 // updateMachines is one pass over the clone-mode machines of session_machines, for the build at commit.
 func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 	if commit == "" {
 		return
 	}
-	rec, ok := readBuildRecord(state)
+	rec, err := readBuildRecord(state)
+	ok := err == nil
 	if r.Store == nil {
 		return
 	}
@@ -120,8 +112,15 @@ func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 	if !changed {
 		return
 	}
-	// another update may have written build.json meanwhile: only the machine fields are ours
-	if cur, ok := readBuildRecord(state); ok {
+	// another update or a rollback may have written build.json meanwhile: only the machine fields are ours, and the
+	// re-read and write happen under update.lock
+	release, err := suLock(state)
+	if err != nil {
+		fmt.Fprintf(out, "machine update: build.json: %v\n", err)
+		return
+	}
+	defer release()
+	if cur, err := readBuildRecord(state); err == nil {
 		cur.Machines, cur.MachineFails = rec.Machines, rec.MachineFails
 		rec = cur
 	}
