@@ -279,12 +279,12 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	defer release()
 	// a new build (build.json pending_restart): this start counts; the third without a completed pass, or one past
 	// update_health_min, rolls back and exits so the service starts the previous build
-	pendingBuild, buildSha := false, ""
+	pendingBuild, buildSha, startCounted := false, "", false
 	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
 		pendingBuild, buildSha = true, rec.Installed
 		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
-			r.printf("update health: %v\n", err)
-		} else if rolled {
+			r.printf("update health: %v\n", err) // counted after the next pass instead
+		} else if startCounted = true; rolled {
 			return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
 		}
 	}
@@ -352,9 +352,9 @@ func (r *Runner) Daemon(ctx context.Context) error {
 					pendingBuild = false
 				}
 			} else if r.passSkipped { // another process held the pass lock: no verdict on this build
-			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), false); e != nil {
+			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), !startCounted); e != nil {
 				r.printf("update health: %v\n", e)
-			} else if rolled {
+			} else if startCounted = true; rolled {
 				sdNotify("STOPPING=1")
 				return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
 			}

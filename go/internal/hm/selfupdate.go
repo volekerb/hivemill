@@ -397,32 +397,34 @@ func suLock(state string) (release func(), err error) {
 		return nil, err
 	}
 	lock := filepath.Join(state, "update.lock")
-	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if os.IsExist(err) && suLockStale(lock) { // the holder died: a crashed update must not block every rollback
-		_ = os.Remove(lock)
-		lf, err = os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	// a flock: the OS drops it when its holder dies, so a crashed update never blocks a rollback. A short wait covers
+	// the daemon and health --alert touching build.json at the same moment.
+	for i := 0; ; i++ {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			f.Close()
+			if i >= 20 {
+				return nil, fmt.Errorf("another update is running (%s is locked)", lock)
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		// the holder before us removes the file on release: lock the file that is at the path now
+		var a, b syscall.Stat_t
+		if syscall.Fstat(int(f.Fd()), &a) != nil || syscall.Stat(lock, &b) != nil || a.Ino != b.Ino || a.Dev != b.Dev {
+			f.Close()
+			continue
+		}
+		_ = f.Truncate(0)
+		fmt.Fprintf(f, "%d\n", os.Getpid())
+		return func() {
+			os.Remove(lock) // before the unlock: a waiter then finds a new file at the path
+			f.Close()
+		}, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err)
-	}
-	fmt.Fprintf(lf, "%d\n", os.Getpid())
-	lf.Close()
-	return func() { os.Remove(lock) }, nil
-}
-
-// suLockStale reports whether update.lock names a process that no longer runs. A lock without a pid (an older
-// build's) counts as stale after an hour, longer than any build.
-func suLockStale(lock string) bool {
-	b, err := os.ReadFile(lock)
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		fi, e := os.Stat(lock)
-		return e == nil && time.Since(fi.ModTime()) > time.Hour
-	}
-	return syscall.Kill(pid, 0) == syscall.ESRCH
 }
 
 // Rollback (`hivemill update --rollback`) swaps the previous build back in by rename, marks the commit it replaces
@@ -548,12 +550,25 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 		}
 	}
 	why := ""
-	since := rec.StartedAt
-	if !start && !r.inDaemon && r.Store != nil && r.DaemonRunning() {
-		since = "" // a daemon runs here: it judges its own build after each pass (a slow first pass is no failure)
-	} else if since == "" && !start {
-		since = rec.At // no daemon has started the build: a service that never comes up is caught from the install
+	since := ""
+	switch {
+	case start || r.inDaemon:
+		since = rec.StartedAt // the daemon judges its own build after each pass that did not complete
+	case rec.Starts == 0:
+		// health --alert while no daemon has started the build: a service that never comes up is caught. The clock
+		// starts at the install or at the last good pass of the old daemon, whichever is later, so an old daemon
+		// still running (or a restart gap of seconds) is no failure.
+		since = rec.At
+		if r.Store != nil {
+			if ts, err := strconv.ParseInt(r.Store.Meta("heartbeat"), 10, 64); err == nil {
+				if hb := time.Unix(ts, 0).UTC().Format(time.RFC3339); hb > since {
+					since = hb
+				}
+			}
+		}
 	}
+	// health --alert leaves a started build to its daemon (a slow first pass is no failure); a hung one still trips
+	// the dead-man health alert
 	if rec.Starts >= suMaxStarts {
 		why = fmt.Sprintf("%d daemon starts without a completed pass", rec.Starts)
 	} else if at, err := time.Parse(time.RFC3339, since); err == nil {

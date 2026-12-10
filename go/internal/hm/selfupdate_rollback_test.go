@@ -140,6 +140,10 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 	if rolled, err := k.r.UpdateHealth(o(k), late, true); err != nil || rolled {
 		t.Fatalf("late first start: rolled %v err %v", rolled, err)
 	}
+	if rolled, _ := k.r.UpdateHealth(o(k), late.Add(30*time.Minute), false); rolled {
+		t.Fatal("health --alert rolled back a build its daemon started (the daemon judges it)")
+	}
+	k.r.inDaemon = true // the daemon's check after a pass that did not complete
 	if rolled, _ := k.r.UpdateHealth(o(k), late.Add(4*time.Minute), false); rolled {
 		t.Fatal("rolled back 4 minutes after the first start")
 	}
@@ -148,6 +152,17 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 	}
 	if k.r.UpdateReplaced(suOld) || !k.r.UpdateReplaced(suMid) {
 		t.Fatal("UpdateReplaced does not see the rollback")
+	}
+
+	// an old daemon still finishing good passes after the install holds the clock back
+	hb, _ := suRollbackFix(t)
+	_ = hb.r.Store.SetCfg("update_health_min", "5")
+	_ = hb.r.Heartbeat(at.Add(time.Hour))
+	if rolled, _ := hb.r.UpdateHealth(o(hb), at.Add(time.Hour+4*time.Minute), false); rolled {
+		t.Fatal("rolled back while the old daemon was passing")
+	}
+	if rolled, err := hb.r.UpdateHealth(o(hb), at.Add(time.Hour+6*time.Minute), false); err != nil || !rolled {
+		t.Fatalf("6 minutes after the last good pass: rolled %v err %v", rolled, err)
 	}
 
 	// update_health_min 0 turns the time limit off
