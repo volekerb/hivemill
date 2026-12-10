@@ -312,7 +312,9 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanReport, now time.Time) {
 	keep := func(why string) { r.keepWorktree(rep, wt, why) }
 	// the lock of an unfinished task is never taken: its passes must not find it busy (a failed task, or one idle for
-	// clean_stale_days, is not in its passes)
+	// clean_stale_days, is not in its passes); the walk for the last activity runs before the lock, so a dispatch
+	// meanwhile finds the task free
+	walked := time.Time{}
 	if status, updated, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
 		if !exists1(filepath.Join(wt, ".git")) {
 			keep("no .git, task open")
@@ -323,9 +325,20 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("task is " + status)
 			return
 		}
-		if why, ok := r.staleCandidate(status, updated, run, now); !failedTask(status, run) && !ok {
-			keep(why)
-			return
+		if !failedTask(status, run) {
+			why, ok := r.staleCandidate(status, updated, run, now)
+			if !ok {
+				keep(why)
+				return
+			}
+			if walked, err = r.idleSince(wt, updated, run); err != nil {
+				keep("task is " + status + ", last activity unknown: " + err.Error())
+				return
+			}
+			if days, limit := idleDays(now, walked), r.staleDays(); days < limit {
+				keep(fmt.Sprintf("task is %s, idle %d days (clean_stale_days %d)", status, days, limit))
+				return
+			}
 		}
 	}
 	l := r.lock(id, false)
@@ -369,13 +382,16 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep(why)
 			return
 		}
-		var err error
-		idle, err = r.idleSince(wt, updated, run)
-		if err != nil {
-			keep("task is " + status + ", last activity unknown: " + err.Error())
-			return
+		if idle = lastChange(updated, run); walked.IsZero() { // the task changed state since the first look: walk now
+			var err error
+			if idle, err = r.idleSince(wt, updated, run); err != nil {
+				keep("task is " + status + ", last activity unknown: " + err.Error())
+				return
+			}
+		} else if walked.After(idle) {
+			idle = walked
 		}
-		days, limit := int(now.Sub(idle)/(24*time.Hour)), r.staleDays()
+		days, limit := idleDays(now, idle), r.staleDays()
 		if days < limit {
 			keep(fmt.Sprintf("task is %s, idle %d days (clean_stale_days %d)", status, days, limit))
 			return
@@ -563,15 +579,33 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 	if last.IsZero() {
 		return last, errors.New("unknown time of the last task change: " + updated)
 	}
-	// a linked worktree keeps its reflog in the repository: git names the path
-	reflog := filepath.Join(wt, ".git", "logs", "HEAD")
-	if rc, p, _ := r.Tools.Git(wt, "rev-parse", "--git-path", "logs/HEAD"); rc == 0 && strings.TrimSpace(p) != "" {
-		if reflog = strings.TrimSpace(p); !filepath.IsAbs(reflog) {
-			reflog = filepath.Join(wt, reflog)
-		}
+	// git's own files count too (a commit, a new branch or tag, a stash), but not its objects or index; a linked
+	// worktree's git dir is its own part of the repository, whose refs stay when the worktree goes
+	gitDir := filepath.Join(wt, ".git")
+	if rc, p, _ := r.Tools.Git(wt, "rev-parse", "--absolute-git-dir"); rc == 0 && strings.TrimSpace(p) != "" {
+		gitDir = strings.TrimSpace(p)
 	}
-	if fi, err := os.Lstat(reflog); err == nil && fi.ModTime().After(last) {
-		last = fi.ModTime()
+	newest := func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if filepath.Dir(p) == gitDir && (d.IsDir() && d.Name() == "objects" || d.Name() == "index") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil // git status rewrites the index: clean's own look must not count as activity
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if fi.ModTime().After(last) {
+			last = fi.ModTime()
+		}
+		return nil
+	}
+	if err := filepath.WalkDir(gitDir, newest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return last, err
 	}
 	err := filepath.WalkDir(wt, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -593,6 +627,11 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 		return nil
 	})
 	return last, err
+}
+
+// idleDays counts whole days from last to now; activity stamped after now (a clock ahead) is 0 days.
+func idleDays(now, last time.Time) int {
+	return max(0, int(now.Sub(last)/(24*time.Hour)))
 }
 
 // atticName matches an attic entry and names its task.

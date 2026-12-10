@@ -851,6 +851,18 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("attic = %v, want no second save", got)
 		}
 	})
+	t.Run("a new branch after the last save is activity", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		f.idle(t, "blocked", 10*24*time.Hour)
+		zzGit(t, f.wt, "branch", "wip")
+		f.touch(t, staleNow.Add(-10*24*time.Hour)) // the work tree and the rest of .git stay idle
+		at := staleNow.Add(-time.Hour)
+		if err := os.Chtimes(filepath.Join(f.wt, ".git", "refs", "heads", "wip"), at, at); err != nil {
+			t.Fatal(err)
+		}
+		f.keptAt(t, "task is blocked, idle 0 days")
+	})
 	t.Run("a held run of a cancelled task keeps nothing", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)
@@ -872,12 +884,19 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 		zzGit(t, f.repo, "worktree", "add", "-q", "-b", "linked", f.wt, "main")
 		f.idle(t, "todo", 10*24*time.Hour)
 		zzGit(t, f.wt, "commit", "-q", "--allow-empty", "-m", "today")
-		reflog := zzGit(t, f.wt, "rev-parse", "--git-path", "logs/HEAD")
-		if !filepath.IsAbs(reflog) {
-			reflog = filepath.Join(f.wt, reflog)
+		f.touch(t, staleNow.Add(-10*24*time.Hour))
+		gitDir := strings.TrimSpace(zzGit(t, f.wt, "rev-parse", "--absolute-git-dir"))
+		old := staleNow.Add(-10 * 24 * time.Hour)
+		if err := filepath.WalkDir(gitDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Chtimes(p, old, old)
+		}); err != nil {
+			t.Fatal(err)
 		}
 		at := staleNow.Add(-time.Hour)
-		if err := os.Chtimes(reflog, at, at); err != nil {
+		if err := os.Chtimes(filepath.Join(gitDir, "logs", "HEAD"), at, at); err != nil {
 			t.Fatal(err)
 		}
 		f.keptAt(t, "task is todo, idle 0 days")
