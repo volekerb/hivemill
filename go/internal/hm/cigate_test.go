@@ -345,6 +345,12 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 // then gate retry once) in its hold reason and its filed question, and names the failing tests.
 func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 	f := newLocalCIFake(t, "none", "gate")
+	// This public-log case must not depend on SCRUB_TERMS_FILE in the developer shell.
+	publicTerms := filepath.Join(t.TempDir(), "public-terms.txt")
+	if err := os.WriteFile(publicTerms, []byte("zz-flagged-term\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.factoryCfg(t, "scrub_terms_file", publicTerms)
 	if err := f.s.PutRun(f.run); err != nil {
 		t.Fatal(err)
 	}
