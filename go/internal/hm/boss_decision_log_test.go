@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // writeBossEvent appends one event at ts to the runner's event log.
@@ -186,5 +187,16 @@ func TestBriefDeltaShowsCutLinesLater(t *testing.T) {
 	}
 	if len(shown) != 8 {
 		t.Fatalf("deltas showed %d of 8 boss decisions: %v", len(shown), shown)
+	}
+}
+
+func TestBriefTextCutsAnOverlongFirstLine(t *testing.T) {
+	long := strings.Repeat("é", briefMax)
+	got := BriefText([]string{long, strings.Repeat("n", 100)})
+	if !strings.HasSuffix(got, "…\n+1 more (`hivemill brief`, `hivemill ask list`)") || len(got) > briefMax || !utf8.ValidString(got) {
+		t.Fatalf("brief of an overlong line (%d chars): %q…", len(got), got[:40])
+	}
+	if briefFit([]string{long, strings.Repeat("n", 100)}) != 1 {
+		t.Fatal("the overlong first line does not count as shown")
 	}
 }

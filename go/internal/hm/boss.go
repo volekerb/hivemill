@@ -563,27 +563,36 @@ func (r *Runner) Brief(now time.Time) []string {
 
 const briefMax = 1500
 
-// BriefText joins lines under briefMax chars; what does not fit is counted.
+// BriefText joins lines under briefMax chars; what does not fit is counted. A first line over the cap is cut short,
+// so the text always shows at least one line.
 func BriefText(lines []string) string {
 	n := briefFit(lines)
-	text := strings.Join(lines[:n], "\n")
-	if n < len(lines) {
-		if n > 0 {
-			text += "\n"
+	shown := slices.Clone(lines[:n])
+	if n > 0 && len(shown[0]) > briefLine {
+		k := briefLine
+		for k > 0 && !utf8.RuneStart(shown[0][k]) {
+			k--
 		}
-		text += fmt.Sprintf("+%d more (`hivemill brief`, `hivemill ask list`)", len(lines)-n)
+		shown[0] = shown[0][:k] + "…"
+	}
+	text := strings.Join(shown, "\n")
+	if n < len(lines) {
+		text += fmt.Sprintf("\n+%d more (`hivemill brief`, `hivemill ask list`)", len(lines)-n)
 	}
 	return text
 }
 
-// briefFit is how many of lines, from the first, BriefText prints whole.
+// briefLine is the most of one line BriefText prints.
+const briefLine = briefMax - 80
+
+// briefFit is how many of lines, from the first, BriefText prints: always the first, cut short when it is too long.
 func briefFit(lines []string) int {
 	size := 0
 	for i, l := range lines {
-		if size+len(l)+1 > briefMax-40 {
+		if i > 0 && size+len(l)+1 > briefMax-40 {
 			return i
 		}
-		size += len(l) + 1
+		size += min(len(l), briefLine+3) + 1
 	}
 	return len(lines)
 }
