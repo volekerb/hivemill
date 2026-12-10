@@ -61,6 +61,7 @@ var Defaults = map[string]string{
 	"resume_max":               "3",    // lost sessions relaunched with claude --resume per run, then FAIL "session lost"
 	"run_max_working_min":      "120",  // minutes in working per round; then one resume, branch pushed and FAIL "timed out" 30 later; 0 or off = no limit
 	"health_max_age_s":         "300",  // `hivemill health` fails when the last good pass is older
+	"update_health_min":        "10",   // a build `hivemill update` installed with no completed pass this many minutes later rolls back
 	"alert_every_s":            "3600", // at most one dead-man alert per this many seconds
 	"blocker_alert_s":          "1800", // no task could start for this long: one owner alert names the blocking tasks
 	"backup_interval":          "off",  // recurring snapshot schedule (6h, 30m); startup snapshots still run when off
