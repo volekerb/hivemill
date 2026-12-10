@@ -359,7 +359,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 		r.StandbyPass(bin, time.Now())
 		sdNotify("WATCHDOG=1")
 		// a new build was installed: once no gate, judge, merge or clean is in flight, stop like a clean stop and re-exec
-		if to := r.newBuild(); to != "" {
+		if to := r.newBuild(); to != "" && ctx.Err() == nil { // a stop in progress takes the normal path
 			if why := r.restartBusy(); why != "" {
 				r.printf("restart on build %s waits: %s\n", short(to), why)
 			} else {

@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// restartEnv carries the build a process was re-exec'd for, so a binary that does not report it never restarts in a loop.
+const restartEnv = "HIVEMILL_RESTARTED_FOR"
+
 // Test seams: the exec that replaces the process, and the commit this binary was built from.
 var (
 	restartExec  = syscall.Exec
@@ -32,6 +35,9 @@ func (r *Runner) newBuild() string {
 	}
 	var rec BuildRecord
 	if json.Unmarshal(b, &rec) != nil || rec.Installed == "" || strings.HasPrefix(rec.Installed, cur) {
+		return ""
+	}
+	if os.Getenv(restartEnv) == rec.Installed { // already re-exec'd for this build: the installed binary reports another one
 		return ""
 	}
 	return rec.Installed
@@ -64,7 +70,7 @@ func (r *Runner) execInstalled(kind, to string) error {
 	bin := filepath.Join(r.Env.UserHome, ".local", "bin", "hivemill")
 	_ = r.Log.Emit(kind+".restart", nil, Event{Data: map[string]any{"from": runningBuild(), "to": short(to)}})
 	r.printf("%s: restarting on build %s (running %s)\n", kind, short(to), runningBuild())
-	return restartExec(bin, os.Args, os.Environ())
+	return restartExec(bin, os.Args, append(os.Environ(), restartEnv+"="+to))
 }
 
 // reqTracker counts the connections of the obs server that are serving a request.
@@ -94,7 +100,7 @@ func (t *reqTracker) idle() bool {
 }
 
 // restartOnNewBuild checks build.json every tick and re-execs the installed binary once a new build is there and idle()
-// holds. It returns when ctx ends, or after the exec (which only returns when it failed).
+// holds. It returns when ctx ends (a real exec never returns; after a failed one it keeps polling).
 func (r *Runner) restartOnNewBuild(ctx context.Context, tick time.Duration, idle func() bool) {
 	for {
 		select {
@@ -102,11 +108,15 @@ func (r *Runner) restartOnNewBuild(ctx context.Context, tick time.Duration, idle
 			return
 		case <-time.After(tick):
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		if to := r.newBuild(); to != "" && idle() {
-			if err := r.execInstalled("obs", to); err != nil {
+			if err := r.execInstalled("obs", to); err == nil {
+				return // only a fake exec returns nil
+			} else { // keep polling: a later install may fix it
 				r.printf("obs restart: %v\n", err)
 			}
-			return
 		}
 	}
 }
