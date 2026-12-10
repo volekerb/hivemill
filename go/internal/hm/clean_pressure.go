@@ -3,10 +3,13 @@ package hm
 import (
 	"context"
 	"fmt"
+	"encoding/json"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -174,7 +177,7 @@ func (r *Runner) dropDeps(ctx context.Context, rep *CleanReport) {
 		if ctx.Err() != nil {
 			return
 		}
-		if r.dropWorktreeDeps(filepath.Join(dir, e.Name()), m[1], m[2], rep) && !rep.DryRun {
+		if r.dropWorktreeDeps(filepath.Join(dir, e.Name()), m[1], m[2], rep, "", time.Time{}) && !rep.DryRun {
 			if d, err := r.measureDisk(); err != nil || !d.Pressure {
 				return
 			}
@@ -184,7 +187,10 @@ func (r *Runner) dropDeps(ctx context.Context, rep *CleanReport) {
 
 // dropWorktreeDeps drops the build directories of one idle task's worktree with the task lock held, so no run of the
 // task starts meanwhile. It reports whether anything was removed.
-func (r *Runner) dropWorktreeDeps(wt, goal, id string, rep *CleanReport) bool {
+//
+// early is the early-pressure reason ("" = the ordinary pressure step): then a build directory written in the last
+// earlyRecent stays.
+func (r *Runner) dropWorktreeDeps(wt, goal, id string, rep *CleanReport, early string, now time.Time) bool {
 	keep := func(why string) { rep.Kept = append(rep.Kept, CleanItem{Kind: cleanDeps, Path: wt, Reason: why}) }
 	idle := func(status string) bool { return status == "todo" || status == "blocked" }
 	if status, _, err := r.Store.TaskState(id); err != nil || !idle(status) {
@@ -271,7 +277,15 @@ func (r *Runner) dropWorktreeDeps(wt, goal, id string, rep *CleanReport) bool {
 			rep.Kept = append(rep.Kept, CleanItem{Kind: cleanDeps, Path: path, Reason: "cannot measure: " + err.Error()})
 			continue
 		}
-		item := CleanItem{Kind: cleanDeps, Path: path, Bytes: size.Bytes, Reason: "gitignored build directory of a " + status + " task (disk pressure)"}
+		reason := "gitignored build directory of a " + status + " task (disk pressure)"
+		if early != "" {
+			if !size.Newest.IsZero() && now.Sub(size.Newest) < earlyRecent {
+				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanDeps, Path: path, Reason: "written in the last 30 minutes"})
+				continue
+			}
+			reason = "gitignored build directory of a " + status + " task, " + early
+		}
+		item := CleanItem{Kind: cleanDeps, Path: path, Bytes: size.Bytes, Reason: reason}
 		if rep.DryRun {
 			rep.Removed = append(rep.Removed, item)
 			continue
@@ -375,4 +389,292 @@ func (r *Runner) pressureAlert(rep *CleanReport, before diskState) {
 		return
 	}
 	_ = r.Store.SetMeta(pressureAlertKey, time.Now().UTC().Format(time.RFC3339))
+}
+
+// Early pressure: a disk at or over disk_trim_pct, still under the warning level (clean_pressure_pct, clean_pressure_free_gb), reclaims before the days and hours
+// of the ordinary rules, in this order and largest first within a step, until the disk is under disk_trim_pct: Xcode
+// DerivedData and simulator clones of tasks with no active run, then the build directories of idle tasks, then the
+// worktrees of tasks with no active run (saved to the attic first, the branch kept, as the stale rule does). A task
+// with an active run, a reserved task, anything a live process uses, anything written in the last earlyRecent and
+// anything unreadable stays, with the reason. Below disk_trim_pct nothing changes.
+
+const earlyRecent = 30 * time.Minute
+
+// earlyWhy is the reason every early reclaim names.
+func earlyWhy(used, trim int) string {
+	return fmt.Sprintf("early disk pressure: %d%% used, at or over disk_trim_pct %d", used, trim)
+}
+
+// earlyReclaim runs the three steps of early pressure.
+func (r *Runner) earlyReclaim(ctx context.Context, rep *CleanReport, now time.Time) {
+	trim, ok := r.pressureLimit("disk_trim_pct")
+	if !ok {
+		return
+	}
+	d, err := r.measureDisk()
+	if err != nil || d.UsedPct < trim || d.Pressure {
+		return // unknown disk is no pressure; a disk at the warning level is the ordinary pressure rules'
+	}
+	why := earlyWhy(d.UsedPct, trim)
+	over := func() bool { // a dry run measures nothing new: it lists every candidate
+		if rep.DryRun {
+			return true
+		}
+		d, err := r.measureDisk()
+		return err == nil && d.UsedPct >= trim
+	}
+	if GOOS == "darwin" && ctx.Err() == nil {
+		r.earlyXcode(ctx, rep, why, now, over)
+	}
+	if ctx.Err() == nil && over() {
+		r.earlyDeps(ctx, rep, why, now, over)
+	}
+	if ctx.Err() == nil && over() {
+		r.earlyWorktrees(ctx, rep, why, now, over)
+	}
+}
+
+// earlyHold takes the lock of an idle task for one removal. why is empty when the task is idle: it exists, has no
+// active or held run, is not reserved and is not locked by another process.
+func (r *Runner) earlyHold(id string) (release func(), why string) {
+	if _, err := r.Store.Task(id); err != nil {
+		return nil, "no task " + id + " in the factory DB"
+	}
+	l := r.lock(id, false)
+	if l == nil {
+		return nil, "the task is locked by another hivemill process"
+	}
+	run, err := r.Store.Run(id)
+	switch {
+	case err != nil:
+		l.Close()
+		return nil, "run: " + err.Error()
+	case run != nil && (Active(run.State) || run.State == Held):
+		l.Close()
+		return nil, "a run of the task is " + run.State
+	}
+	if w := r.reservedWork(id); w != "" {
+		l.Close()
+		return nil, w
+	}
+	return func() { l.Close() }, ""
+}
+
+// treeStat is the size and the newest file time of a directory tree.
+func treeStat(dir string) (fsx.SizeInfo, error) {
+	root, err := fsx.OpenRoot(dir)
+	if err != nil {
+		return fsx.SizeInfo{}, err
+	}
+	defer root.Close()
+	return fsx.Size(root, ".")
+}
+
+// earlyCand is one DerivedData folder or simulator clone of a task.
+type earlyCand struct {
+	kind, path, dir, task, udid string
+	size                        int64
+}
+
+// earlyXcode removes, largest first and while the disk stays over the level, the DerivedData and the simulator
+// clones of tasks with no active run.
+func (r *Runner) earlyXcode(ctx context.Context, rep *CleanReport, why string, now time.Time, over func() bool) {
+	var cands []earlyCand
+	busy, busyWhy := r.inUse()
+	keep := func(kind, path, reason string) {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: kind, Path: path, Reason: reason})
+	}
+	check := func(kind, label, dir, task string) (earlyCand, bool) {
+		if busyWhy != "" {
+			keep(kind, label, busyWhy)
+			return earlyCand{}, false
+		}
+		if inside(busy, dir) {
+			keep(kind, label, "a process uses it")
+			return earlyCand{}, false
+		}
+		st, err := treeStat(dir)
+		if err != nil {
+			keep(kind, label, "cannot measure: "+err.Error())
+			return earlyCand{}, false
+		}
+		if !st.Newest.IsZero() && now.Sub(st.Newest) < earlyRecent {
+			keep(kind, label, "written in the last 30 minutes")
+			return earlyCand{}, false
+		}
+		return earlyCand{kind: kind, path: label, dir: dir, task: task, size: st.Bytes}, true
+	}
+	if dd, err := filepath.EvalSymlinks(filepath.Join(r.Env.UserHome, "Library", "Developer", "Xcode", "DerivedData")); err == nil {
+		ents, err := os.ReadDir(dd)
+		if err != nil {
+			rep.Errors = append(rep.Errors, "deriveddata: "+err.Error())
+		}
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			plist, err := os.ReadFile(filepath.Join(dd, e.Name(), "info.plist"))
+			if err != nil {
+				continue
+			}
+			m := workspacePath.FindSubmatch(plist)
+			if m == nil {
+				continue
+			}
+			w := worktreePath.FindStringSubmatch(html.UnescapeString(string(m[1])))
+			if w == nil {
+				continue
+			}
+			path := filepath.Join(dd, e.Name())
+			if c, ok := check(cleanDerived, path, path, worktreeName.FindStringSubmatch(w[2])[2]); ok {
+				cands = append(cands, c)
+			}
+		}
+	}
+	simctl := func(args ...string) (int, string) {
+		return r.Tools.Sh("/", 5*time.Minute, nil, append([]string{"xcrun", "simctl"}, args...)...)
+	}
+	if _, err := os.Stat(filepath.Join(r.Env.UserHome, "Library", "Developer", "CoreSimulator")); err == nil {
+		rc, out := simctl("list", "-j")
+		var list struct {
+			Devices map[string][]struct{ Name, UDID, State, DataPath string }
+		}
+		if i := strings.Index(out, "{"); rc != 0 || i < 0 || json.NewDecoder(strings.NewReader(out[i:])).Decode(&list) != nil {
+			rep.Errors = append(rep.Errors, "simctl list: "+firstLine(out))
+		}
+		for _, devices := range list.Devices {
+			for _, dev := range devices {
+				m := taskInName.FindStringSubmatch(dev.Name)
+				if m == nil || dev.UDID == "" {
+					continue
+				}
+				label := dev.Name + " " + dev.UDID
+				if dev.State == "Booted" {
+					keep(cleanSim, label, "booted")
+					continue
+				}
+				if dev.DataPath == "" {
+					keep(cleanSim, label, "no data path: cannot measure")
+					continue
+				}
+				if c, ok := check(cleanSim, label, dev.DataPath, m[1]); ok {
+					c.udid = dev.UDID
+					cands = append(cands, c)
+				}
+			}
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].size > cands[j].size })
+	for _, c := range cands {
+		if ctx.Err() != nil || !over() {
+			return
+		}
+		release, w := r.earlyHold(c.task)
+		if w != "" {
+			keep(c.kind, c.path, w)
+			continue
+		}
+		func() {
+			defer release()
+			if !rep.DryRun {
+				if c.kind == cleanSim {
+					if rc, out := simctl("delete", c.udid); rc != 0 {
+						rep.Errors = append(rep.Errors, "simctl delete "+c.path+": "+firstLine(out))
+						return
+					}
+				} else if err := removeTree(c.dir); err != nil {
+					rep.Errors = append(rep.Errors, "remove "+c.path+": "+err.Error())
+					return
+				}
+			}
+			rep.Removed = append(rep.Removed, CleanItem{Kind: c.kind, Path: c.path, Bytes: c.size, Reason: why})
+		}()
+	}
+}
+
+// removeTree removes a directory with the identity check clean uses everywhere.
+func removeTree(dir string) error {
+	root, err := fsx.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Base(dir)
+	makeWritable(dir)
+	ident, err := root.Identity(name)
+	if err != nil {
+		return err
+	}
+	_, err = fsx.Remove(root, name, ident)
+	return err
+}
+
+// worktreeDirs lists the task worktrees under the worktrees directory, largest first.
+func (r *Runner) worktreeDirs() (dir string, names []string, err error) {
+	dir = r.worktreeFS()
+	if dir == r.Env.Home {
+		return dir, nil, nil
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return dir, nil, err
+	}
+	sizes := map[string]int64{}
+	for _, e := range ents {
+		if worktreeName.MatchString(e.Name()) && e.IsDir() {
+			names = append(names, e.Name())
+			sizes[e.Name()] = dirSize(filepath.Join(dir, e.Name()))
+		}
+	}
+	sort.SliceStable(names, func(i, j int) bool { return sizes[names[i]] > sizes[names[j]] })
+	return dir, names, nil
+}
+
+// earlyDeps drops the build directories of idle tasks, largest worktree first.
+func (r *Runner) earlyDeps(ctx context.Context, rep *CleanReport, why string, now time.Time, over func() bool) {
+	if strings.TrimSpace(r.Store.Cfg("clean_pressure_drop_deps")) == "off" {
+		return
+	}
+	dir, names, err := r.worktreeDirs()
+	if err != nil {
+		rep.Errors = append(rep.Errors, "deps: "+err.Error())
+		return
+	}
+	for _, n := range names {
+		if ctx.Err() != nil || !over() {
+			return
+		}
+		m := worktreeName.FindStringSubmatch(n)
+		r.dropWorktreeDeps(filepath.Join(dir, n), m[1], m[2], rep, why, now)
+	}
+}
+
+// earlyWorktrees saves to the attic and removes the worktrees of tasks with no active run, largest first.
+func (r *Runner) earlyWorktrees(ctx context.Context, rep *CleanReport, why string, now time.Time, over func() bool) {
+	dir, names, err := r.worktreeDirs()
+	if err != nil {
+		rep.Errors = append(rep.Errors, "worktrees: "+err.Error())
+		return
+	}
+	if len(names) == 0 {
+		return
+	}
+	root, err := fsx.OpenRoot(dir)
+	if err != nil {
+		rep.Errors = append(rep.Errors, "worktrees: "+err.Error())
+		return
+	}
+	defer root.Close()
+	rep.early = why
+	defer func() { rep.early = "" }()
+	for _, n := range names {
+		if ctx.Err() != nil || !over() {
+			return
+		}
+		wt := filepath.Join(dir, n)
+		// the ordinary pass kept it for its own reason; the early pass names its own
+		rep.Kept = slices.DeleteFunc(rep.Kept, func(x CleanItem) bool { return x.Kind == cleanWorktrees && x.Path == wt })
+		m := worktreeName.FindStringSubmatch(n)
+		r.cleanWorktree(root, wt, m[1], m[2], rep, now)
+	}
 }
