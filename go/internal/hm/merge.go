@@ -1459,11 +1459,18 @@ func runnableProof(proof string) bool {
 		return false
 	}
 	w := f[0]
-	if strings.Contains(w, "/") || strings.HasPrefix(w, "~") || strings.HasPrefix(w, "$") || assignRe.MatchString(w) {
-		return true // a path, a variable or an assignment: not a word of prose
+	if !bareWordRe.MatchString(w) || assignRe.MatchString(w) {
+		return true // a path, a quote, a subshell, a variable or an assignment: no word of prose
 	}
-	return exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
+	for _, a := range f[1:] {
+		if strings.HasPrefix(a, "-") || strings.ContainsAny(a, "/=|&;<>$\"'`") {
+			return true // an option, a path or shell syntax: prose has none, and the tool may sit on the checkout's PATH
+		}
+	}
+	return slices.Contains(shellWords, w) || exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
 }
+
+var bareWordRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
 
 // goalProofs splits a goal's criteria into the command proofs a goal check runs and the ids of the others, which are
 // manual: prose, and a cmd: marker whose text is no shell command (it fails bash -n) never runs.

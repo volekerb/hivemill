@@ -122,4 +122,8 @@ func TestGoalCheckSkipsProseCriteria(t *testing.T) {
 	if len(cmds) != 1 || cmds[0].ID != 3 || len(manual) != 4 {
 		t.Fatalf("cmds %+v manual %v", cmds, manual)
 	}
+	shell := Criteria("1. Subshell. cmd: (cd go && go test ./...) => exit 0\n2. Quoted. cmd: \"$BIN\" --check => exit 0\n3. Tool. cmd: pnpm test --silent => exit 0")
+	if cmds, manual := goalProofs(shell); len(cmds) != 3 || len(manual) != 0 {
+		t.Fatalf("shell proofs: cmds %+v manual %v", cmds, manual)
+	}
 }

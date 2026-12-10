@@ -1326,13 +1326,10 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 func (r *Runner) automaticRuns(x *Run, head string) string {
 	j := r.localJobOf(x.Task, head, true)
 	if j == nil {
-		return ""
+		return "No gate job is recorded for this head."
 	}
-	runs, spent := 1, false
-	{
-		runs += j.Timeouts + j.InfraRetries
-		spent = j.Timeouts > 0 || j.InfraRetries > 0
-	}
+	runs := 1 + j.Timeouts + j.InfraRetries
+	spent := j.Timeouts > 0 || j.InfraRetries > 0
 	text := fmt.Sprintf("The gate ran this head %d time(s) automatically.", runs)
 	if spent {
 		text += " Automatic retries are exhausted."
