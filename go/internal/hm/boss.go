@@ -547,15 +547,16 @@ func (r *Runner) Brief(now time.Time) []string {
 			out = append(out, strings.TrimSpace(fmt.Sprintf("failed %s (planner has it): %s", w.Ref, why)))
 		}
 	}
-	if decisions, err := r.BossDecisions(now.Add(-24 * time.Hour)); err == nil {
-		for _, x := range decisions {
-			out = append(out, x.Line())
-		}
-	}
 	if levels, err := r.PlannerLevels(); err == nil && len(levels) > 0 {
 		out = append(out, "queue: "+strings.Join(levels, " "))
 	} else if err == nil {
 		out = append(out, "queue: ok")
+	}
+	// Boss decisions come last: their lines are long, and the brief's cap cuts from the end.
+	if decisions, err := r.BossDecisions(now.Add(-24 * time.Hour)); err == nil {
+		for _, x := range decisions {
+			out = append(out, x.Line())
+		}
 	}
 	return out
 }

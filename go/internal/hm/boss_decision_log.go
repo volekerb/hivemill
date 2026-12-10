@@ -118,10 +118,10 @@ func eventsSince(path string, since time.Time) ([]Event, error) {
 }
 
 // bossReverse is how the owner undoes a boss decision on task: a stopped run alone restarts on the next pass, and a
-// reservation is refused while a run works, so the task is cancelled, or its run stopped and the task reserved.
+// cancel or a reservation is refused while a run works, so the run is stopped, then the task cancelled or reserved.
 func bossReverse(task string) string {
-	return fmt.Sprintf("the owner cancels the task, closing its PR (`hivemill task cancel %[1]s`), or stops its run and reserves it "+
-		"(`hivemill run stop %[1]s`, then `hivemill task update %[1]s --reserve 'WHY'`)", task)
+	return fmt.Sprintf("the owner stops its run (`hivemill run stop %[1]s`), then cancels the task, closing its PR "+
+		"(`hivemill task cancel %[1]s`), or reserves it (`hivemill task update %[1]s --reserve 'WHY'`)", task)
 }
 
 // Line is the decision in one line, with how the owner reverses it.
