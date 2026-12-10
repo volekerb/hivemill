@@ -886,6 +886,24 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("removed = %+v kept = %+v", rep.Removed, rep.Kept)
 		}
 	})
+	t.Run("the rest of a stale removal inside an active repository is removed", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		if err := os.RemoveAll(filepath.Join(f.wt, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		f.idle(t, "blocked", 10*24*time.Hour)
+		parent := filepath.Dir(f.wt) // a repository around the worktrees with work today
+		zzGit(t, parent, "init", "-q")
+		zzGit(t, parent, "commit", "-q", "--allow-empty", "-m", "today")
+		if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), "1"); err != nil {
+			t.Fatal(err)
+		}
+		rep := f.cleanAt(t)
+		if exists(f.wt) || len(rep.Removed) != 1 || !strings.Contains(rep.Removed[0].Reason, "the rest of a stale removal") {
+			t.Fatalf("removed = %+v kept = %+v", rep.Removed, rep.Kept)
+		}
+	})
 	t.Run("clean_attic_after_d off keeps unsaved work", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)

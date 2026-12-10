@@ -317,7 +317,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	// meanwhile finds the task free
 	walked := time.Time{}
 	if status, updated, err := r.Store.TaskState(id); err == nil && status != "done" && status != "cancelled" {
-		if !exists1(filepath.Join(wt, ".git")) && r.Store.Meta(staleRemoving+filepath.Base(wt)) == "" {
+		noGit := !exists1(filepath.Join(wt, ".git"))
+		if noGit && r.Store.Meta(staleRemoving+filepath.Base(wt)) == "" {
 			keep("no .git, task open")
 			return
 		}
@@ -326,7 +327,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("task is " + status)
 			return
 		}
-		if !failedTask(status, run) {
+		// the rest of a stale removal has no .git to walk: it is finished under the lock
+		if !noGit && !failedTask(status, run) {
 			why, ok := r.staleCandidate(status, updated, run, now)
 			if !ok {
 				r.endStaleRemoval(wt) // the task went on: a later loss of its .git is not a stale removal's rest
@@ -380,7 +382,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	if r.Store.Meta(staleRemoving+filepath.Base(wt)) != "" && !exists1(filepath.Join(wt, ".git")) {
-		r.removeLeftover(root, wt, rep, "no .git, the rest of a stale removal (saved to the attic)")
+		r.removeLeftover(root, wt, t.RepoPath, rep, "no .git, the rest of a stale removal (saved to the attic)")
 		return
 	}
 	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
@@ -429,7 +431,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	}
 	fi, err := os.Lstat(filepath.Join(wt, ".git"))
 	if errors.Is(err, fs.ErrNotExist) && !open {
-		r.removeLeftover(root, wt, rep, "no .git, task ended")
+		r.removeLeftover(root, wt, t.RepoPath, rep, "no .git, task ended")
 		return
 	}
 	if err != nil {
@@ -488,12 +490,14 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 	}
 	// a stale worktree whose removal failed is saved again on the next try only when its work changed: its HEAD,
-	// status, diff, refs or newest mtime
+	// status, diff, refs or newest mtime; a removal that stopped half way changed it by its own deletions, so its
+	// tree is not saved over the first save
 	fp, fpOK := "", false
 	if stale != "" {
 		fp, fpOK = r.staleFingerprint(wt, idle)
 	}
-	if unsaved != "" && (!fpOK || fp != r.Store.Meta(staleSaved+id) || !r.atticHas(id)) {
+	halfRemoved := stale != "" && r.Store.Meta(staleRemoving+rel) != "" && r.atticHas(id)
+	if unsaved != "" && !halfRemoved && (!fpOK || fp != r.Store.Meta(staleSaved+id) || !r.atticHas(id)) {
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
 			return
@@ -608,6 +612,10 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 	}
 	// a linked worktree's git dir is its own part of the repository, whose refs stay when the worktree goes
 	gitDir := filepath.Join(wt, ".git")
+	// without .git, git would find an enclosing repository and count its activity
+	if !exists1(gitDir) {
+		return time.Time{}, errors.New("no .git in " + wt)
+	}
 	if rc, p, _ := r.Tools.Git(wt, "rev-parse", "--absolute-git-dir"); rc == 0 && strings.TrimSpace(p) != "" {
 		gitDir = strings.TrimSpace(p)
 	}
@@ -733,7 +741,7 @@ func (r *Runner) atticOpen(name string) bool {
 
 // removeLeftover removes a worktree directory without .git of a done or cancelled task, aged like any other (the
 // caller checked that); a process with its cwd inside keeps it.
-func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport, reason string) {
+func (r *Runner) removeLeftover(root *fsx.Root, wt, repo string, rep *CleanReport, reason string) {
 	keep := func(why string) { r.keepWorktree(rep, wt, why) }
 	if why := r.cwdBusy(wt); why != "" {
 		keep(why)
@@ -769,6 +777,11 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport, rea
 	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
 	_ = r.Store.SetMeta(staleRemoving+rel, "")
+	if repo != "" { // a linked worktree's entry in the repository goes too, so the branch can be checked out again
+		if rc, _, errs := r.Tools.Git(repo, "worktree", "prune"); rc != 0 {
+			rep.Errors = append(rep.Errors, "git worktree prune in "+repo+": "+firstLine(errs))
+		}
+	}
 }
 
 // makeWritable gives the owner write access to every directory under dir; symlinks are not followed.
