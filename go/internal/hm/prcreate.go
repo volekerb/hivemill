@@ -149,6 +149,34 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		if updated == "" && keepsDraft(t) {
 			argv = append(argv, "--draft")
 		}
+	case "body":
+		// T-2436: replace the body of the open PR of the session's own branch, and nothing else: no title, state, base,
+		// label or other PR is named, so a body the gate blocked can be fixed without `gh pr edit`
+		if strings.TrimSpace(body) == "" {
+			return "", fmt.Errorf("%w: `hivemill pr body` needs the whole new body on stdin (--body - with a heredoc)", ErrUsage)
+		}
+		public, err := r.publicTextRepo(repo)
+		if err != nil {
+			return "", fmt.Errorf("%w: pr body refused (public text): %v", ErrRefused, err)
+		}
+		if public {
+			if why := r.prTextHits("", body, branch); why != "" {
+				return "", fmt.Errorf("%w: pr body refused (public text): %s", ErrRefused, why)
+			}
+		}
+		body = ScrubSecrets(body)
+		if probs := BodyProblems(body, r.testsDropped(git, cwd, t.Base)); len(probs) > 0 {
+			return "", fmt.Errorf("%w: pr body refused, the body departs from docs/pr-descriptions.md (nothing was sent to GitHub): %s",
+				ErrRefused, strings.Join(probs, "; "))
+		}
+		url, err := r.ownOpenPR(repo, branch)
+		if err != nil {
+			return "", err
+		}
+		if url == "" {
+			return "", fmt.Errorf("%w: no open PR for %s: open it with `hivemill pr create`", ErrRefused, branch)
+		}
+		argv, input, updated = []string{"pr", "edit", url, "--body-file", "-"}, body, url
 	case "ready":
 		if keepsDraft(t) { // success, so the role's closing steps go on; only `run handoff` marks it ready
 			_ = r.Store.Event(actor, "task", tid, "pr-ready-skipped", repo+" "+branch)
@@ -156,7 +184,7 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 		}
 		argv = []string{"pr", "ready", branch, "--repo", repo}
 	default:
-		return "", fmt.Errorf("%w: hivemill pr create --title TITLE --body - | pr ready", ErrUsage)
+		return "", fmt.Errorf("%w: hivemill pr create --title TITLE --body - | pr body --body - | pr ready", ErrUsage)
 	}
 	rc, out, errs := r.Tools.GH(input, argv...)
 	if rc != 0 && action == "create" && strings.Contains(errs, "already exists") {
@@ -185,6 +213,9 @@ func (r *Runner) PR(action, title, body, cwd string) (string, error) {
 	}
 	_ = r.Store.Event(actor, "task", tid, "pr-"+eventAction, repo+" "+branch)
 	if updated != "" {
+		if action == "body" {
+			return updated + " updated: the body of the open PR for " + branch + " was replaced; its title is unchanged\n", nil
+		}
 		if action == "create" {
 			return updated + " updated: the title and body of the open PR for " + branch + " were rewritten\n", nil
 		}
