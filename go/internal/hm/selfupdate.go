@@ -161,10 +161,11 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		}
 	}
 	// restore puts the saved binaries back (and removes ones that were new) after a failed swap
+	saved := prevTmp // where the saved binaries live; moves to prev once promoted
 	restore := func() {
 		for _, p := range pairs {
 			if had[p[1]] {
-				if copyFileMode(filepath.Join(prevTmp, filepath.Base(p[1])), p[1]+".new") == nil {
+				if copyFileMode(filepath.Join(saved, filepath.Base(p[1])), p[1]+".new") == nil {
 					os.Rename(p[1]+".new", p[1])
 				}
 			} else {
@@ -200,11 +201,12 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		restore()
 		return suStep("install", err)
 	}
+	saved = prev
 	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644); err != nil {
+		restore() // before undoPrev: the saved binaries are read from previous
 		undoPrev()
-		restore()
 		return suStep("install", err)
 	}
 	_ = os.RemoveAll(prevOld)
