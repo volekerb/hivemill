@@ -51,7 +51,7 @@ func TestObsQualityFixture(t *testing.T) {
 	h := obsFixtureHandler(t)
 	body := insightPage(t, h, "/quality", "Quality")
 	for _, want := range []string{
-		`<span class="k">Merged without judge rejection</span><svg class="gauge"`, `aria-label="Merged without judge rejection 67%"`, "4 of 6 merged PRs",
+		`<dt>Merged without judge rejection</dt><dd><svg class="gauge"`, `aria-label="Merged without judge rejection 67%"`, "4 of 6 merged PRs",
 		"Gate + judge activity per merge", "Dispatch to merge, median", "Red CI rounds per merged PR",
 		`<h2 id="q-bouncing">Bouncing now</h2><span class="n">1</span>`, `<a href="/task?k=box-a%2FT-107">T-107</a>`,
 		`<h2 id="q-weeks">Rejections per week`, `<svg class="chart"`, "Rejections per week as a table",
@@ -62,8 +62,18 @@ func TestObsQualityFixture(t *testing.T) {
 			t.Errorf("/quality lacks %q", want)
 		}
 	}
-	if n := strings.Count(body, `<div class="stat">`); n != 4 {
-		t.Errorf("%d stat tiles, want 4", n)
+	// The headline figures are one card of facts, as Investigate draws its usage figures; every page section is a card.
+	figures := regexp.MustCompile(`(?s)<section class="card" id="q-figures" aria-labelledby="q-figures-h"><div class="card-head"><h2 id="q-figures-h">Delivery and rework</h2>.*?<dl class="facts-grid">(.*?)</dl>`).FindStringSubmatch(body)
+	if figures == nil || strings.Count(figures[1], "<dt>") != 4 || strings.Count(figures[1], `<span class="value-lg">`) != 3 {
+		t.Errorf("want 4 figures (3 values and the gauge) in a facts card:\n%s", body)
+	}
+	if strings.Contains(body, `class="stat"`) || strings.Contains(body, `class="panel"`) {
+		t.Error("stat tiles and panels are gone: the page uses cards")
+	}
+	for _, id := range []string{"q-bouncing", "q-sources", "q-weeks", "q-projects", "q-churn"} {
+		if !strings.Contains(body, `<section class="card" aria-labelledby="`+id+`">`+"\n"+`<div class="card-head"><h2 id="`+id+`">`) {
+			t.Errorf("section %s is not a card with a card head", id)
+		}
 	}
 	// T-107 was sent back twice by the gate and twice by CI, and once by review: its row says so per source.
 	if !regexp.MustCompile(`T-107</a><span class="trace-link"><a href="/task\?k=box-a%2FT-107&amp;view=investigate">Investigate</a></span></td><td>demo-app</td><td class="num">2</td><td class="num">2</td><td class="num">0</td><td class="num">1</td>`).MatchString(body) {
@@ -176,13 +186,21 @@ func TestObsQualityLinksTheWasteChurn(t *testing.T) {
 	if strings.Contains(body, "planner") {
 		t.Error("only churn findings are listed, not idle wakes")
 	}
+	// The churn row names a task of this factory: it opens that run in Investigate.
+	if !regexp.MustCompile(`<td><a href="/task\?k=[^"]+%2FT-9">T-9</a><span class="trace-link"><a href="/task\?k=[^"&]+%2FT-9&amp;view=investigate">Investigate</a></span></td><td class="num">2</td><td class="num">\$4.50</td>`).MatchString(body) {
+		t.Errorf("the churn row does not open T-9 in Investigate:\n%s", body)
+	}
 }
 
 func TestObsChangelogFixture(t *testing.T) {
 	h := obsFixtureHandler(t)
 	body := insightPage(t, h, "/changelog", "Changelog")
 	for _, want := range []string{
-		`<svg class="spark"`, `aria-label="Merged PRs per day, last 30 days,`, `<span class="k">Merged PRs</span><span class="v">6</span>`,
+		`<svg class="spark"`, `aria-label="Merged PRs per day, last 30 days,`, `<dt>Merged PRs</dt><dd><span class="value-lg">6</span>`,
+		`<section class="card" id="cl-figures" aria-labelledby="cl-figures-h"><div class="card-head"><h2 id="cl-figures-h">What shipped</h2>`,
+		`<section class="card" aria-labelledby="cl-shipped">` + "\n" + `<div class="card-head"><h2 id="cl-shipped">Shipped by day</h2>`,
+		// a merged task's own cost: its row opens the run in Investigate
+		`<a href="/task?k=box-b%2FT-106">T-106</a><span class="trace-link"><a href="/task?k=box-b%2FT-106&amp;view=investigate">Investigate</a></span>`,
 		`<a href="/task?k=box-b%2FT-106">T-106</a>`, `<a href="https://github.com/example/demo-app/pull/16">#16</a>`,
 		`title on box-b`, `<a class="chip" aria-describedby="cl-goal" href="/changelog" aria-current="true">All goals</a>`,
 		`id="cl-0">Yesterday <span class="n">· 1 merged, $1.75</span></th>`, `<th scope="col">goal</th>`,
@@ -208,7 +226,7 @@ func TestObsChangelogFixture(t *testing.T) {
 	if !strings.Contains(body, `href="/changelog?goal=G-002&amp;theme=light"`) || !strings.Contains(body, `<input type="hidden" name="goal" value="G-002">`) {
 		t.Error("the theme switch and the filter form keep the goal")
 	}
-	if !strings.Contains(body, `<span class="k">Merged PRs</span><span class="v">3</span>`) || !strings.Contains(body, "at most 1 a day") {
+	if !strings.Contains(body, `<dt>Merged PRs</dt><dd><span class="value-lg">3</span>`) || !strings.Contains(body, "at most 1 a day") {
 		t.Error("the tile and its sparkline count the filtered goal")
 	}
 	body = insightPage(t, h, "/changelog?goal=G-404", "Changelog")
@@ -281,7 +299,7 @@ func TestObsQualityDeltasAgainstThePreviousRange(t *testing.T) {
 		t.Errorf("deltas: %+v", tl)
 	}
 	body := insightPage(t, h, "/quality", "Quality")
-	if !strings.Contains(body, `<span class="sub">up 100 pts vs the previous 30 days (1 merged PR)</span>`) || strings.Contains(body, "comparison unavailable.") {
+	if !strings.Contains(body, " · up 100 pts vs the previous 30 days (1 merged PR)</span>") || strings.Contains(body, "comparison unavailable.") {
 		t.Errorf("a measured change is neutral and states the previous sample:\n%s", body)
 	}
 	if !strings.Contains(body, "1 of 1 merged PRs · no recorded judge REJECT") {
