@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -56,6 +57,8 @@ const (
 	maestroKeep     = 7 * 24 * time.Hour
 	diskWarnPct     = 85
 	diskUsageMeta   = "disk_usage" // what the last clean saw, for `hivemill health`
+	cleanRunMeta    = "clean_runs" // per machine: when its clean last succeeded and its last error, for `hivemill health`
+	cleanStaleN     = 3            // intervals without a successful clean before health alerts
 	// the spec for a session machine is one command argument (128 KiB at most), so its lists are bounded
 	specTasks = 2000
 	specAttic = 200
@@ -225,6 +228,13 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 		}
 	}
 	r.cleanHere(ctx, spec, r.gateHere, rep, now)
+	if !dryRun && ctx.Err() == nil {
+		var lerr error
+		if len(rep.Errors) > 0 {
+			lerr = errors.New(rep.Errors[0])
+		}
+		r.recordCleanRun(r.Machine(), now, lerr)
+	}
 	for i := range rep.Tmp {
 		rep.Tmp[i].Machine = r.Machine()
 	}
@@ -2540,6 +2550,9 @@ func (r *Runner) cleanMachines(ctx context.Context, dryRun bool, ended []string,
 			home, err := r.remoteHomeOf(m)
 			if err != nil {
 				rep.Skipped = append(rep.Skipped, m+": "+err.Error())
+				if !dryRun && ctx.Err() == nil {
+					r.recordCleanRun(m, now, err)
+				}
 				continue
 			}
 			spec.Home = remoteBase(home)
@@ -2564,10 +2577,96 @@ func (r *Runner) cleanMachines(ctx context.Context, dryRun bool, ended []string,
 		got, err := r.askMachine(ctx, m, spec)
 		if err != nil {
 			rep.Skipped = append(rep.Skipped, m+": "+err.Error())
+			if !dryRun && ctx.Err() == nil {
+				r.recordCleanRun(m, now, err)
+			}
 			continue
+		}
+		if !dryRun {
+			var merr error
+			if len(got.Errors) > 0 {
+				merr = errors.New(got.Errors[0])
+			}
+			r.recordCleanRun(m, now, merr)
 		}
 		rep.merge(m, got)
 	}
+}
+
+// cleanRun is what the last cleans of one machine did.
+type cleanRun struct {
+	OK    int64  `json:"ok,omitempty"`  // unix time of the last success
+	Err   string `json:"err,omitempty"` // the error of the last try; empty after a success
+	At    int64  `json:"at"`            // unix time of the last try
+	Since int64  `json:"since"`         // unix time of the first try: a machine that never succeeded is stale from here
+}
+
+// recordCleanRun saves the outcome of a clean of one machine (err nil = it succeeded).
+func (r *Runner) recordCleanRun(machine string, now time.Time, err error) {
+	runs := map[string]cleanRun{}
+	_ = json.Unmarshal([]byte(r.Store.Meta(cleanRunMeta)), &runs)
+	known := append([]string{r.Machine(), machine}, r.otherMachines()...)
+	maps.DeleteFunc(runs, func(m string, _ cleanRun) bool { return !slices.Contains(known, m) }) // a machine that left starts afresh
+	c := runs[machine]
+	c.At = now.Unix()
+	if c.Since == 0 {
+		c.Since = c.At
+	}
+	if err == nil {
+		c.OK, c.Err = now.Unix(), ""
+	} else {
+		c.Err = firstLine(err.Error())
+	}
+	runs[machine] = c
+	if b, merr := json.Marshal(runs); merr == nil {
+		_ = r.Store.SetMeta(cleanRunMeta, string(b))
+	}
+}
+
+// cleanCheck is the health warning for machines whose clean has not succeeded for cleanStaleN intervals. A machine
+// that was never recorded counts from the first recorded try; none is checked while clean_every_min is off.
+func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
+	if v := strings.TrimSpace(r.Store.Cfg("clean_every_min")); v == "off" || v == "0" {
+		return nil
+	}
+	every := time.Duration(cfgInt(r.Store, "clean_every_min")) * time.Minute
+	if every <= 0 {
+		return nil
+	}
+	runs := map[string]cleanRun{}
+	if json.Unmarshal([]byte(r.Store.Meta(cleanRunMeta)), &runs) != nil {
+		return nil
+	}
+	known := append([]string{r.Machine()}, r.otherMachines()...) // a machine that left session_machines is forgotten
+	names := make([]string, 0, len(runs))
+	for m := range runs {
+		if slices.Contains(known, m) {
+			names = append(names, m)
+		}
+	}
+	slices.Sort(names)
+	var stale, lines []string
+	for _, m := range names {
+		c := runs[m]
+		ref := c.OK
+		if ref == 0 {
+			ref = c.Since
+		}
+		if ref == 0 || now.Sub(time.Unix(ref, 0)) <= cleanStaleN*every {
+			continue
+		}
+		last := "never succeeded"
+		if c.OK > 0 {
+			last = "last success " + time.Unix(c.OK, 0).UTC().Format("2006-01-02 15:04") + " UTC"
+		}
+		stale = append(stale, m)
+		lines = append(lines, fmt.Sprintf("  %s: %s; last error: %s", m, last, or(c.Err, "none recorded")))
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return &OwnerAlert{Kind: "hivemill-clean", Ref: fmt.Sprintf("clean has not succeeded for %d intervals on %s", cleanStaleN, strings.Join(stale, ", ")),
+		Text: fmt.Sprintf("clean has not succeeded for %d x clean_every_min (%s):\n%s", cleanStaleN, every, strings.Join(lines, "\n"))}
 }
 
 // newest keeps the last specTasks entries.
