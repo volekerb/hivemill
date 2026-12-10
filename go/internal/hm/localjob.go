@@ -63,6 +63,13 @@ type ciJob struct {
 	// Seen: what the last scheduling look found of a started job: "" (running), jobDone or jobUnknown. health reads it
 	// instead of asking the job's machine.
 	Seen string `json:",omitempty"`
+	// Float: the job is not pinned to a machine (its run is not on a clone-mode machine). While it has not started, each
+	// scheduling look places it: on a session machine that shares the checkout path, else here (placeCIJob).
+	Float bool `json:",omitempty"`
+	// Prefer: the run's own machine, tried first
+	Prefer string `json:",omitempty"`
+	// Avoid: shared machines that lost this job; it is not placed on them again
+	Avoid []string `json:",omitempty"`
 }
 
 const (
@@ -222,6 +229,9 @@ func (r *Runner) startCIJob(j *ciJob) error {
 		return fmt.Errorf("gate_cmd: "+format, a...)
 	}
 	r.removeCICheckout(j) // what an earlier attempt left
+	if j.Float && j.Machine != "" {
+		_ = os.MkdirAll(filepath.Join(r.Env.StateDir(), "gate"), 0o700)
+	}
 	if j.Machine == "" {
 		parent := filepath.Join(r.Env.StateDir(), "gate")
 		_ = os.MkdirAll(parent, 0o700)
@@ -545,10 +555,17 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 				unknown(j, err)
 				continue
 			}
-			if j.Restarts > 0 {
+			lostShared := j.Float && j.Machine != "" && len(j.Avoid) < 3 // a shared machine lost it: another place may not
+			if j.Restarts > 0 && !lostShared {
 				j.Failed = "the local gate job ended twice without a result"
 			} else {
-				j.Restarts, j.Started, j.PID = 1, time.Time{}, 0
+				if lostShared {
+					j.Avoid = append(j.Avoid, j.Machine)
+					j.setPlace("")
+				} else {
+					j.Restarts = 1
+				}
+				j.Started, j.PID = time.Time{}, 0
 				if j.Main == "" { // a main job stays behind the judged runs until it ages
 					j.Rank = -1
 				}
@@ -562,7 +579,11 @@ func (r *Runner) scheduleCIJobs() map[string]error {
 		}
 	}
 	r.sortQueuedCIJobs(queued)
+	usable := r.sharedProbe()
 	for _, j := range queued {
+		if j.Float && j.Started.IsZero() && !j.StartLost && !j.StartFailed && j.Failed == "" {
+			r.placeCIJob(j, running, down, usable)
+		}
 		if err := down[j.Machine]; err != nil {
 			errs[j.key()] = err
 			if !j.StartFailed { // its own reason stays until a request reads it
@@ -1002,6 +1023,8 @@ func (r *Runner) newCIJob(run *Run, head, cmd string, limit time.Duration, logdi
 		j.Machine, j.RemoteHome = run.Machine, run.RemoteHome
 		j.Checkout = path.Join(remoteBase(j.RemoteHome), "gate", j.key())
 		j.RDir = j.Checkout + ".job"
+	} else {
+		j.Float, j.Prefer = true, run.Machine
 	}
 	j.Dir = filepath.Join(logdir, "localci-"+fmt.Sprintf("%.12s", head))
 	since := ""
@@ -1214,4 +1237,80 @@ func (r *Runner) adoptFinished(j *ciJob) {
 
 func (r *Runner) noteLocalCI(run *Run) {
 	_ = r.Log.Emit("ci_gate.gate_cmd", run, Event{Data: map[string]any{"head": run.LocalCI.Head, "exit": run.LocalCI.RC}})
+}
+
+// setPlace puts the job on a session machine that shares this machine's files ("" = this machine). The checkout is at
+// the same path on both, so the job's files are too.
+func (j *ciJob) setPlace(machine string, stateDir ...string) {
+	j.Machine, j.RemoteHome, j.Checkout, j.RDir = machine, "", "", ""
+	if machine != "" && len(stateDir) > 0 {
+		j.Checkout = filepath.Join(stateDir[0], "gate", j.key())
+		j.RDir = j.Checkout + ".job"
+	}
+}
+
+// sharedProbe answers, once per scheduling look for each machine and clone, whether a session machine can run a job
+// of that clone: it answers ssh and sees the clone at the same path.
+func (r *Runner) sharedProbe() func(machine, clone string) bool {
+	seen := map[string]bool{}
+	return func(machine, clone string) bool {
+		k := machine + "\x00" + clone
+		if ok, done := seen[k]; done {
+			return ok
+		}
+		_, err := r.rshOK(machine, "", 10*time.Second, "test -e "+shlex.Quote(clone))
+		seen[k] = err == nil
+		return err == nil
+	}
+}
+
+// sharedMachines are the session machines that share the coordinator's files, those tried for gate jobs.
+func (r *Runner) sharedMachines() []string {
+	var out []string
+	for _, m := range r.otherMachines() {
+		if !r.cloneMode(m) && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// placeCIJob chooses the machine of a job that has not started: the run's own machine if it shares the checkout and has
+// a free slot, else the shared session machine with the most free slots, else this machine; when every slot is full
+// it stays with a shared machine (the first look with a free slot moves it). Slots are counted per machine.
+func (r *Runner) placeCIJob(j *ciJob, running map[string][]string, down map[string]error, usable func(string, string) bool) {
+	shared := r.sharedMachines()
+	if len(shared) == 0 {
+		if j.Machine != "" {
+			j.setPlace("")
+			_ = r.saveCIJob(j)
+		}
+		return
+	}
+	free := func(m string) int { return r.localCIJobs(m) - len(running[m]) }
+	var cands []string
+	for _, m := range shared {
+		if down[m] == nil && !slices.Contains(j.Avoid, m) && usable(m, j.Clone) {
+			cands = append(cands, m)
+		}
+	}
+	pick, best, own := "", 0, false
+	for _, m := range cands {
+		if f := free(m); f > 0 && !own && (m == j.Prefer || f > best) {
+			pick, best, own = m, f, m == j.Prefer
+		}
+	}
+	if pick == "" && free("") <= 0 && len(cands) > 0 {
+		pick = cands[0] // everything is full: queue behind a shared machine
+		for _, m := range cands {
+			if free(m) > free(pick) {
+				pick = m
+			}
+		}
+	}
+	if pick == j.Machine && (pick == "" || j.Checkout != "") {
+		return
+	}
+	j.setPlace(pick, r.Env.StateDir())
+	_ = r.saveCIJob(j)
 }

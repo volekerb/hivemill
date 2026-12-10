@@ -142,7 +142,7 @@ func (r *Runner) queueMainCI(m *mainCI) {
 	}
 	now := time.Now()
 	j := &ciJob{Task: "main-" + m.Project, Main: m.Project, Head: head, Clone: m.Repo, Cmd: cmd, LimitS: int(limit / time.Second),
-		Queued: now, Rank: 1, Order: now}
+		Queued: now, Rank: 1, Order: now, Float: true}
 	j.Dir = filepath.Join(r.mainCIDir(), m.Project, fmt.Sprintf("%.12s", head))
 	queued := false
 	for _, x := range r.ciJobs() {
