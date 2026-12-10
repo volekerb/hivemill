@@ -254,3 +254,76 @@ func TestSpecProofRuleFilingOnly(t *testing.T) {
 		t.Fatal("a retried task is not ready")
 	}
 }
+
+// The criteria that ended three of six tasks of one factory on the owner (2026-12-10) are refused at filing, and
+// the refusal names the automated proof to write instead. T-0175 and T-0193 are their filed text; T-0090's criteria 5
+// and 6 were rewritten as cmd: proofs, so they are rebuilt from the wording its judge quoted.
+func TestSpecGateRefusesUnprovableManualCriteria(t *testing.T) {
+	auto := "1. builds - cmd:true => exit 0\n2. tests - cmd:true => exit 0\n3. lints - cmd:true => exit 0\n"
+	for _, c := range []struct{ name, crit, want, proof string }{
+		{"T-0175 criterion 6: independent review of one head",
+			"manual: the PR body shows the profile with stories at 320, 390, 768 and 1280 px in light and dark, signed in " +
+				"and signed out, next to the approved prototype creator profile screen, captured by root on the final head " +
+				"(T-0115); equivalent evidence (boss, 2026-12-10): the captures and the prototype reference may stay out of " +
+				"GitHub uploads when the PR body or a PR comment names the head, names each capture and each prototype " +
+				"reference by file name and SHA-256, and links an independent reviewer comparison of each capture against " +
+				"its prototype reference",
+			"a review tied to one head", "flow:"},
+		{"T-0193 criterion 4: owner confirms a release build",
+			"manual: the Release build and tests pass on main; needs Xcode on a darwin machine, which the gate host may " +
+				"not have; the owner confirms the recorded run",
+			"an owner confirmation", "cmd:<the build or test command> => exit 0"},
+		{"T-0090 criterion 5: screens next to the design packet",
+			"manual: My stories, the editor and the preview at 390 and 1280 px, light and dark, next to the matching " +
+				"packet screens, with every deviation named",
+			"a manual capture", "flow:"},
+		{"T-0090 criterion 6: states the PR body shows",
+			"manual: the PR body shows the loading, empty, autosave, error-with-retry, offline, stale-conflict, " +
+				"changes-requested, published, withdrawn and removed states",
+			"a manual capture", "flow:"},
+		{"no prefix text: screenshots by hand", "manual: screenshots of the settings page in light and dark",
+			"a manual capture", "test:"},
+	} {
+		acc := auto + "4. " + c.crit
+		probs := strings.Join(SizeProblems("spec", acc, func(k string) string { return Defaults[k] }), "\n")
+		for _, want := range []string{"criterion 4: manual: asks for " + c.want, c.proof, "manual: [owner-checked at merge] <why>"} {
+			if !strings.Contains(probs, want) {
+				t.Errorf("%s: %q, want %q", c.name, probs, want)
+			}
+		}
+		if got := len(UnprovableManualProblems(Criteria(acc))); got != 1 {
+			t.Errorf("%s: %d refusals, want one", c.name, got)
+		}
+		off := SizeProblems("spec", acc, func(k string) string {
+			if k == "spec_manual_rule" {
+				return "off"
+			}
+			return Defaults[k]
+		})
+		if len(off) != 0 {
+			t.Errorf("%s: refused with spec_manual_rule off: %q", c.name, off)
+		}
+	}
+}
+
+// A criterion the filer keeps for the owner at merge on purpose still files, and ordinary criteria never trip the rule.
+func TestSpecGateKeepsDeliberateOwnerChecks(t *testing.T) {
+	for _, c := range []struct{ name, crit string }{
+		{"marked owner-checked at merge",
+			"manual: [owner-checked at merge] the owner confirms the Release build on main; needs Xcode the gate host lacks"},
+		{"marked, any case", "manual: [Owner-Checked at merge] screenshots at 390 px next to the design packet"},
+		{"external handoff released on its head", "manual: [external] the reviewer ran QA on the final head"},
+		{"screenshot words inside an automated proof",
+			`cmd: bash -c 'git ls-files docs/screens/t-0090 | grep -c -E "editor-(390|1280)-(light|dark)\.png" | grep -q -x 8' => exit 0`},
+		{"HEAD inside an automated proof", "cmd: git diff --quiet origin/main...HEAD -- apps/web => exit 0"},
+		{"a visual check written as a flow", "visual parity with the packet - flow: discover-profile-parity"},
+		{"a plain manual judgment", "manual: the Dutch copy reads naturally"},
+		{"headline, header and heading are no head", "manual: the headline, header and heading read well after a review"},
+		{"the owner looks", "manual: the owner looks"},
+	} {
+		acc := "1. builds - cmd:true => exit 0\n2. tests - cmd:true => exit 0\n3. " + c.crit
+		if probs := SizeProblems("spec", acc, func(k string) string { return Defaults[k] }); len(probs) != 0 {
+			t.Errorf("%s: refused: %q", c.name, probs)
+		}
+	}
+}

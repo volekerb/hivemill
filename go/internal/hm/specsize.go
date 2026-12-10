@@ -48,6 +48,63 @@ func SizeProblems(spec, acceptance string, cfg func(string) string) []string {
 				"over spec_manual_rule (manual: criteria must not outnumber automatic ones): split it into smaller tasks, "+
 				"or turn manual checks into cmd:/test:/flow: proofs", manual, auto))
 		}
+		probs = append(probs, UnprovableManualProblems(crit)...)
+	}
+	return probs
+}
+
+// OwnerCheckedMarker starts a manual: proof the filer keeps for the owner to check at merge on purpose
+// (manual: [owner-checked at merge] why); UnprovableManualProblems lets it through.
+const OwnerCheckedMarker = "[owner-checked at merge]"
+
+var (
+	// a head a review is bound to ("the final head"); headline, header and heading are no head
+	unprovHeadRe   = regexp.MustCompile(`\bhead\b`)
+	unprovReviewRe = regexp.MustCompile(`\b(?:review\w*|visual\w*|compar\w*|parity|qa|screenshots?|captur\w*)\b`)
+	// the owner confirms, approves, signs off or verifies something, or something is confirmed by the owner
+	unprovOwnerRe = regexp.MustCompile(`\bowner(?:'s)?\b[^.;]{0,40}?\b(?:confirm\w*|approv\w*|signs? off|sign-off|verif\w*)` +
+		`|\b(?:confirm\w*|approv\w*|signed off|verified)\b[^.;]{0,30}?\bby the owner\b`)
+	// a capture made by hand: screenshots, recordings, screens at a width, screens next to a design reference, or
+	// states the PR body shows
+	unprovCaptureRe = regexp.MustCompile(`\b(?:screenshots?|screen ?shots?|screen recordings?|recordings?|captures?|captured|capturing)\b` +
+		`|\b\d{3,4} ?px\b|\bnext to (?:the |its |each )?(?:matching |approved )?(?:packet|prototype|design|reference)` +
+		`|\bside by side\b|\bpr (?:body|comment) (?:shows|lists|links)\b`)
+)
+
+// UnprovableManualProblems refuses, at filing, each manual: criterion that asks for something no worker can prove: an
+// independent or visual review bound to one head (stale on every new head), an owner confirmation, or a manual
+// capture. The refusal names the automated proof to write instead. A criterion the filer marks
+// `manual: [owner-checked at merge] ...` on purpose passes, and so does an `[external]` handoff, which an outside
+// reviewer releases on the exact head (hivemill run handoff). cmd:, test: and flow: criteria are proofs and pass.
+func UnprovableManualProblems(crit []Criterion) []string {
+	var probs []string
+	for _, c := range crit {
+		if c.Kind != "manual" {
+			continue
+		}
+		proof := strings.ToLower(strings.TrimSpace(c.Proof))
+		if strings.HasPrefix(proof, "[owner-checked") || externalCriterion(c) {
+			continue
+		}
+		text := strings.ToLower(c.Text)
+		var what, instead string
+		switch {
+		case unprovHeadRe.MatchString(text) && unprovReviewRe.MatchString(text):
+			what = "a review tied to one head, which goes stale on every new head"
+			instead = "write it as flow:<flow that drives each screen and compares it with its reference> or " +
+				"test:<snapshot or parity test>, which the gate reruns on every head"
+		case unprovOwnerRe.MatchString(text):
+			what = "an owner confirmation"
+			instead = "write what the owner would confirm as cmd:<the build or test command> => exit 0 or test:<test name>"
+		case unprovCaptureRe.MatchString(text):
+			what = "a manual capture"
+			instead = "write it as flow:<flow that captures the screens> or test:<snapshot test>, or check committed " +
+				"captures with cmd:<command> => exit 0"
+		default:
+			continue
+		}
+		probs = append(probs, fmt.Sprintf("criterion %d: manual: asks for %s, which no worker can prove: %s; "+
+			"only if the owner checks it at merge on purpose, write manual: %s <why>", c.ID, what, instead, OwnerCheckedMarker))
 	}
 	return probs
 }

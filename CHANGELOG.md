@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- Filing refuses manual criteria no worker can prove (a review tied to one head, an owner confirmation, a manual capture) and names the flow:, test: or cmd: proof to use; [owner-checked at merge] marks a deliberate exception. The planner prompt writes visual checks as flow: or test: proofs.
 - A coder's not-run note that quotes a criterion's own proof, such as one the session guard denies it, no longer holds the run when the gate reran that proof green on the same head.
 - After the runner refreshes a judged run itself, it re-runs the project's required checks on the refreshed head (only when that head merely merges the base in) instead of holding the run for the owner over missing records; a failing re-run still holds.
 - A judge that gives no valid verdict (malformed output twice in one session) is replaced by a fresh judge on the same head once, without a REJECT round; only a second invalid verdict at that head fails the task. Before, one malformed judge output failed work whose gate and CI had passed.
