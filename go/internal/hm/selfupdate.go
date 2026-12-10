@@ -2,7 +2,8 @@ package hm
 
 // `hivemill update [--check]` (G-094 step 1): build the newest main commit whose main CI passed in a scratch worktree
 // and install it next to the build it replaces. `hivemill update --rollback` and the daemon's start check (step 3) put
-// the previous build back when the new one does not come back healthy. Restart and the automatic trigger are later steps.
+// the previous build back when the new one does not come back healthy. The daemon runs it by itself every
+// update_every_min (step 4, AutoUpdate) and restarts on the new build (step 2).
 
 import (
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -66,25 +68,11 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	home := r.Env.Home
 	state := r.Env.StateDir()
 
-	// (1) fetch origin main: the remote-tracking ref only, never the home checkout or its working tree
-	if rc, _, errs := r.Tools.Git(home, "fetch", "origin", "main"); rc != 0 {
-		return suStep("fetch", fmt.Errorf("git fetch origin main: exit %d: %s", rc, firstLine(errs)))
-	}
-	rc, url, errs := r.Tools.Git(home, "remote", "get-url", "origin")
-	if rc != 0 {
-		return suStep("fetch", fmt.Errorf("no origin remote: %s", firstLine(errs)))
-	}
-	slug := suSlug(strings.TrimSpace(url))
-	if slug == "" {
-		return suStep("fetch", fmt.Errorf("origin %q is not a GitHub repository", firstLine(url)))
-	}
-
-	// (2) the newest main commit whose main CI run passed
-	target, err := r.suPick(home, slug)
+	// (1) fetch origin main, (2) the newest main commit whose main CI run passed
+	target, installed, err := r.suResolve(bin)
 	if err != nil {
-		return suStep("pick", err)
+		return err
 	}
-	installed := r.suInstalled(state, bin)
 	old, err := readBuildRecord(state)
 	if err != nil && !os.IsNotExist(err) { // a corrupt record would lose its bad-commit list
 		return suStep("pick", fmt.Errorf("%v: fix or remove it first", err))
@@ -269,6 +257,27 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	release()
 	r.updateMachines(state, bin, target, out)
 	return nil
+}
+
+// suResolve fetches origin main (the remote-tracking ref only, never the home checkout or its working tree) and returns
+// the newest main commit whose main CI run passed and the installed commit ("" = unknown).
+func (r *Runner) suResolve(bin string) (target, installed string, err error) {
+	home := r.Env.Home
+	if rc, _, errs := r.Tools.Git(home, "fetch", "origin", "main"); rc != 0 {
+		return "", "", suStep("fetch", fmt.Errorf("git fetch origin main: exit %d: %s", rc, firstLine(errs)))
+	}
+	rc, url, errs := r.Tools.Git(home, "remote", "get-url", "origin")
+	if rc != 0 {
+		return "", "", suStep("fetch", fmt.Errorf("no origin remote: %s", firstLine(errs)))
+	}
+	slug := suSlug(strings.TrimSpace(url))
+	if slug == "" {
+		return "", "", suStep("fetch", fmt.Errorf("origin %q is not a GitHub repository", firstLine(url)))
+	}
+	if target, err = r.suPick(home, slug); err != nil {
+		return "", "", suStep("pick", err)
+	}
+	return target, r.suInstalled(r.Env.StateDir(), bin), nil
 }
 
 func short(s string) string {
@@ -669,4 +678,135 @@ func (r *Runner) UpdatePassed(installed string) error {
 func (r *Runner) UpdateReplaced(installed string) bool {
 	rec, err := readBuildRecord(r.Env.StateDir())
 	return err == nil && rec.Installed != installed
+}
+
+// autoUpdateState is the daemon's update trigger (G-094 step 4): when it last tried, and the run in flight.
+type autoUpdateState struct {
+	mu   sync.Mutex
+	last time.Time      // the last attempt started (zero = none yet)
+	busy bool           // an attempt runs in this process
+	wg   sync.WaitGroup // the attempt in flight; the daemon waits for it before it exits
+}
+
+// Test seams: the daemon's update check (target, installed) and the install it runs when main is ahead.
+var (
+	suAutoResolve = func(r *Runner, o SelfUpdateOpts) (target, installed string, err error) {
+		bin, _ := r.suPaths(o)
+		return r.suResolve(bin)
+	}
+	suAutoInstall = func(r *Runner, o SelfUpdateOpts) error { return r.SelfUpdate(o) }
+)
+
+// suAutoFailed is the file naming the commit whose automatic update failed: it is not tried again.
+func suAutoFailed(state string) string { return filepath.Join(state, "update-failed") }
+
+// suAutoEvery is update_every_min; 0, off or unreadable = the daemon never updates by itself.
+func (r *Runner) suAutoEvery() time.Duration {
+	if r.Store == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(r.Store.Cfg("update_every_min")))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Minute
+}
+
+// suHivemillHome reports whether the factory home is a checkout of the hivemill repository: the only home an update
+// can build from.
+func (r *Runner) suHivemillHome() bool {
+	for _, p := range []string{".git", filepath.Join("go", "cmd", "hivemill"), filepath.Join("go", "cmd", "worker-guard")} {
+		if _, err := os.Stat(filepath.Join(r.Env.Home, p)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// AutoUpdate is the daemon's update trigger, called after each pass: at most once per update_every_min it starts one
+// update in its own goroutine, never with drain on, never while a new build has not proven itself (its rollback may
+// still come) and never beside another update. It reports whether it started one. The restart is the daemon's (step 2).
+func (r *Runner) AutoUpdate(now time.Time) bool {
+	every := r.suAutoEvery()
+	if every == 0 || r.Draining() || !r.suHivemillHome() {
+		return false
+	}
+	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
+		return false
+	}
+	a := &r.autoUpdate
+	a.mu.Lock()
+	if a.busy || (!a.last.IsZero() && now.Sub(a.last) < every) {
+		a.mu.Unlock()
+		return false
+	}
+	a.busy, a.last = true, now
+	a.wg.Add(1)
+	a.mu.Unlock()
+	go func() {
+		defer a.wg.Done()
+		defer func() { a.mu.Lock(); a.busy = false; a.mu.Unlock() }()
+		r.autoUpdateOnce()
+	}()
+	return true
+}
+
+// AutoUpdateWait waits for the update AutoUpdate started, if one runs.
+func (r *Runner) AutoUpdateWait() { r.autoUpdate.wg.Wait() }
+
+// autoUpdateOnce is one attempt under state/hivemill/auto-update.lock (never two at once, across processes too). It
+// logs update.check with installed, target and result.
+func (r *Runner) autoUpdateOnce() {
+	state := r.Env.StateDir()
+	emit := func(installed, target, result string) {
+		_ = r.Log.Emit("update.check", nil, Event{Data: map[string]any{"installed": short(installed), "target": short(target), "result": result}})
+	}
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		emit("", "", "error: "+err.Error())
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(state, "auto-update.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		emit("", "", "error: "+err.Error())
+		return
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		emit("", "", "busy: another update runs")
+		return
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	o := SelfUpdateOpts{}
+	target, installed, err := suAutoResolve(r, o)
+	if err != nil {
+		emit(installed, target, "error: "+err.Error())
+		return
+	}
+	if target == "" || installed == target {
+		emit(installed, target, "up to date")
+		return
+	}
+	if installed != "" {
+		if rc, _, _ := r.Tools.Git(r.Env.Home, "merge-base", "--is-ancestor", target, installed); rc == 0 {
+			emit(installed, target, "up to date")
+			return
+		}
+	}
+	if b, err := os.ReadFile(suAutoFailed(state)); err == nil && strings.TrimSpace(string(b)) == target {
+		emit(installed, target, "skipped: failed before")
+		return
+	}
+	if rec, err := readBuildRecord(state); err == nil && rec.isBad(target) {
+		emit(installed, target, "skipped: marked bad")
+		return
+	}
+	if err := suAutoInstall(r, o); err != nil {
+		// the install alerted the owner once (a build or smoke failure); this commit is not tried again
+		_ = writeFile(suAutoFailed(state), target+"\n", 0o644)
+		emit(installed, target, "failed: "+err.Error())
+		r.printf("update: %v\n", err)
+		return
+	}
+	_ = os.Remove(suAutoFailed(state))
+	emit(installed, target, "installed")
 }
