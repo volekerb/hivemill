@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- A judge that gives no valid verdict (malformed output twice in one session) is replaced by a fresh judge on the same head once, without a REJECT round; only a second invalid verdict at that head fails the task. Before, one malformed judge output failed work whose gate and CI had passed.
 - An owner or boss approval of a held run now carries over a refresh that only merged main when main also changed a file the PR touches: the own-diff compare ignores blob ids and hunk positions, which only name main's side, and still keeps every added, removed and context line. Before, such refreshes asked again each time until the refresh limit handed the PR to the owner.
 - Keep a refreshed run's merge slot while it repeats required checks, CI and review; prioritize those CI jobs and make other merges wait, preventing new base commits from repeatedly invalidating the same work. Held, ended and expired slots still release.
 - Required-check retries explain the full gate handoff: current-head review findings and acceptance evidence must be written before stopping, so successful manual builds do not leave a completed worker waiting outside the gate.
