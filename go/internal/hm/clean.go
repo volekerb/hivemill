@@ -971,14 +971,21 @@ func hexPair(name string) bool {
 
 // goCacheTrim removes the entries of a build cache of size bytes older than goCacheTrimKeep, oldest first, until the
 // cache is at or under target. It returns the bytes freed (a dry run only counts them) and the first remove error.
-func goCacheTrim(dir string, size, target int64, now time.Time, dry bool) (freed int64, err error) {
+func goCacheTrim(ctx context.Context, dir string, size, target int64, now time.Time, dry bool) (freed int64, err error) {
 	ents := goCacheEntries(dir)
 	slices.SortFunc(ents, func(a, b goCacheEntry) int { return a.mod.Compare(b.mod) })
 	for _, e := range ents {
 		if size-freed <= target || now.Sub(e.mod) < goCacheTrimKeep {
 			break
 		}
+		if ctx.Err() != nil {
+			break
+		}
 		if !dry {
+			// a build may have used the entry since the listing
+			if fi, statErr := os.Lstat(e.path); statErr != nil || now.Sub(fi.ModTime()) < goCacheTrimKeep {
+				continue
+			}
 			if rmErr := os.Remove(e.path); rmErr != nil {
 				if !errors.Is(rmErr, fs.ErrNotExist) && err == nil {
 					err = rmErr
@@ -1019,7 +1026,7 @@ func (r *Runner) cleanGoCaches(ctx context.Context, spec MachineSpec, gate func(
 			over = before > limit
 		}
 		if !idle && over {
-			freed, err := goCacheTrim(dir, before, limit*8/10, now, rep.DryRun)
+			freed, err := goCacheTrim(ctx, dir, before, limit*8/10, now, rep.DryRun)
 			if err != nil {
 				rep.Errors = append(rep.Errors, "trim of "+dir+": "+err.Error())
 			}
