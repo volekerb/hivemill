@@ -27,7 +27,7 @@ func TestTaskHistoryLatestActivityBeforeQueuedPagination(t *testing.T) {
 	}
 	writeEvents(t, r.Log.Path, ev(now.Add(-time.Minute).Format(time.RFC3339), "pr.merged", "T-6", "G-1", "www", "", "", nil))
 	_, body, _ := workGet(t, r, "/tasks", now)
-	for _, want := range []string{`>Latest activity <span`, `href="/task?k=box-a%2FT-6#steps">Prompts &amp; actions`, `href="/task?k=box-a%2FT-5#steps">Prompts &amp; actions`, "Not started", "50 of 67 tasks shown.", `aria-sort="descending"><a href="/tasks?dir=asc&amp;sort=updated">Updated`} {
+	for _, want := range []string{`>Latest activity <span`, `href="/task?k=box-a%2FT-6&amp;view=history#steps">Prompts &amp; actions`, `href="/task?k=box-a%2FT-5&amp;view=history#steps">Prompts &amp; actions`, "Not started", "50 of 67 tasks shown.", `aria-sort="descending"><a href="/tasks?dir=asc&amp;sort=updated">Updated`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("default task history lacks %q", want)
 		}
@@ -63,7 +63,7 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 	}
 	for _, path := range []string{"/tasks", "/goal?g=G-1", "/"} {
 		body := get(path)
-		if !strings.Contains(body, `href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a>`) {
+		if !strings.Contains(body, `href="/task?k=box-a%2FT-4&amp;view=history#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("%s lacks explicit run history link", path)
 		}
 		if !strings.Contains(body, `href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) {
@@ -98,14 +98,14 @@ func TestTaskHistoryHomeWorkingHeldAndQuestionLinks(t *testing.T) {
 	writeEvents(t, srv.r.Log.Path, ev(time.Now().UTC().Format(time.RFC3339), "session.started", "T-0002", "G-001", "www", "sid-judge", "judge", nil))
 	working := machinesGet(t, srv, "/?tab=activity")
 	for _, id := range []string{"T-0001", "T-0002"} {
-		if !strings.Contains(working, `href="/task?k=box-a%2F`+id+`#steps">Prompts &amp; actions</a>`) {
+		if !strings.Contains(working, `href="/task?k=box-a%2F`+id+`&amp;view=history#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("live %s lacks history link", id)
 		}
 	}
 	r, now := workRunner(t)
 	_, home, _ := workGet(t, r, "/", now)
 	for _, id := range []string{"T-1", "T-4"} {
-		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`#steps">Prompts &amp; actions</a>`) {
+		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`&amp;view=history#steps">Prompts &amp; actions</a>`) {
 			t.Errorf("question/held %s lacks history link", id)
 		}
 		if !strings.Contains(home, `href="/task?k=box-a%2F`+id+`&amp;view=investigate">Investigate</a>`) {

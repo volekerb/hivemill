@@ -18,7 +18,7 @@
 {{with .TemplateErr}}<p class="flash bad" role="alert"><i class="dot"></i>{{.}}</p>{{end}}
 <nav class="toc" aria-label="Parts of the guard"><span>Jump to</span><a href="#g-modes">Permission mode</a><a href="#g-add">Add a deny rule</a><a href="#g-deny">Deny rules</a><a href="#g-allow">Allow rules</a><a href="#g-guard">Worker guard</a><a href="#g-stops">Usage stops</a></nav>
 
-<section aria-labelledby="g-modes">
+<section class="card" aria-labelledby="g-modes">
 <h2 id="g-modes">Permission mode per role</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Permission mode per role"><table class="fit">
 <tr><th scope="col">Role</th><th scope="col">Template</th><th scope="col">--permission-mode</th><th scope="col">defaultMode in settings</th></tr>
@@ -40,7 +40,7 @@
 <p class="note">Added rules live in <code>{{.OverlayPath}}</code> (mode 0600) on the factory's machine and are merged into every role's settings as extra deny entries. The page cannot remove one: to drop a rule added here, edit that file on the factory's machine.</p>
 </section>
 
-<section aria-labelledby="g-deny">
+<section class="card" aria-labelledby="g-deny">
 <h2 id="g-deny">Deny rules <span class="chip">{{.DenyN}}</span></h2>
 <p class="note">From the role templates in <code>roles/hivemill</code>, plus the {{len .Overlay}} added here. Paths show as <code>&lt;live home&gt;</code>, <code>~</code> and <code>~/.config</code>.</p>
 {{range .Deny}}<details class="att" id="deny-{{.ID}}"><summary><b>{{.Name}}</b> <span>{{len .Rules}} {{if eq (len .Rules) 1}}rule{{else}}rules{{end}}</span> <span class="muted">{{.Why}}</span></summary>
@@ -52,7 +52,7 @@
 {{else}}<p class="empty">No deny rule could be read. Check that the role templates are in <code>roles/hivemill</code>.</p>{{end}}
 </section>
 
-<section aria-labelledby="g-allow">
+<section class="card" aria-labelledby="g-allow">
 <h2 id="g-allow">Allow rules <span class="chip">{{.AllowN}}</span></h2>
 <p class="note">Read-only. An allow rule lets a command run without a prompt; a deny rule above still wins.</p>
 {{range .Allow}}<details class="att" id="allow-{{.ID}}"><summary><b>{{.Name}}</b> <span>{{len .Rules}} {{if eq (len .Rules) 1}}rule{{else}}rules{{end}}</span> <span class="muted">{{.Why}}</span></summary>
@@ -100,7 +100,7 @@
 {{define "set-keys"}}{{$signed := .Signed}}{{$csrf := .CSRF}}{{with .Keys}}
 <p class="note">The secrets the factory uses, by name. A value is never shown here, not even in part, and is never logged: the audit records the name only.</p>
 {{if not $signed}}<p class="empty">Sign in to see which secrets are set: run <code>hivemill console login</code> on the factory's machine.</p>{{else}}
-<section aria-labelledby="k-factory">
+<section class="card" aria-labelledby="k-factory">
 <h2 id="k-factory">Used by the factory</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Secrets the factory uses"><table class="fit">
 <tr><th scope="col">Secret</th><th scope="col">Used for</th><th scope="col">State</th><th scope="col">Source</th><th scope="col">Changed</th></tr>
@@ -151,7 +151,7 @@
 <p class="note">{{.Delivery}}</p>
 </section>
 
-<section aria-labelledby="n-ev">
+<section class="card" aria-labelledby="n-ev">
 <h2 id="n-ev">Events that alert</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Events that alert"><table class="fit">
 <tr><th scope="col">Alert</th><th scope="col">When</th></tr>
@@ -173,7 +173,7 @@
 </div>
 </section>
 
-<section aria-labelledby="n-int2">
+<section class="card" aria-labelledby="n-int2">
 <h2 id="n-int2">Integrations</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Integrations"><table class="fit">
 <tr><th scope="col">Integration</th><th scope="col">State</th><th scope="col">Detail</th></tr>

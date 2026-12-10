@@ -30,7 +30,7 @@
       <div class="meter"><span class="k">{{.Label}}</span>{{if eq .Kind "meter"}}<meter min="0" max="{{.Max}}" value="{{.Value}}"{{if .Low}} low="{{.Low}}" high="{{.High}}" optimum="{{.Optimum}}"{{end}} aria-label="{{.Aria}}"></meter>{{else if eq .Kind "bar"}}<progress max="{{.Max}}" value="{{.Value}}" aria-label="{{.Aria}}"></progress>{{else}}<span class="nobar"></span>{{end}}<span class="val">{{.Text}}{{if .Word}} · <b class="{{.Tone}}">{{.Word}}</b>{{end}}</span><span class="sub">{{.Sub}}</span></div>{{end}}
     </div>
     <p class="k runs-h">Running here</p>
-    {{if .Running}}<ul class="runs">{{range .Running}}<li>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else}}<code>{{.Task}}</code>{{end}}</li>{{end}}</ul>{{else}}<p class="muted none">No session runs here now.</p>{{end}}
+    {{if .Running}}<ul class="runs">{{range .Running}}<li>{{if .Href}}<a href="{{.Href}}">{{.Task}}</a>{{else}}<code>{{.Task}}</code>{{end}}{{if .InvestigateHref}} <a href="{{.InvestigateHref}}" aria-label="Investigate {{.Task}}">Investigate</a>{{end}}</li>{{end}}</ul>{{else}}<p class="muted none">No session runs here now.</p>{{end}}
   </div>
 </section>
 {{end}}</div>
@@ -46,7 +46,7 @@
   {{if .Agents.Rows}}<div class="scroll" tabindex="0" role="region" aria-label="Agents"><table>
     <thead><tr>{{range .Agents.Heads}}<th scope="col"{{if .Num}} class="num"{{end}}{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sort" href="{{.Href}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</th>{{end}}</tr></thead>
     <tbody>{{range .Agents.Rows}}
-      <tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<code>{{.Name}}</code>{{end}}</td><td>{{.Role}}</td><td><code>{{.Model}}</code></td><td>{{.Machine}}</td><td><span class="chip{{if .Tone}} {{.Tone}}{{end}}">{{.State}}</span></td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}</td></tr>{{end}}
+      <tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<code>{{.Name}}</code>{{end}}</td><td>{{.Role}}</td><td><code>{{.Model}}</code></td><td>{{.Machine}}</td><td><span class="chip{{if .Tone}} {{.Tone}}{{end}}">{{.State}}</span></td><td class="num">{{.Elapsed}}</td><td class="wrap">{{.Activity}}{{with .InvestigateHref}}<span class="trace-link"><a href="{{.}}">Investigate</a></span>{{end}}</td></tr>{{end}}
     </tbody></table></div>
   {{else}}<p class="empty">{{.Agents.Empty}} <a href="{{.Agents.EmptyHref}}">{{.Agents.EmptyLink}}</a></p>{{end}}
   <p class="note">Live and ended sessions come from the agents table (ended: the last 24 hours, newest 20); queued rows are the ready tasks a pass would start. Activity is the run's state and the newest recorded event. Memory per agent: later, it is not recorded yet.</p>

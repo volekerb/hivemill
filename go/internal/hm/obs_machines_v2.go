@@ -77,7 +77,8 @@ type MeterRow struct {
 }
 
 // RunLink is a session running on a machine, linked to its task page when there is one.
-type RunLink struct{ Task, Href string }
+// RunLink is a run on a machine: its task page and, as a second link, the run in the Investigate view.
+type RunLink struct{ Task, Href, InvestigateHref string }
 
 // AgentsView is the Agents panel: filter chips and sortable heads are links, so a view can be shared.
 type AgentsView struct {
@@ -106,6 +107,8 @@ type SortHead struct {
 // AgentRow is one session: live and recently ended ones from the agents table, queued ones from the ready tasks.
 type AgentRow struct {
 	Name, Href, Role, Model, Machine, State, Tone, Elapsed, Activity string
+	InvestigateHref                                                  string // a task session's run in the Investigate view
+	HistoryHref                                                      string // its long page (view=history), for prompts and actions
 	order                                                            int    // live 0, queued 1, ended or stale 2
 	secs                                                             int64  // elapsed; -1 unknown
 	runState                                                         string // a live task or judge session: its run's state
@@ -376,7 +379,7 @@ func (s *obsServer) machineCard(i int, c MachineCard, slots int, labels map[stri
 	for _, x := range c.Running {
 		l := RunLink{Task: x.Task}
 		if x.Key != "" {
-			l.Href = p.Q("/task", "k", x.Key)
+			l.Href, l.InvestigateHref = p.Q("/task", "k", x.Key), p.InvestigateTaskQ(x.Key)
 		}
 		m.Running = append(m.Running, l)
 	}
@@ -588,7 +591,8 @@ func (s *obsServer) agentsView(o *Obs, p *obsPage, ready []Task, gate SpawnGate,
 			row.Name = a.Task
 			key = TaskKey(me, a.Task)
 			if o.Tasks[key] != nil {
-				row.Href = p.Q("/task", "k", key)
+				row.Href, row.InvestigateHref = p.Q("/task", "k", key), p.InvestigateTaskQ(key)
+				row.HistoryHref = p.Q("/task", "k", key, "view", "history")
 			}
 		}
 		sess := o.Sessions[a.SID]

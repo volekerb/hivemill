@@ -192,7 +192,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 		`<div class="bwrap has-panel">`, `<li id="c-box-a/T-4" class="on">`,
 		`href="/board?t=box-a%2FT-4&amp;theme=dark#c-box-a%2fT-4" aria-current="true"`,
 		`<aside class="task tpanel" aria-label="Task T-4">`,
-		`<p class="pbar"><a class="btn primary" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=investigate">Investigate</a><a class="btn quiet" href="/task?k=box-a%2FT-4&amp;theme=dark">Full history</a><a class="btn quiet" href="/board?theme=dark#c-box-a%2fT-4">Close</a></p>`,
+		`<p class="pbar"><a class="btn primary" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=investigate">Investigate</a><a class="btn quiet" href="/task?k=box-a%2FT-4&amp;theme=dark&amp;view=history">Full history</a><a class="btn quiet" href="/board?theme=dark#c-box-a%2fT-4">Close</a></p>`,
 		`<b class="warn">Held for you for `, `Tier T3 is above T2; the owner merges.`,
 		`<dt>Cost</dt>`, `<h3>Current phase</h3>`, `<b>Held</b>`, `<h3>Latest steps</h3>`,
 		`<a href="/board?t=box-a%2FT-4&amp;theme=light">light</a>`, // the theme switch keeps the panel
@@ -354,5 +354,57 @@ func TestBoardDoneTodayAcrossUTCMidnight(t *testing.T) {
 				t.Fatalf("done at %s: %+v %+v", now, b.Done, b.col("done"))
 			}
 		})
+	}
+}
+
+// G-092 D6: the board panel is the compact Investigate summary (state, current phase, latest steps, then facts) and
+// computes no stage of its own: its phase is the one the task page's run view marks current, and its state line is
+// Investigate's.
+func TestBoardPanelIsTheInvestigateSummary(t *testing.T) {
+	r, _ := summaryRunner(t)
+	body := pageBody(t, r, "/board?t=box-a%2FT-4")
+	i := strings.Index(body, `<aside class="task tpanel"`)
+	if i < 0 {
+		t.Fatal("no panel")
+	}
+	panel := body[i:]
+	panel = panel[:strings.Index(panel, "</aside>")]
+	at := func(s string) int {
+		n := strings.Index(panel, s)
+		if n < 0 {
+			t.Fatalf("panel lacks %q:\n%s", s, panel)
+		}
+		return n
+	}
+	if !(at(`<a class="btn primary" href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) < at(`<p class="state">`) &&
+		at(`<p class="state">`) < at(`<h3>Current phase</h3>`) && at(`<h3>Current phase</h3>`) < at(`<h3>Latest steps</h3>`) &&
+		at(`<h3>Latest steps</h3>`) < at(`<dl class="kv facts">`)) {
+		t.Errorf("want Investigate first, then state, current phase, latest steps and facts:\n%s", panel)
+	}
+	at(`<a href="/task?k=box-a%2FT-4&amp;view=investigate">Open the timeline and each step's evidence in Investigate</a>`)
+
+	phase := regexp.MustCompile(`<h3>Current phase</h3>\s*<p><b>(\w+)</b>`).FindStringSubmatch(panel)
+	now := regexp.MustCompile(`<tr class="now"><th scope="row">(\w+)</th>`).FindStringSubmatch(pageBody(t, r, "/task?k=box-a%2FT-4"))
+	if phase == nil || now == nil || phase[1] != now[1] {
+		t.Errorf("the panel's phase %v is not the run view's current phase %v", phase, now)
+	}
+	state := regexp.MustCompile(`<p class="state"><b class="(\w+)">([^<]+)</b>`)
+	ps, is := state.FindStringSubmatch(panel), state.FindStringSubmatch(pageBody(t, r, "/task?k=box-a%2FT-4&view=investigate"))
+	if ps == nil || is == nil || ps[1] != is[1] || ps[2] != is[2] {
+		t.Errorf("the panel's state %v differs from Investigate's %v", ps, is)
+	}
+}
+
+func TestPanelPhaseOnlySelectsFromTheRunView(t *testing.T) {
+	v := &RunView{Phases: []RunPhase{{Name: "Build", Reached: true}, {Name: "Gate", Reached: true, Now: true}, {Name: "CI", Reached: true}}}
+	if got := panelPhase(v); got != &v.Phases[1] {
+		t.Errorf("the phase marked now wins: %+v", got)
+	}
+	v.Phases[1].Now = false
+	if got := panelPhase(v); got != &v.Phases[2] {
+		t.Errorf("without a current phase, the last reached: %+v", got)
+	}
+	if got := panelPhase(&RunView{Phases: []RunPhase{{Name: "Build"}}}); got != nil {
+		t.Errorf("no phase reached, none shown: %+v", got)
 	}
 }
