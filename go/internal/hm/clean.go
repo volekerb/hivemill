@@ -68,6 +68,7 @@ type CleanItem struct {
 // CleanReport is the outcome of one clean.
 type CleanReport struct {
 	DryRun  bool
+	noLock  bool // branches audit: a dry run that only probes the task lock, so a run or a pass does not find its task busy
 	Removed []CleanItem
 	Kept    []CleanItem
 	Errors  []string
@@ -321,7 +322,11 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: wt, Reason: "the task is locked by another hivemill process"})
 		return
 	}
-	defer l.Close()
+	if rep.noLock && rep.DryRun {
+		l.Close() // only a probe: a run or a pass of the task must not find it busy while the audit reads on
+	} else {
+		defer l.Close()
+	}
 	if why := r.reservedWork(id); why != "" {
 		keep(why)
 		return
