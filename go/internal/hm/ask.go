@@ -234,7 +234,7 @@ func AskLine(a Ask, now time.Time) string {
 
 // OwnerAlert is one condition `hivemill health --alert` reports to the owner.
 type OwnerAlert struct {
-	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp
+	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp | build_behind
 	Ref  string // the feed row's text: the same ref while the condition is the same
 	Text string // what `hivemill health` prints
 }
@@ -242,7 +242,8 @@ type OwnerAlert struct {
 // OwnerChecks are the starvation and owner-queue checks (they do not change the dead-man result):
 //   - hivemill-idle: no task dispatched for idle_alert_min while an active goal exists and a run slot is free (drain off),
 //     with the likely causes;
-//   - hivemill-asks: owner questions open for longer than ask_alert_h, in one digest.
+//   - hivemill-asks: owner questions open for longer than ask_alert_h, in one digest;
+//   - build_behind: a runner build past update_behind_max or update_behind_hours (selfupdate_health.go).
 func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	s, err := r.sq()
 	if err != nil {
@@ -259,6 +260,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	if a := r.tmpCheck(); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.buildBehindCheck(now); a != nil {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
@@ -394,9 +398,13 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp":
+		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind":
 			next := "hivemill ask list"
-			if a.Kind != "hivemill-asks" {
+			switch a.Kind {
+			case "hivemill-asks":
+			case "build_behind":
+				next = "hivemill health"
+			default:
 				next = "hivemill clean --dry-run"
 			}
 			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
@@ -412,7 +420,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {

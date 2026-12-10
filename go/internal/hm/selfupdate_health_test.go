@@ -1,0 +1,238 @@
+package hm
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	bbSelf  = "aaaa111111111111111111111111111111111111"
+	bbW1    = "bbbb222222222222222222222222222222222222"
+	bbW3    = "cccc333333333333333333333333333333333333"
+	bbPeer  = "dddd444444444444444444444444444444444444"
+	bbFresh = "eeee555555555555555555555555555555555555"
+)
+
+// bbFix is a runner with fake git data: missing[c] are the commit times of the origin/main commits c lacks.
+type bbFix struct {
+	r       *Runner
+	s       *SQLite
+	missing map[string][]int64
+	git     []string
+	ssh     map[string]string // machine -> what the build read prints
+}
+
+func newBBFix(t *testing.T, now time.Time, self string) *bbFix {
+	t.Helper()
+	r, s := testRunner(t, "")
+	f := &bbFix{r: r, s: s, missing: map[string][]int64{}, ssh: map[string]string{}}
+	hours := func(n int, h float64) []int64 {
+		out := make([]int64, n)
+		for i := range out {
+			out[i] = now.Add(-time.Duration(h*float64(time.Hour)) + time.Duration(i)*time.Minute).Unix()
+		}
+		return out
+	}
+	f.missing[bbSelf] = hours(3, 2)    // 3 behind, oldest 2h
+	f.missing[bbW1] = hours(25, 5)     // 25 behind, oldest 5h
+	f.missing[bbW3] = nil              // up to date
+	f.missing[bbPeer] = hours(4, 30)   // 4 behind, oldest 30h
+	f.missing[bbFresh] = hours(1, 0.5) // 1 behind, 30m
+	find := func(ref string) (string, bool) {
+		for c := range f.missing {
+			if strings.HasPrefix(c, ref) {
+				return c, true
+			}
+		}
+		return "", false
+	}
+	r.Tools.Git = func(repo string, args ...string) (int, string, string) {
+		f.git = append(f.git, strings.Join(args, " "))
+		switch args[0] {
+		case "rev-parse":
+			ref := strings.TrimSuffix(args[len(args)-1], "^{commit}")
+			if _, ok := find(ref); ok || ref == "origin/main" {
+				return 0, "", ""
+			}
+			return 1, "", ""
+		case "log":
+			from, to, _ := strings.Cut(args[len(args)-1], "..")
+			c, ok := find(from)
+			if !ok || to != "origin/main" {
+				return 128, "", "bad revision"
+			}
+			var lines []string
+			for _, ct := range f.missing[c] {
+				lines = append(lines, strconv.FormatInt(ct, 10))
+			}
+			return 0, strings.Join(lines, "\n"), ""
+		}
+		return 1, "", "unexpected"
+	}
+	r.SSH = func(machine, _ string, _ time.Duration, _ string) (int, string, string) {
+		out, ok := f.ssh[machine]
+		if !ok {
+			return 255, "", "ssh: connect to host " + machine + ": refused"
+		}
+		return 0, out, ""
+	}
+	old := selfVersion
+	selfVersion = func() string { return self[:8] }
+	t.Cleanup(func() { selfVersion = old })
+	_ = os.MkdirAll(r.Env.StateDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(r.Env.StateDir(), "build.json"), []byte(`{"installed":"`+self+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SetCfg("obs_label", "Core")
+	return f
+}
+
+// machines sets w1 (clone, build.json), w2 (shared: not listed), w3 (clone, no build.json) and w4 (clone, ssh down).
+func (f *bbFix) machines(t *testing.T) {
+	for k, v := range map[string]string{"session_machines": "w1,w2,w3,w4", "machine_w1_mode": "clone", "machine_w2_mode": "shared",
+		"machine_w3_mode": "clone", "machine_w4_mode": "clone", "obs_machine_labels": "w1=Studio"} {
+		if err := f.s.SetCfg(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.ssh["w1"] = `{"installed":"` + bbW1 + `","pending_restart":false}` + "\n---hivemill-version---\nhivemill dev (git " + bbW1[:12] + ")\n"
+	f.ssh["w3"] = "\n---hivemill-version---\nhivemill dev (git " + bbW3[:12] + ")\n"
+}
+
+func peerSummary(t *testing.T, label, version string) string {
+	sum := Summary{API: ObsAPI, Runner: RunnerInfo{ID: "r-" + strings.ToLower(label), Label: label, Version: version}}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(sum) }))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func TestHealthBuildBehind(t *testing.T) {
+	now := time.Now()
+	f := newBBFix(t, now, bbSelf)
+	f.machines(t)
+	lines := f.r.HealthBuildLines(now)
+	want := []string{
+		"build: runner Core at " + bbSelf[:12] + ", 3 commits behind origin/main, oldest not installed 2h0m0s old",
+		"build: machine Studio at " + bbW1[:12] + ", 25 commits behind origin/main, oldest not installed 5h0m0s old",
+		"build: machine w3 at " + bbW3[:12] + ", up to date with origin/main",
+		"build: machine w4 at unknown, behind main unknown: ssh w4: exit 255",
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("lines:\n%s", strings.Join(lines, "\n"))
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(lines[i], w) {
+			t.Errorf("line %d = %q, want prefix %q", i, lines[i], w)
+		}
+	}
+	for _, g := range f.git {
+		if strings.HasPrefix(g, "fetch") || strings.HasPrefix(g, "ls-remote") {
+			t.Errorf("health reached the network: git %s", g)
+		}
+	}
+	// a home that never fetched origin/main says so, and a dev build has no commit to compare
+	f.r.Tools.Git = func(string, ...string) (int, string, string) { return 1, "", "" }
+	if b := f.r.SelfBuild(now); b.Behind != -1 || !strings.Contains(b.Line(), "no origin/main (run hivemill update --check)") {
+		t.Errorf("no origin/main: %q", b.Line())
+	}
+	os.Remove(filepath.Join(f.r.Env.StateDir(), "build.json"))
+	selfVersion = func() string { return "dev" }
+	if b := f.r.SelfBuild(now); !b.Dev() || b.HasRecord || !strings.Contains(b.Line(), "dev build") {
+		t.Errorf("dev build: %+v", b)
+	}
+	if versionCommit("hivemill dev (git 0123456789ab) modified") != "" || versionCommit("hivemill dev (git 0123456789ab)") != "0123456789ab" {
+		t.Error("versionCommit: a modified build must not count as its commit")
+	}
+}
+
+func buildAlert(checks []OwnerAlert) *OwnerAlert {
+	for i := range checks {
+		if checks[i].Kind == "build_behind" {
+			return &checks[i]
+		}
+	}
+	return nil
+}
+
+func TestBuildBehindAlert(t *testing.T) {
+	now := time.Now()
+	f := newBBFix(t, now, bbSelf)
+	f.machines(t)
+	delete(f.ssh, "w4")
+	f.ssh["w1"] = "\n---hivemill-version---\nhivemill dev (git " + bbW1[:12] + ")\n" // w1 never ran hivemill update
+	peers := []string{peerSummary(t, "Workshop", bbPeer[:8]), peerSummary(t, "Laptop", "dev"), peerSummary(t, "Lab", bbFresh[:8])}
+	if err := f.s.SetCfg("obs_peers", strings.Join(peers, ",")); err != nil {
+		t.Fatal(err)
+	}
+	a := buildAlert(f.r.OwnerChecks(now))
+	if a == nil {
+		t.Fatal("no build_behind check")
+	}
+	for _, w := range []string{
+		"machine Studio at " + bbW1[:12] + ": 25 commits behind (update_behind_max 20); its build predates the update command: run hivemill update once by hand there",
+		"peer Workshop at " + bbPeer[:8] + ": oldest main commit not installed is 30h0m0s old (update_behind_hours 24); on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log",
+		"dev build, not checked: Laptop",
+	} {
+		if !strings.Contains(a.Text, w) {
+			t.Errorf("no %q in:\n%s", w, a.Text)
+		}
+	}
+	for _, no := range []string{"runner Core", "Lab", "w3"} {
+		if strings.Contains(a.Text, no+" at") {
+			t.Errorf("%s is within both limits but alerted:\n%s", no, a.Text)
+		}
+	}
+	if !strings.HasPrefix(a.Ref, "build behind main: ") || strings.Contains(a.Ref, "Laptop") {
+		t.Errorf("ref %q", a.Ref)
+	}
+	// this runner past the commit limit, installed by update: the step is its update log
+	_ = f.s.SetCfg("update_behind_max", "2")
+	_ = f.s.SetCfg("obs_peers", "")
+	_ = f.s.SetCfg("session_machines", "")
+	a = buildAlert(f.r.OwnerChecks(now.Add(time.Second)))
+	if a == nil || !strings.Contains(a.Text, "runner Core at "+bbSelf[:12]+": 3 commits behind (update_behind_max 2); read its update log") {
+		t.Fatalf("self alert: %+v", a)
+	}
+	// within both limits, or only a dev peer: no check
+	_ = f.s.SetCfg("update_behind_max", "20")
+	_ = f.s.SetCfg("obs_peers", peerSummary(t, "Laptop", "dev"))
+	if a := buildAlert(f.r.OwnerChecks(now.Add(2 * time.Second))); a != nil {
+		t.Fatalf("alert within limits or for a dev peer: %+v", a)
+	}
+	// 0 turns a limit off
+	_ = f.s.SetCfg("update_behind_hours", "0")
+	_ = f.s.SetCfg("update_behind_max", "0")
+	f.missing[bbSelf] = f.missing[bbW1]
+	if a := buildAlert(f.r.OwnerChecks(now.Add(3 * time.Second))); a != nil {
+		t.Fatalf("alert with both limits off: %+v", a)
+	}
+	// the alert is raised once and closed when it clears
+	if _, err := f.s.db.Exec(`CREATE TABLE owner_alert_feed (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, kind TEXT NOT NULL,
+		ref TEXT, since TEXT NOT NULL, link TEXT, first_seen TEXT NOT NULL, closed TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (n int) {
+		if err := f.s.db.QueryRow(`SELECT COUNT(*) FROM owner_alert_feed WHERE kind='build_behind' AND closed IS NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	_ = f.s.SetCfg("update_behind_max", "2")
+	for i, want := range []bool{true, false} {
+		sent, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(time.Duration(4+i)*time.Second)))
+		if err != nil || strings.Contains(strings.Join(sent, ","), "build_behind") != want || open() != 1 {
+			t.Fatalf("raise %d: sent %v, err %v, open %d", i, sent, err, open())
+		}
+	}
+	_ = f.s.SetCfg("update_behind_max", "0")
+	if _, err := f.r.RaiseOwnerAlerts(now, f.r.OwnerChecks(now.Add(6*time.Second))); err != nil || open() != 0 {
+		t.Fatalf("cleared: err %v, open %d", err, open())
+	}
+}

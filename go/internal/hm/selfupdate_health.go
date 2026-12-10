@@ -1,0 +1,329 @@
+package hm
+
+// Build drift (G-094 step 6): how far this runner, its clone-mode session machines and its peers are behind main.
+// `hivemill health` prints one line per runner and machine; OwnerChecks raises build_behind past update_behind_max
+// commits or update_behind_hours hours. Behind is counted against this home's origin/main as the last `hivemill update`
+// (or `update --check`) fetched it: no fetch here.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// BuildState is one runner's build against origin/main.
+type BuildState struct {
+	Kind      string // runner | machine | peer
+	Label     string
+	Commit    string // the commit it runs ("" = unknown); "dev" for a build that carries none
+	HasRecord bool   // its build.json exists: `hivemill update` installed it (a peer: unknown, false)
+	Behind    int    // main commits not installed; -1 = unknown
+	Oldest    time.Duration
+	Err       string // why Behind is unknown
+}
+
+// Dev reports a build without a commit: reported, never alerted.
+func (b BuildState) Dev() bool { return b.Commit == "dev" }
+
+// selfVersion is a test seam: the commit this binary was built from.
+var selfVersion = buildVersion
+
+// buildCommitRe is a commit id a peer or machine may report; anything else never reaches git.
+var buildCommitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+const buildLogRef = "origin/main"
+
+// mainBehind is how many origin/main commits commit lacks, and the age of the oldest of them.
+func (r *Runner) mainBehind(commit string, now time.Time) (int, time.Duration, error) {
+	if !buildCommitRe.MatchString(commit) {
+		return -1, 0, fmt.Errorf("commit %q is not a commit id", truncate(commit, 40))
+	}
+	home := r.Env.Home
+	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", buildLogRef+"^{commit}"); rc != 0 {
+		return -1, 0, errors.New("this home has no origin/main (run hivemill update --check)")
+	}
+	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", commit+"^{commit}"); rc != 0 {
+		return -1, 0, fmt.Errorf("commit %s is not in this home (run hivemill update --check)", short(commit))
+	}
+	rc, out, errs := r.Tools.Git(home, "log", "--format=%ct", commit+".."+buildLogRef)
+	if rc != 0 {
+		return -1, 0, fmt.Errorf("git log: exit %d: %s", rc, firstLine(errs))
+	}
+	n, oldest := 0, int64(0)
+	for _, l := range strings.Fields(out) {
+		ct, err := strconv.ParseInt(l, 10, 64)
+		if err != nil {
+			return -1, 0, fmt.Errorf("git log: unreadable commit time %q", truncate(l, 40))
+		}
+		n++
+		if oldest == 0 || ct < oldest {
+			oldest = ct
+		}
+	}
+	if n == 0 {
+		return 0, 0, nil
+	}
+	return n, max(0, now.Sub(time.Unix(oldest, 0))), nil
+}
+
+// fill sets Behind, Oldest and Err of b from its Commit.
+func (r *Runner) fill(b *BuildState, now time.Time) {
+	b.Behind = -1
+	switch {
+	case b.Dev():
+		b.Err = "dev build: no commit to compare"
+	case b.Commit == "":
+		if b.Err == "" {
+			b.Err = "commit unknown"
+		}
+	default:
+		n, age, err := r.mainBehind(b.Commit, now)
+		if err != nil {
+			b.Err = err.Error()
+			return
+		}
+		b.Behind, b.Oldest = n, age
+	}
+}
+
+// readBuildRecord parses a build.json ("" = none).
+func readBuildRecord(s string) (BuildRecord, bool) {
+	var rec BuildRecord
+	if strings.TrimSpace(s) == "" || json.Unmarshal([]byte(s), &rec) != nil || !shaRe.MatchString(rec.Installed) {
+		return BuildRecord{}, false
+	}
+	return rec, true
+}
+
+// installedCommit is the commit a runner runs: its build.json's when that is the binary's commit or a restart is
+// pending, else the binary's own (another install path leaves build.json stale).
+func installedCommit(rec BuildRecord, has bool, binary string) string {
+	switch {
+	case has && (binary == "" || binary == "dev" || binary == "unknown" || strings.HasPrefix(rec.Installed, binary) || rec.PendingRestart):
+		return rec.Installed
+	case binary == "unknown":
+		return ""
+	}
+	return binary
+}
+
+// SelfBuild is this runner's build.
+func (r *Runner) SelfBuild(now time.Time) BuildState {
+	b := BuildState{Kind: "runner", Label: or(strings.TrimSpace(r.Store.Cfg("obs_label")), "this runner")}
+	raw, _ := os.ReadFile(filepath.Join(r.Env.StateDir(), "build.json"))
+	rec, has := readBuildRecord(string(raw))
+	b.HasRecord = has
+	b.Commit = installedCommit(rec, has, selfVersion())
+	r.fill(&b, now)
+	return b
+}
+
+// cloneMachines are the session_machines in clone mode.
+func (r *Runner) cloneMachines() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range csv(r.Store.Cfg("session_machines")) {
+		if !seen[m] && validMachine(m) && r.cloneMode(m) {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// MachineBuilds reads the build.json and `hivemill --version` of every clone-mode session machine over ssh.
+func (r *Runner) MachineBuilds(now time.Time) []BuildState {
+	labels := MachineLabels(r.Store.Cfg("obs_machine_labels"))
+	var out []BuildState
+	for _, m := range r.cloneMachines() {
+		b := BuildState{Kind: "machine", Label: or(labels[m], m)}
+		rec := path.Join("hivemill", "state", "hivemill", "build.json")
+		script := fmt.Sprintf(`cat "$HOME"/%s 2>/dev/null; echo; echo ---hivemill-version---; hivemill --version`, rec)
+		res, err := r.rshOK(m, "", 30*time.Second, script)
+		if err != nil {
+			b.Err = err.Error()
+			b.Behind = -1
+			out = append(out, b)
+			continue
+		}
+		js, ver, _ := strings.Cut(res, "---hivemill-version---")
+		record, has := readBuildRecord(js)
+		b.HasRecord = has
+		b.Commit = installedCommit(record, has, versionCommit(ver))
+		r.fill(&b, now)
+		out = append(out, b)
+	}
+	return out
+}
+
+// versionCommit is the commit of a `hivemill --version` line: "" when it has none, "unknown" when the build carries
+// none, and never a modified build's.
+func versionCommit(v string) string {
+	i := strings.Index(v, "(git ")
+	if i < 0 {
+		return ""
+	}
+	head, rest, _ := strings.Cut(v[i+5:], ")")
+	f := strings.Fields(head)
+	if len(f) != 1 || strings.HasPrefix(strings.TrimSpace(rest), "modified") {
+		return ""
+	}
+	if f[0] == "unknown" {
+		return "unknown"
+	}
+	return f[0]
+}
+
+// PeerBuild is a peer's build from the version its obs summary reports.
+func (r *Runner) PeerBuild(label, version string, now time.Time) BuildState {
+	b := BuildState{Kind: "peer", Label: label, Commit: strings.TrimSpace(version)}
+	if b.Commit == "" {
+		b.Commit = "dev"
+	}
+	r.fill(&b, now)
+	return b
+}
+
+// peerBuilds are the builds of the reachable obs_peers.
+func (r *Runner) peerBuilds(now time.Time) []BuildState {
+	peers, err := ParsePeers(r.Store.Cfg("obs_peers"))
+	if err != nil || len(peers) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var out []BuildState
+	for _, row := range BuildHubPage(NewHub(peers).Factories(ctx, nil)).Rows {
+		if row.Error != "" || row.Summary == nil {
+			continue
+		}
+		out = append(out, r.PeerBuild(oneLineText(row.Label, 80), row.Summary.Runner.Version, now))
+	}
+	return out
+}
+
+// oneLineText keeps another machine's text to one printable line.
+func oneLineText(s string, n int) string {
+	s = strings.Map(func(c rune) rune {
+		if c < 0x20 || c == 0x7f {
+			return ' '
+		}
+		return c
+	}, s)
+	return truncate(strings.Join(strings.Fields(s), " "), n)
+}
+
+// Line is one build as health prints it.
+func (b BuildState) Line() string {
+	what := b.Kind + " " + b.Label
+	commit := short(b.Commit)
+	if b.Commit == "" {
+		commit = "unknown"
+	}
+	line := fmt.Sprintf("build: %s at %s", what, commit)
+	if b.Behind < 0 {
+		return line + ", behind main unknown: " + b.Err
+	}
+	if b.Behind == 0 {
+		return line + ", up to date with origin/main"
+	}
+	return line + fmt.Sprintf(", %d commits behind origin/main, oldest not installed %s old", b.Behind, b.Oldest.Round(time.Minute))
+}
+
+// buildMemo keeps the last BuildStates, so health's lines and its checks at the same now share one ssh round and one
+// peer fetch.
+var buildMemo struct {
+	sync.Mutex
+	r      *Runner
+	now    time.Time
+	states []BuildState
+}
+
+// BuildStates are this runner, each clone-mode session machine and each reachable peer, in that order.
+func (r *Runner) BuildStates(now time.Time) []BuildState {
+	buildMemo.Lock()
+	defer buildMemo.Unlock()
+	if buildMemo.r == r && buildMemo.now.Equal(now) {
+		return buildMemo.states
+	}
+	all := append([]BuildState{r.SelfBuild(now)}, r.MachineBuilds(now)...)
+	all = append(all, r.peerBuilds(now)...)
+	buildMemo.r, buildMemo.now, buildMemo.states = r, now, all
+	return all
+}
+
+// HealthBuildLines are health's build lines: this runner, each clone-mode session machine, each reachable peer.
+func (r *Runner) HealthBuildLines(now time.Time) []string {
+	var out []string
+	for _, b := range r.BuildStates(now) {
+		out = append(out, b.Line())
+	}
+	return out
+}
+
+// buildStep is what a runner past the limit needs.
+func buildStep(b BuildState) string {
+	switch {
+	case b.Kind == "peer":
+		return "on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log (hivemill update --check)"
+	case !b.HasRecord:
+		return "its build predates the update command: run hivemill update once by hand there"
+	}
+	return "read its update log: hivemill update --check there shows why the update did not install"
+}
+
+// behindLimit says why b is past update_behind_max or update_behind_hours ("" = within both, or unknown).
+func (r *Runner) behindLimit(b BuildState) string {
+	if b.Dev() || b.Behind <= 0 {
+		return ""
+	}
+	maxN, hours := cfgInt(r.Store, "update_behind_max"), cfgInt(r.Store, "update_behind_hours")
+	var why []string
+	if maxN > 0 && b.Behind > maxN {
+		why = append(why, fmt.Sprintf("%d commits behind (update_behind_max %d)", b.Behind, maxN))
+	}
+	if hours > 0 && b.Oldest > time.Duration(hours)*time.Hour {
+		why = append(why, fmt.Sprintf("oldest main commit not installed is %s old (update_behind_hours %d)", b.Oldest.Round(time.Minute), hours))
+	}
+	return strings.Join(why, ", ")
+}
+
+// buildBehindCheck is the build_behind owner check over this runner, its clone-mode machines and reachable peers.
+func (r *Runner) buildBehindCheck(now time.Time) *OwnerAlert {
+	return r.buildBehindAlert(r.BuildStates(now))
+}
+
+func (r *Runner) buildBehindAlert(all []BuildState) *OwnerAlert {
+	var refs, lines, dev []string
+	for _, b := range all {
+		if b.Dev() {
+			if b.Kind == "peer" {
+				dev = append(dev, b.Label)
+			}
+			continue
+		}
+		why := r.behindLimit(b)
+		if why == "" {
+			continue
+		}
+		refs = append(refs, fmt.Sprintf("%s %s at %s: %d behind", b.Kind, b.Label, short(b.Commit), b.Behind))
+		lines = append(lines, fmt.Sprintf("  %s %s at %s: %s; %s", b.Kind, b.Label, short(b.Commit), why, buildStep(b)))
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	text := fmt.Sprintf("%d runner build(s) behind main:\n%s", len(refs), strings.Join(lines, "\n"))
+	if len(dev) > 0 {
+		text += "\n  dev build, not checked: " + strings.Join(dev, ", ")
+	}
+	return &OwnerAlert{Kind: "build_behind", Ref: truncate("build behind main: "+strings.Join(refs, "; "), 1500), Text: text}
+}
