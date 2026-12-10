@@ -43,13 +43,14 @@ func Active(state string) bool {
 
 // Runner ties the store, the tools and the event log together.
 type Runner struct {
-	Env   Env
-	Store Store
-	Tools Tools
-	Log   Log
-	Out   io.Writer
-	Warn  io.Writer // warnings that must stay off Out (nil: dropped)
-	Poll  time.Duration
+	reviewGate func(*Run) *GateRecord // test seam of TaskReview; nil = EvalGate
+	Env        Env
+	Store      Store
+	Tools      Tools
+	Log        Log
+	Out        io.Writer
+	Warn       io.Writer // warnings that must stay off Out (nil: dropped)
+	Poll       time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
@@ -540,8 +541,12 @@ func (r *Runner) launchTask(run *Run, kickoff string) error {
 	if list, ok := Terminals(r.Tools); ok && alive(list, true, name) {
 		r.Close(name) // a session left open by an earlier FAIL; its transcript stays resumable by session id
 	}
-	if run.Machine == "" && os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
-		_ = touchGroups(r.procFile(run.Task)) // never truncated: groups of an earlier round not reaped yet stay
+	if os.MkdirAll(r.procDir(), 0o700) == nil { // the run's end scans its worktree (reap.go)
+		file := r.procFile(run.Task)
+		if run.Machine != "" {
+			file += machineExt
+		}
+		_ = touchGroups(file) // never truncated: groups of an earlier round not reaped yet stay
 	}
 	_, err := r.StartSession(run, Launch{Role: "task", Name: name, Cwd: wt, Model: model, Effort: effort,
 		PromptFile: filepath.Join(r.Env.Home, "roles", "hivemill", "task.md"), Kickoff: kickoff, Env: env, Machine: run.Machine})

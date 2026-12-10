@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"encoding/json"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -229,6 +230,7 @@ func TestApprovalOfTierHoldDoesNotCarry(t *testing.T) {
 // A planner approval of a judge HOLD (not owner-only) carries over like the owner's: who may approve is unchanged.
 func TestApprovalCarriesOverPlannerJudgeHold(t *testing.T) {
 	c := newCarryHold(t, PlannerName, "approved", "judge HOLD: missing test for x")
+	c.followOrigin(t) // the PR reports the pushed head
 	head := c.mainMerged(t)
 	c.r.checkHeld(c.run) // reopenOwnerOnly leaves a judge HOLD alone
 	c.r.approveHeld(c.run, head)
@@ -353,5 +355,76 @@ func TestApprovalNotCarriedIsNotShownAsMerging(t *testing.T) {
 	a := Ask{Ref: heldRef(run), Answer: "approved", ApprovedHead: "aaa"}
 	if title, _ := taskDecisionOutcome(a, run); title != "Answer saved — review current state" {
 		t.Fatalf("task page: %q", title)
+	}
+}
+
+// followOrigin makes the fake PR report the branch head in the origin, as GitHub would after a push.
+func (c *carryFixture) followOrigin(t *testing.T) {
+	t.Helper()
+	bare := filepath.Join(filepath.Dir(c.run.Worktree), "origin.git")
+	gh := c.r.Tools.GH
+	c.r.Tools.GH = func(dir string, args ...string) (int, string, string) {
+		rc, out, errs := gh(dir, args...)
+		if rc != 0 || len(args) < 2 || args[0] != "pr" || args[1] != "view" {
+			return rc, out, errs
+		}
+		var pr map[string]any
+		if err := json.Unmarshal([]byte(out), &pr); err != nil {
+			t.Fatal(err)
+		}
+		pr["headRefOid"] = sh(t, bare, "rev-parse", c.run.Branch)
+		b, _ := json.Marshal(pr)
+		return 0, string(b), ""
+	}
+}
+
+// A held judge-HOLD run whose PR head another hand moved is gated and judged again, its approval at the old head
+// retired and no session started; a head that only merged the base in keeps today's behaviour.
+func TestCheckHeldOutsidePushRejudges(t *testing.T) {
+	t.Parallel()
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: reasons")
+	c.followOrigin(t)
+	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "a push by another hand")
+	sh(t, c.run.Worktree, "push", "-q", "origin", "HEAD:"+c.run.Branch)
+	moved := sh(t, c.run.Worktree, "rev-parse", "HEAD")
+	c.r.checkHeld(c.run)
+	if c.run.State != Gated || c.run.Head != moved || c.run.HeldApproval != nil || c.run.Agent != "" || len(c.merges) != 0 {
+		t.Fatalf("state %s, head %s, approval %+v, agent %q", c.run.State, c.run.Head, c.run.HeldApproval, c.run.Agent)
+	}
+	if a, _ := c.s.Ask(c.ask); !strings.HasPrefix(a.Ref, "superseded:") {
+		t.Fatalf("the approval at the old head still stands: %+v", a)
+	}
+	if len(c.events(t, "run.rejudge")) != 1 || len(c.events(t, "ask.superseded")) != 1 {
+		t.Fatal("want one run.rejudge and one ask.superseded event")
+	}
+
+	// a head that only merged main in keeps today's behaviour: not rejudged, the approval stays
+	m := newCarryHold(t, "owner", "approved", "judge HOLD: reasons")
+	m.followOrigin(t)
+	m.mainCommit(t, "go/internal/guard/zz_guard.go", "package guard\n\n// main\n")
+	sh(t, m.run.Worktree, "merge", "-q", "--no-edit", "origin/main")
+	sh(t, m.run.Worktree, "push", "-q", "origin", "HEAD:"+m.run.Branch)
+	m.r.checkHeld(m.run)
+	if m.run.State != Held {
+		t.Fatalf("a main merge rejudged the run: %s", m.run.State)
+	}
+	if a, _ := m.s.Ask(m.ask); strings.HasPrefix(a.Ref, "superseded:") || len(m.events(t, "run.rejudge")) != 0 {
+		t.Fatalf("a main merge retired the approval: %+v", a)
+	}
+}
+
+// An answer that is not an approval keeps its ref when the head moves: it is words for the session, not an approval.
+func TestCheckHeldOutsidePushKeepsNonApproval(t *testing.T) {
+	t.Parallel()
+	c := newCarryHold(t, "owner", "approved", "judge HOLD: reasons")
+	if _, err := c.s.db.Exec(`UPDATE hm_asks SET answer='change the retry logic' WHERE id=?`, c.ask); err != nil {
+		t.Fatal(err)
+	}
+	c.followOrigin(t)
+	sh(t, c.run.Worktree, "commit", "-q", "--allow-empty", "-m", "a push by another hand")
+	sh(t, c.run.Worktree, "push", "-q", "origin", "HEAD:"+c.run.Branch)
+	c.r.checkHeld(c.run)
+	if a, _ := c.s.Ask(c.ask); strings.HasPrefix(a.Ref, "superseded:") {
+		t.Fatalf("a non-approval answer was retired: %+v", a)
 	}
 }

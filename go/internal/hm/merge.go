@@ -542,6 +542,12 @@ func (r *Runner) Merge(run *Run) {
 		// the approval stays on the old head: the merge decision carries it over once the gate passed on the new one
 		_ = r.Log.Emit("run.refreshed", run, Event{Data: map[string]any{"from": old, "head": run.Head, "pr": run.PRURL, "why": "approved held run"}})
 	case "merge":
+		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
+		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
+		if h := r.refreshHolder(run); h != "" {
+			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
+			return
+		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
 		if in.standing != nil && guarded && len(limits) == 0 {
@@ -1166,8 +1172,65 @@ func (r *Runner) checkHeld(run *Run) {
 			r.waitHandoff(run, pr)
 			return
 		}
+		if r.rejudgeMovedHold(run, pr.HeadRefOid) {
+			return
+		}
 		r.approveHeld(run, pr.HeadRefOid)
 	}
+}
+
+// rejudgeMovedHold sends a held judge-HOLD run whose open PR head another hand pushed (after the task was reserved and
+// given back) to the gate and the judge again, as the rejudge merge decision does: no approval at the old head can apply
+// to it, so the answered question of the hold is retired, and no coding session starts. A head that only merged the base
+// into the judged one, a hold only the owner settles, a hold of a pass verdict and a compare that fails keep approveHeld.
+// It reports whether the run moved.
+func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
+	if run.State != Held || run.JudgeHead == "" || head == "" || head == run.JudgeHead || head == run.Head || run.coordWT() == "" || limitHeld(run) || tierHoldReason(run.MergeHold) {
+		return false
+	}
+	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "fail" {
+		return false
+	}
+	ok, err := r.mainMergeOnly(run, run.JudgeHead, head)
+	if err != nil {
+		r.printf("%s: cannot compare held head %.12s with the judged %.12s: %v\n", run.Task, head, run.JudgeHead, err)
+	}
+	if ok || err != nil {
+		return false
+	}
+	// the question of the old hold, answered or still open, keeps its text but frees the ref: the new head's hold is asked anew
+	s, err := r.sq()
+	if err != nil {
+		return false
+	}
+	ref := heldRef(run)
+	// only an answered question is retired (an open one is the owner's to answer or syncHeldAsks to withdraw)
+	asks, err := s.Asks("answered")
+	if err != nil {
+		r.printf("%s: cannot read the held questions to rejudge head %.12s: %v\n", run.Task, head, err)
+		return false
+	}
+	for _, a := range asks {
+		if a.Ref != ref || !approves(a.Answer) { // an answer that is not an approval is the owner's words for the session
+			continue
+		}
+		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)
+		if err != nil {
+			r.printf("%s: cannot retire question #%d: %v\n", run.Task, a.ID, err)
+			return false // the run moves only once the old approval cannot apply to the new head
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head, "why": "the PR head moved after the approval"}})
+		}
+	}
+	old := run.JudgeHead
+	run.HeldApproval = nil
+	run.State, run.Outcome, run.MergeHold, run.Head, run.OwnerMerge = Gated, "", "", head, ""
+	_ = r.Store.TaskStatus(run.Task, "in_review", "")
+	r.printf("%s: the held PR head moved to %.12s from the judged %.12s: gated and judged again\n", run.Task, head, old)
+	_ = r.Store.Event(r.actor(), "task", run.Task, "run-rejudge", fmt.Sprintf("held head moved by another hand: %.12s -> %.12s", old, head))
+	_ = r.Log.Emit("run.rejudge", run, Event{Data: map[string]any{"head": head, "from": old, "pr": run.PRURL}})
+	return true
 }
 
 // refreshConflicts reports whether origin/<base> conflicts with the branch in the run's clone; a check that cannot run
@@ -1558,21 +1621,45 @@ func (r *Runner) rerunCancelled(run *Run, checks []map[string]any) {
 const refreshSlotTTL = 40 * time.Minute
 
 // refreshHolder makes refreshes serial per repo, a merge queue of one: the run that holds the slot may refresh, and so
-// may a run that takes a free slot. A slot is free when its holder is no longer merging or held it longer than
+// may a run that takes a free slot. A slot is free when its holder is no longer active or held it longer than
 // refreshSlotTTL. Without it every green PR behind main refreshed in the same pass, and each merge sent the others
 // round again (2026-11-26). It returns the holder's task, or "" when this run may refresh.
 func (r *Runner) refreshHolder(run *Run) string {
-	key := "refresh_slot:" + strings.ToLower(run.Repo)
-	if f := strings.SplitN(r.Store.Meta(key), " ", 2); len(f) == 2 && f[0] != run.Task {
-		if t, err := time.Parse(time.RFC3339, f[1]); err == nil && time.Since(t) < refreshSlotTTL {
-			if h, err := r.Store.Run(f[0]); err == nil && h != nil && h.State == Merging {
-				return f[0]
-			}
+	if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task != run.Task {
+		// A recorded red-main repair must be able to unblock the holder, including when its head is already current.
+		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
+		if !red || r.Store.FactoryCfg("red_main_freeze") != "1" {
+			return h.Task
+		}
+		switch {
+		case fmt.Sprint(st["task"]) == run.Task:
+			_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-takeover", "red-main fix task "+run.Task+" takes the refresh slot from "+h.Task)
+		case strings.HasPrefix(h.MergeHold, redMainHoldPrefix):
+			_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-skipped", "refresh slot claim of "+h.Task+" skipped for "+run.Task+": it waits on red main")
+		default:
+			return h.Task
 		}
 	}
+	key := "refresh_slot:" + strings.ToLower(run.Repo)
 	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
 	return ""
 }
+
+// refreshSlotOwner keeps a refreshed run's place while it repeats gate, CI or judge checks. It is read-only so
+// scheduling a CI job cannot acquire or renew the slot. Held, ended, missing and expired owners release it.
+func (r *Runner) refreshSlotOwner(repo string) *Run {
+	if f := strings.SplitN(r.Store.Meta("refresh_slot:"+strings.ToLower(repo)), " ", 2); len(f) == 2 {
+		if t, err := time.Parse(time.RFC3339, f[1]); err == nil && time.Since(t) < refreshSlotTTL {
+			if h, err := r.Store.Run(f[0]); err == nil && h != nil && Active(h.State) && strings.EqualFold(h.Repo, repo) {
+				return h
+			}
+		}
+	}
+	return nil
+}
+
+// redMainHoldPrefix starts the merge hold of a run waiting only on red main.
+const redMainHoldPrefix = "hold: main is red"
 
 // reopenOwnerOnly puts a planner approval of a T3 hard limit, or a boss approval of an owner-only one (rules a-d),
 // back in the owner's queue: neither may settle it (mayApproveHold), and a closed question would strand the run.

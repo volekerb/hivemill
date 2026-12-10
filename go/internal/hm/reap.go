@@ -164,7 +164,8 @@ func (r *Runner) reapEnded(why string) {
 }
 
 // reapRun ends the processes a finished run left behind and forgets its groups. It does nothing for a run that is
-// still active or held, or that has no groups file (none was ever started for it).
+// still active or held, or that has no groups file (none was ever started for it). A run on a session machine is also
+// reaped there (reapOnMachine), with or without a groups file here.
 //
 // The groups file is first renamed to <task>.groups.<n>.reaping: a group recorded while the reap runs (a gate hook, a
 // CI job starting) lands in a new <task>.groups, which the next pass reaps; a taken file left by a crash is reaped
@@ -175,6 +176,11 @@ func (r *Runner) reapEnded(why string) {
 // over: false when it was left to the next pass (busy, a failed scan) or when its grace still runs in the background.
 func (r *Runner) reapRun(run *Run, why string) (over bool) {
 	if run == nil || run.Task == "" || !reapable(run) {
+		return false
+	}
+	if !validMachine(run.Machine) { // local, or "-" (the row is gone): no machine to reach
+		_ = os.Remove(r.procFile(run.Task) + machineExt)
+	} else if !r.reapOnMachine(run, why) && why == reapNewAttempt {
 		return false
 	}
 	file := r.procFile(run.Task)
