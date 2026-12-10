@@ -311,3 +311,108 @@ func TestMainCIKeepsResultWhenStateCannotBeSaved(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 }
+
+func recheckBoss(f *localCIFake, t *testing.T) {
+	t.Helper()
+	if _, err := f.s.db.Exec("INSERT INTO agents(name,role,status) VALUES('boss','boss','live')"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Env.Actor, f.r.Env.AgentSession = "boss", true
+}
+
+func TestMainCIRecheckQueuesOnceAndAdopts(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	recheckBoss(f, t)
+	f.gateRC = 2
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if f.redSHA() != headC {
+		t.Fatal("main not red")
+	}
+	if _, err := f.r.MainCIRecheck("www", " ", false); err == nil {
+		t.Fatal("recheck without a reason")
+	}
+	runs := len(f.gateAt)
+	f.gateRC = 0
+	head, err := f.r.MainCIRecheck("www", "intermittent test", false)
+	if err != nil || head != headC {
+		t.Fatalf("recheck: %q %v", head, err)
+	}
+	f.r.sweepLocalCI()
+	if len(f.gateAt) != runs+1 || len(f.r.ciJobs()) != 0 || f.redSHA() != "" {
+		t.Fatalf("runs %d->%d, jobs %v, red %q", runs, len(f.gateAt), f.mainJobs(), f.redSHA())
+	}
+	m, _ := f.r.readMainCI("www")
+	if m.Green != headC || m.Rechecks[headC] != "intermittent test" {
+		t.Fatalf("state %+v", m)
+	}
+	if ev := mainEvents(t, f.r, "main_ci.recheck"); len(ev) != 1 {
+		t.Fatalf("events %+v", ev)
+	}
+}
+
+func TestMainCIRecheckRefusesSecondAtSameHead(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	recheckBoss(f, t)
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if _, err := f.r.MainCIRecheck("www", "first", false); err != nil {
+		t.Fatal(err)
+	}
+	f.r.sweepLocalCI()
+	if _, err := f.r.MainCIRecheck("www", "second", false); err == nil {
+		t.Fatal("second recheck at the same head allowed")
+	}
+	if _, err := f.r.MainCIRecheck("www", "second", true); err == nil {
+		t.Fatal("boss approved a second recheck")
+	}
+	f.r.Env.Actor, f.r.Env.AgentSession = "owner", false
+	if _, err := f.r.MainCIRecheck("www", "second", true); err != nil {
+		t.Fatalf("owner approval: %v", err)
+	}
+	f.r.sweepLocalCI()
+	// a session cannot claim to be the owner
+	f.r.Env.AgentSession = true
+	if _, err := f.r.MainCIRecheck("www", "third", true); err == nil {
+		t.Fatal("session claimed owner")
+	}
+}
+
+func TestMainCIRecheckRefusesWhileJobActive(t *testing.T) {
+	f, dir := jobFake(t)
+	recheckBoss(f, t)
+	f.mergeRun("1", headC)
+	waitFor(t, "gate_cmd", func() bool { return started(dir) == "main-www" })
+	if _, err := f.r.MainCIRecheck("www", "r", false); err == nil || !strings.Contains(err.Error(), "queued or running") {
+		t.Fatalf("running job: %v", err)
+	}
+	release(t, dir, "main-www", 0)
+	waitFor(t, "result", func() bool { f.r.sweepLocalCI(); return len(f.r.ciJobs()) == 0 })
+	if _, err := f.r.MainCIRecheck("www", "r", false); err != nil {
+		t.Fatalf("idle: %v", err)
+	}
+	if _, err := f.r.MainCIRecheck("www", "r", true); err == nil {
+		t.Fatal("queued job did not refuse")
+	}
+}
+
+func TestMainCIKeepsFailingStepOutputScrubbed(t *testing.T) {
+	f := newLocalCIFake(t, "none", "make test")
+	const key = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
+	f.gateOut = strings.Repeat("x", failingOutputMax) + "\n--- FAIL: TestIntermittent (0.01s)\ntoken " + key + "\n"
+	f.gateRC = 1
+	f.mergeRun("8", headC)
+	j := theJob(t, f.r, "main-www")
+	dir := j.Dir
+	f.r.sweepLocalCI()
+	b, err := os.ReadFile(filepath.Join(dir, "failing-output.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "--- FAIL: TestIntermittent") || strings.Contains(string(b), key) || len(b) > failingOutputMax+200 {
+		t.Fatalf("kept %d bytes, key present %v", len(b), strings.Contains(string(b), key))
+	}
+	if f.gateDir != "" {
+		t.Fatal("worktree still there")
+	}
+}
