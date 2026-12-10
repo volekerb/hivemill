@@ -105,7 +105,7 @@ var Defaults = map[string]string{
 	"clean_pressure_pct":       "85",
 	"clean_pressure_age_h":     "2",
 	"clean_pressure_drop_deps": "on", // still under pressure: drop gitignored build dirs of idle (todo, blocked) tasks
-	"go_cache_max_gb":          "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
+	"go_cache_max_gb":          "12", // a Go build cache over this loses entries older than 24 hours, oldest first, to 80 percent of it, also while CI runs; off = no cap
 	"transcript_keep_d":        "30", // transcripts of runs ended longer ago are gzipped
 	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
 	"proc_reap_grace_s": "10",
