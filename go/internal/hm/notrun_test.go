@@ -210,6 +210,41 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 	}
 }
 
+func TestNotRunPassBeforeSkipped(t *testing.T) {
+	crit := []Criterion{{ID: 1, Kind: "test"}, {ID: 2, Kind: "test"}, {ID: 3, Kind: "test"}}
+	clean := []string{
+		"<details>\n2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).\n</details>",
+		"2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).",
+		"<details>\n2. TestX: ok (docs-only changes skipped by the hook)\n</details>",
+		"<details>\n2. TestX: ✅ (draft PRs skipped)\n</details>",
+		"<details>\n2. TestX: exit 0 (draft PRs skipped)\n</details>",
+	}
+	for _, text := range clean {
+		if c, q := notRunAdmission(crit, text); c != "" {
+			t.Errorf("false positive %q on %q", c+": "+q, text)
+		}
+	}
+	admits := map[string]string{
+		"<details>\n2. TestX: ok but half was skipped: needs network\n</details>":     "criterion 2",
+		"<details>\n2. Tokens pass validation: skipped (no network)\n</details>":      "criterion 2",
+		"<details>\n2. TestX: pass (smoke skipped: not run against prod)\n</details>": "criterion 2",
+		"Criterion 2 ok, proof 3 skipped: no network":                                 "criterion 2",
+		"<details>\n2. TestA ok, TestB skipped: needs network\n</details>":            "criterion 2",
+		"<details>\n2. TestX: pass, drafts skipped by design\n</details>":             "criterion 2",
+		"<details>\n2. TestX: skipped, needs network\n</details>":                     "criterion 2",
+		"criterion 3 not run":                                               "criterion 3",
+		"1 pass; criterion 2 skipped (no network)":                          "criterion 2",
+		"pass for 1; criterion 2 skipped (no network)":                      "criterion 2",
+		"Criterion 3 passed, criterion 1 skipped: no network":               "criterion 3",
+		"<details>\n2. TestX: 0 passed, skipped: needs network\n</details>": "criterion 2",
+	}
+	for text, want := range admits {
+		if c, _ := notRunAdmission(crit, text); c != want {
+			t.Errorf("%q: got %q, want %q", text, c, want)
+		}
+	}
+}
+
 func TestNotRunIgnoresCriterionTitle(t *testing.T) {
 	crit := []Criterion{{ID: 1, Kind: "cmd"}, {ID: 2, Kind: "cmd"}}
 	const title = "2. Resolvable proofs accepted, not run - `go test ...` -> `--- PASS: ...`"
