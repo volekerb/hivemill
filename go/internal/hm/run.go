@@ -459,7 +459,7 @@ func (r *Runner) Start(id string) error {
 		"machine": machineLabel(pl.Machine), "skipped": pl.Skipped, "workflow": run.WorkflowAgents > 0}})
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
-	kick := Kickoff(run, t)
+	kick := Kickoff(run, t) + r.kickoffBudgetNote(id)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
 	} else if o, b := r.freshSource(run); o != "" {
@@ -1235,8 +1235,17 @@ func (r *Runner) judged(run *Run) {
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
-	run.JudgeRounds++
 	reasons := strings.Join(v.Reasons, "; ")
+	if v.Invalid && invalidVerdicts(run, v.Head) < 2 {
+		// the judge's output was malformed (a misquoted criterion, no fenced JSON) twice in one session: that says
+		// nothing about the PR. A fresh judge looks at the same head once before the task fails (2026-12-08: T-2391's
+		// passing work was failed for a judge quote that ended in "(...)").
+		run.History = append(run.History, fmt.Sprintf("round %d: judge gave no valid verdict; a fresh judge reads the same head", run.Round))
+		_ = r.Log.Emit("judge.rejudge", run, Event{Data: map[string]any{"head": v.Head, "why": truncate(reasons, 300)}})
+		r.startJudge(run)
+		return
+	}
+	run.JudgeRounds++
 	run.History = append(run.History, fmt.Sprintf("round %d: judge REJECT: %s", run.Round, truncate(reasons, 300)))
 	if run.JudgeRounds >= cfgInt(r.Store, "judge_rounds_max") || v.Invalid {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
@@ -1266,6 +1275,17 @@ func (r *Runner) judged(run *Run) {
 		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
 		_ = r.Store.PutRun(run)
 	}
+}
+
+// invalidVerdicts counts the judge verdicts at head that were no valid verdict.
+func invalidVerdicts(run *Run, head string) int {
+	n := 0
+	for _, x := range run.Verdicts {
+		if x.Invalid && x.Head == head {
+			n++
+		}
+	}
+	return n
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -1468,6 +1488,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
 	switch {
+	case failed == "" && !undecided && firstBlockItem(run.LastBlock) != "":
+		nudge += " The gate last blocked this round; fix its first missing item first: " + firstBlockItem(run.LastBlock)
 	case failed != "":
 		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
 	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
@@ -1482,6 +1504,17 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}
 	_ = r.Log.Emit("session.nudged", run, Event{Role: "task"})
+}
+
+// firstBlockItem is the first problem of the run's last gate block (this round's: a new round clears it), scrubbed, on
+// one line and capped at 300 bytes; "" when the run has no recorded block.
+func firstBlockItem(block string) string {
+	for _, l := range strings.Split(block, "\n") {
+		if l = oneLine(ScrubSecrets(l), 300); l != "" {
+			return l
+		}
+	}
+	return ""
 }
 
 // usageAlert tells the owner once (until the gate opens again) that dispatch is held on usage and no probe can help:

@@ -272,3 +272,37 @@ func TestJudgeBudgetStopsFurtherJudges(t *testing.T) {
 		t.Fatal("off still limits the judge:", why)
 	}
 }
+
+// The kickoff names the task's limit in dollars and asks for a pushed branch before half of it, for the global cap and
+// for a task's own, higher budget.
+func TestKickoffNamesBudgetCap(t *testing.T) {
+	r, s, _ := spentBeforeRetry(t) // the task has an estimated $10 spent already
+	if err := s.SetCfg("task_budget_usd", "100"); err != nil {
+		t.Fatal(err)
+	}
+	got := r.kickoffBudgetNote("T-0001")
+	for _, w := range []string{"$100.00", "before half of it ($50.00)", "open the PR", "later rounds continue that branch"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("global cap: %q lacks %q", got, w)
+		}
+	}
+	r.OwnerWords = "raise T-0001's budget to $200"
+	if err := r.SetTaskBudget("T-0001", 200); err != nil {
+		t.Fatal(err)
+	}
+	got = r.kickoffBudgetNote("T-0001")
+	for _, w := range []string{"$200.00", "before half of it ($100.00)", "open the PR"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("task override: %q lacks %q", got, w)
+		}
+	}
+	// a retry whose earlier rounds already spent half is told to push now
+	r2, s2, _ := spentBeforeRetry(t)
+	if err := s2.SetCfg("task_budget_usd", "15"); err != nil {
+		t.Fatal(err)
+	}
+	got = r2.kickoffBudgetNote("T-0001")
+	if !strings.Contains(got, "$15.00") || !strings.Contains(got, "open the PR now") || strings.Contains(got, "before half") {
+		t.Errorf("past half: %q", got)
+	}
+}

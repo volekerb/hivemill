@@ -300,3 +300,25 @@ func TestSettingsMCPNeverRendersValues(t *testing.T) {
 		}
 	}
 }
+
+// G-092: the machines, skills and MCP sections that are a bare head and a table are cards; forms keep their rows.
+func TestSettingsSysTableSectionsAreCards(t *testing.T) {
+	t.Parallel()
+	c := newConsoleRig(t)
+	sess := c.login()
+	for p, ids := range map[string][]string{
+		"/settings/skills": {"sk-h", "rp-h", "kp-h"},
+		"/settings/mcp":    {"mr-h"},
+	} {
+		body := c.do("GET", p, nil, sess, nil).Body.String()
+		for _, id := range ids {
+			if !strings.Contains(body, `<section class="card" aria-labelledby="`+id+`">`+"\n"+`<h2 id="`+id+`">`) {
+				t.Errorf("%s: section %s is not a card with its head", p, id)
+			}
+		}
+	}
+	body := c.do("GET", "/settings/machines", nil, sess, nil).Body.String()
+	if strings.Contains(body, `<section class="card" aria-labelledby="cap-h">`) || !strings.Contains(body, `action="/settings/machines" class="rows"`) {
+		t.Error("/settings/machines: the capacity form keeps its rows and is not wrapped in a card")
+	}
+}
