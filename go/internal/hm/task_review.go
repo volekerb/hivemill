@@ -169,10 +169,20 @@ func (r *Runner) archiveReviewArtifacts(worktree, id string) (func(), error) {
 		if err != nil {
 			return noop, err
 		}
-		if err := os.Rename(root, filepath.Join(archive, ".hivemill")); err != nil {
+		held := filepath.Join(archive, ".hivemill")
+		if err := os.Rename(root, held); err != nil {
 			return noop, err
 		}
-		return noop, os.MkdirAll(root, 0o755)
+		back := func() {
+			if os.RemoveAll(root) == nil {
+				_ = os.Rename(held, root)
+			}
+		}
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			back()
+			return noop, err
+		}
+		return back, nil
 	}
 	tracked := map[string]bool{}
 	rc, out, errs := r.Tools.Git(worktree, "ls-files", "-z", "--", ".hivemill")
