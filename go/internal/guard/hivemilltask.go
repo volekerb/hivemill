@@ -76,7 +76,7 @@ func isHivemillName(name string) bool {
 // hivemill word is judged only when one of them follows it: `grep -rn hivemill docs` is a search.
 var hivemillCommands = set("affected", "ask", "backup", "boss", "brief", "check", "clean", "config", "console",
 	"daemon", "digest", "drain", "eval", "gate", "goal", "guard", "health", "herdr", "inbox", "init", "judge",
-	"launchd", "lesson", "local", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs",
+	"launchd", "lesson", "local", "machine", "mainci", "merge", "obs", "otel", "planner", "pr", "project", "proofs",
 	"redmain", "release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task",
 	"upstream", "waste", "worker-credential")
 

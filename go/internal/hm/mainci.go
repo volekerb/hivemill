@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -412,8 +413,8 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 	if head = strings.TrimSpace(head); rc != 0 || head == "" {
 		return "", fmt.Errorf("cannot read origin/%s: %s", m.Base, firstLine(errs))
 	}
-	if m.Tested != head {
-		return "", fmt.Errorf("%w: main of %s is at %.12s, last tested at %q: a changed or untested head queues by itself after a merge", ErrRefused, project, head, m.Tested)
+	if tested := cmp.Or(m.Tested, m.Green); tested != head {
+		return "", fmt.Errorf("%w: main of %s is at %.12s, last tested at %q: a changed or untested head queues by itself after a merge", ErrRefused, project, head, tested)
 	}
 	if prior, done := m.Rechecks[head]; done && !again {
 		return "", fmt.Errorf("%w: %.12s was rechecked already (%s): the owner approves another with --again", ErrRefused, head, prior)
@@ -427,7 +428,6 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 	if err := r.saveMainCI(m); err != nil {
 		return "", err
 	}
-	_ = os.Remove(filepath.Join(r.mainCIDir(), project, fmt.Sprintf("%.12s", head), "failing-output.log")) // of the run before
 	m.Want = true
 	r.queueMainCI(m)
 	if m.Want || !slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == project && x.Head == head }) {
@@ -440,6 +440,7 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 		r.saveMainCI(m)
 		return "", fmt.Errorf("main CI of %s could not be queued", project)
 	}
+	_ = os.Remove(filepath.Join(r.mainCIDir(), project, fmt.Sprintf("%.12s", head), "failing-output.log")) // of the run before
 	if err := r.saveMainCI(m); err != nil {
 		return head, fmt.Errorf("queued, but the state is not saved: %w", err)
 	}
