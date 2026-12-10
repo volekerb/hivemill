@@ -2139,9 +2139,12 @@ func (r *Runner) cleanCheck(now time.Time) *OwnerAlert {
 	if json.Unmarshal([]byte(r.Store.Meta(cleanRunMeta)), &runs) != nil {
 		return nil
 	}
+	known := append([]string{r.Machine()}, r.otherMachines()...) // a machine that left session_machines is forgotten
 	names := make([]string, 0, len(runs))
 	for m := range runs {
-		names = append(names, m)
+		if slices.Contains(known, m) {
+			names = append(names, m)
+		}
 	}
 	slices.Sort(names)
 	var stale, lines []string

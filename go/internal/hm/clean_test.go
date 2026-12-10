@@ -644,6 +644,10 @@ func TestHealthCleanStaleAlert(t *testing.T) {
 	if err := s.SetCfg("clean_every_min", "60"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetCfg("session_machines", "zz-fresh,zz-old,zz-new,zz-never"); err != nil {
+		t.Fatal(err)
+	}
+	r.recordCleanRun("zz-removed", now.Add(-9*time.Hour), errors.New("gone")) // not a session machine any more
 	if a := r.cleanCheck(now); a != nil {
 		t.Fatalf("alert without any record: %+v", a)
 	}
@@ -656,7 +660,7 @@ func TestHealthCleanStaleAlert(t *testing.T) {
 		t.Fatalf("alert = %+v", a)
 	}
 	if !strings.Contains(a.Text, "zz-old") || !strings.Contains(a.Text, "exit 1: hc: down") ||
-		strings.Contains(a.Text, "zz-fresh") || strings.Contains(a.Text, "zz-new") || strings.Contains(a.Text, "more") {
+		strings.Contains(a.Text, "zz-fresh") || strings.Contains(a.Text, "zz-new") || strings.Contains(a.Text, "zz-removed") ||strings.Contains(a.Text, "more") {
 		t.Errorf("text = %q", a.Text)
 	}
 	r.recordCleanRun("zz-never", now.Add(-5*time.Hour), errors.New("refused"))
