@@ -128,7 +128,7 @@ func TestCleanTmpSizeCountsScratch(t *testing.T) {
 	big := strings.Repeat("x", 3<<20)
 	zzWrite(t, filepath.Join(tmp, "hivemill-big", "f"), big)
 	zzWrite(t, filepath.Join(tmp, "claude-"+strconv.Itoa(os.Getuid()), "s", "sess", "scratchpad", "f"), big)
-	if got := f.r.categorySizes()[cleanTmp]; got < 6 {
+	if got := f.r.measureUsage(nil).SizesMB[cleanTmp]; got < 6 {
 		t.Fatalf("tmp category is %d MB, want at least 6", got)
 	}
 }
