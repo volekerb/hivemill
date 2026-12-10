@@ -33,7 +33,7 @@
 {{end}}{{if not .WasteUSD}}<div class="pb"><p class="empty">No cost patterns flagged in the {{.Hours}} report window.{{if .Context}} The rows below are context, not counted in the flagged cost.{{end}}</p></div>
 {{end}}{{if .Findings}}<div class="scroll" tabindex="0" role="region" aria-label="Recorded cost patterns"><table class="waste">
 <tr><th scope="col">Kind</th><th scope="col" class="num">$ in {{.Hours}}</th><th scope="col">Item</th><th scope="col">Suggested action</th></tr>
-{{range .Findings}}<tr><td>{{.KindText}}{{if .Soft}} <span class="chip">context</span>{{end}}</td><td class="num">{{if .Soft}}<span class="muted">not counted</span>{{else}}{{usd .USD}}{{end}}</td><td>{{$sub := .Subject}}{{with $.LocalTaskKey $sub}}<a href="{{$.Q "/task" "k" .}}"><code>{{$sub}}</code></a><span class="trace-link"><a href="{{$.InvestigateTaskQ .}}">Investigate</a></span>{{else}}<code>{{$sub}}</code>{{end}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}</td><td class="hint">{{.Hint}}</td></tr>
+{{range .Findings}}<tr><td>{{.KindText}}{{if .Soft}} <span class="chip">context</span>{{end}}</td><td class="num">{{if .Soft}}<span class="muted">not counted</span>{{else}}{{usd .USD}}{{end}}</td><td>{{$sub := .Subject}}{{$key := $.LocalTaskKey $sub}}{{if $key}}<a href="{{$.Q "/task" "k" $key}}"><code>{{$sub}}</code></a>{{else}}<code>{{$sub}}</code>{{end}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}{{if $key}}<span class="trace-link"><a href="{{$.InvestigateTaskQ $key}}">Investigate</a></span>{{end}}</td><td class="hint">{{.Hint}}</td></tr>
 {{end -}}
 </table></div>
 {{end}}{{end}}
