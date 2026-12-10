@@ -163,3 +163,28 @@ func TestBossDecisionsWindowOlderNeedsManyOldLines(t *testing.T) {
 		t.Fatal("32 old lines did not end the scan")
 	}
 }
+
+func TestBriefDeltaShowsCutLinesLater(t *testing.T) {
+	r, _, _ := bossRunner(t)
+	now := time.Now()
+	r.BriefDelta(now) // the cursor starts at the quiet brief
+	for i := 0; i < 8; i++ {
+		writeBossEvent(t, r, now.Add(-time.Hour), "task.budget", fmt.Sprintf("T-04%02d", i),
+			map[string]any{"usd": 10.0, "by": BossName, "reason": strings.Repeat("zz-test long reason ", 5)})
+	}
+	shown := map[string]bool{}
+	first := r.BriefDelta(now)
+	if !strings.Contains(first, " more (") {
+		t.Fatalf("8 decisions fit under the cap; the test needs longer lines:\n%s", first)
+	}
+	for delta, round := first, 0; round < 4; delta, round = r.BriefDelta(now), round+1 {
+		for i := 0; i < 8; i++ {
+			if task := fmt.Sprintf("T-04%02d", i); strings.Contains(delta, "budget "+task+" ") {
+				shown[task] = true
+			}
+		}
+	}
+	if len(shown) != 8 {
+		t.Fatalf("deltas showed %d of 8 boss decisions: %v", len(shown), shown)
+	}
+}
