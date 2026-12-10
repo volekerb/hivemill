@@ -737,6 +737,11 @@ func (r *Runner) diskUse(path string) (uint64, uint64, error) {
 	if r.DiskFree != nil {
 		return r.DiskFree(path)
 	}
+	return LocalDiskUse(path)
+}
+
+// LocalDiskUse reads the filesystem of path; a variable so tests can pin it.
+var LocalDiskUse = func(path string) (uint64, uint64, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, 0, err
