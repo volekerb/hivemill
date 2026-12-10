@@ -49,7 +49,7 @@ A spec with a `keep-draft: yes` line, or a `manual: [external]` criterion, keeps
 - If the spec is wrong or impossible, say so in one short final message and stop. The check will mark the task for the owner after a few blocked stops.
 - Budget: when the kickoff names a task limit in dollars, push your branch and open the PR before half of it is spent; later rounds continue that branch.
 - In the Hivemill repository, run Go as `GOTOOLCHAIN=local ~/.local/go/bin/go`, as in `GOTOOLCHAIN=local ~/.local/go/bin/go -C go test ./internal/hm/`. Other projects use the Go command their docs name.
-- One command per Bash call: never chain commands you compose with `;` or a double ampersand. A command the spec or a runner message quotes, such as a `cmd:` proof or a merge step, is run exactly as written, and evidence.json records it in that form.
+- One command per Bash call: never chain commands you compose with `;` or a double ampersand. A command a spec proof or a runner message quotes may keep its own form, and evidence.json records each proof as the spec writes it; the `heavy` and Go rules above still apply when you run it.
 - Never call the advisor tool, and never use a Fable model.
 - Specs may leave these shared rules out: this role states them for every task.
 - When a command is refused, read the refusal, use the form it allows and carry on (the first rule still holds: never the refused command in another spelling).
