@@ -143,13 +143,15 @@ type goEvents struct {
 	failed     []TestID        // top-level tests that failed
 	failedSubs map[TestID][]string
 	panicked   map[TestID]bool              // top-level tests that panicked or timed out
+	messages   map[TestID][]string          // top-level test -> failure messages (FailureMessage)
 	results    map[string]map[string]string // package -> full test name -> action
 	malformed  bool
 }
 
 func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{},
-		failedSubs: map[TestID][]string{}, panicked: map[TestID]bool{}, results: map[string]map[string]string{}}
+		failedSubs: map[TestID][]string{}, panicked: map[TestID]bool{}, messages: map[TestID][]string{},
+		results: map[string]map[string]string{}}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 16<<20)
 	for scanner.Scan() {
@@ -160,9 +162,15 @@ func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 		}
 		if e.Output != "" {
 			fmt.Fprint(out, e.Output)
-			if e.Test != "" && strings.HasPrefix(e.Output, "panic: ") {
+			if e.Test != "" {
 				top, _, _ := strings.Cut(e.Test, "/")
-				ev.panicked[TestID{e.Package, top}] = true
+				id := TestID{e.Package, top}
+				if strings.HasPrefix(e.Output, "panic: ") {
+					ev.panicked[id] = true
+				}
+				if msg, ok := FailureMessage(e.Output); ok {
+					ev.messages[id] = append(ev.messages[id], msg)
+				}
 			}
 		}
 		if e.Action != "pass" && e.Action != "fail" && e.Action != "skip" {
@@ -220,17 +228,19 @@ func runPattern(tests []string) string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
-// passesWithout re-runs pkg on the head with the named top-level tests skipped: a
-// TestMain or leak check can fail beside a baseline test, and this run shows whether
-// anything else in the package fails.
-func passesWithout(ctx context.Context, dir, pkg string, skip []string) bool {
+// passesWithout re-runs every package on the head with the named top-level tests
+// skipped: a TestMain or leak check can fail beside a baseline test, and a failure that
+// `go test` reports only on stderr has no event, so the whole run must pass without
+// the baseline tests. A same-named test in another package is skipped too; the first
+// run already gave its result there.
+func passesWithout(ctx context.Context, dir string, skip []string) bool {
 	timeout := time.Second
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = max(time.Until(dl), time.Second)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := goTestCmd(ctx, dir, timeout, "-skip", runPattern(skip), pkg)
+	cmd := goTestCmd(ctx, dir, timeout, "-skip", runPattern(skip), "./...")
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false
@@ -239,7 +249,7 @@ func passesWithout(ctx context.Context, dir, pkg string, skip []string) bool {
 	if scanErr != nil {
 		cancel()
 	}
-	return cmd.Wait() == nil && scanErr == nil && !ev.malformed && ev.passedPkgs[pkg] && len(ev.failedPkgs) == 0
+	return cmd.Wait() == nil && scanErr == nil && !ev.malformed && len(ev.passedPkgs) > 0 && len(ev.failedPkgs) == 0
 }
 
 // runGoTests runs every package; with base set, a failing test that also fails on the
@@ -267,7 +277,7 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		fmt.Fprintln(stderr, "affected: test execution incomplete (deadline or output failure)")
 		return ExitBudget
 	}
-	tests, packages := ev.tests, len(ev.passedPkgs)
+	tests, packages, nBaseline := ev.tests, len(ev.passedPkgs), 0
 	if err != nil {
 		if base == nil || len(ev.failed) == 0 || ev.failedOutsideTests() {
 			fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
@@ -275,7 +285,7 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		}
 		// The head run is complete and failed: a base re-run that errors or runs out of
 		// budget leaves every failure counted, as before baseline detection.
-		regressions, baseline, berr := SplitBaseline(ctx, ev.failed, ev.failedSubs, base)
+		regressions, baseline, berr := SplitBaseline(ctx, ev.failed, ev.failedSubs, ev.messages, base)
 		if berr != nil {
 			fmt.Fprintf(stderr, "affected: merge-base re-run failed, every failure counts: %v\n", berr)
 		}
@@ -292,20 +302,18 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		}
 		baseline = kept
 		if len(regressions) == 0 && len(cut) == 0 {
-			skip := map[string][]string{}
-			var order []string
+			seen := map[string]bool{}
+			var skip []string
 			for _, id := range baseline {
-				if skip[id.Pkg] == nil {
-					order = append(order, id.Pkg)
+				if !seen[id.Test] {
+					seen[id.Test] = true
+					skip = append(skip, id.Test)
 				}
-				skip[id.Pkg] = append(skip[id.Pkg], id.Test)
 			}
-			for _, pkg := range order {
-				if !passesWithout(ctx, dir, pkg, skip[pkg]) {
-					fmt.Fprintf(stderr, "affected: package fails with its baseline tests skipped: %s\n", pkg)
-					fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
-					return 1
-				}
+			if !passesWithout(ctx, dir, skip) {
+				fmt.Fprintln(stderr, "affected: Go tests still fail with the baseline tests skipped")
+				fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
+				return 1
 			}
 		}
 		if len(regressions) > 0 || len(cut) > 0 {
@@ -318,12 +326,16 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 			fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
 			return 1
 		}
-		tests += len(baseline)
 		packages += len(ev.failedPkgs)
+		nBaseline = len(baseline)
 	}
-	if ev.malformed || scanErr != nil || tests == 0 || packages == 0 {
+	if ev.malformed || scanErr != nil || tests+nBaseline == 0 || packages == 0 {
 		fmt.Fprintln(stderr, "affected: no verified Go test result")
 		return 2
+	}
+	if nBaseline > 0 {
+		fmt.Fprintf(stdout, "Ran %d passing tests and %d baseline failures in %d packages: OK\n", tests, nBaseline, packages)
+		return 0
 	}
 	fmt.Fprintf(stdout, "Ran %d tests in %d packages: OK\n", tests, packages)
 	return 0
@@ -335,16 +347,18 @@ type baseTree struct {
 	parent, dir       string
 }
 
-func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[string]string, error) {
+func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (BaseResult, error) {
 	if b.dir == "" {
 		parent, err := os.MkdirTemp("", "hivemill-affected-base-")
 		if err != nil {
-			return nil, err
+			return BaseResult{}, err
 		}
 		dir := filepath.Join(parent, "tree")
+		// A killed earlier run can leave a registered tree whose directory is gone.
+		Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "prune")
 		if _, err := Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", dir, b.commit); err != nil {
 			os.RemoveAll(parent)
-			return nil, err
+			return BaseResult{}, err
 		}
 		b.parent, b.dir = parent, dir
 	}
@@ -357,10 +371,10 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[str
 	cmd := goTestCmd(runCtx, filepath.Join(b.dir, b.rel), timeout, "-run", runPattern(tests), pkg)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return BaseResult{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return BaseResult{}, err
 	}
 	ev, scanErr := scanGoEvents(pipe, io.Discard)
 	if scanErr != nil {
@@ -368,14 +382,19 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[str
 	}
 	cmd.Wait() // a failing test exits non-zero; its events carry the result
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return BaseResult{}, ctx.Err()
 	}
 	if scanErr != nil {
-		return nil, scanErr
+		return BaseResult{}, scanErr
 	}
-	res := map[string]string{}
+	res := BaseResult{Results: map[string]string{}, Messages: map[string][]string{}}
 	for name, action := range ev.results[pkg] {
-		res[name] = action
+		res.Results[name] = action
+	}
+	for id, msgs := range ev.messages {
+		if id.Pkg == pkg {
+			res.Messages[id.Test] = msgs
+		}
 	}
 	return res, nil
 }

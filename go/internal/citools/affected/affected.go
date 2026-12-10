@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -70,17 +71,36 @@ type TestID struct{ Pkg, Test string }
 
 func (id TestID) String() string { return id.Pkg + " " + id.Test }
 
-// BaseRunner re-runs the named top-level tests of one package on the merge base and
-// returns each test's and subtest's result there ("pass", "fail" or "skip") by full
-// name. A test missing from the map did not run on the base: it is new in the task or
-// its package does not build there.
-type BaseRunner func(ctx context.Context, pkg string, tests []string) (map[string]string, error)
+// BaseResult is what a merge-base re-run of one package reports.
+type BaseResult struct {
+	Results  map[string]string   // full test name (subtests included) -> "pass", "fail" or "skip"
+	Messages map[string][]string // top-level test -> its failure messages, see FailureMessage
+}
+
+// BaseRunner re-runs the named top-level tests of one package on the merge base. A
+// test missing from Results did not run on the base: it is new in the task or its
+// package does not build there.
+type BaseRunner func(ctx context.Context, pkg string, tests []string) (BaseResult, error)
+
+var failureLine = regexp.MustCompile(`^\s+([\w.-]+\.go):\d+: (.*)$`)
+
+// FailureMessage normalises one line of test output to "file.go: message", without the
+// line number, which moves with unrelated edits; ok is false for any other line.
+func FailureMessage(line string) (msg string, ok bool) {
+	m := failureLine.FindStringSubmatch(strings.TrimRight(line, "\n"))
+	if m == nil {
+		return "", false
+	}
+	return m[1] + ": " + m[2], true
+}
 
 // SplitBaseline sorts head failures by their result on the merge base. A test is
-// baseline when it fails there too and so does every subtest that failed on the head
-// (subs, keyed by top-level test, full subtest names); otherwise it counts against the
-// task. When the base cannot be run, every failure counts.
-func SplitBaseline(ctx context.Context, failed []TestID, subs map[TestID][]string, base BaseRunner) (regressions, baseline []TestID, err error) {
+// baseline when it fails there too, so does every subtest that failed on the head
+// (subs, keyed by top-level test, full subtest names), and every failure message it
+// printed on the head (msgs) also appears on the base: a new assertion, or a base
+// failure for another reason such as a file missing from the base checkout, counts
+// against the task. When the base cannot be run, every failure counts.
+func SplitBaseline(ctx context.Context, failed []TestID, subs, msgs map[TestID][]string, base BaseRunner) (regressions, baseline []TestID, err error) {
 	byPkg := map[string][]string{}
 	var order []string
 	for _, id := range failed {
@@ -96,9 +116,16 @@ func SplitBaseline(ctx context.Context, failed []TestID, subs map[TestID][]strin
 		}
 		for _, test := range byPkg[pkg] {
 			id := TestID{pkg, test}
-			same := res[test] == "fail"
+			same := res.Results[test] == "fail"
 			for _, sub := range subs[id] {
-				same = same && res[sub] == "fail"
+				same = same && res.Results[sub] == "fail"
+			}
+			onBase := map[string]bool{}
+			for _, m := range res.Messages[test] {
+				onBase[m] = true
+			}
+			for _, m := range msgs[id] {
+				same = same && onBase[m]
 			}
 			if same {
 				baseline = append(baseline, id)
