@@ -1026,7 +1026,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
 // the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
-// PR's own diff against its merge base is byte-identical at both heads. A git failure is an error, which the caller logs;
+// PR's own diff against its merge base is byte-identical at both heads after ownDiffKey. A git failure is an error, which the caller logs;
 // it does not carry the approval but asks the owner again.
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	// an unset base is main, as the held question names it (fileHeldAsk)
@@ -1082,7 +1082,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		return false, err
 	}
 	defer os.RemoveAll(tmp)
-	// the diff goes to a file: the Git tool trims its output, and the compare is byte for byte
+	// the diff goes to a file: the Git tool trims its output; the compare is byte for byte after ownDiffKey
 	own := func(x string) (string, error) {
 		rc, mb, errs := g(wt, "merge-base", base, x)
 		if rc != 0 || mb == "" {
@@ -1093,7 +1093,7 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 			return "", fmt.Errorf("git diff: %s", firstLine(errs))
 		}
 		d, err := os.ReadFile(out)
-		return string(d), err
+		return ownDiffKey(string(d)), err
 	}
 	before, err := own(approved)
 	if err != nil {
@@ -1104,6 +1104,54 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		return false, err
 	}
 	return before == after, nil
+}
+
+// hunkHeader is a unified-diff hunk header: its start lines and the section text after it come from main's file.
+var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+
+// ownDiffKey is the part of a PR's own diff (git diff --full-index --binary) that is the PR's: every added, removed and
+// context line and every other file header line stays, byte for byte. What only names main's side goes: a file's
+// `index` line (its blob ids change whenever main changes a file the PR also touches) and the start lines and section
+// text of each hunk header (they move when main adds or removes lines above the hunk); the hunk lengths stay. A binary
+// file's patch is kept whole, index line included: its delta is against main's blob. (2026-12-10: T-2407 lost four
+// approvals to refreshes whose own diff differed only in the index line of a file main had also changed.)
+func ownDiffKey(diff string) string {
+	var b strings.Builder
+	for _, f := range splitFileDiffs(diff) {
+		if strings.Contains(f, "\nGIT binary patch\n") || strings.Contains(f, "\nBinary files ") {
+			b.WriteString(f)
+			continue
+		}
+		header := true // the lines before a file's first hunk are its header
+		for _, l := range strings.SplitAfter(f, "\n") {
+			switch {
+			case strings.HasPrefix(l, "@@ "):
+				header = false
+				if m := hunkHeader.FindStringSubmatch(l); m != nil {
+					l = "@@ -" + or(m[1], "1") + " +" + or(m[2], "1") + " @@\n"
+				}
+			case header && strings.HasPrefix(l, "index "):
+				continue
+			}
+			b.WriteString(l)
+		}
+	}
+	return b.String()
+}
+
+// splitFileDiffs cuts a git diff into one piece per file, each starting at its "diff --git " line.
+func splitFileDiffs(diff string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(diff); {
+		j := strings.Index(diff[i:], "\ndiff --git ")
+		if j < 0 {
+			break
+		}
+		out = append(out, diff[start:i+j+1])
+		start, i = i+j+1, i+j+1
+	}
+	return append(out, diff[start:])
 }
 
 // sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
