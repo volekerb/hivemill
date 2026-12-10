@@ -51,6 +51,7 @@ type taskState struct {
 var taskStates = []taskState{
 	{"waiting", "Waiting on you", "you", true},
 	{"working", "Working", "", true},
+	{"review", "Waiting on review", "", true},
 	{"ci", "In CI", "", true},
 	{"merge", "To merge", "", true},
 	{"queued", "Queued", "", true},
@@ -104,6 +105,9 @@ func obsTaskState(t *ObsTask, now time.Time, asked bool) (string, string) {
 	if asked {
 		return "waiting", askedNote
 	}
+	if since, ok := inReviewSince(t); ok {
+		return "review", "waiting on the outside review since " + since
+	}
 	switch f.Stage {
 	case "ci":
 		return "ci", ""
@@ -111,6 +115,20 @@ func obsTaskState(t *ObsTask, now time.Time, asked bool) (string, string) {
 		return "merge", ""
 	}
 	return "working", ""
+}
+
+// inReviewSince says whether the task's newest pr.flow event is the review stage (review.go), and since when.
+func inReviewSince(t *ObsTask) (string, bool) {
+	var last *Event
+	for i := range t.Events {
+		if e := &t.Events[i]; e.Event == "pr.flow" && (last == nil || !evTime(*e).Before(evTime(*last))) {
+			last = e
+		}
+	}
+	if last == nil || last.Data["state"] != FlowReview {
+		return "", false
+	}
+	return last.TS, true
 }
 
 // workData is what the Tasks and Goals pages read once per request: every task with its state, this factory's goals
