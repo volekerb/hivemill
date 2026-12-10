@@ -152,3 +152,53 @@ func TestObsFlowDesignChartAccessible(t *testing.T) {
 		t.Errorf("summary %q, table total %d and top %d", summary[0], total, top)
 	}
 }
+
+// Flow takes the Investigate look: every section is a card with a card head, and every row about a task in trouble
+// (stuck, long in working, in the timing history) opens that task in Investigate.
+func TestObsFlowSectionsAreCardsAndLinkInvestigate(t *testing.T) {
+	h, _ := obsFlowPage(t)
+	ago := func(hours int) string {
+		return time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format(time.RFC3339)
+	}
+	writeEvents(t, h.(*obsServer).r.Log.Path, ev(ago(3), "task.dispatched", "T-901", "G-001", "demo-app", "", "", nil))
+	_, body := obsGet(t, h, "/flow")
+	for id, title := range map[string]string{"flow-stuck": "Stuck now", "flow-stages": "Stage time", "flow-merged": "Merged per day"} {
+		if !strings.Contains(body, `<section class="card" id="`+id+`"><div class="card-head"><h2>`+title) {
+			t.Errorf("%s is not a card with a card head", title)
+		}
+	}
+	if strings.Contains(body, `class="panel"`) {
+		t.Error("Flow draws cards, not panels")
+	}
+	stuck := obsFlowSection(t, body, "Stuck now")
+	if !strings.Contains(stuck, `<a href="/task?k=box-a%2FT-901&amp;view=investigate">Investigate</a>`) {
+		t.Errorf("the stuck row does not open T-901 in Investigate:\n%s", stuck)
+	}
+	_, timing := obsGet(t, h, "/flow?view=timing")
+	if !strings.Contains(timing, `<section class="card" id="flow-timing"><div class="card-head"><h2>Task timing history</h2>`) {
+		t.Errorf("the timing history is not a card:\n%s", timing)
+	}
+	rows := regexp.MustCompile(`<tr><td><a href="/task\?k=[^"]+">[^<]+</a>(<span class="trace-link"><a href="/task\?k=[^"&]+&amp;view=investigate">Investigate</a></span>)?</td>`).FindAllStringSubmatch(timing, -1)
+	if len(rows) == 0 {
+		t.Fatalf("no timing rows:\n%s", timing)
+	}
+	for _, m := range rows {
+		if m[1] == "" {
+			t.Errorf("a timing row has no Investigate link: %s", m[0])
+		}
+	}
+}
+
+// Flow's stage columns are the stage machine's phases under their Flow names, so Flow and Investigate list the same
+// stages in the same order.
+func TestObsFlowStagesComeFromTheStageMachine(t *testing.T) {
+	var want []string
+	for _, ph := range phaseOrder {
+		if ph != "held" {
+			want = append(want, flowStage(ph))
+		}
+	}
+	if strings.Join(FlowStages, ",") != strings.Join(want, ",") || strings.Join(FlowStages, ",") != "dispatched,gate,ci,judge,merge" {
+		t.Errorf("FlowStages %q, want %q", FlowStages, want)
+	}
+}

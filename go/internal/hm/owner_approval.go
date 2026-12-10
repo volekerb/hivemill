@@ -353,13 +353,16 @@ func (r *Runner) MergeActionWhy(task string) string {
 }
 
 // GateRetryActionWhy says why `gate retry T` is no proposal for the owner ("" = it is one): a held gate
-// infrastructure or baseline failure the boss already retried once at this head on its own.
+// infrastructure or baseline failure the boss already retried once at this head on its own, or may not retry on its own
+// because main is red.
 func (r *Runner) GateRetryActionWhy(task string) string {
 	run, err := r.Store.Run(task)
 	if err != nil || run == nil || run.State != Held || run.LocalCI == nil || !run.LocalCI.blocked(run.LocalCI.Head) {
 		return "only a held gate infrastructure or baseline failure can be retried"
 	}
-	if !r.BossGateRetried(task, run.LocalCI.Head) {
+	// a red main (or one that cannot be read) keeps the retry the owner's (RetryGate): the boss proposes it
+	red, rerr := r.Store.FactoryCfgErr("red_main:" + strings.ToLower(run.Repo))
+	if !r.BossGateRetried(task, run.LocalCI.Head) && rerr == nil && red == "" {
 		return "a gate retry is your own decision, once per head: `hivemill gate retry " + task + " --reason 'WHY'`"
 	}
 	return ""

@@ -1235,8 +1235,17 @@ func (r *Runner) judged(run *Run) {
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
-	run.JudgeRounds++
 	reasons := strings.Join(v.Reasons, "; ")
+	if v.Invalid && invalidVerdicts(run, v.Head) < 2 {
+		// the judge's output was malformed (a misquoted criterion, no fenced JSON) twice in one session: that says
+		// nothing about the PR. A fresh judge looks at the same head once before the task fails (2026-12-08: T-2391's
+		// passing work was failed for a judge quote that ended in "(...)").
+		run.History = append(run.History, fmt.Sprintf("round %d: judge gave no valid verdict; a fresh judge reads the same head", run.Round))
+		_ = r.Log.Emit("judge.rejudge", run, Event{Data: map[string]any{"head": v.Head, "why": truncate(reasons, 300)}})
+		r.startJudge(run)
+		return
+	}
+	run.JudgeRounds++
 	run.History = append(run.History, fmt.Sprintf("round %d: judge REJECT: %s", run.Round, truncate(reasons, 300)))
 	if run.JudgeRounds >= cfgInt(r.Store, "judge_rounds_max") || v.Invalid {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
@@ -1266,6 +1275,17 @@ func (r *Runner) judged(run *Run) {
 		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
 		_ = r.Store.PutRun(run)
 	}
+}
+
+// invalidVerdicts counts the judge verdicts at head that were no valid verdict.
+func invalidVerdicts(run *Run, head string) int {
+	n := 0
+	for _, x := range run.Verdicts {
+		if x.Invalid && x.Head == head {
+			n++
+		}
+	}
+	return n
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
