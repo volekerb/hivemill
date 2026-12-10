@@ -31,14 +31,14 @@ type OwnerApproval struct {
 }
 
 // plainApproveRe is the whole of an owner message that plainly approves: "yes", "ok", "approve", "go ahead", "do it",
-// "approve 12", "approve 12 and 13", "yes to all", "approve all", after at most a "yes" or "ok". It is an allow-list:
+// "approve 12", "approve 12 and 13", "yes to all", "approve all", "allow and run", "proceed", after at most a "yes" or "ok". It is an allow-list:
 // no negation, condition, hedge or question fits in it.
 var plainApproveRe = regexp.MustCompile(`(?i)^\s*(?:(?:yes|yep|yeah|ok|okay|sure)[,.!]?\s+)?(?:please\s+)?` +
-	`(?:yes|yep|yeah|ok|okay|sure|approved?|go\s+ahead|do\s+it|lgtm)` +
-	`(?:[\s,.!]+(?:to|and|&|it|that|this|both|all|please|now|#?\d+))*\s*[.!]?\s*$`)
+	`(?:yes|yep|yeah|ok|okay|sure|approved?|allow(?:ed)?|proceed|go\s+ahead|do\s+it|run\s+it|lgtm)` +
+	`(?:[\s,.!]+(?:to|and|&|it|that|this|both|all|please|now|run|proceed|go|#?\d+))*\s*[.!]?\s*$`)
 
 // approvalWordRe finds an approving word anywhere: a message with one that is not a plain approval is unclear.
-var approvalWordRe = regexp.MustCompile(`(?i)\b(?:yes|yep|yeah|ok|okay|sure|approved?|go\s+ahead|do\s+it|lgtm|ship|merge)\b`)
+var approvalWordRe = regexp.MustCompile(`(?i)\b(?:yes|yep|yeah|ok|okay|sure|approved?|allow(?:ed)?|proceed|go\s+ahead|do\s+it|run\s+it|lgtm|ship|merge)\b`)
 
 // declineRe finds a word that turns a message down: such a message answers without running the action.
 var declineRe = regexp.MustCompile(`(?i)\b(?:no|nope|not|don['’]?t|do\s+not|never|hold|cancel|stop|reject(?:ed)?|decline[sd]?)\b`)
