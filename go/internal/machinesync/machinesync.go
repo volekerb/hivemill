@@ -301,7 +301,9 @@ func copyOne(ctx context.Context, o Options, e Entry, checked os.FileInfo) error
 		fmt.Fprintf(o.Stderr, "copy to %s failed: %v\n%s\n", e.Dst, err, bytes.TrimSpace(Redact(errb, content)))
 		return ErrFailed
 	}
-	sout, serr, err := ssh(ctx, o, "stat -c %a "+shq(e.Dst), nil)
+	// GNU stat (Linux) and BSD stat (macOS) use different mode formats.
+	// Both failures still refuse the copy; neither path relaxes the 0600 check.
+	sout, serr, err := ssh(ctx, o, "stat -c %a "+shq(e.Dst)+" 2>/dev/null || stat -f %Lp "+shq(e.Dst), nil)
 	if err != nil {
 		fmt.Fprintf(o.Stderr, "mode check failed for %s: stat failed: %v\n%s\n", e.Dst, err, bytes.TrimSpace(Redact(serr, content)))
 		return ErrFailed

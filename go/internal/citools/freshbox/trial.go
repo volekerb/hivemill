@@ -24,6 +24,7 @@ type TrialHost interface {
 	// executable, made readable/executable for the disposable account only as
 	// needed. The cleanup callback removes only that directory.
 	StageSelf() (path string, remove func() error, err error)
+	PathFS // read-only go-bin preflight before account creation
 }
 type Reporter interface{ Line(string) error }
 type reportWriter struct{ report Reporter }
@@ -85,6 +86,11 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 			return fail("test home or mailbox appeared before creation")
 		}
 	}
+	// The disposable account must be able to run --go-bin; refuse while no
+	// account exists rather than after creating one.
+	if err := CheckGoBinary(h, o.GoBinary); err != nil {
+		return fail(err.Error())
+	}
 	create := Command{Args: []string{"useradd", "--create-home", "--shell", "/bin/bash", "--home-dir", o.Safety.Home, o.Safety.User}, Dir: "/", Timeout: time.Minute}
 	result := h.Run(ctx, create)
 	if !result.Started {
@@ -139,8 +145,10 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		return fail("installer did not reach the expected authentication boundary")
 	}
 	_ = report.Line("PASS native dependencies installed; waiting for owner login")
+	printInteractiveSteps(report, o.LoginTimeout, o.Token != "")
 	login := userSpec("claude")
 	login.Timeout, login.Input, login.Terminal = o.LoginTimeout, input, terminal
+	beginSteps(report, false, false)
 	if r := run("Claude login (complete /login, then /exit)", login, 0); r.Code != 0 {
 		return 1
 	}
@@ -153,6 +161,7 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		login.Input, login.Terminal = input, terminal
 	}
 	_ = report.Line("Waiting for GitHub login; interactive output is not recorded")
+	beginSteps(report, true, o.Token != "")
 	if r := run("GitHub login", login, 0); r.Code != 0 {
 		return 1
 	}

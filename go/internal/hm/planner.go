@@ -1304,8 +1304,12 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 		if x.PRURL == "" {
 			pr = "It has no open PR: push that head if needed and open one from " + x.Branch + " first"
 		}
-		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. Repair the gate infrastructure, then run hivemill gate retry for this task to test the same head without a coding session. The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
-			x.Task, why, pr, tail)
+		repair := "Repair the gate infrastructure, then run hivemill gate retry for this task to test the same head without a coding session."
+		if c.baseline() {
+			repair = "No coding session can fix this head: " + baselineWayOut + ". Run hivemill gate retry for this task once main passes; if the head still fails then, the gate sends it to a coding session as an ordinary failure."
+		}
+		q = fmt.Sprintf("%s is held for you: %s. %s. Automatic retries are exhausted. %s The PR must remain at that head. Do not merge without a successful gate. The log ends:\n%s",
+			x.Task, why, pr, repair, tail)
 	}
 	if id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"}); err == nil && created {
 		if strings.Contains(q, heldAskSlot) { // the question names its own number, known only once it is filed

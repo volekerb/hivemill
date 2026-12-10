@@ -75,6 +75,8 @@ type GateRecord struct {
 	TaskDigest string `json:"task_digest,omitempty"`
 	// WorktreeDigest pins the files observed by a passing gate for PR-text-only reuse.
 	WorktreeDigest string `json:"worktree_digest,omitempty"`
+	// merged is the PR the gate found MERGED: not a worker problem, the hook ends the run as done instead
+	merged *PR
 }
 
 var (
@@ -592,49 +594,57 @@ func lastLines(s string, n int) string {
 // publicText runs the public-text guard over what the branch publishes and over the PR text: owner terms and secrets
 // for a public_text_repos repo, the secret checks alone for any other. A failure names the part that failed.
 func (r *Runner) publicText(repo, wt, base string, pr *PR) (bool, string) {
+	ok, note, _ := r.publicTextAt(repo, wt, base, "HEAD", pr)
+	return ok, note
+}
+
+// publicTextAt is publicText over the commits of base..head in wt. hit says that a check ran and found something (exit 1), as
+// against one that could not run (no terms, no allowlist, no repo list).
+func (r *Runner) publicTextAt(repo, wt, base, head string, pr *PR) (ok bool, note string, hit bool) {
 	public, err := r.publicTextRepo(repo)
 	if err != nil {
-		return false, err.Error()
+		return false, err.Error(), false
 	}
 	scan, args := guard.CISecretsGuardMain, []string(nil)
 	terms, why := r.guardArgs()
 	switch {
 	case public && why != "":
-		return false, why
+		return false, why, false
 	case public:
 		scan, args = guard.CIPublicTextGuardMain, terms
 	case why == "": // private repo: the terms only mask what the note shows
 		args = terms
 	}
-	check := func(what, stdin string, mode ...string) (bool, string) {
+	check := func(what, stdin string, mode ...string) (bool, string, bool) {
 		var out, errb bytes.Buffer
 		rc := scan(append(append([]string{}, args...), mode...), strings.NewReader(stdin), &out, &errb)
 		if rc == 0 {
-			return true, ""
+			return true, "", false
 		}
 		// no hit line (the guard could not decide): name every check that was running
 		part := "secrets"
-		switch owner, secrets := guard.CIHitParts(out.String()); {
+		owner, secrets := guard.CIHitParts(out.String())
+		switch {
 		case owner && secrets, public && !owner && !secrets:
 			part = "owner terms and secrets"
 		case owner:
 			part = "owner terms"
 		}
-		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6))
+		return false, fmt.Sprintf("public-text guard (%s) on %s exited %d: %s", part, what, rc, lastLines(out.String()+errb.String(), 6)), rc == 1 && (owner || secrets)
 	}
 	allow := filepath.Join(r.Env.Home, "ci", "scrub_allowlist.txt")
-	if ok, note := check("the commits", "", "push", "origin/"+base, "HEAD", "--repo", wt, "--allowlist", allow); !ok {
-		return false, note
+	if ok, note, hit := check("the commits", "", "push", "origin/"+base, head, "--repo", wt, "--allowlist", allow); !ok {
+		return false, note, hit
 	}
 	if pr != nil {
-		if ok, note := check("the PR title/body", pr.Title+"\n"+pr.Body, "text", "-"); !ok {
-			return false, note
+		if ok, note, hit := check("the PR title/body", pr.Title+"\n"+pr.Body, "text", "-"); !ok {
+			return false, note, hit
 		}
 	}
 	if !public {
-		return true, "no secrets (owner terms not checked: the repo is not in public_text_repos)"
+		return true, "no secrets (owner terms not checked: the repo is not in public_text_repos)", false
 	}
-	return true, "no hits"
+	return true, "no hits", false
 }
 
 // guardArgs are the public-text guard's owner-terms arguments; why says that there are no terms, so nothing may pass.
@@ -695,6 +705,8 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 		add("pr", false, fmt.Sprintf("no open PR for %s: push, then `hivemill pr create --title '%s: ...' --body -`", run.Branch, run.Task))
 	} else if pr, err = PRView(r.Tools, rec.PRURL); err != nil {
 		add("pr", false, "cannot read the PR: "+err.Error())
+	} else if pr.State == "MERGED" && !run.Eval && pr.HeadRefOid == rec.Head { // later local commits are not on main
+		rec.merged = pr // no pr block: the work is on main
 	} else if pr.State != "OPEN" {
 		add("pr", false, "the PR is "+pr.State)
 	} else if pr.HeadRefOid != rec.Head {
@@ -1076,6 +1088,9 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		}
 		return nil
 	}
+	if r.mergedNoRound(run) { // merged outside the runner: done, whatever the session wrote
+		return nil
+	}
 	if _, err := r.at(run).read(filepath.Join(run.Worktree, ".hivemill", "findings.json")); err != nil {
 		if blocked, err := r.answerGuardStop(run, h, out); blocked {
 			return err
@@ -1101,8 +1116,17 @@ func (r *Runner) GateHook(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	rec := r.Gate(run)
-	if rec.Undecided { // neither a pass nor an attempt: the idle watch brings the session back to stop again
+	if rec.merged != nil { // merged while the gate ran: the PR found there may be one the run did not record
+		run.PRURL = rec.PRURL
+	}
+	if rec.Undecided && rec.merged == nil { // neither a pass nor an attempt: the idle watch brings the session back to stop again
 		_ = r.Log.Emit("gate.deferred", run, Event{Session: h.SessionID, Role: "task", Data: map[string]any{"why": rec.Problems[0]}})
+		return nil
+	}
+	if rec.merged != nil { // merged outside the runner: record the task done, as a runner merge does
+		run.Unattended = false
+		_ = r.Log.Emit("run.reconciled", run, Event{Data: map[string]any{"repaired": []string{"PR merged outside the runner"}}})
+		r.finish(run, rec.merged)
 		return nil
 	}
 	// A PR body or summary that admits a required check was not run fails the gate whatever else it found: the run is

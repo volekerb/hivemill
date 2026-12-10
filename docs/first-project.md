@@ -87,6 +87,8 @@ Registration does not add the ID to the enabled `projects` configuration. Leave
 the new project off while preparing its first task. If the ID already exists,
 inspect its recorded values; do not assume that `project add` updated it. To change
 only the gate of an existing project, use `hivemill project gate ID --gate CMD`.
+It first runs the command in a fresh clone of the base branch and refuses one that
+fails there; `--no-check` (owner's shell only) skips that check.
 
 ## File the first goal and task
 
@@ -109,7 +111,7 @@ cat > first-acceptance.md <<'ACCEPTANCE'
 1. The guide has a Local checks section - cmd:grep -Fq '## Local checks' CONTRIBUTING.md => exit 0
 2. The guide names the verified command - cmd:grep -Fq 'make test' CONTRIBUTING.md => exit 0
 3. Existing checks still pass - test:make test
-4. The change stays in the contributor guide - cmd:git diff --name-only origin/main...HEAD | grep -v '^CONTRIBUTING.md$' => empty
+4. The change stays in the contributor guide - cmd:git diff --name-only origin/main...HEAD >/dev/null && git diff --name-only origin/main...HEAD | grep -vxF 'CONTRIBUTING.md' => exit 1
 ACCEPTANCE
 
 hivemill goal new --project "$hm_project" --title 'Document local checks' \

@@ -9,7 +9,17 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- Keep a refreshed run's merge slot while it repeats required checks, CI and review; prioritize those CI jobs and make other merges wait, preventing new base commits from repeatedly invalidating the same work. Held, ended and expired slots still release.
+- Required-check retries explain the full gate handoff: current-head review findings and acceptance evidence must be written before stopping, so successful manual builds do not leave a completed worker waiting outside the gate.
+- A re-file (`task add --refile-of`) starts on its own branch from the base, with the old branch kept as a read-only source, when a commit of the old branch is refused by the public-text guard or its PR was closed by a person; `task add --refile-of T-x --fresh-branch` asks for it. A clean old branch with an open PR is still continued. No force-push is allowed.
+- Give local Go gate packages a bounded 15-minute timeout and each full test invocation 20 minutes, preventing healthy runner integration tests from being killed at five minutes on factory hosts.
+
+- Verify synced file permissions on both Linux and macOS; make Go validation fixtures portable across cache and temporary-directory layouts and stable across clock boundaries and process startup delays.
+
+- Disk pressure in `hivemill clean`: below `clean_pressure_free_gb` (60) GB free or at `clean_pressure_pct` (85%) used on the disk of the worktrees, ended tasks keep their worktrees `clean_pressure_age_h` (2) hours instead of a day (or three for dirty and unmerged ones, still saved to the attic first). Still under pressure, the gitignored build directories (`node_modules`, `.next`, `DerivedData`, `dist`, `build`) of idle todo and blocked tasks go too (`clean_pressure_drop_deps`), checked with `git check-ignore` and `git ls-files`. Reserved tasks, active runs and worktrees a process works in are never touched. The report and `clean.done` carry `disk_pressure`; the owner gets one alert per pressure episode.
+- Boss wake: the daemon types one short note into an idle boss with an empty input line when open asks or held runs are new to it, so it settles what is within its authority with `--reason` and leaves the owner's items open. Each item is a durable row, delivered once and redelivered until the boss's hook acks it; at most one note per 5 minutes. A prompt holding the note is never recorded as owner words. `boss_wake` (on|off, owner-reserved) turns it off.
 - Budget guards: the task session is warned at 50% and 75% of its task's limit (`budget_warn_pct`); a budget failure keeps its PR open as a draft with the spend and limit instead of closing it; `task retry` needs `retry_min_headroom_pct` (33%) of the limit left; judge sessions no longer count against the task's coding limit and have their own cap, `judge_budget_usd` ($6), past which the run is held for the owner.
+- Added a task investigation view with selectable trace evidence, recorded prompts, stage timing and session cost coverage in light and dark themes. Branch relationships remain a later instrumentation step.
 
 ## [0.6.0] - Unreleased
 

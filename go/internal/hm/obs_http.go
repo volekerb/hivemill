@@ -338,6 +338,8 @@ type obsPage struct {
 	NotFound   string
 	LoadErr    string // a failed load: the message the plain-text 500 used to carry
 
+	Investigation *Investigation
+
 	obs          *Obs
 	snapshot     *Summary // one immutable summary shared by this page and its shell
 	snapshotRead bool     // true also pins a failed/missing read from a special Settings loader
@@ -349,7 +351,7 @@ type obsPage struct {
 // page's own selection (task, goal, session, grouping).
 func (p *obsPage) ResetQ() string {
 	v := url.Values{}
-	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show", "view", "stage"}, insightKeys...) {
+	for _, k := range append([]string{"project", "theme", "p", "g", "k", "s", "by", "tab", "status", "q", "show", "view", "stage", "step", "offset"}, insightKeys...) {
 		if x := p.Sel.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -400,7 +402,7 @@ func (p *obsPage) Q(path string, kv ...string) string {
 // ThemeQ is this page's own address with the theme switched, keeping the selection (p, g, k, s, by, t).
 func (p *obsPage) ThemeQ(theme string) string {
 	extra := []string{"theme", theme}
-	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view", "stage"}, insightKeys...) {
+	for _, k := range append([]string{"p", "g", "k", "s", "by", "t", "tab", "status", "q", "show", "limit", "view", "stage", "step", "offset"}, insightKeys...) {
 		if v := p.Sel.Get(k); v != "" {
 			extra = append(extra, k, v)
 		}
@@ -958,10 +960,14 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Sessions, p.Events = o.TaskSessions(t), t.Events
 		rd := s.redactor()
 		p.TermsNote = rd.notice()
-		p.Run = runViewLimits(rd.trace(s.traceV1(o, t)), o.Now, StuckLimits(s.r.Store))
+		trace := rd.trace(s.traceV1(o, t))
+		p.Run = runViewLimits(trace, o.Now, StuckLimits(s.r.Store))
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		s.taskActions(w, req, p)
 		s.originEvidence(req, p)
+		if q.Get("view") == "investigate" {
+			p.Investigation = buildInvestigation(p, trace, o.Now)
+		}
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},
 			crumb{or(t.Goal, "(no goal)"), p.Q("/goal", "g", t.Goal, "p", or(t.Project, NoProject))}, crumb{t.Task + " @" + t.Machine, ""})
 	case "/api/obs/task":

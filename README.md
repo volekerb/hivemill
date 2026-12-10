@@ -94,12 +94,12 @@ hivemill merge T-0001 --dry-run
 hivemill report                # cost, rounds and verdicts per task
 ```
 
-Acceptance criteria with proofs look like this. A `test:` proof with a space is a shell command that must exit 0; without one it is a Python unittest. A `cmd:` expectation is an exit code, a number, `empty` or text the output must contain:
+Acceptance criteria with proofs look like this. A `test:` proof with a space is a shell command that must exit 0; without one it is a Python unittest. A `cmd:` expectation is an exit code (`=> exit N`):
 
 ```
-1. one header row and one row per order - cmd:./app export --format csv --fixture tests/orders.json | wc -l => 4
+1. one header row and one row per order - cmd:test "$(./app export --format csv --fixture tests/orders.json | wc -l)" -eq 4 => exit 0
 2. an account sees only its own orders - test:pnpm --filter app test
-3. only the export code changes - cmd:git diff --name-only origin/main...HEAD | grep -vE '^(app/export/|tests/)' => empty
+3. only the export code changes - cmd:git diff --name-only origin/main...HEAD >/dev/null && git diff --name-only origin/main...HEAD | grep -vE '^(app/export/|tests/)' => exit 1
 ```
 
 ## How it works
@@ -134,7 +134,7 @@ flowchart LR
 | **Judge** | A separate read-only session that reads a packet of the task and diff (`hivemill judge packet`) and returns a verdict. |
 | **Merge** | Plain code that rechecks the head, checks, risk tier and main, then merges. |
 
-**Who talks to whom.** You talk only to the boss. It answers from the factory's state, records your decisions with your exact words (`hivemill ask answer N --owner-words '...'`), passes requests to the planner (`hivemill planner wake 'owner: ...'`) and code changes to tasks. The planner plans and is woken by factory events; task sessions and judges do the work. The daemon wakes the planner but never types into the boss.
+**Who talks to whom.** You talk only to the boss. It answers from the factory's state, records your decisions with your exact words (`hivemill ask answer N --owner-words '...'`), passes requests to the planner (`hivemill planner wake 'owner: ...'`) and code changes to tasks. The planner plans and is woken by factory events; task sessions and judges do the work. The daemon wakes the planner, and types only a short wake note into the boss when new asks or held runs wait (`boss_wake`); that note never counts as your words.
 
 **Why the judge matters.** The judge does not only check that the asked-for change is there. It must also list every behaviour change in the diff (failure paths, defaults, limits, timers, shared functions) and quote the criterion that asks for each one. A change with no criterion turns a MERGE into a REJECT, unless the judge marks it plausibly fine and says why: then it merges and is listed for you. In a risk-tier path, or where the judge cannot tell safe from unsafe, it is a HOLD for you. The judge packet also flags files changed outside the task's declared scope. This rule exists because the first version missed things: in the second pilot the judge passed three side effects that no criterion asked for. The fix shipped in [#904](https://github.com/volekerb/hivemill/pull/904) ([ADR 0009](docs/adr/0009-option-b-runner.md#pilot-results)).
 

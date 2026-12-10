@@ -30,6 +30,7 @@ var readinessPages = []struct {
 	{"board", "/board", 1000, 1800},
 	{"changelog", "/changelog", 1000, 0},
 	{"drill", "", 1600, 0},
+	{"investigate", "", 1080, 0},
 	{"flow", "/flow", 1500, 0},
 	{"hub", "/all", 1000, 0},
 	{"limits", "/limits", 1500, 0},
@@ -210,6 +211,9 @@ func TestReadinessShoot(t *testing.T) {
 		path := p.path
 		if p.name == "drill" {
 			path = drill
+		}
+		if p.name == "investigate" {
+			path = drill + "&view=investigate"
 		}
 		snap(p.name, base, path, 1440, p.height)
 		if p.narrow > 0 {

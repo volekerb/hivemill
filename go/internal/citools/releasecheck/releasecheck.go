@@ -461,6 +461,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
+// FreshboxGoBin is the placeholder --go-bin printed for the fresh-box test: a
+// world-readable install, not the caller's go, which may sit in a private home.
+const FreshboxGoBin = "/usr/local/go/bin/go"
+
 // OwnerCommands are the lines printed once all checks pass.
 func (g *Gate) OwnerCommands() []string {
 	v := g.Version
@@ -468,8 +472,9 @@ func (g *Gate) OwnerCommands() []string {
 	if parts := strings.Split(v, "."); parts[2] == "0" {
 		lines = append(lines, fmt.Sprintf("Reminder: v%s is a MINOR (or MAJOR) release. Before tagging, the owner also runs the native fresh-box startup test:", v),
 			fmt.Sprintf("  cd %s && mkdir -p run && go -C go build -o ../run/ci-freshbox ./cmd/ci-freshbox", shellQuote(g.Root)),
-			fmt.Sprintf("  cd %s && sudo ./run/ci-freshbox --go-bin \"$(command -v go)\" --repo %s --ref %s", shellQuote(g.Root), shellQuote(g.originURL()), shellQuote(g.SHA)),
-			"Use a Go binary accessible to the disposable account. This verifies native startup and cleanup; it does not prove a task can merge.")
+			fmt.Sprintf("  cd %s && sudo ./run/ci-freshbox --go-bin %s --repo %s --ref %s", shellQuote(g.Root), FreshboxGoBin, shellQuote(g.originURL()), shellQuote(g.SHA)),
+			fmt.Sprintf("Replace %s with a Go install the disposable account can execute (every parent directory o+x, the binary o+rx); ci-freshbox checks this first and refuses before creating the account.", FreshboxGoBin),
+			"This verifies native startup and cleanup; it does not prove a task can merge.")
 	}
 	return append(lines, fmt.Sprintf("Release v%s is ready. Owner, run:", v),
 		"  git -C ~/factory fetch origin",
