@@ -459,7 +459,7 @@ func (r *Runner) Start(id string) error {
 		"machine": machineLabel(pl.Machine), "skipped": pl.Skipped, "workflow": run.WorkflowAgents > 0}})
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
-	kick := Kickoff(run, t)
+	kick := Kickoff(run, t) + r.kickoffBudgetNote(id)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
 	} else if o, b := r.freshSource(run); o != "" {
