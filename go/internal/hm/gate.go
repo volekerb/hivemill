@@ -1264,7 +1264,7 @@ func (r *Runner) gateHoldKeep(run *Run, why string, keepJudge bool) {
 		return
 	}
 	if s, err := r.sq(); err == nil {
-		r.gateHeldAsk(s, run, why)
+		r.gateHeldAsk(s, run, why, keepJudge)
 	}
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
@@ -1273,7 +1273,7 @@ func (r *Runner) gateHoldKeep(run *Run, why string, keepJudge bool) {
 
 // gateHeldAsk files the boss question of a gate hold. No head passed the gate, so there is nothing to approve: the
 // question asks for a merge or close by hand, or for what to change.
-func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
+func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string, keptJudge ...bool) {
 	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
@@ -1282,7 +1282,11 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
 	if x.PRURL == "" {
 		pr = "It has no open PR. Answer with what to change"
 	}
-	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
+	tail := "No head of this round passed the gate, so there is no judged head to approve."
+	if len(keptJudge) > 0 && keptJudge[0] {
+		tail = "The judge's MERGE verdict of the run's head stands; the hold is about the worker's report."
+	}
+	q := fmt.Sprintf("%s is held for you: %s. %s. %s", x.Task, why, pr, tail)
 	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
 	switch {
 	case err != nil:

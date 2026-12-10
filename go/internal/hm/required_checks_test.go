@@ -439,11 +439,12 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 	}
 }
 
-func TestResumeForGateNamesGateRerunWording(t *testing.T) {
-	TestMissingRequiredMergeCheckResumesOrdinaryRun(t)
-}
+func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) { missingRequiredResume(t, false) }
 
-func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
+func TestResumeForGateNamesGateRerunWording(t *testing.T) { missingRequiredResume(t, true) }
+
+func missingRequiredResume(t *testing.T, wording bool) {
+	t.Helper()
 	f := gatedOn(t, Merging)
 	f.run.Agent = "claude-task-t-0001"
 	var prompt string
@@ -463,7 +464,7 @@ func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
 			t.Errorf("resume prompt omits gate handoff requirement %q", want)
 		}
 	}
-	if !strings.Contains(prompt, "the gate runs criterion N on this head") {
+	if wording && !strings.Contains(prompt, "the gate runs criterion N on this head") {
 		t.Errorf("resume prompt omits the safe wording: %q", prompt)
 	}
 	if len(f.merges) != 0 || f.run.State != Working || f.run.LastGate != nil || f.run.JudgeHead != "" {

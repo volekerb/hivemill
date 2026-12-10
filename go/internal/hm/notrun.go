@@ -3,6 +3,7 @@ package hm
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -323,18 +324,31 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool 
 	if !ok || rec == nil || rec.Head == "" {
 		return false
 	}
-	passed := false
-	for _, x := range rec.Reruns {
-		if fmt.Sprint(x.ID) == id && x.OK != nil && *x.OK {
-			passed = true
-		}
+	// every criterion the line names must have passed, not only the first one admitted
+	ids := []string{id}
+	for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
+		ids = append(ids, critNumRe.FindAllString(m[1], -1)...)
 	}
-	if !passed {
-		return false
+	for _, n := range ids {
+		passed := false
+		for _, x := range rec.Reruns {
+			if fmt.Sprint(x.ID) == n && x.OK != nil && *x.OK {
+				passed = true
+			}
+		}
+		if !passed {
+			return false
+		}
 	}
 	checks, _, err := r.RequiredChecks(run)
 	if err != nil {
 		return false
+	}
+	// a command in backticks that is no required check is something the gate did not run: fail closed
+	for _, span := range codeSpanRe.FindAllString(quote, -1) {
+		if !slices.Contains(checks, strings.Trim(span, "`")) {
+			return false
+		}
 	}
 	low := strings.ToLower(quote)
 	named := strings.Contains(low, "required") || strings.Contains(low, "build")

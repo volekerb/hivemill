@@ -330,15 +330,19 @@ func holdRec() *GateRecord {
 
 // A summary that says the worker did not run a criterion does not hold the run when the gate reran it green on the head.
 func TestNotRunAdmissionIgnoredWhenGateReranIt(t *testing.T) {
-	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	r, _, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
 	rec := holdRec()
+	if !r.holdNotRun(run, rec, "s-1", "Criteria 1 and 2: I didn't run them this round.") {
+		t.Fatal("a line that names criterion 2, which the gate saw fail, was ignored")
+	}
+	r, _, run = notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec = holdRec()
 	if r.holdNotRun(run, rec, "s-1", "Criteria 1 and 3: I didn't run them this round. The gate runs them.") {
 		t.Fatalf("held on an admission the gate reran: %q", run.MergeHold)
 	}
 	if len(rec.Problems) != 0 || run.State == Held {
 		t.Errorf("problems %v, state %s", rec.Problems, run.State)
 	}
-	_ = s
 }
 
 // A criterion the gate did not rerun green stays an admission and holds the run.
