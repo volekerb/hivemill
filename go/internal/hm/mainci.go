@@ -342,28 +342,33 @@ const failingOutputMax = 256 << 10
 
 // stepLogsScript runs in the checkout of a finished job and prints the log files the gate left there: any gate_cmd
 // writes its own step logs somewhere under the working directory (for example .gate-tmp/<step>.log) and prints only
-// a summary. Files the job made (untracked or ignored) that end in .log, .out or .txt, the ones that mention a failure
-// first-choice (all of them when none does), at most 40 files, the last 128 KiB of each.
+// a summary. Files the job made (untracked or ignored; dependency and build trees skipped) that end in .log, .out or
+// .txt, the ones that mention a failure first-choice (all of them when none does), at most 40 files, the last 6 KiB
+// of each, so that 40 of them fit the kept budget whole.
 const stepLogsScript = `
 list() { if git rev-parse -q --git-dir >/dev/null 2>&1; then git ls-files -z -o; else find . -type f -not -path './.git/*' -print0; fi; }
-list | while IFS= read -r -d '' f; do
-  case "$f" in *.log|*.out|*.txt) [ -s "$f" ] && [ ! -L "$f" ] && printf '%s\0' "$f" ;; esac
-done | head -z -n 400 > "${TMPDIR:-/tmp}/steplogs.$$"
-n=0; pick() { while IFS= read -r -d '' f; do
-  if [ "$1" = all ] || grep -qiE 'fail|panic|fatal|error' -- "$f" 2>/dev/null; then
-    n=$((n+1)); [ "$n" -gt 40 ] && break
-    printf '===== %s =====\n' "$f"; tail -c 131072 -- "$f"; printf '\n'
-  fi
-done < "${TMPDIR:-/tmp}/steplogs.$$"; }
+pick() {
+  n=0; seen=0
+  list | while IFS= read -r -d '' f; do
+    case "$f" in node_modules/*|*/node_modules/*|vendor/*|*/vendor/*|target/*|*/target/*|.git/*) continue ;; esac
+    case "$f" in *.log|*.out|*.txt) ;; *) continue ;; esac
+    [ -s "$f" ] && [ ! -L "$f" ] || continue
+    seen=$((seen+1)); [ "$seen" -gt 5000 ] && break
+    if [ "$1" = all ] || grep -qiE 'fail|panic|fatal|error' -- "$f" 2>/dev/null; then
+      n=$((n+1)); [ "$n" -gt 40 ] && break
+      printf '===== %s =====\n' "$f"; tail -c 6144 -- "$f"; printf '\n'
+    fi
+  done
+}
 out=$(pick fail; echo x); out=${out%x}
-if [ -n "${out//[[:space:]]/}" ]; then printf '%s' "$out"; else n=0; pick all; fi
-rm -f "${TMPDIR:-/tmp}/steplogs.$$"
+if [ -n "${out//[[:space:]]/}" ]; then printf '%s' "$out"; else pick all; fi
 `
 
 // keepFailingOutput saves the real output of the failing steps of a failed main job, bounded and scrubbed, as
 // failing-output.log in the job directory: the checkout goes with the job, the failing test's name must not. The step
 // logs the gate left in the checkout come first; the gate-cmd.log summary is only the fallback, and says so.
 func (r *Runner) keepFailingOutput(j *ciJob) {
+	_ = os.Remove(filepath.Join(j.Dir, "failing-output.log")) // never a stale one from an earlier run at this head
 	var b []byte
 	if j.Checkout != "" {
 		rc, out := r.jobPlace(j, nil).sh(j.Checkout, time.Minute, jobEnv(), "bash", "-c", stepLogsScript)
