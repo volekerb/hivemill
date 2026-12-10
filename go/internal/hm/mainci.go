@@ -367,8 +367,8 @@ func (r *Runner) keepFailingOutput(j *ciJob) {
 	}
 }
 
-// MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. Boss,
-// boss or owner may ask; it is refused while a main job of the project is queued or running, when main moved since
+// MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. The
+// boss or the owner may ask; it is refused while a main job of the project is queued or running, when main moved since
 // the last result, and for a second recheck at the same head unless the owner themself passes again.
 func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, error) {
 	reason = strings.TrimSpace(reason)
