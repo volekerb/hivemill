@@ -886,18 +886,33 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("removed = %+v kept = %+v", rep.Removed, rep.Kept)
 		}
 	})
-	t.Run("the deletions of a partial removal are not saved", func(t *testing.T) {
+	for _, mark := range []string{stalePartial, "1"} { // "1": the removal was killed before it could mark partial
+		t.Run("the deletions of a partial removal are not saved, mark "+mark, func(t *testing.T) {
+			t.Parallel()
+			f := newCleanFix(t)
+			zzGit(t, f.wt, "rm", "-q", "--cached", "a.txt") // stands for a file the removal deleted
+			f.idle(t, "blocked", 10*24*time.Hour)
+			if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), mark); err != nil {
+				t.Fatal(err)
+			}
+			rep := f.cleanAt(t)
+			if exists(f.wt) || len(rep.Removed) != 1 || len(f.attic(t)) != 0 {
+				t.Fatalf("removed = %+v kept = %+v attic = %v", rep.Removed, rep.Kept, f.attic(t))
+			}
+		})
+	}
+	t.Run("a partial removal whose attic save is gone is kept", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)
-		zzGit(t, f.wt, "rm", "-q", "--cached", "a.txt") // stands for a file the removal deleted
+		zzGit(t, f.wt, "rm", "-q", "--cached", "a.txt")
 		f.idle(t, "blocked", 10*24*time.Hour)
 		if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), stalePartial); err != nil {
 			t.Fatal(err)
 		}
-		rep := f.cleanAt(t)
-		if exists(f.wt) || len(rep.Removed) != 1 || len(f.attic(t)) != 0 {
-			t.Fatalf("removed = %+v kept = %+v attic = %v", rep.Removed, rep.Kept, f.attic(t))
+		if err := f.s.SetMeta(staleSaved+"T-0001", "an earlier save"); err != nil {
+			t.Fatal(err)
 		}
+		f.keptAt(t, "half removed and its attic save is gone")
 	})
 	t.Run("the rest of a stale removal inside an active repository is removed", func(t *testing.T) {
 		t.Parallel()

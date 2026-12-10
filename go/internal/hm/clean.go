@@ -500,7 +500,13 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	if stale != "" {
 		fp, fpOK = r.staleFingerprint(wt, idle)
 	}
-	halfRemoved := stale != "" && r.Store.Meta(staleRemoving+rel) == stalePartial
+	// a mark left by a removal that was killed (no failure path cleared it) counts as partial too
+	mark := r.Store.Meta(staleRemoving + rel)
+	halfRemoved := stale != "" && mark != ""
+	if halfRemoved && unsaved != "" && r.Store.Meta(staleSaved+id) != "" && !r.atticHas(id) {
+		keep(stale + ", half removed and its attic save is gone")
+		return
+	}
 	if unsaved != "" && !halfRemoved && (!fpOK || fp != r.Store.Meta(staleSaved+id) || !r.atticHas(id)) {
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
@@ -510,13 +516,13 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			_ = r.Store.SetMeta(staleSaved+id, fp)
 		}
 	}
-	if stale != "" && !halfRemoved { // a removal that stops half way, after .git went, is finished by the next clean
+	if stale != "" && mark != stalePartial { // a removal that stops half way, after .git went, is finished by the next clean
 		_ = r.Store.SetMeta(staleRemoving+rel, "1")
 	}
 	removeFailed := func(why string) {
-		if stale != "" && !halfRemoved && exists1(filepath.Join(wt, ".git")) {
+		if stale != "" && mark != stalePartial && exists1(filepath.Join(wt, ".git")) {
 			mark := "" // nothing went: the next try saves again when the work changed
-			if now, ok := r.staleFingerprint(wt, idle); !fpOK || !ok || now != fp {
+			if now, ok := r.staleFingerprint(wt, idle); halfRemoved || !fpOK || !ok || now != fp {
 				mark = stalePartial // the removal's own deletions are no work to save
 			}
 			_ = r.Store.SetMeta(staleRemoving+rel, mark)
@@ -740,7 +746,7 @@ func (r *Runner) atticHas(task string) bool {
 // save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
 func (r *Runner) atticOpen(name string) bool {
 	m := atticName.FindStringSubmatch(name)
-	if m == nil {
+	if m == nil || r.Store == nil { // a session machine's local clean has no factory DB: entries expire by age
 		return false
 	}
 	status, _, err := r.Store.TaskState(m[1])
