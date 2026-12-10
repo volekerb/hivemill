@@ -29,6 +29,8 @@ var freshWarnings = []*regexp.Regexp{
 	regexp.MustCompile(`^temp used on `),
 	regexp.MustCompile(`^hivemill-tmp: temp filesystem above `),
 	regexp.MustCompile(`^  temp used on `),
+	// this runner's build against origin/main, always reported (a test binary is a dev build)
+	regexp.MustCompile(`^build: runner `),
 }
 
 // G-076 SC4: a person with an empty home gets from `init` to a startable task and a dashboard that answers.

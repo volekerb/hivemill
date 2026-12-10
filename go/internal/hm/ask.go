@@ -2,6 +2,7 @@ package hm
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,7 +62,7 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if (r.Env.Actor == "" || r.Env.Actor == "owner") && r.Env.AgentSession {
 		by = "director"
 	}
-	via, spend := "", ""
+	via, spend, scoped := "", "", ""
 	if answered && by == BossName && r.OwnerWords != "" {
 		// the boss records an owner decision: the owner's exact words, checked against what the owner typed in the boss
 		// pane (AcceptOwnerWords), go first in the answer
@@ -75,7 +76,8 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			}
 		}
 		// an approving answer spends the quoted message, shared with `hivemill merge`: an "approved" said about one
-		// question never merges another PR. Only a held run's question refuses a spent message: no other one merges.
+		// question never merges another PR. One message settles each open question it covers once (BindOwnerAnswer):
+		// "approve all" every question open when it was said, "approve 12 and 13" those two, a bare "approved" one.
 		if approves(text) {
 			one := r.lock("owner-merge", false) // the list of used messages has one writer at a time
 			if one == nil {
@@ -83,11 +85,13 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 			}
 			defer one.Close()
 			spend = r.ownerSaidID(r.OwnerWordsSHA)
-			if q, ok := r.openHeldAsk(id); ok {
-				ts, _, _ := strings.Cut(spend, " ")
-				at, _ := time.Parse(time.RFC3339, ts)
-				if r.ownerMessageUsed(spend) && !namesSeveral(r.OwnerWords, q, at) {
-					return fmt.Errorf("%w: that owner message already approved something; the owner must say it again", ErrRefused)
+			if q, ok := r.openPlainAsk(id); ok {
+				said, err := r.BindOwnerAnswer(&q)
+				if err != nil {
+					return err
+				}
+				if said != "" {
+					spend, scoped = said, said+" #"+strconv.FormatInt(id, 10)
 				}
 			}
 		}
@@ -96,17 +100,19 @@ func (r *Runner) AskClose(id int64, answered bool, text string) error {
 	if err := r.closeAsk(id, answered, text, by, via); err != nil {
 		return err
 	}
+	// the question it settled first ("TS SHA #N", as AnswerAction records a proposal), then the message itself, so no
+	// direct --owner-words command takes it again
+	if err := r.useOwnerMessage(scoped); err != nil {
+		return err
+	}
 	return r.useOwnerMessage(spend)
 }
 
-// openHeldAsk is the open question id when it asks about a held run.
-func (r *Runner) openHeldAsk(id int64) (Ask, bool) {
+// openPlainAsk is question id when it is open and carries no action (a held run's question, a planner question).
+func (r *Runner) openPlainAsk(id int64) (Ask, bool) {
 	if s, err := r.sq(); err == nil {
-		asks, _ := s.Asks("open")
-		for _, a := range asks {
-			if int64(a.ID) == id && strings.HasPrefix(a.Ref, "held:") {
-				return a, true
-			}
+		if a, err := s.Ask(id); err == nil && a != nil && a.Status == "open" && a.Action == "" {
+			return *a, true
 		}
 	}
 	return Ask{}, false
@@ -185,8 +191,20 @@ func (r *Runner) closeAskAt(id int64, answered bool, text, by, via, seen string)
 			return fmt.Errorf("%w: the %s does not answer its own question; the owner does", ErrRefused, by)
 		}
 	}
+	var before *Ask
+	if answered {
+		before, _ = s.Ask(id)
+		if why := r.manualRewriteRefusal(s, before, text); why != "" {
+			return fmt.Errorf("%w: %s", ErrRefused, why)
+		}
+	}
 	if err := s.CloseAskAt(id, status, strings.TrimSpace(text), by, seen); err != nil {
 		return err
+	}
+	if before != nil && strings.HasPrefix(before.Ref, manualRefPrefix) && manualRewrite(text) { // the owner sends the task back to draft
+		if err := r.rewriteManual(s, before); err != nil {
+			return err
+		}
 	}
 	a, _ := s.Ask(id)
 	e := Event{Data: map[string]any{"id": id, "by": by}}
@@ -259,6 +277,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	if a := r.tmpCheck(); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.buildBehindCheck(now); a != nil {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
@@ -352,8 +373,8 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 			cause := "0 startable tasks in the dispatched projects"
 			if len(blocked) > 0 {
 				n := blockedCounts(blocked)
-				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run; `hivemill task list --blocked`)",
-					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun])
+				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run%s; `hivemill task list --blocked`)",
+					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun], reservedNote(n))
 			}
 			causes = append(causes, cause)
 		}
@@ -394,10 +415,16 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp":
+		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind":
 			next := "hivemill ask list"
 			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
+			}
+			if a.Kind == "build_behind" {
+				next = "hivemill health"
+				if err := s.narrowBuildRef(a.Ref); err != nil {
+					return sent, err
+				}
 			}
 			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
 			if err != nil {
@@ -412,7 +439,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {

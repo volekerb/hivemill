@@ -263,7 +263,14 @@ func sdNotify(state string) {
 // Daemon runs the pass loop in-process until ctx ends (SIGTERM): one pass every pass_interval_s, a heartbeat and a
 // watchdog ping after each pass. Only one daemon runs per factory home: its flock on this machine and its daemon lock
 // (daemonlock.go) across machines.
-func (r *Runner) Daemon(ctx context.Context) error {
+func (r *Runner) Daemon(ctx context.Context) (err error) {
+	restartTo := ""
+	// registered first, so it runs last: the daemon lock and the clean goroutine are released before the exec
+	defer func() {
+		if restartTo != "" && err == nil {
+			err = r.execInstalled("daemon", restartTo)
+		}
+	}()
 	if r.runningStable() {
 		return fmt.Errorf("%w: run the daemon with the edge binary; stable requires run --project ID", ErrRefused)
 	}
@@ -277,12 +284,26 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	// a new build (build.json pending_restart): this start counts; the third without a completed pass, or one past
+	// update_health_min, rolls back and exits so the service starts the previous build
+	pendingBuild, buildSha, startCounted := false, "", false
+	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
+		pendingBuild, buildSha = true, rec.Installed
+		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
+			r.printf("update health: %v\n", err) // counted after the next pass instead, unless it was counted
+			startCounted = errors.Is(err, ErrUpdateRollback)
+		} else if startCounted = true; rolled {
+			return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+		}
+	}
 	r.startupBackup(time.Now()) // before the first pass, even when scheduled backups are off
 	bin, err := os.Executable()
 	if err != nil {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	autoCtx, stopAuto := context.WithCancel(ctx)           // ended on every exit: a stop, a take-over, a restart
+	defer func() { stopAuto(); r.AutoUpdateWait() }()      // an update in flight stops before its next build, or finishes its swap
 	defer r.reapWG.Wait()                                  // before the daemon lock is released: a reap in its grace ends with its SIGKILL
 	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
@@ -294,6 +315,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	cleanCtx, stopClean := context.WithCancel(ctx) // a take-over returns with ctx still live
 	go func() { defer close(cleaned); r.keepClean(cleanCtx) }()
 	defer func() { stopClean(); <-cleaned }() // the daemon lock is held until a running clean has stopped
+	defer stopAuto()                          // runs first on exit: an auto update stops before the other waits
 	sdNotify("READY=1")
 	// an enabled planner's terminal exists before the first pass starts any session; wakes wait for that pass
 	started := r.plannerKeep(time.Now(), true, false)
@@ -329,6 +351,29 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		} else {
 			_ = r.Heartbeat(time.Now())
 		}
+		if pendingBuild && r.UpdateReplaced(buildSha) { // rolled back (or replaced) by another command: run what is on disk
+			sdNotify("STOPPING=1")
+			return fmt.Errorf("update: build %s was replaced on disk; exiting so the service starts the installed build", short(buildSha))
+		}
+		if pendingBuild {
+			if err == nil && !r.passSkipped { // the first completed pass of the new build
+				if e := r.UpdatePassed(buildSha); errors.Is(e, ErrUpdateReplaced) {
+					sdNotify("STOPPING=1")
+					return fmt.Errorf("%v; exiting so the service starts the installed build", e)
+				} else if e != nil {
+					r.printf("update health: %v\n", e)
+				} else {
+					pendingBuild = false
+				}
+			} else if r.passSkipped { // another process held the pass lock: no verdict on this build
+			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), !startCounted); e != nil {
+				r.printf("update health: %v\n", e)
+				startCounted = startCounted || errors.Is(e, ErrUpdateRollback)
+			} else if startCounted = true; rolled {
+				sdNotify("STOPPING=1")
+				return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+			}
+		}
 		// taken over during the pass: no planner, backup or standby check; the top of the loop ends this daemon
 		if errors.Is(r.refreshDaemonLock(host, time.Now()), ErrRefused) {
 			continue
@@ -350,7 +395,18 @@ func (r *Runner) Daemon(ctx context.Context) error {
 			}
 		}
 		r.StandbyPass(bin, time.Now())
+		r.AutoUpdate(autoCtx, time.Now()) // a newer CI-green main commit: build and install it beside the passes (update_every_min)
 		sdNotify("WATCHDOG=1")
+		// a new build was installed: once no gate, judge, merge or clean is in flight, stop like a clean stop and re-exec
+		if to := r.newBuild(); to != "" && ctx.Err() == nil { // a stop in progress takes the normal path
+			if why := r.restartBusy(); why != "" {
+				r.printf("restart on build %s waits: %s\n", short(to), why)
+			} else {
+				sdNotify("STOPPING=1")
+				restartTo = to
+				return nil
+			}
+		}
 		select {
 		case <-ctx.Done():
 			sdNotify("STOPPING=1")

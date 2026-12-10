@@ -24,7 +24,7 @@ func plannerMay(args []string) bool {
 		sub = args[1]
 	}
 	switch args[0] {
-	case "goal", "task", "report", "health":
+	case "goal", "task", "report", "health", "update":
 		return true
 	case "lesson":
 		return sub == "list" || sub == "show"

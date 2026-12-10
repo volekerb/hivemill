@@ -3,6 +3,7 @@ package hm
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,156 @@ func TestSpecMaxFiles(t *testing.T) {
 	}
 	if Defaults["spec_max_files"] != "6" {
 		t.Errorf("spec_max_files default %q, want 6", Defaults["spec_max_files"])
+	}
+}
+
+func TestSpecProofProgramResolves(t *testing.T) {
+	env := proofEnv{
+		lookPath: func(n string) error {
+			if n == "go" || n == "grep" {
+				return nil
+			}
+			return errors.New("not found")
+		},
+		repoHas: func(p string) bool { return p == "scripts/check.sh" },
+	}
+	home, _ := os.UserHomeDir()
+	if _, err := os.Stat(home); err != nil {
+		t.Skip("no home")
+	}
+	for _, c := range []struct {
+		acc string
+		bad bool
+	}{
+		{"1. a - cmd:go test ./... => exit 0", false},
+		{"1. a - cmd:for f in a b; do test -n $f; done => exit 0", false},
+		{"1. a - cmd:if true; then true; fi => exit 0", false},
+		{"1. a - cmd:test -f x => exit 0", false},
+		{"1. a - cmd:GOTOOLCHAIN=local FOO=1 go vet => exit 0", false},
+		{"1. a - cmd:./scripts/check.sh => exit 0", false},
+		{"1. a - cmd:scripts/check.sh => exit 0", false},
+		{"1. a - test:GOTOOLCHAIN=local go test ./x -run T", false},
+		{"1. a - test:TestOnlyAName", false},
+		{"1. a - test:GOFLAGS=-count=1 TestSomething", false},
+		{"1. a - cmd:! grep -q x f => exit 0", false},
+		{"1. a - cmd:MSG=\"two words\" go vet => exit 0", false},
+		{"1. a - cmd:PATH=$PWD/bin mytool => exit 0", false},
+		{"1. a - cmd:nosuchprog --x => exit 0", true},
+		{"1. a - cmd:FOO=1 nosuchprog => exit 0", true},
+		{"1. a - cmd:./scripts/missing.sh => exit 0", true},
+		{"1. a - cmd:~/definitely/not/here => exit 0", true},
+		{"1. a - test:nosuchprog -run T", true},
+		{"1. a - cmd:Run the tests and see them pass => exit 0", true},
+		{"1. a - test:Check the output is right", true},
+	} {
+		probs := specProofProblems(Criteria(c.acc), env)
+		if c.bad != (len(probs) > 0) {
+			t.Errorf("%q: problems %q, want refused=%v", c.acc, probs, c.bad)
+		} else if c.bad && !strings.Contains(probs[0], "criterion 1") {
+			t.Errorf("%q: %q does not name the criterion", c.acc, probs)
+		}
+	}
+	// the live gate refuses through SizeProblems
+	if p := SizeProblems("spec", "1. a - cmd:nosuchprog-zz => exit 0", func(k string) string { return Defaults[k] }); len(p) == 0 {
+		t.Error("SizeProblems accepted an unknown program")
+	}
+}
+
+// The proof-program rule is a filing rule: an old task with such a proof still dispatches and retries.
+func TestSpecProofRuleFilingOnly(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	acc := "1. a - cmd:Run the thing by hand => exit 0\n2. b - cmd:nosuchprog-zz => exit 0"
+	if len(SizeProblems("spec", acc, s.Cfg)) != 2 {
+		t.Fatalf("fixture passes the rule: %q", SizeProblems("spec", acc, s.Cfg))
+	}
+	id, err := s.AddTask("G-001", "zz-test old proof", "spec", acc, "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := DispatchProblems(acc); len(probs) > 0 {
+		t.Fatalf("dispatch gate: %q", probs)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a task with an unresolved proof is not ready")
+	}
+	failRun(t, r, s, id, "2026-12-10T01:00:00Z", "budget")
+	if out, err := r.Retry(id, "zz-test retry"); err != nil || errors.Is(err, ErrRefused) {
+		t.Fatalf("retry: %q %v", out, err)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a retried task is not ready")
+	}
+}
+
+// The criteria that ended three of six tasks of one factory on the owner (2026-12-10) are refused at filing, and
+// the refusal names the automated proof to write instead. T-0175 and T-0193 are their filed text; T-0090's criteria 5
+// and 6 were rewritten as cmd: proofs, so they are rebuilt from the wording its judge quoted.
+func TestSpecGateRefusesUnprovableManualCriteria(t *testing.T) {
+	auto := "1. builds - cmd:true => exit 0\n2. tests - cmd:true => exit 0\n3. lints - cmd:true => exit 0\n"
+	for _, c := range []struct{ name, crit, want, proof string }{
+		{"T-0175 criterion 6: independent review of one head",
+			"manual: the PR body shows the profile with stories at 320, 390, 768 and 1280 px in light and dark, signed in " +
+				"and signed out, next to the approved prototype creator profile screen, captured by root on the final head " +
+				"(T-0115); equivalent evidence (boss, 2026-12-10): the captures and the prototype reference may stay out of " +
+				"GitHub uploads when the PR body or a PR comment names the head, names each capture and each prototype " +
+				"reference by file name and SHA-256, and links an independent reviewer comparison of each capture against " +
+				"its prototype reference",
+			"a review tied to one head", "flow:"},
+		{"T-0193 criterion 4: owner confirms a release build",
+			"manual: the Release build and tests pass on main; needs Xcode on a darwin machine, which the gate host may " +
+				"not have; the owner confirms the recorded run",
+			"an owner confirmation", "cmd:<the build or test command> => exit 0"},
+		{"T-0090 criterion 5: screens next to the design packet",
+			"manual: My stories, the editor and the preview at 390 and 1280 px, light and dark, next to the matching " +
+				"packet screens, with every deviation named",
+			"a manual capture", "flow:"},
+		{"T-0090 criterion 6: states the PR body shows",
+			"manual: the PR body shows the loading, empty, autosave, error-with-retry, offline, stale-conflict, " +
+				"changes-requested, published, withdrawn and removed states",
+			"a manual capture", "flow:"},
+		{"no prefix text: screenshots by hand", "manual: screenshots of the settings page in light and dark",
+			"a manual capture", "test:"},
+	} {
+		acc := auto + "4. " + c.crit
+		probs := strings.Join(SizeProblems("spec", acc, func(k string) string { return Defaults[k] }), "\n")
+		for _, want := range []string{"criterion 4: manual: asks for " + c.want, c.proof, "manual: [owner-checked at merge] <why>"} {
+			if !strings.Contains(probs, want) {
+				t.Errorf("%s: %q, want %q", c.name, probs, want)
+			}
+		}
+		if got := len(UnprovableManualProblems(Criteria(acc))); got != 1 {
+			t.Errorf("%s: %d refusals, want one", c.name, got)
+		}
+		off := SizeProblems("spec", acc, func(k string) string {
+			if k == "spec_manual_rule" {
+				return "off"
+			}
+			return Defaults[k]
+		})
+		if len(off) != 0 {
+			t.Errorf("%s: refused with spec_manual_rule off: %q", c.name, off)
+		}
+	}
+}
+
+// A criterion the filer keeps for the owner at merge on purpose still files, and ordinary criteria never trip the rule.
+func TestSpecGateKeepsDeliberateOwnerChecks(t *testing.T) {
+	for _, c := range []struct{ name, crit string }{
+		{"marked owner-checked at merge",
+			"manual: [owner-checked at merge] the owner confirms the Release build on main; needs Xcode the gate host lacks"},
+		{"marked, any case", "manual: [Owner-Checked at merge] screenshots at 390 px next to the design packet"},
+		{"external handoff released on its head", "manual: [external] the reviewer ran QA on the final head"},
+		{"screenshot words inside an automated proof",
+			`cmd: bash -c 'git ls-files docs/screens/t-0090 | grep -c -E "editor-(390|1280)-(light|dark)\.png" | grep -q -x 8' => exit 0`},
+		{"HEAD inside an automated proof", "cmd: git diff --quiet origin/main...HEAD -- apps/web => exit 0"},
+		{"a visual check written as a flow", "visual parity with the packet - flow: discover-profile-parity"},
+		{"a plain manual judgment", "manual: the Dutch copy reads naturally"},
+		{"headline, header and heading are no head", "manual: the headline, header and heading read well after a review"},
+		{"the owner looks", "manual: the owner looks"},
+	} {
+		acc := "1. builds - cmd:true => exit 0\n2. tests - cmd:true => exit 0\n3. " + c.crit
+		if probs := SizeProblems("spec", acc, func(k string) string { return Defaults[k] }); len(probs) != 0 {
+			t.Errorf("%s: refused: %q", c.name, probs)
+		}
 	}
 }

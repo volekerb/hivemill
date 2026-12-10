@@ -1315,3 +1315,30 @@ func TestCIQueueLegacyStartFailureReason(t *testing.T) {
 		t.Fatalf("lost recorded start failure: %s", lines)
 	}
 }
+
+// A job that waits for a gate slot fires no ci.timeout: the budget starts when it starts, and the queue wait is its own event.
+func TestCITimeoutIgnoresQueueWait(t *testing.T) {
+	f, _ := jobFake(t)
+	j := f.r.newCIJob(f.run, headA, "true", time.Minute, f.r.logDir(f.run))
+	if err := f.r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	f.r.localCIWaits(f.run, headA, now)
+	f.r.localCIWaits(f.run, headA, now.Add(24*time.Hour))
+	if f.run.CI.Alerted || !f.run.CI.QueueNoted || events(t, f.r, "ci.timeout") != 0 || events(t, f.r, "ci.queue_wait") != 1 {
+		t.Fatalf("queued: %+v timeout %d queue_wait %d", f.run.CI, events(t, f.r, "ci.timeout"), events(t, f.r, "ci.queue_wait"))
+	}
+	j.Started = now.Add(24 * time.Hour)
+	if err := f.r.saveCIJob(j); err != nil {
+		t.Fatal(err)
+	}
+	f.r.localCIWaits(f.run, headA, now.Add(24*time.Hour+time.Minute))
+	if f.run.CI.Alerted {
+		t.Fatal("a minute after its start is within the budget")
+	}
+	f.r.localCIWaits(f.run, headA, now.Add(48*time.Hour))
+	if !f.run.CI.Alerted || events(t, f.r, "ci.timeout") != 1 {
+		t.Fatalf("a job running past the budget must fire: %+v", f.run.CI)
+	}
+}

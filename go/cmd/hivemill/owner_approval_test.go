@@ -333,3 +333,49 @@ func TestOwnerApprovalRunsAcceptanceChange(t *testing.T) {
 		t.Fatalf("the approved acceptance change did not run: %s", show)
 	}
 }
+
+// Owner decision 2026-12-10: one "approve all" settles every open hold it covers. The boss answers each covered
+// question with the same quote; a question without an action is settled, never run.
+func TestOwnerApproveAllSettlesEveryPlainQuestion(t *testing.T) {
+	c, db, say, _, _ := approvalFixture(t)
+	idRe := regexp.MustCompile(`question #(\d+) open`)
+	t.Setenv("FACTORY_AGENT", "planner") // the boss never answers its own question
+	var ids []string
+	for _, q := range []string{"T-0001 is held: merge?", "T-0002 is held: merge?", "T-0003 is held: merge?"} {
+		m := idRe.FindStringSubmatch(c.ok("ask", "add", q))
+		if m == nil {
+			t.Fatalf("ask add %q", q)
+		}
+		ids = append(ids, m[1])
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	if _, err := db.Exec("UPDATE hm_asks SET asked='2000-01-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	say("approve all 4")
+	if code, _, errs := c.run("", "ask", "answer", ids[0], "--owner-words", "approve all 4", "approved"); code != 3 || !strings.Contains(errs, "while 3 questions were open") {
+		t.Fatalf("approve all 4 with three open: %d %s", code, errs)
+	}
+	say("approve all 3")
+	for _, id := range ids {
+		if code, out, errs := c.run("", "ask", "answer", id, "--owner-words", "approve all 3", "approved"); code != 0 {
+			t.Fatalf("answer of #%s on approve all 3: %d %s %s", id, code, out, errs)
+		}
+		if status, answer, by := answerOf(t, db, id); status != "answered" || by != "owner" || !strings.Contains(answer, `owner (via boss): "approve all 3"`) {
+			t.Fatalf("#%s recorded: %s %s %q", id, status, by, answer)
+		}
+	}
+	var used string
+	_ = db.QueryRow("SELECT value FROM hm_config WHERE key='meta:boss_merge_used'").Scan(&used)
+	for _, id := range ids {
+		if !strings.Contains(used, " #"+id) {
+			t.Fatalf("#%s is not recorded as settled by the message: %q", id, used)
+		}
+	}
+	if _, err := db.Exec("UPDATE hm_asks SET status='open' WHERE id=?", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := c.run("", "ask", "answer", ids[0], "--owner-words", "approve all 3", "approved"); code != 3 || !strings.Contains(errs, "already settled this question") {
+		t.Fatalf("one message settled a question twice: %d %s", code, errs)
+	}
+}

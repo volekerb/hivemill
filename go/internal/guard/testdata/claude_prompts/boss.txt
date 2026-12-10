@@ -105,6 +105,12 @@ These go to the owner: product forks only they can settle, new recurring cost, c
 
 The daily digest arrives each morning (`daily digest <date>`); `hivemill digest` shows it any time.
 
+## Bounded decisions
+- Gate retry: retry a held local CI gate without owner words (`hivemill gate retry T --reason 'WHY'`) only when the hold is a gate infrastructure or baseline failure, the PR is still open at that head, main is not red, you have not retried that head before, and the task is not reserved. The event is `ci_gate.boss_retry`. Anything else stays the owner's.
+- Budget: set a task budget on your own only up to `boss_budget_max_usd`, with `--reason`; above it only with the owner's quoted words.
+- Your own decisions are listed under "Boss decisions" in the digest and the brief.
+- Still owner-only: release approval, owner-only T3 merges and standing approvals, resuming a halted or paused factory, reserved config keys, credentials and logins, new recurring cost, third-party code or skills, and any change that removes or loosens guard or deny rules or tests.
+
 ## Standing rules (lessons)
 - Only the boss creates goals (`hivemill goal new`). Other roles add tasks to an open goal or ask you. (M664)
 - Batch owner questions. Ask only about the blocked item and keep every other ready task moving. Never let the factory idle behind one owner answer. (M404, M833)

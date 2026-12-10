@@ -61,6 +61,8 @@ var Defaults = map[string]string{
 	"resume_max":               "3",    // lost sessions relaunched with claude --resume per run, then FAIL "session lost"
 	"run_max_working_min":      "120",  // minutes in working per round; then one resume, branch pushed and FAIL "timed out" 30 later; 0 or off = no limit
 	"health_max_age_s":         "300",  // `hivemill health` fails when the last good pass is older
+	"update_health_min":        "10",   // a build `hivemill update` installed with no completed pass this many minutes later rolls back
+	"update_every_min":         "15",   // the daemon runs `hivemill update` at most this often when the home is a hivemill checkout; 0 = off
 	"alert_every_s":            "3600", // at most one dead-man alert per this many seconds
 	"blocker_alert_s":          "1800", // no task could start for this long: one owner alert names the blocking tasks
 	"backup_interval":          "off",  // recurring snapshot schedule (6h, 30m); startup snapshots still run when off
@@ -84,6 +86,7 @@ var Defaults = map[string]string{
 	"planner_busy_max_s":    "1800", // a planner not idle for longer while a work item is due is restarted; 0 = no limit
 	"idle_alert_min":        "20",   // `health --alert`: no dispatch for this many minutes while an active goal exists
 	"idle_alert_h":          "2",    // used in hours instead when idle_alert_min is 0
+	"reservation_quiet_h":   "2",    // `health --alert`: a reserved task whose PR head moved and stayed quiet this long is due to hand back
 	"ask_alert_h":           "1",    // `health --alert`: open owner questions older than this go out in one digest
 	// session placement (placement.go, docs/hivemill-machines.md): task sessions on other hc machines
 	"session_machines":     "",     // hc machines for task sessions in order, e.g. worker1,local; empty = local core only
@@ -95,6 +98,7 @@ var Defaults = map[string]string{
 	"worktree_keep_h":        "24", // a done or cancelled task keeps its worktree this long
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
+	"clean_stale_days":       "7",  // a blocked, in_review or todo task's worktree idle this long goes to the attic, branch kept; 0 or off = never
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	// disk pressure (clean_pressure.go): below clean_pressure_free_gb free or at clean_pressure_pct used on the disk of
 	// the worktrees, ended tasks keep them only clean_pressure_age_h; 0 or off turns a threshold off
@@ -102,7 +106,7 @@ var Defaults = map[string]string{
 	"clean_pressure_pct":       "85",
 	"clean_pressure_age_h":     "2",
 	"clean_pressure_drop_deps": "on", // still under pressure: drop gitignored build dirs of idle (todo, blocked) tasks
-	"go_cache_max_gb":          "12", // a Go build cache over this is emptied while no CI job or gate runs; off = no cap
+	"go_cache_max_gb":          "12", // a Go build cache over this loses entries older than 24 hours, oldest first, to 80 percent of it, also while CI runs; off = no cap
 	"transcript_keep_d":        "30", // transcripts of runs ended longer ago are gzipped
 	// process cleanup (reap.go): an ended run's processes get SIGTERM, then SIGKILL after this many seconds
 	"proc_reap_grace_s": "10",
@@ -113,6 +117,10 @@ var Defaults = map[string]string{
 	"budget_warn_pct":        "50,75", // % of the task limit at which the task session is told: push and open the PR, then wrap up
 	"retry_min_headroom_pct": "33",    // `task retry` refuses a task with less than this % of its limit left (raise its budget first)
 	"judge_budget_usd":       "6",     // judge sessions of a task cost this much: no further judge, the run is held for the owner
+	// build drift (selfupdate_health.go): `health` raises build_behind for this runner, a clone-mode session machine or a
+	// reachable peer past either limit; 0 turns that limit off
+	"update_behind_max":   "20", // main commits not installed
+	"update_behind_hours": "24", // hours since the oldest main commit not installed
 }
 
 // DefaultKeys returns the config keys, sorted.

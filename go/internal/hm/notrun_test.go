@@ -3,10 +3,14 @@ package hm
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"factory/go/internal/guard"
 )
 
 // notRunFixture is a working run with findings written and an open PR whose body is body.
@@ -210,6 +214,41 @@ func TestGateNotRunNoFalsePositive(t *testing.T) {
 	}
 }
 
+func TestNotRunPassBeforeSkipped(t *testing.T) {
+	crit := []Criterion{{ID: 1, Kind: "test"}, {ID: 2, Kind: "test"}, {ID: 3, Kind: "test"}}
+	clean := []string{
+		"<details>\n2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).\n</details>",
+		"2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).",
+		"<details>\n2. TestX: ok (docs-only changes skipped by the hook)\n</details>",
+		"<details>\n2. TestX: ✅ (draft PRs skipped)\n</details>",
+		"<details>\n2. TestX: exit 0 (draft PRs skipped)\n</details>",
+	}
+	for _, text := range clean {
+		if c, q := notRunAdmission(crit, text); c != "" {
+			t.Errorf("false positive %q on %q", c+": "+q, text)
+		}
+	}
+	admits := map[string]string{
+		"<details>\n2. TestX: ok but half was skipped: needs network\n</details>":     "criterion 2",
+		"<details>\n2. Tokens pass validation: skipped (no network)\n</details>":      "criterion 2",
+		"<details>\n2. TestX: pass (smoke skipped: not run against prod)\n</details>": "criterion 2",
+		"Criterion 2 ok, proof 3 skipped: no network":                                 "criterion 2",
+		"<details>\n2. TestA ok, TestB skipped: needs network\n</details>":            "criterion 2",
+		"<details>\n2. TestX: pass, drafts skipped by design\n</details>":             "criterion 2",
+		"<details>\n2. TestX: skipped, needs network\n</details>":                     "criterion 2",
+		"criterion 3 not run":                                               "criterion 3",
+		"1 pass; criterion 2 skipped (no network)":                          "criterion 2",
+		"pass for 1; criterion 2 skipped (no network)":                      "criterion 2",
+		"Criterion 3 passed, criterion 1 skipped: no network":               "criterion 3",
+		"<details>\n2. TestX: 0 passed, skipped: needs network\n</details>": "criterion 2",
+	}
+	for text, want := range admits {
+		if c, _ := notRunAdmission(crit, text); c != want {
+			t.Errorf("%q: got %q, want %q", text, c, want)
+		}
+	}
+}
+
 func TestNotRunIgnoresCriterionTitle(t *testing.T) {
 	crit := []Criterion{{ID: 1, Kind: "cmd"}, {ID: 2, Kind: "cmd"}}
 	const title = "2. Resolvable proofs accepted, not run - `go test ...` -> `--- PASS: ...`"
@@ -318,5 +357,169 @@ func TestNotRunHoldPreservesRefusalTail(t *testing.T) {
 	}
 	if got.State != Held || !strings.Contains(got.MergeHold, line) {
 		t.Fatalf("hold lost the admitted check or refusal: state=%s, reason=%q", got.State, got.MergeHold)
+	}
+}
+
+// holdRec is a gate record of the fixture head with criterion 1 and 3 rerun green and criterion 2 rerun red.
+func holdRec() *GateRecord {
+	pass, fail := true, false
+	return &GateRecord{Head: strings.Repeat("a", 40), Checks: map[string]string{},
+		Reruns: []Rerun{{ID: 1, OK: &pass}, {ID: 2, OK: &fail}, {ID: 3, OK: &pass}}}
+}
+
+// A summary that says the worker did not run a criterion does not hold the run when the gate reran it green on the head.
+func TestNotRunAdmissionIgnoredWhenGateReranIt(t *testing.T) {
+	r, _, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	if !r.holdNotRun(run, rec, "s-1", "Criteria 1 and 2: I didn't run them this round.") {
+		t.Fatal("a line that names criterion 2, which the gate saw fail, was ignored")
+	}
+	r, _, run = notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec = holdRec()
+	if r.holdNotRun(run, rec, "s-1", "Criteria 1 and 3: I didn't run them this round. The gate runs them.") {
+		t.Fatalf("held on an admission the gate reran: %q", run.MergeHold)
+	}
+	if len(rec.Problems) != 0 || run.State == Held {
+		t.Errorf("problems %v, state %s", rec.Problems, run.State)
+	}
+}
+
+// A criterion the gate did not rerun green stays an admission and holds the run.
+func TestNotRunAdmissionStillHoldsUnproven(t *testing.T) {
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("a criterion the gate saw fail was not held")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 2") {
+		t.Fatalf("run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+// A not-run hold keeps the judge MERGE verdict of the run's own head.
+func TestNotRunHoldKeepsJudgeMerge(t *testing.T) {
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	run.JudgeHead = rec.Head
+	if err := s.Verdict(run.Task, "u", rec.Head, "pass", "ok", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("not held")
+	}
+	if got, _ := s.Run("T-0001"); got.JudgeHead != rec.Head {
+		t.Errorf("JudgeHead %q was cleared", got.JudgeHead)
+	}
+}
+
+func TestGateRerunMatchRules(t *testing.T) {
+	r, _ := testRunner(t, "")
+	pass, fail := true, false
+	run := &Run{Task: "T-0001", Project: "www"}
+	if err := r.SetProjectChecks("www", []string{"make build"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := &GateRecord{Head: "h1", Reruns: []Rerun{{ID: 1, OK: &pass}, {ID: 2, OK: &fail}},
+		Required: []RequiredRun{{Cmd: "make build", Head: "h1", OK: &pass}}}
+	for _, c := range []struct {
+		check, quote string
+		want         bool
+	}{
+		{"criterion 1", "I didn't run criterion 1", true},
+		{"criterion 2", "I didn't run criterion 2", false},
+		{"criterion 3", "I didn't run criterion 3", false},
+		{"criterion 1", "I didn't run criterion 1 or `make build`", true},
+	} {
+		if got := r.gateReran(run, rec, nil, c.check, c.quote); got != c.want {
+			t.Errorf("%q: %v, want %v", c.quote, got, c.want)
+		}
+	}
+	if r.gateReran(run, rec, nil, "criterion 1", "I didn't run criterion 1 or the e2e smoke test") {
+		t.Error("an unrelated named check must not be settled by a criterion rerun")
+	}
+	rec.Required[0].OK = &fail
+	if r.gateReran(run, rec, nil, "criterion 1", "I didn't run criterion 1 or the required builds") {
+		t.Error("a failed required build must not settle an admission that names it")
+	}
+}
+
+// guardedProof is an iOS project task's criterion 1: a proof the session guard denies to the coder.
+const guardedProof = "hivemill proofs touched --base origin/main --ios-dir apps/ios --xcode-project App.xcodeproj --xcode-scheme App"
+
+// guardedNote is T-0070's admission about it (ask #165), word for word.
+const guardedNote = "- `" + guardedProof + "`: not run here (the session guard denies it); exit 0 on the previous head df5334bb, " +
+	"which differs only by a main merge. The factory re-runs it."
+
+// guardedGate is a not-run fixture whose criterion 1 is guardedProof and 2 a swift test: proof, with the coder's guard
+// checked and the gate's proofs rerun on the head by a shell that exits rc.
+func guardedGate(t *testing.T, rc int) (*Runner, *SQLite, *Run, *GateRecord) {
+	t.Helper()
+	// the coder may not run it, and this change does not let it
+	t.Setenv("FACTORY_ROLE", "task")
+	if err := guard.Check(guardedProof, t.TempDir(), "coder", false); err == nil {
+		t.Fatalf("the session guard lets the coder run %q", guardedProof)
+	}
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	if _, err := s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`,
+		"1. cmd: "+guardedProof+" => exit 0\n2. cmd: swift test --filter X => exit 0"); err != nil {
+		t.Fatal(err)
+	}
+	// the gate's shell: it records each proof it is given and answers rc
+	var ran []string
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+		ran = append(ran, argv[len(argv)-1])
+		return rc, fmt.Sprintf("exit %d\n", rc)
+	}
+	task, err := s.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crit := Criteria(task.Acceptance)
+	if len(crit) != 2 || crit[0].Proof != guardedProof {
+		t.Fatalf("criteria %+v", crit)
+	}
+	rec := &GateRecord{Head: strings.Repeat("a", 40), Checks: map[string]string{}, Reruns: r.RerunProofs(run, crit, t.TempDir())}
+	if len(ran) != 2 || ran[0] != guardedProof {
+		t.Fatalf("the gate ran %q, want the guarded proof first", ran)
+	}
+	return r, s, run, rec
+}
+
+// A proof the session guard denies to the coder is run by the gate on the head, and the coder's not-run note about it
+// holds nothing once that run passed (T-2479, an iOS project task, ask #165).
+func TestGuardDeniedProofRunByGate(t *testing.T) {
+	r, _, run, rec := guardedGate(t, 0)
+	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || !*x.OK {
+		t.Fatalf("the gate did not run the guarded proof green: %+v", x)
+	}
+	if r.holdNotRun(run, rec, "s-1", guardedNote) {
+		t.Fatalf("held on a guarded proof the gate ran green: %q", run.MergeHold)
+	}
+	if len(rec.Problems) != 0 || run.State == Held {
+		t.Errorf("problems %v, state %s", rec.Problems, run.State)
+	}
+	// a green test: proof quoted beside it is no other test
+	if r.holdNotRun(run, rec, "s-1", "Criteria 1 and 2 (`"+guardedProof+"`, `swift test --filter X`): not run here, the guard denies them.") {
+		t.Fatalf("held on two proofs the gate ran green: %q", run.MergeHold)
+	}
+	// a command in backticks that is no criterion proof and no required check is still not settled
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 1: not run here, nor `make e2e`; the guard denies them.") {
+		t.Fatal("an unrelated command was settled by the guarded proof's rerun")
+	}
+}
+
+// A guard-denied proof that fails when the gate runs it still holds the run.
+func TestGuardDeniedProofFailingStillBlocks(t *testing.T) {
+	r, s, run, rec := guardedGate(t, 1)
+	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || *x.OK {
+		t.Fatalf("the gate's run of the failing guarded proof: %+v", x)
+	}
+	if !r.holdNotRun(run, rec, "s-1", guardedNote) {
+		t.Fatal("a guarded proof the gate saw fail did not hold the run")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 1") {
+		t.Fatalf("run %s hold %q", got.State, got.MergeHold)
 	}
 }
