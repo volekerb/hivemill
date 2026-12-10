@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -121,6 +122,18 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("build", err)
 	}
 	defer release()
+	// read again under the lock: a rollback since the first read added to the bad list
+	if old, err = readBuildRecord(state); err != nil && !os.IsNotExist(err) {
+		return suStep("pick", fmt.Errorf("%v: fix or remove it first", err))
+	}
+	if old.isBad(target) {
+		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
+		return nil
+	}
+	if old.PendingRestart { // a second install would replace the proven previous build with an unproven one
+		fmt.Fprintf(out, "build %s from the last update has not completed a pass yet: restart the hivemill service (or hivemill update --rollback) first\n", short(old.Installed))
+		return nil
+	}
 	wt := filepath.Join(builds, short(target))
 	_ = os.RemoveAll(wt)
 	r.Tools.Git(home, "worktree", "prune")
@@ -385,11 +398,31 @@ func suLock(state string) (release func(), err error) {
 	}
 	lock := filepath.Join(state, "update.lock")
 	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if os.IsExist(err) && suLockStale(lock) { // the holder died: a crashed update must not block every rollback
+		_ = os.Remove(lock)
+		lf, err = os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err)
 	}
+	fmt.Fprintf(lf, "%d\n", os.Getpid())
 	lf.Close()
 	return func() { os.Remove(lock) }, nil
+}
+
+// suLockStale reports whether update.lock names a process that no longer runs. A lock without a pid (an older
+// build's) counts as stale after an hour, longer than any build.
+func suLockStale(lock string) bool {
+	b, err := os.ReadFile(lock)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		fi, e := os.Stat(lock)
+		return e == nil && time.Since(fi.ModTime()) > time.Hour
+	}
+	return syscall.Kill(pid, 0) == syscall.ESRCH
 }
 
 // Rollback (`hivemill update --rollback`) swaps the previous build back in by rename, marks the commit it replaces
@@ -516,8 +549,10 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 	}
 	why := ""
 	since := rec.StartedAt
-	if since == "" && r.Store != nil && !r.DaemonRunning() {
-		since = rec.At
+	if !start && !r.inDaemon && r.Store != nil && r.DaemonRunning() {
+		since = "" // a daemon runs here: it judges its own build after each pass (a slow first pass is no failure)
+	} else if since == "" && !start {
+		since = rec.At // no daemon has started the build: a service that never comes up is caught from the install
 	}
 	if rec.Starts >= suMaxStarts {
 		why = fmt.Sprintf("%d daemon starts without a completed pass", rec.Starts)
@@ -547,6 +582,9 @@ func (r *Runner) suHealthMin() int {
 	if r.Store == nil {
 		n, _ := strconv.Atoi(Defaults["update_health_min"])
 		return n
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Store.Cfg("update_health_min")), "off") {
+		return 0
 	}
 	return cfgInt(r.Store, "update_health_min")
 }

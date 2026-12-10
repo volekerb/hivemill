@@ -82,6 +82,9 @@ func TestSelfUpdateRollback(t *testing.T) {
 
 	// a failed build or smoke also raises the owner alert
 	g, galerts := suRollbackFix(t)
+	if err := g.r.UpdatePassed(suMid); err != nil { // the last build passed: a new update may start
+		t.Fatal(err)
+	}
 	g.smokeOut = "hivemill dev (git unknown)"
 	g.runs = `[{"status":"completed","conclusion":"success","headSha":"` + suNew + `"}]`
 	if err := g.r.SelfUpdate(SelfUpdateOpts{BinDir: g.bin, LibDir: g.lib}); err == nil || !strings.Contains(err.Error(), "smoke") {
@@ -154,6 +157,20 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 		t.Fatalf("update_health_min 0: rolled %v err %v", rolled, err)
 	}
 
+	// off turns it off too
+	_ = z.r.Store.SetCfg("update_health_min", "off")
+	if rolled, err := z.r.UpdateHealth(o(z), at.Add(48*time.Hour), false); err != nil || rolled {
+		t.Fatalf("update_health_min off: rolled %v err %v", rolled, err)
+	}
+
+	// a stale update.lock (its process is gone) does not block a rollback
+	if err := os.WriteFile(filepath.Join(z.state, "update.lock"), []byte("999999999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.r.Rollback(o(z), at.Add(48*time.Hour)); err != nil {
+		t.Fatalf("rollback behind a stale lock: %v", err)
+	}
+
 	// a corrupt build.json is an error, never a silent rollback or a lost bad list
 	c, _ := suRollbackFix(t)
 	if err := os.WriteFile(filepath.Join(c.state, "build.json"), []byte("{"), 0o644); err != nil {
@@ -190,6 +207,24 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 	}
 	if a, _ := h.installedBytes(t); !strings.HasPrefix(a, "new-") || len(*halerts) != 0 {
 		t.Fatalf("healthy build changed: %q %q", a, *halerts)
+	}
+}
+
+func TestSelfUpdateSkipsBadWhilePending(t *testing.T) {
+	// a second update while the last build has not passed keeps the proven previous build
+	f, _ := suRollbackFix(t)
+	f.runs = `[{"status":"completed","conclusion":"success","headSha":"` + suNew + `"}]`
+	f.smokeOut = "hivemill dev (git " + suNew[:12] + ")"
+	f.calls = nil
+	var out strings.Builder
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "has not completed a pass") {
+		t.Fatalf("output %q", out.String())
+	}
+	if rec := suRecord(t, f.state); rec.Installed != suMid || rec.Previous != suOld {
+		t.Fatalf("pending build replaced: %+v", rec)
 	}
 }
 

@@ -351,6 +351,7 @@ func (r *Runner) Daemon(ctx context.Context) error {
 				} else {
 					pendingBuild = false
 				}
+			} else if r.passSkipped { // another process held the pass lock: no verdict on this build
 			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), false); e != nil {
 				r.printf("update health: %v\n", e)
 			} else if rolled {
