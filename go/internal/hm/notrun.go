@@ -91,6 +91,11 @@ const countWords = `(?:tests?|cases?|subtests?|files?|items?|checks?)`
 // notRunAdmission returns the first not-run admission in the texts (the PR body, then the session summary): the check
 // it names and the admitting line. check is "" when no text admits one.
 func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
+	return notRunAdmissionSkip(crit, nil, texts...)
+}
+
+// notRunAdmissionSkip is notRunAdmission that goes on past an admission for which ignore (when set) is true.
+func notRunAdmissionSkip(crit []Criterion, ignore func(check, quote string) bool, texts ...string) (check, quote string) {
 	for _, text := range texts {
 		depth, fence := 0, ""
 		for _, line := range strings.Split(text, "\n") {
@@ -107,7 +112,7 @@ func notRunAdmission(crit []Criterion, texts ...string) (check, quote string) {
 			opens, closes := strings.Count(low, "<details"), strings.Count(low, "</details>")
 			inDetails := depth > 0 || opens > 0
 			depth = max(depth+opens-closes, 0)
-			if c := notRunLine(crit, line, inDetails); c != "" {
+			if c := notRunLine(crit, line, inDetails); c != "" && (ignore == nil || !ignore(c, line)) {
 				return c, strings.TrimSpace(line)
 			}
 		}
@@ -267,7 +272,7 @@ func proofNamed(crit []Criterion, text string) string {
 
 // notRunWhy is the hold reason of a run whose PR body (pr, when non-nil) or session summary admits a required check
 // was not run, or "".
-func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
+func (r *Runner) notRunWhy(run *Run, rec *GateRecord, pr *PR, summary string) string {
 	body := ""
 	if pr != nil {
 		body = pr.Body
@@ -277,7 +282,7 @@ func (r *Runner) notRunWhy(run *Run, pr *PR, summary string) string {
 		return "" // without the criteria a manual: one cannot be told apart: no hold on a guess
 	}
 	crit := Criteria(t.Acceptance)
-	check, quote := notRunAdmission(crit, body, summary)
+	check, quote := notRunAdmissionSkip(crit, func(check, quote string) bool { return r.gateReran(run, rec, check, quote) }, body, summary)
 	if check == "" {
 		return ""
 	}
@@ -293,7 +298,7 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	if pr != nil && (pr.State != "OPEN" || pr.HeadRefOid != rec.Head) {
 		pr = nil
 	}
-	why := r.notRunWhy(run, pr, summary)
+	why := r.notRunWhy(run, rec, pr, summary)
 	if why == "" {
 		return false
 	}
@@ -306,8 +311,61 @@ func (r *Runner) holdNotRun(run *Run, rec *GateRecord, sid, summary string) bool
 	run.GateBlocks, run.GateBlocksTotal, run.BlockStops = run.GateBlocks+1, run.GateBlocksTotal+1, run.BlockStops+1
 	_ = r.Log.Emit("gate.blocked", run, Event{Session: sid, Role: "task", Data: map[string]any{"blocks": run.GateBlocks,
 		"problems": rec.Problems, "held": why}})
-	r.gateHold(run, why)
+	r.gateHoldKeep(run, why, r.judgeMergeStillHolds(run, rec.Head))
 	return true
+}
+
+// gateReran: the admission is about criterion N, and the gate record of the same head has a passing rerun of N and, when
+// the admitting line names the required commands, a passing run of each of them. The worker's "I did not run it, the
+// gate does" is then true and settled: the gate ran it.
+func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool {
+	id, ok := strings.CutPrefix(check, "criterion ")
+	if !ok || rec == nil || rec.Head == "" {
+		return false
+	}
+	passed := false
+	for _, x := range rec.Reruns {
+		if fmt.Sprint(x.ID) == id && x.OK != nil && *x.OK {
+			passed = true
+		}
+	}
+	if !passed {
+		return false
+	}
+	checks, _, err := r.RequiredChecks(run)
+	if err != nil {
+		return false
+	}
+	low := strings.ToLower(quote)
+	named := strings.Contains(low, "required") || strings.Contains(low, "build")
+	for _, c := range checks {
+		named = named || strings.Contains(quote, c)
+	}
+	if !named {
+		return true
+	}
+	for _, c := range checks {
+		if x := requiredRecord(rec.Required, c, rec.Head); x == nil || x.OK == nil || !*x.OK {
+			return false
+		}
+	}
+	return true
+}
+
+// judgeMergeStillHolds: a not-run hold keeps a judge MERGE verdict whose head is the run's head, or a main-merge-only
+// ancestor of it. The hold is about the worker's words, not about the judged work.
+func (r *Runner) judgeMergeStillHolds(run *Run, head string) bool {
+	if run.JudgeHead == "" || run.Eval {
+		return false
+	}
+	if v, _, err := r.Store.LaneVerdict(run.Task, run.JudgeHead); err != nil || v != "pass" {
+		return false
+	}
+	if run.JudgeHead == head {
+		return true
+	}
+	ok, err := r.mainMergeOnly(run, run.JudgeHead, head)
+	return err == nil && ok
 }
 
 // notRunGate is the not-run problem of a gate record, or "": such a run is never judged.

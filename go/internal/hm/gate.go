@@ -997,7 +997,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 		return false
 	}
 	// a PR that admits a required check was not run is held for the planner, never taken to the judge
-	if held := r.notRunWhy(run, pr, ""); held != "" {
+	if held := r.notRunWhy(run, nil, pr, ""); held != "" {
 		r.gateHold(run, held)
 		return true
 	}
@@ -1238,7 +1238,10 @@ func (r *Runner) gateHoldAt(run *Run, limit int) int {
 
 // gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
 // so the held state is saved before the sessions are ended and closed.
-func (r *Runner) gateHold(run *Run, why string) {
+func (r *Runner) gateHold(run *Run, why string) { r.gateHoldKeep(run, why, false) }
+
+// gateHoldKeep is gateHold that keeps run.JudgeHead when keepJudge: the held head still has its judge MERGE.
+func (r *Runner) gateHoldKeep(run *Run, why string, keepJudge bool) {
 	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
 	// closed, and checkHeld would finish or fail the run on it, so it is dropped even when the list cannot be read.
 	rc, out, _ := r.listOpenPR(run.Repo, run.Branch)
@@ -1249,7 +1252,9 @@ func (r *Runner) gateHold(run *Run, why string) {
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
-	run.JudgeHead = ""
+	if !keepJudge {
+		run.JudgeHead = ""
+	}
 	agent, judges := run.Agent, run.Judges
 	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)

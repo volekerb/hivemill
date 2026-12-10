@@ -321,7 +321,8 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, why))
 	r.resume(run, "The current PR head needs passing required-command records before merge. Fetch and fast-forward your branch to its remote head; do not make an empty code change to force a retry. "+
 		"This is a new gate round: run /code-review on the current head, resolve any findings, and write .hivemill/findings.json for that head and .hivemill/evidence.json with the actual acceptance results. "+
-		"Then stop so the gate runs the required commands and records their results itself. Running the builds by hand alone does not create those records, and stopping without findings.json defers the gate. "+why+". "+pushAndStop)
+		"Then stop so the gate runs the required commands and records their results itself. Running the builds by hand alone does not create those records, and stopping without findings.json defers the gate. "+
+		"In your final summary report a criterion the gate will run as \"the gate runs criterion N on this head\"; do not write that you did not run it or that it was not run, which reads as a not-run admission and holds the run. "+why+". "+pushAndStop)
 	return true
 }
 
