@@ -851,6 +851,24 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatalf("attic = %v, want no second save", got)
 		}
 	})
+	t.Run("a fetch or an emptied directory is no activity", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		zzGit(t, f.wt, "fetch", "-q", "origin")
+		if err := os.MkdirAll(filepath.Join(f.wt, "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.idle(t, "in_review", 10*24*time.Hour)
+		at := staleNow.Add(-time.Hour)
+		for _, p := range []string{filepath.Join(f.wt, ".git", "FETCH_HEAD"), filepath.Join(f.wt, "node_modules"), f.wt} {
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rep := f.cleanAt(t); exists(f.wt) {
+			t.Fatalf("kept = %+v", rep.Kept)
+		}
+	})
 	t.Run("a new branch after the last save is activity", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)

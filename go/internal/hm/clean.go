@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -482,7 +483,9 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("attic: " + err.Error())
 			return
 		}
-		branch = ""
+	}
+	if unsaved != "" {
+		branch = "" // saved work, and a stale task's branch, stay: the task may go on from it
 	}
 	// Resolve the exact trust key while the verified directory still exists.
 	trustKey, trustErr := cloneTrustPath(r.Env, wt)
@@ -571,16 +574,16 @@ func lastChange(updated string, run *Run) time.Time {
 	return last
 }
 
-// idleSince is the last activity of a task's worktree: the newest of lastChange and the mtime of every file in wt.
-// Inside .git only the HEAD reflog counts (commits, checkouts): a fetch or an index refresh by a reader is no work.
-// Symlinks are not followed; anything unreadable is an error, so the worktree stays.
+// idleSince is the last activity of a task's worktree: the newest of lastChange, the mtime of every file (not
+// directory: clean's own removal of build output changes those) in wt, and in its git dir the local refs and their
+// logs (a commit, a checkout, a new branch or tag, a stash). A fetch (FETCH_HEAD, remote refs) or an index refresh by
+// a reader is no work. Symlinks are not followed; anything unreadable is an error, so the worktree stays.
 func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 	last := lastChange(updated, run)
 	if last.IsZero() {
 		return last, errors.New("unknown time of the last task change: " + updated)
 	}
-	// git's own files count too (a commit, a new branch or tag, a stash), but not its objects or index; a linked
-	// worktree's git dir is its own part of the repository, whose refs stay when the worktree goes
+	// a linked worktree's git dir is its own part of the repository, whose refs stay when the worktree goes
 	gitDir := filepath.Join(wt, ".git")
 	if rc, p, _ := r.Tools.Git(wt, "rev-parse", "--absolute-git-dir"); rc == 0 && strings.TrimSpace(p) != "" {
 		gitDir = strings.TrimSpace(p)
@@ -589,11 +592,8 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 		if err != nil {
 			return err
 		}
-		if filepath.Dir(p) == gitDir && (d.IsDir() && d.Name() == "objects" || d.Name() == "index") {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil // git status rewrites the index: clean's own look must not count as activity
+		if d.IsDir() {
+			return nil
 		}
 		fi, err := d.Info()
 		if err != nil {
@@ -604,8 +604,11 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 		}
 		return nil
 	}
-	if err := filepath.WalkDir(gitDir, newest); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return last, err
+	for _, sub := range []string{"HEAD", "logs/HEAD", "refs/heads", "refs/tags", "refs/stash", "logs/refs/heads",
+		"logs/refs/tags", "logs/refs/stash"} {
+		if err := filepath.WalkDir(filepath.Join(gitDir, filepath.FromSlash(sub)), newest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return last, err
+		}
 	}
 	err := filepath.WalkDir(wt, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -615,6 +618,9 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		fi, err := d.Info()
@@ -661,7 +667,10 @@ func (r *Runner) atticOpen(name string) bool {
 		return false
 	}
 	status, _, err := r.Store.TaskState(m[1])
-	if err != nil || status == "" || status == "done" || status == "cancelled" {
+	if err != nil {
+		return !errors.Is(err, sql.ErrNoRows) // a failed read keeps the entry: it may be the only copy
+	}
+	if status == "" || status == "done" || status == "cancelled" {
 		return false
 	}
 	run, err := r.Store.Run(m[1])
