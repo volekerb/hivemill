@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,8 +214,8 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 	if rolled, _ := h.r.UpdateHealth(o(h), now, true); rolled {
 		t.Fatal("first start rolled back")
 	}
-	if err := h.r.UpdatePassed(suOld); err != nil { // a pass of another build clears nothing
-		t.Fatal(err)
+	if err := h.r.UpdatePassed(suOld); !errors.Is(err, ErrUpdateReplaced) { // a pass of another build clears nothing
+		t.Fatalf("pass of another build: %v", err)
 	}
 	if !suRecord(t, h.state).PendingRestart {
 		t.Fatal("a pass of another build cleared pending_restart")

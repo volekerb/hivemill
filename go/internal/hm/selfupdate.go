@@ -591,6 +591,9 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 	return true, nil
 }
 
+// ErrUpdateReplaced is UpdatePassed's error when build.json no longer names the build the daemon started with.
+var ErrUpdateReplaced = errors.New("update: the build was replaced on disk")
+
 // ErrUpdateRollback is an UpdateHealth error after the rule was applied (a start is counted) and the rollback failed.
 var ErrUpdateRollback = errors.New("update health: rollback failed")
 
@@ -616,8 +619,14 @@ func (r *Runner) UpdatePassed(installed string) error {
 	}
 	defer release()
 	rec, err := readBuildRecord(state)
-	if err != nil || !rec.PendingRestart || rec.Installed != installed {
+	if err != nil {
 		return err
+	}
+	if rec.Installed != installed { // rolled back or replaced since the pass began: the daemon runs a stale build
+		return fmt.Errorf("%w: build.json names %s", ErrUpdateReplaced, short(rec.Installed))
+	}
+	if !rec.PendingRestart {
+		return nil
 	}
 	rec.PendingRestart, rec.Starts = false, 0
 	return writeBuildRecord(state, rec)

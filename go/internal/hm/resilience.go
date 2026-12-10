@@ -347,7 +347,10 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		}
 		if pendingBuild {
 			if err == nil && !r.passSkipped { // the first completed pass of the new build
-				if e := r.UpdatePassed(buildSha); e != nil {
+				if e := r.UpdatePassed(buildSha); errors.Is(e, ErrUpdateReplaced) {
+					sdNotify("STOPPING=1")
+					return fmt.Errorf("%v; exiting so the service starts the installed build", e)
+				} else if e != nil {
 					r.printf("update health: %v\n", e)
 				} else {
 					pendingBuild = false
