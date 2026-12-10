@@ -27,6 +27,7 @@ var taskHivemillForms = []struct {
 	{sub: []string{"task", "show"}, needArg: true},
 	{sub: []string{"goal", "show"}, needArg: true},
 	{sub: []string{"goal", "tokens"}, needArg: true},
+	{sub: []string{"branches", "audit"}},
 }
 
 // taskHivemillAllowed reports whether rest (the words after `hivemill`) is one of the task session's forms.
@@ -74,7 +75,7 @@ func isHivemillName(name string) bool {
 
 // hivemillCommands are the top-level subcommands of go/cmd/hivemill/main.go. Inside a wrapper's arguments a
 // hivemill word is judged only when one of them follows it: `grep -rn hivemill docs` is a search.
-var hivemillCommands = set("affected", "ask", "backup", "boss", "brief", "check", "clean", "config", "console",
+var hivemillCommands = set("affected", "ask", "backup", "boss", "branches", "brief", "check", "clean", "config", "console",
 	"daemon", "digest", "drain", "eval", "gate", "goal", "guard", "health", "herdr", "inbox", "init", "judge",
 	"launchd", "lesson", "local", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs",
 	"redmain", "release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task",
@@ -120,8 +121,8 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 		return nil
 	}
 	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, " +
-		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show " +
-		"and goal tokens (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
+		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show, " +
+		"goal tokens and branches audit (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
 		"test a hivemill change with go test; ask your lead for anything else")
 }
 
