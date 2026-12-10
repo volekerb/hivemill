@@ -4,7 +4,7 @@ One verdict per open task, with evidence and run order. After this merges the pl
 
 Verdicts: KEEP (real gap on main), OBSOLETE, DONE-ELSEWHERE (already on main), OWNER (product decision).
 
-Parts 1 and 2 of this audit cover other goals and are separate files; this part covers G-059 to G-062 only.
+This part covers G-059 to G-062 only; other goals are audited in separate files.
 
 Facts that apply to many rows:
 
