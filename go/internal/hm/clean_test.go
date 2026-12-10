@@ -573,3 +573,109 @@ func TestDaemonTakenOverStopsClean(t *testing.T) {
 		}
 	}
 }
+
+// fakeCleanHC answers the `hc exec --on <machine>` of a clean: a report for the machines in up, a failure for the others.
+func fakeCleanHC(f *cleanFix, up map[string]bool, asked *[]string) {
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, timeout time.Duration, env []string, argv ...string) (int, string) {
+		if len(argv) > 3 && argv[0] == "hc" && argv[1] == "exec" {
+			m := argv[3]
+			*asked = append(*asked, m)
+			if !up[m] {
+				return 1, "hc: " + m + " unreachable\n"
+			}
+			var b bytes.Buffer
+			_ = (&CleanReport{}).WriteLine(&b)
+			return 0, b.String()
+		}
+		return sh(dir, timeout, env, argv...)
+	}
+}
+
+func TestCleanReachesEveryMachine(t *testing.T) {
+	t.Parallel()
+	f := newCleanFix(t)
+	if err := f.s.SetCfg("session_machines", "zz-a,zz-gone,zz-b,local"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.Tools.HC = func(args ...string) (int, string, string) { return 1, "", "no probe" }
+	var asked []string
+	fakeCleanHC(f, map[string]bool{"zz-a": true, "zz-b": true}, &asked)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	// a dry run reaches the machines but records nothing
+	if _, err := f.r.Clean(context.Background(), true, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.Meta(cleanRunMeta); got != "" {
+		t.Fatalf("dry run recorded %s", got)
+	}
+	asked = nil
+	rep, err := f.r.Clean(context.Background(), false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"zz-a", "zz-gone", "zz-b"} {
+		if !slices.Contains(asked, m) {
+			t.Errorf("clean did not reach %s (asked %v)", m, asked)
+		}
+	}
+	if len(rep.Skipped) != 1 || !strings.HasPrefix(rep.Skipped[0], "zz-gone: ") {
+		t.Errorf("skipped = %v, want only zz-gone", rep.Skipped)
+	}
+	runs := map[string]cleanRun{}
+	if err := json.Unmarshal([]byte(f.s.Meta(cleanRunMeta)), &runs); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{f.r.Machine(), "zz-a", "zz-b"} {
+		if runs[m].OK != now.Unix() || runs[m].Err != "" {
+			t.Errorf("%s = %+v, want success at %d", m, runs[m], now.Unix())
+		}
+	}
+	if g := runs["zz-gone"]; g.OK != 0 || !strings.Contains(g.Err, "unreachable") {
+		t.Errorf("zz-gone = %+v, want a failure with its error", g)
+	}
+}
+
+func TestHealthCleanStaleAlert(t *testing.T) {
+	t.Parallel()
+	r, s := testRunner(t, "")
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if err := s.SetCfg("clean_every_min", "60"); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.cleanCheck(now); a != nil {
+		t.Fatalf("alert without any record: %+v", a)
+	}
+	r.recordCleanRun("zz-fresh", now.Add(-2*time.Hour), nil)
+	r.recordCleanRun("zz-old", now.Add(-4*time.Hour), nil)
+	r.recordCleanRun("zz-old", now.Add(-time.Hour), errors.New("exit 1: hc: down\nmore"))
+	r.recordCleanRun("zz-new", now.Add(-time.Minute), errors.New("boom")) // failing for under 3 intervals
+	a := r.cleanCheck(now)
+	if a == nil || a.Kind != "hivemill-clean" {
+		t.Fatalf("alert = %+v", a)
+	}
+	if !strings.Contains(a.Text, "zz-old") || !strings.Contains(a.Text, "exit 1: hc: down") ||
+		strings.Contains(a.Text, "zz-fresh") || strings.Contains(a.Text, "zz-new") || strings.Contains(a.Text, "more") {
+		t.Errorf("text = %q", a.Text)
+	}
+	r.recordCleanRun("zz-never", now.Add(-5*time.Hour), errors.New("refused"))
+	if a := r.cleanCheck(now); a == nil || !strings.Contains(a.Text, "zz-never: never succeeded; last error: refused") {
+		t.Errorf("never-succeeded machine missing: %+v", a)
+	}
+	found := false
+	for _, o := range r.OwnerChecks(now) {
+		found = found || o.Kind == "hivemill-clean"
+	}
+	if !found {
+		t.Error("OwnerChecks lacks the hivemill-clean alert")
+	}
+	for _, off := range []string{"off", "0"} {
+		if err := s.SetCfg("clean_every_min", off); err != nil {
+			t.Fatal(err)
+		}
+		if a := r.cleanCheck(now); a != nil {
+			t.Errorf("clean_every_min=%s: alert %+v", off, a)
+		}
+	}
+}

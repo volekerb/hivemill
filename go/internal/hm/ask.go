@@ -234,7 +234,7 @@ func AskLine(a Ask, now time.Time) string {
 
 // OwnerAlert is one condition `hivemill health --alert` reports to the owner.
 type OwnerAlert struct {
-	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-tmp
+	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp
 	Ref  string // the feed row's text: the same ref while the condition is the same
 	Text string // what `hivemill health` prints
 }
@@ -253,6 +253,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	if a := r.diskCheck(); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.cleanCheck(now); a != nil {
 		out = append(out, *a)
 	}
 	if a := r.tmpCheck(); a != nil {
