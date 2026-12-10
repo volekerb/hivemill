@@ -3,6 +3,7 @@ package guard
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,8 +55,38 @@ func isPublicBlock(err error) bool {
 	return errors.As(err, &p)
 }
 
+// taskBlockTail ends a block in a hivemill task session (T-2451). The session has no lead and no factory CLI; its role
+// (roles/hivemill/task.md) routes a block it cannot work around to .hivemill/blocked.md, which the planner reads.
+const taskBlockTail = ". If the task cannot be finished without this command, write .hivemill/blocked.md with the " +
+	"exact command and the reason on its first line, then stop; the planner reads it.\n"
+
+// factoryTail ends a block outside a hivemill task session: the old factory's route through the lead.
+const factoryTail = ". Workers may not run herdr or manage factory/herdr systemd units directly; use the factory CLI " +
+	"(factory done, factory msg, ...). Tell your lead if this is wrong.\n"
+
+// HivemillTaskSession reports whether the hook runs for a hivemill task session: worker role coder with the
+// FACTORY_ROLE=task that the task settings set (roles/hivemill/task.json.in); the old factory's coder sets
+// FACTORY_ROLE=coder.
+func HivemillTaskSession(role string, hq bool) bool {
+	return !hq && role == "coder" && os.Getenv("FACTORY_ROLE") == "task"
+}
+
+// blockTail is taskBlockTail in a hivemill task session and old otherwise.
+func blockTail(task bool, old string) string {
+	if task {
+		return taskBlockTail
+	}
+	return old
+}
+
 // Explain is the stderr text of worker-guard.py:main for err (one line, newline included).
 func Explain(err error) string {
+	return ExplainFor(err, false)
+}
+
+// ExplainFor is Explain with the tail of a hivemill task session when task is set: the same reason, then the
+// blocked.md route in place of the lead and the factory CLI. Texts that name neither are the same either way.
+func ExplainFor(err error, task bool) string {
 	var u *UnitBlock
 	var d *DynamicBlock
 	var c *ClaudeBlock
@@ -82,24 +113,21 @@ func Explain(err error) string {
 			"(owner M803)\n", p.Word)
 	case errors.As(err, &rp):
 		return fmt.Sprintf("worker-guard: blocked (`%s`): branch protection and repository settings are changed only by "+
-			"the owner (ci-publish-repo, rule R-a); agents may only read them with a plain GET. "+
-			"Tell your lead if this is wrong.\n", rp.Msg)
+			"the owner (ci-publish-repo, rule R-a); agents may only read them with a plain GET%s", rp.Msg,
+			blockTail(task, ". Tell your lead if this is wrong.\n"))
 	case errors.As(err, &gb):
 		return fmt.Sprintf("worker-guard: blocked %s\n", gb.Msg)
 	case errors.As(err, &d):
-		return fmt.Sprintf("worker-guard: blocked (%s). Workers may not run herdr, and only factory spawn "+
-			"starts Claude (lesson M347); use the factory CLI (factory done, factory msg, ...) "+
-			"and ask your lead.\n", d.Msg)
+		return fmt.Sprintf("worker-guard: blocked (%s)%s", d.Msg, blockTail(task, ". Workers may not run herdr, and "+
+			"only factory spawn starts Claude (lesson M347); use the factory CLI (factory done, factory msg, ...) "+
+			"and ask your lead.\n"))
 	case errors.As(err, &c):
-		return fmt.Sprintf("worker-guard: blocked (%s). only factory spawn starts Claude (lesson M347); "+
-			"ask your lead.\n", c.Msg)
+		return fmt.Sprintf("worker-guard: blocked (%s)%s", c.Msg, blockTail(task, ". only factory spawn starts "+
+			"Claude (lesson M347); ask your lead.\n"))
 	case errors.As(err, &b):
-		return fmt.Sprintf("worker-guard: blocked (%s). Workers may not run herdr or manage factory/herdr systemd units "+
-			"directly; use the factory CLI (factory done, factory msg, ...). Tell your lead if this is wrong.\n", b.Msg)
+		return fmt.Sprintf("worker-guard: blocked (%s)%s", b.Msg, blockTail(task, factoryTail))
 	}
-	return fmt.Sprintf("worker-guard: blocked (hook error, failing closed: %v). Workers may not run herdr or manage "+
-		"factory/herdr systemd units directly; use the factory CLI (factory done, factory msg, ...). "+
-		"Tell your lead if this is wrong.\n", err)
+	return fmt.Sprintf("worker-guard: blocked (hook error, failing closed: %v)%s", err, blockTail(task, factoryTail))
 }
 
 // pyRepr is repr(s) of a Python str: the quote choice and escapes of CPython.
