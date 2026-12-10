@@ -161,7 +161,8 @@ func TestAffectedBaselineFailure(t *testing.T) {
 	base := map[string]string{"TestOld": "fail", "TestReg": "pass",
 		"TestTable": "fail", "TestTable/case1": "fail", "TestTable/case7": "pass"}
 	// On the base TestOld fails with one message; line numbers are not compared.
-	baseMsgs := map[string][]string{"TestOld": {"old_test.go: broken on main"}}
+	baseMsgs := map[string][]string{"TestOld": {"old_test.go: broken on main"}, "TestTable": {"table_test.go: case1 broken"}}
+	const case1 = "    table_test.go:7: case1 broken\n"
 	const fatal = "    old_test.go:12: broken on main\n"
 	cases := []struct {
 		name       string
@@ -194,6 +195,9 @@ func TestAffectedBaselineFailure(t *testing.T) {
 				events = append(events, out(pkg, "TestOld", line))
 			}
 			for _, sub := range c.subs {
+				if sub == "TestTable/case1" {
+					events = append(events, out(pkg, sub, case1))
+				}
 				events = append(events, ev("fail", pkg, sub))
 			}
 			for _, id := range c.failing {
@@ -232,7 +236,7 @@ func TestAffectedBaselineFailure(t *testing.T) {
 	}
 
 	t.Run("baseline test that panics on the head: fails", func(t *testing.T) {
-		dir := fakeGoRun(t, true, out(pkg, "TestTable/case1", "panic: boom\n"), ev("fail", pkg, "TestTable/case1"), ev("fail", pkg, "TestTable"), ev("fail", pkg, ""))
+		dir := fakeGoRun(t, true, out(pkg, "TestTable/case1", case1), out(pkg, "TestTable/case1", "panic: boom\n"), ev("fail", pkg, "TestTable/case1"), ev("fail", pkg, "TestTable"), ev("fail", pkg, ""))
 		var asked []TestID
 		var so, se strings.Builder
 		rc := runGoTests(dir, 10*time.Second, fakeBase(base, baseMsgs, &asked), &so, &se)
@@ -288,6 +292,26 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		onBase := NormaliseMessage("x_test.go: Error Trace:\t/tmp/base-1/tree/go/p/x_test.go:41\nin "+filepath.Join(os.TempDir(), "TestX1/001"), "/tmp/base-1/tree/go")
 		if head != onBase {
 			t.Fatalf("head %q != base %q", head, onBase)
+		}
+	})
+
+	t.Run("temp-dir suffixes, addresses and paths outside the module are not compared", func(t *testing.T) {
+		tmp := os.TempDir()
+		head := NormaliseMessage("x_test.go: open /src/w/repo/roles/x.md in "+filepath.Join(tmp, "TestX123/001")+" at 0xc000012", "/src/w/repo")
+		onBase := NormaliseMessage("x_test.go: open /t/base-1/tree/roles/x.md in "+filepath.Join(tmp, "TestX987/001")+" at 0xc00ff00", "/t/base-1/tree")
+		if head != onBase {
+			t.Fatalf("head %q != base %q", head, onBase)
+		}
+	})
+
+	t.Run("silent failure on head and base: counts", func(t *testing.T) {
+		silent := func(context.Context, string, []string) (BaseResult, error) {
+			return BaseResult{Results: map[string]string{"ExampleFoo": "fail"}}, nil
+		}
+		ex := TestID{pkg, "ExampleFoo"}
+		reg, bl, err := SplitBaseline(context.Background(), []TestID{ex}, nil, nil, silent)
+		if err != nil || len(bl) != 0 || !reflect.DeepEqual(reg, []TestID{ex}) {
+			t.Fatalf("regressions %v baseline %v err %v; a failure with no message must count", reg, bl, err)
 		}
 	})
 

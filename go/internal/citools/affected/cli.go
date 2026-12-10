@@ -154,7 +154,7 @@ type goEvents struct {
 }
 
 // scanGoEvents reads a `go test -json` stream, copying its output to out. root is the
-// module dir, written as a placeholder in failure messages (NormaliseMessage).
+// repository top, written as a placeholder in failure messages (NormaliseMessage).
 func scanGoEvents(r io.Reader, out io.Writer, root string) (*goEvents, error) {
 	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{},
 		failedSubs: map[TestID][]string{}, panicked: map[string]bool{}, messages: map[TestID][]string{},
@@ -287,7 +287,7 @@ func passesWithout(ctx context.Context, dir string, skip []string, stdout, stder
 	if err != nil || cmd.Start() != nil {
 		return false
 	}
-	ev, scanErr := scanGoEvents(pipe, stdout, dir)
+	ev, scanErr := scanGoEvents(pipe, stdout, repoTop(dir))
 	if scanErr != nil {
 		cancel()
 	}
@@ -310,7 +310,7 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	ev, scanErr := scanGoEvents(pipe, stdout, dir)
+	ev, scanErr := scanGoEvents(pipe, stdout, repoTop(dir))
 	if scanErr != nil {
 		cancel()
 	}
@@ -394,6 +394,15 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 	return 0
 }
 
+// repoTop is the repository holding dir, or dir itself outside a repository.
+func repoTop(dir string) string {
+	top, err := Git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return dir
+	}
+	return strings.TrimSpace(top)
+}
+
 // baseTree re-runs tests in a detached worktree of the merge base, made on first use.
 type baseTree struct {
 	root, commit, rel string // rel is the Go module dir relative to root
@@ -428,7 +437,7 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (BaseRes
 	if err := cmd.Start(); err != nil {
 		return BaseResult{}, err
 	}
-	ev, scanErr := scanGoEvents(pipe, io.Discard, modDir)
+	ev, scanErr := scanGoEvents(pipe, io.Discard, b.dir)
 	if scanErr != nil {
 		cancel() // stop a child blocked on the unread pipe
 	}

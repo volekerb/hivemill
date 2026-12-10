@@ -95,11 +95,16 @@ func FailureMessage(line string) (msg string, ok bool) {
 	return m[1] + ": " + m[2], true
 }
 
-var goLineNumber = regexp.MustCompile(`\.go:\d+`)
+var (
+	goLineNumber = regexp.MustCompile(`\.go:\d+`)
+	tempSuffix   = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`) // t.TempDir and os.MkdirTemp names
+	hexAddress   = regexp.MustCompile(`0x[0-9a-f]+`)
+)
 
 // NormaliseMessage drops what differs between the head checkout and the merge-base
-// tree for the same failure: the module dir (root) and the temp dir become fixed
-// placeholders, and "file.go:N" loses its line number, as in testify's Error Trace.
+// tree for the same failure: the repository top (root) and the temp dir become fixed
+// placeholders, random temp-dir suffixes and pointer addresses are dropped, and
+// "file.go:N" loses its line number, as in testify's Error Trace.
 func NormaliseMessage(msg, root string) string {
 	if root != "" {
 		msg = strings.ReplaceAll(msg, root, "<root>")
@@ -107,6 +112,8 @@ func NormaliseMessage(msg, root string) string {
 	if tmp := os.TempDir(); tmp != "" && tmp != "/" {
 		msg = strings.ReplaceAll(msg, tmp, "<tmp>")
 	}
+	msg = tempSuffix.ReplaceAllString(msg, "$1/")
+	msg = hexAddress.ReplaceAllString(msg, "0x")
 	return goLineNumber.ReplaceAllString(msg, ".go")
 }
 
@@ -136,8 +143,9 @@ func SplitBaseline(ctx context.Context, failed []TestID, subs, msgs map[TestID][
 			for _, sub := range subs[id] {
 				same = same && res.Results[sub] == "fail"
 			}
-			// Each head message needs its own copy on the base; a head failure without
-			// a message is the same only when the base printed none either.
+			// Each head message needs its own copy on the base. A head failure without a
+			// "file.go:N:" message (an Example's got/want, plain stdout) cannot be
+			// compared, so it always counts.
 			onBase := map[string]int{}
 			for _, m := range res.Messages[test] {
 				onBase[m]++
@@ -146,7 +154,7 @@ func SplitBaseline(ctx context.Context, failed []TestID, subs, msgs map[TestID][
 				same = same && onBase[m] > 0
 				onBase[m]--
 			}
-			if len(msgs[id]) == 0 && len(res.Messages[test]) > 0 {
+			if len(msgs[id]) == 0 {
 				same = false
 			}
 			if same {
