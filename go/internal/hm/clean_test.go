@@ -660,7 +660,7 @@ func TestHealthCleanStaleAlert(t *testing.T) {
 		t.Fatalf("alert = %+v", a)
 	}
 	if !strings.Contains(a.Text, "zz-old") || !strings.Contains(a.Text, "exit 1: hc: down") ||
-		strings.Contains(a.Text, "zz-fresh") || strings.Contains(a.Text, "zz-new") || strings.Contains(a.Text, "zz-removed") ||strings.Contains(a.Text, "more") {
+		strings.Contains(a.Text, "zz-fresh") || strings.Contains(a.Text, "zz-new") || strings.Contains(a.Text, "zz-removed") || strings.Contains(a.Text, "more") {
 		t.Errorf("text = %q", a.Text)
 	}
 	r.recordCleanRun("zz-never", now.Add(-5*time.Hour), errors.New("refused"))

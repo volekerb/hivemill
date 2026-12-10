@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -2058,7 +2059,7 @@ func (r *Runner) cleanMachines(ctx context.Context, dryRun bool, ended []string,
 			home, err := r.remoteHomeOf(m)
 			if err != nil {
 				rep.Skipped = append(rep.Skipped, m+": "+err.Error())
-				if !dryRun {
+				if !dryRun && ctx.Err() == nil {
 					r.recordCleanRun(m, now, err)
 				}
 				continue
@@ -2109,6 +2110,8 @@ type cleanRun struct {
 func (r *Runner) recordCleanRun(machine string, now time.Time, err error) {
 	runs := map[string]cleanRun{}
 	_ = json.Unmarshal([]byte(r.Store.Meta(cleanRunMeta)), &runs)
+	known := append([]string{r.Machine(), machine}, r.otherMachines()...)
+	maps.DeleteFunc(runs, func(m string, _ cleanRun) bool { return !slices.Contains(known, m) }) // a machine that left starts afresh
 	c := runs[machine]
 	c.At = now.Unix()
 	if c.Since == 0 {
