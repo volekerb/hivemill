@@ -495,6 +495,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
 	if open && !failed {
 		if why, ok := r.staleCandidate(status, updated, run, now); !ok {
+			r.endStaleRemoval(wt)
 			keep(why)
 			return
 		}
@@ -509,6 +510,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		}
 		days, limit := idleDays(now, idle), r.staleDays()
 		if days < limit {
+			r.endStaleRemoval(wt)
 			keep(fmt.Sprintf("task is %s, idle %d days (clean_stale_days %d)", status, days, limit))
 			return
 		}
@@ -873,8 +875,11 @@ func (r *Runner) atticHas(task string) bool {
 // save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
 func (r *Runner) atticOpen(name string) bool {
 	m := atticName.FindStringSubmatch(name)
-	if m == nil || r.Store == nil { // a session machine's local clean has no factory DB: entries expire by age
+	if m == nil {
 		return false
+	}
+	if r.Store == nil { // a session machine's local clean cannot tell an open task's stale save: it keeps task entries
+		return true
 	}
 	status, _, err := r.Store.TaskState(m[1])
 	if err != nil {
