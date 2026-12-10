@@ -895,6 +895,9 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			if err := f.s.SetMeta(staleRemoving+filepath.Base(f.wt), mark); err != nil {
 				t.Fatal(err)
 			}
+			if err := f.s.SetMeta(staleSaved+"T-0001", staleNothing); err != nil { // the first save had nothing to keep
+				t.Fatal(err)
+			}
 			rep := f.cleanAt(t)
 			if exists(f.wt) || len(rep.Removed) != 1 || len(f.attic(t)) != 0 {
 				t.Fatalf("removed = %+v kept = %+v attic = %v", rep.Removed, rep.Kept, f.attic(t))

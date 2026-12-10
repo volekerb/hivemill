@@ -503,7 +503,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	// a mark left by a removal that was killed (no failure path cleared it) counts as partial too
 	mark := r.Store.Meta(staleRemoving + rel)
 	halfRemoved := stale != "" && mark != ""
-	if halfRemoved && unsaved != "" && r.Store.Meta(staleSaved+id) != "" && !r.atticHas(id) {
+	if halfRemoved && unsaved != "" && r.Store.Meta(staleSaved+id) != staleNothing && !r.atticHas(id) {
 		keep(stale + ", half removed and its attic save is gone")
 		return
 	}
@@ -515,6 +515,9 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		if fpOK {
 			_ = r.Store.SetMeta(staleSaved+id, fp)
 		}
+	}
+	if stale != "" && !halfRemoved && !r.atticHas(id) { // nothing to save: a half-done removal needs no attic entry
+		_ = r.Store.SetMeta(staleSaved+id, staleNothing)
 	}
 	if stale != "" && mark != stalePartial { // a removal that stops half way, after .git went, is finished by the next clean
 		_ = r.Store.SetMeta(staleRemoving+rel, "1")
@@ -596,6 +599,9 @@ func (r *Runner) staleCandidate(status, updated string, run *Run, now time.Time)
 	days := r.staleDays()
 	if days == 0 || !slices.Contains(staleStatuses, status) || run != nil && (Active(run.State) || run.State == Held) {
 		return why, false
+	}
+	if run.cloned() { // the coordinator's mirror of a clone-mode run: its gate and rejudge fetch into it
+		return why + ", the mirror of a clone-mode run", false
 	}
 	last := lastChange(updated, run)
 	if last.IsZero() {
@@ -698,6 +704,7 @@ var atticName = regexp.MustCompile(`^(T-\d+)(?:-\d+)?\.(?:staged\.)?(?:patch|bun
 const (
 	staleSaved    = "stale-saved:"
 	staleRemoving = "stale-removing:"
+	staleNothing  = "nothing" // the value of staleSaved when the worktree held no work to save
 	stalePartial  = "partial" // the value of staleRemoving after a removal that deleted part of a tree with .git
 )
 
