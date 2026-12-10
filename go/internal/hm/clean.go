@@ -636,7 +636,25 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	// Resolve the exact trust key while the verified directory still exists.
 	trustKey, trustErr := cloneTrustPath(r.Env, wt)
 	makeWritable(wt) // a read-only directory (a module cache) would stop the removal half way
-	if linked {
+	if stale != "" {
+		// .git goes first: a removal that stops half way leaves no clone a dispatch would reuse (Clone refuses a
+		// directory without .git), and the next clean finishes it through the staleRemoving mark
+		gitRel := filepath.Join(rel, ".git")
+		ident, err := root.Identity(gitRel)
+		if err == nil {
+			_, err = staleRemove(root, gitRel, ident)
+		}
+		if err == nil {
+			ident, err = root.Identity(rel)
+		}
+		if err == nil {
+			_, err = staleRemove(root, rel, ident)
+		}
+		if err != nil {
+			removeFailed("remove: " + err.Error())
+			return
+		}
+	} else if linked {
 		args := []string{"worktree", "remove", wt}
 		if unsaved != "" {
 			args = []string{"worktree", "remove", "--force", wt}
@@ -909,6 +927,9 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt, repo string, rep *CleanRepor
 		}
 	}
 }
+
+// staleRemove is fsx.Remove; a test replaces it to stop a stale removal half way.
+var staleRemove = fsx.Remove
 
 // makeWritable gives the owner write access to every directory under dir; symlinks are not followed.
 func makeWritable(dir string) {

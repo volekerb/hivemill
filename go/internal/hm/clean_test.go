@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"factory/go/internal/kit/clean/fsx"
 )
 
 type cleanFix struct {
@@ -1132,5 +1134,29 @@ func TestCleanDryRunOtherBigDirs(t *testing.T) {
 	rep.Print(&out)
 	if !strings.Contains(out.String(), "unknown "+u.Other[0].Path) {
 		t.Errorf("output lacks unknown:\n%s", out.String())
+	}
+}
+
+// TestCleanStaleRemovalGitFirst: a stale removal that stops after its first deletion leaves no .git, so a dispatch
+// cannot reuse the half-deleted clone, and the next clean finishes it. Not parallel: it replaces staleRemove.
+func TestCleanStaleRemovalGitFirst(t *testing.T) {
+	f := newCleanFix(t)
+	f.idle(t, "blocked", 10*24*time.Hour)
+	calls := 0
+	staleRemove = func(root *fsx.Root, rel string, want fsx.Identity) (int64, error) {
+		if calls++; calls > 1 {
+			return 0, errors.New("stopped half way")
+		}
+		return fsx.Remove(root, rel, want)
+	}
+	defer func() { staleRemove = fsx.Remove }()
+	rep := f.cleanAt(t)
+	if len(rep.Removed) != 0 || !exists(f.wt) || exists(filepath.Join(f.wt, ".git")) {
+		t.Fatalf("after a stopped removal: removed = %+v kept = %+v, .git there: %v", rep.Removed, rep.Kept, exists(filepath.Join(f.wt, ".git")))
+	}
+	staleRemove = fsx.Remove
+	rep = f.cleanAt(t)
+	if exists(f.wt) || len(rep.Removed) != 1 || !strings.Contains(rep.Removed[0].Reason, "the rest of a stale removal") {
+		t.Fatalf("the rest: removed = %+v kept = %+v", rep.Removed, rep.Kept)
 	}
 }
