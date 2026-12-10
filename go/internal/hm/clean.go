@@ -1845,6 +1845,8 @@ const (
 var (
 	// sizeWalkLimit bounds the walk of one tree; a tree still walking after it is reported as unknown.
 	sizeWalkLimit = 30 * time.Second
+	// sizeTotalLimit bounds all walks of one machine together; what is left unwalked is unknown.
+	sizeTotalLimit = 5 * time.Minute
 	// otherDirMin is the size from which a directory that no category counts is listed under other.
 	otherDirMin int64 = 1 << 30
 )
@@ -1867,8 +1869,11 @@ type MachineUsage struct {
 }
 
 // timedSize is the size of the regular files below dir; ok is false when the walk passed the time limit.
-func timedSize(dir string) (n int64, ok bool) {
+func timedSize(dir string, overall time.Time) (n int64, ok bool) {
 	deadline := time.Now().Add(sizeWalkLimit)
+	if overall.Before(deadline) {
+		deadline = overall
+	}
 	ok = true
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if !time.Now().Before(deadline) {
@@ -1964,6 +1969,7 @@ func (r *Runner) measureUsage(repos []string) *MachineUsage {
 			dirs[cleanTmp] = append(dirs[cleanTmp], root)
 		}
 	}
+	overall := time.Now().Add(sizeTotalLimit) // all walks of one measure share it
 	u := &MachineUsage{SizesMB: map[string]int64{}, UsedPct: -1}
 	disk := r.Env.Home
 	if _, err := os.Stat(disk); err != nil {
@@ -1977,7 +1983,7 @@ func (r *Runner) measureUsage(repos []string) *MachineUsage {
 		var n int64
 		slow := false
 		for _, d := range list {
-			sz, ok := timedSize(d)
+			sz, ok := timedSize(d, overall)
 			n += sz
 			counted[filepath.Clean(d)] = sz
 			slow = slow || !ok
@@ -2015,7 +2021,7 @@ func (r *Runner) measureUsage(repos []string) *MachineUsage {
 			if _, whole := counted[child]; whole || insideCounted(counted, child) {
 				continue
 			}
-			n, ok := timedSize(child)
+			n, ok := timedSize(child, overall)
 			if !ok {
 				u.Other = append(u.Other, BigDir{Path: child, Unknown: true})
 				continue
@@ -2463,7 +2469,12 @@ func (r *Runner) diskCheck() *OwnerAlert {
 		}
 		sizes := u.Sizes[d.Machine]
 		kinds := slices.Clone(cleanKinds)
-		slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Compare(sizes[b], sizes[a]) })
+		for k := range sizes {
+			if !slices.Contains(kinds, k) {
+				kinds = append(kinds, k)
+			}
+		}
+		slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Or(cmp.Compare(sizes[b], sizes[a]), cmp.Compare(a, b)) })
 		var top []string
 		for _, k := range kinds[:3] {
 			if sizes[k] > 0 {
