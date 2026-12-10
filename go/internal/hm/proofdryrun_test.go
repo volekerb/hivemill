@@ -32,6 +32,34 @@ func TestProofWrongReason(t *testing.T) {
 	}
 }
 
+func TestProofWrongReasonAddedScriptAndNoFiles(t *testing.T) {
+	files := SpecFiles("FILES: ci/new-check.sh")
+	none := SpecFiles("")
+	for name, c := range map[string]struct {
+		rc    int
+		out   string
+		files map[string]bool
+		want  bool
+	}{
+		"bash script added":   {127, "bash: ci/new-check.sh: No such file or directory\n", files, false},
+		"dot script added":    {127, "bash: line 1: ./ci/new-check.sh: No such file or directory\n", files, false},
+		"script not exec":     {126, "bash: ./ci/new-check.sh: Permission denied\n", files, false},
+		"other script":        {127, "bash: ci/other.sh: No such file or directory\n", files, true},
+		"no files, path":      {127, "bash: ci/other.sh: No such file or directory\n", none, false},
+		"no files, 126":       {126, "bash: ./x.sh: Permission denied\n", none, false},
+		"no files, grep":      {2, "grep: docs/zz.md: No such file or directory\n", none, false},
+		"no files, go pkgs":   {1, "no packages to test\n", none, false},
+		"no files, program":   {127, "bash: line 1: zz-tool: command not found\n", none, true},
+		"no files, syntax":    {2, "bash: -c: line 1: syntax error near unexpected token `)'\n", none, true},
+		"no files, outside":   {1, "go: cannot find main module\n", none, true},
+		"files, bare program": {127, "bash: line 1: zz-tool: command not found\n", files, true},
+	} {
+		if got := ProofWrongReason(c.rc, c.out, c.files) != ""; got != c.want {
+			t.Errorf("%s: refused %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestProofDryRunProblems(t *testing.T) {
 	dir := t.TempDir()
 	acc := "1. a - cmd:zz-no-such-tool --x => exit 0\n2. b - cmd:false => exit 0\n3. c - cmd:true => exit 0\n" +

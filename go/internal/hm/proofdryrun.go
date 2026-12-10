@@ -69,30 +69,37 @@ var (
 		`directory prefix \S+ outside|outside main module`)
 	goNoPackagesRe = regexp.MustCompile(`matched no packages|no packages to (?:test|build|vet)|` +
 		`no required module provides package|is not in std|directory not found`)
-	pathTokenRe = regexp.MustCompile(`(\./[\w./-]+|[\w.-]+(?:/[\w.-]+)+)`)
+	// a program word with no slash that the shell cannot find: a real missing program
+	bareNotFoundRe = regexp.MustCompile(`(?m)(?:^|[: ])[^\s:/]+: command not found`)
+	pathTokenRe    = regexp.MustCompile(`(\./[\w./-]+|[\w.-]+(?:/[\w.-]+)+)`)
 )
 
 // ProofWrongReason says why a proof's run on the base commit failed for a reason no work of the task can change (""
 // = it passed, failed for a reason the work may fix, or the reason is unknown). rc 124 is a timeout, never refused.
 // Refused: exit 126 or 127, a shell syntax error, a program or named path not found, and the Go tool reporting that
 // the module or a package pattern cannot be used. A missing path or package that a file of the spec's FILES line
-// contains is one the task adds, so it is not refused. A proof that fails, or passes, for any other reason is fine.
+// contains is one the task adds, so it is not refused, and with no FILES line only a syntax error, a command word
+// with no slash that is not found, and the Go outside-module reasons are refused. A proof that fails, or passes, for any other reason is fine.
 func ProofWrongReason(rc int, out string, specFiles map[string]bool) string {
 	if rc == 0 || rc == 124 {
 		return ""
 	}
 	tail := truncate(strings.TrimSpace(proofTailLines(out, 3)), 160)
 	switch {
-	case rc == 126 || rc == 127:
-		return fmt.Sprintf("exit %d: the command is not found or not executable (%s)", rc, tail)
 	case proofShellErrRe.MatchString(out):
 		return fmt.Sprintf("exit %d: the shell reports a syntax error (%s)", rc, tail)
 	case goOutsideRe.MatchString(out):
 		return fmt.Sprintf("exit %d: the Go tool says the package is outside the module (%s): run it inside the module "+
 			"directory with `go -C <dir> ...` or `cd <dir> && ...`", rc, tail)
-	case proofNotFoundRe.MatchString(out), goNoPackagesRe.MatchString(out):
-		if addedByTask(out, specFiles) {
+	case bareNotFoundRe.MatchString(out):
+		return fmt.Sprintf("exit %d: the command is not found on PATH (%s)", rc, tail)
+	case rc == 126 || rc == 127 || proofNotFoundRe.MatchString(out) || goNoPackagesRe.MatchString(out):
+		// a path the task adds, or a spec that names no files (so what it adds is unknown), is not a defect
+		if len(specFiles) == 0 || addedByTask(out, specFiles) {
 			return ""
+		}
+		if rc == 126 || rc == 127 {
+			return fmt.Sprintf("exit %d: the command is not found or not executable (%s)", rc, tail)
 		}
 		return fmt.Sprintf("exit %d: a program, path or package it names is not found (%s)", rc, tail)
 	}

@@ -207,7 +207,7 @@ func TestGateDryRunRedactsOriginToken(t *testing.T) {
 func TestTaskAddDryRunsProofsOnBase(t *testing.T) {
 	c, _, _, _ := dryRunHome(t)
 	c.ok("goal", "new", "--project", "www", "--title", "dry run")
-	code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "t", "--spec", "s",
+	code, _, errs := c.run("", "task", "add", "--goal", "G-001", "--title", "t", "--spec", "FILES: other.txt",
 		"--acceptance", "1. a - cmd:cd zz-nodir && true => exit 0")
 	if code != 3 || !strings.Contains(errs, "criterion 1") || !strings.Contains(errs, "base commit") {
 		t.Fatalf("a proof whose program does not exist: %d %q", code, errs)
@@ -215,7 +215,7 @@ func TestTaskAddDryRunsProofsOnBase(t *testing.T) {
 	// a proof that only fails on base is the work that is missing: filed
 	c.ok("task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", "1. a - cmd:test -f missing.txt => exit 0")
 	// a draft is not dry-run, and promoting it is
-	c.ok("task", "add", "--goal", "G-001", "--title", "d", "--spec", "s", "--draft",
+	c.ok("task", "add", "--goal", "G-001", "--title", "d", "--spec", "FILES: other.txt", "--draft",
 		"--acceptance", "1. a - cmd:cd zz-nodir && true => exit 0")
 	code, _, errs = c.run("", "task", "update", "T-0002", "--status", "todo")
 	if code != 3 || !strings.Contains(errs, "base commit") {
