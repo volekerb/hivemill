@@ -92,7 +92,7 @@ func (r *Runner) followPushedHead(run *Run, list []Terminal) bool {
 	if wait, err := r.needsHandoff(run, head); wait || err != nil {
 		return false
 	}
-	if held := r.notRunWhy(run, pr, ""); held != "" {
+	if held := r.notRunWhy(run, nil, pr, ""); held != "" {
 		r.gateHold(run, held)
 		return true
 	}

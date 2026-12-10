@@ -2,6 +2,7 @@ package hm
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +203,81 @@ func TestReservedHeldRunIsNotMergedOnApproval(t *testing.T) {
 	r.checkHeld(run)
 	if run.State != Merging {
 		t.Fatal(run.State)
+	}
+}
+
+// A reserved task is its own bucket in the idle alert, apart from the tasks that have a run.
+func TestIdleAlertCountsReservedSeparately(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	now := time.Now()
+	_ = s.PutRun(&Run{Task: "T-0004", Goal: "G-001", Project: "www", State: Failed, Dispatched: now.Add(-time.Hour).Format(time.RFC3339)})
+	for _, id := range []string{"T-0001", "T-0005"} {
+		_ = s.UpdateTask(id, map[string]any{"depends_on": `["T-0099"]`})
+	}
+	if err := r.Reserve("T-0002", "root finishes it"); err != nil {
+		t.Fatal(err)
+	}
+	c := r.OwnerChecks(now)
+	if len(c) != 1 || c[0].Kind != "hivemill-idle" {
+		t.Fatalf("checks: %+v", c)
+	}
+	if !strings.Contains(c[0].Text, "5 todo: 3 blocked by deps, 0 by lint, 1 have a run, 1 reserved for an outside owner") {
+		t.Fatalf("idle alert: %s", c[0].Text)
+	}
+	lv, _ := r.PlannerLevels()
+	if !contains(lv, "none_startable:todo=5,blocked_by_deps=3,blocked_by_lint=0,have_a_run=1,reserved=1") {
+		t.Fatalf("levels: %v", lv)
+	}
+}
+
+// The hand-back alert: one per moved head, after the quiet time, and the task stays reserved.
+func TestReservedHandbackAlertOncePerHead(t *testing.T) {
+	r, s, _ := queueFixture(t)
+	head := "aaaa1111aaaa1111"
+	r.Tools.GH = func(string, ...string) (int, string, string) {
+		return 0, `{"number":7,"state":"OPEN","headRefOid":"` + head + `","url":"u"}`, ""
+	}
+	if err := s.PutRun(&Run{Task: "T-0001", Goal: "G-001", Project: "www", State: Held, Head: head, PRURL: "https://example.test/pr/7"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reserve("T-0001", "root finishes it"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	raise := func(at time.Time) []string {
+		t.Helper()
+		sent, err := r.RaiseHandbackAlerts(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	if got := raise(now); len(got) != 0 {
+		t.Fatalf("head unchanged: %v", got)
+	}
+	head = "bbbb2222bbbb2222"
+	if got := raise(now.Add(time.Hour)); len(got) != 0 {
+		t.Fatalf("head just moved: %v", got)
+	}
+	if got := raise(now.Add(2 * time.Hour)); len(got) != 0 {
+		t.Fatalf("quiet for 1h only: %v", got)
+	}
+	if got := raise(now.Add(3*time.Hour + time.Minute)); len(got) != 1 || got[0] != "T-0001" {
+		t.Fatalf("quiet for 2h: %v", got)
+	}
+	if got := raise(now.Add(9 * time.Hour)); len(got) != 0 {
+		t.Fatalf("same head alerted twice: %v", got)
+	}
+	log, _ := os.ReadFile(r.Env.AlertLog())
+	if n := strings.Count(string(log), "hand it back with hivemill task update T-0001 --unreserve"); n != 1 || !strings.Contains(string(log), "bbbb2222bbbb") {
+		t.Fatalf("alert log: %s", log)
+	}
+	if r.Reservation("T-0001") == "" {
+		t.Fatal("the task was unreserved")
+	}
+	head = "cccc3333cccc3333"
+	raise(now.Add(10 * time.Hour))
+	if got := raise(now.Add(13 * time.Hour)); len(got) != 1 {
+		t.Fatalf("a new head alerts again: %v", got)
 	}
 }

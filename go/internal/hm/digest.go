@@ -22,10 +22,11 @@ type Digest struct {
 	Asks       []Ask              `json:"asks"` // open owner questions
 	Goals      []DigestGoal       `json:"goals"`
 	Dispatched int                `json:"dispatched"`
-	GHCalls    int                `json:"gh_calls"`      // gh calls of the daemon's passes that day
-	GHPeak     int                `json:"gh_calls_peak"` // the most in one hour
-	GHHours    int                `json:"gh_hours"`      // hours with at least one call
-	Unasked    []DigestUnasked    `json:"unasked"`       // changes no criterion asked for, merged that day
+	GHCalls    int                `json:"gh_calls"`       // gh calls of the daemon's passes that day
+	GHPeak     int                `json:"gh_calls_peak"`  // the most in one hour
+	GHHours    int                `json:"gh_hours"`       // hours with at least one call
+	Unasked    []DigestUnasked    `json:"unasked"`        // changes no criterion asked for, merged that day
+	Boss       []BossDecision     `json:"boss_decisions"` // the boss's own gate retries and budget raises that day
 }
 
 type DigestUnasked struct {
@@ -75,6 +76,9 @@ func (r *Runner) BuildDigest(day time.Time) (*Digest, error) {
 	for _, e := range evs {
 		if !in(e.TS) {
 			continue
+		}
+		if bd, ok := bossDecisionOf(e); ok {
+			d.Boss = append(d.Boss, bd)
 		}
 		switch e.Event {
 		case "pr.merged":
@@ -216,6 +220,13 @@ func (d *Digest) Markdown(now time.Time) string {
 	fmt.Fprintf(&b, "\n## Unasked changes merged (%d)\n", len(d.Unasked))
 	for _, u := range d.Unasked {
 		fmt.Fprintf(&b, "- %s: %s (why: %s)\n", u.Task, u.Change, u.Why)
+	}
+	fmt.Fprintf(&b, "\n## Boss decisions (%d)\n", len(d.Boss))
+	if len(d.Boss) == 0 {
+		b.WriteString("none\n")
+	}
+	for _, x := range d.Boss {
+		fmt.Fprintf(&b, "- %s\n", x.Line())
 	}
 	fmt.Fprintf(&b, "\n## Spend\n$%.2f in sessions started that day (%s); %d runs dispatched\n", d.USD, or(strings.Join(parts, ", "), "none"), d.Dispatched)
 	fmt.Fprintf(&b, "\n## gh API use\n%d calls; %d per hour on average over %d active hours, %d in the busiest hour\n",

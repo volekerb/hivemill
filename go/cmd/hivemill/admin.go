@@ -598,7 +598,7 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 		}
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
-	probs := append(hm.FilingProblems(acceptance), hm.SizeProblems(acceptance, cfg)...)
+	probs := append(hm.FilingProblems(acceptance), hm.SizeProblems(spec, acceptance, cfg)...)
 	probs = append(probs, hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	probs = append(probs, hm.ProofProgramProblems(acceptance, repo)...)
@@ -609,6 +609,17 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 		fmt.Fprintf(w, "%s: spec gate PASS (%d criteria)\n", id, len(hm.Criteria(acceptance)))
 	}
 	return probs
+}
+
+// askManual files the owner question about the task's manual criteria; the task is filed already, so a failure warns.
+func askManual(r *hm.Runner, id string, stdout, stderr io.Writer) {
+	q, created, err := r.AskManual(id)
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "hivemill: %s: cannot ask the owner about its manual criteria: %v\n", id, err)
+	case created:
+		fmt.Fprintf(stdout, "%s: asked the owner (#%d) to keep or rewrite its manual criteria\n", id, q)
+	}
 }
 
 // lintAll lists the todo and draft tasks that fail the spec gate, one line per problem; exit 1 when there is one.
@@ -628,7 +639,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 				continue
 			}
 			checked++
-			probs := append(hm.FilingProblems(t.Acceptance), hm.SizeProblems(t.Acceptance, s.Cfg)...)
+			probs := append(hm.FilingProblems(t.Acceptance), hm.SizeProblems(t.Spec, t.Acceptance, s.Cfg)...)
 			probs = append(probs, hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.ProofProgramProblems(t.Acceptance, t.RepoPath)...)
@@ -779,6 +790,10 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if len(lintReport(stdout, r.Store.Cfg, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
 			return 1
 		}
+		if m := hm.ManualCriteria(t.Acceptance); len(m) > 0 { // a warning: the owner is asked at filing, keep or rewrite
+			fmt.Fprintf(stderr, "%s: warning: %d manual criteria no worker can prove (no T3 auto-merge; the owner checks them at merge):\n%s",
+				t.ID, len(m), hm.ManualList(m))
+		}
 		return 0
 	}
 	s := sqliteOf(r, stderr)
@@ -911,6 +926,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprint(stdout, strings.Replace(lint.String(), "new task", id, 1))
 		fmt.Fprintf(stdout, "%s %s in %s\n", id, status, strings.ToUpper(*goal))
+		askManual(r, id, stdout, stderr)
 		if *from != "" {
 			logUpstreamFiled(r, s, id, strings.ToUpper(*goal), *from, stderr)
 		}
@@ -1120,8 +1136,17 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if (accChanged || stChanged || specChanged) && newStatus != "draft" && newStatus != "done" && newStatus != "cancelled" &&
 			t.Kind != hm.KindRelease { // a release task has no session, so no spec gate
 			var lint strings.Builder
-			probs := lintReport(&lint, r.Store.Cfg, id, newSpec, newAcc, t.RepoPath)
 			filed := t.Status == "todo" || t.Status == "blocked" || t.Status == "in_progress" || t.Status == "in_review"
+			cfg := r.Store.Cfg
+			if filed { // a filed task's spec is checked against spec_max_files only for the paths an edit adds, below
+				cfg = func(k string) string {
+					if k == "spec_max_files" {
+						return "off"
+					}
+					return r.Store.Cfg(k)
+				}
+			}
+			probs := lintReport(&lint, cfg, id, newSpec, newAcc, t.RepoPath)
 			if !accChanged && filed { // a status or spec change of a filed task: the dispatch gate
 				probs = nil
 				if stChanged {
@@ -1130,6 +1155,13 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				if specChanged {
 					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
 				}
+			}
+			if filed && specChanged {
+				added := hm.AddedFileProblems(t.Spec, newSpec, r.Store.Cfg)
+				for _, p := range added {
+					fmt.Fprintf(&lint, "  - %s\n", p)
+				}
+				probs = append(probs, added...)
 			}
 			if len(probs) > 0 {
 				fmt.Fprint(stderr, lint.String())
@@ -1168,6 +1200,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 		}
 		fmt.Fprintf(stdout, "%s updated (%s), status %s\n", id, strings.Join(sortedKeys(set), ", "), newStatus)
+		if accChanged || stChanged {
+			askManual(r, id, stdout, stderr)
+		}
 		repoint(r, stderr)
 	case "cancel":
 		id, ok := idArg()

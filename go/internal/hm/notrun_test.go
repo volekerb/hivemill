@@ -355,3 +355,87 @@ func TestNotRunHoldPreservesRefusalTail(t *testing.T) {
 		t.Fatalf("hold lost the admitted check or refusal: state=%s, reason=%q", got.State, got.MergeHold)
 	}
 }
+
+// holdRec is a gate record of the fixture head with criterion 1 and 3 rerun green and criterion 2 rerun red.
+func holdRec() *GateRecord {
+	pass, fail := true, false
+	return &GateRecord{Head: strings.Repeat("a", 40), Checks: map[string]string{},
+		Reruns: []Rerun{{ID: 1, OK: &pass}, {ID: 2, OK: &fail}, {ID: 3, OK: &pass}}}
+}
+
+// A summary that says the worker did not run a criterion does not hold the run when the gate reran it green on the head.
+func TestNotRunAdmissionIgnoredWhenGateReranIt(t *testing.T) {
+	r, _, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	if !r.holdNotRun(run, rec, "s-1", "Criteria 1 and 2: I didn't run them this round.") {
+		t.Fatal("a line that names criterion 2, which the gate saw fail, was ignored")
+	}
+	r, _, run = notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec = holdRec()
+	if r.holdNotRun(run, rec, "s-1", "Criteria 1 and 3: I didn't run them this round. The gate runs them.") {
+		t.Fatalf("held on an admission the gate reran: %q", run.MergeHold)
+	}
+	if len(rec.Problems) != 0 || run.State == Held {
+		t.Errorf("problems %v, state %s", rec.Problems, run.State)
+	}
+}
+
+// A criterion the gate did not rerun green stays an admission and holds the run.
+func TestNotRunAdmissionStillHoldsUnproven(t *testing.T) {
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("a criterion the gate saw fail was not held")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 2") {
+		t.Fatalf("run %s hold %q", got.State, got.MergeHold)
+	}
+}
+
+// A not-run hold keeps the judge MERGE verdict of the run's own head.
+func TestNotRunHoldKeepsJudgeMerge(t *testing.T) {
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	rec := holdRec()
+	run.JudgeHead = rec.Head
+	if err := s.Verdict(run.Task, "u", rec.Head, "pass", "ok", "judge"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 2 didn't run: go is missing.") {
+		t.Fatal("not held")
+	}
+	if got, _ := s.Run("T-0001"); got.JudgeHead != rec.Head {
+		t.Errorf("JudgeHead %q was cleared", got.JudgeHead)
+	}
+}
+
+func TestGateRerunMatchRules(t *testing.T) {
+	r, _ := testRunner(t, "")
+	pass, fail := true, false
+	run := &Run{Task: "T-0001", Project: "www"}
+	if err := r.SetProjectChecks("www", []string{"make build"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := &GateRecord{Head: "h1", Reruns: []Rerun{{ID: 1, OK: &pass}, {ID: 2, OK: &fail}},
+		Required: []RequiredRun{{Cmd: "make build", Head: "h1", OK: &pass}}}
+	for _, c := range []struct {
+		check, quote string
+		want         bool
+	}{
+		{"criterion 1", "I didn't run criterion 1", true},
+		{"criterion 2", "I didn't run criterion 2", false},
+		{"criterion 3", "I didn't run criterion 3", false},
+		{"criterion 1", "I didn't run criterion 1 or `make build`", true},
+	} {
+		if got := r.gateReran(run, rec, c.check, c.quote); got != c.want {
+			t.Errorf("%q: %v, want %v", c.quote, got, c.want)
+		}
+	}
+	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the e2e smoke test") {
+		t.Error("an unrelated named check must not be settled by a criterion rerun")
+	}
+	rec.Required[0].OK = &fail
+	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the required builds") {
+		t.Error("a failed required build must not settle an admission that names it")
+	}
+}
