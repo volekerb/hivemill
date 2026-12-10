@@ -351,6 +351,12 @@ func TestSelfUpdateTargetAndStop(t *testing.T) {
 	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid}); !errors.Is(err, errSuBuild) {
 		t.Fatalf("failed build: %v, want errSuBuild", err)
 	}
+	// a build killed by the daemon's stop is not the commit's failure
+	checks, did := 0, ""
+	stopAfterBuild := func() bool { checks++; return checks > 1 } // live until the build has started
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid, Stop: stopAfterBuild, Did: &did}); err != nil || did != "stopped" {
+		t.Fatalf("stopped build: err %v, did %q, want nil and stopped", err, did)
+	}
 	f.buildRC = 0
 	did = ""
 	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Target: suMid, Did: &did}); err != nil || did != "installed" {

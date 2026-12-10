@@ -179,6 +179,10 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	env := goBuildEnv(os.Environ())
 	newHM, newGuard := filepath.Join(wt, ".out-hivemill"), filepath.Join(wt, ".out-worker-guard")
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-trimpath", "-o", newHM, "./cmd/hivemill"); rc != 0 {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("build", fmt.Errorf("go build hivemill: exit %d: %s", rc, firstLine(out))))
 	}
 	if stopped() {
@@ -186,12 +190,20 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return nil
 	}
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-buildvcs=false", "-trimpath", "-o", newGuard, "./cmd/worker-guard"); rc != 0 {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("build", fmt.Errorf("go build worker-guard: exit %d: %s", rc, firstLine(out))))
 	}
 
 	// (5) smoke: the new binary must report the target commit
 	rc2, vout := r.Tools.Sh("", time.Minute, nil, newHM, "--version")
 	if rc2 != 0 || !strings.Contains(vout, short(target)) {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s (a build that cannot stamp the git revision reports unknown): %s", filepath.Base(newHM), rc2, short(target), firstLine(vout))))
 	}
 
