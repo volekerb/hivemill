@@ -9,7 +9,7 @@
 {{if .Bouncing -}}
 <div class="scroll" tabindex="0" role="region" aria-label="Runs bouncing now"><table>
 <tr><th scope="col">task</th><th scope="col">project</th><th scope="col" class="num">gate</th><th scope="col" class="num">CI</th><th scope="col" class="num">judge</th><th scope="col" class="num">review</th><th scope="col" class="num">attempt</th><th scope="col">last sent back</th><th scope="col">waste signal</th></tr>
-{{range .Bouncing}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Project}}</td><td class="num">{{.SourceN "gate"}}</td><td class="num">{{.SourceN "ci"}}</td><td class="num">{{.SourceN "judge"}}</td><td class="num">{{.SourceN "review"}}</td><td class="num">{{.Attempts}}</td><td>{{ago .Last}} ago</td><td>{{range $i, $w := .Waste}}{{if $i}}, {{end}}<a href="#q-churn"><span class="chip warn">{{qlWasteKind $w.Kind}}</span></a> {{usd $w.USD}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
+{{range .Bouncing}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a><span class="trace-link"><a href="{{$.InvestigateTaskQ .Key}}">Investigate</a></span></td><td>{{.Project}}</td><td class="num">{{.SourceN "gate"}}</td><td class="num">{{.SourceN "ci"}}</td><td class="num">{{.SourceN "judge"}}</td><td class="num">{{.SourceN "review"}}</td><td class="num">{{.Attempts}}</td><td>{{ago .Last}} ago</td><td>{{range $i, $w := .Waste}}{{if $i}}, {{end}}<a href="#q-churn"><span class="chip warn">{{qlWasteKind $w.Kind}}</span></a> {{usd $w.USD}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
 {{end -}}
 </table></div>
 {{- else -}}
