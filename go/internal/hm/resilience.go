@@ -277,6 +277,17 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	// a new build (build.json pending_restart): this start counts; the third without a completed pass, or one past
+	// update_health_min, rolls back and exits so the service starts the previous build
+	pendingBuild := false
+	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
+		pendingBuild = true
+		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
+			r.printf("update health: %v\n", err)
+		} else if rolled {
+			return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+		}
+	}
 	r.startupBackup(time.Now()) // before the first pass, even when scheduled backups are off
 	bin, err := os.Executable()
 	if err != nil {
@@ -328,6 +339,20 @@ func (r *Runner) Daemon(ctx context.Context) error {
 			r.printf("pass: %v\n", err)
 		} else {
 			_ = r.Heartbeat(time.Now())
+		}
+		if pendingBuild {
+			if err == nil && !r.passSkipped { // the first completed pass of the new build
+				if e := r.UpdatePassed(); e != nil {
+					r.printf("update health: %v\n", e)
+				} else {
+					pendingBuild = false
+				}
+			} else if rolled, e := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), false); e != nil {
+				r.printf("update health: %v\n", e)
+			} else if rolled {
+				sdNotify("STOPPING=1")
+				return fmt.Errorf("update: the new build did not come back healthy: rolled back; exiting so the service starts the previous build")
+			}
 		}
 		// taken over during the pass: no planner, backup or standby check; the top of the loop ends this daemon
 		if errors.Is(r.refreshDaemonLock(host, time.Now()), ErrRefused) {

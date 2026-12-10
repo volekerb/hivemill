@@ -1,0 +1,190 @@
+package hm
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// suRollbackFix installs suMid over suOld with fake binaries, then gives the runner a factory DB whose alert_cmd the
+// fake Sh records.
+func suRollbackFix(t *testing.T) (*suFix, *[]string) {
+	t.Helper()
+	f := newSuFix(t, suOld)
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib}); err != nil {
+		t.Fatal(err)
+	}
+	_, s := testRunner(t, "")
+	_ = s.SetCfg("alert_cmd", "true")
+	f.r.Store = s
+	f.r.Log = Log{Path: filepath.Join(f.state, "events.jsonl")}
+	alerts := &[]string{}
+	sh := f.r.Tools.Sh
+	f.r.Tools.Sh = func(dir string, d time.Duration, env []string, argv ...string) (int, string) {
+		if len(argv) > 2 && argv[0] == "sh" && argv[1] == "-c" {
+			*alerts = append(*alerts, strings.Join(argv[4:], " | "))
+			return 0, ""
+		}
+		return sh(dir, d, env, argv...)
+	}
+	return f, alerts
+}
+
+func suRecord(t *testing.T, state string) BuildRecord {
+	t.Helper()
+	rec, err := readBuildRecord(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestSelfUpdateRollback(t *testing.T) {
+	f, alerts := suRollbackFix(t)
+	if a, _ := f.installedBytes(t); !strings.HasPrefix(a, "new-") {
+		t.Fatalf("setup: new build not installed: %q", a)
+	}
+	now := time.Unix(1795548325, 0)
+	if err := f.r.Rollback(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Reason: "obs is down"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.installedBytes(t); a != "old-hm" || b != "old-guard" {
+		t.Fatalf("previous build not restored: %q %q", a, b)
+	}
+	rec := suRecord(t, f.state)
+	if rec.Installed != suOld || rec.PendingRestart || !rec.isBad(suMid) || rec.isBad(suOld) {
+		t.Fatalf("build.json after rollback: %+v", rec)
+	}
+	if len(*alerts) != 1 {
+		t.Fatalf("want one owner alert, got %d: %q", len(*alerts), *alerts)
+	}
+	al := (*alerts)[0]
+	for _, want := range []string{f.r.RunnerID(), "obs is down", short(suMid)} {
+		if !strings.Contains(al, want) {
+			t.Errorf("alert lacks %q: %s", want, al)
+		}
+	}
+	if h, _ := os.Hostname(); h != "" && strings.Contains(al, h) {
+		t.Errorf("alert names the host: %s", al)
+	}
+	// nothing left to go back to: a second rollback refuses and alerts nothing
+	if err := f.r.Rollback(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib}, now); err == nil {
+		t.Fatal("second rollback without a previous build succeeded")
+	}
+	if len(*alerts) != 1 {
+		t.Fatalf("a refused rollback alerted: %q", *alerts)
+	}
+	if a, _ := f.installedBytes(t); a != "old-hm" {
+		t.Fatal("refused rollback changed the install")
+	}
+
+	// a failed build or smoke also raises the owner alert
+	g, galerts := suRollbackFix(t)
+	g.smokeOut = "hivemill dev (git unknown)"
+	g.runs = `[{"status":"completed","conclusion":"success","headSha":"` + suNew + `"}]`
+	if err := g.r.SelfUpdate(SelfUpdateOpts{BinDir: g.bin, LibDir: g.lib}); err == nil || !strings.Contains(err.Error(), "smoke") {
+		t.Fatalf("want smoke failure, got %v", err)
+	}
+	if len(*galerts) != 1 || !strings.Contains((*galerts)[0], g.r.RunnerID()) || !strings.Contains((*galerts)[0], "smoke") {
+		t.Fatalf("failed smoke alert: %q", *galerts)
+	}
+}
+
+func TestSelfUpdateAutoRollback(t *testing.T) {
+	o := func(f *suFix) SelfUpdateOpts { return SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib} }
+
+	// three daemon starts without a completed pass
+	f, alerts := suRollbackFix(t)
+	at, _ := time.Parse(time.RFC3339, suRecord(t, f.state).At)
+	now := at.Add(time.Minute)
+	for i := 1; i <= 2; i++ {
+		if rolled, err := f.r.UpdateHealth(o(f), now, true); err != nil || rolled {
+			t.Fatalf("start %d: rolled %v err %v", i, rolled, err)
+		}
+		if rec := suRecord(t, f.state); rec.Starts != i || !rec.PendingRestart {
+			t.Fatalf("start %d: %+v", i, rec)
+		}
+	}
+	if rolled, err := f.r.UpdateHealth(o(f), now, true); err != nil || !rolled {
+		t.Fatalf("third start: rolled %v err %v", rolled, err)
+	}
+	if a, _ := f.installedBytes(t); a != "old-hm" {
+		t.Fatalf("third start did not restore: %q", a)
+	}
+	if rec := suRecord(t, f.state); !rec.isBad(suMid) || rec.PendingRestart || len(*alerts) != 1 || !strings.Contains((*alerts)[0], "3 daemon starts") {
+		t.Fatalf("after third start: %+v %q", rec, *alerts)
+	}
+
+	// update_health_min passes without a completed pass (health --alert: no start counted)
+	g, galerts := suRollbackFix(t)
+	_ = g.r.Store.SetCfg("update_health_min", "5")
+	if rolled, _ := g.r.UpdateHealth(o(g), at.Add(4*time.Minute), false); rolled {
+		t.Fatal("rolled back before update_health_min")
+	}
+	if rolled, err := g.r.UpdateHealth(o(g), at.Add(time.Hour), false); err != nil || !rolled {
+		t.Fatalf("past update_health_min: rolled %v err %v", rolled, err)
+	}
+	if a, _ := g.installedBytes(t); a != "old-hm" || len(*galerts) != 1 || !strings.Contains((*galerts)[0], "update_health_min") {
+		t.Fatalf("time rollback: %q %q", a, *galerts)
+	}
+
+	// one completed pass clears pending_restart: later starts and time roll nothing back
+	h, halerts := suRollbackFix(t)
+	if rolled, _ := h.r.UpdateHealth(o(h), now, true); rolled {
+		t.Fatal("first start rolled back")
+	}
+	if err := h.r.UpdatePassed(); err != nil {
+		t.Fatal(err)
+	}
+	if rec := suRecord(t, h.state); rec.PendingRestart || rec.Starts != 0 {
+		t.Fatalf("completed pass left %+v", rec)
+	}
+	for i := 0; i < 4; i++ {
+		if rolled, err := h.r.UpdateHealth(o(h), at.Add(24*time.Hour), true); rolled || err != nil {
+			t.Fatalf("healthy build rolled back: %v %v", rolled, err)
+		}
+	}
+	if a, _ := h.installedBytes(t); !strings.HasPrefix(a, "new-") || len(*halerts) != 0 {
+		t.Fatalf("healthy build changed: %q %q", a, *halerts)
+	}
+}
+
+func TestSelfUpdateSkipsBad(t *testing.T) {
+	f, _ := suRollbackFix(t)
+	if err := f.r.Rollback(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.instVer = suOld // the installed binary is the old build again
+	f.calls = nil
+	var out strings.Builder
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "marked bad") {
+		t.Fatalf("output %q", out.String())
+	}
+	if a, _ := f.installedBytes(t); a != "old-hm" {
+		t.Fatalf("bad commit installed again: %q", a)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, " build ") {
+			t.Fatalf("bad commit built again: %s", c)
+		}
+	}
+
+	// a newer green commit is installed, and the bad list is kept
+	f.runs = `[{"status":"completed","conclusion":"success","headSha":"` + suNew + `"},{"status":"completed","conclusion":"success","headSha":"` + suMid + `"}]`
+	f.smokeOut = "hivemill dev (git " + suNew[:12] + ")"
+	out.Reset()
+	if err := f.r.SelfUpdate(SelfUpdateOpts{BinDir: f.bin, LibDir: f.lib, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := f.installedBytes(t); !strings.HasPrefix(a, "new-") {
+		t.Fatalf("newer green commit not installed: %q (%s)", a, out.String())
+	}
+	if rec := suRecord(t, f.state); rec.Installed != suNew || !rec.PendingRestart || !rec.isBad(suMid) {
+		t.Fatalf("build.json: %+v", rec)
+	}
+}

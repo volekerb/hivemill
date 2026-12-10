@@ -1,7 +1,8 @@
 package hm
 
 // `hivemill update [--check]` (G-094 step 1): build the newest main commit whose main CI passed in a scratch worktree
-// and install it next to the build it replaces. Restart, rollback and the automatic trigger are later steps.
+// and install it next to the build it replaces. `hivemill update --rollback` and the daemon's start check (step 3) put
+// the previous build back when the new one does not come back healthy. Restart and the automatic trigger are later steps.
 
 import (
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 // SelfUpdateOpts is one `update`.
 type SelfUpdateOpts struct {
 	Check  bool
+	Reason string // Rollback: why (the owner alert names it)
 	BinDir string // installed hivemill ("" = ~/.local/bin)
 	LibDir string // installed worker-guard ("" = ~/.local/lib/factory)
 	Out    io.Writer
@@ -29,7 +31,16 @@ type BuildRecord struct {
 	Previous       string `json:"previous"`
 	At             string `json:"at"`
 	PendingRestart bool   `json:"pending_restart"`
+	// Starts counts daemon starts while pending_restart is true; the third without a completed pass rolls back.
+	Starts int `json:"starts,omitempty"`
+	// Bad lists commits rolled back: update never installs one again (newest last, at most suBadKeep).
+	Bad []string `json:"bad,omitempty"`
 }
+
+const (
+	suBadKeep   = 20 // bad commits remembered
+	suMaxStarts = 3  // daemon starts of a pending build without a completed pass, then rollback
+)
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -44,13 +55,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if out == nil {
 		out = io.Discard
 	}
-	bin, lib := o.BinDir, o.LibDir
-	if bin == "" {
-		bin = filepath.Join(r.Env.UserHome, ".local", "bin")
-	}
-	if lib == "" {
-		lib = filepath.Join(r.Env.UserHome, ".local", "lib", "factory")
-	}
+	bin, lib := r.suPaths(o)
 	home := r.Env.Home
 	state := r.Env.StateDir()
 
@@ -73,6 +78,11 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("pick", err)
 	}
 	installed := r.suInstalled(state, bin)
+	old, _ := readBuildRecord(state)
+	if old.isBad(target) { // rolled back: wait for a newer CI-green commit
+		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
+		return nil
+	}
 
 	// (3) up to date, or --check
 	behind := "unknown"
@@ -125,16 +135,16 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	env := goBuildEnv(os.Environ())
 	newHM, newGuard := filepath.Join(wt, ".out-hivemill"), filepath.Join(wt, ".out-worker-guard")
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-trimpath", "-o", newHM, "./cmd/hivemill"); rc != 0 {
-		return suStep("build", fmt.Errorf("go build hivemill: exit %d: %s", rc, firstLine(out)))
+		return r.suFailed(target, suStep("build", fmt.Errorf("go build hivemill: exit %d: %s", rc, firstLine(out))))
 	}
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-buildvcs=false", "-trimpath", "-o", newGuard, "./cmd/worker-guard"); rc != 0 {
-		return suStep("build", fmt.Errorf("go build worker-guard: exit %d: %s", rc, firstLine(out)))
+		return r.suFailed(target, suStep("build", fmt.Errorf("go build worker-guard: exit %d: %s", rc, firstLine(out))))
 	}
 
 	// (5) smoke: the new binary must report the target commit
 	rc2, vout := r.Tools.Sh("", time.Minute, nil, newHM, "--version")
 	if rc2 != 0 || !strings.Contains(vout, short(target)) {
-		return suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s (a build that cannot stamp the git revision reports unknown): %s", filepath.Base(newHM), rc2, short(target), firstLine(vout)))
+		return r.suFailed(target, suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s (a build that cannot stamp the git revision reports unknown): %s", filepath.Base(newHM), rc2, short(target), firstLine(vout))))
 	}
 
 	// (6) keep the current binaries as the previous build, then swap the new ones in by rename
@@ -202,9 +212,8 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("install", err)
 	}
 	saved = prev
-	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true}
-	b, _ := json.MarshalIndent(rec, "", "  ")
-	if err := writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644); err != nil {
+	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad}
+	if err := writeBuildRecord(state, rec); err != nil {
 		restore() // before undoPrev: the saved binaries are read from previous
 		undoPrev()
 		return suStep("install", err)
@@ -305,4 +314,183 @@ func copyFileMode(src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, b, 0o755)
+}
+
+// suPaths are the installed hivemill's and worker-guard's directories.
+func (r *Runner) suPaths(o SelfUpdateOpts) (bin, lib string) {
+	bin, lib = o.BinDir, o.LibDir
+	if bin == "" {
+		bin = filepath.Join(r.Env.UserHome, ".local", "bin")
+	}
+	if lib == "" {
+		lib = filepath.Join(r.Env.UserHome, ".local", "lib", "factory")
+	}
+	return bin, lib
+}
+
+func readBuildRecord(state string) (BuildRecord, error) {
+	var rec BuildRecord
+	b, err := os.ReadFile(filepath.Join(state, "build.json"))
+	if err != nil {
+		return rec, err
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return BuildRecord{}, fmt.Errorf("build.json: %w", err)
+	}
+	return rec, nil
+}
+
+func writeBuildRecord(state string, rec BuildRecord) error {
+	if n := len(rec.Bad); n > suBadKeep {
+		rec.Bad = rec.Bad[n-suBadKeep:]
+	}
+	b, _ := json.MarshalIndent(rec, "", "  ")
+	return writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644)
+}
+
+func (rec BuildRecord) isBad(sha string) bool {
+	for _, b := range rec.Bad {
+		if b == sha {
+			return true
+		}
+	}
+	return false
+}
+
+// suAlert raises one owner alert naming this runner by its RunnerID (never a host name).
+func (r *Runner) suAlert(title, text string) {
+	if r.Store == nil { // no factory DB: alert_cmd and the runner id cannot be read
+		return
+	}
+	text = "runner " + r.RunnerID() + ": " + text
+	if _, err := r.Alert(title, text); err != nil {
+		fmt.Fprintf(os.Stderr, "hivemill: alert: %v\n", err)
+	}
+	_ = r.Log.Emit("update.alert", nil, Event{Data: map[string]any{"title": title, "why": text}})
+}
+
+// suFailed alerts the owner that an update's build or smoke failed and returns err.
+func (r *Runner) suFailed(target string, err error) error {
+	r.suAlert("hivemill update failed", fmt.Sprintf("update to %s failed, the installed build stays: %v", short(target), err))
+	return err
+}
+
+// Rollback (`hivemill update --rollback`) swaps the previous build back in by rename, marks the commit it replaces
+// bad in build.json and raises one owner alert naming this runner and o.Reason.
+func (r *Runner) Rollback(o SelfUpdateOpts, now time.Time) error {
+	out := o.Out
+	if out == nil {
+		out = io.Discard
+	}
+	bin, lib := r.suPaths(o)
+	state := r.Env.StateDir()
+	prev := filepath.Join(state, "builds", "previous")
+	rec, err := readBuildRecord(state)
+	if err != nil && !os.IsNotExist(err) {
+		return suStep("rollback", err)
+	}
+	if _, err := os.Stat(filepath.Join(prev, "hivemill")); err != nil {
+		return suStep("rollback", fmt.Errorf("no previous build in %s", prev))
+	}
+	lock := filepath.Join(state, "update.lock")
+	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return suStep("rollback", fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err))
+	}
+	lf.Close()
+	defer os.Remove(lock)
+	// stage every file first, then rename: a failed copy changes nothing installed
+	var staged [][2]string
+	for _, p := range [][2]string{{"hivemill", bin}, {"worker-guard", lib}} {
+		src := filepath.Join(prev, p[0])
+		if _, err := os.Stat(src); err != nil {
+			continue // not installed before the update
+		}
+		dst := filepath.Join(p[1], p[0])
+		if err := copyFileMode(src, dst+".new"); err != nil {
+			for _, s := range staged {
+				os.Remove(s[0])
+			}
+			return suStep("rollback", err)
+		}
+		staged = append(staged, [2]string{dst + ".new", dst})
+	}
+	for _, s := range staged {
+		if err := os.Rename(s[0], s[1]); err != nil {
+			return suStep("rollback", err)
+		}
+	}
+	bad := rec.Installed
+	if bad != "" && !rec.isBad(bad) {
+		rec.Bad = append(rec.Bad, bad)
+	}
+	rec.Installed, rec.Previous = rec.Previous, ""
+	rec.At, rec.PendingRestart, rec.Starts = now.UTC().Format(time.RFC3339), false, 0
+	if err := writeBuildRecord(state, rec); err != nil {
+		return suStep("rollback", err)
+	}
+	_ = os.RemoveAll(prev) // installed again: a second rollback has nothing to go back to
+	reason := strings.TrimSpace(o.Reason)
+	if reason == "" {
+		reason = "rolled back by hand"
+	}
+	r.suAlert("hivemill update rolled back", fmt.Sprintf("build %s rolled back to %s and marked bad: %s", short(bad), short(rec.Installed), reason))
+	fmt.Fprintf(out, "rolled back %s to %s; %s marked bad\n", short(bad), short(rec.Installed), short(bad))
+	return nil
+}
+
+// UpdateHealth applies the new-build rule while build.json has pending_restart: a daemon start (start) counts; the
+// third start without a completed pass, or pending_restart older than update_health_min, rolls back. It reports
+// whether it rolled back. The daemon calls it at start and after a pass that did not complete; `health --alert`
+// calls it too, so a build whose daemon never starts is still caught.
+func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool, error) {
+	state := r.Env.StateDir()
+	rec, err := readBuildRecord(state)
+	if err != nil || !rec.PendingRestart {
+		return false, nil
+	}
+	if start {
+		rec.Starts++
+	}
+	why := ""
+	if rec.Starts >= suMaxStarts {
+		why = fmt.Sprintf("%d daemon starts without a completed pass", rec.Starts)
+	} else if at, err := time.Parse(time.RFC3339, rec.At); err == nil {
+		if lim := time.Duration(r.suHealthMin()) * time.Minute; now.Sub(at) >= lim {
+			why = fmt.Sprintf("no completed pass within update_health_min (%s) of the install", lim)
+		}
+	}
+	if why == "" {
+		if start {
+			return false, writeBuildRecord(state, rec)
+		}
+		return false, nil
+	}
+	if start { // the count survives a failed rollback
+		_ = writeBuildRecord(state, rec)
+	}
+	o.Reason = why
+	if err := r.Rollback(o, now); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *Runner) suHealthMin() int {
+	if r.Store == nil {
+		n, _ := strconv.Atoi(Defaults["update_health_min"])
+		return n
+	}
+	return cfgInt(r.Store, "update_health_min")
+}
+
+// UpdatePassed clears pending_restart after the first completed pass of the new build.
+func (r *Runner) UpdatePassed() error {
+	state := r.Env.StateDir()
+	rec, err := readBuildRecord(state)
+	if err != nil || !rec.PendingRestart {
+		return nil
+	}
+	rec.PendingRestart, rec.Starts = false, 0
+	return writeBuildRecord(state, rec)
 }
