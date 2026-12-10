@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"factory/go/internal/kit/clean/fsx"
@@ -41,7 +42,7 @@ type TmpChild struct {
 	Newest time.Time `json:"newest"`
 }
 
-var tmpTaskID = regexp.MustCompile(`[Tt]-\d+`)
+var tmpTaskID = regexp.MustCompile(`(?:^|[^A-Za-z0-9])([Tt]-\d+)`)
 
 // tmpSessionsDir is where the sessions of this user live below a temp root.
 func tmpSessionsDir(root string) string {
@@ -65,14 +66,16 @@ type tmpSized struct {
 
 // tmpEntries lists the directories of dir with their sizes, largest first. Entries that cannot be measured are
 // reported in rep.Errors.
-func tmpEntries(ctx context.Context, rep *CleanReport, dir string) []tmpSized {
+func tmpEntries(ctx context.Context, rep *CleanReport, dir string, quiet bool) []tmpSized {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil
 	}
 	ents, err := os.ReadDir(real)
 	if err != nil {
-		rep.Errors = append(rep.Errors, cleanTmp+": "+err.Error())
+		if !quiet {
+			rep.Errors = append(rep.Errors, cleanTmp+": "+err.Error())
+		}
 		return nil
 	}
 	var out []tmpSized
@@ -85,6 +88,9 @@ func tmpEntries(ctx context.Context, rep *CleanReport, dir string) []tmpSized {
 		}
 		size, err := tmpSizeOf(real, e.Name())
 		if err != nil {
+			if quiet {
+				continue
+			}
 			rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: filepath.Join(real, e.Name()), Reason: "cannot be measured: " + err.Error()})
 			continue
 		}
@@ -97,12 +103,12 @@ func tmpEntries(ctx context.Context, rep *CleanReport, dir string) []tmpSized {
 // tmpOwner names the task or session a session directory belongs to: a task id in its name or in its largest paths,
 // else "live process" when one uses it.
 func tmpOwner(s TmpSession, used []string) string {
-	if id := tmpTaskID.FindString(filepath.Base(s.Path)); id != "" {
-		return id
+	if m := tmpTaskID.FindStringSubmatch(filepath.Base(s.Path)); m != nil {
+		return strings.ToUpper(m[1])
 	}
 	for _, c := range s.Top {
-		if id := tmpTaskID.FindString(c.Path[len(s.Path):]); id != "" {
-			return id
+		if m := tmpTaskID.FindStringSubmatch(c.Path[len(s.Path):]); m != nil {
+			return strings.ToUpper(m[1])
 		}
 	}
 	if inside(used, s.Path) {
@@ -119,12 +125,12 @@ func (r *Runner) reportTmpSessions(ctx context.Context, rep *CleanReport) {
 	}
 	for _, root := range r.tmpRoots() {
 		dir := tmpSessionsDir(root)
-		for i, e := range tmpEntries(ctx, rep, dir) {
+		for i, e := range tmpEntries(ctx, rep, dir, true) {
 			if i >= tmpSizeSessions {
 				break
 			}
 			s := TmpSession{Machine: r.Machine(), Path: e.path, Bytes: e.size.Bytes, Newest: e.size.Newest}
-			for j, c := range tmpEntries(ctx, rep, e.path) {
+			for j, c := range tmpEntries(ctx, rep, e.path, true) {
 				if j >= tmpSizeChildren {
 					break
 				}
@@ -153,13 +159,19 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 	if spec.DiskTrimPct <= 0 {
 		return
 	}
+	// the environments of the running sessions are read from /proc: without it (macOS) a live session's scratchpad is
+	// known only by its cwd and open files, so the recent window is the pressure idle age instead of 30 minutes
+	recent := tmpSizeRecent
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		recent = tmpPressIdle
+	}
 	for _, root := range r.tmpRoots() {
 		total, free, err := r.diskUse(root)
 		if err != nil || total == 0 || usedPct(total, free) < spec.DiskTrimPct {
 			continue
 		}
 		dir := tmpSessionsDir(root)
-		cands := tmpEntries(ctx, rep, dir)
+		cands := tmpEntries(ctx, rep, dir, false)
 		if len(cands) == 0 {
 			continue
 		}
@@ -170,10 +182,14 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 		}
 		paths = append(paths, processEnvPaths()...)
 		listed := map[string]bool{}
-		for _, list := range [][]CleanItem{rep.Removed, rep.Kept} {
-			for _, x := range list {
-				listed[x.Path] = true
+		for _, x := range rep.Removed {
+			listed[x.Path] = true
+			if rep.DryRun && x.Kind == cleanTmp && inside([]string{dir}, x.Path) {
+				free += uint64(x.Bytes) // a dry run leaves it there, but a real run would have freed it
 			}
+		}
+		for _, x := range rep.Kept {
+			listed[x.Path] = true
 		}
 		for _, c := range cands {
 			if ctx.Err() != nil || usedPct(total, free) < spec.DiskTrimPct {
@@ -183,9 +199,9 @@ func (r *Runner) cleanTmpSizeTrim(ctx context.Context, spec MachineSpec, rep *Cl
 				continue
 			}
 			// holds a repo, was written lately, or cannot be read
-			if info, err := os.Lstat(c.path); err != nil || !info.IsDir() || tmpTreeProtected(ctx, c.path, now.Add(-tmpSizeRecent)) ||
-				now.Sub(c.size.Newest) < tmpSizeRecent {
-				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: c.path, Reason: "disk over disk_trim_pct: holds a git repo, was written in the last 30 minutes or cannot be read"})
+			if info, err := os.Lstat(c.path); err != nil || !info.IsDir() || tmpTreeProtected(ctx, c.path, now.Add(-recent)) ||
+				now.Sub(c.size.Newest) < recent {
+				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanTmp, Path: c.path, Reason: "disk over disk_trim_pct: holds a git repo, was written lately or cannot be read"})
 				continue
 			}
 			reason := fmt.Sprintf("disk %d%% used, at or over disk_trim_pct %d: largest first, %d MB", usedPct(total, free), spec.DiskTrimPct, c.size.Bytes>>20)
