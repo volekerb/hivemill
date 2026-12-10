@@ -223,6 +223,29 @@ func (r *Runner) runCapBlock() string {
 	return ""
 }
 
+// redMainFix reports whether t is the task named to fix its repo's red main.
+func (r *Runner) redMainFix(t *Task) bool {
+	if t.GHRepo == "" {
+		return false
+	}
+	st, red := r.Store.RedMain(strings.ToLower(t.GHRepo))
+	return red && fmt.Sprint(st["task"]) == t.ID
+}
+
+// capBypass says whether t may start past max_concurrent and max_waiting: it is its red main's fix task and the repo's
+// last bypass run is over, so a renamed fix task cannot add a second one. Drain and budget limits still hold it.
+func (r *Runner) capBypass(t *Task) bool {
+	if !r.redMainFix(t) {
+		return false
+	}
+	if prev := r.Store.Meta("redmain_bypass:" + strings.ToLower(t.GHRepo)); prev != "" {
+		if x, _ := r.Store.Run(prev); x != nil && (Active(x.State) || waiting(x)) {
+			return false
+		}
+	}
+	return true
+}
+
 // waitingBlock is the max_waiting part of runCapBlock. Reaching the cap emits one dispatch.paused_waiting event; the
 // next one comes only after the count has been seen below the cap again.
 func (r *Runner) waitingBlock() string {
@@ -315,8 +338,9 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: %s", ErrRefused, err)
 	}
 	retry := r.retryPending(id, old)
-	if why := r.runCapBlock(); why != "" {
-		return fmt.Errorf("%w: %s", ErrRefused, why)
+	bypass := r.runCapBlock()
+	if bypass != "" && !r.capBypass(t) {
+		return fmt.Errorf("%w: %s", ErrRefused, bypass)
 	}
 	if r.Draining() {
 		return fmt.Errorf("%w: drain mode is on (`hivemill resume` lifts it)", ErrRefused)
@@ -452,6 +476,10 @@ func (r *Runner) Start(id string) error {
 	}
 	if err := r.saveStarted(run, t); err != nil {
 		return err
+	}
+	if bypass != "" { // marked under the dispatch lock: the next start of the repo sees this run
+		_ = r.Store.SetMeta("redmain_bypass:"+strings.ToLower(t.GHRepo), id)
+		_ = r.Log.Emit("dispatch.redmain_bypass", run, Event{Data: map[string]any{"task": id, "repo": strings.ToLower(t.GHRepo), "cap": bypass}})
 	}
 	unlock()
 	release()
@@ -1015,18 +1043,19 @@ func (r *Runner) pass(only string, startNew bool) error {
 	}
 	if paused != "" {
 		r.printf("dispatch held: %s\n", paused)
-		return nil
 	}
 	cands, err := r.Candidates()
 	if err != nil {
 		return err
 	}
+	capped := paused != ""
 	for _, t := range cands {
 		if t.Kind == KindRelease || r.ProjectDraining(t.Project) {
 			continue
 		}
-		if r.runCapBlock() != "" {
-			break
+		// past the caps only a red main's fix task starts; Start checks the caps again and decides
+		if capped = capped || r.runCapBlock() != ""; capped && !r.redMainFix(&t) {
+			continue
 		}
 		if !mine(t.Project) || r.ProjectDraining(t.Project) {
 			continue
