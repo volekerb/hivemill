@@ -436,7 +436,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintln(stdout, msg)
 		}
 	case "health":
-		ok, age := r.Health(time.Now())
+		now := time.Now()
+		ok, age := r.Health(now)
 		fmt.Fprintf(stdout, "last good pass %s ago; drain %v\n", age.Round(time.Second), r.Draining())
 		for _, l := range r.CIQueue(time.Now()) {
 			fmt.Fprintln(stdout, l)
@@ -447,8 +448,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		for _, u := range r.TmpUses() {
 			fmt.Fprintln(stdout, u)
 		}
+		for _, l := range r.HealthBuildLines(now) { // the same now: the build check below reuses these reads
+			fmt.Fprintln(stdout, l)
+		}
 		// starvation and owner-queue checks: reported (and with --alert raised) whether or not the dead-man check passes
-		checks := r.OwnerChecks(time.Now())
+		checks := r.OwnerChecks(now)
 		for _, c := range checks {
 			fmt.Fprintf(stdout, "%s: %s\n", c.Kind, c.Text)
 		}

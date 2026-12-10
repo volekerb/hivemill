@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,5 +124,81 @@ func TestPeersStatusRefusesBadArgsAndConfig(t *testing.T) {
 	}
 	if code, _, errs := c.run("", "run", "status", "--peers", "extra"); code != 2 || !strings.Contains(errs, "usage") {
 		t.Errorf("extra argument: %d %q", code, errs)
+	}
+}
+
+// peerAt answers a summary whose runner reports version.
+func peerAt(t *testing.T, label, version string) string {
+	sum := hm.Summary{API: hm.ObsAPI, Runner: hm.RunnerInfo{ID: "r-" + strings.ToLower(label), Label: label, Version: version}}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(sum) }))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// homeMain makes the factory home a git repository whose origin/main has n commits, oldest first.
+func homeMain(t *testing.T, home string, n int) []string {
+	t.Helper()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", home, "-c", "user.name=zz-test", "-c", "user.email=zz-test@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	var shas []string
+	for i := 0; i < n; i++ {
+		git("commit", "-q", "--allow-empty", "-m", "zz-test commit")
+		shas = append(shas, git("rev-parse", "HEAD"))
+	}
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	return shas
+}
+
+func TestPeersBuild(t *testing.T) {
+	c, home := standalone(t)
+	shas := homeMain(t, home, 3)
+	peers := []string{peerAt(t, "Workshop", shas[0][:8]), peerAt(t, "Lab", shas[2][:8]), peerAt(t, "Laptop", "dev"), peerAt(t, "Odd", "--output=x")}
+	r, err := hm.NewRunner(hm.Env{Home: home, UserHome: t.TempDir()}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Store.SetCfg("obs_peers", strings.Join(peers, ",")); err != nil {
+		t.Fatal(err)
+	}
+	r.Store.Close()
+	out := c.ok("run", "status", "--peers")
+	for _, want := range []string{
+		"Workshop: reachable\n",
+		"  build: " + shas[0][:8] + ", 2 commits behind origin/main\n",
+		"  build: " + shas[2][:8] + ", up to date with origin/main\n",
+		"  build: dev, behind main unknown: dev build: no commit to compare\n",
+		"  build: --output=x, behind main unknown: commit \"--output=x\" is not a commit id\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	var got struct {
+		Peers []struct {
+			Label  string `json:"label"`
+			Build  string `json:"build"`
+			Behind *int   `json:"behind"`
+		} `json:"peers"`
+	}
+	if err := json.Unmarshal([]byte(c.ok("run", "status", "--peers", "--json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	behind := map[string]string{}
+	for _, p := range got.Peers {
+		v := "none"
+		if p.Behind != nil {
+			v = strconv.Itoa(*p.Behind)
+		}
+		behind[p.Label] = p.Build + " " + v
+	}
+	if behind["Workshop"] != shas[0][:8]+" 2" || behind["Lab"] != shas[2][:8]+" 0" || behind["Laptop"] != "dev none" {
+		t.Errorf("json builds: %v", behind)
 	}
 }

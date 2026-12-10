@@ -273,6 +273,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	if a := r.tmpCheck(); a != nil {
 		out = append(out, *a)
 	}
+	if a := r.buildBehindCheck(now); a != nil {
+		out = append(out, *a)
+	}
 	open, _ := s.Asks("open")
 	maxAge := time.Duration(cfgInt(r.Store, "ask_alert_h")) * time.Hour
 	var refs, lines []string
@@ -406,10 +409,16 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp":
+		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind":
 			next := "hivemill ask list"
 			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
+			}
+			if a.Kind == "build_behind" {
+				next = "hivemill health"
+				if err := s.narrowBuildRef(a.Ref); err != nil {
+					return sent, err
+				}
 			}
 			opened, err := s.ReplaceAlert(a.Kind, a.Ref, next)
 			if err != nil {
@@ -424,7 +433,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {
