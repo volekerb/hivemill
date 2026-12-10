@@ -48,7 +48,7 @@ also labels it cancelled.
 | Gate infrastructure failure | 3 | 33 | 0 | 0 | 0 | 6.15 |
 | Red main | n/a | n/a | n/a | n/a | n/a | n/a |
 | PR conflict | 1 | 6 | 3 | 0 | 1 | 15.30 |
-| Judge HOLD or REJECT | 5 | 6 | 1 | 65 | 2 | 16.46 |
+| Judge HOLD or REJECT (65 rounds are all tasks; other cells cover 5 tasks) | 5 | 6 | 1 | 65 | 2 | 16.46 |
 | Worker error or policy block | 77 | 88 | 11 | 0 | 8 | 154.12 |
 | Spec defect | 41 | 153 | 4 | 0 | 4 | 134.39 |
 | Budget or time stop | 40 | 48 | 4 | 0 | 7 | 437.48 |
@@ -106,7 +106,7 @@ priced those days.
 ## Top tasks
 
 The 15 tasks with the most retry units in the cohort (score = gate blocks + CI red rounds + judge rounds past the first
-+ extra task sessions). "Rounds" is gate blocks / CI red rounds / judge rounds / task sessions.
++ extra task sessions). "Rounds" shows gate blocks / CI red rounds / judge rounds / task sessions as totals; the score uses judge rounds minus 1 and sessions minus 1.
 
 | Task | Score | Rounds (gate/CI/judge/sessions) | Cause (from outcome text) | Est. $ | Merged |
 |---|---:|---|---|---:|---|
