@@ -429,9 +429,32 @@ func (r *Runner) Merge(run *Run) {
 	// and an answer resumes it through answerHeld, with its session, worktree and dispatch checks
 	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax &&
 		run.HeldApproval == nil
+	// a red CI is the coder's to fix, not the owner's decision: when no other T3 limit stands in the way (none, or all
+	// approved), the task session gets the failing tail and the approval stays for the next head (T-2467)
+	redResume := false
+	if guarded && d == (MergeDecision{"resume", ciRed}) && len(limits) > 0 {
+		var others []Limit
+		for _, l := range limits {
+			if !isCILimit(l) {
+				others = append(others, l)
+			}
+		}
+		if len(others) == 0 {
+			redResume = true
+		} else if run.HeldApproval != nil && len(others) < len(limits) {
+			ok, _, err := r.limitsApproved(run, in.Head, others)
+			if err != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
+				if !strings.HasPrefix(prev, approvalWait) {
+					run.MergeHold = approvalWait + err.Error()
+					return
+				}
+			}
+			redResume = ok && err == nil
+		}
+	}
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
-		if len(limits) > 0 && !conflict {
+		if len(limits) > 0 && !conflict && !redResume {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
 			if mergeAllowed {
@@ -494,7 +517,7 @@ func (r *Runner) Merge(run *Run) {
 			r.resume(run, mergeMainKickoff(run.Base, ""))
 			return
 		}
-		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
+		if ha := run.HeldApproval; ha != nil && !redResume { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
 		}
@@ -502,6 +525,17 @@ func (r *Runner) Merge(run *Run) {
 			_, failed := run.LocalCI.verdict(in.Head)
 			r.redCI(run, failed)
 			return
+		}
+		if _, failed := ciRows(pr.Checks); redResume && len(failed) > 0 && !r.ciNone(run.Project) {
+			r.ciRed(run, failed) // the failed jobs, their log tails and the round cap
+			return
+		}
+		if redResume { // a red without a failed job row: the round cap of redCI applies all the same
+			run.CIRounds++
+			if run.CIRounds > cfgInt(r.Store, "ci_rounds_max") {
+				r.fail(run, fmt.Sprintf("CI red %d times", run.CIRounds))
+				return
+			}
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
@@ -666,10 +700,41 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return false, nil, "the T3 guard cannot read the diff: " + err.Error()
 	}
 	limits = Check(diff, st)
+	if st.CI == "red" && r.ciNone(run.Project) && run.LocalCI != nil {
+		for i, l := range limits {
+			if isCILimit(l) {
+				limits[i].Why = localGateWhy(run.LocalCI, in.Head)
+			}
+		}
+	}
 	if missing && !slices.ContainsFunc(limits, func(l Limit) bool { return l.Rule == "c" }) {
 		return false, nil, ""
 	}
 	return true, limits, ""
+}
+
+// ciLimitPrefix starts the why of limit e's red-CI limit (Check); the local gate's wording keeps it.
+const ciLimitPrefix = "CI is not all green"
+
+// isCILimit reports the red-CI part of limit e, which the task session fixes, as against a conflict.
+func isCILimit(l Limit) bool {
+	return l.Rule == "e" && (strings.HasPrefix(l.Why, ciLimitPrefix) || strings.HasPrefix(l.Why, localGateLimitPrefix))
+}
+
+const localGateLimitPrefix = "local gate_cmd exit "
+
+var failTestRe = regexp.MustCompile(`--- FAIL: (\S+)`)
+
+// localGateWhy names the local gate's red result for limit e: its exit code and the first failing test.
+func localGateWhy(c *LocalCI, head string) string {
+	if c == nil || c.Head != head {
+		return ciLimitPrefix + " (red)"
+	}
+	why := fmt.Sprintf("%s%d", localGateLimitPrefix, c.RC)
+	if m := failTestRe.FindStringSubmatch(c.Tail); m != nil {
+		why += ": " + truncate(m[1], 80)
+	}
+	return why
 }
 
 // guardedEvent records a T3 decision once per head and result, not again on each retry of a failed merge.
@@ -801,7 +866,7 @@ func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) (ok bool,
 
 // reaskApproval retires the approval a held run carried, when the run is held again, and files a fresh question for
 // head: an answered question would otherwise keep the hold out of the owner's inbox.
-func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
+func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval, why string) bool {
 	if ha == nil || run.State != Held {
 		return false
 	}
@@ -813,7 +878,7 @@ func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
 	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) {
 		return false
 	}
-	r.reaskDrifted(s, run, head, []Ask{*a})
+	r.reaskDrifted(s, run, head, []Ask{*a}, why)
 	return true
 }
 
@@ -851,7 +916,7 @@ func (r *Runner) afterApproval(run *Run, head string, ha *HeldApproval, why stri
 	}
 	r.printf("%s: the approved held run is held again (%s), asking again\n", run.Task, why)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-reasked", "held again after the owner's approval: "+why)
-	if r.reaskApproval(run, head, ha) {
+	if r.reaskApproval(run, head, ha, why) {
 		r.noteReask(run, why, approvable)
 	}
 	if alert {
@@ -1034,7 +1099,7 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		_ = r.Log.Emit("run.approved", run, Event{Data: data})
 		return
 	}
-	r.reaskDrifted(s, run, head, drifted)
+	r.reaskDrifted(s, run, head, drifted, "")
 }
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
@@ -1158,7 +1223,8 @@ func sameHold(a Ask, hold, prURL string) bool {
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
 // is in the owner's inbox again instead of waiting on a question that is answered already. A retired answer keeps its
 // text, author and time; only its ref changes, which frees the hold's ref (AddAsk dedups on it in every status).
-func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask) {
+// why is the callers' real reason; the "another judged head" text applies only where the approved head differs.
+func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask, why string) {
 	retired := false
 	for _, a := range drifted {
 		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)
@@ -1170,8 +1236,17 @@ func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask) {
 			continue
 		}
 		retired = true
+		reason := truncate(why, 200)
+		if a.ApprovedHead != head { // the heads differ: that is the reason, the caller's text follows it
+			reason = "the approval was given for another judged head"
+			if why != "" {
+				reason += " (" + truncate(why, 200) + ")"
+			}
+		} else if reason == "" {
+			reason = "the approval no longer stands for this hold"
+		}
 		_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head,
-			"why": "the approval was given for another judged head"}})
+			"why": reason}})
 	}
 	if retired {
 		r.fileHeldAsk(s, run, run.MergeHold)

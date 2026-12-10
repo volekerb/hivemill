@@ -237,11 +237,12 @@ func TestT3WorkflowSkipHeld(t *testing.T) {
 	}
 }
 
+// a red CI alone goes back to the coder (T-2467); next to another limit it still holds the run for the owner
 func TestT3RedCIHeld(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, t3Clean)
+	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
 	f.ci = "FAILURE"
-	f.held(t, "e) CI is not all green (red)")
+	f.held(t, "e) CI is not all green (red)", "f) go/internal/hm/merguard.go")
 }
 
 func TestT3ConfigOff(t *testing.T) {
