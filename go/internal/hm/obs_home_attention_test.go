@@ -42,7 +42,7 @@ func TestHomeAttentionPrecedesCompactStatusAndHistory(t *testing.T) {
 	if strings.Contains(visible, "QUESTION-CONTEXT-END") || !strings.Contains(visible, "Which region should the demo deploy use?") {
 		t.Error("default view should show the question's actual excerpt, not its long context")
 	}
-	for _, want := range []string{`#steps">Prompts &amp; actions</a>`, `<summary class="btn primary">Write an answer</summary>`, fmt.Sprintf(`name="id" value="%d"`, id)} {
+	for _, want := range []string{`#steps">Prompts &amp; actions</a>`, `&amp;view=investigate">Investigate</a>`, `<summary class="btn primary">Write an answer</summary>`, fmt.Sprintf(`name="id" value="%d"`, id)} {
 		if !strings.Contains(visible, want) {
 			t.Errorf("exact evidence and answer action must stay outside the question disclosure: %q", want)
 		}

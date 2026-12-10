@@ -205,7 +205,9 @@ func (r *Runner) ServeObsReady(ctx context.Context, addr string, ready func(stri
 	if err != nil {
 		return err
 	}
-	return serveObsReady(ctx, addr, h, ready)
+	t := &reqTracker{}
+	t.watch = func(ctx context.Context) { r.restartOnNewBuild(ctx, time.Minute, t.idle) }
+	return serveObsTracked(ctx, addr, h, ready, t)
 }
 
 // serveObs serves h on addr until ctx ends.
@@ -214,6 +216,11 @@ func serveObs(ctx context.Context, addr string, h http.Handler) error {
 }
 
 func serveObsReady(ctx context.Context, addr string, h http.Handler, ready func(string) error) error {
+	return serveObsTracked(ctx, addr, h, ready, nil)
+}
+
+// serveObsTracked is serveObsReady that also counts the requests in flight and starts t.watch (nil t: neither).
+func serveObsTracked(ctx context.Context, addr string, h http.Handler, ready func(string) error, t *reqTracker) error {
 	l, err := obsSocket(addr)
 	if err != nil {
 		return err
@@ -229,6 +236,10 @@ func serveObsReady(ctx context.Context, addr string, h http.Handler, ready func(
 		go func() { _, _ = s.summary() }() // the first visitor usually finds it built
 	}
 	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	if t != nil {
+		srv.ConnState = t.connState
+		go t.watch(ctx)
+	}
 	go func() {
 		<-ctx.Done()
 		sc, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -965,7 +976,8 @@ func (s *obsServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Run.Facts = taskFacts(t, p.Run, p.Sessions)
 		s.taskActions(w, req, p)
 		s.originEvidence(req, p)
-		if q.Get("view") == "investigate" {
+		// Investigate is a task's default view; the long page is view=history.
+		if !p.TaskHistory() {
 			p.Investigation = buildInvestigation(p, trace, o.Now)
 		}
 		p.Crumbs = append(p.Crumbs, crumb{or(t.Project, NoProject), p.Q("/project", "p", or(t.Project, NoProject))},

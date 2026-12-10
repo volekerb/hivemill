@@ -40,6 +40,12 @@ var t3Clean = map[string]string{"go/internal/shlex/zz.go": "package shlex\n\n// 
 
 func newT3(t *testing.T, change map[string]string) *t3Fixture {
 	t.Helper()
+	return newT3On(t, t3Base, change)
+}
+
+// newT3On is newT3 on another base tree.
+func newT3On(t *testing.T, base, change map[string]string) *t3Fixture {
+	t.Helper()
 	r, s := testRunner(t, "")
 	if _, err := s.db.Exec(`ALTER TABLE goals ADD COLUMN intent TEXT`); err != nil { // the digest reads it
 		t.Fatal(err)
@@ -65,7 +71,7 @@ func newT3(t *testing.T, change map[string]string) *t3Fixture {
 		sh(t, wt, "add", "-A")
 		sh(t, wt, "commit", "-q", "-m", msg)
 	}
-	commit("base", t3Base)
+	commit("base", base)
 	sh(t, wt, "push", "-q", "origin", "HEAD:main")
 	sh(t, wt, "checkout", "-q", "-b", "factory/t-0001")
 	commit("T-0001: zz change", change)
@@ -231,11 +237,12 @@ func TestT3WorkflowSkipHeld(t *testing.T) {
 	}
 }
 
+// a red CI alone goes back to the coder (T-2467); next to another limit it still holds the run for the owner
 func TestT3RedCIHeld(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, t3Clean)
+	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
 	f.ci = "FAILURE"
-	f.held(t, "e) CI is not all green (red)")
+	f.held(t, "e) CI is not all green (red)", "f) go/internal/hm/merguard.go")
 }
 
 func TestT3ConfigOff(t *testing.T) {

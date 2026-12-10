@@ -2,8 +2,10 @@ package hm
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // A reserved task is finished by an outside owner (a person or another agent): the factory keeps its PR open and its
@@ -84,6 +86,7 @@ func (r *Runner) Reserve(id, reason string) error {
 	if err := r.Store.SetMeta(reservePrefix+id, reason); err != nil {
 		return err
 	}
+	r.setReserveHead(id, runs)
 	if err := r.Store.Event(r.actor(), "task", id, "reserve", reason); err != nil {
 		return err
 	}
@@ -106,6 +109,7 @@ func (r *Runner) Unreserve(id string) error {
 	if err := r.Store.SetMeta(reservePrefix+id, ""); err != nil {
 		return err
 	}
+	_ = r.Store.SetMeta(reserveHeadPrefix+id, "")
 	if err := r.Store.Event(r.actor(), "task", id, "unreserve", ""); err != nil {
 		return err
 	}
@@ -254,4 +258,89 @@ func (r *Runner) reservedPR(id, repo, branch, url string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+const reserveHeadPrefix = "reserve_head:"
+
+// reserveHead is what the hand-back check remembers of a reservation's PR: the head when it was set, the head last
+// seen with the unix time it was first seen, and the head already alerted.
+type reserveHead struct {
+	Base    string `json:"base,omitempty"`
+	Seen    string `json:"seen,omitempty"`
+	At      int64  `json:"at,omitempty"`
+	Alerted string `json:"alerted,omitempty"`
+}
+
+// setReserveHead records the head of the task's run PR at the time of the reservation, when a run knows one.
+func (r *Runner) setReserveHead(id string, runs []Run) {
+	st := reserveHead{}
+	for _, x := range runs {
+		if x.Task == id && x.Head != "" {
+			st.Base = x.Head
+		}
+	}
+	b, _ := json.Marshal(st)
+	_ = r.Store.SetMeta(reserveHeadPrefix+id, string(b))
+}
+
+// RaiseHandbackAlerts raises one owner alert per PR head (alert_cmd forwards it to the boss) for each reserved task whose open PR head moved since
+// the reservation was set and then stayed unchanged for reservation_quiet_h. The task stays reserved: only
+// `hivemill task update ID --unreserve` gives it back. It returns the alerted tasks.
+func (r *Runner) RaiseHandbackAlerts(now time.Time) ([]string, error) {
+	ids, err := r.reservedIDs()
+	if err != nil {
+		return nil, err
+	}
+	quiet := time.Duration(cfgInt(r.Store, "reservation_quiet_h")) * time.Hour
+	var sent []string
+	for _, id := range ids {
+		t, err := r.Store.Task(id)
+		if err != nil || t.Status == "done" || t.Status == "cancelled" {
+			continue
+		}
+		url := t.PRURL
+		if run, _ := r.Store.Run(id); run != nil && run.PRURL != "" {
+			url = run.PRURL
+		}
+		if url == "" {
+			continue
+		}
+		pr, err := PRView(r.Tools, url)
+		if err != nil || pr.State != "OPEN" || pr.HeadRefOid == "" {
+			continue
+		}
+		var st reserveHead
+		_ = json.Unmarshal([]byte(r.Store.Meta(reserveHeadPrefix+id)), &st)
+		before := st
+		if st.Base == "" {
+			st.Base = pr.HeadRefOid // no head was known at the reservation: the first one seen is the baseline
+		}
+		if st.Seen != pr.HeadRefOid {
+			st.Seen, st.At = pr.HeadRefOid, now.Unix()
+		}
+		due := st.Seen != st.Base && st.Alerted != st.Seen && now.Sub(time.Unix(st.At, 0)) >= quiet
+		save := func() error {
+			if st == before {
+				return nil
+			}
+			b, _ := json.Marshal(st)
+			return r.Store.SetMeta(reserveHeadPrefix+id, string(b))
+		}
+		if !due {
+			if err := save(); err != nil {
+				return sent, err
+			}
+			continue
+		}
+		text := fmt.Sprintf("%s reserved for an outside owner: PR head moved to %.12s %s ago; hand it back with hivemill task update %s --unreserve",
+			id, st.Seen, now.Sub(time.Unix(st.At, 0)).Round(time.Minute), id)
+		_ = r.Log.Emit("owner.alert", nil, Event{Data: map[string]any{"kind": "hivemill-handback", "task": id, "head": st.Seen, "text": truncate(text, 500)}})
+		r.ownerAlert("hivemill-handback", text)
+		st.Alerted = st.Seen // marked after the send, so a crash before it alerts again rather than never
+		if err := save(); err != nil {
+			return sent, err
+		}
+		sent = append(sent, id)
+	}
+	return sent, nil
 }

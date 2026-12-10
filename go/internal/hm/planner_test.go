@@ -1277,3 +1277,12 @@ func TestPlannerWorkEscalates(t *testing.T) {
 		}
 	})
 }
+
+func TestPlannerHookAllowsAskListNumbers(t *testing.T) {
+	for _, cmd := range []string{"hivemill ask list 333 337", "hivemill ask list --all 333"} {
+		in := `{"tool_name":"Bash","tool_input":{"command":"` + cmd + `"}}`
+		if why := PlannerHook(strings.NewReader(in), "/home/user"); why != "" {
+			t.Errorf("%q refused: %s", cmd, why)
+		}
+	}
+}

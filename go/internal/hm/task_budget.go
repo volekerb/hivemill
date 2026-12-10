@@ -112,6 +112,8 @@ func (r *Runner) TaskBudgetLine(task string) string {
 		return "budget: off (task_budget_usd)"
 	case own != nil && own.By == BossName: // the boss's own decision (bossTaskBudget): the column holds its reason
 		return fmt.Sprintf("budget: $%.2f per-task, set by boss, reason: %q", limit, truncate(own.OwnerWords, 200))
+	case own != nil && own.By == autoByRunner: // the one automatic extension (autoExtendBudget)
+		return fmt.Sprintf("budget: $%.2f per-task, raised automatically by the runner, reason: %q", limit, truncate(own.OwnerWords, 200))
 	case own != nil:
 		return fmt.Sprintf("budget: $%.2f per-task, set by %s, owner words: %q", limit, own.By, truncate(own.OwnerWords, 200))
 	}
@@ -183,4 +185,20 @@ func (r *Runner) SetTaskBudget(task string, usd float64) error {
 	_ = r.Log.Emit("task.budget", nil, Event{TaskID: task, Data: data})
 	r.ownerAlert("hivemill-task-budget", text)
 	return nil
+}
+
+// kickoffBudgetNote tells a task session its cost limit in dollars (the one budgetWarn uses) and asks for a pushed branch
+// and an open PR before half of it is spent. "" when task_budget_usd is off. It reads the limit and never changes it.
+func (r *Runner) kickoffBudgetNote(task string) string {
+	limit, _, ok := r.taskLimit(task)
+	if !ok || limit <= 0 {
+		return ""
+	}
+	if sp := r.taskSpendOf(task); sp.err == nil && sp.Coding >= limit/2 {
+		// an earlier round already spent half: the rule cannot be met, so ask for the push now
+		return fmt.Sprintf("\nTask limit: $%.2f, of which an estimated $%.2f is already spent by earlier rounds. Push your branch and open the PR now; later rounds continue that branch.\n",
+			limit, sp.Coding)
+	}
+	return fmt.Sprintf("\nTask limit: $%.2f. Push your branch and open the PR before half of it ($%.2f) is spent; later rounds continue that branch.\n",
+		limit, limit/2)
 }

@@ -31,14 +31,15 @@ type RunRow struct {
 
 // RunAttempt is the steps from one dispatch (or resume) to the next.
 type RunAttempt struct {
-	N     int
-	Open  bool   // shown open: the latest attempt
-	When  string // "Jan 2 15:04 to 16:10"
-	Sec   int64
-	Steps int
-	End   string // how it ended, in words
-	Bad   bool
-	Rows  []RunRow
+	N      int
+	Open   bool   // shown open: the latest attempt
+	When   string // "Jan 2 15:04 to 16:10"
+	Sec    int64
+	Steps  int
+	End    string // how it ended, in words
+	Bad    bool
+	Rows   []RunRow
+	StepID string // Investigate's id of the attempt's first step (investigationID): its link selects that step
 }
 
 // RunPhase is one phase of the task over all its attempts.
@@ -96,12 +97,15 @@ func phaseOf(st TraceStep) string {
 	return "build"
 }
 
+// judgeRejected reads the verdict only ("judge REJECT: reasons"), so a MERGE whose reasons mention a reject stays one.
 func judgeRejected(st TraceStep) bool {
-	return st.Kind == "judge.verdict" && strings.Contains(strings.ToUpper(st.Summary), "REJECT")
+	head, _, _ := strings.Cut(st.Summary, ": ")
+	return st.Kind == "judge.verdict" && strings.Contains(strings.ToUpper(head), "REJECT")
 }
 
-// stageAfter is where the task is once this step happened, as on the Flow page: building, fixing what the gate
-// blocked, in CI, with the judge, waiting for the merge, held; "" once it ended.
+// stageAfter is where the task is once this step happened: building, fixing what the gate blocked, in CI, with the
+// judge, waiting for the merge, held; "" once it ended. It is the one stage machine behind Flow, the run view and
+// Investigate; walk it with stageSpans.
 func stageAfter(st TraceStep, cur string) string {
 	switch k := st.Kind; {
 	case k == "task.dispatched":
@@ -120,10 +124,72 @@ func stageAfter(st TraceStep, cur string) string {
 		return "held"
 	case k == "run.approved":
 		return "merge"
-	case k == "pr.merged", k == "task.failed", k == "task.cancelled":
+	case terminalEvents[k]: // merged, failed, cancelled, reverted, eval and release ends
 		return ""
 	}
 	return cur
+}
+
+// stageSpan is a stretch of time the task sat in one stage; step is the index of the step that began it.
+type stageSpan struct {
+	start, end time.Time
+	stage      string
+	step       int
+}
+
+// stageWalk is the steps walked through stageAfter.
+type stageWalk struct {
+	Spans []stageSpan
+	After []string  // the stage once step i happened
+	Stage string    // the stage after the last step; "" once the task ended
+	Since time.Time // when the last span began (the stage entry unless split marked a later start)
+	End   time.Time // the last step, or now when the task is still in a stage and now is later
+}
+
+// stageSpans walks the steps (with their times ts) through stageAfter. The task is in stage from at ts[0]; a span
+// ends where the stage changes or split marks a new one; a stage still open after the last step runs to now. A
+// span needs a start time and elapsed time. A stage's seconds are the sum of its spans (stageSeconds).
+func stageSpans(steps []TraceStep, ts []time.Time, from string, now time.Time, split func(TraceStep) bool) stageWalk {
+	w := stageWalk{Stage: from, After: make([]string, len(steps))}
+	at := 0
+	if len(ts) > 0 {
+		w.Since = ts[0]
+	}
+	add := func(to time.Time) {
+		if w.Stage != "" && !w.Since.IsZero() && to.After(w.Since) {
+			w.Spans = append(w.Spans, stageSpan{w.Since, to, w.Stage, at})
+		}
+	}
+	for i, st := range steps {
+		if next := stageAfter(st, w.Stage); next != w.Stage || (split != nil && split(st)) {
+			add(ts[i])
+			w.Stage, w.Since, at = next, ts[i], i
+		}
+		w.After[i] = w.Stage
+	}
+	if len(ts) > 0 {
+		w.End = ts[len(ts)-1]
+	}
+	if w.Stage != "" && now.After(w.End) {
+		w.End = now
+	}
+	add(w.End)
+	return w
+}
+
+// stageSeconds is the seconds per stage: the sum of its spans.
+func stageSeconds(spans []stageSpan) map[string]int64 {
+	secs := map[string]int64{}
+	for _, s := range spans {
+		secs[s.stage] += int64(s.end.Sub(s.start).Seconds())
+	}
+	return secs
+}
+
+// attemptStarts is true on a step that begins a new attempt (the first step of a trace always does): a dispatch or a
+// resume prompt. Investigate numbers attempts the same way, so attempt N here is attempt N there.
+func attemptStarts(st TraceStep) bool {
+	return st.Kind == "task.dispatched" || promptKind(st) == "resume"
 }
 
 var promptKindRe = regexp.MustCompile(`^prompt sent: (\S+)`)
@@ -272,15 +338,19 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 		return v
 	}
 	steps := tr.Steps
+	ts := make([]time.Time, len(steps))
+	for i, st := range steps {
+		ts[i] = parseTS(st.TS)
+	}
+	walk := stageSpans(steps, ts, "build", now, nil)
+	secs := stageSeconds(walk.Spans)
 	count := map[string]int{}
-	secs := map[string]int64{}
 	reached := map[string]bool{}
 	var (
 		atts      []*RunAttempt
 		attFrom   []time.Time // the first step of each attempt
 		attTo     []time.Time // its last step
 		stage     = "build"
-		stageAt   = parseTS(steps[0].TS)
 		rejects   int
 		approvals int
 		workMin   int // from the last "long in working" of the working spell the task is in
@@ -292,23 +362,18 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 		ended     = map[int]string{} // attempt -> the kind of its terminal step
 	)
 	for i, st := range steps {
-		at := parseTS(st.TS)
+		at := ts[i]
 		count[st.Kind]++
-		if len(atts) == 0 || st.Kind == "task.dispatched" || promptKind(st) == "resume" {
-			atts = append(atts, &RunAttempt{N: len(atts) + 1})
+		if len(atts) == 0 || attemptStarts(st) {
+			atts = append(atts, &RunAttempt{N: len(atts) + 1, StepID: investigationID(st)})
 			attFrom, attTo = append(attFrom, at), append(attTo, at)
 		}
 		a := atts[len(atts)-1]
 		n := len(atts) - 1
 		attTo[n] = at
 		a.Steps++
-		// time: the stage the task was in until this step
-		next := stageAfter(st, stage)
-		if next != stage {
-			if stage != "" && !stageAt.IsZero() && at.After(stageAt) {
-				secs[stage] += int64(at.Sub(stageAt).Seconds())
-			}
-			stage, stageAt = next, at
+		if next := walk.After[i]; next != stage {
+			stage = next
 			if st.Kind != "gate.blocked" {
 				workMin, workLimit = 0, 0
 			}
@@ -373,13 +438,7 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 	}
 	last := len(atts) - 1
 	open := stage != "" // the latest attempt has not ended; a held task stays open
-	end := attTo[last]
-	if open && now.After(end) {
-		end = now
-	}
-	if stage != "" && !stageAt.IsZero() && end.After(stageAt) {
-		secs[stage] += int64(end.Sub(stageAt).Seconds())
-	}
+	end, stageAt := walk.End, walk.Since
 
 	// attempts: when, how long, how each ended
 	for n, a := range atts {
@@ -587,6 +646,18 @@ func runViewLimits(tr *TraceV1, now time.Time, limits map[string]time.Duration) 
 		v.Attempts = append(v.Attempts, *atts[i])
 	}
 	return v
+}
+
+// SessionUsageView is one session's cost and tokens with the page's usage read: the argument of the "sessioncost" and
+// "sessiontokens" templates, so every place that prices a session says waiting, pending and unknown the same way.
+type SessionUsageView struct {
+	Read ObsUsageRead
+	S    *ObsSession
+}
+
+// SessionUsage pairs a session with the page's usage read for the "sessioncost" and "sessiontokens" templates.
+func (p *obsPage) SessionUsage(s *ObsSession) SessionUsageView {
+	return SessionUsageView{p.UsageRead, s}
 }
 
 // taskFacts are the key facts of a task's head, at most five lines of plain words. It also prices the phases from

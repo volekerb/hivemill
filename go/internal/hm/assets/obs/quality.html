@@ -1,23 +1,25 @@
 {{define "quality"}}{{with .QualityPg}}
 <div class="phead"><p>Delivery and rework activity. {{$.RangeText}}{{if $.PFilter}} of {{$.PFilter}}{{end}}; changes compare with the previous {{.Days}} days.{{if .NoPrev}} No merges in the previous {{.Days}} days; comparison unavailable.{{end}}</p></div>
-<div class="stats">
-{{range .Tiles}}<div class="stat"><span class="k">{{.Label}}</span>{{if .Gauge}}{{.Gauge}}{{else}}<span class="v">{{.Value}}</span>{{end}}<span class="sub">{{.Sub}}</span>{{if .Delta}}<span class="sub">{{.Delta}}</span>{{end}}</div>
+<section class="card" id="q-figures" aria-labelledby="q-figures-h"><div class="card-head"><h2 id="q-figures-h">Delivery and rework</h2><span class="n">{{.Days}} days</span></div>
+<dl class="facts-grid">
+{{range .Tiles}}<dt>{{.Label}}</dt><dd>{{if .Gauge}}{{.Gauge}}{{else}}<span class="value-lg">{{.Value}}</span>{{end}} <span class="note">{{.Sub}}{{if .Delta}} · {{.Delta}}{{end}}</span></dd>
 {{end -}}
-</div>
-<section class="panel" aria-labelledby="q-bouncing">
-<div class="ph"><h2 id="q-bouncing">Bouncing now</h2><span class="n">{{len .Bouncing}}</span>{{if .Churn}}<a href="#q-churn">Churn in the waste report</a>{{end}}</div>
+</dl>
+</section>
+<section class="card" aria-labelledby="q-bouncing">
+<div class="card-head"><h2 id="q-bouncing">Bouncing now</h2><span class="n">{{len .Bouncing}}</span>{{if .Churn}}<a href="#q-churn">Churn in the waste report</a>{{end}}</div>
 {{if .Bouncing -}}
 <div class="scroll" tabindex="0" role="region" aria-label="Runs bouncing now"><table>
 <tr><th scope="col">task</th><th scope="col">project</th><th scope="col" class="num">gate</th><th scope="col" class="num">CI</th><th scope="col" class="num">judge</th><th scope="col" class="num">review</th><th scope="col" class="num">attempt</th><th scope="col">last sent back</th><th scope="col">waste signal</th></tr>
-{{range .Bouncing}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a></td><td>{{.Project}}</td><td class="num">{{.SourceN "gate"}}</td><td class="num">{{.SourceN "ci"}}</td><td class="num">{{.SourceN "judge"}}</td><td class="num">{{.SourceN "review"}}</td><td class="num">{{.Attempts}}</td><td>{{ago .Last}} ago</td><td>{{range $i, $w := .Waste}}{{if $i}}, {{end}}<a href="#q-churn"><span class="chip warn">{{qlWasteKind $w.Kind}}</span></a> {{usd $w.USD}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
+{{range .Bouncing}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a><span class="trace-link"><a href="{{$.InvestigateTaskQ .Key}}">Investigate</a></span></td><td>{{.Project}}</td><td class="num">{{.SourceN "gate"}}</td><td class="num">{{.SourceN "ci"}}</td><td class="num">{{.SourceN "judge"}}</td><td class="num">{{.SourceN "review"}}</td><td class="num">{{.Attempts}}</td><td>{{ago .Last}} ago</td><td>{{range $i, $w := .Waste}}{{if $i}}, {{end}}<a href="#q-churn"><span class="chip warn">{{qlWasteKind $w.Kind}}</span></a> {{usd $w.USD}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
 {{end -}}
 </table></div>
 {{- else -}}
-<p class="empty pb">Nothing is bouncing: no open run was sent back twice by the same check. <a href="{{$.Q "/board"}}">See every open run on the Board</a>.</p>
+<p class="empty">Nothing is bouncing: no open run was sent back twice by the same check. <a href="{{$.Q "/board"}}">See every open run on the Board</a>.</p>
 {{- end}}
 </section>
-<section class="panel" aria-labelledby="q-sources">
-<div class="ph"><h2 id="q-sources">Rejections by source</h2><span class="n">{{.Rejections}} in {{.Days}} days</span></div>
+<section class="card" aria-labelledby="q-sources">
+<div class="card-head"><h2 id="q-sources">Rejections by source</h2><span class="n">{{.Rejections}} in {{.Days}} days</span></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Rejections by source"><table>
 <tr><th scope="col">source</th><th scope="col" class="num">rejections</th><th scope="col" class="num">share</th><th scope="col"><span class="vh">share as a bar</span></th><th scope="col">what counts</th><th scope="col">churn in the waste report</th></tr>
 {{range .Sources}}<tr><th scope="row">{{.Name}}</th><td class="num">{{.N}}</td><td class="num">{{printf "%.0f" .Share}}%</td><td class="bar"><progress max="100" value="{{.Share}}" aria-label="{{.Name}}: {{printf "%.0f" .Share}}% of rejections"></progress></td><td class="muted">{{.What}}</td><td>{{if .Waste}}{{if .Churn}}<a href="#q-churn">{{plural .Churn "finding" "findings"}}, {{usd .USD}}</a> <code>{{.Waste}}</code>{{else}}<span class="muted">none</span> <code>{{.Waste}}</code>{{end}}{{else}}<span class="muted">no waste signal</span>{{end}}</td></tr>
@@ -25,7 +27,8 @@
 <tr class="total"><td>total</td><td class="num">{{.Rejections}}</td><td colspan="4"></td></tr>
 </table></div>
 </section>
-<h2 id="q-weeks">Rejections per week ({{.WeekTotal}} in {{len .Weeks}} weeks)</h2>
+<section class="card" aria-labelledby="q-weeks">
+<div class="card-head"><h2 id="q-weeks">Rejections per week ({{.WeekTotal}} in {{len .Weeks}} weeks)</h2></div>
 {{if .Chart -}}
 <p class="takeaway">The most in one week: {{.WeekPeak.N}}, in the week starting {{insDay .WeekPeak.Day "2 Jan"}}. Gate, CI, judge and review together; weeks start on Monday (UTC).{{if $.Range.Custom}} Context includes {{len .Weeks}} weeks through {{$.Range.To}}; the final week stops on that date.{{end}}</p>
 {{.Chart}}
@@ -39,32 +42,33 @@
 {{- else -}}
 <p class="empty">No rejection in {{if $.Range.Custom}}the {{len .Weeks}} weeks ending {{$.Range.To}}{{else}}the last {{len .Weeks}} weeks{{end}}, so there is no chart.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
 {{- end}}
-<section class="panel" aria-labelledby="q-projects">
-<div class="ph"><h2 id="q-projects">By project</h2><span class="n">{{len .Projects}}</span></div>
+</section>
+<section class="card" aria-labelledby="q-projects">
+<div class="card-head"><h2 id="q-projects">By project</h2><span class="n">{{len .Projects}}</span></div>
 {{if .Projects -}}
-<p class="note pb">Activity per merge divides gate and judge events in the range by PRs merged in that range. Events can belong to unmerged work. The judge and CI shares describe the merged PRs only.</p>
+<p class="note">Activity per merge divides gate and judge events in the range by PRs merged in that range. Events can belong to unmerged work. The judge and CI shares describe the merged PRs only.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Delivery and rework by project"><table>
 <tr>{{range $.QualityCols}}<th scope="col"{{if .Num}} class="num"{{end}}{{if .Aria}} aria-sort="{{.Aria}}"{{end}}><a class="sort" href="{{.Href}}">{{.Label}}</a></th>{{end}}</tr>
 {{range .Projects}}<tr><td><a href="{{$.Q "/project" "p" .Project}}">{{.Project}}</a></td><td class="num">{{.Merged}}</td><td class="num">{{qlPct .FirstPct}}</td><td class="num">{{.Rejections}}</td><td class="num">{{fp .PerMerged}}</td><td class="num">{{fp .CIPer}}</td><td class="num">{{qlDur .MedianSec}}</td></tr>
 {{end -}}
 </table></div>
 {{- else -}}
-<p class="empty pb">No project merged or was sent back in {{$.RangePeriod}}.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
+<p class="empty">No project merged or was sent back in {{$.RangePeriod}}.{{if .Wider}} <a href="{{$.Q "/quality" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>.{{end}}</p>
 {{- end}}
 </section>
-<section class="panel" aria-labelledby="q-churn">
-<div class="ph"><h2 id="q-churn">Churn in the waste report</h2>{{if .WasteAt}}<span class="n">{{len .Churn}}, report {{.WasteAge}} old</span>{{end}}<a href="{{$.Q "/spend"}}">Waste on Spend</a></div>
+<section class="card" aria-labelledby="q-churn">
+<div class="card-head"><h2 id="q-churn">Churn in the waste report</h2>{{if .WasteAt}}<span class="n">{{len .Churn}}, report {{.WasteAge}} old</span>{{end}}<a href="{{$.Q "/spend"}}">Waste on Spend</a></div>
 {{if .Churn -}}
 {{if .WasteStale}}<p class="banner is-trouble">The waste report is {{.WasteAge}} old: the daemon writes a new one every few hours. Run <code>hivemill waste --since 24h</code> for a fresh one.</p>{{end}}
 <div class="scroll" tabindex="0" role="region" aria-label="Churn findings"><table>
 <tr><th scope="col">signal</th><th scope="col">task</th><th scope="col" class="num">rounds</th><th scope="col" class="num">cost</th><th scope="col">since</th><th scope="col">what to do</th></tr>
-{{range .Churn}}<tr><td><span class="chip warn">{{qlWasteKind .Kind}}</span> <code>{{.Kind}}</code></td><td>{{.Subject}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td>{{when .Since}}</td><td class="wrap">{{.Hint}}</td></tr>
+{{range .Churn}}<tr><td><span class="chip warn">{{qlWasteKind .Kind}}</span> <code>{{.Kind}}</code></td><td>{{$sub := .Subject}}{{with $.LocalTaskKey $sub}}<a href="{{$.Q "/task" "k" .}}">{{$sub}}</a><span class="trace-link"><a href="{{$.InvestigateTaskQ .}}">Investigate</a></span>{{else}}{{.Subject}}{{end}}</td><td class="num">{{.Count}}</td><td class="num">{{usd .USD}}</td><td>{{when .Since}}</td><td class="wrap">{{.Hint}}</td></tr>
 {{end -}}
 </table></div>
 {{- else if .WasteAt -}}
-<p class="empty pb">No churn in the last waste report ({{.WasteAge}} old): no run went round CI, the gate or the judge on the same problem.</p>
+<p class="empty">No churn in the last waste report ({{.WasteAge}} old): no run went round CI, the gate or the judge on the same problem.</p>
 {{- else -}}
-<p class="empty pb">No waste report yet. The daemon writes <code>waste.json</code> as it runs; <code>hivemill waste --since 24h</code> makes one now.</p>
+<p class="empty">No waste report yet. The daemon writes <code>waste.json</code> as it runs; <code>hivemill waste --since 24h</code> makes one now.</p>
 {{- end}}
 </section>
 <details class="notes"><summary>How these numbers are counted</summary>

@@ -221,6 +221,38 @@ func TestObsSegmentCurrentHasAVisibleEdge(t *testing.T) {
 	}
 }
 
+// Every page has one look: the gutter and the page colours are set only in the base :root blocks (the palette, the
+// scales and the width steps), never under a page class, so a class cannot outrank the 1200px and 900px steps or give
+// one page its own background.
+func TestObsOneLookOnlyBaseRootSetsGutterAndPage(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	light, dark := obsThemes(t, css)
+	if light["--bg"] != "#f6f7f8" || dark["--bg"] != "#18191c" {
+		t.Errorf("--bg light %q, dark %q; want #f6f7f8 and #18191c", light["--bg"], dark["--bg"])
+	}
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	base := map[string]bool{`:root`: true, `:root[data-theme="dark"]`: true, `:root:not([data-theme="light"])`: true}
+	gut := 0
+	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		sel := strings.TrimSpace(m[1])
+		for _, tok := range []string{"--gut", "--bg", "--rail", "--panel"} {
+			if !regexp.MustCompile(regexp.QuoteMeta(tok) + `\s*:`).MatchString(m[2]) {
+				continue
+			}
+			if tok == "--gut" {
+				gut++
+			}
+			if !base[sel] {
+				t.Errorf("%s is set under %q; only the base :root blocks may set it", tok, sel)
+			}
+		}
+	}
+	if gut < 3 {
+		t.Errorf("--gut is set in %d :root blocks; want the base and the 1200px and 900px steps", gut)
+	}
+}
+
 func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 	h := obsFixtureHandler(t)
 	current := regexp.MustCompile(`<a [^>]*aria-current="page"[^>]*>([^<]*)</a>`)
@@ -259,6 +291,17 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 				t.Errorf("%s: the footer still says loopback", path)
 			}
 		})
+	}
+	// Work: Investigate is the one current entry in investigate mode and on a
+	// task by default; a task's long view is Full history.
+	for path, want := range map[string]string{"/tasks": "Tasks", "/tasks?view=investigate": "Investigate",
+		"/task?k=box-a%2FT-101": "Investigate", "/task?k=box-a%2FT-101&view=investigate": "Investigate",
+		"/task?k=box-a%2FT-101&view=history": "Full history"} {
+		code, body := obsGet(t, h, path)
+		got := current.FindAllStringSubmatch(body, -1)
+		if code != 200 || len(got) != 1 || got[0][1] != want || strings.Count(body, `aria-current="page"`) != 1 {
+			t.Errorf("%s: %d, aria-current on %v, want only %s", path, code, got, want)
+		}
 	}
 	code, body := obsGet(t, h, "/nope")
 	if code != 404 || !strings.Contains(body, `<aside class="side">`) || !strings.Contains(body, `<p class="bad notfound">`) ||
@@ -324,5 +367,157 @@ func TestObsWritesOnlyOnConsolePrefixes(t *testing.T) {
 		if code := post("POST", path); code != http.StatusMethodNotAllowed {
 			t.Errorf("POST %s: %d, want 405", path, code)
 		}
+	}
+}
+
+// obsRuleBodies is every declaration block whose selector list names sel exactly, inside a media block or not. The
+// stylesheet repeats some selectors, so a rule is checked against all of them, not the first.
+func obsRuleBodies(css, sel string) []string {
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	var out []string
+	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		for _, s := range obsSplitSelectors(m[1]) {
+			if s == sel {
+				out = append(out, m[2])
+				break
+			}
+		}
+	}
+	return out
+}
+
+// obsSplitSelectors splits a selector list at its top-level commas, so :is(a, b) and :where(a, b) stay whole.
+func obsSplitSelectors(list string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i, r := range list {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(list[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(list[start:]))
+}
+
+func obsRuleHas(css, sel, decl string) bool {
+	for _, b := range obsRuleBodies(css, sel) {
+		if strings.Contains(b, decl) {
+			return true
+		}
+	}
+	return false
+}
+
+// The selected item (current nav entry, target row, nav hover) has a fill of its own: equal to --head it could not be
+// told from a button or a header band. Its contrast is held by TestObsShellContrastAA.
+func TestObsSelectionHasItsOwnFill(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	light, dark := obsThemes(t, css)
+	for name, set := range map[string]map[string]string{"light": light, "dark": dark} {
+		if set["--sel"] == set["--head"] {
+			t.Errorf("%s: --sel is --head (%s); a selected item looks like a header surface", name, set["--sel"])
+		}
+	}
+}
+
+// At a phone's 390px nothing pushes the page wider than the screen: rows of actions wrap, a button and its label stay
+// inside the row, data text (names, paths, URLs) breaks inside its box, value columns may shrink, and every table
+// scrolls inside its own region.
+func TestObsPhoneWidthRules(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	for _, sel := range []string{".phead .acts", ".tpanel .pbar", ".hconfirm .acts", ".rows .foot", ".panel > .ph", ".frow .ctl",
+		".fbar form", ".iact", ".hship .shh", ".home-work .shh", ".task .act", ".decision-controls", ".investigation-paging"} {
+		if !obsRuleHas(css, sel, "flex-wrap:wrap") {
+			t.Errorf("%s: a row of actions or a head must wrap (flex-wrap:wrap)", sel)
+		}
+	}
+	for _, sel := range []string{"main", ".ibx > li", ".qtext", ".btn", ".side nav a", ".task"} {
+		if !obsRuleHas(css, sel, "overflow-wrap:anywhere") {
+			t.Errorf("%s: long data text must break inside its box (overflow-wrap:anywhere)", sel)
+		}
+	}
+	for _, c := range [][2]string{
+		{".btn", "max-width:100%"},
+		{"pre", "overflow-x:auto"},
+		{".scroll", "overflow-x:auto"},
+		{"main", "min-width:0"},
+		{".crumb h1", "min-width:0"},
+		{".meter", "minmax(0,max-content)"},
+		{".machine .meter", "minmax(0,max-content)"},
+		{".mgrid.solo .meters", "minmax(min(100%,300px),1fr)"},
+		{"dl.kv", "max-content minmax(0,1fr)"},
+		{"html", "text-size-adjust:100%"},
+	} {
+		if !obsRuleHas(css, c[0], c[1]) {
+			t.Errorf("%s: want %s", c[0], c[1])
+		}
+	}
+	// Every table in a page template sits in a .scroll region, so a wide table scrolls in its box, not the page.
+	files, err := filepath.Glob(filepath.Join("assets", "obs", "*.html"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("templates: %v", err)
+	}
+	wrapped := regexp.MustCompile(`class="[^"]*\bscroll\b[^"]*"[^>]*>\s*<table`)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, w := strings.Count(string(b), "<table"), len(wrapped.FindAllString(string(b), -1)); n != w {
+			t.Errorf("%s: %d tables, %d inside a .scroll region", f, n, w)
+		}
+	}
+}
+
+// Cards: stacked cards keep 16px between them without the .task class (at zero specificity, so .task's 24px still
+// wins), and an h2 that opens a card is drawn exactly as the card's h3 head, so a template can raise the heading level
+// without a visual change.
+func TestObsCardStackAndH2Head(t *testing.T) {
+	h := obsFixtureHandler(t)
+	_, css := obsGet(t, h, "/assets/obs/app.css")
+	for _, sel := range []string{":where(.card) + :where(.card)", ":where(.view) > :where(.card)"} {
+		if !obsRuleHas(css, sel, "margin-top:var(--sp4)") {
+			t.Errorf("stacked cards: want %s { margin-top:var(--sp4) }", sel)
+		}
+	}
+	// The card head row (Insights): an h2 drawn as the card h3 head, a muted count and a link on the right.
+	for _, c := range [][2]string{
+		{".card-head", "flex-wrap:wrap"},
+		{".card-head", "align-items:baseline"},
+		{".card-head", "margin-bottom:var(--sp3)"},
+		{".card-head h2", "margin:0"},
+		{".card-head h2", "font-size:var(--t-m)"},
+		{".card-head h2", "font-weight:600"},
+		{".card-head .n", "color:var(--text-2)"},
+		{".card-head .n", "font-variant-numeric:tabular-nums"},
+		{".card-head a", "margin-left:auto"},
+		{".card .scroll", "margin-inline:-8px"},
+		{".scroll", "position:relative"},
+		{":is(.card.sp-estimates, .card .sp-estimates) details.poll", "margin-inline:-24px"},
+		{":is(.card.sp-estimates, .card .sp-estimates) details.poll", "margin-inline:-16px"},
+	} {
+		if !obsRuleHas(css, c[0], c[1]) {
+			t.Errorf("%s: want %s", c[0], c[1])
+		}
+	}
+	for _, d := range []string{"margin:0 0 16px", "font-size:var(--t-m)", "font-weight:600", "line-height:1.4"} {
+		if !obsRuleHas(css, ".card > h2:first-child", d) {
+			t.Errorf(".card > h2:first-child: want %s, as the card h3 head", d)
+		}
+	}
+	if !obsRuleHas(css, ".card h3", "margin:0 0 16px") || !obsRuleHas(css, ".card h3", "font-size:var(--t-m)") {
+		t.Error(".card h3: the head the h2 rule copies changed; update both")
+	}
+	if !obsRuleHas(css, ".side nav a", "overflow-wrap:anywhere") || !strings.Contains(css, "--nav-w:205px") {
+		t.Error("the 205px sidebar wraps a long project name inside its entry")
 	}
 }

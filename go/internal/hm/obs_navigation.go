@@ -75,17 +75,62 @@ func (p *obsPage) SectionNav() []obsNavItem {
 		}
 		items = append(items, item)
 	}
-	if p.Task != nil {
-		item := obsNavItem{Label: "Investigate", Href: p.InvestigateQ("")}
-		if p.Investigation != nil {
+	if p.NavGroup() == "Work" {
+		// Investigate is always one click from Work: a task's own view, or the
+		// task list in investigate mode where every row opens that view.
+		item := obsNavItem{Label: "Investigate", Href: p.Q("/tasks", "view", "investigate")}
+		if p.Task != nil {
+			item.Href = p.InvestigateQ("")
+		}
+		if p.Investigation != nil || p.InvestigateList() {
 			item.Current = "page"
 			for i := range items {
 				items[i].Current = ""
 			}
 		}
 		items = append(items, item)
+		// A task page pairs its two views: Investigate (the default) and the
+		// full history with every phase, prompt, session and event.
+		if p.Kind == "task" && p.Task != nil {
+			hist := obsNavItem{Label: "Full history", Href: p.HistoryQ()}
+			if p.TaskHistory() {
+				hist.Current = "page"
+				for i := range items {
+					items[i].Current = ""
+				}
+			}
+			items = append(items, hist)
+		}
 	}
 	return items
+}
+
+// TaskHistory is the task page's long view (view=history). Any other view of
+// /task is Investigate, the default.
+func (p *obsPage) TaskHistory() bool {
+	return p.path == "/task" && p.Sel.Get("view") == "history"
+}
+
+// HistoryQ is this task's full history view, keeping origin evidence context.
+func (p *obsPage) HistoryQ() string {
+	return p.EvidenceQ("/task", "k", p.Task.Key, "view", "history")
+}
+
+// TaskHistoryQ is a task's full history view, keeping the page's filters. Links
+// that jump to a history section (#steps, #phases, #sessions) use it.
+func (p *obsPage) TaskHistoryQ(key string) string {
+	return p.Q("/task", "k", key, "view", "history")
+}
+
+// InvestigateList is /tasks in investigate mode: each row links to the task's
+// investigate view.
+func (p *obsPage) InvestigateList() bool {
+	return p.path == "/tasks" && p.Sel.Get("view") == "investigate"
+}
+
+// InvestigateTaskQ is a task's investigate view, keeping the page's filters.
+func (p *obsPage) InvestigateTaskQ(key string) string {
+	return p.Q("/task", "k", key, "view", "investigate")
 }
 
 func (p *obsPage) ScopeLabel() string {
@@ -141,6 +186,9 @@ func (p *obsPage) scopeView() []string {
 	case "/tasks":
 		if p.path == "/tasks" {
 			keys = []string{"status", "sort", "dir"}
+			if p.InvestigateList() {
+				keys = append(keys, "view")
+			}
 		}
 	case "/goals":
 		if p.path == "/goals" {

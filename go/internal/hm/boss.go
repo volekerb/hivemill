@@ -482,7 +482,8 @@ var bossReservedCfg = map[string]bool{
 	"budget_warn_pct": true, "retry_min_headroom_pct": true, "judge_budget_usd": true,
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
 	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
-	"boss_wake": true,
+	"boss_wake": true, "build_slot_wrapper": true,
+	"budget_auto_week_usd": true, "budget_auto_extend_pct": true, "budget_auto_ceiling_usd": true, // the automatic extension (budget_extend.go)
 }
 
 // BossConfigReserved reports whether setting key needs the owner's words when the boss sets it: the usage halt, the
@@ -552,22 +553,49 @@ func (r *Runner) Brief(now time.Time) []string {
 	} else if err == nil {
 		out = append(out, "queue: ok")
 	}
+	// Boss decisions come last: their lines are long, and the brief's cap cuts from the end.
+	if decisions, err := r.BossDecisions(now.Add(-24 * time.Hour)); err == nil {
+		for _, x := range decisions {
+			out = append(out, x.Line())
+		}
+	}
 	return out
 }
 
 const briefMax = 1500
 
-// BriefText joins lines under briefMax chars; what does not fit is counted.
+// BriefText joins lines under briefMax chars; what does not fit is counted. A first line over the cap is cut short,
+// so the text always shows at least one line.
 func BriefText(lines []string) string {
-	var b strings.Builder
-	for i, l := range lines {
-		if b.Len()+len(l)+1 > briefMax-40 {
-			fmt.Fprintf(&b, "+%d more (`hivemill brief`, `hivemill ask list`)\n", len(lines)-i)
-			break
+	n := briefFit(lines)
+	shown := slices.Clone(lines[:n])
+	if n > 0 && len(shown[0]) > briefLine {
+		k := briefLine
+		for k > 0 && !utf8.RuneStart(shown[0][k]) {
+			k--
 		}
-		b.WriteString(l + "\n")
+		shown[0] = shown[0][:k] + "…"
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	text := strings.Join(shown, "\n")
+	if n < len(lines) {
+		text += fmt.Sprintf("\n+%d more (`hivemill brief`, `hivemill ask list`)", len(lines)-n)
+	}
+	return text
+}
+
+// briefLine is the most of one line BriefText prints.
+const briefLine = briefMax - 80
+
+// briefFit is how many of lines, from the first, BriefText prints: always the first, cut short when it is too long.
+func briefFit(lines []string) int {
+	size := 0
+	for i, l := range lines {
+		if i > 0 && size+len(l)+1 > briefMax-40 {
+			return i
+		}
+		size += min(len(l), briefLine+3) + 1
+	}
+	return len(lines)
 }
 
 // BriefDelta is what the boss hook adds to a prompt: the brief lines that are new since the last delta (meta
@@ -576,9 +604,6 @@ func (r *Runner) BriefDelta(now time.Time) string {
 	lines := r.Brief(now)
 	var prev []string
 	_ = json.Unmarshal([]byte(r.Store.Meta("boss_brief")), &prev)
-	if b, err := json.Marshal(lines); err == nil {
-		_ = r.Store.SetMeta("boss_brief", string(b))
-	}
 	seen := map[string]bool{}
 	for _, l := range prev {
 		seen[l] = true
@@ -592,6 +617,20 @@ func (r *Runner) BriefDelta(now time.Time) string {
 		delete(seen, l)
 	}
 	gone = len(seen)
+	// a fresh line the cap cuts is not saved as seen, so a later delta prints it
+	cut := map[string]bool{}
+	for _, l := range fresh[briefFit(fresh):] {
+		cut[l] = true
+	}
+	var keep []string
+	for _, l := range lines {
+		if !cut[l] {
+			keep = append(keep, l)
+		}
+	}
+	if b, err := json.Marshal(keep); err == nil {
+		_ = r.Store.SetMeta("boss_brief", string(b))
+	}
 	asks := 0
 	for _, l := range lines {
 		if strings.HasPrefix(l, "ask #") {

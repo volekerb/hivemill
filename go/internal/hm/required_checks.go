@@ -43,8 +43,19 @@ var (
 
 // requiredSh runs a check under timeout(1) where it exists, so a check cut at its limit ends on a clone-mode worker
 // too, not only its ssh client. A check's own exit 255 becomes 254, so it is never taken for a lost ssh connection.
-const requiredSh = `if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" bash -o pipefail -c "$2"; else bash -o pipefail -c "$2"; fi
+// $3 is the build-slot wrapper (config build_slot_wrapper, empty when none): the check runs as its argument, so the
+// wrapper's exit is the check's own exit. Keep it a bare command name found on every machine's PATH; it is word-split. The timeout stays outside, so the cap covers the wait for a slot too.
+const requiredSh = `if [ -n "$3" ] && ! command -v "$3" >/dev/null 2>&1; then echo "build_slot_wrapper $3 not found on this machine" >&2; exit 127; fi
+if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" $3 bash -o pipefail -c "$2"; else $3 bash -o pipefail -c "$2"; fi
 rc=$?; if [ "$rc" -eq 255 ]; then echo "the check exited 255 (reported as 254)" >&2; exit 254; fi; exit "$rc"`
+
+// buildSlotWrapper is the configured build-slot wrapper command ("heavy" on a worker), or "" when none is set.
+func (r *Runner) buildSlotWrapper() string {
+	if r.Store == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Store.Cfg("build_slot_wrapper"))
+}
 
 // parseRequiredChecks reads one command per line; blank lines and lines starting with # are skipped.
 func parseRequiredChecks(text string) []string {
@@ -167,7 +178,7 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
 		// The native worker helper owns the process deadline on clone machines too,
 		// including macOS workers without GNU timeout. The local executor uses the same limit.
-		rc, text := r.boundedProofAt(at, run, run.Worktree, limit, "bash", "-c", requiredSh, "required", secs, cmd)
+		rc, text := r.boundedProofAt(at, run, run.Worktree, limit, "bash", "-c", requiredSh, "required", secs, cmd, r.buildSlotWrapper())
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)
@@ -294,6 +305,17 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 		records = run.LastGate.Required
 	}
 	problems := requiredProblems(checks, records, head)
+	if len(problems) > 0 {
+		ran, wait := r.runForBaseOnlyHead(run, checks, head)
+		if wait != "" {
+			run.MergeHold = wait
+			return true
+		}
+		if ran {
+			records = run.LastGate.Required
+			problems = requiredProblems(checks, records, head)
+		}
+	}
 	if len(problems) == 0 {
 		return false
 	}
@@ -310,8 +332,71 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 	run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, why))
 	r.resume(run, "The current PR head needs passing required-command records before merge. Fetch and fast-forward your branch to its remote head; do not make an empty code change to force a retry. "+
 		"This is a new gate round: run /code-review on the current head, resolve any findings, and write .hivemill/findings.json for that head and .hivemill/evidence.json with the actual acceptance results. "+
-		"Then stop so the gate runs the required commands and records their results itself. Running the builds by hand alone does not create those records, and stopping without findings.json defers the gate. "+why+". "+pushAndStop)
+		"Then stop so the gate runs the required commands and records their results itself. Running the builds by hand alone does not create those records, and stopping without findings.json defers the gate. "+
+		"In your final summary, say of a criterion the gate will run \"the gate runs criterion N on this head\"; say \"not run\" only of a check that nothing will run. "+why+". "+pushAndStop)
 	return true
+}
+
+// runForBaseOnlyHead makes the record the final merge requires for a head the runner itself produced: run is approved
+// (an owner approval of a held run, or of its tier hold) at an earlier head, or the runner refreshed the gated and
+// judged head itself (refresh carried the judge's MERGE to head), and head differs from that earlier head only by
+// merges of the base branch with the same own diff (mainMergeOnly). The runner runs every required check on head in
+// the run's clone and adds the records to the run's gate record; the caller then merges or holds with the failing
+// check named. A head whose own diff changed, or one nothing shows to be a base-only merge, is left alone: the old
+// rule (no merge under the old approval or verdict) stays. It reports whether it ran the checks; a wait is the hold of
+// a compare that failed in passing (git), which is tried once more on the next pass before the old rule applies.
+func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) (ran bool, wait string) {
+	approved := run.TierApproved
+	if ha := run.HeldApproval; ha != nil {
+		approved = ha.Head
+	}
+	if approved == "" && run.Refreshes > 0 && run.JudgeHead == head && run.LastGate != nil {
+		approved = run.LastGate.Head // a head the runner refreshed: the gate's records are on the head it refreshed from
+	}
+	if approved == "" || approved == head || run.LastGate == nil || run.Worktree == "" {
+		return false, ""
+	}
+	const compareWait = "cannot compare the head with the approved one for its required checks: "
+	prev := run.MergeHold
+	ok, err := r.mainMergeOnly(run, approved, head)
+	if err != nil {
+		r.printf("%s: %s%v\n", run.Task, compareWait, err)
+		if !strings.HasPrefix(prev, compareWait) {
+			return false, compareWait + err.Error()
+		}
+		return false, ""
+	}
+	if !ok {
+		return false, ""
+	}
+	// the checks run on the head: a clone that is not at it keeps the old rule instead of recording a wait nothing resolves
+	at := r.at(run)
+	if rc, got, _ := at.git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || strings.TrimSpace(got) != head {
+		return false, ""
+	}
+	rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no")
+	if rc != 0 || strings.TrimSpace(dirty) != "" { // a dirty tree would only record a wait no stop resolves
+		return false, ""
+	}
+	logdir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
+	_ = os.MkdirAll(logdir, 0o700)
+	deadline := time.Now().Add(time.Duration(len(checks)) * proofTimeout)
+	var results []map[string]any
+	for _, x := range r.runRequiredChecks(at, run, checks, head, logdir, deadline, dirty == "", run.LastGate.Required) {
+		// a passing record already on the head stays; a failed or unfinished one is replaced by this run's result
+		if prior := requiredRecord(run.LastGate.Required, x.Cmd, head); prior == nil || prior.OK == nil || !*prior.OK {
+			kept := run.LastGate.Required[:0:0]
+			for _, y := range run.LastGate.Required {
+				if y.Cmd != x.Cmd || y.Head != head {
+					kept = append(kept, y)
+				}
+			}
+			run.LastGate.Required = append(kept, x)
+		}
+		results = append(results, map[string]any{"cmd": x.Cmd, "ok": x.OK != nil && *x.OK, "rc": x.RC})
+	}
+	_ = r.Log.Emit("required.ran_on_refresh", run, Event{Data: map[string]any{"head": head, "approved_head": approved, "checks": results}})
+	return true, ""
 }
 
 // requiredSection is the judge packet's list of the required checks and the factory's run of each on the head.

@@ -80,10 +80,13 @@ func TestInvestigationBoundedStepsAndTheme(t *testing.T) {
 func TestInvestigationPageAndSafePrompt(t *testing.T) {
 	r, _ := summaryRunner(t)
 	body := pageBody(t, r, "/task?k=box-a%2FT-4&view=investigate&theme=light")
-	for _, want := range []string{`class="investigation-page"`, `Selected step / evidence`, `Stage residence from recorded transitions`, `Full task history &amp; decisions`, `Machine resources &amp; capacity`, `Model-priced estimates, not actual billed spend`, `aria-label="Work"`} {
+	for _, want := range []string{`<section class="investigation" aria-label="Task investigation">`, `Selected step / evidence`, `Stage residence from recorded transitions`, `Full task history`, `Machine resources &amp; capacity`, `Model-priced estimates, not actual billed spend`, `aria-label="Work"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	if strings.Contains(body, `investigation-page`) {
+		t.Error("the investigate view scopes its own look; every page shares one")
 	}
 	missing := pageBody(t, r, "/task?k=box-a%2FT-4&view=investigate&step=gone")
 	if !strings.Contains(missing, "Selected evidence is unavailable") {
@@ -116,4 +119,37 @@ func TestInvestigationRetainsPromptRedaction(t *testing.T) {
 		}
 	}
 	t.Fatal("fixture did not contain prompt")
+}
+
+// Investigate is a task's default view; the long page is view=history, and
+// each links to the other.
+func TestTaskDefaultViewIsInvestigate(t *testing.T) {
+	r, _ := summaryRunner(t)
+	def := pageBody(t, r, "/task?k=box-a%2FT-4")
+	hist := pageBody(t, r, "/task?k=box-a%2FT-4&view=history")
+	inv := `<section class="investigation" aria-label="Task investigation">`
+	for _, want := range []string{inv, `href="/task?k=box-a%2FT-4&amp;view=history">Full task history</a>`, `id="decisions"`,
+		`class="on" aria-current="page">Investigate</a>`, `<a href="/task?k=box-a%2FT-4&amp;view=history">Full history</a>`} {
+		if !strings.Contains(def, want) {
+			t.Errorf("default task view lacks %q", want)
+		}
+	}
+	// Old section anchors still land on their counterparts in Investigate.
+	for _, id := range []string{"phases", "steps", "sessions", "decisions"} {
+		if strings.Count(def, `id="`+id+`"`) != 1 {
+			t.Errorf("default task view lacks one #%s", id)
+		}
+	}
+	if strings.Contains(hist, inv) {
+		t.Error("view=history must render the full history, not Investigate")
+	}
+	for _, want := range []string{`<section class="task investigation-head" aria-label="Task">`, `href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate run</a>`,
+		`id="steps" aria-labelledby="steps-h"`, `id="decisions"`, `class="on" aria-current="page">Full history</a>`} {
+		if !strings.Contains(hist, want) {
+			t.Errorf("history view lacks %q", want)
+		}
+	}
+	if !strings.Contains(pageBody(t, r, "/task?k=box-a%2FT-4&view=other"), inv) {
+		t.Error("an unknown view must fall back to Investigate")
+	}
 }

@@ -92,6 +92,7 @@ hivemill run status            # one line per run
 hivemill judge packet T-0001   # what the judge reads
 hivemill merge T-0001 --dry-run
 hivemill report                # cost, rounds and verdicts per task
+hivemill report flow           # first-try merge rate and hours held by hold reason (--days 7)
 ```
 
 Acceptance criteria with proofs look like this. A `test:` proof with a space is a shell command that must exit 0; without one it is a Python unittest. A `cmd:` expectation is an exit code (`=> exit N`):

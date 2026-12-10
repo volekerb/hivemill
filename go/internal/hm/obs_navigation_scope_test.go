@@ -36,6 +36,34 @@ func TestNavigationGroupsAndScopeBeforeContent(t *testing.T) {
 	if !strings.Contains(body, `href="/settings/limits?days=7&amp;project=www&amp;theme=dark"`) {
 		t.Error("navigation must retain explicit selection into Settings")
 	}
+	// Investigate is reachable from Work without opening a task, and never a primary destination.
+	for _, path := range []string{"/tasks", "/board", "/goals", "/machines"} {
+		_, page := obsGet(t, h, path)
+		sub := shellSection(t, page, `<nav class="section-nav" aria-label="Work">`, `</nav>`)
+		if !strings.Contains(sub, `<a href="/tasks?view=investigate">Investigate</a>`) {
+			t.Errorf("%s: Work sub-nav lacks Investigate: %s", path, sub)
+		}
+		if strings.Contains(shellSection(t, page, `<nav class="screens" aria-label="Primary">`, `</nav>`), "Investigate") {
+			t.Errorf("%s: Investigate must stay out of the primary nav", path)
+		}
+	}
+	_, task := obsGet(t, h, "/task?k=box-a%2FT-4&view=history")
+	if !strings.Contains(shellSection(t, task, `<nav class="section-nav" aria-label="Work">`, `</nav>`), `<a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`) {
+		t.Error("a task page's Investigate item opens that task's view, with no empty step")
+	}
+}
+
+func TestInvestigateQOmitsEmptyStep(t *testing.T) {
+	p := &obsPage{Days: 30, Task: &ObsTask{Key: "box-a/T-4"}}
+	if got := p.InvestigateQ(""); got != "/task?k=box-a%2FT-4&view=investigate" {
+		t.Errorf("InvestigateQ(\"\") = %s", got)
+	}
+	if got := p.InvestigateQ("abc"); got != "/task?k=box-a%2FT-4&step=abc&view=investigate" {
+		t.Errorf("InvestigateQ(abc) = %s", got)
+	}
+	if got := p.InvestigateTaskQ("box-a/T-9"); got != "/task?k=box-a%2FT-9&view=investigate" {
+		t.Errorf("InvestigateTaskQ = %s", got)
+	}
 }
 
 func TestHomeAttentionHasOnePrimaryDisplay(t *testing.T) {
@@ -70,6 +98,8 @@ func TestFactoryScopeKeepsTransferableContext(t *testing.T) {
 		{"/spend", "spend", "by=task&k=old-task&s=old-session&t=old-task&machine=box-a&harness=local", "/spend?by=task&days=7&project=www&theme=dark"},
 		{"/flow", "flow", "view=timing&sort=total&dir=desc&status=held&stage=ci&page=3", "/flow?days=7&dir=desc&project=www&sort=total&stage=ci&status=held&theme=dark&view=timing"},
 		{"/board", "board", "view=all&t=old-task", "/board?days=7&project=www&theme=dark&view=all"},
+		{"/tasks", "tasks", "view=investigate&status=failed&k=old-task", "/tasks?days=7&project=www&status=failed&theme=dark&view=investigate"},
+		{"/tasks", "tasks", "view=all", "/tasks?days=7&project=www&theme=dark"},
 		{"/task", "task", "k=old-task", "/tasks?days=7&project=www&theme=dark"},
 		{"/session", "session", "s=old-session", "/tasks?days=7&project=www&theme=dark"},
 		{"/goal", "goals", "g=old-goal&p=www", "/goals?days=7&project=www&theme=dark"},

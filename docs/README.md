@@ -6,7 +6,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 
 - [SETUP.md](SETUP.md): install, first project, testing a fresh install.
 - [first-project.md](first-project.md): a first project from start to merge.
-- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys (`project gate` dry-runs a proposed gate command on a fresh clone before it sets it).
+- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys, disk cleanup with stale worktrees and the attic (`project gate` dry-runs a proposed gate command on a fresh clone before it sets it).
 - [hivemill-planner.md](hivemill-planner.md): the planner, the boss chat and the owner queue.
 - [hivemill-observability.md](hivemill-observability.md): the `hivemill obs` console and its API.
 - [herdr-app-dashboard.md](herdr-app-dashboard.md): the dashboard inside the Herdr app.
@@ -62,7 +62,13 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
+- [analysis/g091-retries.md](analysis/g091-retries.md): G-091 retry and gate data for the last 14 days, by cause and day; model-priced estimates.
+- [analysis/backlog-audit-2026-12-08-part4.md](analysis/backlog-audit-2026-12-08-part4.md): backlog audit part 4, verdicts for goals G-063 to G-073 and three drafts.
+- [analysis/backlog-audit-2026-12-08-part2.md](analysis/backlog-audit-2026-12-08-part2.md): backlog audit part 2, a verdict for each open task of goals G-018 to G-058.
+- [analysis/flow-2026-12-09.md](analysis/flow-2026-12-09.md): day 3 flow study of the last 24h, compared with days 1 and 2; model-priced estimates.
+- [analysis/backlog-audit-2026-12-08-part3.md](analysis/backlog-audit-2026-12-08-part3.md): backlog audit part 3 (goals G-059 to G-062): one verdict per open task, with evidence and run order.
 - [analysis/g091-prompts.md](analysis/g091-prompts.md): G-091 prompt and spec review: what the task, judge and planner texts do to cause extra rounds, rereads and long sessions.
+- [analysis/retries-and-budgets-2026-12.md](analysis/retries-and-budgets-2026-12.md): G-091 synthesis: patterns, root causes ranked by cost, proposed fixes and owner decisions for retries and budget overruns.
 - [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
 - [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
 - [analysis/branches-2026-12.md](analysis/branches-2026-12.md): branch cleanup report: counts before, the prune plan, and the owner list, built from read-only git.

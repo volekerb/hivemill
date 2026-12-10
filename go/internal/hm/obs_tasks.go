@@ -35,6 +35,10 @@ type TaskRow struct {
 	Updated  string   `json:"updated,omitempty"` // the newest event
 	Href     string   `json:"-"`                 // the trace, keeping the page's filters
 	GoalHref string   `json:"-"`
+	// InvestigateHref is the task's investigate view: timeline, steps and evidence ("" for a task that never ran).
+	InvestigateHref string `json:"-"`
+	// HistoryHref is the task's long page (view=history): every attempt's prompts and actions, decisions, sessions.
+	HistoryHref string `json:"-"`
 }
 
 // taskState is one state of a task: its word, its chip and whether the task is still open.
@@ -184,6 +188,8 @@ func (s *obsServer) work(o *Obs, p *obsPage) *workData {
 		r := &d.rows[i]
 		if r.Key != "" {
 			r.Href = p.Q("/task", "k", r.Key)
+			r.InvestigateHref = p.InvestigateTaskQ(r.Key)
+			r.HistoryHref = p.Q("/task", "k", r.Key, "view", "history")
 		}
 		if r.Goal != "" {
 			r.GoalHref = p.Q("/goal", "g", r.Goal)
@@ -306,6 +312,8 @@ type TasksTable struct {
 	MoreN     int
 	Sort      string
 	Desc      bool
+	// Investigate: a row's task id opens its investigate view (/tasks?view=investigate).
+	Investigate bool
 }
 
 // Cols is the table's column count.
@@ -460,8 +468,13 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 			tp.Status = x.ID
 		}
 	}
+	view := ""
+	if p.InvestigateList() {
+		view = "investigate"
+		p.Title = "Investigate"
+	}
 	base := map[string]string{"status": tp.Status, "g": tp.Goal, "q": tp.Query, "sort": q.Get("sort"), "dir": q.Get("dir"),
-		"limit": q.Get("limit")}
+		"limit": q.Get("limit"), "view": view}
 	goals := map[string]bool{}
 	var scope []TaskRow // every filter but the status
 	needle := strings.ToLower(tp.Query)
@@ -506,15 +519,23 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 		}
 	}
 	tp.TasksTable = p.taskTable(shown, "/tasks", base, "tasks")
+	tp.Investigate = view != ""
 	for _, on := range []bool{p.PFilter != "", tp.Goal != "", p.F.Machine != "", p.F.Harness != "", p.RangeOn()} {
 		if on {
 			tp.FilterN++
 		}
 	}
 	tp.Filtered = tp.FilterN > 0 || tp.Status != "" || tp.Query != ""
-	tp.Clear = "/tasks"
+	clear := url.Values{} // every filter off; the theme and investigate mode stay
 	if p.Theme != "" {
-		tp.Clear += "?theme=" + p.Theme
+		clear.Set("theme", p.Theme)
+	}
+	if view != "" {
+		clear.Set("view", view)
+	}
+	tp.Clear = "/tasks"
+	if len(clear) > 0 {
+		tp.Clear += "?" + clear.Encode()
 	}
 	keep := func(kv ...string) []hiddenField {
 		var out []hiddenField
@@ -525,8 +546,8 @@ func (s *obsServer) tasksPage(o *Obs, p *obsPage, q url.Values) *TasksPage {
 		}
 		return out
 	}
-	tp.Search = keep("status", tp.Status, "g", tp.Goal, "sort", base["sort"], "dir", base["dir"], "project", p.PFilter,
+	tp.Search = keep("view", view, "status", tp.Status, "g", tp.Goal, "sort", base["sort"], "dir", base["dir"], "project", p.PFilter,
 		"machine", p.F.Machine, "harness", p.F.Harness, "theme", p.Theme, "from", p.Range.From, "to", p.Range.To, "days", p.PresetDays())
-	tp.Popover = keep("status", tp.Status, "q", tp.Query, "sort", base["sort"], "dir", base["dir"], "theme", p.Theme)
+	tp.Popover = keep("view", view, "status", tp.Status, "q", tp.Query, "sort", base["sort"], "dir", base["dir"], "theme", p.Theme)
 	return tp
 }

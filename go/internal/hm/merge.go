@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -94,6 +95,10 @@ func Decide(in MergeInput) MergeDecision {
 		// before a refresh: a refresh restarts CI and cancels the run in flight, so a PR behind a fast-moving main never
 		// finished CI (2026-11-26). Refresh once the current head is green, then CI runs once on the combined tree.
 		return MergeDecision{"hold", ciPending}
+	case in.Behind && !in.BehindOK && in.RedMain && !in.FixTask:
+		// a red main merges nothing, so a refresh now only spends a CI run and one of merge_refresh_max: every direct
+		// push to main refreshed all waiters again while main stayed red for 25 h (2026-12-09); hold as below instead
+		return redMainHold(in)
 	case in.Behind && !in.BehindOK:
 		return MergeDecision{"refresh", "the head does not contain the base branch; a merge of it is clean"}
 	case len(in.MissingChecks) > 0:
@@ -103,10 +108,7 @@ func Decide(in MergeInput) MergeDecision {
 	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved || in.Standing != 0)):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
-		if in.MainCI {
-			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
-		}
-		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
+		return redMainHold(in)
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
 	case in.MainRun == "red" && !in.FixTask:
@@ -427,9 +429,32 @@ func (r *Runner) Merge(run *Run) {
 	// and an answer resumes it through answerHeld, with its session, worktree and dispatch checks
 	conflict := d == (MergeDecision{"resume", conflictWhy}) && conflictOnly(limits) && conflictRounds(run) < conflictRoundsMax &&
 		run.HeldApproval == nil
+	// a red CI is the coder's to fix, not the owner's decision: when no other T3 limit stands in the way (none, or all
+	// approved), the task session gets the failing tail and the approval stays for the next head (T-2467)
+	redResume := false
+	if guarded && d == (MergeDecision{"resume", ciRed}) && len(limits) > 0 {
+		var others []Limit
+		for _, l := range limits {
+			if !isCILimit(l) {
+				others = append(others, l)
+			}
+		}
+		if len(others) == 0 {
+			redResume = true
+		} else if run.HeldApproval != nil && len(others) < len(limits) {
+			ok, _, err := r.limitsApproved(run, in.Head, others)
+			if err != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
+				if !strings.HasPrefix(prev, approvalWait) {
+					run.MergeHold = approvalWait + err.Error()
+					return
+				}
+			}
+			redResume = ok && err == nil
+		}
+	}
 	if guarded {
 		r.guardedEvent(run, in.Head, limits)
-		if len(limits) > 0 && !conflict {
+		if len(limits) > 0 && !conflict && !redResume {
 			var retry error
 			why := "the merge decision is " + d.Action + ": " + d.Why // an approval lets limits pass only on a merge
 			if mergeAllowed {
@@ -492,7 +517,7 @@ func (r *Runner) Merge(run *Run) {
 			r.resume(run, mergeMainKickoff(run.Base, ""))
 			return
 		}
-		if ha := run.HeldApproval; ha != nil { // an approved held run gets no coding session here: the owner decides again
+		if ha := run.HeldApproval; ha != nil && !redResume { // an approved held run gets no coding session here: the owner decides again
 			r.reholdApproved(run, in.Head, ha, "it needs a fix: "+d.Why)
 			return
 		}
@@ -500,6 +525,17 @@ func (r *Runner) Merge(run *Run) {
 			_, failed := run.LocalCI.verdict(in.Head)
 			r.redCI(run, failed)
 			return
+		}
+		if _, failed := ciRows(pr.Checks); redResume && len(failed) > 0 && !r.ciNone(run.Project) {
+			r.ciRed(run, failed) // the failed jobs, their log tails and the round cap
+			return
+		}
+		if redResume { // a red without a failed job row: the round cap of redCI applies all the same
+			run.CIRounds++
+			if run.CIRounds > cfgInt(r.Store, "ci_rounds_max") {
+				r.fail(run, fmt.Sprintf("CI red %d times", run.CIRounds))
+				return
+			}
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
@@ -543,10 +579,13 @@ func (r *Runner) Merge(run *Run) {
 		_ = r.Log.Emit("run.refreshed", run, Event{Data: map[string]any{"from": old, "head": run.Head, "pr": run.PRURL, "why": "approved held run"}})
 	case "merge":
 		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
-		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
+		// moving its base while those checks finish, including PRs that did not need a refresh themselves, unless
+		// the merge shares no file with the refreshing run (refreshbeside.go): then the refreshed head stays fresh.
 		if h := r.refreshHolder(run); h != "" {
-			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
-			return
+			if hold := r.besideRefresh(run, in, h); hold != "" {
+				run.MergeHold = hold
+				return
+			}
 		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"
@@ -588,6 +627,14 @@ func (r *Runner) holdDraft(run *Run, why string) {
 		r.fileHeldAsk(s, run, truncate(why, 1500))
 	}
 	r.ownerAlert("hivemill-draft-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), or(run.PRURL, "-")))
+}
+
+// redMainHold is the hold of a run that waits for main to turn green.
+func redMainHold(in MergeInput) MergeDecision {
+	if in.MainCI {
+		return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
+	}
+	return MergeDecision{"hold", "main is red; merges wait for a green push run"}
 }
 
 // mergeStageOf is the flow state a merge decision leaves the run in.
@@ -653,10 +700,41 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		return false, nil, "the T3 guard cannot read the diff: " + err.Error()
 	}
 	limits = Check(diff, st)
+	if st.CI == "red" && r.ciNone(run.Project) && run.LocalCI != nil {
+		for i, l := range limits {
+			if isCILimit(l) {
+				limits[i].Why = localGateWhy(run.LocalCI, in.Head)
+			}
+		}
+	}
 	if missing && !slices.ContainsFunc(limits, func(l Limit) bool { return l.Rule == "c" }) {
 		return false, nil, ""
 	}
 	return true, limits, ""
+}
+
+// ciLimitPrefix starts the why of limit e's red-CI limit (Check); the local gate's wording keeps it.
+const ciLimitPrefix = "CI is not all green"
+
+// isCILimit reports the red-CI part of limit e, which the task session fixes, as against a conflict.
+func isCILimit(l Limit) bool {
+	return l.Rule == "e" && (strings.HasPrefix(l.Why, ciLimitPrefix) || strings.HasPrefix(l.Why, localGateLimitPrefix))
+}
+
+const localGateLimitPrefix = "local gate_cmd exit "
+
+var failTestRe = regexp.MustCompile(`--- FAIL: (\S+)`)
+
+// localGateWhy names the local gate's red result for limit e: its exit code and the first failing test.
+func localGateWhy(c *LocalCI, head string) string {
+	if c == nil || c.Head != head {
+		return ciLimitPrefix + " (red)"
+	}
+	why := fmt.Sprintf("%s%d", localGateLimitPrefix, c.RC)
+	if m := failTestRe.FindStringSubmatch(c.Tail); m != nil {
+		why += ": " + truncate(m[1], 80)
+	}
+	return why
 }
 
 // guardedEvent records a T3 decision once per head and result, not again on each retry of a failed merge.
@@ -788,7 +866,7 @@ func (r *Runner) limitsApproved(run *Run, head string, limits []Limit) (ok bool,
 
 // reaskApproval retires the approval a held run carried, when the run is held again, and files a fresh question for
 // head: an answered question would otherwise keep the hold out of the owner's inbox.
-func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
+func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval, why string) bool {
 	if ha == nil || run.State != Held {
 		return false
 	}
@@ -800,7 +878,7 @@ func (r *Runner) reaskApproval(run *Run, head string, ha *HeldApproval) bool {
 	if err != nil || a.Status != "answered" || a.Ref != ha.ref(run) {
 		return false
 	}
-	r.reaskDrifted(s, run, head, []Ask{*a})
+	r.reaskDrifted(s, run, head, []Ask{*a}, why)
 	return true
 }
 
@@ -838,7 +916,7 @@ func (r *Runner) afterApproval(run *Run, head string, ha *HeldApproval, why stri
 	}
 	r.printf("%s: the approved held run is held again (%s), asking again\n", run.Task, why)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-reasked", "held again after the owner's approval: "+why)
-	if r.reaskApproval(run, head, ha) {
+	if r.reaskApproval(run, head, ha, why) {
 		r.noteReask(run, why, approvable)
 	}
 	if alert {
@@ -1021,12 +1099,14 @@ func (r *Runner) approveHeld(run *Run, head string) {
 		_ = r.Log.Emit("run.approved", run, Event{Data: data})
 		return
 	}
-	r.reaskDrifted(s, run, head, drifted)
+	r.reaskDrifted(s, run, head, drifted, "")
 }
 
 // mainMergeOnly reports whether head differs from the approved head only by merges of origin/<base>: every commit on
 // the first-parent path from approved to head is a two-parent merge whose other parent is on origin/<base>, and the
-// PR's own diff against its merge base is byte-identical at both heads. A git failure is an error, which the caller logs;
+// either every one of those merges is git's own clean merge of its two parents (replayed with merge-tree, so no
+// merge commit holds a hand-made change) or the PR's own diff against its merge base is byte-identical at both
+// heads. A git failure is an error, which the caller logs;
 // it does not carry the approval but asks the owner again.
 func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	// an unset base is main, as the held question names it (fileHeldAsk)
@@ -1064,8 +1144,10 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 		return false, fmt.Errorf("git rev-list: %s", firstLine(errs))
 	}
 	next := head
+	var merges [][]string
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Fields(l)
+		merges = append(merges, f)
 		if len(f) != 3 || f[0] != next { // a commit with one parent is the PR's own; an octopus is not a plain merge
 			return false, nil
 		}
@@ -1076,6 +1158,14 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	}
 	if next != approved {
 		return false, nil
+	}
+	// every merge is git's own clean merge of its parents: its tree is what merge-tree writes for them, so no merge
+	// commit holds a change of its own, and the approved changes reach head only through git's merge. This carries a
+	// refresh whose main changes sit next to the PR's (a CHANGELOG entry, a file both touch), which the byte compare
+	// below cannot: there main's blob ids and lines show inside the PR's own diff (2026-12-10, T-2407: four
+	// approvals lost to refreshes). A merge git cannot replay cleanly, or a failed replay, falls to the byte compare.
+	if mergesReplay(g, wt, merges) {
+		return true, nil
 	}
 	tmp, err := os.MkdirTemp("", "hm-carry-")
 	if err != nil {
@@ -1106,6 +1196,19 @@ func (r *Runner) mainMergeOnly(run *Run, approved, head string) (bool, error) {
 	return before == after, nil
 }
 
+// mergesReplay reports whether each merge (its sha, first and second parent) has exactly the tree git's clean merge of
+// those parents writes. Any exit other than 0 (a conflict, an old git without --write-tree) or another tree is a no.
+func mergesReplay(g func(string, ...string) (int, string, string), wt string, merges [][]string) bool {
+	for _, m := range merges {
+		rc, tree, _ := g(wt, "merge-tree", "--write-tree", "--no-messages", m[1], m[2])
+		rc2, want, _ := g(wt, "rev-parse", m[0]+"^{tree}")
+		if rc != 0 || rc2 != 0 || firstLine(tree) == "" || firstLine(tree) != firstLine(want) {
+			return false
+		}
+	}
+	return len(merges) > 0
+}
+
 // sameHold: the question the owner answered names the run's current hold word for word, as fileHeldAsk wrote it: the
 // same T3 limits, or the same judge reasons (a judge that words its HOLD otherwise is asked again; the planner may answer
 // a judge HOLD, so that does not reach the owner). A hold the question shows cut asks again.
@@ -1120,7 +1223,8 @@ func sameHold(a Ask, hold, prURL string) bool {
 // reaskDrifted retires approvals given for another judged head and files a fresh question for this one, so the hold
 // is in the owner's inbox again instead of waiting on a question that is answered already. A retired answer keeps its
 // text, author and time; only its ref changes, which frees the hold's ref (AddAsk dedups on it in every status).
-func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask) {
+// why is the callers' real reason; the "another judged head" text applies only where the approved head differs.
+func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask, why string) {
 	retired := false
 	for _, a := range drifted {
 		res, err := s.db.Exec(`UPDATE hm_asks SET ref='superseded:' || id || ':' || ref WHERE id=? AND ref=? AND status='answered'`, a.ID, a.Ref)
@@ -1132,8 +1236,17 @@ func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask) {
 			continue
 		}
 		retired = true
+		reason := truncate(why, 200)
+		if a.ApprovedHead != head { // the heads differ: that is the reason, the caller's text follows it
+			reason = "the approval was given for another judged head"
+			if why != "" {
+				reason += " (" + truncate(why, 200) + ")"
+			}
+		} else if reason == "" {
+			reason = "the approval no longer stands for this hold"
+		}
 		_ = r.Log.Emit("ask.superseded", run, Event{Data: map[string]any{"id": a.ID, "approved_head": a.ApprovedHead, "head": head,
-			"why": "the approval was given for another judged head"}})
+			"why": reason}})
 	}
 	if retired {
 		r.fileHeldAsk(s, run, run.MergeHold)
@@ -1390,15 +1503,10 @@ func (r *Runner) GoalCheck(run *Run) {
 	if err != nil || open > 0 {
 		return
 	}
-	var checks []Criterion
-	for _, c := range Criteria(crit) {
-		if c.Kind == "cmd" {
-			checks = append(checks, c)
-		}
-	}
+	checks, manual := goalProofs(Criteria(crit))
 	if len(checks) == 0 {
-		run.GoalCheck = "skipped: the goal defines no cmd: check"
-		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria"}})
+		run.GoalCheck = "skipped: the goal defines no runnable cmd: check"
+		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no runnable cmd: check in the goal's success criteria", "manual": manual}})
 		return
 	}
 	here := *run // merged main is checked here, for a clone-mode run too
@@ -1415,7 +1523,44 @@ func (r *Runner) GoalCheck(run *Run) {
 		ok = ok && x.OK != nil && *x.OK
 	}
 	run.GoalCheck = map[bool]string{true: "pass", false: "fail"}[ok]
-	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res}})
+	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res, "manual": manual}})
+}
+
+// runnableProof: the text parses as shell and its first word is a command, a builtin, a path or an assignment, so
+// prose such as "verify the page loads" is not run.
+func runnableProof(proof string) bool {
+	if exec.Command("bash", "-n", "-c", proof).Run() != nil {
+		return false
+	}
+	f := strings.Fields(proof)
+	if len(f) == 0 {
+		return false
+	}
+	w := f[0]
+	if !bareWordRe.MatchString(w) || assignRe.MatchString(w) {
+		return true // a path, a quote, a subshell, a variable or an assignment: no word of prose
+	}
+	for _, a := range f[1:] {
+		if strings.HasPrefix(a, "-") || strings.ContainsAny(a, "/=|&;<>$\"'`") {
+			return true // an option, a path or shell syntax: prose has none, and the tool may sit on the checkout's PATH
+		}
+	}
+	return slices.Contains(shellWords, w) || exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
+}
+
+var bareWordRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
+
+// goalProofs splits a goal's criteria into the command proofs a goal check runs and the ids of the others, which are
+// manual: prose, and a cmd: marker whose text is no shell command (it fails bash -n) never runs.
+func goalProofs(crit []Criterion) (cmds []Criterion, manual []int) {
+	for _, c := range crit {
+		if c.Kind == "cmd" && strings.TrimSpace(c.Proof) != "" && runnableProof(c.Proof) {
+			cmds = append(cmds, c)
+		} else {
+			manual = append(manual, c.ID)
+		}
+	}
+	return cmds, manual
 }
 
 // RevertCheck (auto_revert=on): a runner merge that is the head of a failed main push run, and the newest runner merge

@@ -334,6 +334,21 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 			}
 			f.gateRC = rc
 			f.r.gated(f.run)
+			if rc == 75 { // the first exit 75 runs once more at the same head; the second is the result
+				if f.run.State == Held || f.run.LocalCI != nil {
+					t.Fatalf("held on the first exit 75: %+v", f.run)
+				}
+				for i := 0; i < 4 && f.run.State != Held; i++ { // the passes that start and adopt the second run
+					f.r.sweepLocalCI()
+					if stored, err := f.s.Run(f.run.Task); err == nil && stored != nil {
+						f.run = stored // the sweep recorded the second result on the stored run
+					}
+					f.r.gated(f.run)
+				}
+				if n := strings.Count(strings.Join(f.gateAt, ","), f.run.Head); n != 2 {
+					t.Fatalf("gate runs at the head: %d (%v)", n, f.gateAt)
+				}
+			}
 			if f.run.State != Held || f.run.CIRounds != 0 || f.run.LocalCI.Blocked == "" || len(f.run.Judges) != 0 || merged(f.gh) {
 				t.Fatalf("infrastructure reached coder/judge/merge: %+v", f.run)
 			}
@@ -345,6 +360,12 @@ func TestGateInfrastructureAndBaselineDoNotResumeCoder(t *testing.T) {
 // then gate retry once) in its hold reason and its filed question, and names the failing tests.
 func TestBaselineHoldTextNamesWayOut(t *testing.T) {
 	f := newLocalCIFake(t, "none", "gate")
+	// This public-log case must not depend on SCRUB_TERMS_FILE in the developer shell.
+	publicTerms := filepath.Join(t.TempDir(), "public-terms.txt")
+	if err := os.WriteFile(publicTerms, []byte("zz-flagged-term\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.factoryCfg(t, "scrub_terms_file", publicTerms)
 	if err := f.s.PutRun(f.run); err != nil {
 		t.Fatal(err)
 	}

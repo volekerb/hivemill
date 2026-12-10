@@ -49,6 +49,11 @@ func TestBossResumeNeedsOwnerWords(t *testing.T) {
 	if code, _, _ := c.run("", "config", "max_seven_day_pct", "99"); code != 3 {
 		t.Fatalf("boss set the usage halt without the owner's words: %d", code)
 	}
+	for _, k := range []string{"budget_auto_week_usd", "budget_auto_extend_pct", "budget_auto_ceiling_usd"} {
+		if code, _, _ := c.run("", "config", k, "100"); code != 3 {
+			t.Fatalf("boss set %s without the owner's words: %d", k, code)
+		}
+	}
 	if code, _, _ := c.run("", "config", "max_concurrent", "3"); code != 0 {
 		t.Fatalf("boss could not set a queue knob: %d", code)
 	}
@@ -223,6 +228,25 @@ func TestBossGateRetryNeedsOwnerWords(t *testing.T) {
 	}
 	if s := take(); s != "held" {
 		t.Fatalf("a refused retry changed the run: %s", s)
+	}
+}
+
+// TestBossGateRetryOwnReason: the boss retries a held gate on its own with --reason, once per head; the planner may not.
+func TestBossGateRetryOwnReason(t *testing.T) {
+	c, _, _, take := gateRetryFixture(t)
+	t.Setenv("FACTORY_AGENT", "planner")
+	if code, _, _ := c.run("", "gate", "retry", "T-0001", "--reason", "runner out of disk"); code == 0 {
+		t.Fatal("the planner retried a gate")
+	}
+	t.Setenv("FACTORY_AGENT", "boss")
+	if code, _, errs := c.run("", "gate", "retry", "T-0001", "--reason", "runner out of disk"); code != 0 {
+		t.Fatalf("boss gate retry with --reason: %d %s", code, errs)
+	}
+	if s := take(); s != "gated" {
+		t.Fatalf("the gate was not retried: %s", s)
+	}
+	if code, _, errs := c.run("", "gate", "retry", "T-0001", "--reason=again"); code != 3 || !strings.Contains(errs, "already retried") {
+		t.Fatalf("second boss retry of one head: %d %s", code, errs)
 	}
 }
 

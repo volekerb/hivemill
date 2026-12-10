@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS hm_task_budget (task TEXT PRIMARY KEY, usd REAL NOT N
 CREATE TABLE IF NOT EXISTS hm_boss_work (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL, opened TEXT NOT NULL,
   wake TEXT NOT NULL DEFAULT '', delivered TEXT, attempts INTEGER NOT NULL DEFAULT 0, acked TEXT, closed TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS hm_boss_work_open ON hm_boss_work(ref) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS hm_boss_gate_retry (task TEXT NOT NULL, head TEXT NOT NULL, reason TEXT NOT NULL,
+  recorded TEXT NOT NULL, PRIMARY KEY(task,head));
 `
 
 // sqliteTestPragmas are extra pragmas for every connection OpenSQLite and CreateSQLite open. Production leaves it

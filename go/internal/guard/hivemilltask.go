@@ -3,6 +3,7 @@ package guard
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -15,9 +16,11 @@ var taskHivemillForms = []struct {
 	sub     []string
 	noArgs  bool
 	needArg bool
-	offFlag string // a flag of this name (any dash count, with or without =value) writes or alerts: refused
+	exact   []string // when set, the words after sub must be exactly these
+	offFlag string   // a flag of this name (any dash count, with or without =value) writes or alerts: refused
 }{
 	{sub: []string{"pr", "create"}},
+	{sub: []string{"pr", "body"}, exact: []string{"--body", "-"}}, // T-2436: replaces the body of the session's own open PR; names no PR and no other field
 	{sub: []string{"pr", "ready"}, noArgs: true},
 	{sub: []string{"report"}},
 	{sub: []string{"waste"}, offFlag: "alert"},
@@ -27,6 +30,7 @@ var taskHivemillForms = []struct {
 	{sub: []string{"task", "show"}, needArg: true},
 	{sub: []string{"goal", "show"}, needArg: true},
 	{sub: []string{"goal", "tokens"}, needArg: true},
+	{sub: []string{"branches", "audit"}},
 }
 
 // taskHivemillAllowed reports whether rest (the words after `hivemill`) is one of the task session's forms.
@@ -46,6 +50,9 @@ func taskHivemillAllowed(rest []string) bool {
 			continue
 		}
 		extra := rest[len(f.sub):]
+		if f.exact != nil && !slices.Equal(extra, f.exact) {
+			return false
+		}
 		if (f.noArgs && len(extra) > 0) || (f.needArg && len(extra) == 0) {
 			return false
 		}
@@ -74,7 +81,7 @@ func isHivemillName(name string) bool {
 
 // hivemillCommands are the top-level subcommands of go/cmd/hivemill/main.go. Inside a wrapper's arguments a
 // hivemill word is judged only when one of them follows it: `grep -rn hivemill docs` is a search.
-var hivemillCommands = set("affected", "ask", "backup", "boss", "brief", "check", "clean", "config", "console",
+var hivemillCommands = set("affected", "ask", "backup", "boss", "branches", "brief", "check", "clean", "config", "console",
 	"daemon", "digest", "drain", "eval", "gate", "goal", "guard", "health", "herdr", "inbox", "init", "judge",
 	"launchd", "lesson", "local", "machine", "merge", "obs", "otel", "planner", "pr", "project", "proofs",
 	"redmain", "release", "release-run", "report", "restore", "resume", "run", "spend", "standby", "task",
@@ -119,9 +126,9 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 		a.noCoordinator(assigns) {
 		return nil
 	}
-	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, " +
-		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show " +
-		"and goal tokens (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
+	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, `hivemill pr body`, " +
+		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show, " +
+		"goal tokens and branches audit (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
 		"test a hivemill change with go test; ask your lead for anything else")
 }
 

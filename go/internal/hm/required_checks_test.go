@@ -439,7 +439,12 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 	}
 }
 
-func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
+func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) { missingRequiredResume(t, false) }
+
+func TestResumeForGateNamesGateRerunWording(t *testing.T) { missingRequiredResume(t, true) }
+
+func missingRequiredResume(t *testing.T, wording bool) {
+	t.Helper()
 	f := gatedOn(t, Merging)
 	f.run.Agent = "claude-task-t-0001"
 	var prompt string
@@ -459,7 +464,67 @@ func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
 			t.Errorf("resume prompt omits gate handoff requirement %q", want)
 		}
 	}
+	if wording && !strings.Contains(prompt, "the gate runs criterion N on this head") {
+		t.Errorf("resume prompt omits the safe wording: %q", prompt)
+	}
 	if len(f.merges) != 0 || f.run.State != Working || f.run.LastGate != nil || f.run.JudgeHead != "" {
 		t.Fatalf("missing evidence did not return to a fresh gate: state=%s merges=%v gate=%+v judge=%s", f.run.State, f.merges, f.run.LastGate, f.run.JudgeHead)
+	}
+}
+
+// A configured build-slot wrapper prefixes every required check, and the recorded exit is the inner command's exit.
+func TestGateRequiredChecksUseBuildSlotWrapper(t *testing.T) {
+	r, s := testRunner(t, "claude-task-t-0001")
+	r.Tools.Sh = RealTools(r.Env).Sh
+	wt, git, _ := requiredRepo(t, r, nil)
+	run := requiredRun(wt)
+	head := git("rev-parse", "HEAD")
+
+	dir := t.TempDir()
+	trace := filepath.Join(dir, "trace")
+	wrapper := filepath.Join(dir, "slot")
+	script := "#!/bin/sh\necho \"slot $*\" >> " + trace + "\nexec \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// no wrapper configured: checks run as before
+	runs := r.runRequiredChecks(r.at(run), run, []string{"true"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
+	if runs[0].OK == nil || !*runs[0].OK {
+		t.Fatalf("no wrapper: %+v", runs)
+	}
+	if _, err := os.Stat(trace); err == nil {
+		t.Fatal("the wrapper ran though none is configured")
+	}
+
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO hm_config(key,value) VALUES('build_slot_wrapper',?)`, wrapper); err != nil {
+		t.Fatal(err)
+	}
+	runs = r.runRequiredChecks(r.at(run), run, []string{"true", "exit 3"}, head, t.TempDir(), time.Now().Add(time.Hour), true, nil)
+	b, _ := os.ReadFile(trace)
+	if strings.Count(string(b), "slot bash -o pipefail -c") != 2 {
+		t.Errorf("each check runs through the wrapper: %q", b)
+	}
+	if runs[0].OK == nil || !*runs[0].OK || runs[0].RC != 0 {
+		t.Errorf("a passing inner command: %+v", runs[0])
+	}
+	if runs[1].OK == nil || *runs[1].OK || runs[1].RC != 3 {
+		t.Errorf("a failing inner command records its own nonzero exit: %+v", runs[1])
+	}
+}
+
+func TestBuildSlotWrapperConfigKeyIsSettable(t *testing.T) {
+	if _, ok := Defaults["build_slot_wrapper"]; !ok {
+		t.Fatal("build_slot_wrapper is not a known config key")
+	}
+}
+
+// build_slot_wrapper names a command every required check runs through, so only the owner sets it.
+func TestBuildSlotWrapperIsOwnerReserved(t *testing.T) {
+	if !BossConfigReserved("build_slot_wrapper") {
+		t.Fatal("the boss without owner words must be refused build_slot_wrapper")
+	}
+	if !consoleReserved("build_slot_wrapper") || !consoleSecret("build_slot_wrapper") {
+		t.Fatal("the console must refuse build_slot_wrapper and never show its value")
 	}
 }

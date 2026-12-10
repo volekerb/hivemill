@@ -235,6 +235,33 @@ func (r *Runner) ReviewRan(run *Run) bool {
 	return false
 }
 
+// reviewedBefore reports whether an earlier round of run had a decided gate on head whose /code-review ran in that
+// round and whose findings.json was valid: the last gate.json the factory itself wrote in that round's log directory. A
+// carried review is not carried again.
+func (r *Runner) reviewedBefore(run *Run, head string) bool {
+	if !commitRe.MatchString(head) {
+		return false
+	}
+	for round := run.Round - 1; round >= 0; round-- {
+		b, err := os.ReadFile(filepath.Join(r.logDir(&Run{Task: run.Task, Round: round}), "gate.json"))
+		if err != nil {
+			continue
+		}
+		var g GateRecord
+		if json.Unmarshal(b, &g) != nil || g.Head != head || g.Undecided || g.Checks["review"] != "/code-review ran in this round" {
+			continue
+		}
+		passed := true
+		for _, p := range g.Problems {
+			passed = passed && !strings.HasPrefix(p, "review:") && !strings.HasPrefix(p, "findings:")
+		}
+		if passed {
+			return true
+		}
+	}
+	return false
+}
+
 // remoteReviewRan is ReviewRan's look at the Claude Code records of one session on a clone-mode machine.
 func (r *Runner) remoteReviewRan(machine, sid string, since time.Time) bool {
 	rc, _, _ := r.rsh(machine, "", 60*time.Second, fmt.Sprintf(`sid=%s; since=%d
@@ -741,7 +768,7 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	if pr != nil {
 		dropped := rec.TestsBase >= 0 && rec.TestsHead >= 0 && rec.TestsHead < rec.TestsBase
 		if probs := BodyProblems(pr.Body, dropped); len(probs) > 0 {
-			add("body", false, strings.Join(probs, "; "))
+			add("body", false, bodyBlock(probs))
 		} else {
 			rec.Checks["body"] = "follows docs/pr-descriptions.md"
 		}
@@ -830,14 +857,19 @@ func (r *Runner) Gate(run *Run) *GateRecord {
 	for _, p := range probs {
 		add("findings", false, p)
 	}
-	if len(probs) == 0 && fhead != rec.Head && !onlyBaseMerges(at, wt, base, fhead, rec.Head) {
+	sameCode := len(probs) == 0 && (fhead == rec.Head || onlyBaseMerges(at, wt, base, fhead, rec.Head))
+	if len(probs) == 0 && !sameCode {
 		add("review", false, fmt.Sprintf("findings.json is for head %.9s, not HEAD %.9s: run /code-review on the current head and rewrite "+
 			"the file with \"head\": the output of `git rev-parse HEAD`", fhead, rec.Head))
 	}
-	if !r.ReviewRan(run) {
-		add("review", false, "no /code-review ran in this round: run /code-review, fix the findings, commit, then write .hivemill/findings.json")
-	} else {
+	switch {
+	case r.ReviewRan(run):
 		rec.Checks["review"] = "/code-review ran in this round"
+	case sameCode && r.reviewedBefore(run, fhead):
+		// a round that changed only the PR body, or only merged main cleanly, has no new code to review
+		rec.Checks["review"] = fmt.Sprintf("review carried from %.12s: no code change since", fhead)
+	default:
+		add("review", false, "no /code-review ran in this round: run /code-review, fix the findings, commit, then write .hivemill/findings.json")
 	}
 	b, err := at.read(filepath.Join(wt, ".hivemill", "evidence.json"))
 	ev := parseEvidence(b, err, crit)
@@ -997,7 +1029,7 @@ func (r *Runner) rescueOpenPR(run *Run, why string, ran ...*GateRecord) bool {
 		return false
 	}
 	// a PR that admits a required check was not run is held for the planner, never taken to the judge
-	if held := r.notRunWhy(run, pr, ""); held != "" {
+	if held := r.notRunWhy(run, nil, pr, ""); held != "" {
 		r.gateHold(run, held)
 		return true
 	}
@@ -1238,7 +1270,10 @@ func (r *Runner) gateHoldAt(run *Run, limit int) int {
 
 // gateHold holds a run at gate_hold_blocks for the boss. The hook runs inside the task session that hold would close,
 // so the held state is saved before the sessions are ended and closed.
-func (r *Runner) gateHold(run *Run, why string) {
+func (r *Runner) gateHold(run *Run, why string) { r.gateHoldKeep(run, why, false) }
+
+// gateHoldKeep is gateHold that keeps run.JudgeHead when keepJudge: the held head still has its judge MERGE.
+func (r *Runner) gateHoldKeep(run *Run, why string, keepJudge bool) {
 	// checkHeld follows the PR: the branch's open one. A stored PR of an earlier round or attempt may be merged or
 	// closed, and checkHeld would finish or fail the run on it, so it is dropped even when the list cannot be read.
 	rc, out, _ := r.listOpenPR(run.Repo, run.Branch)
@@ -1249,7 +1284,9 @@ func (r *Runner) gateHold(run *Run, why string) {
 	}
 	// No head of this round passed the gate: an earlier judged head is not the boss's to approve (the console then says
 	// to merge or close the PR by hand), and a new round judges its own head.
-	run.JudgeHead = ""
+	if !keepJudge {
+		run.JudgeHead = ""
+	}
 	agent, judges := run.Agent, run.Judges
 	run.Agent, run.Judges = "", nil // hold closes no session here: closeSessions does, and logs it
 	r.hold(run, why)
@@ -1259,7 +1296,7 @@ func (r *Runner) gateHold(run *Run, why string) {
 		return
 	}
 	if s, err := r.sq(); err == nil {
-		r.gateHeldAsk(s, run, why)
+		r.gateHeldAsk(s, run, why, keepJudge)
 	}
 	r.ownerAlert("hivemill-gate-hold", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, why, or(run.PRURL, "-")))
 	r.endSessions(run)
@@ -1268,7 +1305,7 @@ func (r *Runner) gateHold(run *Run, why string) {
 
 // gateHeldAsk files the boss question of a gate hold. No head passed the gate, so there is nothing to approve: the
 // question asks for a merge or close by hand, or for what to change.
-func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
+func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string, keptJudge ...bool) {
 	if err := s.retireOldHoldQuestion(heldRef(x), x.Dispatched); err != nil {
 		r.printf("%s: cannot retire old hold question: %v\n", x.Task, err)
 		return
@@ -1277,7 +1314,11 @@ func (r *Runner) gateHeldAsk(s *SQLite, x *Run, why string) {
 	if x.PRURL == "" {
 		pr = "It has no open PR. Answer with what to change"
 	}
-	q := fmt.Sprintf("%s is held for you: %s. %s. No head of this round passed the gate, so there is no judged head to approve.", x.Task, why, pr)
+	tail := "No head of this round passed the gate, so there is no judged head to approve."
+	if len(keptJudge) > 0 && keptJudge[0] {
+		tail = "The judge's MERGE verdict of the run's head stands; the hold is about the worker's report."
+	}
+	q := fmt.Sprintf("%s is held for you: %s. %s. %s", x.Task, why, pr, tail)
 	id, created, err := s.AddAsk(Ask{Ref: heldRef(x), Project: x.Project, Goal: x.Goal, Task: x.Task, Question: q, AskedBy: "runner"})
 	switch {
 	case err != nil:

@@ -77,7 +77,7 @@ var consoleSecretWords = []string{"_cmd", "secret", "token", "password", "key", 
 	"file", "dir", "email", "listen", "machines", "upstream"}
 
 // consoleSecretKeys are keys whose value is never shown although no word above matches: a list of addresses.
-var consoleSecretKeys = map[string]bool{"obs_peers": true}
+var consoleSecretKeys = map[string]bool{"obs_peers": true, "build_slot_wrapper": true}
 
 // consoleSecret reports whether a key's value must never be rendered or logged.
 func consoleSecret(k string) bool {

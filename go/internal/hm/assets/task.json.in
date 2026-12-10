@@ -106,6 +106,7 @@
     "allow": [
       "Bash(factory:*)",
       "Bash(hivemill pr create *)",
+      "Bash(hivemill pr body *)",
       "Bash(hivemill pr ready)",
       "Bash(hivemill report)",
       "Bash(hivemill report *)",
@@ -120,6 +121,8 @@
       "Bash(hivemill task show *)",
       "Bash(hivemill goal show *)",
       "Bash(hivemill goal tokens *)",
+      "Bash(hivemill branches audit)",
+      "Bash(hivemill branches audit *)",
       "Bash(gh pr view:*)",
       "Bash(gh pr diff:*)",
       "Bash(gh pr checks:*)",

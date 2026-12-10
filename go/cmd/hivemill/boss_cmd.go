@@ -48,11 +48,12 @@ func cmdBossGuard(stdin io.Reader, stderr io.Writer) int {
 }
 
 // cmdBrief is `hivemill brief [--since-cursor]`: the factory at a glance, or (with --since-cursor) only what changed
-// since the last cursor read, which moves the cursor (the boss hook reads it the same way).
+// since the last cursor read, which moves the cursor (the boss hook reads it the same way). The whole brief prints every
+// line: it is where the capped hook text sends the reader for the lines it cut ("+N more").
 func cmdBrief(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
-		fmt.Fprintln(stdout, hm.BriefText(r.Brief(time.Now())))
+		fmt.Fprintln(stdout, strings.Join(r.Brief(time.Now()), "\n"))
 	case len(args) == 1 && args[0] == "--since-cursor":
 		fmt.Fprintln(stdout, r.BriefDelta(time.Now()))
 	default:
@@ -127,12 +128,12 @@ func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 // stays the owner's), task_budget_usd or a task budget up to boss_budget_max_usd with --reason, an amendment of
 // manual: criteria with --reason (hm.BossAmendAcceptance refuses any other change) and an addition of required checks
 // with --reason (hm.SetProjectChecks refuses a removal or a replacement), and a gate retry with --reason (hm.RetryGate
-// allows only a held gate infrastructure or baseline failure, once per head).
+// allows only a held gate infrastructure or baseline failure on a green main, once per head).
 func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 	switch {
 	case args[0] == "gate" && len(args) > 1 && args[1] == "retry":
 		if r.BossReason == "" {
-			return "or, as the boss's own decision, give --reason 'WHY' (only a held gate infrastructure or baseline failure, once per head)", false
+			return "or, as the boss's own decision, give --reason 'WHY' (only a held gate infrastructure or baseline failure while main is green, once per head)", false
 		}
 		return "", true
 	case args[0] == "task" && len(args) > 1 && args[1] == "update":

@@ -27,6 +27,13 @@ local validation, not a bypass. `gate_cmd` supplies the project's trusted gate;
 `pr_gate_cmd`, when set, overrides it for PR heads. Main still uses `gate_cmd`.
 Install the gate outside the PR checkout so the PR cannot replace its own gate.
 
+PR and main jobs run on a `session_machines` machine that shares this machine's
+files (not clone mode, and it sees the project clone at the same path): the run's
+own machine when it has a free slot, else the shared machine with the most free
+slots, else this machine. Slots are counted per machine. An unreachable shared
+machine sends the job here; a job lost on a shared machine is queued again on
+another machine.
+
 `local_ci_jobs` defaults to one job per machine. A positive integer fixes that
 limit; `auto` sizes it from CPUs and available memory, using
 `local_ci_job_cpus` (default 2), `local_ci_job_mem_gb` (default 4), and
@@ -40,6 +47,14 @@ jobs and avoids starting more on a machine that could not be contacted. It also
 allows at most one main job per project at a time. These limits belong to this
 runner's job records.
 Do not add another slot-waiting shell loop around `ci/local_go_gate.sh`.
+
+A gate exit 75 (gate infrastructure failure) is retried once per head on another
+machine before the run is held: a job that failed on a clone-mode machine runs
+again here, from the run's mirror, and the runner emits `ci_gate.infra_retry`
+with `from` and `to`. A second exit 75 at that head, or a run whose code is on
+no other machine (a shared-home run), is held as before, with a reason naming
+each attempt. A run held only for this does not count toward `max_waiting`.
+Exit 76 (baseline failure) is held without a retry.
 
 Task sessions run targeted checks and leave the full
 gate and CI watching to the runner. See [tests-and-ci.md](tests-and-ci.md).

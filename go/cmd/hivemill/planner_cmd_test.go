@@ -156,14 +156,45 @@ func TestDigestAndLaunchdDigest(t *testing.T) {
 
 // Acknowledgement, wake, drain, config and ask answer are the planner lifecycle commands delegated to the planner.
 func TestPlannerAcknowledgementPermission(t *testing.T) {
-	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}} {
+	for _, args := range [][]string{{"planner", "done", "1"}, {"planner", "done", "1", "--note", "handled"}, {"run", "status", "T-0001"}, {"planner", "wake"}, {"ask", "answer", "1", "approved"}, {"config", "planner_queue_min", "4"}, {"config", "max_concurrent"}, {"drain"}, {"branches", "audit"}} {
 		if !plannerMay(args) {
 			t.Errorf("refused %v", args)
 		}
 	}
-	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"config", "alert_cmd"}, {"config", "alert_cmd", "x"}, {"config", "frozen_repos", ""}, {"config", "max_five_hour_pct", "100"}, {"merge", "T-0001"}} {
+	for _, args := range [][]string{{"planner"}, {"planner", "start"}, {"planner", "stop"}, {"config", "alert_cmd"}, {"config", "alert_cmd", "x"}, {"config", "frozen_repos", ""}, {"config", "max_five_hour_pct", "100"}, {"merge", "T-0001"}, {"branches"}, {"branches", "prune"}} {
 		if plannerMay(args) {
 			t.Errorf("allowed %v", args)
 		}
+	}
+}
+
+func askListSetup(t *testing.T) cli {
+	c, _ := standalone(t)
+	c.ok("ask", "add", "First question text?")
+	c.ok("ask", "add", "Second question text?")
+	c.ok("ask", "add", "Third question text?")
+	c.ok("ask", "answer", "2", "the full answer text, long enough to matter")
+	return c
+}
+
+func TestAskListByNumber(t *testing.T) {
+	c := askListSetup(t)
+	out := c.ok("ask", "list", "2", "3")
+	if strings.Contains(out, "First question") || !strings.Contains(out, "Second question text?") || !strings.Contains(out, "the full answer text, long enough to matter") || !strings.Contains(out, "Third question text?") {
+		t.Errorf("ask list 2 3:\n%s", out)
+	}
+	if out := c.ok("ask", "list", "--all", "2"); strings.Contains(out, "Third") || !strings.Contains(out, "full answer text") {
+		t.Errorf("ask list --all 2:\n%s", out)
+	}
+	if out := c.ok("ask", "list"); strings.Contains(out, "Second") || !strings.Contains(out, "First") || !strings.Contains(out, "Third") {
+		t.Errorf("ask list unchanged:\n%s", out)
+	}
+}
+
+func TestAskListUnknownNumber(t *testing.T) {
+	c := askListSetup(t)
+	code, out, errs := c.run("", "ask", "list", "1", "99")
+	if code == 0 || !strings.Contains(errs, "#99") || !strings.Contains(out, "First question text?") {
+		t.Errorf("exit %d out %q err %q", code, out, errs)
 	}
 }

@@ -93,7 +93,7 @@ func TestBossReserveOwnDecision(t *testing.T) {
 
 func TestBossAmendManualCriterion(t *testing.T) {
 	c, db, decisions, last := bossDecisionCLI(t)
-	const before = "1. passes - cmd:true => exit 0\n2. the screen reader reads the label - manual: a VoiceOver capture in the PR"
+	const before = "1. passes - cmd:true => exit 0\n2. the screen reader reads the label - manual: a VoiceOver check of the label in the PR"
 	const after = "1. passes - cmd:true => exit 0\n2. the screen reader reads the label - manual: a runtime accessibility check of the label in the PR"
 	acceptance := func() string {
 		var a string
@@ -139,7 +139,7 @@ func TestBossAmendManualCriterion(t *testing.T) {
 	if decisions() != 1 || last() != "boss amended manual criterion 2 of T-0001 to accept equivalent evidence: a headless session cannot record VoiceOver" {
 		t.Fatalf("decisions %d, %q", decisions(), last())
 	}
-	if ev := decisionEvent(t); !strings.Contains(ev, `"old":"the screen reader reads the label - manual: a VoiceOver capture in the PR"`) ||
+	if ev := decisionEvent(t); !strings.Contains(ev, `"old":"the screen reader reads the label - manual: a VoiceOver check of the label in the PR"`) ||
 		!strings.Contains(ev, `"new":"the screen reader reads the label - manual: a runtime accessibility check of the label in the PR"`) ||
 		!strings.Contains(ev, `"reason":"a headless session cannot record VoiceOver"`) {
 		t.Fatalf("boss.decision event %s", ev)

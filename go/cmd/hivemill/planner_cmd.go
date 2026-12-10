@@ -24,7 +24,7 @@ func plannerMay(args []string) bool {
 		sub = args[1]
 	}
 	switch args[0] {
-	case "goal", "task", "report", "health":
+	case "goal", "task", "report", "health", "update":
 		return true
 	case "lesson":
 		return sub == "list" || sub == "show"
@@ -38,6 +38,8 @@ func plannerMay(args []string) bool {
 		return sub == "add" || sub == "list" || sub == "answer" || sub == "withdraw"
 	case "config":
 		return hm.PlannerConfigRefused(args[1:]) == ""
+	case "branches": // T-2406: the read-only audit only; any future delete or prune stays refused
+		return sub == "audit"
 	case "drain": // resume stays the owner's: a pause the owner set is never lifted by the planner
 		return true
 	}
@@ -103,7 +105,7 @@ func cmdHerdr(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] [--action 'HIVEMILL ARGS'] TEXT | ask list [--all] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
+	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] [--action 'HIVEMILL ARGS'] TEXT | ask list [--all] [N...] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -148,9 +150,42 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	case "list":
 		fs := newFlags("ask list", stderr)
 		all := fs.Bool("all", false, "answered and withdrawn questions too")
-		if fs.Parse(args[1:]) != nil || fs.NArg() > 0 {
+		if fs.Parse(args[1:]) != nil {
 			fmt.Fprintln(stderr, usage)
 			return 2
+		}
+		var nums []int64
+		for _, w := range fs.Args() {
+			n, err := strconv.ParseInt(strings.TrimPrefix(w, "#"), 10, 64)
+			if err != nil || n <= 0 {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			nums = append(nums, n)
+		}
+		if len(nums) > 0 { // the named questions, whatever their status, each with its full text and answer
+			asks, err := s.Asks("")
+			if err != nil {
+				return fail(stderr, err)
+			}
+			byID := map[int64]hm.Ask{}
+			for _, a := range asks {
+				byID[a.ID] = a
+			}
+			code := 0
+			for _, n := range nums {
+				a, ok := byID[n]
+				if !ok {
+					fmt.Fprintf(stderr, "hivemill: no question #%d\n", n)
+					code = 1
+					continue
+				}
+				fmt.Fprintln(stdout, hm.AskLine(a, time.Now()))
+				if a.Status == "answered" && a.Answered != "" {
+					fmt.Fprintf(stdout, "    answered at %s\n", a.Answered)
+				}
+			}
+			return code
 		}
 		st := "open"
 		if *all {

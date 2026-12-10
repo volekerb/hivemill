@@ -29,7 +29,7 @@ const (
 	Failed    = "failed"
 	Reverted  = "reverted"
 	Cancelled = "cancelled"
-	Held      = "held" // the owner decides (a hard limit, judge HOLD, a tier the runner does not merge); not a failure, counts against max_waiting
+	Held      = "held" // the owner decides (a hard limit, judge HOLD, a tier the runner does not merge); not a failure, counts against max_waiting (but see waiting)
 )
 
 // Active reports whether a run is unfinished and each pass advances it; busy and waiting say which cap it counts against.
@@ -79,6 +79,7 @@ type Runner struct {
 	stableWG      sync.WaitGroup         // the stable passes
 	reapWG        sync.WaitGroup         // the daemon's reaps waiting out their grace (reap.go)
 	reaping       sync.Map               // tasks whose reap runs in this process
+	autoUpdate    autoUpdateState        // the daemon's own update runs (selfupdate.go)
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)
 	takenOver     atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon
@@ -186,9 +187,10 @@ func (r *Runner) ModelFor(risky bool) (string, string, error) {
 func busy(state string) bool { return state == Working || state == Judging }
 
 // waiting reports whether an unfinished run does no work: it waits for CI (gated), for the merge (judged, merging) or
-// for the owner (held). These runs count against max_waiting.
+// for the owner (held). These runs count against max_waiting, except one held only for a gate infrastructure failure:
+// it waits on the machines, and counting it would let broken gate hosts stop dispatch.
 func waiting(x *Run) bool {
-	return (Active(x.State) && !busy(x.State)) || (heldForOwner(x) && !x.Eval)
+	return (Active(x.State) && !busy(x.State)) || (heldForOwner(x) && !x.Eval && !infraHeld(x))
 }
 
 // runCounts is the number of busy and of waiting runs.
@@ -221,6 +223,29 @@ func (r *Runner) runCapBlock() string {
 		return fmt.Sprintf("max_concurrent=%d runs are working", limit)
 	}
 	return ""
+}
+
+// redMainFix reports whether t is the task named to fix its repo's red main.
+func (r *Runner) redMainFix(t *Task) bool {
+	if t.GHRepo == "" {
+		return false
+	}
+	st, red := r.Store.RedMain(strings.ToLower(t.GHRepo))
+	return red && fmt.Sprint(st["task"]) == t.ID
+}
+
+// capBypass says whether t may start past max_concurrent and max_waiting: it is its red main's fix task and the repo's
+// last bypass run is over, so a renamed fix task cannot add a second one. Drain and budget limits still hold it.
+func (r *Runner) capBypass(t *Task) bool {
+	if !r.redMainFix(t) {
+		return false
+	}
+	if prev := r.Store.Meta("redmain_bypass:" + strings.ToLower(t.GHRepo)); prev != "" {
+		if x, _ := r.Store.Run(prev); x != nil && (Active(x.State) || waiting(x)) {
+			return false
+		}
+	}
+	return true
 }
 
 // waitingBlock is the max_waiting part of runCapBlock. Reaching the cap emits one dispatch.paused_waiting event; the
@@ -315,8 +340,9 @@ func (r *Runner) Start(id string) error {
 		return fmt.Errorf("%w: %s", ErrRefused, err)
 	}
 	retry := r.retryPending(id, old)
-	if why := r.runCapBlock(); why != "" {
-		return fmt.Errorf("%w: %s", ErrRefused, why)
+	bypass := r.runCapBlock()
+	if bypass != "" && !r.capBypass(t) {
+		return fmt.Errorf("%w: %s", ErrRefused, bypass)
 	}
 	if r.Draining() {
 		return fmt.Errorf("%w: drain mode is on (`hivemill resume` lifts it)", ErrRefused)
@@ -453,13 +479,17 @@ func (r *Runner) Start(id string) error {
 	if err := r.saveStarted(run, t); err != nil {
 		return err
 	}
+	if bypass != "" { // marked under the dispatch lock: the next start of the repo sees this run
+		_ = r.Store.SetMeta("redmain_bypass:"+strings.ToLower(t.GHRepo), id)
+		_ = r.Log.Emit("dispatch.redmain_bypass", run, Event{Data: map[string]any{"task": id, "repo": strings.ToLower(t.GHRepo), "cap": bypass}})
+	}
 	unlock()
 	release()
 	_ = r.Log.Emit("task.dispatched", run, Event{Model: model, Effort: effort, Data: map[string]any{"risky": risky, "why": why,
 		"machine": machineLabel(pl.Machine), "skipped": pl.Skipped, "workflow": run.WorkflowAgents > 0}})
 	_ = r.Store.TaskStatus(id, "in_progress", "")
 	_ = r.Store.Event(r.actor(), "task", id, "run-dispatch", map[string]any{"agent": name, "model": model, "risky": risky})
-	kick := Kickoff(run, t)
+	kick := Kickoff(run, t) + r.kickoffBudgetNote(id)
 	if of := r.continuedTask(run); of != "" {
 		kick += continuedNote(run, of)
 	} else if o, b := r.freshSource(run); o != "" {
@@ -964,6 +994,7 @@ func (r *Runner) pass(only string, startNew bool) error {
 				r.stepErrs++
 			}
 			r.printf("%s: %s\n", x.Task, st)
+			r.autoExtendRetry(x.Task) // after Advance released the run's lock
 		}
 	}
 	r.reconcileLessonMerges(runs)
@@ -1015,18 +1046,19 @@ func (r *Runner) pass(only string, startNew bool) error {
 	}
 	if paused != "" {
 		r.printf("dispatch held: %s\n", paused)
-		return nil
 	}
 	cands, err := r.Candidates()
 	if err != nil {
 		return err
 	}
+	capped := paused != ""
 	for _, t := range cands {
 		if t.Kind == KindRelease || r.ProjectDraining(t.Project) {
 			continue
 		}
-		if r.runCapBlock() != "" {
-			break
+		// past the caps only a red main's fix task starts; Start checks the caps again and decides
+		if capped = capped || r.runCapBlock() != ""; capped && !r.redMainFix(&t) {
+			continue
 		}
 		if !mine(t.Project) || r.ProjectDraining(t.Project) {
 			continue
@@ -1235,8 +1267,17 @@ func (r *Runner) judged(run *Run) {
 		r.afterApproval(run, run.Head, ha, run.MergeHold, true, false)
 		return
 	}
-	run.JudgeRounds++
 	reasons := strings.Join(v.Reasons, "; ")
+	if v.Invalid && invalidVerdicts(run, v.Head) < 2 {
+		// the judge's output was malformed (a misquoted criterion, no fenced JSON) twice in one session: that says
+		// nothing about the PR. A fresh judge looks at the same head once before the task fails (2026-12-08: T-2391's
+		// passing work was failed for a judge quote that ended in "(...)").
+		run.History = append(run.History, fmt.Sprintf("round %d: judge gave no valid verdict; a fresh judge reads the same head", run.Round))
+		_ = r.Log.Emit("judge.rejudge", run, Event{Data: map[string]any{"head": v.Head, "why": truncate(reasons, 300)}})
+		r.startJudge(run)
+		return
+	}
+	run.JudgeRounds++
 	run.History = append(run.History, fmt.Sprintf("round %d: judge REJECT: %s", run.Round, truncate(reasons, 300)))
 	if run.JudgeRounds >= cfgInt(r.Store, "judge_rounds_max") || v.Invalid {
 		r.fail(run, fmt.Sprintf("judge REJECT x%d: %s", run.JudgeRounds, reasons))
@@ -1266,6 +1307,17 @@ func (r *Runner) judged(run *Run) {
 		run.Unsent = strings.Replace(run.Unsent, textOnly, "", 1)
 		_ = r.Store.PutRun(run)
 	}
+}
+
+// invalidVerdicts counts the judge verdicts at head that were no valid verdict.
+func invalidVerdicts(run *Run, head string) int {
+	n := 0
+	for _, x := range run.Verdicts {
+		if x.Invalid && x.Head == head {
+			n++
+		}
+	}
+	return n
 }
 
 // Stop cancels a run: its terminals close and the task goes back to todo.
@@ -1468,6 +1520,8 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 	nudge := "You stopped before your task was finished. Continue your role steps from where you are: finish the " +
 		"review, write the .hivemill files, push, open the PR and stop; the runner watches CI."
 	switch {
+	case failed == "" && !undecided && firstBlockItem(run.LastBlock) != "":
+		nudge += " The gate last blocked this round; fix its first missing item first: " + firstBlockItem(run.LastBlock)
 	case failed != "":
 		nudge = "You stopped, but " + failed + ". Edit it if it fails, and stop: make no commit."
 	case undecided: // it may be a code fix in progress: nothing here tells it to hold a commit back
@@ -1482,6 +1536,17 @@ func (r *Runner) idleWatch(run *Run, list []Terminal) {
 		r.recordPrompt(run, "task", "nudge", nudge)
 	}
 	_ = r.Log.Emit("session.nudged", run, Event{Role: "task"})
+}
+
+// firstBlockItem is the first problem of the run's last gate block (this round's: a new round clears it), scrubbed, on
+// one line and capped at 300 bytes; "" when the run has no recorded block.
+func firstBlockItem(block string) string {
+	for _, l := range strings.Split(block, "\n") {
+		if l = oneLine(ScrubSecrets(l), 300); l != "" {
+			return l
+		}
+	}
+	return ""
 }
 
 // usageAlert tells the owner once (until the gate opens again) that dispatch is held on usage and no probe can help:

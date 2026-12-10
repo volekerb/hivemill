@@ -56,9 +56,9 @@ func TestObsSpendDesignTotalAboveChart(t *testing.T) {
 	if math.Abs(api.Total-report) > 0.005 {
 		t.Fatalf("total %.4f, report %.4f", api.Total, report)
 	}
-	// v2 (docs/design/obs-ui.md, "Spend & tokens"): the total is the first stat tile, above the chart; the page's one
+	// v2 (docs/design/obs-ui.md, "Spend & tokens"): the total is the first figure of the Costs and tokens card, above the chart; the page's one
 	// h1 is its name, in the top bar.
-	total := fmt.Sprintf(`<span class="k">Cost in %d days</span><span class="v spend-total">$%.2f</span>`, api.Days, report)
+	total := fmt.Sprintf(`<dt>Cost in %d days</dt><dd><span class="value-lg"><span class="v spend-total">$%.2f</span></span>`, api.Days, report)
 	at, svg := strings.Index(page, total), strings.Index(page, `<svg class="chart"`)
 	if at < 0 || svg < 0 || at > svg {
 		t.Fatalf("want %q before the svg (at %d, svg %d):\n%s", total, at, svg, page)
