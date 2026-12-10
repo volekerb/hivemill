@@ -283,7 +283,7 @@ func (r *Runner) setReserveHead(id string, runs []Run) {
 	_ = r.Store.SetMeta(reserveHeadPrefix+id, string(b))
 }
 
-// RaiseHandbackAlerts raises one owner and boss alert per PR head for each reserved task whose open PR head moved since
+// RaiseHandbackAlerts raises one owner alert per PR head (alert_cmd forwards it to the boss) for each reserved task whose open PR head moved since
 // the reservation was set and then stayed unchanged for reservation_quiet_h. The task stays reserved: only
 // `hivemill task update ID --unreserve` gives it back. It returns the alerted tasks.
 func (r *Runner) RaiseHandbackAlerts(now time.Time) ([]string, error) {
@@ -319,22 +319,27 @@ func (r *Runner) RaiseHandbackAlerts(now time.Time) ([]string, error) {
 			st.Seen, st.At = pr.HeadRefOid, now.Unix()
 		}
 		due := st.Seen != st.Base && st.Alerted != st.Seen && now.Sub(time.Unix(st.At, 0)) >= quiet
-		if due {
-			st.Alerted = st.Seen
-		}
-		if st != before {
-			b, _ := json.Marshal(st)
-			if err := r.Store.SetMeta(reserveHeadPrefix+id, string(b)); err != nil {
-				return sent, err
+		save := func() error {
+			if st == before {
+				return nil
 			}
+			b, _ := json.Marshal(st)
+			return r.Store.SetMeta(reserveHeadPrefix+id, string(b))
 		}
 		if !due {
+			if err := save(); err != nil {
+				return sent, err
+			}
 			continue
 		}
 		text := fmt.Sprintf("%s reserved for an outside owner: PR head moved to %.12s %s ago; hand it back with hivemill task update %s --unreserve",
 			id, st.Seen, now.Sub(time.Unix(st.At, 0)).Round(time.Minute), id)
 		_ = r.Log.Emit("owner.alert", nil, Event{Data: map[string]any{"kind": "hivemill-handback", "task": id, "head": st.Seen, "text": truncate(text, 500)}})
 		r.ownerAlert("hivemill-handback", text)
+		st.Alerted = st.Seen // marked after the send, so a crash before it alerts again rather than never
+		if err := save(); err != nil {
+			return sent, err
+		}
 		sent = append(sent, id)
 	}
 	return sent, nil
