@@ -42,17 +42,20 @@ const (
 	cleanMaestro     = "maestro"
 	// cleanDeps (clean_pressure.go): gitignored build directories of idle tasks under disk pressure
 
-	goCacheIdle    = 7 * 24 * time.Hour
-	atticKeep      = 60 * 24 * time.Hour
-	tmpIdle        = 3 * time.Hour
-	tmpPressIdle   = 2 * time.Hour       // on a temp filesystem under pressure
-	tmpScratchIdle = 24 * time.Hour      // hivemill-* dirs and session scratch dirs
-	unknownWtIdle  = 14 * 24 * time.Hour // an entry of worktrees/ that is no task worktree
-	tmpWarnPct     = 90
-	userCacheIdle  = 7 * 24 * time.Hour
-	maestroKeep    = 7 * 24 * time.Hour
-	diskWarnPct    = 85
-	diskUsageMeta  = "disk_usage" // what the last clean saw, for `hivemill health`
+	goCacheIdle = 7 * 24 * time.Hour
+	// goCacheTrimKeep: the age trim never removes a build cache entry used more recently. Go refreshes the mtime of an
+	// entry it uses at most once an hour, so a running build only misses entries it has not used for a day.
+	goCacheTrimKeep = 24 * time.Hour
+	atticKeep       = 60 * 24 * time.Hour
+	tmpIdle         = 3 * time.Hour
+	tmpPressIdle    = 2 * time.Hour       // on a temp filesystem under pressure
+	tmpScratchIdle  = 24 * time.Hour      // hivemill-* dirs and session scratch dirs
+	unknownWtIdle   = 14 * 24 * time.Hour // an entry of worktrees/ that is no task worktree
+	tmpWarnPct      = 90
+	userCacheIdle   = 7 * 24 * time.Hour
+	maestroKeep     = 7 * 24 * time.Hour
+	diskWarnPct     = 85
+	diskUsageMeta   = "disk_usage" // what the last clean saw, for `hivemill health`
 	// the spec for a session machine is one command argument (128 KiB at most), so its lists are bounded
 	specTasks = 2000
 	specAttic = 200
@@ -934,8 +937,63 @@ func dirSize(dir string) (n int64) {
 	return n
 }
 
-// cleanGoCaches empties each build cache over spec.GoCacheMaxGB while no CI job or gate runs (gate says which one
-// does), and the ones idle for goCacheIdle while the disk of the home is above spec.DiskTrimPct.
+// goCacheEntry is one entry file of a build cache.
+type goCacheEntry struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+// goCacheEntries are the entry files of a build cache: the files in its two-hex-digit subdirectories, never README,
+// trim.txt or another top-level file.
+func goCacheEntries(dir string) (out []goCacheEntry) {
+	subs, _ := os.ReadDir(dir)
+	for _, sub := range subs {
+		if !sub.IsDir() || !hexPair(sub.Name()) {
+			continue
+		}
+		files, _ := os.ReadDir(filepath.Join(dir, sub.Name()))
+		for _, f := range files {
+			if !f.Type().IsRegular() {
+				continue
+			}
+			if fi, err := f.Info(); err == nil {
+				out = append(out, goCacheEntry{filepath.Join(dir, sub.Name(), f.Name()), fi.Size(), fi.ModTime()})
+			}
+		}
+	}
+	return out
+}
+
+func hexPair(name string) bool {
+	return len(name) == 2 && strings.Trim(name, "0123456789abcdef") == ""
+}
+
+// goCacheTrim removes the entries of a build cache of size bytes older than goCacheTrimKeep, oldest first, until the
+// cache is at or under target. It returns the bytes freed (a dry run only counts them) and the first remove error.
+func goCacheTrim(dir string, size, target int64, now time.Time, dry bool) (freed int64, err error) {
+	ents := goCacheEntries(dir)
+	slices.SortFunc(ents, func(a, b goCacheEntry) int { return a.mod.Compare(b.mod) })
+	for _, e := range ents {
+		if size-freed <= target || now.Sub(e.mod) < goCacheTrimKeep {
+			break
+		}
+		if !dry {
+			if rmErr := os.Remove(e.path); rmErr != nil {
+				if !errors.Is(rmErr, fs.ErrNotExist) && err == nil {
+					err = rmErr
+				}
+				continue
+			}
+		}
+		freed += e.size
+	}
+	return freed, err
+}
+
+// cleanGoCaches trims each build cache over spec.GoCacheMaxGB by entry age (goCacheTrim, down to 80 percent of the
+// cap), also while a CI job or gate runs (gate says which one does), and empties the ones idle for goCacheIdle while
+// the disk of the home is above spec.DiskTrimPct.
 func (r *Runner) cleanGoCaches(ctx context.Context, spec MachineSpec, gate func() string, rep *CleanReport, now time.Time) {
 	home := r.Env.Home
 	if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) {
@@ -947,6 +1005,7 @@ func (r *Runner) cleanGoCaches(ctx context.Context, spec MachineSpec, gate func(
 	} else {
 		full = usedPct(total, free) > spec.DiskTrimPct
 	}
+	limit := int64(spec.GoCacheMaxGB) << 30
 	for _, dir := range r.goCacheDirs() {
 		used, ok := goCacheUsed(dir)
 		if !ok || ctx.Err() != nil {
@@ -957,16 +1016,27 @@ func (r *Runner) cleanGoCaches(ctx context.Context, spec MachineSpec, gate func(
 		over := false
 		if spec.GoCacheMaxGB > 0 {
 			before = dirSize(dir)
-			over = before > int64(spec.GoCacheMaxGB)<<30
+			over = before > limit
 		}
 		if !idle && over {
-			if why := gate(); why != "" {
-				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanGoCache, Path: dir,
-					Reason: fmt.Sprintf("over %d GB, but %s", spec.GoCacheMaxGB, why)})
-				continue
+			freed, err := goCacheTrim(dir, before, limit*8/10, now, rep.DryRun)
+			if err != nil {
+				rep.Errors = append(rep.Errors, "trim of "+dir+": "+err.Error())
 			}
+			if freed > 0 {
+				rep.Removed = append(rep.Removed, CleanItem{Kind: cleanGoCache, Path: dir, Bytes: freed})
+			}
+			if left := before - freed; left > limit {
+				why := fmt.Sprintf("over %d GB after trim, %.1f GB used in the last 24 hours", spec.GoCacheMaxGB,
+					float64(left)/(1<<30))
+				if g := gate(); g != "" {
+					why += " (" + g + ")"
+				}
+				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanGoCache, Path: dir, Reason: why})
+			}
+			continue
 		}
-		if !idle && !over {
+		if !idle {
 			if full {
 				rep.Kept = append(rep.Kept, CleanItem{Kind: cleanGoCache, Path: dir, Reason: "used in the last 7 days"})
 			}
