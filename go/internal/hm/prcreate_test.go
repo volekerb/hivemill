@@ -114,3 +114,66 @@ func TestPRCreateEditsOnlyOwnPR(t *testing.T) {
 		}
 	}
 }
+
+// T-2436: `pr body` replaces the body of the session's own open PR and nothing else.
+func TestPRBodyChangesOnlyTheBodyOfTheOwnPR(t *testing.T) {
+	const url = "https://github.com/zz-test/www/pull/9"
+	r, s, calls, inputs := prCreateSetup(t, url, false)
+	out, err := r.PR("body", "ignored title", goodBody, "/wt")
+	if err != nil || !strings.Contains(out, url) || !strings.Contains(out, "title is unchanged") {
+		t.Fatalf("pr body: %q %v", out, err)
+	}
+	var edits [][]string
+	for _, c := range *calls {
+		if c[1] != "list" {
+			edits = append(edits, c)
+		}
+	}
+	if len(edits) != 1 || strings.Join(edits[0], " ") != "pr edit "+url+" --body-file -" {
+		t.Fatalf("gh calls besides the lookup: %v", edits)
+	}
+	if (*inputs)[len(*inputs)-1] != goodBody || eventCount(t, s, "pr-edit") != 1 {
+		t.Errorf("body %q, events %d", (*inputs)[len(*inputs)-1], eventCount(t, s, "pr-edit"))
+	}
+}
+
+func TestPRBodyRefusals(t *testing.T) {
+	const url = "https://github.com/zz-test/www/pull/9"
+	t.Run("another repo", func(t *testing.T) {
+		r, _, calls, _ := prCreateSetup(t, "https://github.com/other/repo/pull/3", false)
+		if _, err := r.PR("body", "", goodBody, "/wt"); err == nil {
+			t.Fatal("a PR of another repo was edited")
+		}
+		for _, c := range *calls {
+			if c[1] == "edit" {
+				t.Errorf("edit call %v", c)
+			}
+		}
+	})
+	t.Run("no open PR", func(t *testing.T) {
+		r, _, calls, _ := prCreateSetup(t, "", false)
+		if _, err := r.PR("body", "", goodBody, "/wt"); err == nil || !strings.Contains(err.Error(), "no open PR") {
+			t.Fatalf("err=%v", err)
+		}
+		for _, c := range *calls {
+			if c[1] == "edit" {
+				t.Errorf("edit call %v", c)
+			}
+		}
+	})
+	t.Run("incomplete body", func(t *testing.T) {
+		r, _, calls, _ := prCreateSetup(t, url, false)
+		if _, err := r.PR("body", "", "## Summary\nonly\n", "/wt"); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("err=%v", err)
+		}
+		if len(*calls) != 0 {
+			t.Errorf("gh ran: %v", *calls)
+		}
+	})
+	t.Run("empty body", func(t *testing.T) {
+		r, _, _, _ := prCreateSetup(t, url, false)
+		if _, err := r.PR("body", "", "  ", "/wt"); err == nil {
+			t.Fatal("empty body accepted")
+		}
+	})
+}
