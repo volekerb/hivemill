@@ -302,6 +302,8 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 		bin = "hivemill"
 	}
 	r.inDaemon = true
+	autoCtx, stopAuto := context.WithCancel(ctx)           // ended on every exit: a stop, a take-over, a restart
+	defer func() { stopAuto(); r.AutoUpdateWait() }()      // an update in flight stops before its next build, or finishes its swap
 	defer r.reapWG.Wait()                                  // before the daemon lock is released: a reap in its grace ends with its SIGKILL
 	r.reapEnded("daemon start")                            // leftovers of runs that ended under a crashed or older daemon
 	defer r.waitStable()                                   // finish bounded child passes before releasing the daemon lock
@@ -313,6 +315,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 	cleanCtx, stopClean := context.WithCancel(ctx) // a take-over returns with ctx still live
 	go func() { defer close(cleaned); r.keepClean(cleanCtx) }()
 	defer func() { stopClean(); <-cleaned }() // the daemon lock is held until a running clean has stopped
+	defer stopAuto()                          // runs first on exit: an auto update stops before the other waits
 	sdNotify("READY=1")
 	// an enabled planner's terminal exists before the first pass starts any session; wakes wait for that pass
 	started := r.plannerKeep(time.Now(), true, false)
@@ -392,6 +395,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 			}
 		}
 		r.StandbyPass(bin, time.Now())
+		r.AutoUpdate(autoCtx, time.Now()) // a newer CI-green main commit: build and install it beside the passes (update_every_min)
 		sdNotify("WATCHDOG=1")
 		// a new build was installed: once no gate, judge, merge or clean is in flight, stop like a clean stop and re-exec
 		if to := r.newBuild(); to != "" && ctx.Err() == nil { // a stop in progress takes the normal path

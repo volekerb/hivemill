@@ -79,6 +79,7 @@ type Runner struct {
 	stableWG      sync.WaitGroup         // the stable passes
 	reapWG        sync.WaitGroup         // the daemon's reaps waiting out their grace (reap.go)
 	reaping       sync.Map               // tasks whose reap runs in this process
+	autoUpdate    autoUpdateState        // the daemon's own update runs (selfupdate.go)
 	TakeOver      bool                   // the daemon starts over another host's fresh daemon lock (daemonlock.go)
 	standby       chan standbyResult     // the standby check running beside the passes (standby.go)
 	takenOver     atomic.Pointer[string] // the host that took the daemon lock over; set once, ends this daemon

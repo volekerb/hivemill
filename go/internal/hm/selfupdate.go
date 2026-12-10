@@ -2,9 +2,11 @@ package hm
 
 // `hivemill update [--check]` (G-094 step 1): build the newest main commit whose main CI passed in a scratch worktree
 // and install it next to the build it replaces. `hivemill update --rollback` and the daemon's start check (step 3) put
-// the previous build back when the new one does not come back healthy. Restart and the automatic trigger are later steps.
+// the previous build back when the new one does not come back healthy. The daemon runs it by itself every
+// update_every_min (step 4, AutoUpdate) and restarts on the new build (step 2).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -25,6 +28,12 @@ type SelfUpdateOpts struct {
 	BinDir string // installed hivemill ("" = ~/.local/bin)
 	LibDir string // installed worker-guard ("" = ~/.local/lib/factory)
 	Out    io.Writer
+	// Target, when set, is the commit to install (the daemon resolved it): no second fetch or pick.
+	Target string
+	// Stop, when set, ends the update before each build and before the swap (the daemon is stopping).
+	Stop func() bool
+	// Did, when set, receives what the update did: installed, up to date, marked bad or stopped.
+	Did *string
 }
 
 // BuildRecord is state/hivemill/build.json.
@@ -66,30 +75,28 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	home := r.Env.Home
 	state := r.Env.StateDir()
 
-	// (1) fetch origin main: the remote-tracking ref only, never the home checkout or its working tree
-	if rc, _, errs := r.Tools.Git(home, "fetch", "origin", "main"); rc != 0 {
-		return suStep("fetch", fmt.Errorf("git fetch origin main: exit %d: %s", rc, firstLine(errs)))
+	did := func(what string) {
+		if o.Did != nil {
+			*o.Did = what
+		}
 	}
-	rc, url, errs := r.Tools.Git(home, "remote", "get-url", "origin")
-	if rc != 0 {
-		return suStep("fetch", fmt.Errorf("no origin remote: %s", firstLine(errs)))
+	stopped := func() bool { return o.Stop != nil && o.Stop() }
+	// (1) fetch origin main, (2) the newest main commit whose main CI run passed
+	var target, installed string
+	if o.Target != "" {
+		target, installed = o.Target, r.suInstalled(state, bin)
+	} else {
+		var err error
+		if target, installed, err = r.suResolve(bin); err != nil {
+			return err
+		}
 	}
-	slug := suSlug(strings.TrimSpace(url))
-	if slug == "" {
-		return suStep("fetch", fmt.Errorf("origin %q is not a GitHub repository", firstLine(url)))
-	}
-
-	// (2) the newest main commit whose main CI run passed
-	target, err := r.suPick(home, slug)
-	if err != nil {
-		return suStep("pick", err)
-	}
-	installed := r.suInstalled(state, bin)
 	old, err := readBuildRecord(state)
 	if err != nil && !os.IsNotExist(err) { // a corrupt record would lose its bad-commit list
 		return suStep("pick", fmt.Errorf("%v: fix or remove it first", err))
 	}
 	if old.isBad(target) { // rolled back: wait for a newer CI-green commit
+		did("marked bad")
 		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
 		return nil
 	}
@@ -99,6 +106,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if installed != "" {
 		if rc, _, _ := r.Tools.Git(home, "merge-base", "--is-ancestor", target, installed); rc == 0 {
 			fmt.Fprintf(out, "up to date: installed %s, target %s\n", short(installed), short(target))
+			did("up to date")
 			r.updateMachines(state, bin, installed, out)
 			return nil
 		}
@@ -139,6 +147,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("pick", fmt.Errorf("%v: fix or remove it first", err))
 	}
 	if old.isBad(target) {
+		did("marked bad")
 		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
 		return nil
 	}
@@ -159,6 +168,10 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		r.Tools.Git(home, "worktree", "remove", "--force", wt)
 		_ = os.RemoveAll(wt)
 	}()
+	if stopped() {
+		did("stopped")
+		return nil
+	}
 	goBin, err := suFindGo(r)
 	if err != nil {
 		return suStep("build", err)
@@ -166,18 +179,38 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	env := goBuildEnv(os.Environ())
 	newHM, newGuard := filepath.Join(wt, ".out-hivemill"), filepath.Join(wt, ".out-worker-guard")
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-trimpath", "-o", newHM, "./cmd/hivemill"); rc != 0 {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("build", fmt.Errorf("go build hivemill: exit %d: %s", rc, firstLine(out))))
 	}
+	if stopped() {
+		did("stopped")
+		return nil
+	}
 	if rc, out := r.Tools.Sh(filepath.Join(wt, "go"), 10*time.Minute, env, goBin, "build", "-buildvcs=false", "-trimpath", "-o", newGuard, "./cmd/worker-guard"); rc != 0 {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("build", fmt.Errorf("go build worker-guard: exit %d: %s", rc, firstLine(out))))
 	}
 
 	// (5) smoke: the new binary must report the target commit
 	rc2, vout := r.Tools.Sh("", time.Minute, nil, newHM, "--version")
 	if rc2 != 0 || !strings.Contains(vout, short(target)) {
+		if stopped() { // a stop signal killed the child: the commit is not to blame
+			did("stopped")
+			return nil
+		}
 		return r.suFailed(target, suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s (a build that cannot stamp the git revision reports unknown): %s", filepath.Base(newHM), rc2, short(target), firstLine(vout))))
 	}
 
+	if stopped() { // the swap and build.json write are not cut short: a stop waits for them
+		did("stopped")
+		return nil
+	}
 	// (6) keep the current binaries as the previous build, then swap the new ones in by rename
 	prev, prevTmp := filepath.Join(builds, "previous"), filepath.Join(builds, "previous.tmp")
 	if err := os.RemoveAll(prevTmp); err != nil {
@@ -240,7 +273,10 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		_ = os.RemoveAll(prevTmp)
 		fmt.Fprintf(out, "installed %s (was %s, not yet run; previous stays %s); restart pending\n", short(target), short(installed), short(prevInRec))
 		release()
-		r.updateMachines(state, bin, target, out)
+		did("installed")
+		if !stopped() { // a stopped daemon's machines get the build at its next up-to-date check
+			r.updateMachines(state, bin, target, out)
+		}
 		return nil
 	}
 	prevOld := prev + ".old"
@@ -267,8 +303,32 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	_ = os.RemoveAll(prevOld)
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
 	release()
-	r.updateMachines(state, bin, target, out)
+	did("installed")
+	if !stopped() {
+		r.updateMachines(state, bin, target, out)
+	}
 	return nil
+}
+
+// suResolve fetches origin main (the remote-tracking ref only, never the home checkout or its working tree) and returns
+// the newest main commit whose main CI run passed and the installed commit ("" = unknown).
+func (r *Runner) suResolve(bin string) (target, installed string, err error) {
+	home := r.Env.Home
+	if rc, _, errs := r.Tools.Git(home, "fetch", "origin", "main"); rc != 0 {
+		return "", "", suStep("fetch", fmt.Errorf("git fetch origin main: exit %d: %s", rc, firstLine(errs)))
+	}
+	rc, url, errs := r.Tools.Git(home, "remote", "get-url", "origin")
+	if rc != 0 {
+		return "", "", suStep("fetch", fmt.Errorf("no origin remote: %s", firstLine(errs)))
+	}
+	slug := suSlug(strings.TrimSpace(url))
+	if slug == "" {
+		return "", "", suStep("fetch", fmt.Errorf("origin %q is not a GitHub repository", firstLine(url)))
+	}
+	if target, err = r.suPick(home, slug); err != nil {
+		return "", "", suStep("pick", err)
+	}
+	return target, r.suInstalled(r.Env.StateDir(), bin), nil
 }
 
 func short(s string) string {
@@ -417,10 +477,18 @@ func (r *Runner) suAlert(title, text string) {
 	_ = r.Log.Emit("update.alert", nil, Event{Data: map[string]any{"title": title, "why": text}})
 }
 
+// errSuBuild marks an update error of a failed build or smoke: the commit itself is broken.
+var errSuBuild = errors.New("the build of the target failed")
+
+// suBuildErr is a build or smoke failure (errors.Is errSuBuild); its message is the step's.
+type suBuildErr struct{ error }
+
+func (e suBuildErr) Is(t error) bool { return t == errSuBuild }
+
 // suFailed alerts the owner that an update's build or smoke failed and returns err.
 func (r *Runner) suFailed(target string, err error) error {
 	r.suAlert("hivemill update failed", fmt.Sprintf("update to %s failed, the installed build stays: %v", short(target), err))
-	return err
+	return suBuildErr{err}
 }
 
 // suLock takes update.lock (one update, rollback or build.json change at a time); release removes it.
@@ -669,4 +737,168 @@ func (r *Runner) UpdatePassed(installed string) error {
 func (r *Runner) UpdateReplaced(installed string) bool {
 	rec, err := readBuildRecord(r.Env.StateDir())
 	return err == nil && rec.Installed != installed
+}
+
+// autoUpdateState is the daemon's update trigger (G-094 step 4): when it last tried, and the run in flight.
+type autoUpdateState struct {
+	mu   sync.Mutex
+	last time.Time      // the last attempt started (zero = none yet)
+	busy bool           // an attempt runs in this process
+	wg   sync.WaitGroup // the attempt in flight; the daemon waits for it before it exits
+}
+
+// Test seams: the daemon's update check (target, installed), the install of that target when main is ahead (it sets
+// *o.Did), and the push of the installed build to the session machines when nothing is new.
+var (
+	suAutoResolve = func(r *Runner, o SelfUpdateOpts) (target, installed string, err error) {
+		bin, _ := r.suPaths(o)
+		return r.suResolve(bin)
+	}
+	suAutoInstall  = func(r *Runner, o SelfUpdateOpts) error { return r.SelfUpdate(o) }
+	suAutoMachines = func(r *Runner, installed string) {
+		bin, _ := r.suPaths(SelfUpdateOpts{})
+		r.updateMachines(r.Env.StateDir(), bin, installed, io.Discard)
+	}
+)
+
+// suAutoFailed is the file naming the commit whose automatic update failed: it is not tried again.
+func suAutoFailed(state string) string { return filepath.Join(state, "update-failed") }
+
+// suAutoEvery is update_every_min; 0, off or unreadable = the daemon never updates by itself.
+func (r *Runner) suAutoEvery() time.Duration {
+	if r.Store == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(r.Store.Cfg("update_every_min")))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Minute
+}
+
+// suHivemillHome reports whether the factory home is a checkout of the hivemill repository: the only home an update
+// can build from.
+func (r *Runner) suHivemillHome() bool {
+	for _, p := range []string{".git", filepath.Join("go", "cmd", "hivemill"), filepath.Join("go", "cmd", "worker-guard")} {
+		if _, err := os.Stat(filepath.Join(r.Env.Home, p)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// AutoUpdate is the daemon's update trigger, called after each pass: at most once per update_every_min it starts one
+// update in its own goroutine, never with drain on, never while a new build has not proven itself (its rollback may
+// still come), never over a dev or modified build and never beside another update. It reports whether it started
+// one. The restart is the daemon's (step 2).
+func (r *Runner) AutoUpdate(ctx context.Context, now time.Time) bool {
+	every := r.suAutoEvery()
+	if ctx.Err() != nil || every == 0 || r.Draining() || !r.suHivemillHome() {
+		return false
+	}
+	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
+		return false
+	}
+	a := &r.autoUpdate
+	a.mu.Lock()
+	if a.busy || (!a.last.IsZero() && now.Sub(a.last) < every) {
+		a.mu.Unlock()
+		return false
+	}
+	a.busy, a.last = true, now
+	a.wg.Add(1)
+	a.mu.Unlock()
+	go func() {
+		defer a.wg.Done()
+		defer func() { a.mu.Lock(); a.busy = false; a.mu.Unlock() }()
+		r.autoUpdateOnce(ctx)
+	}()
+	return true
+}
+
+// AutoUpdateWait waits for the update AutoUpdate started, if one runs: a stopped daemon's update ends before its next
+// build or the swap, so the wait is at most one build step or the swap.
+func (r *Runner) AutoUpdateWait() { r.autoUpdate.wg.Wait() }
+
+// autoUpdateOnce is one attempt under state/hivemill/auto-update.lock (never two daemon attempts at once, across
+// processes too; a manual update and this one serialize on update.lock inside SelfUpdate). It logs update.check with
+// installed, target and result. Only a failed build or smoke of a commit (one owner alert) keeps that commit from being
+// tried again; any other error (fetch, a held update.lock) is retried at the next interval.
+func (r *Runner) autoUpdateOnce(ctx context.Context) {
+	state := r.Env.StateDir()
+	emit := func(installed, target, result string) {
+		_ = r.Log.Emit("update.check", nil, Event{Data: map[string]any{"installed": short(installed), "target": short(target), "result": result}})
+	}
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		emit("", "", "error: "+err.Error())
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(state, "auto-update.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		emit("", "", "error: "+err.Error())
+		return
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		emit("", "", "busy: another update runs")
+		return
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	var did string
+	o := SelfUpdateOpts{Stop: func() bool { return ctx.Err() != nil }, Did: &did}
+	if ctx.Err() != nil {
+		return
+	}
+	target, installed, err := suAutoResolve(r, o)
+	if err != nil {
+		emit(installed, target, "error: "+err.Error())
+		return
+	}
+	if installed == "" { // a dev or modified build (or one that cannot say): only the owner replaces it, by hand
+		emit(installed, target, "skipped: installed build unknown or modified")
+		return
+	}
+	// a daemon not running the installed build (a dev binary, or one not yet restarted) would never restart onto
+	// the new one, and its pending_restart would hold every later update
+	if cur := runningBuild(); cur == "" || cur == "dev" || !strings.HasPrefix(installed, cur) {
+		emit(installed, target, "skipped: the daemon does not run the installed build")
+		return
+	}
+	upToDate := target == "" || installed == target
+	if !upToDate {
+		rc, _, _ := r.Tools.Git(r.Env.Home, "merge-base", "--is-ancestor", target, installed)
+		upToDate = rc == 0
+	}
+	if upToDate {
+		emit(installed, target, "up to date")
+		if ctx.Err() != nil {
+			return
+		}
+		suAutoMachines(r, installed) // a session machine whose push failed gets the build now
+		return
+	}
+	if b, err := os.ReadFile(suAutoFailed(state)); err == nil && strings.TrimSpace(string(b)) == target {
+		emit(installed, target, "skipped: failed before")
+		return
+	}
+	if rec, err := readBuildRecord(state); err == nil && rec.isBad(target) {
+		emit(installed, target, "skipped: marked bad")
+		return
+	}
+	o.Target = target
+	if err := suAutoInstall(r, o); err != nil {
+		if errors.Is(err, errSuBuild) { // the install alerted the owner once: this commit is not tried again
+			_ = writeFile(suAutoFailed(state), target+"\n", 0o644)
+		}
+		emit(installed, target, "failed: "+err.Error())
+		r.printf("update: %v\n", err)
+		return
+	}
+	if did == "installed" {
+		_ = os.Remove(suAutoFailed(state))
+	}
+	if did == "" {
+		did = "done"
+	}
+	emit(installed, target, did)
 }
