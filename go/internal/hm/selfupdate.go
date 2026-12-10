@@ -839,6 +839,12 @@ func (r *Runner) autoUpdateOnce(ctx context.Context) {
 		emit(installed, target, "skipped: installed build unknown or modified")
 		return
 	}
+	// a daemon not running the installed build (a dev binary, or one not yet restarted) would never restart onto
+	// the new one, and its pending_restart would hold every later update
+	if cur := runningBuild(); cur == "" || cur == "dev" || !strings.HasPrefix(installed, cur) {
+		emit(installed, target, "skipped: the daemon does not run the installed build")
+		return
+	}
 	upToDate := target == "" || installed == target
 	if !upToDate {
 		rc, _, _ := r.Tools.Git(r.Env.Home, "merge-base", "--is-ancestor", target, installed)

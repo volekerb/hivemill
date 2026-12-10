@@ -39,7 +39,14 @@ func newAutoFix(t *testing.T) *autoFix {
 		t.Fatal(err)
 	}
 	r.Tools.Git = func(string, ...string) (int, string, string) { return 1, "", "" } // merge-base: not an ancestor
+	oldRunning := runningBuild
+	t.Cleanup(func() { runningBuild = oldRunning })
 	f := &autoFix{r: r, s: s, target: suNew, inst: suOld, started: make(chan struct{}, 8)}
+	runningBuild = func() string { // the daemon restarted onto each install
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return short(f.inst)
+	}
 	oldResolve, oldInstall := suAutoResolve, suAutoInstall
 	t.Cleanup(func() { suAutoResolve, suAutoInstall = oldResolve, oldInstall })
 	suAutoResolve = func(*Runner, SelfUpdateOpts) (string, string, error) {
@@ -182,6 +189,18 @@ func TestAutoUpdate(t *testing.T) {
 			t.Fatalf("installs = %d, want 0", n)
 		}
 		if ev := f.checks(t); len(ev) != 1 || ev[0].Data["result"] != "skipped: installed build unknown or modified" {
+			t.Fatalf("update.check = %v", ev)
+		}
+	})
+
+	t.Run("a daemon not running the installed build is left alone", func(t *testing.T) {
+		f := newAutoFix(t)
+		runningBuild = func() string { return "dev" }
+		f.tick(t0)
+		if n := f.installs.Load(); n != 0 {
+			t.Fatalf("installs = %d, want 0", n)
+		}
+		if ev := f.checks(t); len(ev) != 1 || ev[0].Data["result"] != "skipped: the daemon does not run the installed build" {
 			t.Fatalf("update.check = %v", ev)
 		}
 	})

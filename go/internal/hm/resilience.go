@@ -315,6 +315,7 @@ func (r *Runner) Daemon(ctx context.Context) (err error) {
 	cleanCtx, stopClean := context.WithCancel(ctx) // a take-over returns with ctx still live
 	go func() { defer close(cleaned); r.keepClean(cleanCtx) }()
 	defer func() { stopClean(); <-cleaned }() // the daemon lock is held until a running clean has stopped
+	defer stopAuto()                          // runs first on exit: an auto update stops before the other waits
 	sdNotify("READY=1")
 	// an enabled planner's terminal exists before the first pass starts any session; wakes wait for that pass
 	started := r.plannerKeep(time.Now(), true, false)
