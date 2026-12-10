@@ -296,13 +296,22 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 	if err != nil {
 		return err
 	}
+	var inUsePaths []string
+	inUseWhy, scanned := "", false
+	busy := func() ([]string, string) { // the processes are scanned once, when the first old unknown entry needs it
+		if !scanned {
+			scanned = true
+			inUsePaths, inUseWhy = r.inUse()
+		}
+		return inUsePaths, inUseWhy
+	}
 	for _, e := range ents {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		m := worktreeName.FindStringSubmatch(e.Name())
 		if m == nil || !e.IsDir() {
-			r.cleanUnknownEntry(ctx, root, dir, e, rep, now)
+			r.cleanUnknownEntry(ctx, root, dir, e, busy, rep, now)
 			continue
 		}
 		r.cleanWorktree(root, filepath.Join(dir, e.Name()), m[1], m[2], rep, now)
@@ -310,8 +319,8 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 	return nil
 }
 
-// unknownBusy reports a process that has its cwd or an open file inside path, scanning the processes once per clean.
-func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir string, e fs.DirEntry, rep *CleanReport, now time.Time) {
+// cleanUnknownEntry reports one entry of worktrees/ that is no task worktree; busy gives the paths processes use.
+func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir string, e fs.DirEntry, busy func() ([]string, string), rep *CleanReport, now time.Time) {
 	path := filepath.Join(dir, e.Name())
 	fi, err := os.Lstat(path)
 	if err != nil || !(e.IsDir() || e.Type().IsRegular()) {
@@ -336,7 +345,7 @@ func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir stri
 		keep("newer than 14 days")
 		return
 	}
-	paths, why := r.inUse()
+	paths, why := busy()
 	if why != "" {
 		keep(why)
 		return
@@ -380,7 +389,11 @@ func (r *Runner) atticMove(path, name string) error {
 	for i := 2; exists1(dst); i++ {
 		dst = filepath.Join(dir, fmt.Sprintf("unknown-%s-%d", name, i))
 	}
-	return os.Rename(path, dst)
+	if err := os.Rename(path, dst); err != nil {
+		return err
+	}
+	now := time.Now() // the attic ages an entry from its move, not from the old time of the directory
+	return os.Chtimes(dst, now, now)
 }
 
 // cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile.
