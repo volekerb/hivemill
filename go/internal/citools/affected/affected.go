@@ -97,22 +97,20 @@ func FailureMessage(line string) (msg string, ok bool) {
 }
 
 var (
-	pathLineNumber = regexp.MustCompile(`((?:<root>|<tmp>|/)[^\s:]*\.go):\d+`) // a trace location
-	tempSuffix     = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`)                // t.TempDir and os.MkdirTemp names
-	hexAddress     = regexp.MustCompile(`\b0x[0-9a-f]{8,}\b`)                  // a pointer, not a small value
+	pathLineNumber = regexp.MustCompile(`(^|[\s"'(=])((?:<root>|<tmp>|/)[^\s:]*\.go):\d+`) // a trace location
+	tempSuffix     = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`)                            // t.TempDir and os.MkdirTemp names
 )
 
 // NormaliseMessage drops what differs between the head checkout and the merge-base
 // tree for the same failure: the repository top (root) and the temp dir, as given and
-// with symlinks resolved, become fixed placeholders; random temp-dir suffixes and
-// pointer addresses are dropped; and a path's "file.go:N" loses its line number, as in
+// with symlinks resolved, become fixed placeholders; random temp-dir suffixes are
+// dropped; and an absolute path's "file.go:N" loses its line number, as in
 // testify's Error Trace. Values and relative file names in the message stay as written.
 func NormaliseMessage(msg, root string) string {
 	msg = replacePath(msg, root, "<root>")
 	msg = replacePath(msg, os.TempDir(), "<tmp>")
 	msg = tempSuffix.ReplaceAllString(msg, "$1/")
-	msg = hexAddress.ReplaceAllString(msg, "0x")
-	return pathLineNumber.ReplaceAllString(msg, "$1")
+	return pathLineNumber.ReplaceAllString(msg, "$1$2")
 }
 
 func replacePath(msg, dir, placeholder string) string {
