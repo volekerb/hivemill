@@ -185,12 +185,41 @@ func (r *Runner) sweepMainCI() {
 				r.adoptMainCI(m, j)
 			}
 		}
+		if !m.Want && r.mainMovedWhileRed(m) {
+			m.Want = true
+		}
 		if m.Want {
 			r.queueMainCI(m)
 		}
 		r.saveMainCI(m)
 	}
 	r.scheduleMainCI()
+}
+
+// mainMovedWhileRed: main CI holds this project's main red, no main job is queued or running, and origin/<base> is no
+// longer the head the last job tested. Only a runner merge queued main CI, and a red main blocks runner merges, so a
+// main fixed by a direct push stayed red until someone edited the state by hand (2026-12-08 21:49 to 12-09 22:50).
+// It costs one fetch per pass, and only while main is red.
+func (r *Runner) mainMovedWhileRed(m *mainCI) bool {
+	if m.Repo == "" || m.Base == "" || m.Slug == "" || m.Tested == "" {
+		return false
+	}
+	st, red := r.Store.RedMain(m.Slug)
+	if !red || st["by"] != mainCIBy {
+		return false
+	}
+	if failures, _ := st["main_failures"].(map[string]any); failures[m.Project] == nil {
+		return false
+	}
+	if slices.ContainsFunc(r.ciJobs(), func(j *ciJob) bool { return j.Main == m.Project && !j.Dropped }) {
+		return false
+	}
+	if rc, _, _ := r.Tools.Git(m.Repo, "fetch", "-q", "origin", m.Base); rc != 0 {
+		return false // the next pass tries again
+	}
+	rc, head, _ := r.Tools.Git(m.Repo, "rev-parse", "origin/"+m.Base)
+	head = strings.TrimSpace(head)
+	return rc == 0 && head != "" && head != m.Tested
 }
 
 func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
@@ -221,6 +250,19 @@ func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
 		if slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == j.Main && x.key() != j.key() && x.Queued.After(j.Queued) }) {
 			r.dropCIJob(j)
 		}
+		return
+	}
+	if rc == 75 && m.Rechecks[j.Head] == "" {
+		// exit 75 says the gate could not test (a package timeout under load, a failed fetch): on 2026-12-08 one such
+		// result froze merges for 25 h. Run it once more before main is called red; a second 75 is a result.
+		if m.Rechecks == nil {
+			m.Rechecks = map[string]string{}
+		}
+		m.Rechecks[j.Head] = "automatic: the gate exited 75 (it could not test)"
+		r.keepFailingOutput(j)
+		r.dropCIJob(j)
+		m.Want = true
+		_ = r.Log.Emit("main_ci.recheck", nil, Event{Project: m.Project, Data: map[string]any{"head": j.Head, "exit": rc, "by": "runner", "reason": m.Rechecks[j.Head]}})
 		return
 	}
 	if rc == 0 {

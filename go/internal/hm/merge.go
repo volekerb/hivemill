@@ -94,6 +94,10 @@ func Decide(in MergeInput) MergeDecision {
 		// before a refresh: a refresh restarts CI and cancels the run in flight, so a PR behind a fast-moving main never
 		// finished CI (2026-11-26). Refresh once the current head is green, then CI runs once on the combined tree.
 		return MergeDecision{"hold", ciPending}
+	case in.Behind && !in.BehindOK && in.RedMain && !in.FixTask:
+		// a red main merges nothing, so a refresh now only spends a CI run and one of merge_refresh_max: every direct
+		// push to main refreshed all waiters again while main stayed red for 25 h (2026-12-09); hold as below instead
+		return redMainHold(in)
 	case in.Behind && !in.BehindOK:
 		return MergeDecision{"refresh", "the head does not contain the base branch; a merge of it is clean"}
 	case len(in.MissingChecks) > 0:
@@ -103,10 +107,7 @@ func Decide(in MergeInput) MergeDecision {
 	case tierAbove(in.Tier, MaxMechTier) && !(in.Tier == "T3" && (in.T3Auto || in.TierApproved || in.Standing != 0)):
 		return MergeDecision{"block", "tier " + in.Tier + " is above " + MaxMechTier + "; the owner merges"}
 	case in.RedMain && !in.FixTask:
-		if in.MainCI {
-			return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
-		}
-		return MergeDecision{"hold", "main is red; merges wait for a green push run"}
+		return redMainHold(in)
 	case (in.MainRun == "pending" && !in.Train) || in.MainRun == "unknown":
 		return MergeDecision{"hold", "main's push run for its head is " + in.MainRun}
 	case in.MainRun == "red" && !in.FixTask:
@@ -588,6 +589,14 @@ func (r *Runner) holdDraft(run *Run, why string) {
 		r.fileHeldAsk(s, run, truncate(why, 1500))
 	}
 	r.ownerAlert("hivemill-draft-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), or(run.PRURL, "-")))
+}
+
+// redMainHold is the hold of a run that waits for main to turn green.
+func redMainHold(in MergeInput) MergeDecision {
+	if in.MainCI {
+		return MergeDecision{"hold", "main is red; merges wait for a green gate_cmd run on main or the `hivemill redmain fix` task"}
+	}
+	return MergeDecision{"hold", "main is red; merges wait for a green push run"}
 }
 
 // mergeStageOf is the flow state a merge decision leaves the run in.

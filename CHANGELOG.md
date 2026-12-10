@@ -9,6 +9,7 @@ v0.1.0 summarises the changes merged during private development.
 
 ## [Unreleased]
 
+- A red main no longer refreshes the runs waiting on it: a behind run is held first, so a red main costs no refresh, CI run or refresh-limit step. While main CI holds main red, a main that moved without a runner merge (a direct push) is tested again at its new head, and a main gate that exits 75 (it could not test) runs once more before main is called red. On 2026-12-08 one exit-75 result kept main red for 25 h.
 - Keep a refreshed run's merge slot while it repeats required checks, CI and review; prioritize those CI jobs and make other merges wait, preventing new base commits from repeatedly invalidating the same work. Held, ended and expired slots still release.
 - Required-check retries explain the full gate handoff: current-head review findings and acceptance evidence must be written before stopping, so successful manual builds do not leave a completed worker waiting outside the gate.
 - A re-file (`task add --refile-of`) starts on its own branch from the base, with the old branch kept as a read-only source, when a commit of the old branch is refused by the public-text guard or its PR was closed by a person; `task add --refile-of T-x --fresh-branch` asks for it. A clean old branch with an open PR is still continued. No force-push is allowed.
