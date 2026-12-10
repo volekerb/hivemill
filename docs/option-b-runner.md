@@ -393,7 +393,9 @@ A test server or background job started during a run must not outlive it: it can
 
 `hivemill drain --project ID` holds new runs of one project only: its active runs finish and the other projects go on. `hivemill resume --project ID` lifts it. The two drains are independent: a plain `resume` leaves a drained project drained.
 
-To upgrade:
+A runner on a hivemill checkout adopts merged builds by itself: see [How builds reach every runner and session machine](machines.md#how-builds-reach-every-runner-and-session-machine) (`hivemill update`, `update --check`, rollback, `build_behind`). Use the manual steps below as the fallback: a runner whose build predates `hivemill update`, a home that is not a hivemill checkout, or an update that fails.
+
+To upgrade by hand:
 1. `hivemill drain`, and wait until `--status` shows no active run, or leave runs active, since reconcile resumes them.
 2. `hivemill backup`.
 3. `git pull` in the factory home.
