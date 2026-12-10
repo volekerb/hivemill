@@ -213,6 +213,31 @@ func TestTaskLintAll(t *testing.T) {
 	c.ok("task", "update", "T-0001", "--status", "todo")
 }
 
+// `task lint` warns about the manual criteria the owner checks at merge and still passes; `task add` asks the owner
+// once about them, and an update with the same set asks nothing.
+func TestTaskLintWarnsManual(t *testing.T) {
+	c, _ := standalone(t)
+	c.ok("project", "add", "www", "--repo", "zz-test/www", "--path", t.TempDir())
+	c.ok("goal", "new", "--project", "www", "--title", "g")
+	acc := "1. a - cmd:true => exit 0\n2. b - cmd:true => exit 0\n3. looks right - manual: the owner judges taste\n" +
+		"4. signed off - manual: [external] the partner reviews it"
+	if out := c.ok("task", "add", "--goal", "G-001", "--title", "t", "--spec", "s", "--acceptance", acc); !strings.Contains(out, "asked the owner (#1)") {
+		t.Errorf("add: %q", out)
+	}
+	code, out, errs := c.run("", "task", "lint", "T-0001")
+	if code != 0 || !strings.Contains(out, "spec gate PASS") || !strings.Contains(errs, "warning: 1 manual criteria") ||
+		!strings.Contains(errs, "3. looks right") || strings.Contains(errs, "signed off") {
+		t.Errorf("lint: exit %d %q %q", code, out, errs)
+	}
+	if out := c.ok("task", "update", "T-0001", "--acceptance", strings.Replace(acc, "cmd:true", "cmd:true ", 1)); strings.Contains(out, "asked the owner") {
+		t.Errorf("same manual set asked again: %q", out)
+	}
+	c.ok("task", "add", "--goal", "G-001", "--title", "plain", "--spec", "s", "--acceptance", "1. a - cmd:true => exit 0")
+	if code, _, errs := c.run("", "task", "lint", "T-0002"); code != 0 || strings.Contains(errs, "manual") {
+		t.Errorf("lint without manual criteria: exit %d %q", code, errs)
+	}
+}
+
 func TestConfigRefusesFableModels(t *testing.T) {
 	c, _ := standalone(t)
 	if code, _, errs := c.run("", "config", "model", "claude-fable-5"); code == 0 || !strings.Contains(errs, "never Fable") {
