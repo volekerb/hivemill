@@ -99,7 +99,7 @@ func TestNativeGoDeadline(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	start := time.Now()
-	rc := runGoTests(dir, 100*time.Millisecond, &strings.Builder{}, &strings.Builder{})
+	rc := runGoTests(dir, 100*time.Millisecond, nil, &strings.Builder{}, &strings.Builder{})
 	if rc != ExitBudget || time.Since(start) > 3*time.Second {
 		t.Fatalf("deadline: rc=%d elapsed=%s", rc, time.Since(start))
 	}

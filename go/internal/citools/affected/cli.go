@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -108,17 +109,99 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if !*run {
 		return 0
 	}
-	return runGoTests(dir, time.Duration(*budget)*time.Second, stdout, stderr)
+	mergeBase, err := Git(*root, "merge-base", b, h)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	rel, err := filepath.Rel(*root, dir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	tree := &baseTree{root: *root, commit: strings.TrimSpace(mergeBase), rel: rel}
+	defer tree.close()
+	return runGoTests(dir, time.Duration(*budget)*time.Second, tree.run, stdout, stderr)
 }
 
-func runGoTests(dir string, budget time.Duration, stdout, stderr io.Writer) int {
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-mod=readonly", "-p", "2", "-count=1", "-timeout", budget.String(), "./...")
-	cmd.Dir, cmd.Stderr = dir, stderr
+// goTestCmd builds a hermetic `go test -json` run in dir.
+func goTestCmd(ctx context.Context, dir string, timeout time.Duration, args ...string) *exec.Cmd {
+	full := append([]string{"test", "-json", "-mod=readonly", "-p", "2", "-count=1", "-timeout", timeout.String()}, args...)
+	cmd := exec.CommandContext(ctx, "go", full...)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
 	cmd.WaitDelay = time.Second
 	isolateTests(cmd)
+	return cmd
+}
+
+// goEvents summarises a `go test -json` stream.
+type goEvents struct {
+	tests      int             // passed tests, subtests included
+	passedPkgs map[string]bool // packages that passed
+	failedPkgs map[string]bool // packages that failed
+	failed     []TestID        // top-level tests that failed
+	results    map[TestID]string
+	malformed  bool
+}
+
+func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
+	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{}, results: map[TestID]string{}}
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4096), 16<<20)
+	for scanner.Scan() {
+		var e struct{ Action, Package, Test, Output string }
+		if json.Unmarshal(scanner.Bytes(), &e) != nil {
+			ev.malformed = true
+			continue
+		}
+		if e.Output != "" {
+			fmt.Fprint(out, e.Output)
+		}
+		if e.Action != "pass" && e.Action != "fail" && e.Action != "skip" {
+			continue
+		}
+		switch {
+		case e.Test == "" && e.Action == "pass":
+			ev.passedPkgs[e.Package] = true
+		case e.Test == "" && e.Action == "fail":
+			ev.failedPkgs[e.Package] = true
+		case e.Action == "pass":
+			ev.tests++
+		}
+		if e.Test != "" && !strings.Contains(e.Test, "/") {
+			id := TestID{e.Package, e.Test}
+			ev.results[id] = e.Action
+			if e.Action == "fail" {
+				ev.failed = append(ev.failed, id)
+			}
+		}
+	}
+	return ev, scanner.Err()
+}
+
+// failedOutsideTests reports whether a package failed with no failing top-level test
+// in it (build error, TestMain or package-level failure): no test id to re-run on the base.
+func (ev *goEvents) failedOutsideTests() bool {
+	withTest := map[string]bool{}
+	for _, id := range ev.failed {
+		withTest[id.Pkg] = true
+	}
+	for pkg := range ev.failedPkgs {
+		if !withTest[pkg] {
+			return true
+		}
+	}
+	return false
+}
+
+// runGoTests runs every package; with base set, a failing test that also fails on the
+// merge base is reported as baseline and only the other failures fail the gate.
+func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	cmd := goTestCmd(ctx, dir, budget, "./...")
+	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -128,28 +211,7 @@ func runGoTests(dir string, budget time.Duration, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	tests, packages := 0, 0
-	scanner := bufio.NewScanner(pipe)
-	scanner.Buffer(make([]byte, 4096), 16<<20)
-	malformed := false
-	for scanner.Scan() {
-		var e struct{ Action, Test, Output string }
-		if json.Unmarshal(scanner.Bytes(), &e) != nil {
-			malformed = true
-			continue
-		}
-		if e.Output != "" {
-			fmt.Fprint(stdout, e.Output)
-		}
-		if e.Action == "pass" {
-			if e.Test != "" {
-				tests++
-			} else {
-				packages++
-			}
-		}
-	}
-	scanErr := scanner.Err()
+	ev, scanErr := scanGoEvents(pipe, stdout)
 	if scanErr != nil {
 		cancel()
 	}
@@ -158,14 +220,98 @@ func runGoTests(dir string, budget time.Duration, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "affected: test execution incomplete (deadline or output failure)")
 		return ExitBudget
 	}
+	tests, packages := ev.tests, len(ev.passedPkgs)
 	if err != nil {
-		fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
-		return 1
+		if base == nil || len(ev.failed) == 0 || ev.failedOutsideTests() {
+			fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
+			return 1
+		}
+		regressions, baseline, berr := SplitBaseline(ctx, ev.failed, base)
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "affected: test execution incomplete (deadline during the merge-base re-run)")
+			return ExitBudget
+		}
+		if berr != nil {
+			fmt.Fprintf(stderr, "affected: merge-base re-run failed, every failure counts: %v\n", berr)
+		}
+		for _, id := range baseline {
+			fmt.Fprintf(stdout, "baseline failure (also fails on the merge base): %s\n", id)
+		}
+		if len(regressions) > 0 {
+			for _, id := range regressions {
+				fmt.Fprintf(stderr, "affected: failure (passes or is absent on the merge base): %s\n", id)
+			}
+			fmt.Fprintf(stderr, "affected: Go tests failed: %v\n", err)
+			return 1
+		}
+		tests += len(baseline)
+		packages += len(ev.failedPkgs)
 	}
-	if malformed || scanErr != nil || tests == 0 || packages == 0 {
+	if ev.malformed || scanErr != nil || tests == 0 || packages == 0 {
 		fmt.Fprintln(stderr, "affected: no verified Go test result")
 		return 2
 	}
 	fmt.Fprintf(stdout, "Ran %d tests in %d packages: OK\n", tests, packages)
 	return 0
+}
+
+// baseTree re-runs tests in a detached worktree of the merge base, made on first use.
+type baseTree struct {
+	root, commit, rel string // rel is the Go module dir relative to root
+	parent, dir       string
+}
+
+func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (map[string]string, error) {
+	if b.dir == "" {
+		parent, err := os.MkdirTemp("", "hivemill-affected-base-")
+		if err != nil {
+			return nil, err
+		}
+		dir := filepath.Join(parent, "tree")
+		if _, err := Git(b.root, "worktree", "add", "--detach", "--quiet", dir, b.commit); err != nil {
+			os.RemoveAll(parent)
+			return nil, err
+		}
+		b.parent, b.dir = parent, dir
+	}
+	quoted := make([]string, len(tests))
+	for i, t := range tests {
+		quoted[i] = regexp.QuoteMeta(t)
+	}
+	timeout := time.Minute
+	if dl, ok := ctx.Deadline(); ok {
+		timeout = max(time.Until(dl), time.Second)
+	}
+	cmd := goTestCmd(ctx, filepath.Join(b.dir, b.rel), timeout, "-run", "^("+strings.Join(quoted, "|")+")$", pkg)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	ev, scanErr := scanGoEvents(pipe, io.Discard)
+	cmd.Wait() // a failing test exits non-zero; its events carry the result
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	res := map[string]string{}
+	for id, action := range ev.results {
+		if id.Pkg == pkg {
+			res[id.Test] = action
+		}
+	}
+	return res, nil
+}
+
+func (b *baseTree) close() {
+	if b.dir == "" {
+		return
+	}
+	Git(b.root, "worktree", "remove", "--force", b.dir)
+	os.RemoveAll(b.parent)
+	Git(b.root, "worktree", "prune")
 }
