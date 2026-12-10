@@ -62,67 +62,61 @@ type FlowTask struct {
 	LimitSec   int64 `json:"limit_sec,omitempty"`   // run_max_working_min
 }
 
-// flowOf walks the task's events once. dispatched: the agent builds; gate: it fixes what the gate blocked; ci: gate
-// passed, the PR waits for (or repairs) CI; judge: the judge session runs; merge: judged MERGE, waiting for the merge.
+// flowOf walks the task's events through stageAfter, the stage machine the run view and Investigate use, so the
+// pages agree on each stage's seconds. Flow names the build stage "dispatched" (stageKey): the agent builds; gate: it
+// fixes what the gate blocked; ci: gate passed, the PR waits for (or repairs) CI; judge: the judge runs; merge: judged
+// MERGE or approved by the owner, waiting for the merge; held: waiting for the owner.
 func flowOf(t *ObsTask, now time.Time) FlowTask {
 	f := FlowTask{Key: t.Key, Task: t.Task, Goal: t.Goal, Project: t.Project, Machine: t.Machine, Outcome: t.Row.Outcome,
 		Seconds: map[string]int64{}}
 	evs := append([]Event(nil), t.Events...)
 	sort.SliceStable(evs, func(i, j int) bool { return evTime(evs[i]).Before(evTime(evs[j])) })
-	var stage string
-	var at time.Time
-	move := func(e Event, to string) {
-		ts := evTime(e)
-		if stage != "" && !at.IsZero() && ts.After(at) {
-			f.Seconds[stage] += int64(ts.Sub(at).Seconds())
-		}
-		stage, at = to, ts
-		if e.Event != "gate.blocked" { // a blocked gate leaves the run in working; every other move ends that spell
-			f.LongPct, f.WorkingSec, f.LimitSec = 0, 0, 0
-		}
+	steps, ts := make([]TraceStep, len(evs)), make([]time.Time, len(evs))
+	for i, e := range evs {
+		summary, _ := traceSummary(e) // the judge's verdict is in it
+		steps[i], ts[i] = TraceStep{TS: e.TS, Kind: e.Event, Role: e.Role, Summary: summary}, evTime(e)
 	}
-	for _, e := range evs {
-		switch e.Event {
-		case "task.dispatched":
-			move(e, "dispatched")
-		case "gate.blocked":
-			move(e, "gate")
-		case "gate.passed", "ci.red":
-			move(e, "ci")
-		case "session.started":
-			if e.Role == "judge" {
-				move(e, "judge")
+	open := now
+	if t.Terminal != "" { // an ended task counts no time past its last event
+		open = time.Time{}
+	}
+	walk := stageSpans(steps, ts, "", open, nil)
+	for st, sec := range stageSeconds(walk.Spans) {
+		f.Seconds[flowStage(st)] += sec
+	}
+	stage := ""
+	for i, e := range evs {
+		if walk.After[i] != stage {
+			stage = walk.After[i]
+			if e.Event != "gate.blocked" { // a blocked gate leaves the run in working; every other move ends that spell
+				f.LongPct, f.WorkingSec, f.LimitSec = 0, 0, 0
 			}
-		case "judge.verdict":
-			if strings.Contains(strings.ToUpper(fmt.Sprint(e.Data["verdict"])), "REJECT") {
-				move(e, "dispatched")
-			} else {
-				move(e, "merge")
-			}
-		case "run.held":
-			move(e, "held")
-		case "run.long_working":
+		}
+		if e.Event == "run.long_working" {
 			f.LongPct, f.LimitSec = num(e.Data["pct"]), int64(num(e.Data["limit"]))*60
 			f.WorkingSec = int64(num(e.Data["minutes"]))*60 + max(0, int64(now.Sub(evTime(e)).Seconds()))
-		default:
-			if terminalEvents[e.Event] {
-				move(e, "")
-			}
 		}
 	}
-	if stage == "" || t.Terminal != "" {
+	if walk.Stage == "" || t.Terminal != "" {
 		f.LongPct, f.WorkingSec, f.LimitSec = 0, 0, 0
 	} else {
-		f.Stage, f.Since = stage, at.UTC().Format(time.RFC3339)
-		if now.After(at) {
-			f.AgeSec = int64(now.Sub(at).Seconds())
-			f.Seconds[stage] += f.AgeSec
+		f.Stage, f.Since = flowStage(walk.Stage), walk.Since.UTC().Format(time.RFC3339)
+		if now.After(walk.Since) {
+			f.AgeSec = int64(now.Sub(walk.Since).Seconds())
 		}
 	}
 	for _, s := range f.Seconds {
 		f.Total += s
 	}
 	return f
+}
+
+// flowStage is the stage's name on the Flow page: "dispatched" for build, the stage itself otherwise.
+func flowStage(stage string) string {
+	if k, ok := stageKey[stage]; ok {
+		return k
+	}
+	return stage
 }
 
 // DayCount is one bar of a per-day chart.
