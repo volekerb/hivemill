@@ -377,8 +377,8 @@ func TestPRFlowT3FlakyRerunBeforeLimits(t *testing.T) {
 	}
 	f.prs[1].checks = strings.Replace(f.prs[1].checks, "job/70", "job/71", 1)
 	f.pass(t)
-	if run := f.run(t, 1); run.State != Held || !strings.Contains(run.MergeHold, "T3 hard limits: e)") {
-		t.Errorf("a red that stays: %s %q", run.State, run.MergeHold)
+	if run := f.run(t, 1); run.State != Working || strings.Contains(run.MergeHold, "T3 hard limits") {
+		t.Errorf("a red that stays goes back to the coder: %s %q", run.State, run.MergeHold)
 	}
 }
 
