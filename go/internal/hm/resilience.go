@@ -279,9 +279,9 @@ func (r *Runner) Daemon(ctx context.Context) error {
 	defer release()
 	// a new build (build.json pending_restart): this start counts; the third without a completed pass, or one past
 	// update_health_min, rolls back and exits so the service starts the previous build
-	pendingBuild := false
+	pendingBuild, buildSha := false, ""
 	if rec, err := readBuildRecord(r.Env.StateDir()); err == nil && rec.PendingRestart {
-		pendingBuild = true
+		pendingBuild, buildSha = true, rec.Installed
 		if rolled, err := r.UpdateHealth(SelfUpdateOpts{}, time.Now(), true); err != nil {
 			r.printf("update health: %v\n", err)
 		} else if rolled {
@@ -340,9 +340,13 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		} else {
 			_ = r.Heartbeat(time.Now())
 		}
+		if pendingBuild && r.UpdateReplaced(buildSha) { // rolled back (or replaced) by another command: run what is on disk
+			sdNotify("STOPPING=1")
+			return fmt.Errorf("update: build %s was replaced on disk; exiting so the service starts the installed build", short(buildSha))
+		}
 		if pendingBuild {
 			if err == nil && !r.passSkipped { // the first completed pass of the new build
-				if e := r.UpdatePassed(); e != nil {
+				if e := r.UpdatePassed(buildSha); e != nil {
 					r.printf("update health: %v\n", e)
 				} else {
 					pendingBuild = false

@@ -33,6 +33,8 @@ type BuildRecord struct {
 	PendingRestart bool   `json:"pending_restart"`
 	// Starts counts daemon starts while pending_restart is true; the third without a completed pass rolls back.
 	Starts int `json:"starts,omitempty"`
+	// StartedAt is the first daemon start of the pending build: update_health_min counts from it.
+	StartedAt string `json:"started_at,omitempty"`
 	// Bad lists commits rolled back: update never installs one again (newest last, at most suBadKeep).
 	Bad []string `json:"bad,omitempty"`
 }
@@ -78,7 +80,10 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("pick", err)
 	}
 	installed := r.suInstalled(state, bin)
-	old, _ := readBuildRecord(state)
+	old, err := readBuildRecord(state)
+	if err != nil && !os.IsNotExist(err) { // a corrupt record would lose its bad-commit list
+		return suStep("pick", fmt.Errorf("%v: fix or remove it first", err))
+	}
 	if old.isBad(target) { // rolled back: wait for a newer CI-green commit
 		fmt.Fprintf(out, "target %s is marked bad (rolled back); waiting for a newer CI-green main commit\n", short(target))
 		return nil
@@ -111,13 +116,11 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if err := os.MkdirAll(builds, 0o755); err != nil {
 		return suStep("build", err)
 	}
-	lock := filepath.Join(state, "update.lock")
-	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	release, err := suLock(state)
 	if err != nil {
-		return suStep("build", fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err))
+		return suStep("build", err)
 	}
-	lf.Close()
-	defer os.Remove(lock)
+	defer release()
 	wt := filepath.Join(builds, short(target))
 	_ = os.RemoveAll(wt)
 	r.Tools.Git(home, "worktree", "prune")
@@ -375,9 +378,33 @@ func (r *Runner) suFailed(target string, err error) error {
 	return err
 }
 
+// suLock takes update.lock (one update, rollback or build.json change at a time); release removes it.
+func suLock(state string) (release func(), err error) {
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		return nil, err
+	}
+	lock := filepath.Join(state, "update.lock")
+	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err)
+	}
+	lf.Close()
+	return func() { os.Remove(lock) }, nil
+}
+
 // Rollback (`hivemill update --rollback`) swaps the previous build back in by rename, marks the commit it replaces
 // bad in build.json and raises one owner alert naming this runner and o.Reason.
 func (r *Runner) Rollback(o SelfUpdateOpts, now time.Time) error {
+	release, err := suLock(r.Env.StateDir())
+	if err != nil {
+		return suStep("rollback", err)
+	}
+	defer release()
+	return r.rollbackLocked(o, now)
+}
+
+// rollbackLocked is Rollback under update.lock.
+func (r *Runner) rollbackLocked(o SelfUpdateOpts, now time.Time) error {
 	out := o.Out
 	if out == nil {
 		out = io.Discard
@@ -392,40 +419,60 @@ func (r *Runner) Rollback(o SelfUpdateOpts, now time.Time) error {
 	if _, err := os.Stat(filepath.Join(prev, "hivemill")); err != nil {
 		return suStep("rollback", fmt.Errorf("no previous build in %s", prev))
 	}
-	lock := filepath.Join(state, "update.lock")
-	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if err != nil {
-		return suStep("rollback", fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err))
-	}
-	lf.Close()
-	defer os.Remove(lock)
-	// stage every file first, then rename: a failed copy changes nothing installed
-	var staged [][2]string
+	// stage every file and keep the current one as .undo first, then rename: a failure puts back what was swapped
+	type swap struct{ src, dst string } // src "" = not installed before the update: remove dst
+	var swaps []swap
 	for _, p := range [][2]string{{"hivemill", bin}, {"worker-guard", lib}} {
-		src := filepath.Join(prev, p[0])
-		if _, err := os.Stat(src); err != nil {
-			continue // not installed before the update
+		s := swap{filepath.Join(prev, p[0]), filepath.Join(p[1], p[0])}
+		if _, err := os.Stat(s.src); err != nil {
+			s.src = ""
 		}
-		dst := filepath.Join(p[1], p[0])
-		if err := copyFileMode(src, dst+".new"); err != nil {
-			for _, s := range staged {
-				os.Remove(s[0])
+		swaps = append(swaps, s)
+	}
+	cleanup := func() {
+		for _, s := range swaps {
+			os.Remove(s.dst + ".new")
+			os.Remove(s.dst + ".undo")
+		}
+	}
+	for _, s := range swaps {
+		if _, err := os.Stat(s.dst); err == nil {
+			if err := copyFileMode(s.dst, s.dst+".undo"); err != nil {
+				cleanup()
+				return suStep("rollback", err)
 			}
+		}
+		if s.src != "" {
+			if err := copyFileMode(s.src, s.dst+".new"); err != nil {
+				cleanup()
+				return suStep("rollback", err)
+			}
+		}
+	}
+	for i, s := range swaps {
+		var err error
+		if s.src != "" {
+			err = os.Rename(s.dst+".new", s.dst)
+		} else if err = os.Remove(s.dst); os.IsNotExist(err) {
+			err = nil
+		}
+		if err != nil {
+			for _, d := range swaps[:i] { // put the swapped files back
+				if _, e := os.Stat(d.dst + ".undo"); e == nil {
+					os.Rename(d.dst+".undo", d.dst)
+				}
+			}
+			cleanup()
 			return suStep("rollback", err)
 		}
-		staged = append(staged, [2]string{dst + ".new", dst})
 	}
-	for _, s := range staged {
-		if err := os.Rename(s[0], s[1]); err != nil {
-			return suStep("rollback", err)
-		}
-	}
+	cleanup()
 	bad := rec.Installed
 	if bad != "" && !rec.isBad(bad) {
 		rec.Bad = append(rec.Bad, bad)
 	}
 	rec.Installed, rec.Previous = rec.Previous, ""
-	rec.At, rec.PendingRestart, rec.Starts = now.UTC().Format(time.RFC3339), false, 0
+	rec.At, rec.PendingRestart, rec.Starts, rec.StartedAt = now.UTC().Format(time.RFC3339), false, 0, ""
 	if err := writeBuildRecord(state, rec); err != nil {
 		return suStep("rollback", err)
 	}
@@ -440,24 +487,43 @@ func (r *Runner) Rollback(o SelfUpdateOpts, now time.Time) error {
 }
 
 // UpdateHealth applies the new-build rule while build.json has pending_restart: a daemon start (start) counts; the
-// third start without a completed pass, or pending_restart older than update_health_min, rolls back. It reports
-// whether it rolled back. The daemon calls it at start and after a pass that did not complete; `health --alert`
-// calls it too, so a build whose daemon never starts is still caught.
+// third start without a completed pass, or no completed pass update_health_min after the first start, rolls back.
+// Before any start the minutes count from the install, but only while no daemon runs: an old daemon still running
+// means the restart has not happened yet. It reports whether it rolled back. The daemon calls it at start and after a
+// pass that did not complete; `health --alert` calls it too, so a build whose daemon never starts is still caught.
 func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool, error) {
 	state := r.Env.StateDir()
+	if _, err := os.Stat(filepath.Join(state, "build.json")); err != nil {
+		return false, nil
+	}
+	release, err := suLock(state)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	rec, err := readBuildRecord(state)
-	if err != nil || !rec.PendingRestart {
+	if err != nil {
+		return false, err
+	}
+	if !rec.PendingRestart {
 		return false, nil
 	}
 	if start {
 		rec.Starts++
+		if rec.StartedAt == "" {
+			rec.StartedAt = now.UTC().Format(time.RFC3339)
+		}
 	}
 	why := ""
+	since := rec.StartedAt
+	if since == "" && r.Store != nil && !r.DaemonRunning() {
+		since = rec.At
+	}
 	if rec.Starts >= suMaxStarts {
 		why = fmt.Sprintf("%d daemon starts without a completed pass", rec.Starts)
-	} else if at, err := time.Parse(time.RFC3339, rec.At); err == nil {
-		if lim := time.Duration(r.suHealthMin()) * time.Minute; now.Sub(at) >= lim {
-			why = fmt.Sprintf("no completed pass within update_health_min (%s) of the install", lim)
+	} else if at, err := time.Parse(time.RFC3339, since); err == nil {
+		if lim := time.Duration(r.suHealthMin()) * time.Minute; lim > 0 && now.Sub(at) >= lim {
+			why = fmt.Sprintf("no completed pass within update_health_min (%s)", lim)
 		}
 	}
 	if why == "" {
@@ -470,12 +536,13 @@ func (r *Runner) UpdateHealth(o SelfUpdateOpts, now time.Time, start bool) (bool
 		_ = writeBuildRecord(state, rec)
 	}
 	o.Reason = why
-	if err := r.Rollback(o, now); err != nil {
+	if err := r.rollbackLocked(o, now); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
+// suHealthMin is update_health_min; 0 or off = no time limit.
 func (r *Runner) suHealthMin() int {
 	if r.Store == nil {
 		n, _ := strconv.Atoi(Defaults["update_health_min"])
@@ -484,13 +551,26 @@ func (r *Runner) suHealthMin() int {
 	return cfgInt(r.Store, "update_health_min")
 }
 
-// UpdatePassed clears pending_restart after the first completed pass of the new build.
-func (r *Runner) UpdatePassed() error {
+// UpdatePassed clears pending_restart after the first completed pass of the build the daemon started with (installed):
+// a build installed after that start still has to prove itself.
+func (r *Runner) UpdatePassed(installed string) error {
 	state := r.Env.StateDir()
+	release, err := suLock(state)
+	if err != nil {
+		return err
+	}
+	defer release()
 	rec, err := readBuildRecord(state)
-	if err != nil || !rec.PendingRestart {
-		return nil
+	if err != nil || !rec.PendingRestart || rec.Installed != installed {
+		return err
 	}
 	rec.PendingRestart, rec.Starts = false, 0
 	return writeBuildRecord(state, rec)
+}
+
+// UpdateReplaced reports whether build.json no longer names installed, the build this daemon started with pending:
+// a rollback by `health --alert` or `update --rollback` put another build on disk, so the daemon exits.
+func (r *Runner) UpdateReplaced(installed string) bool {
+	rec, err := readBuildRecord(r.Env.StateDir())
+	return err == nil && rec.Installed != installed
 }

@@ -130,12 +130,54 @@ func TestSelfUpdateAutoRollback(t *testing.T) {
 		t.Fatalf("time rollback: %q %q", a, *galerts)
 	}
 
+	// the minutes count from the first daemon start, not the install: a late restart is not rolled back at once
+	k, kalerts := suRollbackFix(t)
+	_ = k.r.Store.SetCfg("update_health_min", "5")
+	late := at.Add(time.Hour)
+	if rolled, err := k.r.UpdateHealth(o(k), late, true); err != nil || rolled {
+		t.Fatalf("late first start: rolled %v err %v", rolled, err)
+	}
+	if rolled, _ := k.r.UpdateHealth(o(k), late.Add(4*time.Minute), false); rolled {
+		t.Fatal("rolled back 4 minutes after the first start")
+	}
+	if rolled, err := k.r.UpdateHealth(o(k), late.Add(6*time.Minute), false); err != nil || !rolled || len(*kalerts) != 1 {
+		t.Fatalf("6 minutes after the first start: rolled %v err %v alerts %q", rolled, err, *kalerts)
+	}
+	if k.r.UpdateReplaced(suOld) || !k.r.UpdateReplaced(suMid) {
+		t.Fatal("UpdateReplaced does not see the rollback")
+	}
+
+	// update_health_min 0 turns the time limit off
+	z, _ := suRollbackFix(t)
+	_ = z.r.Store.SetCfg("update_health_min", "0")
+	if rolled, err := z.r.UpdateHealth(o(z), at.Add(48*time.Hour), false); err != nil || rolled {
+		t.Fatalf("update_health_min 0: rolled %v err %v", rolled, err)
+	}
+
+	// a corrupt build.json is an error, never a silent rollback or a lost bad list
+	c, _ := suRollbackFix(t)
+	if err := os.WriteFile(filepath.Join(c.state, "build.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.r.UpdateHealth(o(c), at.Add(time.Hour), true); err == nil {
+		t.Fatal("corrupt build.json: no error from UpdateHealth")
+	}
+	if err := c.r.SelfUpdate(o(c)); err == nil {
+		t.Fatal("corrupt build.json: update went ahead")
+	}
+
 	// one completed pass clears pending_restart: later starts and time roll nothing back
 	h, halerts := suRollbackFix(t)
 	if rolled, _ := h.r.UpdateHealth(o(h), now, true); rolled {
 		t.Fatal("first start rolled back")
 	}
-	if err := h.r.UpdatePassed(); err != nil {
+	if err := h.r.UpdatePassed(suOld); err != nil { // a pass of another build clears nothing
+		t.Fatal(err)
+	}
+	if !suRecord(t, h.state).PendingRestart {
+		t.Fatal("a pass of another build cleared pending_restart")
+	}
+	if err := h.r.UpdatePassed(suMid); err != nil {
 		t.Fatal(err)
 	}
 	if rec := suRecord(t, h.state); rec.PendingRestart || rec.Starts != 0 {
