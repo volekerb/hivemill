@@ -30,6 +30,7 @@ type BuildState struct {
 	Behind    int    // main commits not installed; -1 = unknown
 	Oldest    time.Duration
 	Err       string // why Behind is unknown
+	NoSource  bool   // the runner's install source has no remote for the hivemill repo: it cannot see newer builds
 	Down      bool   // a peer that did not answer: kept for the alert, not printed
 	Broken    bool   // a machine whose hivemill printed no commit or is a modified build: alerted, not compared
 	Unread    bool   // its build could not be read now (ssh failed, peer down), as against read and not comparable
@@ -57,19 +58,28 @@ var buildCommitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 const buildLogRef = "origin/main"
 
+// suNoSourceLine is the health text of a runner whose update source does not track main.
+func suNoSourceLine(why string) string {
+	return "update source not tracking main: " + why + "; fix: " + suSourceFix
+}
+
 // mainBehind is how many origin/main commits commit lacks, and the age of the oldest of them.
 func (r *Runner) mainBehind(commit string, now time.Time) (int, time.Duration, error) {
 	if !buildCommitRe.MatchString(commit) {
 		return -1, 0, fmt.Errorf("commit %q is not a commit id", truncate(commit, 40))
 	}
 	home := r.Env.Home
-	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", buildLogRef+"^{commit}"); rc != 0 {
-		return -1, 0, errors.New("this home has no origin/main (run hivemill update --check)")
+	ref := buildLogRef
+	if remote, _, err := r.suSource(); err == nil {
+		ref = remote + "/main"
+	}
+	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); rc != 0 {
+		return -1, 0, fmt.Errorf("this home has no %s (run hivemill update --check)", ref)
 	}
 	if rc, _, _ := r.Tools.Git(home, "rev-parse", "--verify", "--quiet", commit+"^{commit}"); rc != 0 {
 		return -1, 0, fmt.Errorf("commit %s is not in this home (run hivemill update --check)", short(commit))
 	}
-	rc, out, errs := r.Tools.Git(home, "log", "--first-parent", "--format=%ct", commit+".."+buildLogRef)
+	rc, out, errs := r.Tools.Git(home, "log", "--first-parent", "--format=%ct", commit+".."+ref)
 	if rc != 0 {
 		return -1, 0, fmt.Errorf("git log: exit %d: %s", rc, firstLine(errs))
 	}
@@ -144,6 +154,11 @@ func (r *Runner) SelfBuild(now time.Time) BuildState {
 		b.Err = "this hivemill is a modified build"
 	}
 	b.Commit = installedCommit(rec, has, v)
+	if _, _, err := r.suSource(); errors.Is(err, errSuNoSource) {
+		b.Behind, b.NoSource = -1, true
+		b.Err = suNoSourceLine(strings.TrimPrefix(err.Error(), errSuNoSource.Error()+": "))
+		return b
+	}
 	r.fill(&b, now)
 	return b
 }
@@ -294,6 +309,9 @@ func (b BuildState) Line() string {
 		commit = "unknown"
 	}
 	line := fmt.Sprintf("build: %s at %s", what, commit)
+	if b.NoSource {
+		return line + ", " + b.Err
+	}
 	if b.Behind < 0 {
 		return line + ", behind main unknown: " + b.Err
 	}
@@ -437,6 +455,11 @@ func (r *Runner) buildBehindAlert(all []BuildState, stale string, open []string)
 			if b.Kind == "peer" {
 				dev = append(dev, b.Label)
 			}
+			continue
+		}
+		if b.NoSource { // once, with the one step that fixes it
+			refs = append(refs, fmt.Sprintf("%s %s at none", b.Kind, b.key()))
+			lines = append(lines, fmt.Sprintf("  %s %s: %s", b.Kind, b.Label, b.Err))
 			continue
 		}
 		if b.Broken {
