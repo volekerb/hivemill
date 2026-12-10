@@ -263,7 +263,7 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 		}
 		for _, x := range blocked {
 			pset[x.Task.Project] = true
-			if x.Kind == BlockedRun || !projectMatches(project, x.Task.Project) {
+			if x.Kind == BlockedRun || x.Kind == BlockedReserved || !projectMatches(project, x.Task.Project) {
 				continue
 			}
 			cause := "Waiting for a dependency"
