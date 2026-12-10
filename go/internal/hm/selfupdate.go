@@ -101,6 +101,13 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if err := os.MkdirAll(builds, 0o755); err != nil {
 		return suStep("build", err)
 	}
+	lock := filepath.Join(state, "update.lock")
+	lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return suStep("build", fmt.Errorf("another update is running (remove %s if it is stale): %v", lock, err))
+	}
+	lf.Close()
+	defer os.Remove(lock)
 	wt := filepath.Join(builds, short(target))
 	_ = os.RemoveAll(wt)
 	r.Tools.Git(home, "worktree", "prune")
@@ -127,7 +134,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	// (5) smoke: the new binary must report the target commit
 	rc2, vout := r.Tools.Sh("", time.Minute, nil, newHM, "--version")
 	if rc2 != 0 || !strings.Contains(vout, short(target)) {
-		return suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s: %s", filepath.Base(newHM), rc2, short(target), firstLine(vout)))
+		return suStep("smoke", fmt.Errorf("%s --version: exit %d, want commit %s (a build that cannot stamp the git revision reports unknown): %s", filepath.Base(newHM), rc2, short(target), firstLine(vout)))
 	}
 
 	// (6) keep the current binaries as the previous build, then swap the new ones in by rename
@@ -178,17 +185,29 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		}
 	}
 	// worker-guard.stamp is the builder's and tracks the home checkout (docs/worker-guard-go.md): left alone here.
+	// previous is swapped first and build.json written last; a failure undoes the binaries and previous.
+	prevOld := prev + ".old"
+	_ = os.RemoveAll(prevOld)
+	hadPrev := os.Rename(prev, prevOld) == nil
+	undoPrev := func() {
+		_ = os.RemoveAll(prev)
+		if hadPrev {
+			os.Rename(prevOld, prev)
+		}
+	}
+	if err := os.Rename(prevTmp, prev); err != nil {
+		undoPrev()
+		restore()
+		return suStep("install", err)
+	}
 	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFile(filepath.Join(state, "build.json"), string(b)+"\n", 0o644); err != nil {
+		undoPrev()
 		restore()
 		return suStep("install", err)
 	}
-	_ = os.RemoveAll(prev)
-	if err := os.Rename(prevTmp, prev); err != nil {
-		restore()
-		return suStep("install", err)
-	}
+	_ = os.RemoveAll(prevOld)
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
 	return nil
 }
@@ -263,7 +282,7 @@ func (r *Runner) suInstalled(state, bin string) string {
 	}
 	head, _, _ := strings.Cut(out[i+5:], ")")
 	rev := strings.Fields(head)
-	if len(rev) == 0 || rev[0] == "unknown" {
+	if len(rev) == 0 || rev[0] == "unknown" || len(rev) > 1 { // a modified build never counts as the commit it was built from
 		return ""
 	}
 	if b, err := os.ReadFile(filepath.Join(state, "build.json")); err == nil {
