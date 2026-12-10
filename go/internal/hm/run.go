@@ -43,13 +43,14 @@ func Active(state string) bool {
 
 // Runner ties the store, the tools and the event log together.
 type Runner struct {
-	Env   Env
-	Store Store
-	Tools Tools
-	Log   Log
-	Out   io.Writer
-	Warn  io.Writer // warnings that must stay off Out (nil: dropped)
-	Poll  time.Duration
+	reviewGate func(*Run) *GateRecord // test seam of TaskReview; nil = EvalGate
+	Env        Env
+	Store      Store
+	Tools      Tools
+	Log        Log
+	Out        io.Writer
+	Warn       io.Writer // warnings that must stay off Out (nil: dropped)
+	Poll       time.Duration
 	// ReadyWait bounds the wait for a new session's TUI (0 = 90 s).
 	ReadyWait time.Duration
 	// OwnerWords is the owner's quote a boss command carries (--owner-words), checked by AcceptOwnerWords: with it the
