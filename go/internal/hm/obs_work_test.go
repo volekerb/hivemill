@@ -71,13 +71,42 @@ func TestTasksPageGroupsByStateAndLinksTheTrace(t *testing.T) {
 		`scope="rowgroup" colspan="12">To merge`, `scope="rowgroup" colspan="12">Failed`, `scope="rowgroup" colspan="12">Queued`,
 		`href="/task?k=box-a%2FT-4"`, "tier T3 is above T2; the owner merges", "a question waits for you", "<code>T-9</code>",
 		`aria-sort="ascending"><a href="/tasks?dir=desc&amp;sort=id">ID`, `role="region" aria-label="tasks"`,
-		`<label for="tk-q">Search</label>`, `<label for="tk-goal">Goal</label>`} {
+		`<label for="tk-q">Search</label>`, `<label for="tk-goal">Goal</label>`,
+		`href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a> · <a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`,
+		`<a href="/tasks?view=investigate">Investigate</a>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/tasks lacks %q:\n%s", want, body)
 		}
 	}
 	if strings.Index(body, ">Waiting on you <span") > strings.Index(body, ">Failed <span") {
 		t.Fatal("what waits for the owner comes before the record")
+	}
+}
+
+// /tasks?view=investigate is the Investigate entry without a task: every started row opens its investigate view, and
+// filters, sorting and search keep the mode.
+func TestTasksInvestigateModeLinksEveryRow(t *testing.T) {
+	t.Parallel()
+	r, now := workRunner(t)
+	code, body, _ := workGet(t, r, "/tasks?view=investigate&sort=id", now)
+	if code != 200 {
+		t.Fatalf("GET /tasks?view=investigate: %d", code)
+	}
+	checkShell(t, body, "Investigate")
+	for _, want := range []string{`<h1>Investigate</h1>`, "Pick a task to investigate its run",
+		`<a href="/task?k=box-a%2FT-4&amp;view=investigate">T-4</a>`, `href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a>`,
+		`href="/tasks?sort=id&amp;status=failed&amp;view=investigate"`, `<input type="hidden" name="view" value="investigate">`,
+		`aria-sort="ascending"><a href="/tasks?dir=desc&amp;sort=id&amp;view=investigate">ID`, "<code>T-9</code>"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("/tasks?view=investigate lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `<a href="/task?k=box-a%2FT-4">T-4</a>`) || strings.Contains(body, `class="on" aria-current="page">Tasks</a>`) {
+		t.Fatal("in investigate mode a row's id opens Investigate and only Investigate is current")
+	}
+	_, body, _ = workGet(t, r, "/tasks?view=investigate&g=G-none", now)
+	if !strings.Contains(body, `<a href="/tasks?view=investigate">Clear the filters</a>`) {
+		t.Fatal("clearing the filters keeps investigate mode")
 	}
 }
 
@@ -203,7 +232,8 @@ func TestGoalPageAnswersStateBlockersAndTasks(t *testing.T) {
 	for _, want := range []string{`<h1>Goal G-1</h1>`, `<a href="/goals">Goals</a>`, `<b class="warn">Waits for you.</b>`,
 		"People sign in with a passkey.", "No passwords are stored.", "A passkey signs in", `<span class="chip ok">Met</span>`,
 		"tier T3 is above T2; the owner merges", "Ship with the old colours?", "blocked by another task",
-		`href="/goal?dir=asc&amp;g=G-1&amp;sort=updated"`, `href="/tasks?g=G-1"`, "box-a (5 tasks)"} {
+		`href="/goal?dir=asc&amp;g=G-1&amp;sort=updated"`, `href="/tasks?g=G-1"`, "box-a (5 tasks)",
+		`<a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`, `<a href="/tasks?view=investigate">Investigate</a>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/goal lacks %q:\n%s", want, body)
 		}

@@ -42,15 +42,17 @@ const (
 	cleanMaestro     = "maestro"
 	// cleanDeps (clean_pressure.go): gitignored build directories of idle tasks under disk pressure
 
-	goCacheIdle   = 7 * 24 * time.Hour
-	atticKeep     = 60 * 24 * time.Hour
-	tmpIdle       = 3 * time.Hour
-	tmpPressIdle  = 2 * time.Hour // on a temp filesystem under pressure
-	tmpWarnPct    = 90
-	userCacheIdle = 7 * 24 * time.Hour
-	maestroKeep   = 7 * 24 * time.Hour
-	diskWarnPct   = 85
-	diskUsageMeta = "disk_usage" // what the last clean saw, for `hivemill health`
+	goCacheIdle    = 7 * 24 * time.Hour
+	atticKeep      = 60 * 24 * time.Hour
+	tmpIdle        = 3 * time.Hour
+	tmpPressIdle   = 2 * time.Hour       // on a temp filesystem under pressure
+	tmpScratchIdle = 24 * time.Hour      // hivemill-* dirs and session scratch dirs
+	unknownWtIdle  = 14 * 24 * time.Hour // an entry of worktrees/ that is no task worktree
+	tmpWarnPct     = 90
+	userCacheIdle  = 7 * 24 * time.Hour
+	maestroKeep    = 7 * 24 * time.Hour
+	diskWarnPct    = 85
+	diskUsageMeta  = "disk_usage" // what the last clean saw, for `hivemill health`
 	// the spec for a session machine is one command argument (128 KiB at most), so its lists are bounded
 	specTasks = 2000
 	specAttic = 200
@@ -78,6 +80,8 @@ type CleanReport struct {
 	Tmp     []TmpUse // the temp filesystems
 	// Sizes is the size in MB per category of each machine whose disk is above diskWarnPct.
 	Sizes map[string]map[string]int64
+	// Usage is the full measure of each machine: in a dry run of every machine, otherwise of those above diskWarnPct.
+	Usage map[string]*MachineUsage `json:",omitempty"`
 	// DiskPressure: the disk of the worktrees was under pressure when the clean started (clean_pressure.go).
 	DiskPressure bool
 	FreeGB       int // free GB on that disk when the clean started; -1 = unknown
@@ -173,6 +177,7 @@ func (c *CleanReport) Print(w io.Writer) {
 	for _, p := range c.Pressure {
 		fmt.Fprintln(w, p)
 	}
+	c.printUsage(w)
 	freed := "freed"
 	if c.DryRun {
 		freed = "to free"
@@ -233,6 +238,7 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	}
 	rep.Disks = r.diskPerMachine() // after the removals
 	if dryRun {
+		rep.usage(r.Machine(), r.measureUsage(r.repoPaths()))
 		return rep, nil
 	}
 	r.recordDiskUsage(rep)
@@ -294,17 +300,113 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 	if err != nil {
 		return err
 	}
+	var inUsePaths []string
+	inUseWhy, scanned := "", false
+	busy := func() ([]string, string) { // the processes are scanned once, when the first old unknown entry needs it
+		if !scanned {
+			scanned = true
+			inUsePaths, inUseWhy = r.inUse()
+		}
+		return inUsePaths, inUseWhy
+	}
 	for _, e := range ents {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		m := worktreeName.FindStringSubmatch(e.Name())
 		if m == nil || !e.IsDir() {
+			r.cleanUnknownEntry(ctx, root, dir, e, busy, rep, now)
 			continue
 		}
 		r.cleanWorktree(root, filepath.Join(dir, e.Name()), m[1], m[2], rep, now)
 	}
 	return nil
+}
+
+// cleanUnknownEntry reports one entry of worktrees/ that is no task worktree; busy gives the paths processes use.
+func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir string, e fs.DirEntry, busy func() ([]string, string), rep *CleanReport, now time.Time) {
+	path := filepath.Join(dir, e.Name())
+	if strings.HasPrefix(e.Name(), "release-") { // release worktrees and checks of the runner: git registers them
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "release worktree of the runner"})
+		return
+	}
+	fi, err := os.Lstat(path)
+	if err != nil || !(e.IsDir() || e.Type().IsRegular()) {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "unknown entry of worktrees/, not a file or directory"})
+		return
+	}
+	if now.Sub(fi.ModTime()) < unknownWtIdle && e.Type().IsRegular() {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path,
+			Reason: fmt.Sprintf("unknown entry of worktrees/ (%d MB, %d days old), kept: newer than 14 days", fi.Size()>>20, int(now.Sub(fi.ModTime())/(24*time.Hour)))})
+		return
+	}
+	size, err := fsx.Size(root, e.Name())
+	if err != nil {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "unknown entry of worktrees/, cannot be measured: " + err.Error()})
+		return
+	}
+	newest := fi.ModTime()
+	if size.Newest.After(newest) {
+		newest = size.Newest
+	}
+	age := now.Sub(newest)
+	desc := fmt.Sprintf("unknown entry of worktrees/ (%d MB, %d days old)", size.Bytes>>20, int(age/(24*time.Hour)))
+	keep := func(why string) {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: desc + ", kept: " + why})
+	}
+	if age < unknownWtIdle {
+		keep("newer than 14 days")
+		return
+	}
+	paths, why := busy()
+	if why != "" {
+		keep(why)
+		return
+	}
+	if inside(paths, path) {
+		keep("a process uses it")
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	item := CleanItem{Kind: cleanWorktrees, Path: path, Bytes: size.Bytes, Reason: desc + ", removed"}
+	if e.IsDir() {
+		item.Kind, item.Reason = cleanAttic, desc+", moved to the attic"
+		if !rep.DryRun {
+			if err := r.atticMove(path, e.Name()); err != nil {
+				rep.Errors = append(rep.Errors, "attic "+path+": "+err.Error())
+				return
+			}
+		}
+	} else if !rep.DryRun {
+		ident, err := root.Identity(e.Name())
+		if err == nil {
+			_, err = fsx.Remove(root, e.Name(), ident)
+		}
+		if err != nil {
+			rep.Errors = append(rep.Errors, "remove "+path+": "+err.Error())
+			return
+		}
+	}
+	rep.Removed = append(rep.Removed, item)
+}
+
+// atticMove moves an unknown directory of worktrees/ into the attic as unknown-<name>, never over an earlier entry.
+func (r *Runner) atticMove(path, name string) error {
+	dir := r.atticDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, "unknown-"+name)
+	for i := 2; exists1(dst); i++ {
+		dst = filepath.Join(dir, fmt.Sprintf("unknown-%s-%d", name, i))
+	}
+	if err := os.Rename(path, dst); err != nil {
+		return err
+	}
+	now := time.Now() // the attic ages an entry from its move, not from the old time of the directory
+	return os.Chtimes(dst, now, now)
 }
 
 // cleanWorktree decides about one worktree with the task lock held, so no run of the task can start meanwhile.
@@ -1243,12 +1345,18 @@ func (r *Runner) expireAttic(rep *CleanReport, now time.Time) {
 	}
 	for _, e := range ents {
 		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < atticKeep {
+		if err != nil || !(fi.Mode().IsRegular() || fi.IsDir() && strings.HasPrefix(e.Name(), "unknown-")) || now.Sub(fi.ModTime()) < atticKeep {
 			continue
 		}
 		path := filepath.Join(r.atticDir(), e.Name())
 		if !rep.DryRun {
-			if err := os.Remove(path); err != nil {
+			if fi.IsDir() {
+				makeWritable(path)
+				err = os.RemoveAll(path)
+			} else {
+				err = os.Remove(path)
+			}
+			if err != nil {
 				rep.Errors = append(rep.Errors, "attic: "+err.Error())
 				continue
 			}
@@ -1271,6 +1379,7 @@ type MachineSpec struct {
 	Attic        []AtticWorktree // clone mode: ended worktrees to save and remove
 	Transcripts  []string        // worktree names whose old transcripts are gzipped
 	TranscriptD  int
+	Repos        []string // project clones whose task branches are counted
 }
 
 // AtticWorktree is one ended worktree of a clone-mode machine.
@@ -1286,7 +1395,7 @@ func (r *Runner) machineSpec(dryRun bool, ended []string) MachineSpec {
 		pressure = 0
 	}
 	return MachineSpec{TmpPressure: pressure, Home: r.Env.Home, DryRun: dryRun, GoCacheMaxGB: maxGB, DiskTrimPct: cfgInt(r.Store, "disk_trim_pct"),
-		Ended: ended, TranscriptD: cfgInt(r.Store, "transcript_keep_d")}
+		Ended: ended, TranscriptD: cfgInt(r.Store, "transcript_keep_d"), Repos: r.repoPaths()}
 }
 
 // endedTasks lists the ids of the tasks that are done or cancelled, or whose run failed long enough ago.
@@ -1537,11 +1646,22 @@ func (r *Runner) cleanTmpLeftovers(ctx context.Context, rep *CleanReport, now ti
 		}
 		return ""
 	}
+	envPaths := processEnvPaths()
+	scratchBusy := func(path string) string {
+		if why := busy(path); why != "" {
+			return why
+		}
+		if inside(envPaths, path) {
+			return "a running session uses it"
+		}
+		return ""
+	}
 	for _, dir := range r.tmpRoots() {
 		removeStale(ctx, rep, cleanTmp, now, dir, tmpIdle, busy, func(name string) bool {
 			return slices.ContainsFunc(tmpPatterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok })
 		})
 	}
+	r.cleanTmpScratch(ctx, r.tmpRoots(), tmpScratchIdle, scratchBusy, nil, rep, now)
 	// the containers themselves stay: sessions point TMPDIR and GOTMPDIR into them
 	keep := []string{"tmp", "go", "build", "go-build", "mod"}
 	other := func(name string) bool { return !slices.Contains(keep, name) }
@@ -1570,6 +1690,7 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 			continue
 		}
 		paths = append(paths, r.homes()...)
+		scratchEnv := processEnvPaths()
 		listed := map[string]bool{} // what the leftovers step already reported (a dry run leaves it there)
 		for _, list := range [][]CleanItem{rep.Removed, rep.Kept} {
 			for _, x := range list {
@@ -1587,10 +1708,55 @@ func (r *Runner) cleanTmpPressure(ctx context.Context, pct int, rep *CleanReport
 				!listed[filepath.Join(dir, name)] &&
 				!slices.ContainsFunc(tmpKeep, func(p string) bool { return strings.HasPrefix(name, p) })
 		})
+		r.cleanTmpScratch(ctx, []string{dir}, tmpPressIdle, func(path string) string {
+			if inside(append(paths, scratchEnv...), path) {
+				return "a process uses it"
+			}
+			return ""
+		}, listed, rep, now)
 		for i := from; i < len(rep.Removed); i++ {
 			rep.Removed[i].Reason = full
 		}
 	}
+}
+
+// cleanTmpScratch removes the hivemill-* directories of each temp root and the per-session scratch directories of
+// agent sessions (<root>/claude-<uid>/s/*) that nothing wrote for idle and no live process uses. skip are paths an
+// earlier step already reported.
+func (r *Runner) cleanTmpScratch(ctx context.Context, roots []string, idle time.Duration, busy func(string) string,
+	skip map[string]bool, rep *CleanReport, now time.Time) {
+	for _, dir := range roots {
+		removeStale(ctx, rep, cleanTmp, now, dir, idle, busy, func(name string) bool {
+			ok, _ := filepath.Match("hivemill-*", name)
+			return ok && !skip[filepath.Join(dir, name)]
+		})
+		sessions := filepath.Join(dir, "claude-"+strconv.Itoa(os.Getuid()), "s")
+		removeStale(ctx, rep, cleanTmp, now, sessions, idle, busy, func(name string) bool {
+			return !skip[filepath.Join(sessions, name)]
+		})
+	}
+}
+
+// processEnvPaths lists the absolute paths in the environments of this user's processes on Linux: a session keeps its
+// scratchpad in TMPDIR-like variables, though its cwd is elsewhere. Unreadable processes are skipped.
+func processEnvPaths() (out []string) {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, kv := range strings.Split(string(b), "\x00") {
+			if _, v, ok := strings.Cut(kv, "="); ok {
+				for _, p := range strings.Split(v, ":") {
+					if strings.HasPrefix(p, "/") {
+						out = append(out, filepath.Clean(p))
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // tmpTreeProtected preserves Git work, recent directory changes, and unreadable trees.
@@ -1830,8 +1996,117 @@ func (r *Runner) cleanSimulators(ctx context.Context, spec MachineSpec, rep *Cle
 	}
 }
 
-// categorySizes is the size in MB of what each category covers on this machine, empty ones left out.
-func (r *Runner) categorySizes() map[string]int64 {
+// Sizes of the categories that clean only measures: no category of their own removes them.
+const (
+	sizeDeps    = "deps"    // pnpm stores and node_modules under the factory worktrees
+	sizeLogs    = "logs"    // the factory home logs dir
+	sizeBackups = "backups" // the factory home backups dir
+)
+
+var (
+	// sizeWalkLimit bounds the walk of one tree; a tree still walking after it is reported as unknown.
+	sizeWalkLimit = 30 * time.Second
+	// sizeTotalLimit bounds all walks of one machine together; what is left unwalked is unknown.
+	sizeTotalLimit = 5 * time.Minute
+	// otherDirMin is the size from which a directory that no category counts is listed under other.
+	otherDirMin int64 = 1 << 30
+)
+
+// BigDir is a directory over otherDirMin that no category counts; Unknown is set when it could not be walked in time.
+type BigDir struct {
+	Path    string `json:"path"`
+	MB      int64  `json:"mb"`
+	Unknown bool   `json:"unknown,omitempty"`
+}
+
+// MachineUsage is what one machine's disk holds, as a dry run or a clean above diskWarnPct measured it.
+type MachineUsage struct {
+	TotalMB  int64            `json:"disk_total_mb"`
+	UsedPct  int              `json:"disk_used_pct"` // -1 = unreadable
+	SizesMB  map[string]int64 `json:"sizes_mb"`
+	Unknown  []string         `json:"unknown,omitempty"`       // categories whose walk hit the time limit
+	Branches map[string]int   `json:"task_branches,omitempty"` // local factory/ and codex/ branches per project clone
+	Other    []BigDir         `json:"other,omitempty"`
+}
+
+// timedSize is the size of the regular files below dir; ok is false when the walk passed the time limit.
+func timedSize(dir string, overall time.Time) (n int64, ok bool) {
+	deadline := time.Now().Add(sizeWalkLimit)
+	if overall.Before(deadline) {
+		deadline = overall
+	}
+	ok = true
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if !time.Now().Before(deadline) {
+			ok = false
+			return fs.SkipAll
+		}
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n, ok
+}
+
+// depDirs are the dependency stores: pnpm stores, and the node_modules at the top of each worktree or one level below.
+func (r *Runner) depDirs() []string {
+	h := r.Env.UserHome
+	dirs := []string{filepath.Join(h, ".local", "share", "pnpm"), filepath.Join(h, ".pnpm-store"),
+		filepath.Join(h, "Library", "pnpm"), filepath.Join(r.Env.Home, ".pnpm-store")}
+	wts, _ := os.ReadDir(filepath.Join(r.Env.Home, "worktrees"))
+	for _, w := range wts {
+		wt := filepath.Join(r.Env.Home, "worktrees", w.Name())
+		dirs = append(dirs, filepath.Join(wt, "node_modules"), filepath.Join(wt, ".pnpm-store"))
+		subs, _ := os.ReadDir(wt)
+		for _, s := range subs {
+			if s.IsDir() && s.Name() != "node_modules" && !strings.HasPrefix(s.Name(), ".") {
+				dirs = append(dirs, filepath.Join(wt, s.Name(), "node_modules"))
+			}
+		}
+	}
+	return dirs
+}
+
+// taskBranches counts the local factory/ and codex/ branches of each clone.
+func (r *Runner) taskBranches(repos []string) map[string]int {
+	out := map[string]int{}
+	for _, repo := range repos {
+		if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
+			continue
+		}
+		if rc, list, _ := r.Tools.Git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/factory/", "refs/heads/codex/"); rc == 0 {
+			out[repo] = len(strings.Fields(list))
+		}
+	}
+	return out
+}
+
+// repoPaths are the project clones the coordinator knows.
+func (r *Runner) repoPaths() (out []string) {
+	if r.Store == nil {
+		return nil
+	}
+	sq, err := r.sq()
+	if err != nil {
+		return nil
+	}
+	ps, err := sq.Projects()
+	if err != nil {
+		return nil
+	}
+	for _, p := range ps {
+		if p.RepoPath != "" && !slices.Contains(out, p.RepoPath) {
+			out = append(out, p.RepoPath)
+		}
+	}
+	return out
+}
+
+// measureUsage walks every category once, each tree within sizeWalkLimit, and lists the big directories no category counts.
+func (r *Runner) measureUsage(repos []string) *MachineUsage {
 	h := r.Env.UserHome
 	dirs := map[string][]string{
 		cleanWorktrees:   {filepath.Join(r.Env.Home, "worktrees")},
@@ -1841,27 +2116,162 @@ func (r *Runner) categorySizes() map[string]int64 {
 		cleanTmp:         {filepath.Join(h, ".cache", "hivemill", "tmp"), filepath.Join(h, ".cache", "hivemill", "go", "tmp")},
 		cleanDerived:     {filepath.Join(h, "Library", "Developer", "Xcode", "DerivedData")},
 		cleanSim:         {filepath.Join(h, "Library", "Developer", "CoreSimulator")},
+		sizeDeps:         r.depDirs(),
+		sizeLogs:         {filepath.Join(r.Env.Home, "logs")},
+		sizeBackups:      {filepath.Join(r.Env.Home, "backups")},
 	}
 	if GOOS == "darwin" { // only cleaned there
 		dirs[cleanMaestro] = r.maestroDirs()
 	}
-	for _, root := range r.tmpRoots() {
+	roots := r.tmpRoots()
+	for _, root := range roots {
 		// a TMPDIR inside one of the cache directories is already counted
 		if !slices.ContainsFunc(dirs[cleanTmp], func(d string) bool { return inside([]string{root}, d) }) {
 			dirs[cleanTmp] = append(dirs[cleanTmp], root)
 		}
 	}
-	out := map[string]int64{}
+	overall := time.Now().Add(sizeTotalLimit) // all walks of one measure share it
+	u := &MachineUsage{SizesMB: map[string]int64{}, UsedPct: -1}
+	disk := r.Env.Home
+	if _, err := os.Stat(disk); err != nil {
+		disk = h
+	}
+	if total, free, err := r.diskUse(disk); err == nil && total > 0 {
+		u.TotalMB, u.UsedPct = int64(total>>20), usedPct(total, free)
+	}
+	counted := map[string]int64{} // every counted directory, with its size
 	for kind, list := range dirs {
 		var n int64
+		slow := false
 		for _, d := range list {
-			n += dirSize(d)
+			sz, ok := timedSize(d, overall)
+			n += sz
+			counted[filepath.Clean(d)] = sz
+			slow = slow || !ok
 		}
-		if n >= 1<<20 {
-			out[kind] = n >> 20
+		if slow {
+			u.Unknown = append(u.Unknown, kind)
+		} else if n >= 1<<20 {
+			u.SizesMB[kind] = n >> 20
 		}
 	}
-	return out
+	slices.Sort(u.Unknown)
+	u.Branches = r.taskBranches(repos)
+
+	// Of a temp root only the names clean removes count; the rest of it is looked at like any other directory.
+	for _, root := range roots {
+		delete(counted, filepath.Clean(root))
+	}
+	parents := []string{r.Env.Home, filepath.Join(h, ".cache")}
+	if GOOS == "darwin" {
+		parents = append(parents, filepath.Join(h, "Library", "Caches"))
+	}
+	parents = append(parents, roots...)
+	seen := map[string]bool{}
+	for _, p := range parents {
+		ents, err := os.ReadDir(p)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			child := filepath.Join(p, e.Name())
+			if !e.IsDir() || seen[child] || tmpNamed(e.Name()) && slices.Contains(roots, p) {
+				continue
+			}
+			seen[child] = true
+			if _, whole := counted[child]; whole || insideCounted(counted, child) {
+				continue
+			}
+			n, ok := timedSize(child, overall)
+			if !ok {
+				u.Other = append(u.Other, BigDir{Path: child, Unknown: true})
+				continue
+			}
+			for d, sz := range counted { // counted directories below the child are not other
+				if strings.HasPrefix(d, child+"/") && !insideCounted(counted, d) {
+					n -= sz
+				}
+			}
+			if n >= otherDirMin {
+				u.Other = append(u.Other, BigDir{Path: child, MB: n >> 20})
+			}
+		}
+	}
+	slices.SortFunc(u.Other, func(a, b BigDir) int { return cmp.Compare(b.MB, a.MB) })
+	return u
+}
+
+// tmpNamed reports whether clean's temp step removes entries of this name.
+func tmpNamed(name string) bool {
+	for _, p := range tmpPatterns {
+		if ok, _ := path.Match(p, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// insideCounted reports whether dir is below one of the counted directories.
+func insideCounted(counted map[string]int64, dir string) bool {
+	for d := range counted {
+		if strings.HasPrefix(dir, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *CleanReport) usage(machine string, u *MachineUsage) {
+	if c.Usage == nil {
+		c.Usage = map[string]*MachineUsage{}
+	}
+	c.Usage[machine] = u
+	c.sizes(machine, u.SizesMB)
+}
+
+// printUsage writes one table per machine: disk, then each category in MB, largest first.
+func (c *CleanReport) printUsage(w io.Writer) {
+	names := make([]string, 0, len(c.Usage))
+	for m := range c.Usage {
+		names = append(names, m)
+	}
+	slices.Sort(names)
+	for _, m := range names {
+		u := c.Usage[m]
+		pct := "unknown"
+		if u.UsedPct >= 0 {
+			pct = strconv.Itoa(u.UsedPct) + "%"
+		}
+		fmt.Fprintf(w, "sizes on %s: disk %d MB total, %s used\n", m, u.TotalMB, pct)
+		kinds := make([]string, 0, len(u.SizesMB))
+		for k := range u.SizesMB {
+			kinds = append(kinds, k)
+		}
+		slices.SortFunc(kinds, func(a, b string) int {
+			return cmp.Or(cmp.Compare(u.SizesMB[b], u.SizesMB[a]), cmp.Compare(a, b))
+		})
+		for _, k := range kinds {
+			fmt.Fprintf(w, "  %-12s %8d MB\n", k, u.SizesMB[k])
+		}
+		for _, k := range u.Unknown {
+			fmt.Fprintf(w, "  %-12s %8s\n", k, "unknown")
+		}
+		repos := make([]string, 0, len(u.Branches))
+		for p := range u.Branches {
+			repos = append(repos, p)
+		}
+		slices.Sort(repos)
+		for _, p := range repos {
+			fmt.Fprintf(w, "  task branches %d in %s\n", u.Branches[p], p)
+		}
+		for _, d := range u.Other {
+			if d.Unknown {
+				fmt.Fprintf(w, "  other        %8s %s\n", "unknown", d.Path)
+			} else {
+				fmt.Fprintf(w, "  other        %8d MB %s\n", d.MB, d.Path)
+			}
+		}
+	}
 }
 
 func (r *Runner) fullDisk(path string) bool {
@@ -1903,8 +2313,8 @@ func (r *Runner) LocalClean(ctx context.Context, spec MachineSpec, now time.Time
 	if _, err := os.Stat(disk); err != nil {
 		disk = r.Env.UserHome
 	}
-	if r.fullDisk(disk) {
-		rep.Sizes = map[string]map[string]int64{"": r.categorySizes()}
+	if spec.DryRun || r.fullDisk(disk) { // a scheduled clean below the level measures nothing
+		rep.usage("", r.measureUsage(spec.Repos))
 	}
 	return rep, ctx.Err()
 }
@@ -2103,7 +2513,9 @@ func (c *CleanReport) merge(machine string, got *CleanReport) {
 		u.Machine = machine
 		c.Tmp = append(c.Tmp, u)
 	}
-	if s := got.Sizes[""]; s != nil {
+	if u := got.Usage[""]; u != nil {
+		c.usage(machine, u)
+	} else if s := got.Sizes[""]; s != nil {
 		c.sizes(machine, s)
 	}
 }
@@ -2187,7 +2599,7 @@ type diskUsage struct {
 
 func (r *Runner) recordDiskUsage(rep *CleanReport) {
 	if r.fullDisk(r.Env.Home) {
-		rep.sizes(r.Machine(), r.categorySizes())
+		rep.usage(r.Machine(), r.measureUsage(r.repoPaths()))
 	}
 	// a machine that was not cleaned this time keeps its last temp readings: its warning is not resolved
 	tmp := slices.Clone(rep.Tmp)
@@ -2218,7 +2630,12 @@ func (r *Runner) diskCheck() *OwnerAlert {
 		}
 		sizes := u.Sizes[d.Machine]
 		kinds := slices.Clone(cleanKinds)
-		slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Compare(sizes[b], sizes[a]) })
+		for k := range sizes {
+			if !slices.Contains(kinds, k) {
+				kinds = append(kinds, k)
+			}
+		}
+		slices.SortStableFunc(kinds, func(a, b string) int { return cmp.Or(cmp.Compare(sizes[b], sizes[a]), cmp.Compare(a, b)) })
 		var top []string
 		for _, k := range kinds[:3] {
 			if sizes[k] > 0 {
