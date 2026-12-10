@@ -34,6 +34,7 @@ func TestTaskSettingsHivemillAllowsOnlyReadOnlyForms(t *testing.T) {
 		"Bash(hivemill spend)", "Bash(hivemill spend *)",
 		"Bash(hivemill run status)", "Bash(hivemill run status *)",
 		"Bash(hivemill task show *)", "Bash(hivemill goal show *)", "Bash(hivemill goal tokens *)",
+		"Bash(hivemill branches audit)", "Bash(hivemill branches audit *)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("task hivemill allows\n got %q\nwant %q", got, want)
@@ -42,5 +43,22 @@ func TestTaskSettingsHivemillAllowsOnlyReadOnlyForms(t *testing.T) {
 		if !slices.Contains(d.Permissions.Deny, deny) {
 			t.Errorf("deny %s lost", deny)
 		}
+	}
+}
+
+// T-2406: the planner may run the read-only `hivemill branches audit`; every other branches form stays refused.
+func TestPlannerMayRunBranchesAudit(t *testing.T) {
+	for _, argv := range [][]string{{"hivemill", "branches", "audit"}, {"hivemill", "branches", "audit", "--json"}} {
+		if why := plannerCommand(argv); why != "" {
+			t.Errorf("%v refused: %s", argv, why)
+		}
+	}
+	for _, argv := range [][]string{{"hivemill", "branches"}, {"hivemill", "branches", "delete", "x"}, {"hivemill", "branches", "prune"}, {"hivemill", "branches", "--audit"}} {
+		if why := plannerCommand(argv); why == "" {
+			t.Errorf("%v allowed, want refused", argv)
+		}
+	}
+	if why := PlannerBash("hivemill branches audit"); why != "" {
+		t.Errorf("PlannerBash refused branches audit: %s", why)
 	}
 }
