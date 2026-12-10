@@ -401,3 +401,29 @@ func TestCmdProofPipelineCannotHideShellFailure(t *testing.T) {
 		}
 	}
 }
+
+// The gate-blocked question counts the automatic runs and calls them exhausted only when the re-queue was used.
+func TestHeldAskStatesAutomaticRuns(t *testing.T) {
+	for _, tc := range []struct {
+		timeouts int
+		want     string
+		not      string
+	}{{0, "ran this head 1 time(s) automatically.", "exhausted"}, {1, "ran this head 2 time(s) automatically. Automatic retries are exhausted.", ""}} {
+		r, s, run := landRunner(t, "OPEN", landHead)
+		sq, err := r.sq()
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.State, run.LocalCI = Held, &LocalCI{Head: landHead, RC: 1, Blocked: "infra"}
+		j := r.newCIJob(run, landHead, "true", time.Minute, r.logDir(run))
+		j.Timeouts = tc.timeouts
+		if err := r.saveCIJob(j); err != nil {
+			t.Fatal(err)
+		}
+		r.fileHeldAsk(sq, run, "gate blocked")
+		asks, err := s.Asks("open")
+		if err != nil || len(asks) != 1 || !strings.Contains(asks[0].Question, tc.want) || (tc.not != "" && strings.Contains(asks[0].Question, tc.not)) {
+			t.Errorf("timeouts %d: %v %+v", tc.timeouts, err, asks)
+		}
+	}
+}
