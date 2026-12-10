@@ -91,7 +91,7 @@ type gqlPR struct {
 
 type gqlRef struct {
 	BranchProtectionRule *struct {
-		RequiresStatusChecks       bool
+		RequiresStatusChecks       *bool
 		RequiresStrictStatusChecks *bool
 	}
 	Target struct {
@@ -245,8 +245,11 @@ func (r *Runner) pollPRs(runs []Run) *prPoll {
 			_, present := fields["branchProtectionRule"]
 			bp := &basePoll{ProtectionKnown: rc == 0 && present, NotStrict: rc == 0 && present}
 			if rule := n.BranchProtectionRule; rule != nil {
+				// "up to date" is enforced only with required status checks (owner 2026-12-10: follow GitHub); a
+				// strict flag whose companion field is missing stays strict
 				bp.ProtectionKnown = bp.ProtectionKnown && rule.RequiresStrictStatusChecks != nil
-				bp.NotStrict = bp.ProtectionKnown && !*rule.RequiresStrictStatusChecks
+				bp.NotStrict = bp.ProtectionKnown && (!*rule.RequiresStrictStatusChecks ||
+					(rule.RequiresStatusChecks != nil && !*rule.RequiresStatusChecks))
 			}
 			for _, c := range n.Target.History.Nodes {
 				bc := baseCommit{Oid: c.Oid, More: c.CheckSuites.PageInfo.HasNextPage}

@@ -123,3 +123,130 @@ func TestPickMachineCountsOpenWaitingSessions(t *testing.T) {
 		t.Errorf("closed waiting sessions do not count: %+v", pl)
 	}
 }
+
+// redMainRig: max_concurrent=1 is full, and zz-test/www's main is red with T-0001 named its fix task. T-0003, a task of
+// the same repo, is not the fix.
+func redMainRig(t *testing.T) (*Runner, *SQLite) {
+	t.Helper()
+	r, s, _, _ := cloneRunner(t)
+	_ = s.SetCfg("session_machines", "")
+	newFakePRs(r)
+	_ = s.SetCfg("max_concurrent", "1")
+	if _, err := s.db.Exec(`INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES('T-0003','G-001','x','spec','1. marker - cmd:test -f marker.txt => exit 0','todo')`); err != nil {
+		t.Fatal(err)
+	}
+	putRuns(t, s, &Run{Task: "T-0009", Project: "www", Repo: "zz-test/www", State: Working})
+	if err := s.SetRedMain("zz-test/www", map[string]any{"sha": "abc", "run": "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRedMainFix("zz-test/www", "T-0001"); err != nil {
+		t.Fatal(err)
+	}
+	return r, s
+}
+
+func bypasses(t *testing.T, r *Runner) []Event {
+	t.Helper()
+	if _, err := os.Stat(r.Log.Path); err != nil {
+		return nil
+	}
+	return eventsOf(t, r, "dispatch.redmain_bypass")
+}
+
+func TestRedMainFixBypassesRunCaps(t *testing.T) {
+	r, s := redMainRig(t)
+	if err := r.Start("T-0003"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "max_concurrent=1") {
+		t.Fatalf("other task: %v", err)
+	}
+	if err := r.Start("T-0001"); err != nil {
+		t.Fatalf("fix task held by max_concurrent: %v", err)
+	}
+	ev := bypasses(t, r)
+	if len(ev) != 1 || ev[0].Data["task"] != "T-0001" || !strings.HasPrefix(fmt.Sprint(ev[0].Data["cap"]), "max_concurrent=1") {
+		t.Fatalf("bypass events: %+v", ev)
+	}
+	// one bypass run per repo: a renamed fix task waits for the first to end
+	if err := s.SetRedMainFix("zz-test/www", "T-0003"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start("T-0003"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "max_concurrent=1") {
+		t.Fatalf("second bypass run: %v", err)
+	}
+	// max_waiting too, once the first bypass run is over
+	x, _ := s.Run("T-0001")
+	x.State = Merged
+	putRuns(t, s, x, &Run{Task: "T-0008", Project: "www", State: Gated})
+	_ = s.SetCfg("max_concurrent", "5")
+	_ = s.SetCfg("max_waiting", "1")
+	if err := r.Start("T-0003"); err != nil {
+		t.Fatalf("fix task held by max_waiting: %v", err)
+	}
+	if ev := bypasses(t, r); len(ev) != 2 || ev[1].Data["task"] != "T-0003" || !strings.HasPrefix(fmt.Sprint(ev[1].Data["cap"]), "max_waiting=1") {
+		t.Fatalf("bypass events: %+v", ev)
+	}
+}
+
+func TestRedMainOtherTasksObeyCaps(t *testing.T) {
+	r, s := redMainRig(t)
+	if err := r.Start("T-0003"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "max_concurrent=1") {
+		t.Fatalf("other task of the red repo: %v", err)
+	}
+	// a pass at max_waiting starts the fix task only, even when it comes after the other task
+	_ = s.SetCfg("max_concurrent", "5")
+	_ = s.SetCfg("max_waiting", "1")
+	putRuns(t, s, &Run{Task: "T-0008", Project: "www", State: Gated})
+	_, _ = s.db.Exec(`UPDATE tasks SET priority=9 WHERE id='T-0001'`)
+	_, _ = s.db.Exec(`UPDATE tasks SET priority=0 WHERE id='T-0003'`)
+	var out strings.Builder
+	r.Out = &out
+	if err := r.Pass(true); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := s.Run("T-0001"); x == nil || x.State != Working {
+		t.Fatalf("pass did not start the fix task: %+v\n%s", x, out.String())
+	}
+	if x, _ := s.Run("T-0003"); x != nil {
+		t.Fatalf("T-0003 started past the caps: %+v", x)
+	}
+}
+
+func TestGreenMainNoBypass(t *testing.T) {
+	r, s := redMainRig(t)
+	if err := s.SetRedMain("zz-test/www", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "max_concurrent=1") {
+		t.Fatalf("green main: %v", err)
+	}
+	if err := r.Pass(true); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := s.Run("T-0001"); x != nil || len(bypasses(t, r)) != 0 {
+		t.Fatalf("green main bypassed: %+v", x)
+	}
+}
+
+func TestRedMainFixRespectsDrain(t *testing.T) {
+	r, s := redMainRig(t)
+	if err := r.SetDrain(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "drain") {
+		t.Fatalf("global drain: %v", err)
+	}
+	if err := r.SetDrain(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetProjectDrain("www", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start("T-0001"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "drain") {
+		t.Fatalf("project drain: %v", err)
+	}
+	if err := r.Pass(true); err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := s.Run("T-0001"); x != nil || len(bypasses(t, r)) != 0 {
+		t.Fatalf("drained fix task started: %+v", x)
+	}
+}

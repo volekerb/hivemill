@@ -39,6 +39,9 @@ type BuildRecord struct {
 	StartedAt string `json:"started_at,omitempty"`
 	// Bad lists commits rolled back: update never installs one again (newest last, at most suBadKeep).
 	Bad []string `json:"bad,omitempty"`
+	// Machines is the commit installed on each clone-mode session machine; MachineFails counts failed pushes (G-094 step 5).
+	Machines     map[string]string      `json:"machines,omitempty"`
+	MachineFails map[string]MachineFail `json:"machine_fails,omitempty"`
 }
 
 const (
@@ -96,6 +99,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	if installed != "" {
 		if rc, _, _ := r.Tools.Git(home, "merge-base", "--is-ancestor", target, installed); rc == 0 {
 			fmt.Fprintf(out, "up to date: installed %s, target %s\n", short(installed), short(target))
+			r.updateMachines(state, bin, installed, out)
 			return nil
 		}
 		if rc, n, _ := r.Tools.Git(home, "rev-list", "--count", installed+".."+target); rc == 0 {
@@ -220,7 +224,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	prevInRec := installed
 	if keepPrev {
 		prevInRec = old.Previous
-		rec := BuildRecord{Installed: target, Previous: prevInRec, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad}
+		rec := BuildRecord{Installed: target, Previous: prevInRec, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad, Machines: old.Machines, MachineFails: old.MachineFails}
 		if err := writeBuildRecord(state, rec); err != nil {
 			restore()
 			_ = os.RemoveAll(prevTmp)
@@ -245,7 +249,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 		return suStep("install", err)
 	}
 	saved = prev
-	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad}
+	rec := BuildRecord{Installed: target, Previous: installed, At: time.Now().UTC().Format(time.RFC3339), PendingRestart: true, Bad: old.Bad, Machines: old.Machines, MachineFails: old.MachineFails}
 	if err := writeBuildRecord(state, rec); err != nil {
 		restore() // before undoPrev: the saved binaries are read from previous
 		undoPrev()
@@ -253,6 +257,7 @@ func (r *Runner) SelfUpdate(o SelfUpdateOpts) error {
 	}
 	_ = os.RemoveAll(prevOld)
 	fmt.Fprintf(out, "installed %s (was %s, %s commits behind); restart pending\n", short(target), short(installed), behind)
+	r.updateMachines(state, bin, target, out)
 	return nil
 }
 
