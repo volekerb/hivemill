@@ -44,7 +44,7 @@ type Run struct {
 	Judges                                                    []string
 	State                                                     string // working | gated | judging | judged | merging | merged | failed | reverted | cancelled
 	Round, GateBlocks, GateBlocksTotal, JudgeRounds, CIRounds int
-	JudgeBlocks, Refreshes, RerunFailures                     int
+	JudgeBlocks, Refreshes, RerunFailures, NotRunReturns      int
 	Risky                                                     bool
 	RiskWhy, Model, Effort, Tier                              string
 	Head, JudgeHead, PRURL, MergeSHA, MergeHold               string
