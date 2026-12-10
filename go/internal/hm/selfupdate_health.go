@@ -344,15 +344,11 @@ func (r *Runner) HealthBuildLines(now time.Time) []string {
 
 // buildStep is what a runner past the limit needs.
 func buildStep(b BuildState) string {
-	switch {
-	case b.Kind == "machine":
-		return "update it from this runner: hivemill machine add " + b.Machine + " --mode clone"
-	case b.Kind == "peer":
-		return "on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log (hivemill update --check)"
-	case !b.HasRecord:
-		return "its build predates the update command: run hivemill update once by hand there"
+	where := "on that runner"
+	if b.Kind == "machine" {
+		where = "on machine " + b.Machine
 	}
-	return "read its update log: hivemill update --check there shows why the update did not install"
+	return where + " run hivemill update once by hand if its build predates the update command, otherwise read its update log (hivemill update --check)"
 }
 
 // behindLimit says why b is past update_behind_max or update_behind_hours ("" = within both, or unknown).

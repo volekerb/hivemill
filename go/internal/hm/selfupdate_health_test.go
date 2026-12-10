@@ -189,7 +189,7 @@ func TestBuildBehindAlert(t *testing.T) {
 		t.Fatal("no build_behind check")
 	}
 	for _, w := range []string{
-		"machine Studio at " + bbW1[:12] + ": 25 commits behind (update_behind_max 20); update it from this runner: hivemill machine add w1 --mode clone",
+		"machine Studio at " + bbW1[:12] + ": 25 commits behind (update_behind_max 20); on machine w1 run hivemill update once by hand if its build predates the update command, otherwise read its update log (hivemill update --check)",
 		"peer Workshop at " + bbPeer[:8] + ": oldest main commit not installed is 30h0m0s old (update_behind_hours 24); on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log",
 		"dev build, not checked: Laptop",
 	} {
@@ -210,7 +210,7 @@ func TestBuildBehindAlert(t *testing.T) {
 	_ = f.s.SetCfg("obs_peers", "")
 	_ = f.s.SetCfg("session_machines", "")
 	a = buildAlert(f.r.OwnerChecks(now.Add(time.Second)))
-	if a == nil || !strings.Contains(a.Text, "runner Core at "+bbSelf[:12]+": 3 commits behind (update_behind_max 2); read its update log") {
+	if a == nil || !strings.Contains(a.Text, "runner Core at "+bbSelf[:12]+": 3 commits behind (update_behind_max 2); on that runner run hivemill update once by hand if its build predates the update command, otherwise read its update log") {
 		t.Fatalf("self alert: %+v", a)
 	}
 	// within both limits, or only a dev peer: no check

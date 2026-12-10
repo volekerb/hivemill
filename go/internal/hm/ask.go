@@ -246,7 +246,7 @@ func AskLine(a Ask, now time.Time) string {
 
 // OwnerAlert is one condition `hivemill health --alert` reports to the owner.
 type OwnerAlert struct {
-	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp | build_behind
+	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp
 	Ref  string // the feed row's text: the same ref while the condition is the same
 	Text string // what `hivemill health` prints
 }
@@ -254,8 +254,7 @@ type OwnerAlert struct {
 // OwnerChecks are the starvation and owner-queue checks (they do not change the dead-man result):
 //   - hivemill-idle: no task dispatched for idle_alert_min while an active goal exists and a run slot is free (drain off),
 //     with the likely causes;
-//   - hivemill-asks: owner questions open for longer than ask_alert_h, in one digest;
-//   - build_behind: a runner build past update_behind_max or update_behind_hours (selfupdate_health.go).
+//   - hivemill-asks: owner questions open for longer than ask_alert_h, in one digest.
 func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	s, err := r.sq()
 	if err != nil {
@@ -412,14 +411,11 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			sent = append(sent, a.Kind)
 		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind":
 			next := "hivemill ask list"
-			switch a.Kind {
-			case "hivemill-asks":
-			case "build_behind":
-				next = "hivemill health"
-			default:
+			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
 			}
 			if a.Kind == "build_behind" {
+				next = "hivemill health"
 				if err := s.narrowBuildRef(a.Ref); err != nil {
 					return sent, err
 				}
