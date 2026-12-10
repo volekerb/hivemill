@@ -1,6 +1,6 @@
 # Backlog audit 2026-12-08, part 4: goals G-063 to G-073 and three drafts
 
-Verdicts only. Task and goal statuses are a snapshot read on 2026-12-09, not tied to the commit. Every file and line cited below is as of origin/main 285a3a3a9. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
+Verdicts only. Task and goal statuses are a snapshot read on 2026-12-09, not tied to the commit. Every file and line cited below is valid at origin/main 285a3a3a9 only; on a later main the line numbers may have moved, so check them with `git show 285a3a3a9:<path>`. Nothing was cancelled or changed by this audit; the planner cancels or keeps tasks after it merges. All evidence was read from `origin/main` (head 285a3a3a9) and from `hivemill task show`, `hivemill goal show` and `gh pr view`.
 
 Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python path it targets is gone), DONE-ELSEWHERE (already on main), OWNER (needs a decision).
 
@@ -39,7 +39,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 | T-1781 | G-064 | daily spend line in the director digest | todo | DONE-ELSEWHERE | Spend page has `$ per merged PR` (`go/internal/hm/obs_spend_tokens.go`, `spendTaskKey`; column asserted at `obs_spend_tokens_test.go:213`); no director digest exists | Cancel |
 | T-1782 | G-064 | hm-spend before/after metrics | done | DONE-ELSEWHERE | PR 877 MERGED, commit 0ccb8e6d5 | None |
 | T-1783 | G-064 | Go test renders real role settings and asserts limits | todo | KEEP | `git grep CacheTtl origin/main -- 'go/**/*_test.go'` finds no test that asserts limits in `go/internal/hm/assets/*.json.in` | One Go test in `go/internal/hm` that renders each template and asserts the cache TTL and context caps |
-| T-1784 | G-064 | research: cache TTL for short-lived workers | blocked | DONE-ELSEWHERE | `docs/option-b-runner.md:158`: `promptCacheTtl` and `subagentPromptCacheTtl` are `5m`; set in `go/internal/hm/assets/task.json.in` | Cancel |
+| T-1784 | G-064 | research: cache TTL for short-lived workers | blocked | DONE-ELSEWHERE | `docs/option-b-runner.md:154`: `promptCacheTtl` and `subagentPromptCacheTtl` are `5m`; set in `go/internal/hm/assets/task.json.in` | Cancel |
 | T-1785 | G-064 | role text: one CI watch, no acks | todo | OBSOLETE | Targets reviewer, qa and director role text, which the runner does not run; the runner watches CI itself | Cancel |
 | T-1786 | G-064 | apply 5-minute TTL to worker roles | todo | DONE-ELSEWHERE | Same as T-1784 (`task.json.in`) | Cancel |
 | T-1787 | G-064 | before/after spend report | todo | OBSOLETE | The run window (2026-11-23/24) is past and the spend page and waste detector (commit 1997ecb50, #1287) replaced it | Cancel |
@@ -78,7 +78,7 @@ Verdicts: KEEP (still a real gap on main), OBSOLETE (superseded, or the Python p
 
 `git grep evalJudge origin/main -- go` returns only the definition at `go/internal/hm/eval.go:188` (comment at line 187); there is no call site. The owner note in `docs/releases/v0.6.0-readiness.md:13` is still true.
 
-- T-1866 (judge-only eval on red CI or conflict): **KEEP**. Wire the function, do not delete it. The judge-only path ends at `go/internal/hm/run.go:815` (`cannot reach the task session`) because the resume needs a session; the smallest step is to call `r.evalJudge(run)` from that gate path when `run.EvalMode == EvalJudgeOnly`, and add one test where CI is red. The `docs/option-b-runner.md:450-453` text already promises this behaviour.
+- T-1866 (judge-only eval on red CI or conflict): **KEEP**. Wire the function, do not delete it. The judge-only path ends at `go/internal/hm/run.go:789` (`cannot reach the task session`) because the resume needs a session; the smallest step is to call `r.evalJudge(run)` from that gate path when `run.EvalMode == EvalJudgeOnly`, and add one test where CI is red. The `docs/option-b-runner.md:443-447` text already promises this behaviour.
 - T-1865 (owner confirms a manual criterion): **OWNER**. No confirm command exists in `go/` (`git grep -i confirm` finds no task-confirm path). Question: should manual criteria be confirmable by a CLI command, or is the PR note enough?
 
 ### T-2377 (G-081, hivemill-www): catalog drift check
