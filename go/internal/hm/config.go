@@ -96,6 +96,7 @@ var Defaults = map[string]string{
 	"worktree_keep_h":        "24", // a done or cancelled task keeps its worktree this long
 	"disk_trim_pct":          "80", // above this disk use of the home, Go build caches idle for 7 days are emptied
 	"clean_attic_after_d":    "3",  // an ended task's dirty or unmerged worktree is saved to the attic after this; off = never
+	"clean_stale_days":       "7",  // a blocked, in_review or todo task's worktree idle this long goes to the attic, branch kept; 0 or off = never
 	"clean_tmp_pressure_pct": "80", // a temp filesystem over this loses known leftovers idle for 2 h; off = never
 	// disk pressure (clean_pressure.go): below clean_pressure_free_gb free or at clean_pressure_pct used on the disk of
 	// the worktrees, ended tasks keep them only clean_pressure_age_h; 0 or off turns a threshold off

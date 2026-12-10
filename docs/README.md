@@ -6,7 +6,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 
 - [SETUP.md](SETUP.md): install, first project, testing a fresh install.
 - [first-project.md](first-project.md): a first project from start to merge.
-- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys (`project gate` dry-runs a proposed gate command on a fresh clone before it sets it).
+- [option-b-runner.md](option-b-runner.md): how the runner works, its commands and config keys, disk cleanup with stale worktrees and the attic (`project gate` dry-runs a proposed gate command on a fresh clone before it sets it).
 - [hivemill-planner.md](hivemill-planner.md): the planner, the boss chat and the owner queue.
 - [hivemill-observability.md](hivemill-observability.md): the `hivemill obs` console and its API.
 - [herdr-app-dashboard.md](herdr-app-dashboard.md): the dashboard inside the Herdr app.
