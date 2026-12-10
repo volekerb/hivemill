@@ -338,16 +338,20 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 }
 
 // runForBaseOnlyHead makes the record the final merge requires for a head the runner itself produced: run is approved
-// (an owner approval of a held run, or of its tier hold) at an earlier head, and head differs from it only by merges
-// of the base branch with the same own diff (mainMergeOnly). The runner runs every required check on head in the run's
-// clone and adds the records to the run's gate record; the caller then merges under the approval or holds with the
-// failing check named. A head whose own diff changed, or one nothing shows to be a base-only merge, is left alone: the
-// old rule (no merge under the old approval) stays. It reports whether it ran the checks; a wait is the hold of a
-// compare that failed in passing (git), which is tried once more on the next pass before the old rule applies.
+// (an owner approval of a held run, or of its tier hold) at an earlier head, or the runner refreshed the gated and
+// judged head itself (refresh carried the judge's MERGE to head), and head differs from that earlier head only by
+// merges of the base branch with the same own diff (mainMergeOnly). The runner runs every required check on head in
+// the run's clone and adds the records to the run's gate record; the caller then merges or holds with the failing
+// check named. A head whose own diff changed, or one nothing shows to be a base-only merge, is left alone: the old
+// rule (no merge under the old approval or verdict) stays. It reports whether it ran the checks; a wait is the hold of
+// a compare that failed in passing (git), which is tried once more on the next pass before the old rule applies.
 func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) (ran bool, wait string) {
 	approved := run.TierApproved
 	if ha := run.HeldApproval; ha != nil {
 		approved = ha.Head
+	}
+	if approved == "" && run.Refreshes > 0 && run.JudgeHead == head && run.LastGate != nil {
+		approved = run.LastGate.Head // a head the runner refreshed: the gate's records are on the head it refreshed from
 	}
 	if approved == "" || approved == head || run.LastGate == nil || run.Worktree == "" {
 		return false, ""
