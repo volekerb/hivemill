@@ -49,7 +49,7 @@ var reviewTimingRules = map[string]consoleNumberRule{
 	"ci_queue_max_min":   {1, 1440, "down"},
 	"merge_train":        {1, 20, "down"},
 	"merge_refresh_max":  {1, 100, "down"},
-	"merge_batch_max":    {1, 10, "down"},
+	"merge_batch_max":    {1, 6, "down"},
 	"stale_pr_min":       {1, 10080, "either"},
 }
 

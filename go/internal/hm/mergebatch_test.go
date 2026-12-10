@@ -485,6 +485,59 @@ func TestMergeBatchMaxOneIsTodaysPath(t *testing.T) {
 	}
 }
 
+func TestMergeBatchOneAtATimeAndNotOnRedMain(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t, threeChanges()...)
+	f.pass(t)
+	f.freeSlot(t)
+	f.pass(t)
+	before := f.s.Meta(batchKey("zz-test/www"))
+	if f.batch(t).State != batchGreen {
+		t.Fatalf("batch %s", f.batch(t).State)
+	}
+	// the red-main fix task gets past the open batch; it must not form a second one over it
+	_ = f.s.SetRedMain("zz-test/www", map[string]any{"task": "T-0001", "by": "x"})
+	_ = f.s.SetFactoryCfg("red_main_freeze", "1")
+	in := MergeInput{Head: f.heads[0], Mergeable: "MERGEABLE", CI: "green", Files: []string{"a.txt"}}
+	if f.r.formBatch(f.runs[0], in) {
+		t.Fatal("a batch formed beside an open one")
+	}
+	if f.s.Meta(batchKey("zz-test/www")) != before {
+		t.Fatal("the open batch record changed")
+	}
+	// with the batch gone, a red main still forms none
+	_ = f.s.SetMeta(batchKey("zz-test/www"), "")
+	if f.r.formBatch(f.runs[0], in) {
+		t.Fatal("a batch formed on a red main")
+	}
+}
+
+func TestSweepDropsJobsOfEndedBatches(t *testing.T) {
+	f := newLocalCIFake(t, "none", "true")
+	b := &mergeBatch{ID: "T-0001-1", Repo: "zz-test/www", Base: "main", State: batchTesting, Job: "batch-T-0001-" + headA[:12],
+		Members: []batchMember{{Task: "T-0001", Commit: headA}, {Task: "T-0002", Commit: headA}}, Expires: time.Now().Add(time.Hour)}
+	if err := f.r.saveBatch(b); err != nil {
+		t.Fatal(err)
+	}
+	queued := func() *ciJob {
+		return &ciJob{Task: "batch-T-0001", Batch: "zz-test/www", Head: headA, Cmd: "true", LimitS: 60, Queued: time.Now(), Started: time.Now(),
+			Dir: t.TempDir()}
+	}
+	if err := f.r.saveCIJob(queued()); err != nil {
+		t.Fatal(err)
+	}
+	f.r.sweepLocalCI()
+	if len(f.r.ciJobs()) != 1 {
+		t.Fatal("the job of a testing batch was dropped (it has no run)")
+	}
+	b.State = batchStopped
+	_ = f.r.saveBatch(b)
+	f.r.sweepLocalCI()
+	if len(f.r.ciJobs()) != 0 {
+		t.Fatal("the job of a stopped batch survived the sweep")
+	}
+}
+
 func TestDecideBatchCoversBehindHead(t *testing.T) {
 	in := MergeInput{PRState: "OPEN", Mergeable: "MERGEABLE", Head: "h", LaneVerdict: "pass", CI: "green", Tier: "T1", Behind: true,
 		MergeClean: true, MainRun: "none", IdentityOK: true, PublicTextOK: true}

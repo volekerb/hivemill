@@ -250,8 +250,9 @@ func (r *Runner) batchReady(run *Run, in MergeInput) bool {
 	return wait == "" && (len(limits) == 0 || approvedHold(run, in.Head, limits))
 }
 
-// batchRegister records a run that waits for the refresh slot as a batch candidate when ready says it could merge once
-// covered, or withdraws it. With batches off nothing is read or written.
+// batchRegister records a run that waits for the refresh slot to refresh as a batch candidate when ready says it could
+// merge once covered, or withdraws it. Only runs that need a refresh register: one that may merge behind main saves no
+// CI run in a batch and would take a place. With batches off nothing is read or written.
 func (r *Runner) batchRegister(run *Run, in MergeInput, ready func() bool) {
 	if r.batchMax() < 2 || !r.ciNone(run.Project) {
 		return
@@ -288,6 +289,13 @@ func sharesFile(a, b []string) bool {
 func (r *Runner) formBatch(run *Run, in MergeInput) bool {
 	max := r.batchMax()
 	if max < 2 || !r.ciNone(run.Project) || strings.EqualFold(r.Store.FactoryCfg("stale_policy"), "strict") {
+		return false
+	}
+	// never a second batch beside an open one (the red-main fix task gets past it), and a red main merges alone
+	if r.loadBatch(run.Repo).open() {
+		return false
+	}
+	if _, red := r.Store.RedMain(strings.ToLower(run.Repo)); red && r.Store.FactoryCfg("red_main_freeze") == "1" {
 		return false
 	}
 	if r.batchSkipped(run.Repo, run.Task, in.Head) || !r.batchReady(run, in) {

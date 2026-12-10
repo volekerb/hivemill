@@ -555,7 +555,6 @@ func (r *Runner) Merge(run *Run) {
 		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
 		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
 		if h := r.refreshHolder(run); h != "" {
-			r.batchRegister(run, in, func() bool { return in.Mergeable == "MERGEABLE" && len(in.Files) > 0 })
 			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
 			return
 		}
