@@ -163,23 +163,32 @@ func (r *Runner) binaryFor(m, binary string) ([]byte, error) {
 	return r.binaryForSelf(m, binary, SelfBinary)
 }
 
+// platformOf is the GOOS and GOARCH of machine m.
+func (r *Runner) platformOf(m string) (goos, goarch string, err error) {
+	out, err := r.rshOK(m, "", 30*time.Second, "uname -s; uname -m")
+	if err != nil {
+		return "", "", err
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return "", "", fmt.Errorf("unreadable platform %q", firstLine(out))
+	}
+	goos = map[string]string{"Linux": "linux", "Darwin": "darwin"}[f[0]]
+	goarch = map[string]string{"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}[f[1]]
+	if goos == "" || goarch == "" {
+		return "", "", fmt.Errorf("unsupported platform %s/%s", f[0], f[1])
+	}
+	return goos, goarch, nil
+}
+
 // binaryForSelf is binaryFor with the path of "this binary" supplied (the update pass uses the build just installed).
 func (r *Runner) binaryForSelf(m, binary string, selfBin func() (string, error)) ([]byte, error) {
 	if binary != "" {
 		return os.ReadFile(binary)
 	}
-	out, err := r.rshOK(m, "", 30*time.Second, "uname -s; uname -m")
+	goos, goarch, err := r.platformOf(m)
 	if err != nil {
 		return nil, err
-	}
-	f := strings.Fields(out)
-	if len(f) != 2 {
-		return nil, fmt.Errorf("unreadable platform %q", firstLine(out))
-	}
-	goos := map[string]string{"Linux": "linux", "Darwin": "darwin"}[f[0]]
-	goarch := map[string]string{"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}[f[1]]
-	if goos == "" || goarch == "" {
-		return nil, fmt.Errorf("unsupported platform %s/%s", f[0], f[1])
 	}
 	if goos == GOOS && goarch == runtime.GOARCH {
 		self, err := selfBin()

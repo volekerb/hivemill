@@ -12,6 +12,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"time"
 )
@@ -40,16 +42,24 @@ func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 		return
 	}
 	rec, ok := readBuildRecord(state)
-	if !ok || r.Store == nil {
+	if r.Store == nil {
 		return
 	}
-	busy := map[string]bool{}
-	if runs, err := r.Store.Runs(); err == nil {
+	if !ok {
+		fmt.Fprintf(out, "machines: no build record in %s: session machines not updated\n", state)
+		return
+	}
+	busy := func(m string) bool {
+		runs, err := r.Store.Runs()
+		if err != nil {
+			return true // unknown: leave the machine alone
+		}
 		for _, x := range runs {
-			if x.cloned() && Active(x.State) {
-				busy[x.Machine] = true
+			if x.cloned() && Active(x.State) && x.Machine == m {
+				return true
 			}
 		}
+		return false
 	}
 	if rec.Machines == nil {
 		rec.Machines = map[string]string{}
@@ -64,7 +74,7 @@ func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 		if m == localMachine || !validMachine(m) || !r.cloneMode(m) || rec.Machines[m] == commit {
 			continue
 		}
-		if busy[m] {
+		if busy(m) {
 			fmt.Fprintf(out, "machine %s: a run is active, it keeps its build until the run ends\n", m)
 			continue
 		}
@@ -95,8 +105,25 @@ func (r *Runner) updateMachines(state, bin, commit string, out io.Writer) {
 		fmt.Fprintf(out, "machine %s: %s\n", m, result)
 		_ = r.Log.Emit("machine.update", nil, Event{Data: map[string]any{"machine": m, "from": from, "to": commit, "result": result}})
 	}
+	for m := range rec.Machines { // a machine that left session_machines is forgotten
+		if !slices.Contains(names, m) || !r.cloneMode(m) {
+			delete(rec.Machines, m)
+			changed = true
+		}
+	}
+	for m := range rec.MachineFails {
+		if !slices.Contains(names, m) || !r.cloneMode(m) {
+			delete(rec.MachineFails, m)
+			changed = true
+		}
+	}
 	if !changed {
 		return
+	}
+	// another update may have written build.json meanwhile: only the machine fields are ours
+	if cur, ok := readBuildRecord(state); ok {
+		cur.Machines, cur.MachineFails = rec.Machines, rec.MachineFails
+		rec = cur
 	}
 	if len(rec.Machines) == 0 {
 		rec.Machines = nil
@@ -117,7 +144,15 @@ func (r *Runner) pushBuild(m, self string) error {
 	if err != nil {
 		return err
 	}
-	data, err := r.binaryForSelf(m, "", func() (string, error) { return self, nil })
+	// only the build just installed goes out: a machine of another platform needs `machine add --binary`
+	goos, goarch, err := r.platformOf(m)
+	if err != nil {
+		return err
+	}
+	if goos != GOOS || goarch != runtime.GOARCH {
+		return fmt.Errorf("%s/%s is not this coordinator's platform: install a build for it with machine add --binary", goos, goarch)
+	}
+	data, err := os.ReadFile(self)
 	if err != nil {
 		return err
 	}
