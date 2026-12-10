@@ -99,7 +99,7 @@ func TestNativeGoDeadline(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	start := time.Now()
-	rc := runGoTests(dir, 100*time.Millisecond, &strings.Builder{}, &strings.Builder{})
+	rc := runGoTests(dir, 100*time.Millisecond, nil, &strings.Builder{}, &strings.Builder{})
 	if rc != ExitBudget || time.Since(start) > 3*time.Second {
 		t.Fatalf("deadline: rc=%d elapsed=%s", rc, time.Since(start))
 	}
@@ -132,5 +132,31 @@ func TestNativeGoDependentPackageFailure(t *testing.T) {
 	out, errs, rc := runGo(Main, args...)
 	if rc != 1 || !strings.Contains(out, "dependency regression") {
 		t.Fatalf("dependent test missed: %d %s %s", rc, out, errs)
+	}
+}
+
+func TestNativeGoBaselineFailure(t *testing.T) {
+	f := newFixture(t)
+	f.write("go/go.mod", "module example.test/baseline\n\ngo 1.23\n")
+	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { t.Fatal(\"broken on main\") }\n")
+	base := f.commit("base")
+	f.write("README.md", "changed\n")
+	f.commit("docs change")
+	t.Setenv("GOCACHE", filepath.Join(t.TempDir(), "cache"))
+	args := []string{"--root", f.dir, "--base", base, "--run"}
+	out, errs, rc := runGo(Main, args...)
+	if rc != 0 || !strings.Contains(out, "baseline failure (also fails on the merge base): example.test/baseline TestOld") {
+		t.Fatalf("baseline: %d %s %s", rc, out, errs)
+	}
+	if wt := f.git("worktree", "list"); strings.Count(wt, "\n") != 0 {
+		t.Fatalf("base worktree left behind: %s", wt)
+	}
+	// A baseline test (same message as on the base) that then panics stops its package;
+	// the new failure after it must still count.
+	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { t.Error(\"broken on main\"); panic(\"stop\") }\nfunc TestZNew(t *testing.T) { t.Fatal(\"new\") }\n")
+	f.commit("panic hides a new failure")
+	out, errs, rc = runGo(Main, args...)
+	if rc != 1 || !strings.Contains(errs, "panicked on the head; its later checks never ran): example.test/baseline TestOld") {
+		t.Fatalf("hidden failure passed: %d %s %s", rc, out, errs)
 	}
 }

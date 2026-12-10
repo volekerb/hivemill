@@ -578,10 +578,13 @@ func (r *Runner) Merge(run *Run) {
 		_ = r.Log.Emit("run.refreshed", run, Event{Data: map[string]any{"from": old, "head": run.Head, "pr": run.PRURL, "why": "approved held run"}})
 	case "merge":
 		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
-		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
+		// moving its base while those checks finish, including PRs that did not need a refresh themselves, unless
+		// the merge shares no file with the refreshing run (refreshbeside.go): then the refreshed head stays fresh.
 		if h := r.refreshHolder(run); h != "" {
-			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
-			return
+			if hold := r.besideRefresh(run, in, h); hold != "" {
+				run.MergeHold = hold
+				return
+			}
 		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
 		run.Car, run.Rode = &trainCar{Files: in.Files}, in.MainRun == "pending"

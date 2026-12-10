@@ -439,7 +439,12 @@ func TestMergeRequiredChecksMustMatchFinalHead(t *testing.T) {
 	}
 }
 
-func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
+func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) { missingRequiredResume(t, false) }
+
+func TestResumeForGateNamesGateRerunWording(t *testing.T) { missingRequiredResume(t, true) }
+
+func missingRequiredResume(t *testing.T, wording bool) {
+	t.Helper()
 	f := gatedOn(t, Merging)
 	f.run.Agent = "claude-task-t-0001"
 	var prompt string
@@ -458,6 +463,9 @@ func TestMissingRequiredMergeCheckResumesOrdinaryRun(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("resume prompt omits gate handoff requirement %q", want)
 		}
+	}
+	if wording && !strings.Contains(prompt, "the gate runs criterion N on this head") {
+		t.Errorf("resume prompt omits the safe wording: %q", prompt)
 	}
 	if len(f.merges) != 0 || f.run.State != Working || f.run.LastGate != nil || f.run.JudgeHead != "" {
 		t.Fatalf("missing evidence did not return to a fresh gate: state=%s merges=%v gate=%+v judge=%s", f.run.State, f.merges, f.run.LastGate, f.run.JudgeHead)

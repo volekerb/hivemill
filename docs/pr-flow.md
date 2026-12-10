@@ -40,6 +40,7 @@ Each happens at most once per state entry.
 
 - Runs ready to merge go in FIFO order by the time the judge gave its verdict.
 - **Merge train.** While main's push run for the previous runner merge is pending, up to `merge_train` (3) more merges may go out, as long as no two merges of the train change the same file. Nothing rides behind a merge whose file list could not be read, or on a main head whose push run was cancelled. The train empties when the push run of main's head is green. A pending head that is not a runner merge (someone else pushed) holds as before.
+- **One refresh at a time, merges beside it.** Only one run per repo refreshes onto main at a time (the refresh slot), and while its refreshed head is re-checked other merges wait, so main does not move under it. A run that needs no refresh may merge beside the refresh when its PR shares no file with the refreshing run's branch (the merge train's rule; an unknown file list on either side counts as shared) and changes no workflow file: the refreshed head then still merges behind main without another refresh. With `stale_policy=strict` or strict base protection it waits as before. Base protection counts as strict only as GitHub enforces it: "require branches to be up to date" together with required status checks (REST: `required_status_checks` present with `strict: true`; GraphQL: `requiresStrictStatusChecks` and `requiresStatusChecks`), or a ruleset with a strict status-check policy or a merge queue. A strict flag on a rule that requires no status checks is not enforced and does not force a refresh (owner decision 2026-12-10, "follow GitHub"); an unreadable rule counts as strict. Non-overlapping PRs then merge behind main without a combined test run; main's CI after the merge and the red-main flow catch a bad combination. A held run names the shared file (`hold: shares go/x.go with T-y's refresh`); event `merge.beside_refresh`.
 - A red push run of any commit of the train stops it. With `auto_revert=on` the culprit is reverted; merges that rode the train after it do not block that revert, since they share no file with it. When an earlier merge's push run was cancelled and no green run follows it before the red one, nobody is auto-reverted: the red-main bisect task finds the culprit. A base commit with more workflow runs than the poll reads counts as pending when `tests.yml` is not among them. A merge confirmed by a later pass joins the train then. `auto_revert` does not act today ([step 9](option-b-runner.md)).
 
 ## 5. Stale PRs
@@ -58,6 +59,7 @@ At most one GraphQL call per pass, plus the actions above and the disabled-workf
 | `pr.stale` | `state`, `reason`, `minutes`, `pr` |
 | `ci.queue_slow` | `head`, `limit_s`, `pr` |
 | `ci.rerun` | `head`, `reason` (`timeout` or `flaky`), `runs` |
+| `merge.beside_refresh` | `holder`, `files`, `holder_files`, `pr` |
 | `pr.held_alert` | `limit_s`, `pr` |
 
 ---
