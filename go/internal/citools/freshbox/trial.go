@@ -145,8 +145,10 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		return fail("installer did not reach the expected authentication boundary")
 	}
 	_ = report.Line("PASS native dependencies installed; waiting for owner login")
+	printInteractiveSteps(report, o.LoginTimeout, o.Token != "")
 	login := userSpec("claude")
 	login.Timeout, login.Input, login.Terminal = o.LoginTimeout, input, terminal
+	beginSteps(report, false, false)
 	if r := run("Claude login (complete /login, then /exit)", login, 0); r.Code != 0 {
 		return 1
 	}
@@ -159,6 +161,7 @@ func RunTrial(ctx context.Context, h TrialHost, o TrialOptions, input io.Reader,
 		login.Input, login.Terminal = input, terminal
 	}
 	_ = report.Line("Waiting for GitHub login; interactive output is not recorded")
+	beginSteps(report, true, o.Token != "")
 	if r := run("GitHub login", login, 0); r.Code != 0 {
 		return 1
 	}

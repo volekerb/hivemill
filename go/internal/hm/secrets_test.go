@@ -186,10 +186,10 @@ func TestScrubSecretsPRBody(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO agents(name,role,goal_id,task_id,status) VALUES('claude-coder-t-0001-a7','task','G-001','T-0001','live')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.PR("create", "T-0001: add "+key, "the key is "+key, "/wt"); err != nil {
+	if _, err := r.PR("create", "T-0001: add "+key, strings.Replace(goodBody, "None; revert.", "the key is "+key, 1), "/wt"); err != nil {
 		t.Fatal(err)
 	}
-	if ghIn != "the key is [asc-key redacted]" || !strings.Contains(strings.Join(ghArgs, " "), "--title T-0001: add [asc-key redacted] --body-file") {
+	if ghIn != strings.Replace(goodBody, "None; revert.", "the key is [asc-key redacted]", 1) || !strings.Contains(strings.Join(ghArgs, " "), "--title T-0001: add [asc-key redacted] --body-file") {
 		t.Errorf("gh %q stdin %q", ghArgs, ghIn)
 	}
 	terms := filepath.Join(t.TempDir(), "terms.txt")
@@ -203,7 +203,7 @@ func TestScrubSecretsPRBody(t *testing.T) {
 	}
 	ghArgs = nil
 	block := "-----BEGIN " + "PRIVATE KEY-----\nEXAMPLEfakeKeyLineOne\n-----END " + "PRIVATE KEY-----"
-	if _, err := r.PR("create", "T-0001: x", block, "/wt"); err == nil || !strings.Contains(err.Error(), "public text") || ghArgs != nil {
+	if _, err := r.PR("create", "T-0001: x", goodBody+block, "/wt"); err == nil || !strings.Contains(err.Error(), "public text") || ghArgs != nil {
 		t.Errorf("key block: %v (gh %q)", err, ghArgs)
 	}
 }

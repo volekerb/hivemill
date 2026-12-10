@@ -1571,10 +1571,17 @@ func (r *Runner) refreshHolder(run *Run) string {
 	if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task != run.Task {
 		// A recorded red-main repair must be able to unblock the holder, including when its head is already current.
 		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
-		if !red || r.Store.FactoryCfg("red_main_freeze") != "1" || fmt.Sprint(st["task"]) != run.Task {
+		if !red || r.Store.FactoryCfg("red_main_freeze") != "1" {
 			return h.Task
 		}
-		_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-takeover", "red-main fix task "+run.Task+" takes the refresh slot from "+h.Task)
+		switch {
+		case fmt.Sprint(st["task"]) == run.Task:
+			_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-takeover", "red-main fix task "+run.Task+" takes the refresh slot from "+h.Task)
+		case strings.HasPrefix(h.MergeHold, redMainHoldPrefix):
+			_ = r.Store.Event(r.actor(), "task", run.Task, "refresh-slot-skipped", "refresh slot claim of "+h.Task+" skipped for "+run.Task+": it waits on red main")
+		default:
+			return h.Task
+		}
 	}
 	key := "refresh_slot:" + strings.ToLower(run.Repo)
 	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
@@ -1593,6 +1600,9 @@ func (r *Runner) refreshSlotOwner(repo string) *Run {
 	}
 	return nil
 }
+
+// redMainHoldPrefix starts the merge hold of a run waiting only on red main.
+const redMainHoldPrefix = "hold: main is red"
 
 // reopenOwnerOnly puts a planner approval of a T3 hard limit, or a boss approval of an owner-only one (rules a-d),
 // back in the owner's queue: neither may settle it (mayApproveHold), and a closed question would strand the run.
