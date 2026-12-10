@@ -19,12 +19,13 @@
 //	hivemill report [--json]       scoreboard
 //	hivemill spend polling [--since D] [--top N] [--json]   which tool calls the tiny-output (polling) requests of ended runs make
 //	hivemill eval T-1234 [--judge-only|--review-only]  eval run on a prepared branch with a draft PR: measures gate, review and judge, never merges
-//	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module, at most spec_max_criteria criteria, manual: ones not outnumbering the rest (--all: todo and draft tasks)
+//	hivemill task lint T-1234|--all  spec gate: every criterion names its proof, none runs a whole Go module, at most spec_max_criteria criteria and spec_max_files FILES: paths, manual: ones not outnumbering the rest (--all: todo and draft tasks)
 //	hivemill task add|list|show|update|cancel   file and change tasks (add and update refuse criteria that fail the spec gate; --draft)
 //	hivemill upstream add|status      file and follow a factory task on the factory runner over ssh (config upstream, upstream_goal)
 //	hivemill upstream serve           the command= of an upstream ssh key: runs only what upstream add|status sends
 //	hivemill goal new|list|show|close|approve          goals
 //	hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... | project list | project gate ID --gate CMD... | project checks ID --check CMD...|--clear | project profile ID [--sensitive GLOB]...
+//	hivemill update [--check]      build the newest CI-green main commit and install it, keeping the previous build (owner, planner)
 //	hivemill init [--home DIR]     make a standalone factory home (DB tables, state dirs, ci/scrub_allowlist.txt); idempotent
 //	hivemill launchd daemon|digest|health|obs   print one of this home's LaunchAgents
 //	hivemill machine add NAME --mode clone [--coordinator NAME] [--binary PATH]   set up a session machine without a shared home
@@ -101,7 +102,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	usage := "usage: hivemill --version | run [T-1234|status [T-1234|--peers [--json]]|handoff T-1234|stop T-1234|repair T-1234 [--dry-run]] | gate hook|T-1234|retry T-1234 | judge hook|packet T-1234 | merge T-1234 [--dry-run] | " +
 		"redmain fix OWNER/NAME T-id | mainci recheck PROJECT --reason TEXT [--again] | lesson list|show|add|edit|verify|reopen|link|apply | report [--json] | branches audit [--project ID] [--json] | branches prune [--project ID] [--apply] [--remote|--local|--all] [--json] | spend polling [--since D] [--top N] [--json] | eval T-1234 [--judge-only|--review-only] | task lint|add|list|show|update|cancel|budget | upstream add|status|serve | goal new|list|show|tokens|edit|close|status|approve | " +
 		"project add|list|gate|checks | machine add NAME --mode clone | config [KEY [VALUE]] | daemon [--take-over] | standby check --from HOST[:DIR] | health [--alert] | drain [--status|--project ID] | resume [--project ID] | release promote | run --project ID [--no-start] | " +
-		"clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
+		"update [--check] | clean [--dry-run] | backup | restore <snapshot> [--dry-run] | init [--home DIR] | launchd daemon|digest|health|obs | planner start|stop|status|wake|done ID... [--note TEXT] | " +
 		"herdr names | inbox [--all|--peek|--full|--show M123|--limit N] | ask add|list|answer|withdraw | boss start|stop|status | brief [--since-cursor] | digest [--date YYYY-MM-DD] [--json] [--send] | pr create|body|ready | " +
 		"guard --home DIR --role ROLE | guard export | check public-text --home DIR REMOTE URL | affected --base REF | " +
 		"proofs touched --base REF [--root DIR] [--ios-dir DIR --xcode-workspace PATH|--xcode-project PATH --xcode-scheme NAME] | " +
@@ -456,6 +457,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 				fmt.Fprintf(stdout, "owner alert: %s\n", strings.Join(sent, ", "))
 			}
 		}
+		if arg(1) == "--alert" && (env.Actor == "" || env.Actor == "owner") {
+			if sent, e := r.RaiseHandbackAlerts(time.Now()); e != nil {
+				fmt.Fprintln(stderr, "hivemill: hand-back alert:", e)
+			} else if len(sent) > 0 {
+				fmt.Fprintf(stdout, "hand-back alert: %s\n", strings.Join(sent, ", "))
+			}
+		}
 		down := r.ObsDown()
 		if down != "" {
 			fmt.Fprintf(stdout, "problem: %s\n", down)
@@ -596,6 +604,20 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return cmdConfig(r, args[1:], stdout, stderr)
 	case "machine":
 		return cmdMachine(r, args[1:], stdout, stderr)
+	case "update":
+		if env.Actor != "" && env.Actor != "owner" && r.Store.AgentRole(env.Actor) != "planner" {
+			fmt.Fprintf(stderr, "hivemill: update is for the owner or the planner, not %s\n", env.Actor)
+			return 3
+		}
+		check := len(args) == 2 && args[1] == "--check"
+		if len(args) > 2 || (len(args) == 2 && !check) {
+			fmt.Fprintln(stderr, "usage: hivemill update [--check]")
+			return 2
+		}
+		if err := r.SelfUpdate(hm.SelfUpdateOpts{Check: check, Out: stdout}); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
 	case "guard": // only `guard export` reaches here
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: hivemill guard export")
