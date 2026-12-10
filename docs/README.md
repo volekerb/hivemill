@@ -16,7 +16,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [hivemill-machines.md](hivemill-machines.md), [machines.md](machines.md), [machine-sync.md](machine-sync.md), [mac-mini-deploy.md](mac-mini-deploy.md): more than one machine.
 - [judge-ci-gate.md](judge-ci-gate.md) and [local-gate.md](local-gate.md): CI results, local gates, the main gate and the ssh gate.
 - [daily-usage-cap.md](daily-usage-cap.md), [standby.md](standby.md), [state-load.md](state-load.md): limits, standby and state.
-- [run-repair.md](run-repair.md), [clean-remote-branch.md](clean-remote-branch.md): recovery, cleanup (also unknown worktrees/ entries and temp scratch: [option-b-runner.md](option-b-runner.md#disk-cleanup)) and the `hivemill branches audit` and `branches prune` reports.
+- [run-repair.md](run-repair.md), [clean-remote-branch.md](clean-remote-branch.md): recovery, cleanup and the `hivemill branches audit` and `branches prune` reports.
 - [public-text-guard.md](public-text-guard.md), [scrub-scan.md](scrub-scan.md): keeping private text out of public repositories.
 
 ## Contribute
