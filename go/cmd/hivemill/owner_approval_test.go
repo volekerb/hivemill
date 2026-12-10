@@ -76,6 +76,9 @@ func TestActionAskValidation(t *testing.T) {
 		{"task budget T-0001 60 --reason x", "never carries --reason"},
 		{"run T-0001", "not an owner-only command"},
 		{"'unclosed", "--action"},
+		{"task update T-0001 --acceptance-file /tmp/new.md", "inline"},
+		{"task update T-0001 --acceptance '1. ok' --title x", "inline"},
+		{"task update T-0001 --title x", "not an owner-only command"},
 	} {
 		if code, _, errs := c.run("", "ask", "add", "--task", "T-0001", "--action", x.action, "a question"); code != 3 || !strings.Contains(errs, x.want) {
 			t.Errorf("--action %q: %d %s (want %q)", x.action, code, errs, x.want)
@@ -308,5 +311,25 @@ func TestOwnerApprovalRunsBudgetAndGateRetry(t *testing.T) {
 	_ = db.QueryRow("SELECT detail FROM events WHERE action='boss-decision' ORDER BY id DESC LIMIT 1").Scan(&data)
 	if !strings.Contains(data, "host rebooted") {
 		t.Fatalf("own retry decision: %q", data)
+	}
+}
+
+// The acceptance change of a task with a run is the owner's: the boss proposes it with the new criteria inline, and the
+// owner's plain approval runs it (the boss role named it a proposal before the CLI took one).
+func TestOwnerApprovalRunsAcceptanceChange(t *testing.T) {
+	c, _, say, _ := gateRetryFixture(t)
+	crit := "1. The report lists every task. cmd: test -s docs/report.md => exit 0"
+	if code, _, errs := c.run("", "task", "update", "T-0001", "--acceptance", crit); code != 3 || !strings.Contains(errs, "which has a run") {
+		t.Fatalf("the boss changed a run task's acceptance alone: %d %s", code, errs)
+	}
+	out := c.ok("ask", "add", "--task", "T-0001", "--action", "task update T-0001 --acceptance '"+crit+"'", "Rewrite T-0001's check in the exit-code form? Reply yes to approve.")
+	if !strings.Contains(out, "proposes: hivemill task update T-0001") {
+		t.Fatalf("proposal: %s", out)
+	}
+	n := regexp.MustCompile(`#(\d+)`).FindStringSubmatch(out)[1]
+	say("allow and run")
+	c.ok("ask", "answer", n, "--owner-words", "allow and run", "approved")
+	if show := c.ok("task", "show", "T-0001"); !strings.Contains(show, "test -s docs/report.md") {
+		t.Fatalf("the approved acceptance change did not run: %s", show)
 	}
 }
