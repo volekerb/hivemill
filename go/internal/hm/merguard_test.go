@@ -23,6 +23,7 @@ type t3Fixture struct {
 	alerts int        // alert_cmd calls
 
 	check      string // name of the PR's one check
+	mergeable  string // the PR's mergeable state; "" = MERGEABLE
 	mergeFails bool
 }
 
@@ -93,7 +94,7 @@ func newT3(t *testing.T, change map[string]string) *t3Fixture {
 	r.Tools.GH = func(_ string, args ...string) (int, string, string) {
 		switch {
 		case len(args) > 1 && args[0] == "pr" && args[1] == "view":
-			b, _ := json.Marshal(map[string]any{"number": 1, "state": state, "headRefOid": head, "mergeable": "MERGEABLE",
+			b, _ := json.Marshal(map[string]any{"number": 1, "state": state, "headRefOid": head, "mergeable": or(f.mergeable, "MERGEABLE"),
 				"title": "T-0001: zz change", "body": "zz", "url": "https://github.com/zz-test/www/pull/1",
 				"statusCheckRollup": []map[string]any{{"__typename": "CheckRun", "name": f.check, "status": "COMPLETED", "conclusion": f.ci}}})
 			return 0, string(b), ""

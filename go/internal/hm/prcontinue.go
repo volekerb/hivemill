@@ -162,12 +162,68 @@ func (r *Runner) refiledBranch(t *Task) (string, error) {
 		if !factoryBranch.MatchString(branch) {
 			break // the worker guard allows a push to factory/t-N only
 		}
+		if r.Store.Meta(FreshBranchKey+t.ID) != "" { // asked for: the old PR need not be readable, nor the branch free
+			return "", r.Store.SetMeta(freshSourceKey+t.ID, branch)
+		}
 		if ok, err := r.continuable(t, branch, url); err != nil || !ok {
+			return "", err
+		}
+		if fresh, err := r.needsFreshBranch(t, branch, url); err != nil || fresh {
 			return "", err
 		}
 		return branch, nil
 	}
 	return "", nil
+}
+
+// FreshBranchKey + task: the planner asked (`task add --refile-of T --fresh-branch`) for the re-file to start on its own
+// branch from the base, whatever the old branch holds.
+const FreshBranchKey = "refile_fresh:"
+
+// needsFreshBranch says that the re-file t must not continue the old branch (and PR): the planner asked for a fresh
+// one, a commit of the old branch is refused by the public-text guard (removing it needs a force-push, which no worker
+// may do), or its PR was closed by a person. The old branch is never changed: the re-file reads files from it.
+func (r *Runner) needsFreshBranch(t *Task, branch, url string) (bool, error) {
+	fresh := r.Store.Meta(FreshBranchKey+t.ID) != ""
+	if !fresh && url != "" {
+		// a close the runner made itself (a split) is continued and reopened; one that cannot be read is not a person's,
+		// nor is one an older runner recorded without its close event
+		if pr, err := PRView(r.Tools, url); err == nil && pr.State == "CLOSED" {
+			own, err := r.verifiedPRClose(url, pr)
+			rec := r.Store.Meta(prClosedKey + url)
+			legacy := rec != "" && !strings.HasPrefix(rec, "event:")
+			fresh = err == nil && !own && !legacy
+		}
+	}
+	// scanned on every start, a continued branch too: a scan that could not run, or an owner term added since, must
+	// not keep the re-file on a branch the gate refuses for good
+	if !fresh {
+		fresh = r.branchFlagged(t, branch)
+	}
+	if !fresh {
+		return false, nil
+	}
+	// the decision is kept: a start refused after the switch drops the old PR link, which the next check would need
+	if err := r.Store.SetMeta(FreshBranchKey+t.ID, "1"); err != nil {
+		return false, err
+	}
+	return true, r.Store.SetMeta(freshSourceKey+t.ID, branch)
+}
+
+// freshSourceKey + task: the old branch a re-file that started on its own branch reads from.
+const freshSourceKey = "refile_fresh_src:"
+
+// branchFlagged runs the public-text guard over the commits of the old branch past the base. A branch that cannot be
+// fetched or a guard that cannot run is not flagged: the guard then still stops the push itself.
+func (r *Runner) branchFlagged(t *Task, branch string) bool {
+	g := r.Tools.Git
+	ref := "refs/remotes/origin/" + branch
+	base := "refs/remotes/origin/" + t.Base
+	if rc, _, _ := g(t.RepoPath, "fetch", "-q", "origin", "+refs/heads/"+branch+":"+ref, "+refs/heads/"+t.Base+":"+base); rc != 0 {
+		return false
+	}
+	_, _, hit := r.publicTextAt(t.GHRepo, t.RepoPath, t.Base, ref, nil)
+	return hit
 }
 
 // startBranch is the branch of a new run: the one recorded for the task, else the branch of the task it files again,
@@ -187,8 +243,23 @@ func (r *Runner) startBranch(t *Task) (string, error) {
 		if r.continuesFrom(t.ID, t.Branch) == "" {
 			break // the re-file link is gone: the guard would refuse a push there
 		}
-		if ok, err := r.continuable(t, t.Branch, t.PRURL); err != nil || ok {
+		ok, err := r.continuable(t, t.Branch, t.PRURL)
+		if err != nil {
 			return t.Branch, err
+		}
+		if ok {
+			fresh, err := r.needsFreshBranch(t, t.Branch, t.PRURL)
+			if err != nil {
+				return "", err
+			}
+			if !fresh {
+				return t.Branch, nil
+			}
+		}
+		if ok { // off the continued branch: its PR is not the fresh run's, which adoptPR would refuse
+			if err := r.Store.TaskPR(t.ID, "", ""); err != nil {
+				return "", err
+			}
 		}
 	}
 	user, err := r.branchUser(t.ID, t.GHRepo, own, "")
@@ -210,6 +281,39 @@ func withNote(body, note string) string {
 		return body
 	}
 	return strings.TrimRight(body, "\n") + "\n\n" + note + "\n"
+}
+
+// freshNote tells the session of a re-file that starts on its own branch where the old work is.
+func freshNote(old, branch string) string {
+	return fmt.Sprintf("\n\nThis task files %s again but starts on its own fresh branch from the base: the old branch %s is kept "+
+		"unchanged as a read-only source. Read it with `git fetch origin %s` and `git show origin/%s:<path>`; bring over only the "+
+		"final file contents you need, never its commits, and never push to it.", strings.ToUpper(old), branch, branch, branch)
+}
+
+// freshRetryBrief is the retry brief of a re-file whose earlier attempt worked on the old branch and which now starts on
+// its own fresh branch: that branch does not hold the earlier commits.
+func freshRetryBrief(attempt int, old *Run, branch, note string) string {
+	b := fmt.Sprintf("\n\nThis is attempt %d of this task. The previous attempt worked on %s and ended: %s\nThis attempt starts "+
+		"on its own fresh branch %s from the base, which does not hold that attempt's commits: bring over the final file "+
+		"contents you need as the note below says, push to %s and open a new PR.\n", attempt, old.Branch,
+		truncate(or(priorFail(old), "not failed"), 600), branch, branch)
+	if old.NotStarted != "" && old.Unsent != "" {
+		b += "An earlier session did not receive this message (its .hivemill files are gone): " + old.Unsent + "\n"
+	}
+	if note != "" {
+		b += "Planner note: " + note + "\n"
+	}
+	return b
+}
+
+// freshSource is the old task and branch a re-file that started on its own branch reads from; "" = none.
+func (r *Runner) freshSource(run *Run) (string, string) {
+	b := r.Store.Meta(freshSourceKey + run.Task)
+	m := factoryBranch.FindStringSubmatch(b)
+	if run.Continues != "" || m == nil || b == run.Branch {
+		return "", ""
+	}
+	return strings.ToUpper(m[1]), b
 }
 
 // continuedNote tells the session of a re-filed task where its work goes.
@@ -292,6 +396,10 @@ func (r *Runner) adoptPR(run *Run, t *Task) error {
 			return err
 		}
 		if !ownedContinuationPR(pr, run.Repo, run.Branch) {
+			_, source := r.freshSource(run)
+			if old == "" && source != "" && ownedContinuationPR(pr, run.Repo, source) {
+				continue // an earlier attempt's PR on a branch this run left for a fresh one
+			}
 			return fmt.Errorf("%w: PR ownership does not match the continued branch", ErrRefused)
 		}
 		ownClose, closeErr := r.verifiedPRClose(url, pr)
