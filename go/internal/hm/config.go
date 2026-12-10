@@ -24,7 +24,8 @@ var Defaults = map[string]string{
 	"risk_model_tier":   "judge",             // judge: tier T3 alone picks risk_model for the judge only; all: for the task session too
 	"effort":            "medium",            // --effort of every session
 	// required checks (required_checks.go)
-	"build_slot_wrapper": "", // bare command name on the machine's PATH (e.g. heavy) that required checks run through; empty = none
+	"review_timeout_s":   "1800", // the project review command (review.go): seconds before it counts as an infrastructure failure
+	"build_slot_wrapper": "",     // bare command name on the machine's PATH (e.g. heavy) that required checks run through; empty = none
 	// dynamic workflows (workflow.go): which task sessions get the owner's request to use the Workflow tool
 	"task_workflows":       "large", // off | large (4+ criteria, 6+ scope paths or T3) | all
 	"task_workflow_agents": "6",     // at most this many agents per workflow, as the request says

@@ -292,3 +292,15 @@ func TestBossGateRetryWordsNameTask(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerWordsFitProjectReview(t *testing.T) {
+	args := []string{"project", "review", "www", "--cmd", "true"}
+	if why := ownerWordsFit(args, "set the review command of www"); why != "" {
+		t.Errorf("words that ask for it: %s", why)
+	}
+	for _, words := range []string{"change the gate of www", "don't set the review of www", "set the review of app"} {
+		if ownerWordsFit(args, words) == "" {
+			t.Errorf("%q must not set the review command", words)
+		}
+	}
+}

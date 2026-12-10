@@ -169,6 +169,7 @@ func sqliteOf(r *hm.Runner, stderr io.Writer) *hm.SQLite {
 func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: hivemill project add ID --repo OWNER/NAME --path DIR [--gate CMD]... [--base BRANCH] [--name NAME] | project list | " +
 		"project gate ID --gate CMD [--gate CMD]... [--no-check] | project checks ID --check CMD [--check CMD]... | project checks ID --clear | " +
+		"project review ID --cmd CMD | project review ID --clear | " +
 		"project profile ID [--sensitive GLOB]... [--tier-rules FILE] [--release-cmd CMD] [--clear]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
@@ -241,6 +242,23 @@ func cmdProject(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "project %s: no required checks in the config\n", args[1])
 		} else {
 			fmt.Fprintf(stdout, "project %s: %d required checks: %q\n", args[1], len(checks), []string(checks))
+		}
+		return 0
+	case len(args) >= 2 && args[0] == "review":
+		fs := newFlags("project review", stderr)
+		cmd := fs.String("cmd", "", "review command run after the gate and before the judge (exit 0 pass, 10 changes requested, other = infrastructure failure)")
+		clearFlag := fs.Bool("clear", false, "remove the review stage")
+		if fs.Parse(args[2:]) != nil || fs.NArg() > 0 || (strings.TrimSpace(*cmd) == "") == !*clearFlag {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		if err := r.SetProjectReview(args[1], *cmd); err != nil {
+			return fail(stderr, err)
+		}
+		if *clearFlag {
+			fmt.Fprintf(stdout, "project %s: no review stage\n", args[1])
+		} else {
+			fmt.Fprintf(stdout, "project %s: review %q\n", args[1], *cmd)
 		}
 		return 0
 	case len(args) >= 2 && args[0] == "add":
@@ -526,6 +544,13 @@ func runStatus(r *hm.Runner, id string, stdout, stderr io.Writer) int {
 		line += " " + run.Flow.String()
 	}
 	fmt.Fprintln(stdout, line)
+	if rv := run.Review; rv != nil && (run.State == hm.Gated || run.State == hm.Held || rv.State == "running") {
+		if rv.State == "running" {
+			fmt.Fprintf(stdout, "waiting on review since %s (head %.12s)\n", rv.Since, rv.Head)
+		} else {
+			fmt.Fprintf(stdout, "%s\n", rv)
+		}
+	}
 	if run.MergeHold != "" && (run.State == hm.Gated || run.State == hm.Merging || run.State == hm.Held) {
 		fmt.Fprintf(stdout, "hold: %s\n", oneLine(run.MergeHold, 600))
 	}

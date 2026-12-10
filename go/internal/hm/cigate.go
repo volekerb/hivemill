@@ -98,6 +98,9 @@ func (c *LocalCI) gateHoldReason() string {
 // infraHeld: the run is held for nothing but a gate infrastructure failure (exit 75) at its gate's head. Such a hold
 // waits on the machines, not on a merge or a review, so max_waiting does not count it.
 func infraHeld(x *Run) bool {
+	if rv := x.Review; rv != nil && x.State == Held && rv.State == reviewInfra && strings.HasPrefix(x.MergeHold, gateInfraFailure) {
+		return true // the review command could not run (review.go)
+	}
 	c := x.LocalCI
 	return x.State == Held && c != nil && c.blocked(c.Head) && !c.TimedOut && c.RC == 75 && strings.HasPrefix(c.Blocked, gateInfraFailure) &&
 		x.MergeHold == c.gateHoldReason()
