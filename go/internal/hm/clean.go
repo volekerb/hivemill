@@ -322,9 +322,18 @@ func (r *Runner) cleanWorktreeDirs(ctx context.Context, rep *CleanReport, now ti
 // cleanUnknownEntry reports one entry of worktrees/ that is no task worktree; busy gives the paths processes use.
 func (r *Runner) cleanUnknownEntry(ctx context.Context, root *fsx.Root, dir string, e fs.DirEntry, busy func() ([]string, string), rep *CleanReport, now time.Time) {
 	path := filepath.Join(dir, e.Name())
+	if strings.HasPrefix(e.Name(), "release-") { // release worktrees and checks of the runner: git registers them
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "release worktree of the runner"})
+		return
+	}
 	fi, err := os.Lstat(path)
 	if err != nil || !(e.IsDir() || e.Type().IsRegular()) {
 		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path, Reason: "unknown entry of worktrees/, not a file or directory"})
+		return
+	}
+	if now.Sub(fi.ModTime()) < unknownWtIdle && e.Type().IsRegular() {
+		rep.Kept = append(rep.Kept, CleanItem{Kind: cleanWorktrees, Path: path,
+			Reason: fmt.Sprintf("unknown entry of worktrees/ (%d MB, %d days old), kept: newer than 14 days", fi.Size()>>20, int(now.Sub(fi.ModTime())/(24*time.Hour)))})
 		return
 	}
 	size, err := fsx.Size(root, e.Name())
