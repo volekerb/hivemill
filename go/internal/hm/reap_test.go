@@ -34,6 +34,20 @@ func startFake(t *testing.T, dir string, attr *syscall.SysProcAttr, env []string
 	p := &fakeProc{cmd: cmd, done: make(chan struct{})}
 	go func() { _ = cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() { _ = cmd.Process.Kill(); <-p.done })
+	// Start returns once the kernel closed the child's close-on-exec fds, before the exec has set up the new
+	// environment: /proc/<pid>/environ can still read empty then, so a reap right away would not see the marker.
+	// Wait for the marker the child was given (the last entry wins, as exec keeps it), as a real session has it.
+	want := ""
+	for _, kv := range cmd.Env {
+		if v, ok := strings.CutPrefix(kv, runMarkerVar+"="); ok {
+			want = v
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); want != "" && procMarker(cmd.Process.Pid) != want; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the helper's run marker %q never became readable", want)
+		}
+	}
 	return p
 }
 

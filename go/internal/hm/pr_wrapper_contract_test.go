@@ -133,7 +133,7 @@ func TestPRWrapperRecordedBranchAndRoleBoundaries(t *testing.T) {
 			}
 			for _, action := range []string{"create", "ready"} {
 				before := *calls
-				_, err := r.PR(action, "T-0001: change", "body", "/wt")
+				_, err := r.PR(action, "T-0001: change", goodBody, "/wt")
 				if (err == nil) != tc.allow || *calls-before != btoi(tc.allow) {
 					t.Fatalf("%s err=%v calls=%d", action, err, *calls-before)
 				}
@@ -185,11 +185,11 @@ func TestPRWrapperPublicTitleAndBodyCaseInsensitive(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Setenv("SCRUB_TERMS_FILE", p)
-				title, body := "T-0001: change", "clean"
+				title, body := "T-0001: change", goodBody
 				if field == "title" {
 					title += " " + term
 				} else {
-					body = term
+					body = goodBody + term
 				}
 				_, err := r.PR("create", title, body, "/wt")
 				if err == nil || strings.Contains(err.Error(), term) || *calls != 0 {
@@ -219,7 +219,7 @@ func TestPRWrapperConfigurationBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("SCRUB_TERMS_FILE", filepath.Join(t.TempDir(), "missing"))
-			_, err := r.PR("create", "T-0001: private-fixture-word", "body", "/wt")
+			_, err := r.PR("create", "T-0001: private-fixture-word", goodBody, "/wt")
 			if (err == nil) != tc.allow || *calls != btoi(tc.allow) {
 				t.Fatalf("err=%v calls=%d", err, *calls)
 			}

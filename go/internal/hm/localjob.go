@@ -1052,7 +1052,10 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 	case 75:
 		run.LocalCI.Blocked = "gate infrastructure failure"
 	case 76:
-		run.LocalCI.Blocked = "main baseline fails the same tests"
+		run.LocalCI.Blocked = baselineFails
+		if !private { // a withheld log names no test either: the hold reason reaches alerts and the board
+			run.LocalCI.Blocked = baselineBlocked(ScrubSecrets(r.replaceHomes(text)))
+		}
 	}
 	if run.LocalCI.blocked(j.Head) {
 		stored, err := r.Store.Run(run.Task)
