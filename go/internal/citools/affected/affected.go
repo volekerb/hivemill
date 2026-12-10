@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -92,6 +93,21 @@ func FailureMessage(line string) (msg string, ok bool) {
 		return "", false
 	}
 	return m[1] + ": " + m[2], true
+}
+
+var goLineNumber = regexp.MustCompile(`\.go:\d+`)
+
+// NormaliseMessage drops what differs between the head checkout and the merge-base
+// tree for the same failure: the module dir (root) and the temp dir become fixed
+// placeholders, and "file.go:N" loses its line number, as in testify's Error Trace.
+func NormaliseMessage(msg, root string) string {
+	if root != "" {
+		msg = strings.ReplaceAll(msg, root, "<root>")
+	}
+	if tmp := os.TempDir(); tmp != "" && tmp != "/" {
+		msg = strings.ReplaceAll(msg, tmp, "<tmp>")
+	}
+	return goLineNumber.ReplaceAllString(msg, ".go")
 }
 
 // SplitBaseline sorts head failures by their result on the merge base. A test is

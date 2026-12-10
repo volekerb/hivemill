@@ -3,6 +3,7 @@ package affected
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -248,6 +249,45 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		rc := runGoTests(dir, 10*time.Second, fakeBase(base, baseMsgs, &asked), &so, &se)
 		if rc != 1 || strings.Contains(so.String(), "baseline failure") || !strings.Contains(se.String(), "its later checks never ran): "+old.String()) {
 			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", rc, so.String(), se.String())
+		}
+	})
+
+	for _, crash := range []struct{ name, line string }{
+		{"runtime fatal error", "fatal error: concurrent map writes\n"},
+		{"test cut off with no result", ""},
+	} {
+		t.Run(crash.name+": the package's baseline counts", func(t *testing.T) {
+			events := []string{ev("run", pkg, "TestOk"), out(pkg, "TestOld", fatal), ev("fail", pkg, "TestOld")}
+			if crash.line != "" {
+				events = append(events, out(pkg, "TestOk", crash.line), ev("fail", pkg, "TestOk"))
+			}
+			dir := fakeGoRun(t, true, append(events, ev("fail", pkg, ""))...)
+			var so, se strings.Builder
+			rc := runGoTests(dir, 10*time.Second, fakeBase(base, baseMsgs, &[]TestID{}), &so, &se)
+			if rc != 1 || strings.Contains(so.String(), "baseline failure") || !strings.Contains(se.String(), "its later checks never ran): "+old.String()) {
+				t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", rc, so.String(), se.String())
+			}
+		})
+	}
+
+	t.Run("parallel subtests: a continuation stays with its subtest", func(t *testing.T) {
+		stream := strings.Join([]string{
+			out(pkg, "TestTable/a", "    a_test.go:5: x\n"),
+			out(pkg, "TestTable/b", "    b_test.go:9: y\n"),
+			out(pkg, "TestTable/a", "        more of x\n"),
+		}, "\n")
+		got, err := scanGoEvents(strings.NewReader(stream), io.Discard, "")
+		want := []string{"a_test.go: x\nmore of x", "b_test.go: y"}
+		if err != nil || !reflect.DeepEqual(got.messages[table], want) {
+			t.Fatalf("messages %q (%v), want %q", got.messages[table], err, want)
+		}
+	})
+
+	t.Run("checkout paths and line numbers are not compared", func(t *testing.T) {
+		head := NormaliseMessage("x_test.go: Error Trace:\t/src/w/repo/go/p/x_test.go:40\nin "+filepath.Join(os.TempDir(), "TestX1/001"), "/src/w/repo/go")
+		onBase := NormaliseMessage("x_test.go: Error Trace:\t/tmp/base-1/tree/go/p/x_test.go:41\nin "+filepath.Join(os.TempDir(), "TestX1/001"), "/tmp/base-1/tree/go")
+		if head != onBase {
+			t.Fatalf("head %q != base %q", head, onBase)
 		}
 	})
 

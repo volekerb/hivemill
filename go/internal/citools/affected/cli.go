@@ -114,11 +114,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	rel, err := filepath.Rel(*root, dir)
+	// The base worktree holds the whole repository: the module dir is taken from the
+	// repository top, not from --root, which may be a folder inside it.
+	prefix, err := Git(dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	rel := filepath.FromSlash(strings.TrimSpace(prefix))
 	tree := &baseTree{root: *root, commit: strings.TrimSpace(mergeBase), rel: rel}
 	defer tree.close()
 	return runGoTests(dir, time.Duration(*budget)*time.Second, tree.run, stdout, stderr)
@@ -144,15 +147,18 @@ type goEvents struct {
 	failedSubs map[TestID][]string
 	panicked   map[string]bool              // packages whose test binary panicked or timed out
 	messages   map[TestID][]string          // top-level test -> failure messages (FailureMessage)
-	inMessage  map[TestID]bool              // the test's last output line was part of a message
+	lastMsg    map[string]int               // pkg+" "+full test name -> index of its open message in messages
+	running    map[string]map[string]bool   // package -> tests started with no result yet
 	results    map[string]map[string]string // package -> full test name -> action
 	malformed  bool
 }
 
-func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
+// scanGoEvents reads a `go test -json` stream, copying its output to out. root is the
+// module dir, written as a placeholder in failure messages (NormaliseMessage).
+func scanGoEvents(r io.Reader, out io.Writer, root string) (*goEvents, error) {
 	ev := &goEvents{passedPkgs: map[string]bool{}, failedPkgs: map[string]bool{},
 		failedSubs: map[TestID][]string{}, panicked: map[string]bool{}, messages: map[TestID][]string{},
-		inMessage: map[TestID]bool{}, results: map[string]map[string]string{}}
+		lastMsg: map[string]int{}, running: map[string]map[string]bool{}, results: map[string]map[string]string{}}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 16<<20)
 	for scanner.Scan() {
@@ -163,23 +169,32 @@ func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 		}
 		if e.Output != "" {
 			fmt.Fprint(out, e.Output)
-			// A panic or `-timeout` stops the whole test binary, and its output can be
-			// attributed to any test that was running: blame the package.
-			if strings.HasPrefix(e.Output, "panic: ") {
+			// A panic, a runtime fatal error or `-timeout` stops the whole test binary,
+			// and its output can be attributed to any test that was running: blame the package.
+			if strings.HasPrefix(e.Output, "panic: ") || strings.HasPrefix(e.Output, "fatal error: ") {
 				ev.panicked[e.Package] = true
 			}
 			if e.Test != "" {
 				top, _, _ := strings.Cut(e.Test, "/")
 				id := TestID{e.Package, top}
+				// Parallel subtests interleave their output: a continuation line belongs
+				// to the open message of the subtest that wrote it.
+				key := e.Package + " " + e.Test
 				if msg, ok := FailureMessage(e.Output); ok {
-					ev.messages[id] = append(ev.messages[id], msg)
-					ev.inMessage[id] = true
-				} else if n := len(ev.messages[id]); ev.inMessage[id] && n > 0 && isContinuation(e.Output) {
-					ev.messages[id][n-1] += "\n" + strings.TrimSpace(e.Output)
+					ev.lastMsg[key] = len(ev.messages[id])
+					ev.messages[id] = append(ev.messages[id], NormaliseMessage(msg, root))
+				} else if i, open := ev.lastMsg[key]; open && isContinuation(e.Output) {
+					ev.messages[id][i] += "\n" + NormaliseMessage(strings.TrimSpace(e.Output), root)
 				} else {
-					ev.inMessage[id] = false
+					delete(ev.lastMsg, key)
 				}
 			}
+		}
+		if e.Test != "" && e.Action == "run" {
+			if ev.running[e.Package] == nil {
+				ev.running[e.Package] = map[string]bool{}
+			}
+			ev.running[e.Package][e.Test] = true
 		}
 		if e.Action != "pass" && e.Action != "fail" && e.Action != "skip" {
 			continue
@@ -195,6 +210,7 @@ func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 		if e.Test == "" {
 			continue
 		}
+		delete(ev.running[e.Package], e.Test)
 		if ev.results[e.Package] == nil {
 			ev.results[e.Package] = map[string]string{}
 		}
@@ -208,6 +224,13 @@ func scanGoEvents(r io.Reader, out io.Writer) (*goEvents, error) {
 			ev.failedSubs[id] = append(ev.failedSubs[id], e.Test)
 		} else {
 			ev.failed = append(ev.failed, TestID{e.Package, e.Test})
+		}
+	}
+	// A test with no result was cut off: its binary exited (os.Exit, log.Fatal, a
+	// crash), so later checks of any test in that package never ran.
+	for pkg, tests := range ev.running {
+		if len(tests) > 0 {
+			ev.panicked[pkg] = true
 		}
 	}
 	return ev, scanner.Err()
@@ -251,7 +274,7 @@ func runPattern(tests []string) string {
 // `go test` reports only on stderr has no event, so the whole run must pass without
 // the baseline tests. A same-named test in another package is skipped too; the first
 // run already gave its result there.
-func passesWithout(ctx context.Context, dir string, skip []string) bool {
+func passesWithout(ctx context.Context, dir string, skip []string, stdout, stderr io.Writer) bool {
 	timeout := time.Second
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = max(time.Until(dl), time.Second)
@@ -259,11 +282,12 @@ func passesWithout(ctx context.Context, dir string, skip []string) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := goTestCmd(ctx, dir, timeout, "-skip", runPattern(skip), "./...")
+	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false
 	}
-	ev, scanErr := scanGoEvents(pipe, io.Discard)
+	ev, scanErr := scanGoEvents(pipe, stdout, dir)
 	if scanErr != nil {
 		cancel()
 	}
@@ -286,7 +310,7 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	ev, scanErr := scanGoEvents(pipe, stdout)
+	ev, scanErr := scanGoEvents(pipe, stdout, dir)
 	if scanErr != nil {
 		cancel()
 	}
@@ -319,8 +343,12 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 		}
 		baseline = kept
 		if len(regressions) > 0 || len(cut) > 0 {
+			label := "passes or is absent on the merge base"
+			if berr != nil {
+				label = "merge base not run"
+			}
 			for _, id := range regressions {
-				fmt.Fprintf(stderr, "affected: failure (passes or is absent on the merge base): %s\n", id)
+				fmt.Fprintf(stderr, "affected: failure (%s): %s\n", label, id)
 			}
 			for _, id := range cut {
 				fmt.Fprintf(stderr, "affected: failure (panicked on the head; its later checks never ran): %s\n", id)
@@ -336,7 +364,8 @@ func runGoTests(dir string, budget time.Duration, base BaseRunner, stdout, stder
 				skip = append(skip, id.Test)
 			}
 		}
-		if !passesWithout(ctx, dir, skip) {
+		fmt.Fprintln(stdout, "affected: re-running every package with the baseline tests skipped")
+		if !passesWithout(ctx, dir, skip, stdout, stderr) {
 			if ctx.Err() != nil {
 				// The head run failed; an unconfirmed baseline counts, as when the base
 				// re-run runs out of budget.
@@ -390,7 +419,8 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (BaseRes
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := goTestCmd(runCtx, filepath.Join(b.dir, b.rel), timeout, "-run", runPattern(tests), pkg)
+	modDir := filepath.Join(b.dir, b.rel)
+	cmd := goTestCmd(runCtx, modDir, timeout, "-run", runPattern(tests), pkg)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return BaseResult{}, err
@@ -398,7 +428,7 @@ func (b *baseTree) run(ctx context.Context, pkg string, tests []string) (BaseRes
 	if err := cmd.Start(); err != nil {
 		return BaseResult{}, err
 	}
-	ev, scanErr := scanGoEvents(pipe, io.Discard)
+	ev, scanErr := scanGoEvents(pipe, io.Discard, modDir)
 	if scanErr != nil {
 		cancel() // stop a child blocked on the unread pipe
 	}
@@ -425,11 +455,8 @@ func (b *baseTree) close() {
 	if b.dir == "" {
 		return
 	}
-	_, err := Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", b.dir)
+	// A registration left by a failed remove has no directory after RemoveAll; git
+	// expires it on its own, so no repo-wide prune here.
+	Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", b.dir)
 	os.RemoveAll(b.parent)
-	if err != nil {
-		// Only when our own tree could not be removed: prune drops its registration,
-		// and with it any other tree whose directory is missing right now.
-		Git(b.root, "-c", "core.hooksPath=/dev/null", "worktree", "prune")
-	}
 }
