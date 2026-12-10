@@ -3,6 +3,7 @@ package hm
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,79 @@ func TestSpecMaxFiles(t *testing.T) {
 	}
 	if Defaults["spec_max_files"] != "6" {
 		t.Errorf("spec_max_files default %q, want 6", Defaults["spec_max_files"])
+	}
+}
+
+func TestSpecProofProgramResolves(t *testing.T) {
+	env := proofEnv{
+		lookPath: func(n string) error {
+			if n == "go" || n == "grep" {
+				return nil
+			}
+			return errors.New("not found")
+		},
+		repoHas: func(p string) bool { return p == "scripts/check.sh" },
+	}
+	home, _ := os.UserHomeDir()
+	if _, err := os.Stat(home); err != nil {
+		t.Skip("no home")
+	}
+	for _, c := range []struct {
+		acc string
+		bad bool
+	}{
+		{"1. a - cmd:go test ./... => exit 0", false},
+		{"1. a - cmd:for f in a b; do test -n $f; done => exit 0", false},
+		{"1. a - cmd:if true; then true; fi => exit 0", false},
+		{"1. a - cmd:test -f x => exit 0", false},
+		{"1. a - cmd:GOTOOLCHAIN=local FOO=1 go vet => exit 0", false},
+		{"1. a - cmd:./scripts/check.sh => exit 0", false},
+		{"1. a - cmd:scripts/check.sh => exit 0", false},
+		{"1. a - test:GOTOOLCHAIN=local go test ./x -run T", false},
+		{"1. a - test:TestOnlyAName", false},
+		{"1. a - cmd:nosuchprog --x => exit 0", true},
+		{"1. a - cmd:FOO=1 nosuchprog => exit 0", true},
+		{"1. a - cmd:./scripts/missing.sh => exit 0", true},
+		{"1. a - cmd:~/definitely/not/here => exit 0", true},
+		{"1. a - test:nosuchprog -run T", true},
+		{"1. a - cmd:Run the tests and see them pass => exit 0", true},
+		{"1. a - test:Check the output is right", true},
+	} {
+		probs := specProofProblems(Criteria(c.acc), env)
+		if c.bad != (len(probs) > 0) {
+			t.Errorf("%q: problems %q, want refused=%v", c.acc, probs, c.bad)
+		} else if c.bad && !strings.Contains(probs[0], "criterion 1") {
+			t.Errorf("%q: %q does not name the criterion", c.acc, probs)
+		}
+	}
+	// the live gate refuses through SizeProblems
+	if p := SizeProblems("spec", "1. a - cmd:nosuchprog-zz => exit 0", func(k string) string { return Defaults[k] }); len(p) == 0 {
+		t.Error("SizeProblems accepted an unknown program")
+	}
+}
+
+// The proof-program rule is a filing rule: an old task with such a proof still dispatches and retries.
+func TestSpecProofRuleFilingOnly(t *testing.T) {
+	r, s, _ := plannerRunner(t, "")
+	acc := "1. a - cmd:Run the thing by hand => exit 0\n2. b - cmd:nosuchprog-zz => exit 0"
+	if len(SizeProblems("spec", acc, s.Cfg)) != 2 {
+		t.Fatalf("fixture passes the rule: %q", SizeProblems("spec", acc, s.Cfg))
+	}
+	id, err := s.AddTask("G-001", "zz-test old proof", "spec", acc, "todo", "[]", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := DispatchProblems(acc); len(probs) > 0 {
+		t.Fatalf("dispatch gate: %q", probs)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a task with an unresolved proof is not ready")
+	}
+	failRun(t, r, s, id, "2026-12-10T01:00:00Z", "budget")
+	if out, err := r.Retry(id, "zz-test retry"); err != nil || errors.Is(err, ErrRefused) {
+		t.Fatalf("retry: %q %v", out, err)
+	}
+	if !readyIDs(t, r)[id] {
+		t.Fatal("a retried task is not ready")
 	}
 }
