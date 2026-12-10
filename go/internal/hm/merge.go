@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1502,15 +1503,10 @@ func (r *Runner) GoalCheck(run *Run) {
 	if err != nil || open > 0 {
 		return
 	}
-	var checks []Criterion
-	for _, c := range Criteria(crit) {
-		if c.Kind == "cmd" {
-			checks = append(checks, c)
-		}
-	}
+	checks, manual := goalProofs(Criteria(crit))
 	if len(checks) == 0 {
-		run.GoalCheck = "skipped: the goal defines no cmd: check"
-		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria"}})
+		run.GoalCheck = "skipped: the goal defines no runnable cmd: check"
+		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no runnable cmd: check in the goal's success criteria", "manual": manual}})
 		return
 	}
 	here := *run // merged main is checked here, for a clone-mode run too
@@ -1527,7 +1523,44 @@ func (r *Runner) GoalCheck(run *Run) {
 		ok = ok && x.OK != nil && *x.OK
 	}
 	run.GoalCheck = map[bool]string{true: "pass", false: "fail"}[ok]
-	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res}})
+	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res, "manual": manual}})
+}
+
+// runnableProof: the text parses as shell and its first word is a command, a builtin, a path or an assignment, so
+// prose such as "verify the page loads" is not run.
+func runnableProof(proof string) bool {
+	if exec.Command("bash", "-n", "-c", proof).Run() != nil {
+		return false
+	}
+	f := strings.Fields(proof)
+	if len(f) == 0 {
+		return false
+	}
+	w := f[0]
+	if !bareWordRe.MatchString(w) || assignRe.MatchString(w) {
+		return true // a path, a quote, a subshell, a variable or an assignment: no word of prose
+	}
+	for _, a := range f[1:] {
+		if strings.HasPrefix(a, "-") || strings.ContainsAny(a, "/=|&;<>$\"'`") {
+			return true // an option, a path or shell syntax: prose has none, and the tool may sit on the checkout's PATH
+		}
+	}
+	return slices.Contains(shellWords, w) || exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
+}
+
+var bareWordRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
+
+// goalProofs splits a goal's criteria into the command proofs a goal check runs and the ids of the others, which are
+// manual: prose, and a cmd: marker whose text is no shell command (it fails bash -n) never runs.
+func goalProofs(crit []Criterion) (cmds []Criterion, manual []int) {
+	for _, c := range crit {
+		if c.Kind == "cmd" && strings.TrimSpace(c.Proof) != "" && runnableProof(c.Proof) {
+			cmds = append(cmds, c)
+		} else {
+			manual = append(manual, c.ID)
+		}
+	}
+	return cmds, manual
 }
 
 // RevertCheck (auto_revert=on): a runner merge that is the head of a failed main push run, and the newest runner merge
