@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"factory/go/internal/shlex"
 )
 
 // Main after merge (docs/judge-ci-gate.md): nothing else tests main of a ci_gate none project, so after a run merges
@@ -342,31 +340,49 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 // failingOutputMax bounds the output kept of a failing main job: its last bytes, where a failure shows.
 const failingOutputMax = 256 << 10
 
-// stepLogsName is the file in a job's reports directory (GATE_REPORT_DIR) where the gate script leaves the full logs of
-// its failing steps (ci/remote_gate.sh); gate-cmd.log holds only the step summaries.
-const stepLogsName = "failing-steps.log"
+// stepLogsScript runs in the checkout of a finished job and prints the log files the gate left there: any gate_cmd
+// writes its own step logs somewhere under the working directory (for example .gate-tmp/<step>.log) and prints only
+// a summary. Files the job made (untracked or ignored) that end in .log, .out or .txt, the ones that mention a failure
+// first-choice (all of them when none does), at most 40 files, the last 128 KiB of each.
+const stepLogsScript = `
+list() { if git rev-parse -q --git-dir >/dev/null 2>&1; then git ls-files -z -o; else find . -type f -not -path './.git/*' -print0; fi; }
+list | while IFS= read -r -d '' f; do
+  case "$f" in *.log|*.out|*.txt) [ -s "$f" ] && [ ! -L "$f" ] && printf '%s\0' "$f" ;; esac
+done | head -z -n 400 > "${TMPDIR:-/tmp}/steplogs.$$"
+n=0; pick() { while IFS= read -r -d '' f; do
+  if [ "$1" = all ] || grep -qiE 'fail|panic|fatal|error' -- "$f" 2>/dev/null; then
+    n=$((n+1)); [ "$n" -gt 40 ] && break
+    printf '===== %s =====\n' "$f"; tail -c 131072 -- "$f"; printf '\n'
+  fi
+done < "${TMPDIR:-/tmp}/steplogs.$$"; }
+out=$(pick fail; echo x); out=${out%x}
+if [ -n "${out//[[:space:]]/}" ]; then printf '%s' "$out"; else n=0; pick all; fi
+rm -f "${TMPDIR:-/tmp}/steplogs.$$"
+`
 
-// keepFailingOutput saves the full output of the failing steps of a failed main job, bounded and scrubbed, as
-// failing-output.log in the job directory: the checkout and the run directory go with the job, the failing test's name must
-// not. Without step logs the gate-cmd.log summary is kept and says so.
+// keepFailingOutput saves the real output of the failing steps of a failed main job, bounded and scrubbed, as
+// failing-output.log in the job directory: the checkout goes with the job, the failing test's name must not. The step
+// logs the gate left in the checkout come first; the gate-cmd.log summary is only the fallback, and says so.
 func (r *Runner) keepFailingOutput(j *ciJob) {
-	read := func(local, remote string) ([]byte, error) {
-		if j.Machine == "" {
-			return os.ReadFile(filepath.Join(j.Dir, local))
+	var b []byte
+	if j.Checkout != "" {
+		rc, out := r.jobPlace(j, nil).sh(j.Checkout, time.Minute, jobEnv(), "bash", "-c", stepLogsScript)
+		if rc == 0 {
+			b = []byte(out)
+		} else {
+			r.printf("main CI %s: step logs: exit %d\n", j.Task, rc)
 		}
-		return r.jobPlace(j, nil).read(path.Join(j.RDir, remote))
 	}
-	b, err := read(filepath.Join("reports", stepLogsName), path.Join("reports", stepLogsName))
 	note := ""
-	if err == nil && strings.TrimSpace(string(b)) == "" {
-		err = fs.ErrNotExist // an empty step log says nothing
-	}
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			r.printf("main CI %s: failing step logs: %v\n", j.Task, err)
+	if strings.TrimSpace(string(b)) == "" {
+		var err error
+		note = "[no step logs were found in the checkout: only the gate summary follows]\n"
+		if j.Machine == "" {
+			b, err = os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
+		} else {
+			b, err = r.jobPlace(j, nil).read(path.Join(j.RDir, "log"))
 		}
-		note = "[no step logs were left by the gate: only its summary follows]\n"
-		if b, err = read("gate-cmd.log", "log"); err != nil {
+		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				r.printf("main CI %s: failing output: %v\n", j.Task, err)
 			}
@@ -380,12 +396,6 @@ func (r *Runner) keepFailingOutput(j *ciJob) {
 	_ = os.MkdirAll(j.Dir, 0o700)
 	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), note+text, 0o600); err != nil {
 		r.printf("main CI %s: failing output: %v\n", j.Task, err)
-		return
-	}
-	// the raw step logs are not kept beside the scrubbed copy
-	_ = os.Remove(filepath.Join(j.Dir, "reports", stepLogsName))
-	if j.Machine != "" {
-		_, _, _ = r.jobPlace(j, nil).rsh("", 30*time.Second, "rm -f "+shlex.Quote(path.Join(j.RDir, "reports", stepLogsName)))
 	}
 }
 

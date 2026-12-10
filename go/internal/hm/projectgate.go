@@ -173,7 +173,7 @@ func (r *Runner) execProjectGateAt(p place, run *Run, wt, cmd string, limit time
 	if p.machine != "" {
 		argv = append([]string{"env", gateTimeoutValue(limit)}, argv...)
 	} else {
-		env = append(r.markEnv(run, env), "GATE_REPORT_DIR="+filepath.Join(logdir, "reports"))
+		env = r.markEnv(run, env)
 	}
 	rc, text := p.sh(wt, limit, gateTimeoutEnv(env, limit), argv...)
 	log := filepath.Join(logdir, "gate-cmd.log")

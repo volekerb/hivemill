@@ -195,19 +195,5 @@ script_pid=
 if [ "$host" = local ]; then script_pid=$$; fi
 rc=0
 rssh "env -i REMOTE_GATE_LIMIT_S=$limit REMOTE_GATE_SCRIPT_PID=$script_pid HOME=\"\$HOME\" LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin bash '$rdir/trusted/ci/remote_gate_driver.sh' '$rdir' $head $base $shards" || rc=$?
-# GATE_REPORT_DIR (set by the runner's job): leave the full log of every failing step there, last 256 KiB each, before the
-# run dir is removed. The step summaries this script prints show only the last lines of a step (T-2442).
-if [ "$rc" != 0 ] && [ -n "${GATE_REPORT_DIR-}" ]; then
-  # A step without an .rc never finished (killed, hung): its log counts as failing. Written to a temp name and moved into
-  # place only when something was read, so a failed read leaves no empty file for the runner to keep.
-  if mkdir -p -- "$GATE_REPORT_DIR" &&
-     rssh "cd '$rdir/logs' 2>/dev/null && for f in *.log; do [ -e \"\$f\" ] || continue; n=\${f%.log}; [ \"\$(cat \"\$n.rc\" 2>/dev/null)\" = 0 ] && continue; echo \"===== step \$n =====\"; tail -c 262144 \"\$f\"; done" \
-       >"$GATE_REPORT_DIR/failing-steps.tmp" && [ -s "$GATE_REPORT_DIR/failing-steps.tmp" ]; then
-    mv -f -- "$GATE_REPORT_DIR/failing-steps.tmp" "$GATE_REPORT_DIR/failing-steps.log"
-  else
-    rm -f -- "$GATE_REPORT_DIR/failing-steps.tmp"
-    echo "remote-gate: WARNING: could not read the failing step logs back" >&2
-  fi
-fi
 echo "remote-gate: remote exit $rc, total wall $(( $(date +%s) - t0 )) s"
 exit "$rc"

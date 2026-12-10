@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -520,40 +521,57 @@ func TestMainCIRecheckFailsClosedOnUnknownState(t *testing.T) {
 	})
 }
 
+// TestMainCIKeepsFullStepLogNotSummary runs a real gate_cmd script that writes its full step log under the working
+// directory, with the failing test far before the end, and prints only a short summary. After the checkout is removed
+// as the runner does, the kept file holds the test name, is bounded and scrubbed, and the exit code is the gate's own.
 func TestMainCIKeepsFullStepLogNotSummary(t *testing.T) {
-	f := newLocalCIFake(t, "none", "make test")
 	const key = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
-	sh := f.r.Tools.Sh
-	f.r.Tools.Sh = func(dir string, d time.Duration, env []string, a ...string) (int, string) {
-		for _, kv := range env {
-			if v, ok := strings.CutPrefix(kv, "GATE_REPORT_DIR="); ok { // what the gate script leaves from the run directory
-				_ = os.MkdirAll(v, 0o700)
-				steps := "===== step go-test =====\n" + strings.Repeat("x", failingOutputMax) + "\n--- FAIL: TestOnlyInStepLog (0.01s)\ntoken " + key + "\n"
-				_ = os.WriteFile(filepath.Join(v, stepLogsName), []byte(steps), 0o600)
+	gate := `mkdir -p .gate-tmp
+{ echo "=== RUN TestOnlyInStepLog"; echo "--- FAIL: TestOnlyInStepLog (0.01s)"; echo "token ` + strings.ReplaceAll(key, "\n", `\n`) + `"
+  for i in $(seq 30); do echo "tail line $i"; done; } > .gate-tmp/go-test.log
+head -c 400000 /dev/zero | tr "\0" x > .gate-tmp/big.log; echo error >> .gate-tmp/big.log
+echo go-test > .gate-tmp/go-test.name
+echo "go-test FAIL"; tail -n 15 .gate-tmp/go-test.log; exit 3`
+	f := newLocalCIFake(t, "none", gate)
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		switch {
+		case args[0] == "worktree" && args[1] == "add": // a real, empty repository where the checkout is
+			if out, err := exec.Command("git", "-C", args[len(args)-2], "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v %s", err, out)
 			}
+		case args[0] == "worktree" && args[1] == "remove":
+			_ = os.RemoveAll(args[len(args)-1])
 		}
-		return sh(dir, d, env, a...)
+		return git(dir, args...)
 	}
-	f.gateOut = "===== go-test: exit 1, 90 s =====\nFAIL\tfactory/go/internal/hm\t1.2s\n" // the summary names no test
-	f.gateRC = 1
+	f.r.Tools.Sh = func(dir string, _ time.Duration, env []string, a ...string) (int, string) {
+		cmd := exec.Command(a[0], a[1:]...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), string(out)
+		}
+		return 0, string(out)
+	}
 	f.mergeRun("8", headC)
 	j := theJob(t, f.r, "main-www")
-	dir := j.Dir
+	dir, checkout := j.Dir, j.Checkout
 	f.r.sweepLocalCI()
+	if _, err := os.Stat(checkout); err == nil {
+		t.Fatal("the checkout is still there")
+	}
 	b, err := os.ReadFile(filepath.Join(dir, "failing-output.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "--- FAIL: TestOnlyInStepLog") || strings.Contains(string(b), key) || len(b) > failingOutputMax+200 {
-		t.Fatalf("kept %d bytes, key present %v", len(b), strings.Contains(string(b), key))
-	}
-	if f.gateDir != "" || len(f.r.ciJobs()) != 0 {
-		t.Fatal("worktree or job still there")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "reports", stepLogsName)); err == nil {
-		t.Fatal("the unscrubbed step log was left beside the scrubbed copy")
+	if !strings.Contains(string(b), "--- FAIL: TestOnlyInStepLog") || strings.Contains(string(b), "MIIBVgIBADANBgkq") || len(b) > failingOutputMax+200 {
+		t.Fatalf("kept %d bytes, name present %v", len(b), strings.Contains(string(b), "TestOnlyInStepLog"))
 	}
 	if g, _ := os.ReadFile(filepath.Join(dir, "gate-cmd.log")); strings.Contains(string(g), "TestOnlyInStepLog") {
 		t.Fatal("the name is in the summary: the test proves nothing")
+	}
+	if ev := mainEvents(t, f.r, "main_ci.red"); len(ev) != 1 || ev[0].Data["exit"] != float64(3) && ev[0].Data["exit"] != 3 {
+		t.Fatalf("red events %+v", ev)
 	}
 }
