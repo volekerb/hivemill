@@ -1,7 +1,6 @@
 package hm
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -225,6 +225,10 @@ func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
 	}
 	if rc == 0 {
 		err = r.mainGreen(m, j.Head)
+		if err == nil {
+			_ = os.Remove(filepath.Join(j.Dir, "failing-output.log"))
+			_ = os.RemoveAll(filepath.Join(j.Dir, "failing-steps"))
+		}
 	} else {
 		r.keepFailingOutput(j)
 		err = r.mainRed(m, j, rc)
@@ -341,30 +345,210 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 // failingOutputMax bounds the output kept of a failing main job: its last bytes, where a failure shows.
 const failingOutputMax = 256 << 10
 
-// keepFailingOutput saves the full output of a failed main job, bounded and scrubbed, as failing-output.log in the job
-// directory: the checkout and its step files go with the job, the failing test's name must not.
-func (r *Runner) keepFailingOutput(j *ciJob) {
-	var b []byte
-	var err error
-	if j.Machine == "" {
-		b, err = os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
-	} else {
-		b, err = r.jobPlace(j, nil).read(path.Join(j.RDir, "log"))
-	}
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			r.printf("main CI %s: failing output: %v\n", j.Task, err)
+// stepLogsScript lists bounded, regular step-log inputs. Prefer the explicit status manifest used by custom gates;
+// otherwise inspect generated log files. It emits names only: Go reads bounded tails and strong diagnostics, then scrubs before retention.
+const stepLogsScript = `
+valid() { [ -f "$1" ] && [ -s "$1" ] && [ ! -L "$1" ]; }
+if [ -f .gate-tmp/pr.steps ]; then
+  n=0
+  while read -r step rc || [ -n "$step" ]; do
+    case "$step" in ''|*[!a-zA-Z0-9_-]*) continue ;; esac
+    f=".gate-tmp/$step.log"
+    if [ "$rc" != 0 ] && valid "$f"; then printf '%s\0' "$f"; n=$((n+1)); fi
+    [ "$n" -ge 39 ] && break
+  done < .gate-tmp/pr.steps
+  if [ -s .gate-tmp/pr.web ] && valid .gate-tmp/web.log; then printf '%s\0' .gate-tmp/web.log; n=$((n+1)); fi
+  [ "$n" -gt 0 ] && exit 0
+fi
+list() { if git rev-parse -q --git-dir >/dev/null 2>&1; then git ls-files -z -o; else find . -type f -not -path './.git/*' -print0; fi; }
+pick() {
+  list | {
+    n=0; seen=0
+    while IFS= read -r -d '' f; do
+      case "$f" in node_modules/*|*/node_modules/*|vendor/*|*/vendor/*|target/*|*/target/*|.git/*|.next/*|*/.next/*|dist/*|*/dist/*) continue ;; esac
+      case "$f" in *.log|*.out|*.txt) ;; *) continue ;; esac
+      seen=$((seen+1)); [ "$seen" -gt 5000 ] && break
+      valid "$f" || continue
+      if [ "$1" = all ] || grep -qiE 'fail|panic|fatal|error|not ok' -- "$f" 2>/dev/null; then
+        printf '%s\0' "$f"; n=$((n+1)); [ "$n" -ge 40 ] && break
+      fi
+    done
+    [ "$n" -gt 0 ]
+  }
+}
+if ! pick fail; then pick all; fi
+`
+
+// Strong diagnostics are read from the entire file even when its bounded tail no longer contains the failure.
+// Ignore oversized diagnostic lines rather than cutting through a possible secret. Output is bounded to 200 lines.
+const stepDiagnosticsScript = `awk '
+  /--- FAIL:|not ok [0-9]+|panic:|^FAIL:/ {
+    if (length($0) <= 4096 && index($0, "PRIVATE KEY-----") == 0) { print; n++; if (n >= 200) exit }
+  }' "$1"`
+
+var stepKeyEnd = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+
+// A tail can start inside a PEM block. Remove the partial first line and any orphan closing block before scrubbing.
+func scrubStepSlice(raw []byte, truncated bool) string {
+	text := string(raw)
+	if truncated {
+		if at := strings.IndexByte(text, '\n'); at >= 0 {
+			text = text[at+1:]
+		} else {
+			return "[partial long line omitted]\n"
 		}
-		return
+		for {
+			end := stepKeyEnd.FindStringIndex(text)
+			begin := strings.Index(text, "-----BEGIN ")
+			if end == nil || (begin >= 0 && begin < end[0]) {
+				break
+			}
+			text = text[end[1]:]
+		}
 	}
-	text := ScrubSecrets(string(b)) // whole, before the cut: a cut must not split a key block
-	if len(text) > failingOutputMax {
-		text = fmt.Sprintf("[%d bytes cut from the start]\n", len(text)-failingOutputMax) + text[len(text)-failingOutputMax:]
+	return ScrubSecrets(text)
+}
+
+func stepDiagnosticIndex(strong, tail string) string {
+	var out strings.Builder
+	seen := map[string]bool{}
+	for _, source := range []string{strong, tail} {
+		for _, line := range strings.Split(source, "\n") {
+			lower := strings.ToLower(line)
+			if !strings.Contains(lower, "fail") && !strings.Contains(lower, "panic") && !strings.Contains(lower, "fatal") && !strings.Contains(lower, "error") && !strings.Contains(lower, "not ok") {
+				continue
+			}
+			if seen[line] || len(line) > 4096 || out.Len()+len(line)+1 > 6144 {
+				continue
+			}
+			seen[line] = true
+			out.WriteString(line + "\n")
+		}
+	}
+	return out.String()
+}
+
+// scrubbedLogTail always scrubs the complete input first, so truncation cannot split a private-key block.
+func scrubbedLogTail(raw []byte, limit int) string {
+	text := ScrubSecrets(string(raw))
+	if len(text) > limit {
+		return fmt.Sprintf("[%d bytes cut from the start]\n", len(text)-limit) + text[len(text)-limit:]
+	}
+	return text
+}
+
+// keepFailingOutput reads up to 40 step tails (8 MiB each), plus bounded strong diagnostics from each complete file,
+// and retains separate scrubbed files capped to 256 KiB apiece. The index keeps failure lines from BEFORE each tail, so later
+// successful sibling output cannot hide the failing test name. The gate summary remains the fallback.
+func (r *Runner) keepFailingOutput(j *ciJob) {
+	_ = os.Remove(filepath.Join(j.Dir, "failing-output.log"))
+	stepDir := filepath.Join(j.Dir, "failing-steps")
+	_ = os.RemoveAll(stepDir) // never retain another attempt's steps
+	var index strings.Builder
+	if j.Checkout != "" {
+		p := r.jobPlace(j, nil)
+		rc, names := p.sh(j.Checkout, time.Minute, jobEnv(), "bash", "-c", stepLogsScript)
+		if rc == 0 {
+			n := 0
+			deadline := time.Now().Add(time.Minute)
+			for _, name := range strings.Split(names, "\x00") {
+				clean := path.Clean(name)
+				if name == "" || path.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") || n == 40 {
+					continue
+				}
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					break
+				}
+				readRC, raw := p.sh(j.Checkout, min(remaining, 15*time.Second), jobEnv(), "tail", "-c", "8388608", "--", clean)
+				if readRC != 0 {
+					break
+				}
+				if raw == "" {
+					continue
+				}
+				text := scrubStepSlice([]byte(raw), len(raw) >= 8<<20)
+				remaining = time.Until(deadline)
+				if remaining <= 0 {
+					break
+				}
+				diagRC, diagnostic := p.sh(j.Checkout, min(remaining, 15*time.Second), jobEnv(), "bash", "-c", stepDiagnosticsScript, "step-diagnostics", clean)
+				if diagRC != 0 {
+					diagnostic = ""
+				}
+				diagnostic = ScrubSecrets(diagnostic)
+				n++
+				file := fmt.Sprintf("%03d.log", n)
+				if err := os.MkdirAll(stepDir, 0o700); err != nil {
+					r.printf("main CI %s: step logs: %v\n", j.Task, err)
+					break
+				}
+				if err := writeFile(filepath.Join(stepDir, file), scrubbedLogTail([]byte(text), failingOutputMax), 0o600); err != nil {
+					r.printf("main CI %s: step log: %v\n", j.Task, err)
+					continue
+				}
+				fmt.Fprintf(&index, "===== %q: failing-steps/%s =====\n", clean, file)
+				index.WriteString(stepDiagnosticIndex(diagnostic, text))
+			}
+		} else {
+			r.printf("main CI %s: step logs: exit %d\n", j.Task, rc)
+		}
+	}
+	text := index.String()
+	if text == "" {
+		var b []byte
+		var err error
+		if j.Machine == "" {
+			b, err = os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
+		} else {
+			b, err = r.jobPlace(j, nil).read(path.Join(j.RDir, "log"))
+		}
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				r.printf("main CI %s: failing output: %v\n", j.Task, err)
+			}
+			return
+		}
+		text = "[no readable step logs were found: only the gate summary follows]\n" + scrubbedLogTail(b, failingOutputMax)
+	} else if len(text) > failingOutputMax {
+		text = text[:failingOutputMax] + "\n[index truncated; all retained steps are in failing-steps/]\n"
 	}
 	_ = os.MkdirAll(j.Dir, 0o700)
 	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), text, 0o600); err != nil {
 		r.printf("main CI %s: failing output: %v\n", j.Task, err)
 	}
+}
+
+// testedMainHead is the main head the project's last main job finished on. State written before Tested existed has no
+// such field: the recorded main failure of the project (the red-main record) is then the authority, and only when none is
+// recorded the last green head. Anything unknown or ambiguous is an error: nothing is queued on a guess.
+func (r *Runner) testedMainHead(m *mainCI) (string, error) {
+	if m.Tested != "" {
+		return m.Tested, nil
+	}
+	st, red := r.Store.RedMain(m.Slug)
+	if red {
+		if st["run"] == "?" && len(st) == 1 {
+			return "", fmt.Errorf("the red-main record of %s cannot be read: the last tested head of %s is unknown", m.Slug, m.Project)
+		}
+		if raw, has := st["main_failures"]; has {
+			failures, ok := raw.(map[string]any)
+			if !ok {
+				return "", fmt.Errorf("the red-main record of %s has unreadable main failures: the last tested head of %s is unknown", m.Slug, m.Project)
+			}
+			if v, has := failures[m.Project]; has {
+				sha, _ := v.(string)
+				if sha == "" {
+					return "", fmt.Errorf("the recorded main failure of %s names no head", m.Project)
+				}
+				return sha, nil
+			}
+		}
+	}
+	if m.Green == "" {
+		return "", fmt.Errorf("no failure and no green head are recorded for %s: its last tested head is unknown", m.Project)
+	}
+	return m.Green, nil
 }
 
 // MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. The
@@ -413,7 +597,11 @@ func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, erro
 	if head = strings.TrimSpace(head); rc != 0 || head == "" {
 		return "", fmt.Errorf("cannot read origin/%s: %s", m.Base, firstLine(errs))
 	}
-	if tested := cmp.Or(m.Tested, m.Green); tested != head {
+	tested, err := r.testedMainHead(m)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrRefused, err)
+	}
+	if tested != head {
 		return "", fmt.Errorf("%w: main of %s is at %.12s, last tested at %q: a changed or untested head queues by itself after a merge", ErrRefused, project, head, tested)
 	}
 	if prior, done := m.Rechecks[head]; done && !again {
