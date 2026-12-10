@@ -120,12 +120,18 @@ func SplitBaseline(ctx context.Context, failed []TestID, subs, msgs map[TestID][
 			for _, sub := range subs[id] {
 				same = same && res.Results[sub] == "fail"
 			}
-			onBase := map[string]bool{}
+			// Each head message needs its own copy on the base; a head failure without
+			// a message is the same only when the base printed none either.
+			onBase := map[string]int{}
 			for _, m := range res.Messages[test] {
-				onBase[m] = true
+				onBase[m]++
 			}
 			for _, m := range msgs[id] {
-				same = same && onBase[m]
+				same = same && onBase[m] > 0
+				onBase[m]--
+			}
+			if len(msgs[id]) == 0 && len(res.Messages[test]) > 0 {
+				same = false
 			}
 			if same {
 				baseline = append(baseline, id)

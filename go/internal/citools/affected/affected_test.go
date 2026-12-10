@@ -161,6 +161,7 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		"TestTable": "fail", "TestTable/case1": "fail", "TestTable/case7": "pass"}
 	// On the base TestOld fails with one message; line numbers are not compared.
 	baseMsgs := map[string][]string{"TestOld": {"old_test.go: broken on main"}}
+	const fatal = "    old_test.go:12: broken on main\n"
 	cases := []struct {
 		name       string
 		failing    []TestID
@@ -171,16 +172,19 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		baseline   []TestID
 		counted    []TestID
 	}{
-		{"fails on base too: baseline", []TestID{old}, nil, nil, true, 0, []TestID{old}, nil},
+		{"fails on base too: baseline", []TestID{old}, nil, []string{fatal}, true, 0, []TestID{old}, nil},
 		{"passes on base: fails", []TestID{reg}, nil, nil, true, 1, nil, []TestID{reg}},
 		{"new test: always counts", []TestID{added}, nil, nil, true, 1, nil, []TestID{added}},
-		{"baseline beside a regression: fails", []TestID{old, reg}, nil, nil, true, 1, []TestID{old}, []TestID{reg}},
+		{"baseline beside a regression: fails", []TestID{old, reg}, nil, []string{fatal}, true, 1, nil, []TestID{reg}},
 		{"same failing subtest: baseline", []TestID{table}, []string{"TestTable/case1"}, nil, true, 0, []TestID{table}, nil},
 		{"new failing subtest under a baseline test: fails", []TestID{table}, []string{"TestTable/case1", "TestTable/case7"}, nil, true, 1, nil, []TestID{table}},
 		{"same failure message on a moved line: baseline", []TestID{old}, nil, []string{"    old_test.go:40: broken on main\n"}, true, 0, []TestID{old}, nil},
 		{"new failure message in a baseline test: fails", []TestID{old}, nil, []string{"    old_test.go:12: broken on main\n", "    old_test.go:20: new check\n"}, true, 1, nil, []TestID{old}},
 		{"base fails for another reason: fails", []TestID{old}, nil, []string{"    old_test.go:12: want 2, got 3\n"}, true, 1, nil, []TestID{old}},
-		{"run still fails without the baseline tests: fails", []TestID{old}, nil, nil, false, 1, []TestID{old}, nil},
+		{"multi-line message with a new continuation: fails", []TestID{old}, nil, []string{fatal, "        extra field X\n"}, true, 1, nil, []TestID{old}},
+		{"same message printed twice: fails", []TestID{old}, nil, []string{fatal, fatal}, true, 1, nil, []TestID{old}},
+		{"silent head failure, base fails with a message: fails", []TestID{old}, nil, nil, true, 1, nil, []TestID{old}},
+		{"run still fails without the baseline tests: fails", []TestID{old}, nil, []string{fatal}, false, 1, nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -220,7 +224,7 @@ func TestAffectedBaselineFailure(t *testing.T) {
 			if !c.skipPasses && !strings.Contains(se.String(), "Go tests still fail with the baseline tests skipped") {
 				t.Errorf("skip-run failure not named: %s", se.String())
 			}
-			if c.want == 0 && !strings.Contains(so.String(), "Ran 1 passing tests and 1 baseline failures in 1 packages: OK") {
+			if c.want == 0 && !strings.Contains(so.String(), "affected: 1 baseline failures tolerated\nRan 1 tests in 1 packages: OK") {
 				t.Errorf("baseline-only run summary: %s", so.String())
 			}
 		})
@@ -232,6 +236,17 @@ func TestAffectedBaselineFailure(t *testing.T) {
 		var so, se strings.Builder
 		rc := runGoTests(dir, 10*time.Second, fakeBase(base, baseMsgs, &asked), &so, &se)
 		if rc != 1 || strings.Contains(so.String(), "baseline failure") || !strings.Contains(se.String(), "panicked on the head; its later checks never ran): "+table.String()) {
+			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", rc, so.String(), se.String())
+		}
+	})
+
+	t.Run("timeout blamed on another test: the package's baseline counts", func(t *testing.T) {
+		dir := fakeGoRun(t, true, out(pkg, "TestOld", fatal), ev("fail", pkg, "TestOld"),
+			out(pkg, "TestOk", "panic: test timed out after 1s\n"), ev("fail", pkg, ""))
+		var asked []TestID
+		var so, se strings.Builder
+		rc := runGoTests(dir, 10*time.Second, fakeBase(base, baseMsgs, &asked), &so, &se)
+		if rc != 1 || strings.Contains(so.String(), "baseline failure") || !strings.Contains(se.String(), "its later checks never ran): "+old.String()) {
 			t.Fatalf("exit %d, want 1\nstdout: %s\nstderr: %s", rc, so.String(), se.String())
 		}
 	})

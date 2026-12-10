@@ -151,8 +151,9 @@ func TestNativeGoBaselineFailure(t *testing.T) {
 	if wt := f.git("worktree", "list"); strings.Count(wt, "\n") != 0 {
 		t.Fatalf("base worktree left behind: %s", wt)
 	}
-	// A baseline test that panics stops its package; the new failure after it must still count.
-	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { panic(\"broken on main\") }\nfunc TestZNew(t *testing.T) { t.Fatal(\"new\") }\n")
+	// A baseline test (same message as on the base) that then panics stops its package;
+	// the new failure after it must still count.
+	f.write("go/old_test.go", "package baseline\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\nfunc TestOld(t *testing.T) { t.Error(\"broken on main\"); panic(\"stop\") }\nfunc TestZNew(t *testing.T) { t.Fatal(\"new\") }\n")
 	f.commit("panic hides a new failure")
 	out, errs, rc = runGo(Main, args...)
 	if rc != 1 || !strings.Contains(errs, "panicked on the head; its later checks never ran): example.test/baseline TestOld") {
