@@ -57,13 +57,14 @@ type Probe struct {
 	Home, OS, Marker, Coordinator string
 	MemMB                         int // -1 = unreadable
 	Load                          Load
-	DiskPct                       int // used share of the disk of the user home, -1 = unreadable
-	SwapMB                        int // swap in use, -1 = unreadable
+	DiskPct                       int   // used share of the disk of the user home, -1 = unreadable
+	DiskFreeKB                    int64 // available KiB on the disk of the user home, -1 = unreadable
+	SwapMB                        int   // swap in use, -1 = unreadable
 }
 
 // ParseProbe reads the output of probeScript.
 func ParseProbe(out string) Probe {
-	p := Probe{MemMB: -1, DiskPct: -1, SwapMB: -1}
+	p := Probe{MemMB: -1, DiskPct: -1, DiskFreeKB: -1, SwapMB: -1}
 	head, mem, _ := strings.Cut(out, "---mem\n")
 	avg, cpus, swap := "", 0, ""
 	for _, line := range strings.Split(head, "\n") {
@@ -87,10 +88,17 @@ func ParseProbe(out string) Probe {
 			cpus, _ = strconv.Atoi(v)
 		case "swap":
 			swap = v
-		case "disk": // the data line of df -P: its capacity column is the one that ends in %
-			for _, f := range strings.Fields(v) {
+		case "disk": // the data line of df -Pk: its capacity column is the one that ends in %, after the available KiB
+			fs := strings.Fields(v)
+			for i, f := range fs {
 				if n, err := strconv.Atoi(strings.TrimSuffix(f, "%")); err == nil && strings.HasSuffix(f, "%") {
 					p.DiskPct = n
+					if i >= 3 { // a filesystem of no size (an automount map) has no free space to read
+						total, terr := strconv.ParseInt(fs[i-3], 10, 64)
+						if kb, err := strconv.ParseInt(fs[i-1], 10, 64); terr == nil && total > 0 && err == nil && kb >= 0 {
+							p.DiskFreeKB = kb
+						}
+					}
 					break
 				}
 			}

@@ -524,7 +524,7 @@ func TestCleanAtticOnCloneMachine(t *testing.T) {
 	zzRemote(t, f, t.TempDir(), &specs)
 	ask := func() *CleanReport {
 		rep := &CleanReport{}
-		f.r.atticMachine(context.Background(), "zz-worker", f.r.machineSpec(false, []string{"T-0001"}), []Run{*run}, rep, time.Now())
+		f.r.atticMachine(context.Background(), "zz-worker", f.r.machineSpec(false, []string{"T-0001"}), []Run{*run}, rep, false, time.Now())
 		if len(rep.Errors)+len(rep.Skipped)+len(rep.Kept) != 0 {
 			t.Fatalf("%+v", rep)
 		}

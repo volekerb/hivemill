@@ -324,6 +324,21 @@ func TestPatchReleaseHasNoFreshboxReminder(t *testing.T) {
 	}
 }
 
+func TestReleaseCheckFreshboxCommandGoBin(t *testing.T) {
+	g := &Gate{SHA: sha, Version: "0.7.0", Repo: "o/n", Root: "/r", Run: newFake(t).run}
+	got := strings.Join(g.OwnerCommands(), "\n")
+	for _, line := range g.OwnerCommands() {
+		if strings.Contains(line, "ci-freshbox") && (strings.Contains(line, "$(") || strings.Contains(line, "`") || strings.Contains(line, "command -v")) {
+			t.Fatalf("printed command uses shell command substitution: %s", line)
+		}
+	}
+	for _, want := range []string{"--go-bin " + FreshboxGoBin + " ", "disposable account can execute", "checks this first"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in owner instructions: %s", want, got)
+		}
+	}
+}
+
 // FuzzParseArgs: no argv panics, and a parse that succeeds never leaves a flag-looking word as the SHA.
 func FuzzParseArgs(f *testing.F) {
 	f.Add("--version", "1.0.0", "abc")
