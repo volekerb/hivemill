@@ -359,17 +359,18 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	}
 	failed := failedTask(status, run)
 	open := status != "done" && status != "cancelled"
-	if run != nil && (Active(run.State) || run.State == Held) {
+	if run != nil && (Active(run.State) || open && run.State == Held) {
 		keep("a run of the task is " + run.State)
 		return
 	}
-	stale := "" // the stale rule's reason: an open task idle for clean_stale_days
+	stale, idle := "", time.Time{} // the stale rule's reason (an open task idle for clean_stale_days) and its last activity
 	if open && !failed {
 		if why, ok := r.staleCandidate(status, updated, run, now); !ok {
 			keep(why)
 			return
 		}
-		idle, err := r.idleSince(wt, updated, run)
+		var err error
+		idle, err = r.idleSince(wt, updated, run)
 		if err != nil {
 			keep("task is " + status + ", last activity unknown: " + err.Error())
 			return
@@ -459,7 +460,8 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			}
 		}
 	}
-	if unsaved != "" {
+	// a stale worktree whose removal failed after its save is not saved again each clean: nothing changed since
+	if unsaved != "" && (stale == "" || !r.atticSavedSince(id, idle)) {
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
 			return
@@ -561,7 +563,14 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 	if last.IsZero() {
 		return last, errors.New("unknown time of the last task change: " + updated)
 	}
-	if fi, err := os.Lstat(filepath.Join(wt, ".git", "logs", "HEAD")); err == nil && fi.ModTime().After(last) {
+	// a linked worktree keeps its reflog in the repository: git names the path
+	reflog := filepath.Join(wt, ".git", "logs", "HEAD")
+	if rc, p, _ := r.Tools.Git(wt, "rev-parse", "--git-path", "logs/HEAD"); rc == 0 && strings.TrimSpace(p) != "" {
+		if reflog = strings.TrimSpace(p); !filepath.IsAbs(reflog) {
+			reflog = filepath.Join(wt, reflog)
+		}
+	}
+	if fi, err := os.Lstat(reflog); err == nil && fi.ModTime().After(last) {
 		last = fi.ModTime()
 	}
 	err := filepath.WalkDir(wt, func(p string, d fs.DirEntry, err error) error {
@@ -584,6 +593,40 @@ func (r *Runner) idleSince(wt, updated string, run *Run) (time.Time, error) {
 		return nil
 	})
 	return last, err
+}
+
+// atticName matches an attic entry and names its task.
+var atticName = regexp.MustCompile(`^(T-\d+)(?:-\d+)?\.(?:staged\.)?(?:patch|bundle)$`)
+
+// atticSavedSince says whether the attic holds an entry of task written after since.
+func (r *Runner) atticSavedSince(task string, since time.Time) bool {
+	ents, err := os.ReadDir(r.atticDir())
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if m := atticName.FindStringSubmatch(e.Name()); m != nil && m[1] == task {
+			if fi, err := e.Info(); err == nil && fi.ModTime().After(since) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// atticOpen says whether the attic entry name belongs to a task that is still open and not failed: a stale worktree's
+// save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
+func (r *Runner) atticOpen(name string) bool {
+	m := atticName.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	status, _, err := r.Store.TaskState(m[1])
+	if err != nil || status == "" || status == "done" || status == "cancelled" {
+		return false
+	}
+	run, err := r.Store.Run(m[1])
+	return err != nil || !failedTask(status, run)
 }
 
 // removeLeftover removes a worktree directory without .git of a done or cancelled task, aged like any other (the
@@ -1381,7 +1424,7 @@ func exists1(path string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// expireAttic deletes attic entries older than atticKeep.
+// expireAttic deletes attic entries older than atticKeep, except those of a task still open (atticOpen).
 func (r *Runner) expireAttic(rep *CleanReport, now time.Time) {
 	ents, err := os.ReadDir(r.atticDir())
 	if err != nil {
@@ -1392,7 +1435,7 @@ func (r *Runner) expireAttic(rep *CleanReport, now time.Time) {
 	}
 	for _, e := range ents {
 		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < atticKeep {
+		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < atticKeep || r.atticOpen(e.Name()) {
 			continue
 		}
 		path := filepath.Join(r.atticDir(), e.Name())

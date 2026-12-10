@@ -814,3 +814,72 @@ func TestCleanNoGitLeftover(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanStaleAtticGuards(t *testing.T) {
+	t.Parallel()
+	t.Run("attic of an open task does not expire", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		f.idle(t, "blocked", 10*24*time.Hour)
+		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0001.bundle"), "open")
+		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0002.bundle"), "gone task")
+		old := staleNow.Add(-100 * 24 * time.Hour)
+		for _, n := range []string{"T-0001.bundle", "T-0002.bundle"} {
+			if err := os.Chtimes(filepath.Join(f.r.atticDir(), n), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.r.expireAttic(&CleanReport{}, staleNow)
+		if !exists(filepath.Join(f.r.atticDir(), "T-0001.bundle")) || exists(filepath.Join(f.r.atticDir(), "T-0002.bundle")) {
+			t.Fatal("want the open task's entry kept and the other expired")
+		}
+	})
+	t.Run("no second save of an unchanged worktree", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		f.idle(t, "blocked", 10*24*time.Hour)
+		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0001.patch"), "saved after the last activity")
+		at := staleNow.Add(-24 * time.Hour)
+		if err := os.Chtimes(filepath.Join(f.r.atticDir(), "T-0001.patch"), at, at); err != nil {
+			t.Fatal(err)
+		}
+		f.cleanAt(t)
+		if exists(f.wt) {
+			t.Fatal("stale worktree still there")
+		}
+		if got := f.attic(t); len(got) != 1 {
+			t.Fatalf("attic = %v, want no second save", got)
+		}
+	})
+	t.Run("a held run of a cancelled task keeps nothing", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		zzGit(t, f.wt, "push", "-q", "origin", "factory/t-0001:main")
+		f.idle(t, "cancelled", 10*24*time.Hour)
+		if err := f.s.PutRun(&Run{Task: "T-0001", Goal: "G-001", State: Held}); err != nil {
+			t.Fatal(err)
+		}
+		if rep := f.cleanAt(t); exists(f.wt) {
+			t.Fatalf("kept = %+v", rep.Kept)
+		}
+	})
+	t.Run("a commit in a linked worktree is activity", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		if err := os.RemoveAll(f.wt); err != nil {
+			t.Fatal(err)
+		}
+		zzGit(t, f.repo, "worktree", "add", "-q", "-b", "linked", f.wt, "main")
+		f.idle(t, "todo", 10*24*time.Hour)
+		zzGit(t, f.wt, "commit", "-q", "--allow-empty", "-m", "today")
+		reflog := zzGit(t, f.wt, "rev-parse", "--git-path", "logs/HEAD")
+		if !filepath.IsAbs(reflog) {
+			reflog = filepath.Join(f.wt, reflog)
+		}
+		at := staleNow.Add(-time.Hour)
+		if err := os.Chtimes(reflog, at, at); err != nil {
+			t.Fatal(err)
+		}
+		f.keptAt(t, "task is todo, idle 0 days")
+	})
+}
