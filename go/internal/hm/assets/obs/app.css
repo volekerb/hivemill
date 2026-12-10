@@ -348,7 +348,7 @@ svg.chart .day:hover .hit { fill-opacity:.07; }
 .task .state b { font-weight:600; }
 .task .state .more { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .task .act { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp1) var(--sp4); max-width:none; margin:var(--sp3) 0 0; color:var(--text-2); font-size:var(--t-s); }
-.task .act .btn { color:var(--text); font-weight:500; }
+.task .act .btn:not(.primary) { color:var(--text); font-weight:500; }
 .task .facts { max-width:76ch; margin:var(--sp4) 0 0; padding-top:var(--sp3); border-top:1px solid var(--divider); }
 .toc { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--sp4); margin-top:var(--sp3); font-size:var(--t-s); }
 .toc span { color:var(--text-2); }
@@ -381,7 +381,7 @@ table.steps details.long > summary { align-items:flex-start; width:auto; color:i
 table.steps details.long > summary::before { margin-top:7px; }
 table.steps details.long > summary span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 table.steps details.long[open] > summary span { display:block; }
-table.steps pre { margin:0 0 var(--sp2); padding:var(--sp2) 10px; max-height:420px; max-width:80ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); border:1px solid var(--border); border-radius:var(--r2); color:var(--text); line-height:1.5; }
+table.steps pre:not(.evidence-pre) { margin:0 0 var(--sp2); padding:var(--sp2) 10px; max-height:420px; max-width:80ch; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); border:1px solid var(--border); border-radius:var(--r2); color:var(--text); line-height:1.5; }
 tr:target td, details.att:target > summary { background:var(--selected); }
 details.raw { margin-top:var(--sp2); }
 table.fit { width:auto; min-width:min(100%,720px); }
@@ -443,7 +443,7 @@ table.steps .go { margin-left:var(--sp2); font-size:var(--t-s); }
 .tx details.tool summary b { flex:none; color:var(--text); font-weight:600; }
 .tx details.tool summary code { color:var(--text-2); font-size:var(--mono-s); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .tx details.tool h3 { margin:var(--sp2) 0 var(--sp1); color:var(--text-2); font-size:var(--t-xs); font-weight:600; }
-.tx details.tool pre { margin:0 0 var(--sp2); padding:var(--sp2); max-height:360px; overflow:auto; background:var(--sunken); border:1px solid var(--divider); border-radius:var(--r1); font-size:var(--mono-s); white-space:pre-wrap; overflow-wrap:anywhere; }
+.tx details.tool pre:not(.evidence-pre) { margin:0 0 var(--sp2); padding:var(--sp2); max-height:360px; overflow:auto; background:var(--sunken); border:1px solid var(--divider); border-radius:var(--r1); font-size:var(--mono-s); white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width:700px) { .tx .turn { grid-template-columns:minmax(0,1fr); gap:var(--sp1); } .tx .turn p { grid-column:1; } .tx details.tool { margin-left:0; } }
 
 /* Limits: one table per group with the same columns, so the page reads as one reference list. A changed value has a
@@ -514,7 +514,7 @@ table.limits code { -webkit-user-select:all; user-select:all; }
 .board .m a { position:relative; margin-left:auto; }
 .tpanel { position:sticky; top:calc(var(--bar) + 8px); max-height:calc(100vh - var(--bar) - 16px); overflow:auto; margin:var(--sp3) 0 0; padding:var(--sp4); background:var(--surface); border:1px solid var(--border); border-radius:var(--r3); }
 .tpanel .pbar { display:flex; justify-content:flex-end; gap:var(--sp2); max-width:none; margin:0 0 var(--sp3); }
-.tpanel .btn { color:var(--text); font-weight:500; }
+.tpanel .btn:not(.primary) { color:var(--text); font-weight:500; }
 .tpanel .ttl { font-size:var(--t-m); }
 .tpanel .state { font-size:var(--t-m); }
 .tpanel p { margin:var(--sp1) 0 0; }
@@ -972,6 +972,8 @@ details.filters input[type="date"] { min-width:0; width:100%; min-height:var(--c
 .investigation-session { display:grid; gap:4px; border-top:1px solid var(--divider); padding:12px 0; font-size:var(--t-xs); overflow-wrap:anywhere; }
 .investigation-inspector { position:sticky; top:calc(var(--bar) + 16px); max-height:calc(100vh - var(--bar) - 32px); overflow:auto; scroll-margin-top:calc(var(--bar) + 16px); }
 .evidence-pre, .investigation-inspector pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--sunken); padding:12px; border:0; border-radius:6px; font-size:var(--t-xs); }
+/* recorded text inside a step table or a transcript stays bounded and scrolls */
+table.steps pre.evidence-pre, .tx details.tool pre.evidence-pre { margin:0 0 var(--sp2); max-height:420px; max-width:80ch; overflow:auto; }
 .investigation-inspector .investigation-prompt { max-height:440px; overflow:auto; }
 .facts-grid, .investigation-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 16px; border-block:1px solid var(--divider); padding:16px 0; }
 .facts-grid dt, .investigation-facts dt { color:var(--text-2); }
