@@ -1,6 +1,7 @@
 package hm
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,9 @@ type mainCI struct {
 	// Green is the last main head gate_cmd passed on; Merged lists the PRs merged since then
 	Green  string
 	Merged []mergedPR
+	// Tested is the last main head a job finished on; Rechecks maps a head to the reason of its supported recheck
+	Tested   string
+	Rechecks map[string]string
 }
 
 type mergedPR struct {
@@ -222,7 +226,11 @@ func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
 	if rc == 0 {
 		err = r.mainGreen(m, j.Head)
 	} else {
+		r.keepFailingOutput(j)
 		err = r.mainRed(m, j, rc)
+	}
+	if err == nil {
+		m.Tested = j.Head
 	}
 	if err != nil {
 		r.printf("main CI %s: %v\n", m.Project, err) // the result stays for a later look
@@ -328,4 +336,114 @@ func (r *Runner) mainRed(m *mainCI, j *ciJob, rc int) error {
 	}
 	r.ownerAlert("red-main", text)
 	return nil
+}
+
+// failingOutputMax bounds the output kept of a failing main job: its last bytes, where a failure shows.
+const failingOutputMax = 256 << 10
+
+// keepFailingOutput saves the full output of a failed main job, bounded and scrubbed, as failing-output.log in the job
+// directory: the checkout and its step files go with the job, the failing test's name must not.
+func (r *Runner) keepFailingOutput(j *ciJob) {
+	var b []byte
+	var err error
+	if j.Machine == "" {
+		b, err = os.ReadFile(filepath.Join(j.Dir, "gate-cmd.log"))
+	} else {
+		b, err = r.jobPlace(j, nil).read(path.Join(j.RDir, "log"))
+	}
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			r.printf("main CI %s: failing output: %v\n", j.Task, err)
+		}
+		return
+	}
+	text := ScrubSecrets(string(b)) // whole, before the cut: a cut must not split a key block
+	if len(text) > failingOutputMax {
+		text = fmt.Sprintf("[%d bytes cut from the start]\n", len(text)-failingOutputMax) + text[len(text)-failingOutputMax:]
+	}
+	_ = os.MkdirAll(j.Dir, 0o700)
+	if err := writeFile(filepath.Join(j.Dir, "failing-output.log"), text, 0o600); err != nil {
+		r.printf("main CI %s: failing output: %v\n", j.Task, err)
+	}
+}
+
+// MainCIRecheck queues one main CI job for the unchanged main head of project, with the reason on record. The
+// boss or the owner may ask; it is refused while a main job of the project is queued or running, when main moved since
+// the last result, and for a second recheck at the same head unless the owner themself passes again.
+func (r *Runner) MainCIRecheck(project, reason string, again bool) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", fmt.Errorf("%w: a recheck needs a reason", ErrRefused)
+	}
+	actor := r.Env.Actor
+	if actor == "" && !r.Env.AgentSession {
+		actor = "owner"
+	}
+	owner := actor == "owner" && !r.Env.AgentSession
+	if role := r.Store.AgentRole(actor); !owner && role != "boss" {
+		return "", fmt.Errorf("%w: only owner or boss may recheck main", ErrRefused)
+	}
+	if again && !owner {
+		return "", fmt.Errorf("%w: only the owner may approve a second recheck at the same head", ErrRefused)
+	}
+	if _, _, ok, err := r.mainGate(project); err != nil {
+		return "", err
+	} else if !ok {
+		return "", fmt.Errorf("%w: %s has no main CI (it needs ci_gate none and a gate_cmd)", ErrRefused, project)
+	}
+	l := r.lock("localci", true)
+	if l == nil {
+		return "", errors.New("cannot lock the local CI jobs")
+	}
+	defer l.Close()
+	m, err := r.readMainCI(project)
+	if err != nil {
+		return "", err
+	}
+	if m.Repo == "" || m.Base == "" {
+		return "", fmt.Errorf("%w: main CI of %s has not run yet", ErrRefused, project)
+	}
+	if m.Want || slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == project && !x.Dropped }) {
+		return "", fmt.Errorf("%w: a main job of %s is queued or running", ErrRefused, project)
+	}
+	if rc, _, errs := r.Tools.Git(m.Repo, "fetch", "-q", "origin", m.Base); rc != 0 {
+		return "", fmt.Errorf("cannot fetch %s: %s", m.Base, firstLine(errs))
+	}
+	rc, head, errs := r.Tools.Git(m.Repo, "rev-parse", "origin/"+m.Base)
+	if head = strings.TrimSpace(head); rc != 0 || head == "" {
+		return "", fmt.Errorf("cannot read origin/%s: %s", m.Base, firstLine(errs))
+	}
+	if tested := cmp.Or(m.Tested, m.Green); tested != head {
+		return "", fmt.Errorf("%w: main of %s is at %.12s, last tested at %q: a changed or untested head queues by itself after a merge", ErrRefused, project, head, tested)
+	}
+	if prior, done := m.Rechecks[head]; done && !again {
+		return "", fmt.Errorf("%w: %.12s was rechecked already (%s): the owner approves another with --again", ErrRefused, head, prior)
+	}
+	// recorded before the job is queued: a save that fails must not leave a rerun unrecorded
+	if m.Rechecks == nil {
+		m.Rechecks = map[string]string{}
+	}
+	prior, had := m.Rechecks[head]
+	m.Rechecks[head] = reason
+	if err := r.saveMainCI(m); err != nil {
+		return "", err
+	}
+	m.Want = true
+	r.queueMainCI(m)
+	if m.Want || !slices.ContainsFunc(r.ciJobs(), func(x *ciJob) bool { return x.Main == project && x.Head == head }) {
+		if had {
+			m.Rechecks[head] = prior
+		} else {
+			delete(m.Rechecks, head)
+		}
+		m.Want = false
+		r.saveMainCI(m)
+		return "", fmt.Errorf("main CI of %s could not be queued", project)
+	}
+	if err := r.saveMainCI(m); err != nil {
+		return head, fmt.Errorf("queued, but the state is not saved: %w", err)
+	}
+	_ = r.Log.Emit("main_ci.recheck", nil, Event{Project: project, Data: map[string]any{"head": head, "reason": reason, "again": again}})
+	r.scheduleMainCI()
+	return head, nil
 }
