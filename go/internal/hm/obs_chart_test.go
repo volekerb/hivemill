@@ -128,7 +128,7 @@ func TestObsSpendGoalAndTaskTitles(t *testing.T) {
 		if len(api.Rows) != 2 || api.Rows[0].Title != title || api.Rows[1].Title != "" {
 			t.Fatalf("by %s: titles in the API: %+v", by, api.Rows)
 		}
-		row := regexp.MustCompile(`<tr><td><a href="[^"]+">[^<]+</a></td><td class="title">` + title + `</td>`)
+		row := regexp.MustCompile(`<tr><td><a href="[^"]+">[^<]+</a>(<span class="trace-link"><a href="[^"]+view=investigate">Investigate</a></span>)?</td><td class="title">` + title + `</td>`)
 		if !row.MatchString(page) || !strings.Contains(page, `<th scope="col">title</th>`) {
 			t.Errorf("by %s: the row shows its title next to its id:\n%s", by, page)
 		}
