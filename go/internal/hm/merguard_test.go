@@ -40,6 +40,12 @@ var t3Clean = map[string]string{"go/internal/shlex/zz.go": "package shlex\n\n// 
 
 func newT3(t *testing.T, change map[string]string) *t3Fixture {
 	t.Helper()
+	return newT3On(t, t3Base, change)
+}
+
+// newT3On is newT3 on another base tree.
+func newT3On(t *testing.T, base, change map[string]string) *t3Fixture {
+	t.Helper()
 	r, s := testRunner(t, "")
 	if _, err := s.db.Exec(`ALTER TABLE goals ADD COLUMN intent TEXT`); err != nil { // the digest reads it
 		t.Fatal(err)
@@ -65,7 +71,7 @@ func newT3(t *testing.T, change map[string]string) *t3Fixture {
 		sh(t, wt, "add", "-A")
 		sh(t, wt, "commit", "-q", "-m", msg)
 	}
-	commit("base", t3Base)
+	commit("base", base)
 	sh(t, wt, "push", "-q", "origin", "HEAD:main")
 	sh(t, wt, "checkout", "-q", "-b", "factory/t-0001")
 	commit("T-0001: zz change", change)

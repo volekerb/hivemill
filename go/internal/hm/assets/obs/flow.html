@@ -3,7 +3,7 @@
 <div class="acts">{{if $.FlowTiming}}<a class="btn" href="{{$.Q "/flow"}}">Flow overview</a>{{else}}<a class="btn" href="{{$.FlowQ}}">Task timing history</a>{{end}}</div></div>
 {{if $.FlowTiming}}{{template "flow-timing" $}}{{else}}
 {{range .Banners}}<p class="banner">{{.}}</p>{{end}}
-<h2>Stuck now (past its stage's limit)</h2>
+<section class="card" id="flow-stuck"><div class="card-head"><h2>Stuck now (past its stage's limit)</h2><span class="n">{{len .Stuck}}</span></div>
 <p class="muted">Stage limits: {{.StuckAfter}}. <a href="#flow-measured">How measured</a>.</p>
 {{if .Stuck}}
 <div class="scroll" tabindex="0" role="region" aria-label="stuck tasks"><table>
@@ -12,21 +12,24 @@
 {{end}}</table></div>
 {{if gt (len .Stuck) (len .CompactStuck)}}<p><a href="{{$.FlowQ "status" "stuck" "sort" "total" "dir" "desc"}}">View all {{len .Stuck}} stuck tasks</a>. The five longest stage waits are shown.</p>{{end}}
 {{else}}<p class="muted">nothing is stuck: no running task is past its stage's limit ({{.StuckAfter}}). <a href="{{$.Q "/board"}}">See what is running on the Board</a>.</p>{{end}}
-{{if .Long}}<h2>Long in working</h2>
+</section>
+{{if .Long}}<section class="card" id="flow-long"><div class="card-head"><h2>Long in working</h2><span class="n">{{len .Long}}</span></div>
 <div class="scroll" tabindex="0" role="region" aria-label="long working tasks"><table>
 <tr><th scope="col">task</th><th scope="col">machine</th><th scope="col">project</th><th scope="col" class="num">working for</th><th scope="col" class="num">limit</th><th scope="col" class="num">passed</th></tr>
 {{range .CompactLong}}<tr><td><a href="{{$.Q "/task" "k" .Key}}">{{.Task}}</a><span class="trace-link"><a href="{{$.InvestigateTaskQ .Key}}">Investigate</a></span></td><td>{{.Machine}}</td><td>{{.Project}}</td><td class="num{{if ge .LongPct 100}} warn{{end}}">{{dur .WorkingSec}}</td><td class="num">{{dur .LimitSec}}</td><td class="num">{{.LongPct}}%</td></tr>{{end}}
 </table></div>
 {{if gt (len .Long) (len .CompactLong)}}<p><a href="{{$.FlowQ "status" "long"}}">View all {{len .Long}} long-working tasks</a>.</p>{{end}}
-<p class="muted">At the limit the run is resumed once; 30 minutes later it fails as timed out.</p>{{end}}
-<h2>Stage time</h2>
+<p class="muted">At the limit the run is resumed once; 30 minutes later it fails as timed out.</p>
+</section>{{end}}
+<section class="card" id="flow-stages"><div class="card-head"><h2>Stage time</h2></div>
 {{if .Tasks}}<p class="muted">Total time across {{len .Tasks}} tasks whose latest activity is in {{$.RangePeriod}}. Each task contributes its full history, including time still accumulating.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="aggregate stage time"><table class="fit">
 <tr><th scope="col">stage</th><th scope="col" class="num">total time</th></tr>
 {{range .StageTotals}}<tr><th scope="row">{{.Name}}</th><td class="num">{{dur .Seconds}}</td></tr>{{end}}
 </table></div>
 {{else}}<p class="muted">no task in this range{{if .Wider}}. <a href="{{$.Q "/flow" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>{{end}}
-<h2>Merged per day ({{.Merged}} in {{.Days}} days)</h2>
+</section>
+<section class="card" id="flow-merged"><div class="card-head"><h2>Merged per day ({{.Merged}} in {{.Days}} days)</h2></div>
 {{if .Merged -}}
 <p>{{.Merged}} merged in {{$.RangePeriod}}; the most in one day: {{.Peak.N}} on {{.Peak.Day}}.</p>
 {{.Chart}}
@@ -42,6 +45,7 @@
 {{- else -}}
 <p class="muted">no merged PR in this range, so there is no chart{{if .Wider}}. <a href="{{$.Q "/flow" "days" (print .Wider)}}">Show the last {{.Wider}} days</a>{{end}}.</p>
 {{- end}}
+</section>
 {{end}}
 <details id="flow-measured"><summary>How measured</summary>
 <p class="muted">dispatched: the agent builds. gate: it fixes what the gate blocked. ci: gate passed, the PR waits for or repairs CI. judge: the judge session runs. merge: judged MERGE, waiting for the merge. held: waiting for the owner. Times come from events.jsonl.</p>
@@ -52,7 +56,7 @@
 {{end}}{{end}}
 
 {{define "flow-timing"}}{{$h := .FlowHistory}}
-<h2>Task timing history</h2>
+<section class="card" id="flow-timing"><div class="card-head"><h2>Task timing history</h2>{{with $h.Total}}<span class="n">{{.}}</span>{{end}}</div>
 <form class="fbar" method="get" action="/flow">
 {{range .FlowFilterFields $h}}{{if .V}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}{{end}}
 <label>Status <select name="status">
@@ -77,6 +81,7 @@
 </table></div>
 {{template "flow-paging" $h}}
 {{else}}<p class="empty">No tasks match these filters. <a href="{{.Q "/flow" "view" "timing"}}">Show all task timing</a>{{if .FlowPg.Wider}}, or <a href="{{.Q "/flow" "view" "timing" "days" (print .FlowPg.Wider)}}">show the last {{.FlowPg.Wider}} days</a>{{end}}.</p>{{end}}
+</section>
 {{end}}
 
 {{define "flow-paging"}}<nav class="flow-history-nav" aria-label="Task timing pages">
