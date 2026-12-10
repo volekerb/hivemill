@@ -2,11 +2,14 @@ package hm
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var headD = strings.Repeat("d", 40)
@@ -414,5 +417,210 @@ func TestMainCIKeepsFailingStepOutputScrubbed(t *testing.T) {
 	}
 	if f.gateDir != "" {
 		t.Fatal("worktree still there")
+	}
+}
+
+// preUpgradeState turns the saved main CI state of www into what the version before Tested wrote: no Tested, Green at
+// green, the other fields as they were.
+func preUpgradeState(t *testing.T, f *localCIFake, green string) {
+	t.Helper()
+	file := filepath.Join(f.r.mainCIDir(), "www.json")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	delete(raw, "Tested")
+	raw["Green"] = green
+	if b, err = json.Marshal(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := f.r.readMainCI("www"); err != nil || m.Tested != "" || m.Green != green {
+		t.Fatalf("state %+v %v", m, err)
+	}
+}
+
+// redMainAt: main of www failed at headC and the job is adopted; the state is then rewritten as pre-upgrade state.
+func redMainAt(t *testing.T, green string) *localCIFake {
+	f := newLocalCIFake(t, "none", "make test")
+	recheckBoss(f, t)
+	f.gateRC = 2
+	f.mergeRun("8", headC)
+	f.r.sweepLocalCI()
+	if f.redSHA() != headC || len(f.r.ciJobs()) != 0 {
+		t.Fatal("main not red")
+	}
+	preUpgradeState(t, f, green)
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		if args[0] == "merge-base" && args[len(args)-2] == headC && args[len(args)-1] == headA {
+			return 1, "", "" // headC does not contain headA's successor: headA is the older head
+		}
+		return git(dir, args...)
+	}
+	return f
+}
+
+func TestMainCIRecheckPreUpgradeRedState(t *testing.T) {
+	f := redMainAt(t, headA)
+	f.gateRC = 0
+	head, err := f.r.MainCIRecheck("www", "intermittent", false)
+	if err != nil || head != headC {
+		t.Fatalf("recheck: %q %v", head, err)
+	}
+	if got := f.mainJobs(); len(got) != 1 || !strings.HasPrefix(got[0], headC[:1]+" ") {
+		t.Fatalf("jobs %v", got)
+	}
+	job := theJob(t, f.r, "main-www")
+	oldSteps := filepath.Join(job.Dir, "failing-steps")
+	_ = os.MkdirAll(oldSteps, 0700)
+	_ = os.WriteFile(filepath.Join(oldSteps, "001.log"), []byte("old failure"), 0600)
+	_ = os.WriteFile(filepath.Join(job.Dir, "failing-output.log"), []byte("old failure"), 0600)
+	f.r.sweepLocalCI()
+	if f.redSHA() != "" {
+		t.Fatal("main still red after the green recheck")
+	}
+	for _, old := range []string{oldSteps, filepath.Join(job.Dir, "failing-output.log")} {
+		if _, err := os.Stat(old); !os.IsNotExist(err) {
+			t.Fatalf("stale failure survives green run: %s (%v)", old, err)
+		}
+	}
+}
+
+func TestMainCIRecheckFailsClosedOnUnknownState(t *testing.T) {
+	refused := func(t *testing.T, f *localCIFake, want string) {
+		t.Helper()
+		_, err := f.r.MainCIRecheck("www", "r", false)
+		if err == nil || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want a refusal with %q: %v", want, err)
+		}
+		if len(f.r.ciJobs()) != 0 {
+			t.Fatal("a job was queued")
+		}
+		if m, _ := f.r.readMainCI("www"); len(m.Rechecks) != 0 || m.Want {
+			t.Fatalf("state changed: %+v", m)
+		}
+	}
+	t.Run("no failure and no green", func(t *testing.T) {
+		f := redMainAt(t, "")
+		if err := f.s.SetRedMain("zz-test/www", nil); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "unknown")
+	})
+	t.Run("failure at another head", func(t *testing.T) {
+		f := redMainAt(t, headA)
+		if err := f.s.SetRedMain("zz-test/www", map[string]any{"by": mainCIBy, "sha": headD, "run": "x",
+			"main_failures": map[string]any{"www": headD}}); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "last tested at")
+	})
+	t.Run("red-main record unreadable", func(t *testing.T) {
+		f := redMainAt(t, headA)
+		if _, err := f.s.db.Exec(`UPDATE config SET value='{not json' WHERE key='red_main:zz-test/www'`); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, "cannot be read")
+	})
+}
+
+// TestMainCIKeepsFullStepLogNotSummary runs a real gate_cmd script that writes its full step log under the working
+// directory, with the failing test far before the end, and prints only a short summary. After the checkout is removed
+// as the runner does, the kept file holds the test name, is bounded and scrubbed, and the exit code is the gate's own.
+func TestMainCIKeepsFullStepLogNotSummary(t *testing.T) {
+	const key = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----"
+	gate := `mkdir -p .gate-tmp
+{ echo "=== RUN TestOnlyInStepLog"; echo "--- FAIL: TestOnlyInStepLog (0.01s)"; echo "token ` + strings.ReplaceAll(key, "\n", `\n`) + `"
+  for i in $(seq 1600); do echo "successful sibling output $i"; done; } > .gate-tmp/go-test.log
+head -c 400000 /dev/zero | tr "\0" x > .gate-tmp/big.log; echo error >> .gate-tmp/big.log
+{ echo "--- FAIL: TestOutsideTail (0.01s)"; head -c 9000000 /dev/zero | tr "\0" x; echo; } > .gate-tmp/huge.log
+printf "go-test 3\nbig 1\nhuge 1" > .gate-tmp/pr.steps
+echo "go-test FAIL"; tail -n 15 .gate-tmp/go-test.log; exit 3`
+	f := newLocalCIFake(t, "none", gate)
+	git := f.r.Tools.Git
+	f.r.Tools.Git = func(dir string, args ...string) (int, string, string) {
+		switch {
+		case args[0] == "worktree" && args[1] == "add": // a real, empty repository where the checkout is
+			if out, err := exec.Command("git", "-C", args[len(args)-2], "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v %s", err, out)
+			}
+		case args[0] == "worktree" && args[1] == "remove":
+			_ = os.RemoveAll(args[len(args)-1])
+		}
+		return git(dir, args...)
+	}
+	f.r.Tools.Sh = func(dir string, _ time.Duration, env []string, a ...string) (int, string) {
+		cmd := exec.Command(a[0], a[1:]...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), string(out)
+		}
+		return 0, string(out)
+	}
+	f.mergeRun("8", headC)
+	j := theJob(t, f.r, "main-www")
+	dir, checkout := j.Dir, j.Checkout
+	f.r.sweepLocalCI()
+	if _, err := os.Stat(checkout); err == nil {
+		t.Fatal("the checkout is still there")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "failing-output.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "--- FAIL: TestOnlyInStepLog") || strings.Contains(string(b), "MIIBVgIBADANBgkq") || len(b) > failingOutputMax+200 {
+		t.Fatalf("kept %d bytes, name present %v", len(b), strings.Contains(string(b), "TestOnlyInStepLog"))
+	}
+	full, err := os.ReadFile(filepath.Join(dir, "failing-steps", "001.log"))
+	if err != nil || !strings.Contains(string(full), "successful sibling output 1600") || !strings.Contains(string(full), "TestOnlyInStepLog") || strings.Contains(string(full), "MIIBVgIBADANBgkq") {
+		t.Fatalf("complete failed step was lost or unsanitized: %v", err)
+	}
+	big, err := os.ReadFile(filepath.Join(dir, "failing-steps", "002.log"))
+	if err != nil || len(big) > failingOutputMax+200 || !strings.Contains(string(big), "bytes cut from the start") {
+		t.Fatalf("large step is not individually bounded: %d bytes, %v", len(big), err)
+	}
+	if !strings.Contains(string(b), "TestOutsideTail") {
+		t.Fatal("large log lost its early failing test name")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "failing-steps", "003.log")); err != nil {
+		t.Fatal("manifest's final non-newline entry was dropped:", err)
+	}
+	if g, _ := os.ReadFile(filepath.Join(dir, "gate-cmd.log")); strings.Contains(string(g), "TestOnlyInStepLog") {
+		t.Fatal("the name is in the summary: the test proves nothing")
+	}
+	if ev := mainEvents(t, f.r, "main_ci.red"); len(ev) != 1 || ev[0].Data["exit"] != float64(3) && ev[0].Data["exit"] != 3 {
+		t.Fatalf("red events %+v", ev)
+	}
+}
+
+func TestMainCIScrubsBeforeStepTruncation(t *testing.T) {
+	raw := "prefix\n-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat("SENSITIVEBODY", 2000) + "\n-----END " + "PRIVATE KEY-----\n--- FAIL: TestAfterKey (0.01s)\n"
+	got := scrubbedLogTail([]byte(raw), 6144)
+	if strings.Contains(got, "SENSITIVEBODY") || !strings.Contains(got, "TestAfterKey") {
+		t.Fatal("key block split before scrubbing")
+	}
+}
+
+func TestMainCIStepSliceDropsPartialKey(t *testing.T) {
+	raw := "SENSITIVEPARTIAL\nSENSITIVEBODY\n-----END " + "PRIVATE KEY-----\n--- FAIL: TestAfterKey (0.01s)\n"
+	got := scrubStepSlice([]byte(raw), true)
+	if strings.Contains(got, "SENSITIVE") || !strings.Contains(got, "TestAfterKey") {
+		t.Fatal("partial key block leaked or failure lost")
+	}
+}
+func TestMainCIStepIndexPrioritizesActualFailures(t *testing.T) {
+	strong := "--- FAIL: TestActualFailure (0.01s)\n"
+	tail := "error " + strings.Repeat("x", 9000) + "\n" + strings.Repeat("ordinary error detail\n", 600) + strong
+	got := stepDiagnosticIndex(strong, tail)
+	if !strings.HasPrefix(got, strong) || len(got) > 6144 {
+		t.Fatal("actual failure lost behind generic or long lines")
 	}
 }
