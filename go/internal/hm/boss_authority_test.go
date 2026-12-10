@@ -450,7 +450,9 @@ func TestBossAuthorityKeepsOwnerReserved(t *testing.T) {
 	})
 
 	t.Run("owner-reserved config keys", func(t *testing.T) {
-		keys := []string{"guard_paths", "my_guard_key"}
+		// a literal list, so dropping a key from bossReservedCfg fails here
+		keys := []string{"guard_paths", "my_guard_key", "max_day_pct", "max_five_hour_pct", "max_seven_day_pct", "task_budget_usd",
+			"weekly_budget_usd", "boss_budget_max_usd", "t3_auto_merge", "alert_cmd", "model", "boss_wake"}
 		for k := range bossReservedCfg {
 			keys = append(keys, k)
 		}
@@ -467,6 +469,9 @@ func TestBossAuthorityKeepsOwnerReserved(t *testing.T) {
 		r, s := testRunner(t, BossName)
 		bossLive(t, s)
 		if err := s.SetCfg("task_budget_usd", "18"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetCfg("boss_budget_max_usd", "40"); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.BossSetTaskBudgetUSD("30", "  "); !errors.Is(err, ErrRefused) {
