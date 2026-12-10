@@ -18,14 +18,14 @@
 <dt>role / model / effort</dt><dd>{{.Role}} / {{.Model}} / {{.Effort}}</dd>
 <dt>machine / harness</dt><dd>{{.Machine}} / {{.Harness}}</dd>
 <dt>span</dt><dd>{{when .Start}} to {{if .End}}{{when .End}}{{else}}(open){{end}}</dd>
-<dt>$</dt><dd>{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}pending{{end}}</dd>
+<dt>$</dt><dd>{{template "sessioncost" ($.SessionUsage .)}}</dd>
 <dt>tokens</dt><dd>in {{$.UsageRead.Tokens .Usage.Input}}, out {{$.UsageRead.Tokens .Usage.Output}}, cache read {{$.UsageRead.Tokens .Usage.CacheRead}}, cache write {{$.UsageRead.Tokens .Usage.CacheWrite}}</dd>
 </dl>
 </section>
 {{end}}
 {{template "originevidence" .}}
 <section class="card task" id="transcript" aria-labelledby="transcript-h"><h3 id="transcript-h">Transcript</h3>
-{{with .Task}}<p class="summary"><a href="{{$.EvidenceQ "/task" "k" .Key}}#steps">Back to task prompts &amp; actions</a>{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}</p>{{end}}
+{{with .Task}}<p class="summary"><a href="{{$.EvidenceQ "/task" "k" .Key "view" "history"}}#steps">Back to task prompts &amp; actions</a>{{with safeURL .PR}} · <a href="{{.}}" rel="noreferrer">Open PR</a>{{end}}</p>{{end}}
 {{if .TermsNote}}<p class="muted">{{.TermsNote}}</p>{{end}}
 {{with .Transcript}}{{if .Missing}}<p class="muted">{{.Missing}}</p>{{else}}
 {{$tools := eq ($.Sel.Get "view") "tools"}}
@@ -96,7 +96,7 @@
 {{range .Rows}}<tr{{if .ID}} id="{{.ID}}"{{end}}{{if .NewPhase}} class="np"{{end}}><td><code>{{.Clock}}</code></td><td class="ph">{{if .NewPhase}}{{.Phase}}{{else}}<span class="vh">{{.Phase}}</span>{{end}}</td><td class="wrap{{if .Bad}} bad{{end}}">{{if .Long}}<details class="long"><summary><span>{{.Text}}</span></summary></details>{{else}}{{.Text}}{{end}}{{if gt .Times 1}} <span class="muted">{{.Times}} times</span>{{end}}{{if .Session}} <span class="go"><a href="{{$.EvidenceQ "/session" "s" .Session}}">{{if $.Foreign}}View session events{{else}}Read transcript &amp; tool calls{{end}}</a></span>{{end}}{{with .Prompt}}
 <details><summary>Show the prompt ({{.Chars}} characters{{if .Truncated}}, cut at 64 KB{{end}})</summary><pre class="evidence-pre">{{.Text}}</pre></details>{{end}}</td></tr>
 {{end}}</table></div>
-<p class="summary"><a href="{{$.InvestigateQ ""}}">Inspect attempt {{.N}} in Investigate</a></p>
+<p class="summary"><a href="{{$.InvestigateQ .StepID}}">Inspect attempt {{.N}} in Investigate</a></p>
 </details>
 {{end}}
 </section>
@@ -112,7 +112,7 @@
 {{if .Sessions}}<div class="scroll" tabindex="0" role="region" aria-label="sessions"><table class="fit">
 <tr><th scope="col">session</th><th scope="col">role</th><th scope="col">model</th><th scope="col">machine</th><th scope="col">started</th><th scope="col" class="num">took</th><th scope="col" class="num">cost</th><th scope="col" class="num">tokens</th></tr>
 {{range .Sessions}}<tr><td><a href="{{$.EvidenceQ "/session" "s" .ID}}"><code>{{short .ID}}</code></a><span class="trace-link">{{if $.Foreign}}<a href="{{$.EvidenceQ "/session" "s" .ID}}">View session events</a>{{else}}<a href="{{$.EvidenceQ "/session" "s" .ID}}#transcript">Read transcript</a> · <a href="{{$.EvidenceQ "/session" "s" .ID "view" "tools"}}#transcript">Tool calls</a>{{end}}</span></td><td>{{.Role}}</td><td>{{.Model}}{{if .Effort}} <span class="muted">{{.Effort}}</span>{{end}}</td><td>{{.Machine}}</td><td>{{when .Start}}</td><td class="num">{{if .End}}{{took .Start .End}}{{else}}running{{end}}</td>
-<td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .CostKnown}}{{$.UsageRead.Cost .Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}</td><td class="num">{{if $.UsageRead.Pending}}{{$.UsageRead.Waiting}}{{else if .Usage.Tokens}}{{$.UsageRead.Tokens .Usage.Tokens}}{{end}}</td></tr>
+<td class="num">{{template "sessioncost" ($.SessionUsage .)}}</td><td class="num">{{template "sessiontokens" ($.SessionUsage .)}}</td></tr>
 {{end}}</table></div>
 <p class="muted">Tokens are input, output and cache together. A session's own page splits them.</p>
 {{else}}<p class="muted">No session has started for this task.</p>{{end}}
@@ -154,6 +154,11 @@
 <p>{{.Outcome}}</p><p class="decision-question">{{.Text}}</p>{{if .Answer}}<p><b>Recorded answer</b></p><p class="decision-question">{{.Answer}}</p>{{end}}</details>{{end}}
 <p class="muted">The latest five records are shown. <a href="{{.Back}}">Reload decision status</a> to check for progress.</p>{{end}}
 {{end}}</section>{{end}}{{end}}
+
+{{/* A session's cost and its tokens (input, output and cache together), with the page's usage read: the one wording for
+     a session's money on the task and session pages. The argument is $.SessionUsage of the session (obs_trace_page.go). */}}
+{{define "sessioncost"}}{{if .Read.Pending}}{{.Read.Waiting}}{{else if .S.CostKnown}}{{.Read.Cost .S.Usage.USD}}{{else}}<span class="warn">pending</span>{{end}}{{end}}
+{{define "sessiontokens"}}{{if .Read.Pending}}{{.Read.Waiting}}{{else if .S.Usage.Tokens}}{{.Read.Tokens .S.Usage.Tokens}}{{end}}{{end}}
 
 {{define "originevidence"}}{{with .OriginView}}
 {{if .BackHref}}<p class="summary"><a href="{{.BackHref}}" rel="noreferrer">{{.BackLabel}}</a></p>{{else}}

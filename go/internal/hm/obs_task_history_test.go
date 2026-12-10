@@ -126,3 +126,46 @@ func historyHref(body, key, theme string) bool {
 	}
 	return false
 }
+
+// "Inspect attempt N in Investigate" opens Investigate with that attempt's first step selected, from the history page
+// at either of its URLs. Attempt 2 ends in trouble, so Investigate's default selection is not either link's step.
+func TestTaskHistoryAttemptLinkSelectsAttempt(t *testing.T) {
+	r, now := workRunner(t)
+	at := func(m int) string { return now.Add(time.Duration(m-60) * time.Minute).Format(time.RFC3339) }
+	writeEvents(t, r.Log.Path,
+		ev(at(0), "task.dispatched", "T-20", "G-1", "www", "", "", nil),
+		ev(at(5), "gate.passed", "T-20", "G-1", "www", "", "", nil),
+		ev(at(20), "task.dispatched", "T-20", "G-1", "www", "", "", nil),
+		ev(at(30), "ci.red", "T-20", "G-1", "www", "", "", nil))
+	active := regexp.MustCompile(`aria-current="true"><span class="investigation-step-title[^"]*">([^<]*)</span><span class="note">[^<]* · attempt (\d+)</span>`)
+	selected := func(body string) (text, attempt string) {
+		if m := active.FindStringSubmatch(body); m != nil {
+			return m[1], m[2]
+		}
+		return "", ""
+	}
+	for _, page := range []string{"/task?k=box-a%2FT-20&view=history"} {
+		_, body, _ := workGet(t, r, page, now)
+		for _, n := range []string{"1", "2"} {
+			m := regexp.MustCompile(`href="([^"]+)">Inspect attempt ` + n + ` in Investigate</a>`).FindStringSubmatch(body)
+			if m == nil {
+				t.Fatalf("%s lacks the attempt %s link", page, n)
+			}
+			u, err := url.Parse(html.UnescapeString(m[1]))
+			if err != nil || u.Path != "/task" || u.Query().Get("view") != "investigate" || u.Query().Get("step") == "" || u.Query().Get("k") != "box-a/T-20" {
+				t.Fatalf("attempt %s link %q does not name a step in Investigate", n, m[1])
+			}
+			_, inv, _ := workGet(t, r, u.RequestURI(), now)
+			if strings.Contains(inv, "Selected evidence is unavailable") {
+				t.Fatalf("attempt %s link selects no recorded step", n)
+			}
+			if text, got := selected(inv); got != n || !strings.Contains(strings.ToLower(text), "dispatch") {
+				t.Errorf("attempt %s link selects %q of attempt %q, want the attempt's first step", n, text, got)
+			}
+		}
+	}
+	_, def, _ := workGet(t, r, "/task?k=box-a%2FT-20&view=investigate", now)
+	if text, got := selected(def); got != "2" || strings.Contains(strings.ToLower(text), "dispatch") {
+		t.Errorf("default selection is %q of attempt %q; it must be attempt 2's trouble, so the links prove their own selection", text, got)
+	}
+}
