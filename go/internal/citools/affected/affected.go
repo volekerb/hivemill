@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -96,25 +97,33 @@ func FailureMessage(line string) (msg string, ok bool) {
 }
 
 var (
-	goLineNumber = regexp.MustCompile(`\.go:\d+`)
-	tempSuffix   = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`) // t.TempDir and os.MkdirTemp names
-	hexAddress   = regexp.MustCompile(`0x[0-9a-f]+`)
+	pathLineNumber = regexp.MustCompile(`((?:<root>|<tmp>|/)[^\s:]*\.go):\d+`) // a trace location
+	tempSuffix     = regexp.MustCompile(`(<tmp>/[^/\s]*?)\d+/`)                // t.TempDir and os.MkdirTemp names
+	hexAddress     = regexp.MustCompile(`\b0x[0-9a-f]{8,}\b`)                  // a pointer, not a small value
 )
 
 // NormaliseMessage drops what differs between the head checkout and the merge-base
-// tree for the same failure: the repository top (root) and the temp dir become fixed
-// placeholders, random temp-dir suffixes and pointer addresses are dropped, and
-// "file.go:N" loses its line number, as in testify's Error Trace.
+// tree for the same failure: the repository top (root) and the temp dir, as given and
+// with symlinks resolved, become fixed placeholders; random temp-dir suffixes and
+// pointer addresses are dropped; and a path's "file.go:N" loses its line number, as in
+// testify's Error Trace. Values and relative file names in the message stay as written.
 func NormaliseMessage(msg, root string) string {
-	if root != "" {
-		msg = strings.ReplaceAll(msg, root, "<root>")
-	}
-	if tmp := os.TempDir(); tmp != "" && tmp != "/" {
-		msg = strings.ReplaceAll(msg, tmp, "<tmp>")
-	}
+	msg = replacePath(msg, root, "<root>")
+	msg = replacePath(msg, os.TempDir(), "<tmp>")
 	msg = tempSuffix.ReplaceAllString(msg, "$1/")
 	msg = hexAddress.ReplaceAllString(msg, "0x")
-	return goLineNumber.ReplaceAllString(msg, ".go")
+	return pathLineNumber.ReplaceAllString(msg, "$1")
+}
+
+func replacePath(msg, dir, placeholder string) string {
+	dir = strings.TrimRight(dir, "/")
+	if dir == "" {
+		return msg
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		msg = strings.ReplaceAll(msg, real, placeholder)
+	}
+	return strings.ReplaceAll(msg, dir, placeholder)
 }
 
 // SplitBaseline sorts head failures by their result on the merge base. A test is

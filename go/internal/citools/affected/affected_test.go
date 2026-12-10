@@ -297,10 +297,16 @@ func TestAffectedBaselineFailure(t *testing.T) {
 
 	t.Run("temp-dir suffixes, addresses and paths outside the module are not compared", func(t *testing.T) {
 		tmp := os.TempDir()
-		head := NormaliseMessage("x_test.go: open /src/w/repo/roles/x.md in "+filepath.Join(tmp, "TestX123/001")+" at 0xc000012", "/src/w/repo")
-		onBase := NormaliseMessage("x_test.go: open /t/base-1/tree/roles/x.md in "+filepath.Join(tmp, "TestX987/001")+" at 0xc00ff00", "/t/base-1/tree")
+		head := NormaliseMessage("x_test.go: open /src/w/repo/roles/x.md in "+filepath.Join(tmp, "TestX123/001")+" at 0xc000012345", "/src/w/repo")
+		onBase := NormaliseMessage("x_test.go: open /t/base-1/tree/roles/x.md in "+filepath.Join(tmp, "TestX987/001")+" at 0xc00ff00abc", "/t/base-1/tree")
 		if head != onBase {
 			t.Fatalf("head %q != base %q", head, onBase)
+		}
+	})
+
+	t.Run("values and relative line numbers in a message are compared", func(t *testing.T) {
+		if NormaliseMessage("x_test.go: want 0x10, got 0x20 at input.go:3", "/r") == NormaliseMessage("x_test.go: want 0x10, got 0x99 at input.go:7", "/r") {
+			t.Fatal("a changed value or relative position normalised away")
 		}
 	})
 
