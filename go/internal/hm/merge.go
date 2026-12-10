@@ -1427,7 +1427,7 @@ func (r *Runner) GoalCheck(run *Run) {
 	}
 	checks, manual := goalProofs(Criteria(crit))
 	if len(checks) == 0 {
-		run.GoalCheck = "skipped: the goal defines no cmd: check"
+		run.GoalCheck = fmt.Sprintf("skipped: the goal defines no runnable cmd: check (manual: %v)", manual)
 		_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": "skipped", "why": "no cmd: check in the goal's success criteria", "manual": manual}})
 		return
 	}
@@ -1448,11 +1448,28 @@ func (r *Runner) GoalCheck(run *Run) {
 	_ = r.Log.Emit("goal.checked", run, Event{Data: map[string]any{"result": run.GoalCheck, "checks": res, "manual": manual}})
 }
 
+// runnableProof: the text parses as shell and its first word is a command, a builtin, a path or an assignment, so
+// prose such as "verify the page loads" is not run.
+func runnableProof(proof string) bool {
+	if exec.Command("bash", "-n", "-c", proof).Run() != nil {
+		return false
+	}
+	f := strings.Fields(proof)
+	if len(f) == 0 {
+		return false
+	}
+	w := f[0]
+	if strings.ContainsAny(w, "/=$~(){!") || w == "[" || w == "[[" {
+		return true
+	}
+	return exec.Command("bash", "-c", `type -- "$1"`, "_", w).Run() == nil
+}
+
 // goalProofs splits a goal's criteria into the command proofs a goal check runs and the ids of the others, which are
 // manual: prose, and a cmd: marker whose text is no shell command (it fails bash -n) never runs.
 func goalProofs(crit []Criterion) (cmds []Criterion, manual []int) {
 	for _, c := range crit {
-		if c.Kind == "cmd" && strings.TrimSpace(c.Proof) != "" && exec.Command("bash", "-n", "-c", c.Proof).Run() == nil {
+		if c.Kind == "cmd" && strings.TrimSpace(c.Proof) != "" && runnableProof(c.Proof) {
 			cmds = append(cmds, c)
 		} else {
 			manual = append(manual, c.ID)

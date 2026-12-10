@@ -1326,8 +1326,8 @@ func (r *Runner) fileHeldAsk(s *SQLite, x *Run, why string) {
 func (r *Runner) automaticRuns(x *Run, head string) string {
 	runs, spent := 1, false
 	if j := r.localJobOf(x.Task, head); j != nil {
-		runs += j.Restarts + j.Timeouts
-		spent = j.Restarts > 0 || j.Timeouts > 0
+		runs += j.Restarts + j.Timeouts + j.InfraRetries
+		spent = j.Restarts > 0 || j.Timeouts > 0 || j.InfraRetries > 0
 	}
 	text := fmt.Sprintf("The gate ran this head %d time(s) automatically.", runs)
 	if spent {

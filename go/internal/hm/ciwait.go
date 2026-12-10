@@ -129,6 +129,7 @@ func (r *Runner) ciOverdue(run *Run, now time.Time) {
 			}
 			return
 		}
+		run.CI.QueueNoted = false // a later re-queue is reported again
 		since = j.Started.Unix()
 	}
 	if run.CI.Alerted || now.Unix()-since < limit {
@@ -150,7 +151,7 @@ func (r *Runner) localJobOf(task, head string) *ciJob {
 		return nil
 	}
 	for _, j := range r.ciJobs() {
-		if j.Task == task && j.Head == head && j.Main == "" {
+		if j.Task == task && j.Head == head && j.Main == "" && !j.Dropped && j.Failed == "" {
 			return j
 		}
 	}
