@@ -27,6 +27,7 @@ type Digest struct {
 	GHHours    int                `json:"gh_hours"`       // hours with at least one call
 	Unasked    []DigestUnasked    `json:"unasked"`        // changes no criterion asked for, merged that day
 	Boss       []BossDecision     `json:"boss_decisions"` // the boss's own gate retries and budget raises that day
+	Notes      []MergeNote        `json:"merge_notes"`    // what merged that day with a note instead of a hold (merge_note.go)
 }
 
 type DigestUnasked struct {
@@ -79,6 +80,9 @@ func (r *Runner) BuildDigest(day time.Time) (*Digest, error) {
 		}
 		if bd, ok := bossDecisionOf(e); ok {
 			d.Boss = append(d.Boss, bd)
+		}
+		if n, ok := mergeNoteOf(e); ok {
+			d.Notes = append(d.Notes, n)
 		}
 		switch e.Event {
 		case "pr.merged":
@@ -220,6 +224,13 @@ func (d *Digest) Markdown(now time.Time) string {
 	fmt.Fprintf(&b, "\n## Unasked changes merged (%d)\n", len(d.Unasked))
 	for _, u := range d.Unasked {
 		fmt.Fprintf(&b, "- %s: %s (why: %s)\n", u.Task, u.Change, u.Why)
+	}
+	fmt.Fprintf(&b, "\n## Merged with a note (%d)\n", len(d.Notes))
+	if len(d.Notes) == 0 {
+		b.WriteString("none\n")
+	}
+	for _, n := range d.Notes {
+		fmt.Fprintf(&b, "- %s\n", n.Line())
 	}
 	fmt.Fprintf(&b, "\n## Boss decisions (%d)\n", len(d.Boss))
 	if len(d.Boss) == 0 {

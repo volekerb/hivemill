@@ -49,6 +49,11 @@ func TestBossResumeNeedsOwnerWords(t *testing.T) {
 	if code, _, _ := c.run("", "config", "max_seven_day_pct", "99"); code != 3 {
 		t.Fatalf("boss set the usage halt without the owner's words: %d", code)
 	}
+	for _, k := range []string{"budget_auto_week_usd", "budget_auto_extend_pct", "budget_auto_ceiling_usd"} {
+		if code, _, _ := c.run("", "config", k, "100"); code != 3 {
+			t.Fatalf("boss set %s without the owner's words: %d", k, code)
+		}
+	}
 	if code, _, _ := c.run("", "config", "max_concurrent", "3"); code != 0 {
 		t.Fatalf("boss could not set a queue knob: %d", code)
 	}
@@ -289,6 +294,18 @@ func TestBossGateRetryWordsNameTask(t *testing.T) {
 	} {
 		if got := ownerWordsFit([]string{"gate", "retry", c.id}, c.words) == ""; got != c.ok {
 			t.Errorf("gate retry %s on %q: fits %v, want %v", c.id, c.words, got, c.ok)
+		}
+	}
+}
+
+func TestOwnerWordsFitProjectReview(t *testing.T) {
+	args := []string{"project", "review", "www", "--cmd", "true"}
+	if why := ownerWordsFit(args, "set the review command of www"); why != "" {
+		t.Errorf("words that ask for it: %s", why)
+	}
+	for _, words := range []string{"change the gate of www", "don't set the review of www", "set the review of app"} {
+		if ownerWordsFit(args, words) == "" {
+			t.Errorf("%q must not set the review command", words)
 		}
 	}
 }

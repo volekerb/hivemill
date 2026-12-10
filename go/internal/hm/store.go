@@ -74,15 +74,17 @@ type Run struct {
 	CIPosted string   `json:",omitempty"`
 	CI       *CIWait  `json:",omitempty"` // the wait for the gated head's checks (ciwait.go)
 	// the PR flow controller (prflow.go): the flow state, what it re-ran, and a merge that rode the train
-	Flow       *FlowState  `json:",omitempty"`
-	Rerun      *RerunState `json:",omitempty"`
-	Rode       bool        `json:",omitempty"`
-	Car        *trainCar   `json:",omitempty"` // a merge asked of gh and not yet on the train
-	mergeStage string      // set by Merge for the flow state of this step
-	prRead     bool        // PR read attempted this pass, including failures
-	pr         *PR         // the PR as read in this pass, for status.json
+	Flow       *FlowState   `json:",omitempty"`
+	Review     *ReviewState `json:",omitempty"` // the project's review stage on the gated head (review.go)
+	Rerun      *RerunState  `json:",omitempty"`
+	Rode       bool         `json:",omitempty"`
+	Car        *trainCar    `json:",omitempty"` // a merge asked of gh and not yet on the train
+	mergeStage string       // set by Merge for the flow state of this step
+	prRead     bool         // PR read attempted this pass, including failures
+	pr         *PR          // the PR as read in this pass, for status.json
 	// T3 auto-merge (merge.go)
 	Guarded    string `json:",omitempty"` // head and limits of the last merge.guarded event
+	Noted      string `json:",omitempty"` // head and notes of the last merge.note events (merge_note.go)
 	Unattended bool   `json:",omitempty"` // the runner merges this T3 run without the owner
 	// clone mode (clonemachine.go): Worktree is then a path on Machine, and Mirror this machine's clone of the task
 	Mirror, RemoteHome string `json:",omitempty"`
@@ -1525,6 +1527,30 @@ func (s *SQLite) AddReleaseBucketTask(project, title, spec, status, depends stri
 		return "", "", err
 	}
 	return id, goal, nil
+}
+
+// AddBuildCopTask files a todo coding task, at the top priority, in the project's standing build cop goal (created on
+// first use), atomically.
+func (s *SQLite) AddBuildCopTask(project, title, spec, acceptance string) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var goal string
+	err = tx.QueryRow(`SELECT id FROM goals WHERE project_id=? AND title=? AND intent=? AND status='active' ORDER BY id LIMIT 1`,
+		project, buildCopGoal, buildCopIntent).Scan(&goal)
+	if errors.Is(err, sql.ErrNoRows) {
+		goal, err = s.newGoal(tx, project, buildCopGoal, buildCopIntent, "", 0)
+	}
+	if err != nil {
+		return "", err
+	}
+	id, err := s.addTaskTx(tx, goal, title, spec, acceptance, "todo", "[]", 0, "", false)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
 }
 
 // ProjectIDs are the ids of the projects, in order; it needs no column an older factory DB may lack.

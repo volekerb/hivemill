@@ -8,7 +8,7 @@ import (
 // T-2467: a red CI on a T3 run goes back to the task session, whatever the other limits' approval says.
 func TestT3RedCIResumesWorkerKeepsApproval(t *testing.T) {
 	t.Parallel()
-	guard := map[string]string{"go/internal/hm/merguard.go": "package hm\n"}
+	guard := map[string]string{"go/internal/hm/config.go": t3DefaultEdit}
 	for name, change := range map[string]map[string]string{"no other limit": t3Clean, "approved limit f": guard} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -16,7 +16,7 @@ func TestT3RedCIResumesWorkerKeepsApproval(t *testing.T) {
 			f.ci = "FAILURE"
 			sent := conflictSession(f)
 			if len(change) == len(guard) {
-				f.run.HeldApproval = &HeldApproval{Head: f.run.Head, Hold: limitHoldPrefix + "f) go/internal/hm/merguard.go: changes the merge guard"}
+				f.run.HeldApproval = &HeldApproval{Head: f.run.Head, Hold: limitHoldPrefix + "f) go/internal/hm/config.go: changes the t3_auto_merge default"}
 			}
 			round := f.run.Round
 			f.r.Merge(f.run)
@@ -38,7 +38,7 @@ func TestT3RedCIResumesWorkerKeepsApproval(t *testing.T) {
 
 func TestReaskSameHeadNamesDecisionReason(t *testing.T) {
 	t.Parallel()
-	hold := limitHoldPrefix + "f) go/internal/hm/merguard.go: changes the merge guard"
+	hold := limitHoldPrefix + "f) go/internal/hm/config.go: changes the t3_auto_merge default"
 	r, run, _, _ := conflictHeld(t, hold, "approved")
 	s, err := r.sq()
 	if err != nil {
@@ -80,7 +80,7 @@ func TestLimitENamesLocalGateFailure(t *testing.T) {
 // ci_gate none: the red result is the local gate's, and its log tail goes to the session
 func TestT3RedLocalGateResumesWorkerWithTail(t *testing.T) {
 	t.Parallel()
-	f := newT3(t, map[string]string{"go/internal/hm/merguard.go": "package hm\n"})
+	f := newT3(t, map[string]string{"go/internal/hm/config.go": t3DefaultEdit})
 	if _, err := f.s.db.Exec(`ALTER TABLE projects ADD COLUMN gate_cmd TEXT NOT NULL DEFAULT ''`); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestT3RedLocalGateResumesWorkerWithTail(t *testing.T) {
 	}
 	sent := conflictSession(f)
 	f.run.LocalCI = &LocalCI{Cmd: "make test", LimitS: 3600, Head: f.run.Head, RC: 1, Tail: "--- FAIL: TestZZTiming (0.1s)\nFAIL"}
-	f.run.HeldApproval = &HeldApproval{Head: f.run.Head, Hold: limitHoldPrefix + "f) go/internal/hm/merguard.go: changes the merge guard"}
+	f.run.HeldApproval = &HeldApproval{Head: f.run.Head, Hold: limitHoldPrefix + "f) go/internal/hm/config.go: changes the t3_auto_merge default"}
 	f.r.Merge(f.run)
 	if f.run.State != Working || len(f.merges) != 0 || f.run.HeldApproval == nil {
 		t.Fatalf("state %s (%s), approval %v", f.run.State, f.run.MergeHold, f.run.HeldApproval)

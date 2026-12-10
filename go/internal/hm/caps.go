@@ -367,10 +367,20 @@ func (r *Runner) overBudget(run *Run) bool {
 	if run.State == Working {
 		why = stopReason(why, r.pushRunBranch(run))
 	}
+	// one automatic extension when the work is saved in an open PR (budget_extend.go); the retry follows the step
+	extended, noExt := r.autoExtension(run, limit)
+	if noExt != "" {
+		why += "; " + noExt
+	}
 	if run.Eval {
 		r.closeSessions(run) // fail saves, then closes the sessions of a non-eval run itself
 	}
 	r.fail(run, why)
+	if extended > 0 {
+		if err := r.autoExtendBudget(run, limit, extended); err != nil {
+			r.printf("%s: automatic budget extension: %v\n", run.Task, err)
+		}
+	}
 	return true
 }
 

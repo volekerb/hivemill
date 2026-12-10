@@ -447,6 +447,9 @@ func (r *Runner) startJudge(run *Run) {
 		run.MergeHold = "the judge waits for " + run.Machine + " to reconnect"
 		return
 	}
+	if r.reviewStage(run) { // the project's review command comes first (review.go)
+		return
+	}
 	state, n := run.State, len(run.Judges)
 	err := r.StartJudge(run)
 	if err == nil {

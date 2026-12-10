@@ -361,8 +361,9 @@ func (r *Runner) Merge(run *Run) {
 	if in.StaleGate && r.invalidateStaleGate(run) { // `hivemill merge T` has no Advance around it
 		return
 	}
-	// the owner's merge command approved the tier hold: it follows a head that only merged the base in (T-2283)
-	if run.OwnerMerge != "" && pr.State == "OPEN" && run.TierApproved != "" && !in.TierApproved {
+	// an approved tier hold (the owner's answer or merge command) follows a head that only merged the base in (T-2283):
+	// a refresh makes a new head every time main moves, and the same change is not asked about twice
+	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved {
 		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
 		const compareWait = "cannot compare the head with the approved one: "
 		if err != nil && !strings.HasPrefix(prev, compareWait) { // a passing git failure: compare once more
@@ -370,10 +371,16 @@ func (r *Runner) Merge(run *Run) {
 			return
 		} // twice in a row: decide without the approval, so a tier hold goes back to the owner
 		if ok {
+			_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": in.Head, "pr": run.PRURL, "approved_head": run.TierApproved, "why": "tier hold carried over: main merge only"}})
 			run.TierApproved, in.TierApproved = in.Head, true
 		}
 	}
+	// at the refresh limit a clean head merges behind main instead of refreshing again (never a hold for the owner)
+	limitMerge := r.mergeBehindAtLimit(run, &in)
 	d := Decide(in)
+	if limitMerge && d.Action == "merge" {
+		_ = r.Log.Emit("run.refresh_limit_merge", run, Event{Data: map[string]any{"head": in.Head, "pr": run.PRURL, "refreshes": run.Refreshes}})
+	}
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
 	if in.Unreleased && pr.State == "OPEN" { // no CI, refresh or question about a head nobody released
@@ -418,7 +425,7 @@ func (r *Runner) Merge(run *Run) {
 		guardDecision.Action = "merge"
 	}
 	mergeAllowed := guardDecision.Action == "merge"
-	guarded, limits, wait := r.t3Guard(run, in, guardDecision)
+	guarded, limits, notes, wait := r.t3Guard(run, in, guardDecision)
 	if wait != "" {
 		run.MergeHold = "hold: " + wait
 		return
@@ -475,6 +482,9 @@ func (r *Runner) Merge(run *Run) {
 				return
 			}
 		}
+	}
+	if mergeAllowed {
+		r.recordMergeNotes(run, in.Head, notes)
 	}
 	switch d.Action {
 	case "done":
@@ -540,16 +550,6 @@ func (r *Runner) Merge(run *Run) {
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
 	case "refresh":
-		limit := cfgInt(r.Store, "merge_refresh_max")
-		if limit < 1 {
-			limit = 4
-		}
-		if run.Refreshes >= limit {
-			ha := run.HeldApproval
-			r.hold(run, fmt.Sprintf("refresh limit reached (%d successful refreshes); the owner merges", run.Refreshes))
-			r.afterApproval(run, in.Head, ha, "main moved past the refresh limit", true, false)
-			return
-		}
 		// before the slot: a run that cannot refresh must not take it
 		if r.queueSlow {
 			run.MergeHold = "refresh: held while a PR waits for a CI runner over its budget"
@@ -655,36 +655,38 @@ func mergeStageOf(in MergeInput, d MergeDecision) string {
 // at, since a PR that removes or renames the job would wait for ever: only a limit c makes that a decision. guarded is
 // false when no T3 decision is due; wait names why one cannot be taken yet. Below T3 only limit f is checked, since the
 // gate's own files are not sensitive paths of the tier rules.
-func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool, limits []Limit, wait string) {
+func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool, limits, notes []Limit, wait string) {
 	if d.Action == "merge" && !tierAbove(in.Tier, MaxMechTier) {
 		diff, err := r.readDiff(run.Worktree, run.Base, in.Head)
 		if err != nil {
-			return false, nil, "the merge guard cannot read the diff: " + err.Error()
+			return false, nil, nil, "the merge guard cannot read the diff: " + err.Error()
 		}
+		var all []Limit
 		for _, l := range Check(diff, PRStatus{CI: "green", Mergeable: "MERGEABLE"}) {
 			if l.Rule == "f" {
-				limits = append(limits, l)
+				all = append(all, l)
 			}
 		}
-		return len(limits) > 0, limits, ""
+		limits, notes = splitLimits(all)
+		return len(limits) > 0, limits, notes, ""
 	}
 	// only the session can produce a missing rerun: an owner's approval cannot, so asking for one would loop
 	if len(in.Unrerun) > 0 && d == (MergeDecision{"resume", unrerunWhy(in.Unrerun)}) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
 	missing := d.Action == "hold" && in.CI == "green" && len(in.MissingChecks) > 0
 	// a standing approval covers a merge only: a red CI or a conflict goes back to the coder as it would without it. A
 	// missing required check is guarded too, so a removed required job reaches limit c and the owner.
 	standing := in.Standing != 0 && (d.Action == "merge" || missing)
 	if in.Tier != "T3" || !(in.T3Auto || in.TierApproved || standing) || in.PRState != "OPEN" || in.LaneVerdict != "pass" || (d.Action != "merge" && d.Action != "resume" && !missing) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
 	st := PRStatus{CI: in.CI, Mergeable: in.Mergeable, Required: in.Required}
 	if in.Behind && !in.MergeClean {
 		st.Mergeable = "CONFLICTING"
 	}
 	if d.Action == "merge" && st.Mergeable != "MERGEABLE" && st.Mergeable != "CONFLICTING" {
-		return false, nil, "GitHub has not decided yet whether the PR is mergeable"
+		return false, nil, nil, "GitHub has not decided yet whether the PR is mergeable"
 	}
 	// off the merge path only a definite state is a limit: pending CI and undecided mergeability just wait
 	if d.Action != "merge" {
@@ -697,9 +699,9 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 	}
 	diff, err := r.readDiff(run.Worktree, run.Base, in.Head)
 	if err != nil {
-		return false, nil, "the T3 guard cannot read the diff: " + err.Error()
+		return false, nil, nil, "the T3 guard cannot read the diff: " + err.Error()
 	}
-	limits = Check(diff, st)
+	limits, notes = splitLimits(Check(diff, st))
 	if st.CI == "red" && r.ciNone(run.Project) && run.LocalCI != nil {
 		for i, l := range limits {
 			if isCILimit(l) {
@@ -708,9 +710,9 @@ func (r *Runner) t3Guard(run *Run, in MergeInput, d MergeDecision) (guarded bool
 		}
 	}
 	if missing && !slices.ContainsFunc(limits, func(l Limit) bool { return l.Rule == "c" }) {
-		return false, nil, ""
+		return false, nil, nil, ""
 	}
-	return true, limits, ""
+	return true, limits, notes, ""
 }
 
 // ciLimitPrefix starts the why of limit e's red-CI limit (Check); the local gate's wording keeps it.
@@ -986,7 +988,7 @@ func (r *Runner) hold(run *Run, why string) {
 }
 
 // ownerOnlyHold reports a hold only the owner settles: a T3 hard limit of rule a, b, c or d, or one whose rules cannot
-// be read (t3OwnerOnly). The boss settles a T3 hard limit of rules e and f alone (owner 2026-12-09).
+// be read (t3OwnerOnly). The boss settles a T3 hard limit of rules e, f and g alone (owner 2026-12-09, narrowed 2026-12-10).
 func ownerOnlyHold(x *Run) bool {
 	return limitHeld(x) && t3OwnerOnly(x.MergeHold)
 }
@@ -1285,6 +1287,12 @@ func (r *Runner) checkHeld(run *Run) {
 			r.waitHandoff(run, pr)
 			return
 		}
+		if strings.HasPrefix(run.MergeHold, refreshLimitHold) { // held so by an older build: the limit no longer asks the owner
+			run.State, run.Outcome, run.MergeHold = Merging, "", ""
+			_ = r.Store.TaskStatus(run.Task, "in_review", "")
+			_ = r.Store.Event(r.actor(), "task", run.Task, "run-released", "held at the refresh limit: the merge decision takes it from here")
+			return
+		}
 		if r.rejudgeMovedHold(run, pr.HeadRefOid) {
 			return
 		}
@@ -1343,6 +1351,33 @@ func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
 	r.printf("%s: the held PR head moved to %.12s from the judged %.12s: gated and judged again\n", run.Task, head, old)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-rejudge", fmt.Sprintf("held head moved by another hand: %.12s -> %.12s", old, head))
 	_ = r.Log.Emit("run.rejudge", run, Event{Data: map[string]any{"head": head, "from": old, "pr": run.PRURL}})
+	return true
+}
+
+// refreshLimitHold starts the hold older builds gave a run that used its refreshes.
+const refreshLimitHold = "refresh limit reached"
+
+// refreshLimit is merge_refresh_max: the successful refreshes a run gets before it merges behind main.
+func (r *Runner) refreshLimit() int {
+	if n := cfgInt(r.Store, "merge_refresh_max"); n >= 1 {
+		return n
+	}
+	return 4
+}
+
+// mergeBehindAtLimit lets a run that used its refreshes (merge_refresh_max) merge behind main when its head merges
+// cleanly into the base, instead of refreshing once more: Decide gets BehindOK, so only its refresh clause is skipped
+// and the judge, the gate, CI, tier and every other rule still apply. A head that does not merge cleanly goes to its
+// coder with the conflict as before (Decide). It does nothing where GitHub requires an up-to-date branch or
+// stale_policy is strict, since a merge behind main cannot happen there and the refresh stays the only way.
+func (r *Runner) mergeBehindAtLimit(run *Run, in *MergeInput) bool {
+	if !in.Behind || in.BehindOK || !in.MergeClean || in.Mergeable != "MERGEABLE" || run.Refreshes < r.refreshLimit() {
+		return false
+	}
+	if strings.EqualFold(r.Store.FactoryCfg("stale_policy"), "strict") || !r.protectionNotStrict(run.Repo, run.Base) {
+		return false
+	}
+	in.BehindOK = true
 	return true
 }
 
@@ -1666,7 +1701,7 @@ func (r *Runner) MergeDecision(run *Run) (MergeInput, MergeDecision, error) {
 		return in, MergeDecision{}, err
 	}
 	d := Decide(in)
-	if _, limits, wait := r.t3Guard(run, in, d); wait != "" {
+	if _, limits, _, wait := r.t3Guard(run, in, d); wait != "" {
 		d = MergeDecision{"hold", wait}
 	} else if len(limits) > 0 && !(d.Action == "merge" && approvedHold(run, in.Head, limits)) {
 		ha := run.HeldApproval

@@ -22,14 +22,16 @@ type BossDecision struct {
 }
 
 const (
-	bossKindGateRetry = "gate retry"
-	bossKindBudget    = "budget"
+	bossKindGateRetry  = "gate retry"
+	bossKindBudget     = "budget"
+	bossKindAutoBudget = "auto budget" // the runner's one automatic extension (budget_extend.go), listed next to the boss's raises
 )
 
 // bossDecisionOf reads e as a boss decision; ok is false for any other event, and for a decision on the owner's words
 // (by "owner" or "owner (via boss)").
 func bossDecisionOf(e Event) (BossDecision, bool) {
-	if by, _ := e.Data["by"].(string); by != BossName {
+	by, _ := e.Data["by"].(string)
+	if by != BossName && !(by == autoByRunner && e.Event == autoExtendEvent) {
 		return BossDecision{}, false
 	}
 	at, err := time.Parse(time.RFC3339, e.TS)
@@ -44,6 +46,9 @@ func bossDecisionOf(e Event) (BossDecision, bool) {
 		d.Head, _ = e.Data["head"].(string)
 	case "task.budget":
 		d.Kind = bossKindBudget
+		d.USD, _ = e.Data["usd"].(float64)
+	case autoExtendEvent:
+		d.Kind = bossKindAutoBudget
 		d.USD, _ = e.Data["usd"].(float64)
 	default:
 		return BossDecision{}, false
@@ -145,6 +150,9 @@ func (d BossDecision) Line() string {
 	switch d.Kind {
 	case bossKindGateRetry:
 		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse before it merges: %s", at, d.Task, d.Head, d.Reason, bossReverse(d.Task))
+	case bossKindAutoBudget:
+		return fmt.Sprintf("%s runner auto budget extension %s $%.2f: %s; to reverse before it merges: %s", at, d.Task, d.USD, d.Reason,
+			bossReverse(d.Task))
 	default:
 		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse before it merges (a budget only rises): %s", at, d.Task, d.USD, d.Reason,
 			bossReverse(d.Task))
