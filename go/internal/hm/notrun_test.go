@@ -216,6 +216,7 @@ func TestNotRunPassBeforeSkipped(t *testing.T) {
 		"<details>\n2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).\n</details>",
 		"2. TestSelfUpdateRefuses: pass (red CI commit skipped; failed fetch, pick, build and smoke leave the install untouched).",
 		"<details>\n2. TestX: ok (docs-only changes skipped by the hook)\n</details>",
+		"<details>\n2. TestX: ✅ (draft PRs skipped)\n</details>",
 		"<details>\n2. TestX: exit 0 (draft PRs skipped)\n</details>",
 	}
 	for _, text := range clean {
@@ -224,10 +225,13 @@ func TestNotRunPassBeforeSkipped(t *testing.T) {
 		}
 	}
 	admits := map[string]string{
-		"Criterion 2 ok, proof 3 skipped: no network":                      "criterion 2",
-		"<details>\n2. TestA ok, TestB skipped: needs network\n</details>": "criterion 2",
-		"<details>\n2. TestX: pass, drafts skipped by design\n</details>":  "criterion 2",
-		"<details>\n2. TestX: skipped, needs network\n</details>":          "criterion 2",
+		"<details>\n2. TestX: ok but half was skipped: needs network\n</details>":     "criterion 2",
+		"<details>\n2. Tokens pass validation: skipped (no network)\n</details>":      "criterion 2",
+		"<details>\n2. TestX: pass (smoke skipped: not run against prod)\n</details>": "criterion 2",
+		"Criterion 2 ok, proof 3 skipped: no network":                                 "criterion 2",
+		"<details>\n2. TestA ok, TestB skipped: needs network\n</details>":            "criterion 2",
+		"<details>\n2. TestX: pass, drafts skipped by design\n</details>":             "criterion 2",
+		"<details>\n2. TestX: skipped, needs network\n</details>":                     "criterion 2",
 		"criterion 3 not run":                                               "criterion 3",
 		"1 pass; criterion 2 skipped (no network)":                          "criterion 2",
 		"pass for 1; criterion 2 skipped (no network)":                      "criterion 2",

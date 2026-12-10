@@ -72,8 +72,10 @@ var (
 	// passRe shows a check passing: inside <details> evidence a "skipped" in the same clause is not an admission.
 	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
 	// okRe is a pass the criterion's own text states before a skipped word.
-	okRe   = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bok\b|\bexit(?:ed)?\s+(?:code\s+)?0\b`)
-	failRe = regexp.MustCompile(`(?i)\b(?:fail(?:ed|s|ure)?|error(?:ed)?)\b`)
+	okRe = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:pass(?:ed|es)?|ok)(?:$|[^\w-])|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
+	// colonRe ends the text before a walk line result: the title and its colon.
+	colonRe = regexp.MustCompile(`:\s*$`)
+	failRe  = regexp.MustCompile(`(?i)\b(?:fail(?:ed|s|ure)?|error(?:ed)?)\b`)
 	// negatedRe ends a prefix that negates a pass word ("could not pass", "never green").
 	negatedRe = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno)\s+(?:\w+\s+)?$`)
 	fenceRe   = regexp.MustCompile("^\\s*(?:```|~~~)")
@@ -174,7 +176,7 @@ func admitsNotRun(prose string, inDetails, walk bool) bool {
 		case m[4] >= 0 && (subCountRe.MatchString(prose[:m[0]]) || subCountAfterRe.MatchString(prose[m[1]:])) &&
 			passes(expectRe.ReplaceAllString(prose, " ")):
 			continue // "criterion 3: 12 passed, 1 skipped"
-		case m[4] >= 0 && walk && passedBefore(prose[:m[0]]):
+		case m[4] >= 0 && walk && passedBefore(prose[:m[0]], prose[m[1]:]):
 			continue // "2. TestX: pass (red CI commit skipped; ...)": the skip describes the tested behaviour
 		case m[4] >= 0 && inDetails && !otherCritRe.MatchString(prose[m[1]:]) &&
 			passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
@@ -185,21 +187,24 @@ func admitsNotRun(prose string, inDetails, walk bool) bool {
 	return false
 }
 
-// passedBefore: the walk line's own criterion states a pass (pass, passed, ok, exit 0) and the matched word follows it
-// inside the same parenthesis ("2. TestX: pass (red CI commit skipped; ...)") or as plain words with no second subject
-// ("2. TestX: pass, drafts skipped" does not qualify: a comma ends the result). "criterion 3 passed, criterion 4
-// skipped" and "TestA ok, proof 3 skipped" still admit.
-func passedBefore(before string) bool {
+// passedBefore: the walk line's own result (pass, passed, ok, exit 0, a check mark) opens the result after the title's
+// colon and the matched word follows it inside an open parenthesis that describes behaviour, with no reason, further
+// not-run phrase, other criterion, proof subject or failure word around. "criterion 3 passed, criterion 4 skipped",
+// "TestA ok, proof 3 skipped" and "2. TestX: ok but half was skipped: needs network" still admit.
+func passedBefore(before, after string) bool {
 	before = expectRe.ReplaceAllString(before, " ")
+	if notRunReasonRe.MatchString(after) || notRunRe.MatchString(after) || failRe.MatchString(after) {
+		return false
+	}
 	for _, m := range okRe.FindAllStringIndex(before, -1) {
-		if negatedRe.MatchString(before[:m[0]]) || zeroRe.MatchString(before[:m[0]]) {
+		if !colonRe.MatchString(before[:m[0]]) || negatedRe.MatchString(before[:m[0]]) || zeroRe.MatchString(before[:m[0]]) {
 			continue
 		}
 		seg := before[m[1]:]
 		if otherCritRe.MatchString(seg) || notRunSubjectRe.MatchString(seg) || failRe.MatchString(seg) {
 			continue
 		}
-		if strings.Count(seg, "(") > strings.Count(seg, ")") || !strings.Contains(seg, ",") {
+		if strings.Count(seg, "(") > strings.Count(seg, ")") {
 			return true
 		}
 	}
