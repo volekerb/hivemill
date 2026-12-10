@@ -472,6 +472,7 @@ func (r *Runner) Start(id string) error {
 			run.Round, run.GateBlocks, run.GateBlocksTotal = old.Round, old.GateBlocks, old.GateBlocksTotal
 			run.JudgeRounds, run.CIRounds, run.JudgeBlocks = old.JudgeRounds, old.CIRounds, old.JudgeBlocks
 			run.Refreshes, run.RerunFailures, run.BlockStops = old.Refreshes, old.RerunFailures, old.BlockStops
+			run.NotRunReturns = old.NotRunReturns
 			run.GuardBlocks, run.LastBlock, run.Resumes = old.GuardBlocks, old.LastBlock, old.Resumes
 			run.LastGuardText, run.LastGuardBlock = old.LastGuardText, old.LastGuardBlock
 		}

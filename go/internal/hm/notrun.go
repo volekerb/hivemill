@@ -330,13 +330,20 @@ func (r *Runner) notRunFind(run *Run, rec *GateRecord, pr *PR, summary string) (
 		for _, m := range notRunSubjectRe.FindAllStringSubmatch(codeSpanRe.ReplaceAllString(quote, "x"), -1) {
 			all = append(all, critNumRe.FindAllString(m[1], -1)...)
 		}
+		primary := false
+		for _, c := range crit {
+			primary = primary || (fmt.Sprint(c.ID) == n && (c.Kind == "cmd" || c.Kind == "test"))
+		}
+		if !primary {
+			return why, quote, nil
+		}
 		for _, a := range all {
 			for _, c := range crit {
 				if fmt.Sprint(c.ID) != a || slices.Contains(ids, c.ID) {
 					continue
 				}
 				if c.Kind != "cmd" && c.Kind != "test" { // not one the worker can run itself: the owner's hold
-					return why, check, nil
+					return why, quote, nil
 				}
 				ids = append(ids, c.ID)
 			}
@@ -357,7 +364,6 @@ func (r *Runner) returnNotRun(run *Run, rec *GateRecord, why, quote string, ids 
 		return false
 	}
 	run.NotRunReturns++
-	run.GateBlocksTotal++
 	var list []string
 	for _, id := range ids {
 		list = append(list, fmt.Sprint(id))
