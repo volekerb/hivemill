@@ -45,6 +45,9 @@ type MergeInput struct {
 	FactoryDraft   bool     `json:"factory_draft,omitempty"` // the draft PR was opened by the factory for this run (prOpenedByRun)
 	Unreleased     bool     `json:"unreleased,omitempty"`    // a keep-draft task whose Head no external handoff covers
 	Standing       int64    `json:"standing,omitempty"`      // the owner's standing approval that covers the tier hold of this head
+	Batch          string   `json:"batch,omitempty"`         // a green merge batch covers this head on main as it is now (mergebatch.go)
+
+	batchWhy string // why the batch does not cover this head, for the batch's next member
 
 	standing *StandingApproval // the record Standing names
 }
@@ -98,7 +101,7 @@ func Decide(in MergeInput) MergeDecision {
 		// a red main merges nothing, so a refresh now only spends a CI run and one of merge_refresh_max: every direct
 		// push to main refreshed all waiters again while main stayed red for 25 h (2026-12-09); hold as below instead
 		return redMainHold(in)
-	case in.Behind && !in.BehindOK:
+	case in.Behind && !in.BehindOK && in.Batch == "":
 		return MergeDecision{"refresh", "the head does not contain the base branch; a merge of it is clean"}
 	case len(in.MissingChecks) > 0:
 		return MergeDecision{"hold", "required checks missing: " + strings.Join(in.MissingChecks, ", ")}
@@ -227,6 +230,7 @@ func (r *Runner) gatherMerge(run *Run) (MergeInput, *PR, error) {
 	}
 	_, mainHead, _ := r.Tools.Git(wt, "rev-parse", "origin/"+base)
 	in.MainRun, in.Train = r.trainState(run.Repo, base, strings.TrimSpace(mainHead), r.mainRun(slug, wt, base), in.Files)
+	in.Batch, in.batchWhy = r.batchCovers(run, pr, wt, strings.TrimSpace(mainHead))
 	rc, logs, _ := r.Tools.Git(wt, "log", "--format=%ae%x09%ce", "origin/"+base+".."+pr.HeadRefOid)
 	if rc != 0 {
 		return in, pr, fmt.Errorf("cannot read commit identities (git log exit %d)", rc)
@@ -521,7 +525,12 @@ func (r *Runner) Merge(run *Run) {
 			return
 		}
 		if h := r.refreshHolder(run); h != "" {
+			r.batchRegister(run, in, func() bool { return r.batchReady(run, in) })
 			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
+			return
+		}
+		// a merge batch: one combined CI run for this and the other waiting runs instead of a refresh each
+		if r.batchStep(run, in) || r.formBatch(run, in) {
 			return
 		}
 		old := run.Head
@@ -546,7 +555,12 @@ func (r *Runner) Merge(run *Run) {
 		// A refreshed head may return to the worker or gate for exact-head checks. Keep other merges from
 		// moving its base while those checks finish, including PRs that did not need a refresh themselves.
 		if h := r.refreshHolder(run); h != "" {
+			r.batchRegister(run, in, func() bool { return in.Mergeable == "MERGEABLE" && len(in.Files) > 0 })
 			run.MergeHold = "hold: waiting for " + h + " to merge (one refresh at a time per repo)"
+			return
+		}
+		// a member of a merge batch merges in the batch's order, and only at the head and on the main it tested
+		if r.batchStep(run, in) {
 			return
 		}
 		// kept on the run: a merge confirmed by a later pass joins the train too
@@ -1372,6 +1386,7 @@ func (r *Runner) finish(run *Run, pr *PR) {
 		return
 	}
 	_ = r.recordMerged(run)
+	r.batchMerged(run)
 	r.lessonsAfterMerge(run)
 	if !rejudging {
 		r.reportUnasked(run, pr.HeadRefOid)
@@ -1659,6 +1674,25 @@ const refreshSlotTTL = 40 * time.Minute
 // refreshSlotTTL. Without it every green PR behind main refreshed in the same pass, and each merge sent the others
 // round again (2026-11-26). It returns the holder's task, or "" when this run may refresh.
 func (r *Runner) refreshHolder(run *Run) string {
+	key := "refresh_slot:" + strings.ToLower(run.Repo)
+	// an open merge batch holds the slot for its members, for its combined CI and the merges in its order; only the
+	// red-main fix task gets past it (the batch then stops: main moved)
+	if b := r.liveBatch(run.Repo); b != nil {
+		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
+		fix := red && r.Store.FactoryCfg("red_main_freeze") == "1" && fmt.Sprint(st["task"]) == run.Task
+		switch {
+		case b.member(run.Task) >= 0:
+			// the slot names the member that merges next: it is the one that goes on alone if the batch stops
+			holder := run.Task
+			if k := b.next(); k >= 0 {
+				holder = b.Members[k].Task
+			}
+			_ = r.Store.SetMeta(key, holder+" "+time.Now().UTC().Format(time.RFC3339))
+			return ""
+		case !fix:
+			return "merge batch " + b.names("")
+		}
+	}
 	if h := r.refreshSlotOwner(run.Repo); h != nil && h.Task != run.Task {
 		// A recorded red-main repair must be able to unblock the holder, including when its head is already current.
 		st, red := r.Store.RedMain(strings.ToLower(run.Repo))
@@ -1674,7 +1708,6 @@ func (r *Runner) refreshHolder(run *Run) string {
 			return h.Task
 		}
 	}
-	key := "refresh_slot:" + strings.ToLower(run.Repo)
 	_ = r.Store.SetMeta(key, run.Task+" "+time.Now().UTC().Format(time.RFC3339))
 	return ""
 }

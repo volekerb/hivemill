@@ -26,6 +26,7 @@ var reviewTimingKeys = []struct{ key, name, help, unit string }{
 	{"ci_queue_max_min", "Longest CI queue", "The PR flow controller's limit for a PR queued for CI.", "min"},
 	{"merge_train", "Merge train length", "PRs that share no file merge one after another without a fresh CI run each.", ""},
 	{"merge_refresh_max", "Base refreshes per run", "Successful refreshes onto a moved main per run, then the run is held for you.", ""},
+	{"merge_batch_max", "Merge batch size", "PRs waiting for a refresh that share no file are checked together in one local CI run on main plus all of them, then merged in order; 1 = one at a time.", ""},
 	{"stale_pr_min", "PR counts as stale after", "The PR flow controller's age for a PR with no progress.", "min"},
 }
 
