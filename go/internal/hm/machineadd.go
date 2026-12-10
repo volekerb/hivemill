@@ -98,11 +98,8 @@ if { [ -e "$base/db/factory.db" ] && [ ! -d "$base/db/factory.db" ]; } || [ -s "
 		return refuse("%v", err)
 	}
 	files := place{r: r, machine: m}
-	if err := files.write(bin, data, 0o755); err != nil {
-		return refuse("cannot install hivemill: %v", err)
-	}
-	if _, err := r.rshOK(m, "", 60*time.Second, shlex.Quote(bin)+" -h >/dev/null"); err != nil {
-		return refuse("the installed hivemill does not run there: %v", err)
+	if err := r.installBinary(m, bin, data); err != nil {
+		return refuse("%v", err)
 	}
 	script := fmt.Sprintf(`set -e
 base=%s
@@ -137,6 +134,17 @@ if [ -e "$base/ci/scrub_allowlist.txt" ]; then cat >/dev/null; else cat > "$base
 	return nil
 }
 
+// installBinary writes the hivemill binary to bin on machine m and runs it once.
+func (r *Runner) installBinary(m, bin string, data []byte) error {
+	if err := (place{r: r, machine: m}).write(bin, data, 0o755); err != nil {
+		return fmt.Errorf("cannot install hivemill: %v", err)
+	}
+	if _, err := r.rshOK(m, "", 60*time.Second, shlex.Quote(bin)+" -h >/dev/null"); err != nil {
+		return fmt.Errorf("the installed hivemill does not run there: %v", err)
+	}
+	return nil
+}
+
 func withMachine(list []string, m string) []string {
 	if len(list) == 0 {
 		list = []string{localMachine}
@@ -152,6 +160,11 @@ func withMachine(list []string, m string) []string {
 // binaryFor is the hivemill binary for machine m: --binary, this binary when the platform is the same, else a cross
 // build of the checkout in <home>/go.
 func (r *Runner) binaryFor(m, binary string) ([]byte, error) {
+	return r.binaryForSelf(m, binary, SelfBinary)
+}
+
+// binaryForSelf is binaryFor with the path of "this binary" supplied (the update pass uses the build just installed).
+func (r *Runner) binaryForSelf(m, binary string, selfBin func() (string, error)) ([]byte, error) {
 	if binary != "" {
 		return os.ReadFile(binary)
 	}
@@ -169,7 +182,7 @@ func (r *Runner) binaryFor(m, binary string) ([]byte, error) {
 		return nil, fmt.Errorf("unsupported platform %s/%s", f[0], f[1])
 	}
 	if goos == GOOS && goarch == runtime.GOARCH {
-		self, err := SelfBinary()
+		self, err := selfBin()
 		if err != nil {
 			return nil, err
 		}
