@@ -89,8 +89,37 @@ func (p *obsPage) SectionNav() []obsNavItem {
 			}
 		}
 		items = append(items, item)
+		// A task page pairs its two views: Investigate (the default) and the
+		// full history with every phase, prompt, session and event.
+		if p.Kind == "task" && p.Task != nil {
+			hist := obsNavItem{Label: "Full history", Href: p.HistoryQ()}
+			if p.TaskHistory() {
+				hist.Current = "page"
+				for i := range items {
+					items[i].Current = ""
+				}
+			}
+			items = append(items, hist)
+		}
 	}
 	return items
+}
+
+// TaskHistory is the task page's long view (view=history). Any other view of
+// /task is Investigate, the default.
+func (p *obsPage) TaskHistory() bool {
+	return p.path == "/task" && p.Sel.Get("view") == "history"
+}
+
+// HistoryQ is this task's full history view, keeping origin evidence context.
+func (p *obsPage) HistoryQ() string {
+	return p.EvidenceQ("/task", "k", p.Task.Key, "view", "history")
+}
+
+// TaskHistoryQ is a task's full history view, keeping the page's filters. Links
+// that jump to a history section (#steps, #phases, #sessions) use it.
+func (p *obsPage) TaskHistoryQ(key string) string {
+	return p.Q("/task", "k", key, "view", "history")
 }
 
 // InvestigateList is /tasks in investigate mode: each row links to the task's
