@@ -994,6 +994,7 @@ func (r *Runner) pass(only string, startNew bool) error {
 				r.stepErrs++
 			}
 			r.printf("%s: %s\n", x.Task, st)
+			r.autoExtendRetry(x.Task) // after Advance released the run's lock
 		}
 	}
 	r.reconcileLessonMerges(runs)

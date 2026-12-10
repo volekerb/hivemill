@@ -112,6 +112,8 @@ func (r *Runner) TaskBudgetLine(task string) string {
 		return "budget: off (task_budget_usd)"
 	case own != nil && own.By == BossName: // the boss's own decision (bossTaskBudget): the column holds its reason
 		return fmt.Sprintf("budget: $%.2f per-task, set by boss, reason: %q", limit, truncate(own.OwnerWords, 200))
+	case own != nil && own.By == autoByRunner: // the one automatic extension (autoExtendBudget)
+		return fmt.Sprintf("budget: $%.2f per-task, raised automatically by the runner, reason: %q", limit, truncate(own.OwnerWords, 200))
 	case own != nil:
 		return fmt.Sprintf("budget: $%.2f per-task, set by %s, owner words: %q", limit, own.By, truncate(own.OwnerWords, 200))
 	}

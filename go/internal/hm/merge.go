@@ -361,8 +361,9 @@ func (r *Runner) Merge(run *Run) {
 	if in.StaleGate && r.invalidateStaleGate(run) { // `hivemill merge T` has no Advance around it
 		return
 	}
-	// the owner's merge command approved the tier hold: it follows a head that only merged the base in (T-2283)
-	if run.OwnerMerge != "" && pr.State == "OPEN" && run.TierApproved != "" && !in.TierApproved {
+	// an approved tier hold (the owner's answer or merge command) follows a head that only merged the base in (T-2283):
+	// a refresh makes a new head every time main moves, and the same change is not asked about twice
+	if run.TierApproved != "" && pr.State == "OPEN" && !in.TierApproved {
 		ok, err := r.mainMergeOnly(run, run.TierApproved, in.Head)
 		const compareWait = "cannot compare the head with the approved one: "
 		if err != nil && !strings.HasPrefix(prev, compareWait) { // a passing git failure: compare once more
@@ -370,10 +371,16 @@ func (r *Runner) Merge(run *Run) {
 			return
 		} // twice in a row: decide without the approval, so a tier hold goes back to the owner
 		if ok {
+			_ = r.Log.Emit("run.approved", run, Event{Data: map[string]any{"head": in.Head, "pr": run.PRURL, "approved_head": run.TierApproved, "why": "tier hold carried over: main merge only"}})
 			run.TierApproved, in.TierApproved = in.Head, true
 		}
 	}
+	// at the refresh limit a clean head merges behind main instead of refreshing again (never a hold for the owner)
+	limitMerge := r.mergeBehindAtLimit(run, &in)
 	d := Decide(in)
+	if limitMerge && d.Action == "merge" {
+		_ = r.Log.Emit("run.refresh_limit_merge", run, Event{Data: map[string]any{"head": in.Head, "pr": run.PRURL, "refreshes": run.Refreshes}})
+	}
 	run.MergeHold = d.Action + ": " + d.Why
 	run.mergeStage = mergeStageOf(in, d)
 	if in.Unreleased && pr.State == "OPEN" { // no CI, refresh or question about a head nobody released
@@ -540,16 +547,6 @@ func (r *Runner) Merge(run *Run) {
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
 	case "refresh":
-		limit := cfgInt(r.Store, "merge_refresh_max")
-		if limit < 1 {
-			limit = 4
-		}
-		if run.Refreshes >= limit {
-			ha := run.HeldApproval
-			r.hold(run, fmt.Sprintf("refresh limit reached (%d successful refreshes); the owner merges", run.Refreshes))
-			r.afterApproval(run, in.Head, ha, "main moved past the refresh limit", true, false)
-			return
-		}
 		// before the slot: a run that cannot refresh must not take it
 		if r.queueSlow {
 			run.MergeHold = "refresh: held while a PR waits for a CI runner over its budget"
@@ -1285,6 +1282,12 @@ func (r *Runner) checkHeld(run *Run) {
 			r.waitHandoff(run, pr)
 			return
 		}
+		if strings.HasPrefix(run.MergeHold, refreshLimitHold) { // held so by an older build: the limit no longer asks the owner
+			run.State, run.Outcome, run.MergeHold = Merging, "", ""
+			_ = r.Store.TaskStatus(run.Task, "in_review", "")
+			_ = r.Store.Event(r.actor(), "task", run.Task, "run-released", "held at the refresh limit: the merge decision takes it from here")
+			return
+		}
 		if r.rejudgeMovedHold(run, pr.HeadRefOid) {
 			return
 		}
@@ -1343,6 +1346,33 @@ func (r *Runner) rejudgeMovedHold(run *Run, head string) bool {
 	r.printf("%s: the held PR head moved to %.12s from the judged %.12s: gated and judged again\n", run.Task, head, old)
 	_ = r.Store.Event(r.actor(), "task", run.Task, "run-rejudge", fmt.Sprintf("held head moved by another hand: %.12s -> %.12s", old, head))
 	_ = r.Log.Emit("run.rejudge", run, Event{Data: map[string]any{"head": head, "from": old, "pr": run.PRURL}})
+	return true
+}
+
+// refreshLimitHold starts the hold older builds gave a run that used its refreshes.
+const refreshLimitHold = "refresh limit reached"
+
+// refreshLimit is merge_refresh_max: the successful refreshes a run gets before it merges behind main.
+func (r *Runner) refreshLimit() int {
+	if n := cfgInt(r.Store, "merge_refresh_max"); n >= 1 {
+		return n
+	}
+	return 4
+}
+
+// mergeBehindAtLimit lets a run that used its refreshes (merge_refresh_max) merge behind main when its head merges
+// cleanly into the base, instead of refreshing once more: Decide gets BehindOK, so only its refresh clause is skipped
+// and the judge, the gate, CI, tier and every other rule still apply. A head that does not merge cleanly goes to its
+// coder with the conflict as before (Decide). It does nothing where GitHub requires an up-to-date branch or
+// stale_policy is strict, since a merge behind main cannot happen there and the refresh stays the only way.
+func (r *Runner) mergeBehindAtLimit(run *Run, in *MergeInput) bool {
+	if !in.Behind || in.BehindOK || !in.MergeClean || in.Mergeable != "MERGEABLE" || run.Refreshes < r.refreshLimit() {
+		return false
+	}
+	if strings.EqualFold(r.Store.FactoryCfg("stale_policy"), "strict") || !r.protectionNotStrict(run.Repo, run.Base) {
+		return false
+	}
+	in.BehindOK = true
 	return true
 }
 

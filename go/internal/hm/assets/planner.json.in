@@ -68,6 +68,7 @@
       "Bash(hivemill config:*)",
       "Bash(hivemill planner wake:*)",
       "Bash(hivemill drain:*)",
+      "Bash(hivemill branches audit:*)",
       "Bash(git log:*)",
       "Bash(git show:*)",
       "Bash(git diff:*)",

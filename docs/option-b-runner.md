@@ -107,7 +107,7 @@ For an individual held run only the owner settles, the boss proposes the merge a
 | `pass_interval_s` | `60` | daemon: seconds between passes |
 | `ci_queue_max_min` | `40` | minutes a PR's checks may wait for a runner before `ci.queue_slow`; while any PR is over it, no other PR is refreshed (see [pr-flow.md](pr-flow.md)) |
 | `merge_train` | `3` | merges that may go out while main's push run is pending, when no two change the same file |
-| `merge_refresh_max` | `4` | successful base refreshes per run before holding for the owner; invalid or nonpositive values use 4 |
+| `merge_refresh_max` | `4` | successful base refreshes per run before a clean head merges behind main (never a hold for the owner); invalid or nonpositive values use 4 |
 | `stale_pr_min` | `90` | minutes without a flow state change before one `pr.stale` event |
 | `resume_max` | `3` | lost sessions resumed per run before FAIL `session lost` |
 | `run_max_working_min` | `120` | minutes a run may stay in `working` in one round without a passing gate. Then one resume; at the round start plus the limit plus 30 minutes the branch is pushed and the run is FAIL `timed out: N minutes in working`. `0` or `off`: no limit |
@@ -132,6 +132,9 @@ For an individual held run only the owner settles, the boss proposes the merge a
 | `budget_warn_pct` | `50,75` | parts of the task's limit, in percent, at which the working task session is told once per run: at the first to commit, push and open or update its PR, at the later ones to wrap up; `off` = no warnings |
 | `retry_min_headroom_pct` | `33` | `hivemill task retry` refuses a task with less than this percent of its limit left; raising the task's budget restores the headroom; `off` = no check |
 | `judge_budget_usd` | `6` | when the judge sessions of a task (all attempts) cost this much, no further judge starts and the run is held for the owner with a `judge budget: ...` reason; `off` = no cap |
+| `budget_auto_week_usd` | `0` | owner-reserved. Dollars of automatic budget extensions per rolling 7 days; `0` or `off` = no automatic extension. A run that stops on its budget with its work in an open PR gets its task budget raised once, with no question and no owner, and is retried in place on that PR; no PR means no extension and the failure says to split or re-plan the task |
+| `budget_auto_extend_pct` | `50` | owner-reserved. The automatic extension raises the task's limit by this percent; the retry it pays for skips `retry_min_headroom_pct`. One extension per task; a second budget stop is a plain failure. It is logged as `task.budget_auto` and listed in the digest and the boss brief next to the boss's budget raises |
+| `budget_auto_ceiling_usd` | `25` | owner-reserved. No automatic extension takes a task's limit above this (the raise is cut to it, none when the task is at it); `off` = no ceiling |
 | `project_daily_budget_usd` | `off` | per project, sessions started today; once reached, no new run in that project and one `budget.reached` event |
 | `weekly_budget_usd` | `off` | all runs, sessions started in the last 7 days; once reached, no new run and one `budget.reached` event |
 | `alert_cmd` | empty | owner alerts run `sh -c "$alert_cmd" hivemill-alert TITLE TEXT` (also `HIVEMILL_ALERT_TITLE`/`_TEXT`); empty = the alert log only, plus a notification on macOS (see Health and alerts) |
