@@ -286,3 +286,30 @@ func TestRunMaxWorkingOutageRestartsTheGrace(t *testing.T) {
 		t.Fatalf("a full grace after the outage: %s", run.State)
 	}
 }
+
+// TestWorkingTimeStopFires drives a run with an injected clock: one past its working deadline is stopped with the
+// working-time reason (through workingLimit, and through workingExpired alone, as the runner's pass calls it), one
+// under it is not.
+func TestWorkingTimeStopFires(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	// 181 minutes in working: past the limit, inside the grace, so not failed yet
+	r, _, run, _ := longRun(t, now, 181*time.Minute)
+	if r.workingExpired(run, now) || run.State != Working {
+		t.Fatalf("under the deadline: state %s", run.State)
+	}
+	// 211 minutes: past the limit plus the grace
+	r, _, run, _ = longRun(t, now, 211*time.Minute)
+	if !r.workingLimit(run, now) || run.State != Failed || !strings.HasPrefix(run.FailReason, "timed out: 211 minutes in working") {
+		t.Fatalf("past the limit: state %s, reason %q", run.State, run.FailReason)
+	}
+	// far past it, stopped by workingExpired alone, with no earlier pass having seen the limit
+	r, _, run, _ = longRun(t, now, 13*time.Hour)
+	if !r.workingExpired(run, now) || run.State != Failed || !strings.HasPrefix(run.FailReason, "timed out: ") {
+		t.Fatalf("far past the limit: state %s, reason %q", run.State, run.FailReason)
+	}
+	// well under the limit: neither stops nor resumes it
+	r, _, run, sent := longRun(t, now, 60*time.Minute)
+	if r.workingLimit(run, now) || r.workingExpired(run, now) || run.State != Working || len(*sent) != 0 {
+		t.Fatalf("under the limit: state %s, sends %v", run.State, *sent)
+	}
+}
