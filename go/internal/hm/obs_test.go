@@ -405,7 +405,7 @@ func TestObsPageIsReadOnlyLoopbackAndZooms(t *testing.T) {
 	if !strings.Contains(body, `href="/task?k=box-a%2FT-1"`) || !strings.Contains(body, ">Failed</span>") || !strings.Contains(body, "· gate") {
 		t.Fatalf("goal:\n%s", body)
 	}
-	_, body, _ = get("GET", "/task?k=box-a%2FT-1", "127.0.0.1")
+	_, body, _ = get("GET", "/task?k=box-a%2FT-1&view=history", "127.0.0.1")
 	for _, want := range []string{"judge.verdict", "ci.red", `href="/session?s=s-judge-1"`, "$2.50", TraceID("box-a/T-1"),
 		`href="https://github.com/zz-test/www/pull/7"`} {
 		if !strings.Contains(body, want) {

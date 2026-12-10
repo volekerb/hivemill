@@ -78,6 +78,9 @@ func TestObsMachinesV2Page(t *testing.T) {
 		`<i class="dot"></i>Offline</span>`, `No readings: the machine is offline.`,
 		`<meter min="0" max="10000" value="4000" low="2500" high="5000"`, `3.9 GB free · <b class="warn">Tight</b>`, `6.5 on 8 CPUs · <b class="ok">OK</b>`,
 		`href="/task?k=box-a%2fT-0001"`,
+		// G-092: a running run and a task session's row link to the run in Investigate, second to the task page
+		`<a href="/task?k=box-a%2fT-0001">T-0001</a> <a href="/task?k=box-a%2fT-0001&amp;view=investigate" aria-label="Investigate T-0001">Investigate</a>`,
+		`<span class="trace-link"><a href="/task?k=box-a%2fT-0001&amp;view=investigate">Investigate</a></span></td>`,
 		// agents: live, queued (none here: nothing is ready) and recently ended, with role, model, machine and activity
 		`<h2 id="agents-h">Agents</h2><span class="n">4 live</span>`,
 		`<td>judge</td>`, `<td>planner</td>`, `<td>boss</td>`, `<code>claude-opus-5-5</code>`,

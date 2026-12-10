@@ -127,12 +127,12 @@ func takeBossReason(r *hm.Runner, args []string) ([]string, error) {
 // stays the owner's), task_budget_usd or a task budget up to boss_budget_max_usd with --reason, an amendment of
 // manual: criteria with --reason (hm.BossAmendAcceptance refuses any other change) and an addition of required checks
 // with --reason (hm.SetProjectChecks refuses a removal or a replacement), and a gate retry with --reason (hm.RetryGate
-// allows only a held gate infrastructure or baseline failure, once per head).
+// allows only a held gate infrastructure or baseline failure on a green main, once per head).
 func bossDecides(r *hm.Runner, args []string) (why string, ok bool) {
 	switch {
 	case args[0] == "gate" && len(args) > 1 && args[1] == "retry":
 		if r.BossReason == "" {
-			return "or, as the boss's own decision, give --reason 'WHY' (only a held gate infrastructure or baseline failure, once per head)", false
+			return "or, as the boss's own decision, give --reason 'WHY' (only a held gate infrastructure or baseline failure while main is green, once per head)", false
 		}
 		return "", true
 	case args[0] == "task" && len(args) > 1 && args[1] == "update":
