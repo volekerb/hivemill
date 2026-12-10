@@ -221,7 +221,11 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	}
 	r.cleanHere(ctx, spec, r.gateHere, rep, now)
 	if !dryRun && ctx.Err() == nil {
-		r.recordCleanRun(r.Machine(), now, nil)
+		var lerr error
+		if len(rep.Errors) > 0 {
+			lerr = errors.New(rep.Errors[0])
+		}
+		r.recordCleanRun(r.Machine(), now, lerr)
 	}
 	for i := range rep.Tmp {
 		rep.Tmp[i].Machine = r.Machine()
@@ -2092,7 +2096,11 @@ func (r *Runner) cleanMachines(ctx context.Context, dryRun bool, ended []string,
 			continue
 		}
 		if !dryRun {
-			r.recordCleanRun(m, now, nil)
+			var merr error
+			if len(got.Errors) > 0 {
+				merr = errors.New(got.Errors[0])
+			}
+			r.recordCleanRun(m, now, merr)
 		}
 		rep.merge(m, got)
 	}
