@@ -205,7 +205,7 @@ func TestBoardOpensATaskBesideTheLanes(t *testing.T) {
 		t.Errorf("one card is marked as open, got %d", n)
 	}
 	gone := pageBody(t, r, "/board?t=box-z%2FT-999") // pageBody fails unless the answer is 200
-	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, ">Investigate</a>") || strings.Contains(gone, "Full history") || !strings.Contains(gone, `<a class="btn quiet" href="/board#c-box-z%2fT-999">Close</a>`) {
+	if !strings.Contains(gone, `aria-label="Task not found"`) || strings.Contains(gone, `class="btn primary"`) || strings.Contains(gone, "Full history") || !strings.Contains(gone, `<a class="btn quiet" href="/board#c-box-z%2fT-999">Close</a>`) {
 		t.Error("an unknown task still renders the board, with a short note and a close link in the panel")
 	}
 	if !strings.Contains(gone, `<h2 id="col-held">Held for you `) {
