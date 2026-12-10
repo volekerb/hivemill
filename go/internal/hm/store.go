@@ -199,6 +199,10 @@ CREATE TABLE IF NOT EXISTS hm_boss_work (id INTEGER PRIMARY KEY AUTOINCREMENT, r
 CREATE UNIQUE INDEX IF NOT EXISTS hm_boss_work_open ON hm_boss_work(ref) WHERE closed IS NULL;
 `
 
+// sqliteTestPragmas are extra pragmas for every connection OpenSQLite and CreateSQLite open. Production leaves it
+// empty; the package tests set synchronous(OFF) so that a DB fixture under a disk TMPDIR costs no fsync.
+var sqliteTestPragmas []string
+
 // OpenSQLite opens an existing factory DB read-write (never creates one) and makes sure the hm_* tables exist.
 func OpenSQLite(path string) (*SQLite, error) {
 	if _, err := os.Stat(path); err != nil {
@@ -208,6 +212,9 @@ func OpenSQLite(path string) (*SQLite, error) {
 	q.Set("mode", "rw")
 	q.Add("_pragma", "busy_timeout(30000)")
 	q.Add("_pragma", "journal_mode(WAL)")
+	for _, p := range sqliteTestPragmas {
+		q.Add("_pragma", p)
+	}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
 		return nil, err
@@ -908,6 +915,9 @@ func CreateSQLite(path string) (*SQLite, error) {
 	q.Set("mode", "rwc")
 	q.Add("_pragma", "busy_timeout(30000)")
 	q.Add("_pragma", "journal_mode(WAL)")
+	for _, p := range sqliteTestPragmas {
+		q.Add("_pragma", p)
+	}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
 		return nil, err
