@@ -875,11 +875,8 @@ func (r *Runner) atticHas(task string) bool {
 // save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
 func (r *Runner) atticOpen(name string) bool {
 	m := atticName.FindStringSubmatch(name)
-	if m == nil {
+	if m == nil || r.Store == nil { // a session machine's local clean has no factory DB and no stale saves: entries expire by age
 		return false
-	}
-	if r.Store == nil { // a session machine's local clean cannot tell an open task's stale save: it keeps task entries
-		return true
 	}
 	status, _, err := r.Store.TaskState(m[1])
 	if err != nil {
