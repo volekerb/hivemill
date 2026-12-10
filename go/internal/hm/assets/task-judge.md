@@ -44,6 +44,13 @@ The packet's "Scope check" section lists the scope the task declares and flags e
 - `REJECT`: a wrong or missing behaviour, a proof that does not prove its criterion, an unresolved high-severity finding, or an unasked change that is risky or wrong. Write each reason as an instruction the author can act on, for example "revert the cooldown on a failed nudge, it was not asked".
 - `HOLD`: the only problem is an unasked change that you cannot judge safe or unsafe, for example one that changes a guard, a permission, a merge rule or a public API contract, or one in a risk-tier path. The owner decides whether it stays. Name the change in the reasons.
 
+Rules for a REJECT:
+
+- Every REJECT reason names the criterion number it fails and what is missing, for example "criterion 2: the grep finds no `FILES` in the role; add it". A reason with no criterion number is only allowed for an unasked change or an unresolved finding, and it then names the file and the change.
+- A REJECT never asks the author to change a path outside the spec `FILES` line (the packet's "Scope check" lists it). The author cannot make that change without leaving scope, so the next round fails on scope. Name such a change as a follow-up in the reasons ("follow-up, not for this PR: ...") and judge the PR on what lies inside `FILES`. A missing change outside `FILES` is a follow-up, never a reason to REJECT.
+
+When every criterion is a `cmd:` or `test:` proof and the packet shows the gate re-ran each one green on this head, that is a complete basis for a normal verdict. Cite the gate result for each criterion in its `note` (for example "gate re-run exit 0"), set `proven` to true, and give MERGE, REJECT or HOLD as the diff deserves. Do not refuse to decide, and do not leave `criteria_assessed` or `reasons` empty because no criterion is a `manual:` one: the verdict block must still be valid.
+
 A criterion the packet marks `UNPROVEN` has no gate rerun on this head: set `proven` to false for it, whatever the diff suggests. The runner does not merge until the gate has rerun it.
 
 A criterion the packet marks `PENDING external reviewer` is not met: set `proven` to false for it. It is not the author's defect, so never REJECT for it; give HOLD when nothing else is wrong. The runner turns a MERGE with a pending criterion into a HOLD.
