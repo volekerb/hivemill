@@ -292,6 +292,15 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 			}
 		})
 	}
+	// Work: Investigate is the one current entry in investigate mode, Tasks otherwise.
+	for path, want := range map[string]string{"/tasks": "Tasks", "/tasks?view=investigate": "Investigate",
+		"/task?k=box-a%2FT-101": "Tasks", "/task?k=box-a%2FT-101&view=investigate": "Investigate"} {
+		code, body := obsGet(t, h, path)
+		got := current.FindAllStringSubmatch(body, -1)
+		if code != 200 || len(got) != 1 || got[0][1] != want || strings.Count(body, `aria-current="page"`) != 1 {
+			t.Errorf("%s: %d, aria-current on %v, want only %s", path, code, got, want)
+		}
+	}
 	code, body := obsGet(t, h, "/nope")
 	if code != 404 || !strings.Contains(body, `<aside class="side">`) || !strings.Contains(body, `<p class="bad notfound">`) ||
 		!strings.Contains(body, ">Back to Home</a>") {
