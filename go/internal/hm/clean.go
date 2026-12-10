@@ -429,7 +429,12 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("task is " + status)
 			return
 		}
-		// the rest of a stale removal has no .git to walk: it is finished under the lock
+		// the rest of a stale removal has no .git to walk: it is finished under the lock, unless a run of the task
+		// is on (a dispatch must not find the task busy)
+		if noGit && run != nil && (Active(run.State) || run.State == Held) {
+			keep("no .git, a run of the task is " + run.State)
+			return
+		}
 		if !noGit && !failedTask(status, run) {
 			why, ok := r.staleCandidate(status, updated, run, now)
 			if !ok {
@@ -610,6 +615,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			keep("attic: " + err.Error())
 			return
 		}
+		fp, fpOK = r.staleFingerprint(wt, idle) // the save changes the index (intent-to-add)
 		if fpOK {
 			_ = r.Store.SetMeta(staleSaved+id, fp)
 		}
@@ -637,13 +643,11 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 	trustKey, trustErr := cloneTrustPath(r.Env, wt)
 	makeWritable(wt) // a read-only directory (a module cache) would stop the removal half way
 	if stale != "" {
-		// .git goes first: a removal that stops half way leaves no clone a dispatch would reuse (Clone refuses a
-		// directory without .git), and the next clean finishes it through the staleRemoving mark
-		gitRel := filepath.Join(rel, ".git")
-		ident, err := root.Identity(gitRel)
-		if err == nil {
-			_, err = staleRemove(root, gitRel, ident)
-		}
+		// .git goes first, renamed in one step: a removal that stops half way leaves no clone a dispatch would reuse
+		// (Clone refuses a directory without .git), nor a half-deleted .git, and the next clean finishes it through
+		// the staleRemoving mark
+		err := os.Rename(filepath.Join(wt, ".git"), filepath.Join(wt, ".git-stale-removing"))
+		var ident fsx.Identity
 		if err == nil {
 			ident, err = root.Identity(rel)
 		}

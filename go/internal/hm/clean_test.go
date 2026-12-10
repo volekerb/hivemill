@@ -1144,7 +1144,7 @@ func TestCleanStaleRemovalGitFirst(t *testing.T) {
 	f.idle(t, "blocked", 10*24*time.Hour)
 	calls := 0
 	staleRemove = func(root *fsx.Root, rel string, want fsx.Identity) (int64, error) {
-		if calls++; calls > 1 {
+		if calls++; calls > 0 { // the rest after .git went
 			return 0, errors.New("stopped half way")
 		}
 		return fsx.Remove(root, rel, want)
