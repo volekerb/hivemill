@@ -292,9 +292,11 @@ func TestObsShellNavCurrentAndSkipLink(t *testing.T) {
 			}
 		})
 	}
-	// Work: Investigate is the one current entry in investigate mode, Tasks otherwise.
+	// Work: Investigate is the one current entry in investigate mode and on a
+	// task by default; a task's long view is Full history.
 	for path, want := range map[string]string{"/tasks": "Tasks", "/tasks?view=investigate": "Investigate",
-		"/task?k=box-a%2FT-101": "Tasks", "/task?k=box-a%2FT-101&view=investigate": "Investigate"} {
+		"/task?k=box-a%2FT-101": "Investigate", "/task?k=box-a%2FT-101&view=investigate": "Investigate",
+		"/task?k=box-a%2FT-101&view=history": "Full history"} {
 		code, body := obsGet(t, h, path)
 		got := current.FindAllStringSubmatch(body, -1)
 		if code != 200 || len(got) != 1 || got[0][1] != want || strings.Count(body, `aria-current="page"`) != 1 {

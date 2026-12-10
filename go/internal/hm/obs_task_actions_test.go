@@ -50,12 +50,12 @@ func TestTaskActionsAnswerAndVerifyInContext(t *testing.T) {
 	if !strings.Contains(body, "QUESTION-END") || strings.Index(body, "QUESTION-END") > strings.Index(body, `action="/act/answer"`) {
 		t.Fatal("full question must precede its answer form")
 	}
-	if f.Get("back") != target+"#decisions" || f.Get("id") != fmt.Sprint(id) {
+	if f.Get("back") != target+"&view=investigate#decisions" || f.Get("id") != fmt.Sprint(id) {
 		t.Fatalf("task form context: %v", f)
 	}
 	f.Set("answer", "Use the documented reading.")
 	w := c.post("/act/answer", f, sess)
-	if w.Code != 303 || w.Header().Get("Location") != target+"#decisions" {
+	if w.Code != 303 || w.Header().Get("Location") != target+"&view=investigate#decisions" {
 		t.Fatalf("answer lost task context: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	saved, _ := c.sq.Ask(id)
@@ -84,7 +84,7 @@ func TestTaskActionsApprovalPendingAndResolved(t *testing.T) {
 		t.Fatalf("unbound task approval: %v", f)
 	}
 	w := c.post("/act/approve", f, sess)
-	if w.Code != 303 || w.Header().Get("Location") != target+"#decisions" {
+	if w.Code != 303 || w.Header().Get("Location") != target+"&view=investigate#decisions" {
 		t.Fatalf("approval lost context: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	body := homeGet(c, target, formCookie(form)).Body.String()
@@ -110,7 +110,7 @@ func TestTaskActionsStaleApprovalAndConfirmKeepContext(t *testing.T) {
 			f := approvalForm(t, homeGet(c, target, formCookie(form)).Body.String())
 			if strings.HasPrefix(hold, "T3") {
 				first := c.post("/act/approve", f, sess)
-				if first.Code != 200 || !strings.Contains(first.Body.String(), `href="`+html.EscapeString(target+"#decisions")+`"`) {
+				if first.Code != 200 || !strings.Contains(first.Body.String(), `href="`+html.EscapeString(target+"&view=investigate#decisions")+`"`) {
 					t.Fatal("confirm lost task return")
 				}
 				f = approvalForm(t, first.Body.String())
@@ -124,11 +124,11 @@ func TestTaskActionsStaleApprovalAndConfirmKeepContext(t *testing.T) {
 			if a.Status != "open" {
 				t.Fatal("stale approval changed question")
 			}
-			if !strings.Contains(w.Body.String(), html.EscapeString(target+"#decisions")) {
+			if !strings.Contains(w.Body.String(), html.EscapeString(target+"&view=investigate#decisions")) {
 				t.Fatal("stale recovery lost task")
 			}
 			fresh := approvalForm(t, w.Body.String())
-			if next := c.post("/act/approve", fresh, sess); next.Code != 303 || next.Header().Get("Location") != target+"#decisions" {
+			if next := c.post("/act/approve", fresh, sess); next.Code != 303 || next.Header().Get("Location") != target+"&view=investigate#decisions" {
 				t.Fatalf("fresh confirmation failed: %d %q", next.Code, next.Header().Get("Location"))
 			}
 		})
@@ -242,7 +242,7 @@ func TestTaskActionsReleaseConfirmReturnsToTask(t *testing.T) {
 		t.Fatalf("release confirm: %d", w.Code)
 	}
 	f = confirmFields(t, w.Body.String(), "/act/answer")
-	if f.Get("back") != target+"#decisions" {
+	if f.Get("back") != target+"&view=investigate#decisions" {
 		t.Fatalf("release confirm lost context: %v", f)
 	}
 	a, _ := c.sq.Ask(id)
@@ -251,7 +251,7 @@ func TestTaskActionsReleaseConfirmReturnsToTask(t *testing.T) {
 	}
 	f.Set("words", "release build 41")
 	w = c.post("/act/answer", f, sess)
-	if w.Code != 303 || w.Header().Get("Location") != target+"#decisions" {
+	if w.Code != 303 || w.Header().Get("Location") != target+"&view=investigate#decisions" {
 		t.Fatalf("release return: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	a, _ = c.sq.Ask(id)
@@ -290,5 +290,69 @@ func TestTaskActionsConfirmKeepsQuestionRedacted(t *testing.T) {
 	w := c.post("/act/approve", f, sess)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "Acme Corp") || !strings.Contains(w.Body.String(), "[redacted]") {
 		t.Fatal("task confirmation revealed redacted question context")
+	}
+}
+
+// A decision lands back on the view it was taken from, with its flash: the
+// default Investigate view keeps its selected step, the history keeps history.
+func TestTaskActionsReturnToTheViewTheyCameFrom(t *testing.T) {
+	c := newConsoleRig(t)
+	taskActionEvents(t, c, "T-1")
+	sess, form := homeSignIn(c)
+	target := taskActionURL(c, "T-1")
+	answer := func(view, back string) string {
+		t.Helper()
+		if _, _, err := c.sq.AddAsk(Ask{Task: "T-1", Project: "www", Question: "Which reading for " + view + "?", AskedBy: "planner"}); err != nil {
+			t.Fatal(err)
+		}
+		page := homeGet(c, back, formCookie(form)).Body.String()
+		if view == "investigate" && (!strings.Contains(page, `class="investigation-layout"`) || strings.Index(page, `id="decisions"`) > strings.Index(page, `class="investigation-layout"`)) {
+			t.Fatal("an open decision must sit above the investigation, where the owner can act")
+		}
+		f := taskAnswerForm(t, page)
+		f.Set("answer", "Answered from "+view+".")
+		w := c.post("/act/answer", f, sess)
+		if w.Code != 303 || w.Header().Get("Location") != f.Get("back") {
+			t.Fatalf("%s: answer returned %d %q, form back %q", view, w.Code, w.Header().Get("Location"), f.Get("back"))
+		}
+		body := homeGet(c, strings.Split(w.Header().Get("Location"), "#")[0], append(w.Result().Cookies(), formCookie(form))...).Body.String()
+		if !strings.Contains(body, `<p class="flash ok" role="status">`) || !strings.Contains(body, "Answered from "+view+".") {
+			t.Fatalf("%s: no flash after the answer", view)
+		}
+		return w.Header().Get("Location")
+	}
+
+	inv := homeGet(c, target, formCookie(form)).Body.String()
+	if !strings.Contains(inv, `<section class="investigation" aria-label="Task investigation">`) || !strings.Contains(inv, `id="decisions"`) {
+		t.Fatal("the default task view must be Investigate with the decisions in it")
+	}
+	if strings.Index(inv, `id="decisions"`) < strings.Index(inv, `class="investigation-layout"`) {
+		t.Fatal("with nothing to decide, the decisions record sits below the investigation")
+	}
+	step := regexp.MustCompile(`step=([0-9a-f]{24})`).FindStringSubmatch(inv)
+	if step == nil {
+		t.Fatal("no recorded step to select")
+	}
+	got := answer("investigate", target+"&view=investigate&step="+step[1])
+	if want := target + "&step=" + step[1] + "&view=investigate#decisions"; got != want {
+		t.Fatalf("Investigate return %q, want %q", got, want)
+	}
+	if body := homeGet(c, strings.Split(got, "#")[0], formCookie(form)).Body.String(); !strings.Contains(body, `aria-current="true"`) || !strings.Contains(body, `class="investigation"`) {
+		t.Fatal("the return lost Investigate or its selected step")
+	}
+
+	got = answer("history", target+"&view=history")
+	if want := target + "&view=history#decisions"; got != want {
+		t.Fatalf("history return %q, want %q", got, want)
+	}
+
+	if _, _, err := c.sq.AddAsk(Ask{Task: "T-1", Project: "www", Question: "Tampered?", AskedBy: "planner"}); err != nil {
+		t.Fatal(err)
+	}
+	f := taskAnswerForm(t, homeGet(c, target, formCookie(form)).Body.String())
+	f.Set("back", target+"&view=elsewhere&step=../x")
+	f.Set("answer", "Answered.")
+	if w := c.post("/act/answer", f, sess); w.Header().Get("Location") != target+"&view=investigate#decisions" {
+		t.Fatalf("an unknown view or step must not pass through: %q", w.Header().Get("Location"))
 	}
 }

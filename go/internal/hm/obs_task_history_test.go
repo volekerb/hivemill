@@ -73,10 +73,10 @@ func TestTaskHistoryEntryPointsKeepRedaction(t *testing.T) {
 			t.Errorf("%s leaks owner term", path)
 		}
 	}
-	task := get("/task?k=box-a%2FT-4")
+	task := get("/task?k=box-a%2FT-4&view=history")
 	session := get("/session?s=s-task-1")
-	for _, body := range []string{task, session} {
-		checkShell(t, body, "Tasks")
+	for body, nav := range map[string]string{task: "Full history", session: "Tasks"} {
+		checkShell(t, body, nav)
 		if strings.Contains(strings.ToLower(body), "acme") || !strings.Contains(body, "[redacted]") {
 			t.Error("linked history no longer redacts owner terms")
 		}

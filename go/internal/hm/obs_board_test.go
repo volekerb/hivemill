@@ -293,7 +293,7 @@ func TestTaskPageShowsTheRunWithItsPromptText(t *testing.T) {
 	at := time.Now().UTC().Add(-80 * time.Minute).Format(time.RFC3339)
 	writeEvents(t, r.Log.Path,
 		ev(at, "prompt.sent", "T-4", "G-1", "www", "", "task", map[string]any{"kind": "first", "path": "prompts/T-4/001-first.txt"}))
-	body := pageBody(t, r, "/task?k=box-a%2FT-4")
+	body := pageBody(t, r, "/task?k=box-a%2FT-4&view=history")
 	for _, want := range []string{`<h3 id="phases-h">Phases</h3>`, `<h3 id="steps-h">Prompts &amp; actions</h3>`, `<th scope="row">Build</th>`, "First prompt to the task session",
 		`<summary>Show the prompt (24 characters)</summary><pre class="evidence-pre">Build the &lt;thing&gt; first.</pre>`} {
 		if !strings.Contains(body, want) {
