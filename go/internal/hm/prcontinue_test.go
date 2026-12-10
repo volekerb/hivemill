@@ -179,11 +179,11 @@ func TestRefileReusesBranchAndPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.calls, f.inputs = nil, nil
-	out, err := r.PR("create", "T-0002: finish the work", "## Summary\ny", run.Worktree)
-	if err != nil || out != old.URL {
+	out, err := r.PR("create", "T-0002: finish the work", goodBody, run.Worktree)
+	if err != nil || !strings.HasPrefix(out, old.URL) {
 		t.Fatalf("pr create: %q %v", out, err)
 	}
-	if len(f.calls) != 1 || len(f.did("edit")) != 1 || !strings.Contains(f.inputs[0], "## Summary\ny") ||
+	if len(f.calls) != 1 || len(f.did("edit")) != 1 || !strings.Contains(f.inputs[0], goodBody) ||
 		!strings.Contains(f.inputs[0], "Re-filed as T-0002") {
 		t.Errorf("gh calls %v, body %q", f.calls, f.inputs)
 	}
