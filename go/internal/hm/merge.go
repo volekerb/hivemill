@@ -796,7 +796,7 @@ func (r *Runner) holdLimits(run *Run, limits []Limit) {
 	if s, err := r.sq(); err == nil {
 		r.fileHeldAsk(s, run, truncate(why, 1500))
 	}
-	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), run.PRURL))
+	r.ownerAlert("hivemill-t3-held", fmt.Sprintf("%s is held for you: %s. PR %s", run.Task, truncate(why, 500), run.PRURL)) // a T3 hold is rare: the owner is told at once, whoever settles it
 }
 
 // HeldApproval is the owner's approval of a T3 hard-limit hold, as approveHeld accepted it: the hold it approved, the

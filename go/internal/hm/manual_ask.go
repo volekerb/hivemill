@@ -69,7 +69,7 @@ func (r *Runner) AskManual(task string) (int64, bool, error) {
 	q := fmt.Sprintf("%s %q has %d manual criteria no worker can prove, so it never auto-merges and you check them at merge:\n%s"+
 		"Answer `keep` to check them at merge, or `rewrite` to send the task back to draft so they become test:, cmd: or flow: proofs.",
 		t.ID, t.Title, len(cs), ManualList(cs))
-	id, created, err := s.AddAsk(Ask{Ref: ref, Project: t.Project, Goal: t.Goal, Task: t.ID, Question: q, AskedBy: r.actor()})
+	id, created, err := s.AddAsk(Ask{Ref: ref, Project: t.Project, Goal: t.Goal, Task: t.ID, Question: q, AskedBy: r.actor(), To: AskToPlanner}) // the planner keeps or rewrites a criterion; the boss may sign it off
 	if err == nil && created {
 		_ = r.Log.Emit("ask.added", nil, Event{Project: t.Project, Data: map[string]any{"id": id, "by": r.actor(), "task": t.ID, "goal": t.Goal}})
 	}

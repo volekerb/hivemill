@@ -105,7 +105,7 @@ func cmdHerdr(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] [--action 'HIVEMILL ARGS'] TEXT | ask list [--all] [N...] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
+	usage := "usage: hivemill ask add [--task T-1234|--goal G-001|--project ID] [--to owner|boss|planner] [--owner-item N] [--action 'HIVEMILL ARGS'] TEXT | ask list [--all] [N...] | ask answer N [--owner-words 'VERBATIM'] TEXT | ask withdraw N [WHY]"
 	s := sqliteOf(r, stderr)
 	if s == nil {
 		return 1
@@ -121,6 +121,8 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 		goal := fs.String("goal", "", "the goal the question is about")
 		project := fs.String("project", "", "the project the question is about")
 		action := fs.String("action", "", "the boss's proposal: the owner-only hivemill command the owner's plain approval runs")
+		to := fs.String("to", "", "who decides it: owner, boss or planner (default: the boss for the planner, the owner otherwise)")
+		item := fs.Int("owner-item", 0, "the item (1-5) of the owner list a question to the owner is about; the boss and the planner must name it")
 		if fs.Parse(args[1:]) != nil || fs.NArg() == 0 || (*task != "" && !taskRe.MatchString(*task)) || (*goal != "" && !goalRe.MatchString(*goal)) {
 			fmt.Fprintln(stderr, usage)
 			return 2
@@ -139,7 +141,7 @@ func cmdAsk(r *hm.Runner, args []string, stdout, stderr io.Writer) int {
 			}
 			stored = hm.EncodeAction(act)
 		}
-		id, err := r.AskAdd(hm.Ask{Task: strings.ToUpper(*task), Goal: strings.ToUpper(*goal), Project: *project, Question: strings.Join(fs.Args(), " "), Action: stored})
+		id, err := r.AskAdd(hm.Ask{Task: strings.ToUpper(*task), Goal: strings.ToUpper(*goal), Project: *project, Question: strings.Join(fs.Args(), " "), Action: stored, To: *to, OwnerItem: *item})
 		if err != nil {
 			return fail(stderr, err)
 		}

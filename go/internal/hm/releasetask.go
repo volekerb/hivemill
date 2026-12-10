@@ -320,7 +320,7 @@ func (r *Runner) releaseRecoveryAsk(t *Task, resolved bool) error {
 	if resolved {
 		return nil
 	}
-	id, added, err := s.AddAsk(Ask{Project: t.Project, Goal: t.Goal, Task: t.ID, AskedBy: "runner", Question: releaseRecoveryQuestion + t.ID + " still has processes, or their absence cannot be verified. Keep this release held. Inspect the release host and App Store Connect before stopping remaining processes or retrying. Log: " + r.ReleaseLog(t.ID)})
+	id, added, err := s.AddAsk(Ask{Project: t.Project, Goal: t.Goal, Task: t.ID, AskedBy: "runner", To: AskToOwner, OwnerItem: 3, Question: releaseRecoveryQuestion + t.ID + " still has processes, or their absence cannot be verified. Keep this release held. Inspect the release host and App Store Connect before stopping remaining processes or retrying. Log: " + r.ReleaseLog(t.ID)})
 	if err == nil && added {
 		err = r.Log.Emit("ask.added", nil, Event{TaskID: t.ID, Project: t.Project, Data: map[string]any{"id": id, "by": "runner", "task": t.ID}})
 	}
@@ -419,7 +419,7 @@ func (r *Runner) recordRelease(t *Task, res releaseResult) error {
 	if res.tail != "" {
 		q += fmt.Sprintf("\nLast %d lines:\n%s", releaseTailLines, res.tail)
 	}
-	askID, added, err := s.AddAsk(Ask{Project: t.Project, Goal: t.Goal, Task: t.ID, Question: q, AskedBy: "runner"})
+	askID, added, err := s.AddAsk(Ask{Project: t.Project, Goal: t.Goal, Task: t.ID, Question: q, AskedBy: "runner", To: AskToOwner, OwnerItem: 3}) // a public release
 	if err != nil {
 		return err
 	}

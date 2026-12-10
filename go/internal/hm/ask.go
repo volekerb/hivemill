@@ -39,12 +39,18 @@ func (r *Runner) AskAdd(a Ask) (int64, error) {
 	if a.Action != "" && !r.isBoss() {
 		return 0, fmt.Errorf("%w: --action is the boss's: it proposes an owner-only command the owner approves in plain words", ErrRefused)
 	}
+	if err := r.routeAsk(&a); err != nil {
+		return 0, err
+	}
 	id, _, err := s.AddAsk(a)
 	if err != nil {
 		return 0, err
 	}
 	// the task goes in data, not task_id: a question is not a run, and the scoreboard makes a row per task_id
-	data := map[string]any{"id": id, "by": a.AskedBy, "task": a.Task, "goal": a.Goal}
+	data := map[string]any{"id": id, "by": a.AskedBy, "task": a.Task, "goal": a.Goal, "to": a.To}
+	if a.OwnerItem != 0 {
+		data["owner_item"] = a.OwnerItem
+	}
 	if args := ActionArgs(a); args != nil {
 		data["action"] = truncate(ActionText(args), 300)
 	}
@@ -240,7 +246,13 @@ func AskLine(a Ask, now time.Time) string {
 	if at, err := time.Parse(time.RFC3339, a.Asked); err == nil {
 		age = now.Sub(at).Round(time.Minute).String()
 	}
-	line := fmt.Sprintf("#%d %s %s by %s, %s ago: %s", a.ID, a.Status, or(scope, "-"), a.AskedBy, age, a.Question)
+	to := ""
+	if a.ToWho() != AskToOwner {
+		to = " to " + a.ToWho()
+	} else if a.OwnerItem != 0 {
+		to = fmt.Sprintf(" to owner (list item %d)", a.OwnerItem)
+	}
+	line := fmt.Sprintf("#%d %s %s by %s%s, %s ago: %s", a.ID, a.Status, or(scope, "-"), a.AskedBy, to, age, a.Question)
 	if args := ActionArgs(a); args != nil {
 		line += "\n    proposes: " + ActionText(args)
 	}
@@ -283,6 +295,7 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
+	open = ownerAsks(open) // a question to the boss or the planner reaches the owner in the digest, not here
 	maxAge := time.Duration(cfgInt(r.Store, "ask_alert_h")) * time.Hour
 	var refs, lines []string
 	for _, a := range open {

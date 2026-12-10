@@ -465,7 +465,7 @@ func TestAskQueue(t *testing.T) {
 	addReady(t, s, 1)
 	now := time.Now()
 	s.Now = func() time.Time { return now.Add(-2 * time.Hour) }
-	id1, err := r.AskAdd(Ask{Task: "T-0001", Question: "Ship the dark mode toggle in this goal, or later?"})
+	id1, err := r.AskAdd(Ask{Task: "T-0001", Question: "Ship the dark mode toggle in this goal, or later?", To: AskToOwner, OwnerItem: 1})
 	if err != nil || id1 != 1 {
 		t.Fatalf("add: %d %v", id1, err)
 	}
@@ -476,7 +476,7 @@ func TestAskQueue(t *testing.T) {
 		t.Error("empty question accepted")
 	}
 	s.Now = time.Now
-	if _, err := r.AskAdd(Ask{Project: "www", Question: "fresh question"}); err != nil {
+	if _, err := r.AskAdd(Ask{Project: "www", Question: "fresh question", To: AskToOwner, OwnerItem: 1}); err != nil {
 		t.Fatal(err)
 	}
 	checks := r.OwnerChecks(now)

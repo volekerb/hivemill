@@ -276,7 +276,7 @@ func TestOwnerPlainAnswerWithoutApproval(t *testing.T) {
 func TestOwnerApprovalDirectWordsUnchanged(t *testing.T) {
 	// a question without an action is answered with the owner's words as before
 	c, db, say, _, _ := approvalFixture(t)
-	out := c.ok("ask", "add", "--task", "T-0001", "Which colour?")
+	out := c.ok("ask", "add", "--task", "T-0001", "--owner-item", "3", "Which colour?")
 	id := regexp.MustCompile(`#(\d+)`).FindStringSubmatch(out)[1]
 	say("blue please")
 	c.ok("ask", "answer", id, "--owner-words", "blue please", "blue")
