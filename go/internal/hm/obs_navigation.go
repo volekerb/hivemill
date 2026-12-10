@@ -75,9 +75,14 @@ func (p *obsPage) SectionNav() []obsNavItem {
 		}
 		items = append(items, item)
 	}
-	if p.Task != nil {
-		item := obsNavItem{Label: "Investigate", Href: p.InvestigateQ("")}
-		if p.Investigation != nil {
+	if p.NavGroup() == "Work" {
+		// Investigate is always one click from Work: a task's own view, or the
+		// task list in investigate mode where every row opens that view.
+		item := obsNavItem{Label: "Investigate", Href: p.Q("/tasks", "view", "investigate")}
+		if p.Task != nil {
+			item.Href = p.InvestigateQ("")
+		}
+		if p.Investigation != nil || p.InvestigateList() {
 			item.Current = "page"
 			for i := range items {
 				items[i].Current = ""
@@ -86,6 +91,17 @@ func (p *obsPage) SectionNav() []obsNavItem {
 		items = append(items, item)
 	}
 	return items
+}
+
+// InvestigateList is /tasks in investigate mode: each row links to the task's
+// investigate view.
+func (p *obsPage) InvestigateList() bool {
+	return p.path == "/tasks" && p.Sel.Get("view") == "investigate"
+}
+
+// InvestigateTaskQ is a task's investigate view, keeping the page's filters.
+func (p *obsPage) InvestigateTaskQ(key string) string {
+	return p.Q("/task", "k", key, "view", "investigate")
 }
 
 func (p *obsPage) ScopeLabel() string {
@@ -141,6 +157,9 @@ func (p *obsPage) scopeView() []string {
 	case "/tasks":
 		if p.path == "/tasks" {
 			keys = []string{"status", "sort", "dir"}
+			if p.InvestigateList() {
+				keys = append(keys, "view")
+			}
 		}
 	case "/goals":
 		if p.path == "/goals" {

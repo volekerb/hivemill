@@ -66,7 +66,7 @@ func TestObsQualityFixture(t *testing.T) {
 		t.Errorf("%d stat tiles, want 4", n)
 	}
 	// T-107 was sent back twice by the gate and twice by CI, and once by review: its row says so per source.
-	if !regexp.MustCompile(`T-107</a></td><td>demo-app</td><td class="num">2</td><td class="num">2</td><td class="num">0</td><td class="num">1</td>`).MatchString(body) {
+	if !regexp.MustCompile(`T-107</a><span class="trace-link"><a href="/task\?k=box-a%2FT-107&amp;view=investigate">Investigate</a></span></td><td>demo-app</td><td class="num">2</td><td class="num">2</td><td class="num">0</td><td class="num">1</td>`).MatchString(body) {
 		t.Errorf("T-107's counts per source are wrong:\n%s", body)
 	}
 	code, api := obsGet(t, h, "/api/obs/quality")
