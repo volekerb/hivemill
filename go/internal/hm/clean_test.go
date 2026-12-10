@@ -834,11 +834,11 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 			t.Fatal("want the open task's entry kept and the other expired")
 		}
 	})
-	t.Run("no second save of an unchanged worktree", func(t *testing.T) {
+	t.Run("an earlier save does not stop a new one", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanFix(t)
 		f.idle(t, "blocked", 10*24*time.Hour)
-		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0001.patch"), "saved after the last activity")
+		zzWrite(t, filepath.Join(f.r.atticDir(), "T-0001.patch"), "an earlier save")
 		at := staleNow.Add(-24 * time.Hour)
 		if err := os.Chtimes(filepath.Join(f.r.atticDir(), "T-0001.patch"), at, at); err != nil {
 			t.Fatal(err)
@@ -847,9 +847,19 @@ func TestCleanStaleAtticGuards(t *testing.T) {
 		if exists(f.wt) {
 			t.Fatal("stale worktree still there")
 		}
-		if got := f.attic(t); len(got) != 1 {
-			t.Fatalf("attic = %v, want no second save", got)
+		if got := f.attic(t); len(got) < 2 {
+			t.Fatalf("attic = %v, want a new save beside the earlier one", got)
 		}
+	})
+	t.Run("clean_attic_after_d off keeps unsaved work", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanFix(t)
+		if err := f.s.SetCfg("clean_attic_after_d", "off"); err != nil {
+			t.Fatal(err)
+		}
+		zzWrite(t, filepath.Join(f.wt, "notes.txt"), "not committed")
+		f.idle(t, "blocked", 10*24*time.Hour)
+		f.keptAt(t, "stale: task blocked idle 10 days (clean_stale_days 7), not saved: clean_attic_after_d is off")
 	})
 	t.Run("a fetch or an emptied directory is no activity", func(t *testing.T) {
 		t.Parallel()

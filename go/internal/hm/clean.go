@@ -455,6 +455,10 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 		return
 	}
 	item := CleanItem{Kind: cleanWorktrees, Path: wt, Bytes: size.Bytes}
+	if stale != "" && unsaved != "" && strings.TrimSpace(r.Store.Cfg("clean_attic_after_d")) == "off" {
+		keep(stale + ", not saved: clean_attic_after_d is off and " + unsaved)
+		return
+	}
 	switch {
 	case stale != "" && unsaved != "":
 		item.Kind, item.Reason = cleanAttic, stale+", saved to the attic first: "+unsaved
@@ -477,8 +481,7 @@ func (r *Runner) cleanWorktree(root *fsx.Root, wt, goal, id string, rep *CleanRe
 			}
 		}
 	}
-	// a stale worktree whose removal failed after its save is not saved again each clean: nothing changed since
-	if unsaved != "" && (stale == "" || !r.atticSavedSince(id, idle)) {
+	if unsaved != "" { // saved again on each try: a worktree whose removal failed may have changed since
 		if err := r.atticSave(wt, id, t.Base, linked); err != nil {
 			keep("attic: " + err.Error())
 			return
@@ -643,22 +646,6 @@ func idleDays(now, last time.Time) int {
 // atticName matches an attic entry and names its task.
 var atticName = regexp.MustCompile(`^(T-\d+)(?:-\d+)?\.(?:staged\.)?(?:patch|bundle)$`)
 
-// atticSavedSince says whether the attic holds an entry of task written after since.
-func (r *Runner) atticSavedSince(task string, since time.Time) bool {
-	ents, err := os.ReadDir(r.atticDir())
-	if err != nil {
-		return false
-	}
-	for _, e := range ents {
-		if m := atticName.FindStringSubmatch(e.Name()); m != nil && m[1] == task {
-			if fi, err := e.Info(); err == nil && fi.ModTime().After(since) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // atticOpen says whether the attic entry name belongs to a task that is still open and not failed: a stale worktree's
 // save is the only copy of its unpushed work until the task goes on or ends, so it does not expire.
 func (r *Runner) atticOpen(name string) bool {
@@ -696,6 +683,7 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
 		rep.Removed = append(rep.Removed, item)
 		return
 	}
+	trustKey, trustErr := cloneTrustPath(r.Env, wt)
 	makeWritable(wt)
 	ident, err := root.Identity(rel)
 	if err == nil {
@@ -706,6 +694,12 @@ func (r *Runner) removeLeftover(root *fsx.Root, wt string, rep *CleanReport) {
 		return
 	}
 	rep.Removed = append(rep.Removed, item)
+	if trustErr == nil {
+		trustErr = updateTrustJSON(filepath.Join(r.Env.UserHome, ".claude.json"), trustKey, false, os.Lstat)
+	}
+	if trustErr != nil && !errors.Is(trustErr, os.ErrNotExist) {
+		rep.Errors = append(rep.Errors, "remove clone trust: "+trustErr.Error())
+	}
 	_ = r.Store.SetMeta("kept:"+rel, "")
 }
 
