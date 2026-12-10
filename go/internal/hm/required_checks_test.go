@@ -504,3 +504,9 @@ func TestGateRequiredChecksUseBuildSlotWrapper(t *testing.T) {
 		t.Errorf("a failing inner command records its own nonzero exit: %+v", runs[1])
 	}
 }
+
+func TestBuildSlotWrapperConfigKeyIsSettable(t *testing.T) {
+	if _, ok := Defaults["build_slot_wrapper"]; !ok {
+		t.Fatal("build_slot_wrapper is not a known config key")
+	}
+}
