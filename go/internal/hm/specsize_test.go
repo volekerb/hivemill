@@ -53,7 +53,7 @@ func TestSizeProblems(t *testing.T) {
 		{"test and flow count as automatic", "1. a - test:TestA\n2. b - flow:login\n3. c - manual: look\n4. d - manual: look", defaults, "", ""},
 		{"external counts as manual", "1. a - cmd:true => exit 0\n2. b - manual: [external] review\n3. c - manual: look", defaults, "1 automatic", ""},
 	} {
-		probs := strings.Join(SizeProblems(c.acc, c.get), "\n")
+		probs := strings.Join(SizeProblems("spec", c.acc, c.get), "\n")
 		if c.want == "" && probs != "" {
 			t.Errorf("%s: refused: %s", c.name, probs)
 		}
@@ -64,7 +64,7 @@ func TestSizeProblems(t *testing.T) {
 			t.Errorf("%s: %q holds %q", c.name, probs, c.absent)
 		}
 	}
-	both := SizeProblems(specAcc(2, 5), defaults)
+	both := SizeProblems("spec", specAcc(2, 5), defaults)
 	if len(both) != 2 {
 		t.Errorf("7 criteria, 5 manual: %q, want both rules", both)
 	}
@@ -74,8 +74,8 @@ func TestSizeProblems(t *testing.T) {
 func TestSizeRulesKeepFiledTasksRunning(t *testing.T) {
 	r, s, _ := plannerRunner(t, "")
 	acc := specAcc(3, 6) // 9 criteria, 6 manual: fails both size rules
-	if len(SizeProblems(acc, s.Cfg)) != 2 {
-		t.Fatalf("fixture passes the size rules: %q", SizeProblems(acc, s.Cfg))
+	if len(SizeProblems("spec", acc, s.Cfg)) != 2 {
+		t.Fatalf("fixture passes the size rules: %q", SizeProblems("spec", acc, s.Cfg))
 	}
 	id, err := s.AddTask("G-001", "zz-test big task", "spec", acc, "todo", "[]", 1)
 	if err != nil {
@@ -111,5 +111,46 @@ func TestUpstreamAddRefusesOversizedTask(t *testing.T) {
 	task.Acceptance = specAcc(3, 3)
 	if id, err := r.UpstreamAdd(task); err != nil || id != "T-0042" {
 		t.Fatalf("at the limit: id %q, err %v", id, err)
+	}
+}
+
+// spec_max_files counts the comma-separated paths on the spec FILES: line (a directory is one); no FILES: line, no rule.
+func TestSpecMaxFiles(t *testing.T) {
+	cfg := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "spec_max_files" && v != "" {
+				return v
+			}
+			return Defaults[k]
+		}
+	}
+	seven := "WHY: x.\nBUILD: y.\nFILES: a.go, b.go, c.go, d.go, e.go, go/cmd/hivemill/, f.md.\nRules: none."
+	six := "FILES: a.go, b.go, c.go, d.go, e.go, f.md"
+	for _, c := range []struct {
+		name, spec, limit, want string
+	}{
+		{"seven refused at the default", seven, "", "task spec FILES: line lists 7 paths, over spec_max_files 6: split it into smaller tasks"},
+		{"seven refused at 6", seven, "6", "over spec_max_files 6"},
+		{"six at the limit", six, "6", ""},
+		{"off", seven, "off", ""},
+		{"0", seven, "0", ""},
+		{"lowered", six, "3", "lists 6 paths, over spec_max_files 3"},
+		{"not a number", seven, "many", "over spec_max_files 6"},
+		{"no FILES line", "WHY: x.\nBUILD: touch a.go, b.go, c.go, d.go, e.go, f.go, g.go, h.go.", "1", ""},
+		{"empty spec", "", "1", ""},
+	} {
+		probs := strings.Join(SizeProblems(c.spec, specAcc(2, 0), cfg(c.limit)), "\n")
+		if c.want == "" && probs != "" {
+			t.Errorf("%s: refused: %s", c.name, probs)
+		}
+		if c.want != "" && !strings.Contains(probs, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, probs, c.want)
+		}
+		if got := strings.Join(FileCountProblems(c.spec, cfg(c.limit)), "\n"); (got == "") != (c.want == "") {
+			t.Errorf("%s: FileCountProblems %q, SizeProblems %q", c.name, got, probs)
+		}
+	}
+	if Defaults["spec_max_files"] != "6" {
+		t.Errorf("spec_max_files default %q, want 6", Defaults["spec_max_files"])
 	}
 }

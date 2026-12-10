@@ -598,7 +598,7 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 		}
 		fmt.Fprintf(w, "  %d. %s: %s\n", c.ID, or(c.Kind, "-"), trunc(p, 100))
 	}
-	probs := append(hm.FilingProblems(acceptance), hm.SizeProblems(acceptance, cfg)...)
+	probs := append(hm.FilingProblems(acceptance), hm.SizeProblems(spec, acceptance, cfg)...)
 	probs = append(probs, hm.PinnedTextProblems(spec, acceptance, repo)...)
 	probs = append(probs, hm.RunnableTestProblems(acceptance, repo)...)
 	probs = append(probs, hm.ProofProgramProblems(acceptance, repo)...)
@@ -628,7 +628,7 @@ func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 				continue
 			}
 			checked++
-			probs := append(hm.FilingProblems(t.Acceptance), hm.SizeProblems(t.Acceptance, s.Cfg)...)
+			probs := append(hm.FilingProblems(t.Acceptance), hm.SizeProblems(t.Spec, t.Acceptance, s.Cfg)...)
 			probs = append(probs, hm.PinnedTextProblems(t.Spec, t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.RunnableTestProblems(t.Acceptance, t.RepoPath)...)
 			probs = append(probs, hm.ProofProgramProblems(t.Acceptance, t.RepoPath)...)
@@ -1129,6 +1129,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 				}
 				if specChanged {
 					probs = append(probs, hm.PinnedTextProblems(newSpec, newAcc, t.RepoPath)...)
+					probs = append(probs, hm.FileCountProblems(newSpec, r.Store.Cfg)...)
 				}
 			}
 			if len(probs) > 0 {
