@@ -442,6 +442,12 @@ func (r *Runner) Merge(run *Run) {
 			redResume = true
 		} else if run.HeldApproval != nil && len(others) < len(limits) {
 			ok, _, err := r.limitsApproved(run, in.Head, others)
+			if err != nil { // a passing failure keeps the owner's approval: the next pass checks it once more
+				if !strings.HasPrefix(prev, approvalWait) {
+					run.MergeHold = approvalWait + err.Error()
+					return
+				}
+			}
 			redResume = ok && err == nil
 		}
 	}
@@ -518,6 +524,13 @@ func (r *Runner) Merge(run *Run) {
 			_, failed := run.LocalCI.verdict(in.Head)
 			r.redCI(run, failed)
 			return
+		}
+		if redResume { // the round cap of redCI applies to a red that comes back
+			run.CIRounds++
+			if run.CIRounds > cfgInt(r.Store, "ci_rounds_max") {
+				r.fail(run, fmt.Sprintf("CI red %d times", run.CIRounds))
+				return
+			}
 		}
 		run.History = append(run.History, fmt.Sprintf("round %d: %s", run.Round, d.Why))
 		r.resume(run, d.Why+". Fix it (`git fetch origin && git merge origin/"+run.Base+"` for a conflict), "+pushAndStop+".")
@@ -711,7 +724,7 @@ func localGateWhy(c *LocalCI, head string) string {
 	}
 	why := fmt.Sprintf("%s%d", localGateLimitPrefix, c.RC)
 	if m := failTestRe.FindStringSubmatch(c.Tail); m != nil {
-		why += ": " + m[1]
+		why += ": " + truncate(m[1], 80)
 	}
 	return why
 }
@@ -1216,7 +1229,7 @@ func (r *Runner) reaskDrifted(s *SQLite, run *Run, head string, drifted []Ask, w
 		}
 		retired = true
 		reason := why
-		if a.ApprovedHead != head {
+		if reason == "" && a.ApprovedHead != head {
 			reason = "the approval was given for another judged head"
 		} else if reason == "" {
 			reason = "the approval no longer stands for this hold"
