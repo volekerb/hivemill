@@ -2,9 +2,16 @@ package hm
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"factory/go/internal/shlex"
 )
 
 func init() {
@@ -25,6 +32,7 @@ func SizeProblems(spec, acceptance string, cfg func(string) string) []string {
 		probs = append(probs, fmt.Sprintf("task has %d criteria, over spec_max_criteria %d: split it into smaller tasks", len(crit), limit))
 	}
 	probs = append(probs, FileCountProblems(spec, cfg)...)
+	probs = append(probs, specProofProblems(crit, liveProofEnv)...)
 	if strings.TrimSpace(cfg("spec_manual_rule")) != "off" {
 		manual, auto := 0, 0
 		for _, c := range crit {
@@ -111,4 +119,91 @@ func specLimit(v, key string) int {
 		n, _ = strconv.Atoi(Defaults[key])
 	}
 	return n
+}
+
+// proofEnv is what a proof's first program is looked up in: lookPath is the PATH search and repoHas tells whether a
+// relative path exists in the project repo at its default branch (nil = unknown here, so such a path is not checked).
+// Tests inject both; SizeProblems uses the live host PATH. It has no project repo (the caller of task add and lint
+// checks relative paths in ProofProgramProblems with the repo), so repoHas is nil there and such a path is not checked.
+type proofEnv struct {
+	lookPath func(string) error
+	repoHas  func(path string) bool
+}
+
+var liveProofEnv = proofEnv{lookPath: func(n string) error { _, err := exec.LookPath(n); return err }}
+
+// proseProofRe is a proof that starts as a sentence: a capitalised word, then a lower-case English word.
+var proseProofRe = regexp.MustCompile(`^[A-Z][a-z]+\s+[a-z]+\b`)
+
+// specProofProblems is the proof-program rule of the spec gate, a filing rule like the size rules (dispatch and retry
+// never apply it, so a task filed before it still runs): the first program word of each cmd: and test: proof, after
+// leading NAME=value assignments, must be a shell builtin or keyword, a program on PATH, a path that exists in the
+// project repo or a ~/ path that exists. A proof that starts as prose is refused. A one-word test: proof is a test
+// name or file, not a command, and is left to the test rules.
+func specProofProblems(crit []Criterion, env proofEnv) []string {
+	var probs []string
+	for _, c := range crit {
+		if (c.Kind != "cmd" && c.Kind != "test") || c.Proof == "" {
+			continue
+		}
+		w, ok := firstProofWord(c.Proof)
+		if !ok || slices.Contains(shellWords, w) || proofWordResolves(w, env) {
+			continue
+		}
+		if c.Kind == "test" && len(strings.Fields(c.Proof)) == 1 {
+			continue // a bare test name or file, not a command
+		}
+		if proseProofRe.MatchString(c.Proof) {
+			probs = append(probs, fmt.Sprintf("criterion %d: %s: proof starts as prose: write the exact command", c.ID, c.Kind))
+		} else if c.Kind == "test" && len(strings.Fields(c.Proof)) == 2 && assignRe.MatchString(strings.Fields(c.Proof)[0]) {
+			continue // NAME=value TestName
+		} else {
+			probs = append(probs, fmt.Sprintf("criterion %d: %s: program %q is no shell builtin, program on PATH or existing path: "+
+				"write the exact command", c.ID, c.Kind, truncate(w, 60)))
+		}
+	}
+	return probs
+}
+
+// firstProofWord is the first program word of a proof, past leading NAME=value assignments, `!`, `{` and subshell
+// openers; ok is false when only the shell can tell (PATH=, $(...), arithmetic, a redirect) or there is none.
+func firstProofWord(proof string) (string, bool) {
+	words, err := shlex.Script(proof)
+	if err != nil {
+		words = strings.Fields(proof)
+	}
+	for _, w := range words {
+		switch {
+		case w == "!" || w == "{" || w != "" && strings.Trim(w, "();&|") == "":
+		case assignRe.MatchString(w):
+			if strings.ContainsAny(w, "`$") || strings.HasPrefix(w, "PATH=") || strings.HasPrefix(w, "PATH+=") {
+				return "", false
+			}
+		case strings.HasPrefix(w, "((") || strings.ContainsAny(w, "<>"):
+			return "", false
+		default:
+			return w, true
+		}
+	}
+	return "", false
+}
+
+func proofWordResolves(w string, env proofEnv) bool {
+	switch {
+	case strings.ContainsAny(w, "$`()<>"):
+		return true // only the shell can tell
+	case strings.HasPrefix(w, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return true
+		}
+		_, err = os.Stat(filepath.Join(home, w[2:]))
+		return err == nil
+	case filepath.IsAbs(w):
+		_, err := os.Stat(w)
+		return err == nil
+	case strings.Contains(w, "/"):
+		return env.repoHas == nil || env.repoHas(strings.TrimPrefix(w, "./"))
+	}
+	return env.lookPath(w) == nil
 }

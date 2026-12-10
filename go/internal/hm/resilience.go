@@ -263,7 +263,14 @@ func sdNotify(state string) {
 // Daemon runs the pass loop in-process until ctx ends (SIGTERM): one pass every pass_interval_s, a heartbeat and a
 // watchdog ping after each pass. Only one daemon runs per factory home: its flock on this machine and its daemon lock
 // (daemonlock.go) across machines.
-func (r *Runner) Daemon(ctx context.Context) error {
+func (r *Runner) Daemon(ctx context.Context) (err error) {
+	restartTo := ""
+	// registered first, so it runs last: the daemon lock and the clean goroutine are released before the exec
+	defer func() {
+		if restartTo != "" && err == nil {
+			err = r.execInstalled("daemon", restartTo)
+		}
+	}()
 	if r.runningStable() {
 		return fmt.Errorf("%w: run the daemon with the edge binary; stable requires run --project ID", ErrRefused)
 	}
@@ -351,6 +358,16 @@ func (r *Runner) Daemon(ctx context.Context) error {
 		}
 		r.StandbyPass(bin, time.Now())
 		sdNotify("WATCHDOG=1")
+		// a new build was installed: once no gate, judge, merge or clean is in flight, stop like a clean stop and re-exec
+		if to := r.newBuild(); to != "" && ctx.Err() == nil { // a stop in progress takes the normal path
+			if why := r.restartBusy(); why != "" {
+				r.printf("restart on build %s waits: %s\n", short(to), why)
+			} else {
+				sdNotify("STOPPING=1")
+				restartTo = to
+				return nil
+			}
+		}
 		select {
 		case <-ctx.Done():
 			sdNotify("STOPPING=1")

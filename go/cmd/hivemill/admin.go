@@ -611,6 +611,17 @@ func lintReport(w io.Writer, cfg func(string) string, id, spec, acceptance, repo
 	return probs
 }
 
+// askManual files the owner question about the task's manual criteria; the task is filed already, so a failure warns.
+func askManual(r *hm.Runner, id string, stdout, stderr io.Writer) {
+	q, created, err := r.AskManual(id)
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "hivemill: %s: cannot ask the owner about its manual criteria: %v\n", id, err)
+	case created:
+		fmt.Fprintf(stdout, "%s: asked the owner (#%d) to keep or rewrite its manual criteria\n", id, q)
+	}
+}
+
 // lintAll lists the todo and draft tasks that fail the spec gate, one line per problem; exit 1 when there is one.
 func lintAll(r *hm.Runner, stdout, stderr io.Writer) int {
 	s := sqliteOf(r, stderr)
@@ -779,6 +790,10 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		if len(lintReport(stdout, r.Store.Cfg, t.ID, t.Spec, t.Acceptance, t.RepoPath)) > 0 {
 			return 1
 		}
+		if m := hm.ManualCriteria(t.Acceptance); len(m) > 0 { // a warning: the owner is asked at filing, keep or rewrite
+			fmt.Fprintf(stderr, "%s: warning: %d manual criteria no worker can prove (no T3 auto-merge; the owner checks them at merge):\n%s",
+				t.ID, len(m), hm.ManualList(m))
+		}
 		return 0
 	}
 	s := sqliteOf(r, stderr)
@@ -911,6 +926,7 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprint(stdout, strings.Replace(lint.String(), "new task", id, 1))
 		fmt.Fprintf(stdout, "%s %s in %s\n", id, status, strings.ToUpper(*goal))
+		askManual(r, id, stdout, stderr)
 		if *from != "" {
 			logUpstreamFiled(r, s, id, strings.ToUpper(*goal), *from, stderr)
 		}
@@ -1184,6 +1200,9 @@ func cmdTask(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			}
 		}
 		fmt.Fprintf(stdout, "%s updated (%s), status %s\n", id, strings.Join(sortedKeys(set), ", "), newStatus)
+		if accChanged || stChanged {
+			askManual(r, id, stdout, stderr)
+		}
 		repoint(r, stderr)
 	case "cancel":
 		id, ok := idArg()

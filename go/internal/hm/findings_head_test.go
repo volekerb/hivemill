@@ -1,6 +1,8 @@
 package hm
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,10 +268,86 @@ func TestTaskPromptMergesBeforeReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, s := range map[string]string{"assets/task.md": string(asset), "roles/hivemill/task.md": string(role)} {
-		merge := strings.Index(s, "\n4. Commit with your noreply identity. Run `git fetch origin && git merge origin/main`")
+		merge := strings.Index(s, "\n4. Commit with your noreply identity. Run `git fetch origin`, then `git merge origin/main`")
 		review := strings.Index(s, "\n5. Run `/code-review`")
 		if merge < 0 || review < merge || strings.Count(s, "git merge origin/main") != 1 {
 			t.Errorf("%s: merge of main is not step 4, before /code-review", name)
 		}
+	}
+}
+
+// reviewCheck runs the gate in round 2 of the run over findings.json written for head, after a round-1 gate whose
+// /code-review ran on prior, and returns the review check's note and whether it failed.
+func (p *reviewRepo) reviewCheck(head, prior string) (string, bool) {
+	p.t.Helper()
+	run := &Run{Task: "T-0001", Project: "www", Repo: "zz-test/www", Base: "main", Worktree: p.dir, Branch: "task", Round: 2}
+	dir := p.r.logDir(&Run{Task: run.Task, Round: 1})
+	_ = os.MkdirAll(dir, 0o700)
+	b, _ := json.Marshal(GateRecord{Head: prior, Checks: map[string]string{"review": "/code-review ran in this round"}})
+	if err := os.WriteFile(filepath.Join(dir, "gate.json"), b, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(p.dir, ".hivemill"), 0o755)
+	doc := []byte(`{"head": "` + head + `", "findings": []}`)
+	if err := os.WriteFile(filepath.Join(p.dir, ".hivemill", "findings.json"), doc, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	rec := p.r.Gate(run)
+	for _, x := range rec.Problems {
+		if strings.HasPrefix(x, "review:") {
+			return rec.Checks["review"], true
+		}
+	}
+	return rec.Checks["review"], false
+}
+
+func TestGateReviewCarriedSameHead(t *testing.T) {
+	p := newReviewRepo(t)
+	note, failed := p.reviewCheck(p.reviewed, p.reviewed)
+	if failed || note != fmt.Sprintf("review carried from %.12s: no code change since", p.reviewed) {
+		t.Errorf("only the PR body changed: %v %q", failed, note)
+	}
+	// no earlier review of that head, or one that did not pass: nothing to carry
+	if _, failed := p.reviewCheck(p.reviewed, strings.Repeat("a", 40)); !failed {
+		t.Error("no earlier review of the head: carried")
+	}
+	dir := p.r.logDir(&Run{Task: "T-0001", Round: 1})
+	b, _ := json.Marshal(GateRecord{Head: p.reviewed, Checks: map[string]string{"review": "/code-review ran in this round"},
+		Problems: []string{"findings: finding 1: issue is empty"}})
+	_ = os.WriteFile(filepath.Join(dir, "gate.json"), b, 0o600)
+	run := &Run{Task: "T-0001", Round: 2}
+	if p.r.reviewedBefore(run, p.reviewed) {
+		t.Error("earlier gate with invalid findings: carried")
+	}
+}
+
+func TestGateReviewCarriedBaseMerge(t *testing.T) {
+	p := newReviewRepo(t)
+	p.moveBase("other.txt", "base\n")
+	p.merge("origin/main")
+	note, failed := p.reviewCheck(p.reviewed, p.reviewed)
+	if failed || !strings.HasPrefix(note, "review carried from ") {
+		t.Errorf("only a clean merge of main: %v %q", failed, note)
+	}
+}
+
+func TestGateReviewNewCommitBlocks(t *testing.T) {
+	p := newReviewRepo(t)
+	p.commit("own.txt", "own\n")
+	if note, failed := p.reviewCheck(p.reviewed, p.reviewed); !failed {
+		t.Errorf("own commit after the review: carried %q", note)
+	}
+	head := p.git("rev-parse", "HEAD")
+	if note, failed := p.reviewCheck(head, p.reviewed); !failed {
+		t.Errorf("findings for the unreviewed head: carried %q", note)
+	}
+}
+
+func TestGateReviewConflictMergeBlocks(t *testing.T) {
+	p := newReviewRepo(t)
+	p.moveBase("shared.txt", "base\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	p.git("merge", "-q", "--no-ff", "--no-edit", "-X", "ours", "origin/main")
+	if note, failed := p.reviewCheck(p.reviewed, p.reviewed); !failed {
+		t.Errorf("resolved conflict: carried %q", note)
 	}
 }

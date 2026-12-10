@@ -72,6 +72,8 @@ type ciJob struct {
 	Prefer string `json:",omitempty"`
 	// Avoid: shared machines that lost this job; it is not placed on them again
 	Avoid []string `json:",omitempty"`
+	// InfraFrom: the machine where gate_cmd first exited 75 at this head; this job is its one retry on another machine
+	InfraFrom string `json:",omitempty"`
 }
 
 const (
@@ -1091,10 +1093,17 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 		refused, _ := r.guardText(args, r.replaceHomes(text))
 		private = refused != 0
 	}
+	infra := ""
+	if rc == 75 {
+		if infra = r.retryGateInfra(run, j); infra == "" {
+			return "", fmt.Errorf("%w queued since %s (%s on %s, retried on %s)", errLocalCIRunning, j.Queued.Format(time.RFC3339),
+				gateInfraFailure, j.InfraFrom, ciMachineLabel(j.Machine))
+		}
+	}
 	run.LocalCI = &LocalCI{Head: j.Head, Cmd: j.Cmd, LimitS: int64(j.LimitS), RC: rc, Tail: r.commentTail(text), Private: private, TimedOut: j.secondTimeout(rc)}
 	switch rc {
 	case 75:
-		run.LocalCI.Blocked = "gate infrastructure failure"
+		run.LocalCI.Blocked = infra
 	case 76:
 		run.LocalCI.Blocked = baselineFails
 		if !private { // a withheld log names no test either: the hold reason reaches alerts and the board
@@ -1126,6 +1135,44 @@ func (r *Runner) adoptCIJob(run *Run, j *ciJob, rc int, logdir string) (string, 
 		}
 	}
 	return strings.ReplaceAll(ScrubSecrets(note), j.Checkout, "<checkout>"), nil
+}
+
+// gateInfraFailure begins LocalCI.Blocked for gate_cmd's exit 75: the gate's own infrastructure failed, not the head.
+const gateInfraFailure = "gate infrastructure failure"
+
+func ciMachineLabel(machine string) string { return or(machine, localMachine) }
+
+// retryGateInfra handles gate_cmd's exit 75. The first one at a head re-queues the same job once on another machine
+// that holds the run's code and returns "". Otherwise it returns the hold reason, naming each attempt. The only other
+// machine is this one, for a job that ran on a clone-mode machine (from the run's mirror): a shared-home run's code is
+// in one place, so its job has nowhere else to go.
+func (r *Runner) retryGateInfra(run *Run, j *ciJob) string {
+	from := ciMachineLabel(j.Machine)
+	if j.InfraFrom != "" {
+		return fmt.Sprintf("%s (exit 75 on %s, then on %s)", gateInfraFailure, j.InfraFrom, from)
+	}
+	none := fmt.Sprintf("%s (exit 75 on %s; no other machine can run the gate)", gateInfraFailure, from)
+	if j.Machine == "" || j.Main != "" || !run.cloned() {
+		return none
+	}
+	if st, err := os.Stat(run.Mirror); err != nil || !st.IsDir() {
+		return none
+	}
+	was := *j
+	r.removeCICheckout(j) // the failed attempt's files on its machine
+	j.Machine, j.RemoteHome, j.Clone, j.Checkout, j.RDir = "", "", run.Mirror, "", ""
+	j.Started, j.PID, j.StartLost, j.Reason, j.Seen, j.InfraFrom = time.Time{}, 0, false, "", "", from
+	r.scrubJobLog(j)
+	r.jobPlace(j, nil).git(j.Clone, "fetch", "-q", "origin", run.Branch)
+	if err := r.saveCIJob(j); err != nil {
+		r.printf("%s: %v\n", j.Task, err)
+		*j = was
+		return none
+	}
+	to := ciMachineLabel(j.Machine)
+	r.printf("%s: %s on %s at head %.12s; retrying once on %s\n", j.Task, gateInfraFailure, from, j.Head, to)
+	_ = r.Log.Emit("ci_gate.infra_retry", nil, Event{Data: map[string]any{"task": j.Task, "head": j.Head, "from": from, "to": to}})
+	return ""
 }
 
 const ciWaiter = "localci-wait-"
@@ -1247,7 +1294,9 @@ func (r *Runner) adoptFinished(j *ciJob) {
 		return
 	}
 	if _, err := r.adoptCIJob(run, j, rc, filepath.Dir(j.Dir)); err != nil {
-		r.printf("%s: %v\n", j.Task, err)
+		if !errors.Is(err, errLocalCIRunning) { // an infrastructure retry is queued, not a failure
+			r.printf("%s: %v\n", j.Task, err)
+		}
 		return
 	}
 	r.noteLocalCI(run)
