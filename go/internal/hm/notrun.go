@@ -314,7 +314,7 @@ func (r *Runner) notRunWhy(run *Run, rec *GateRecord, pr *PR, summary string) st
 		return "" // without the criteria a manual: one cannot be told apart: no hold on a guess
 	}
 	crit := Criteria(t.Acceptance)
-	check, quote := notRunAdmissionSkip(crit, func(check, quote string) bool { return r.gateReran(run, rec, check, quote) }, body, summary)
+	check, quote := notRunAdmissionSkip(crit, func(check, quote string) bool { return r.gateReran(run, rec, crit, check, quote) }, body, summary)
 	if check == "" {
 		return ""
 	}
@@ -351,8 +351,10 @@ var otherSubjectRe = regexp.MustCompile(`\b(?:suite|smoke|e2e|lint|step|integrat
 
 // gateReran: the admission is about criterion N, and the gate record of the same head has a passing rerun of N and, when
 // the admitting line names the required commands, a passing run of each of them. The worker's "I did not run it, the
-// gate does" is then true and settled: the gate ran it.
-func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool {
+// gate does" is then true and settled: the gate ran it. A command in backticks may be a required check or the proof of
+// a criterion the gate reran green on that head: a proof the session guard denies to the coder (`hivemill proofs
+// touched ...`, T-2479) is run by the gate, and the coder quoting it is no other check.
+func (r *Runner) gateReran(run *Run, rec *GateRecord, crit []Criterion, check, quote string) bool {
 	id, ok := strings.CutPrefix(check, "criterion ")
 	if !ok || rec == nil || rec.Head == "" {
 		return false
@@ -377,13 +379,19 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool 
 	if err != nil {
 		return false
 	}
-	// a command in backticks that is no required check is something the gate did not run: fail closed
+	// a command in backticks that is neither a required check nor a proof the gate reran green is something the gate did
+	// not run: fail closed. A green proof is masked out of the words read below: `swift test ...` names no other test.
+	rest := quote
 	for _, span := range codeSpanRe.FindAllString(quote, -1) {
-		if !slices.Contains(checks, strings.Trim(span, "`")) {
+		cmd := strings.TrimSpace(strings.Trim(span, "`"))
+		switch {
+		case greenProof(crit, rec, cmd):
+			rest = strings.Replace(rest, span, "x", 1)
+		case !slices.Contains(checks, cmd):
 			return false
 		}
 	}
-	low := strings.ToLower(quote)
+	low := strings.ToLower(rest)
 	// another thing the line names in plain words (a suite, a step, a lint) is not something the gate record covers
 	if otherSubjectRe.MatchString(low) {
 		return false
@@ -401,6 +409,21 @@ func (r *Runner) gateReran(run *Run, rec *GateRecord, check, quote string) bool 
 		}
 	}
 	return true
+}
+
+// greenProof: cmd is the proof of a cmd: or test: criterion whose rerun in the gate record passed.
+func greenProof(crit []Criterion, rec *GateRecord, cmd string) bool {
+	for _, c := range crit {
+		if (c.Kind != "cmd" && c.Kind != "test") || cmd == "" || strings.TrimSpace(c.Proof) != cmd {
+			continue
+		}
+		for _, x := range rec.Reruns {
+			if x.ID == c.ID && x.OK != nil && *x.OK {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // judgeMergeStillHolds: a not-run hold keeps a judge MERGE verdict whose head is the run's head, or a main-merge-only

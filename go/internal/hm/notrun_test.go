@@ -3,10 +3,14 @@ package hm
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"factory/go/internal/guard"
 )
 
 // notRunFixture is a working run with findings written and an open PR whose body is body.
@@ -427,15 +431,95 @@ func TestGateRerunMatchRules(t *testing.T) {
 		{"criterion 3", "I didn't run criterion 3", false},
 		{"criterion 1", "I didn't run criterion 1 or `make build`", true},
 	} {
-		if got := r.gateReran(run, rec, c.check, c.quote); got != c.want {
+		if got := r.gateReran(run, rec, nil, c.check, c.quote); got != c.want {
 			t.Errorf("%q: %v, want %v", c.quote, got, c.want)
 		}
 	}
-	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the e2e smoke test") {
+	if r.gateReran(run, rec, nil, "criterion 1", "I didn't run criterion 1 or the e2e smoke test") {
 		t.Error("an unrelated named check must not be settled by a criterion rerun")
 	}
 	rec.Required[0].OK = &fail
-	if r.gateReran(run, rec, "criterion 1", "I didn't run criterion 1 or the required builds") {
+	if r.gateReran(run, rec, nil, "criterion 1", "I didn't run criterion 1 or the required builds") {
 		t.Error("a failed required build must not settle an admission that names it")
+	}
+}
+
+// guardedProof is an iOS project task's criterion 1: a proof the session guard denies to the coder.
+const guardedProof = "hivemill proofs touched --base origin/main --ios-dir apps/ios --xcode-project App.xcodeproj --xcode-scheme App"
+
+// guardedNote is T-0070's admission about it (ask #165), word for word.
+const guardedNote = "- `" + guardedProof + "`: not run here (the session guard denies it); exit 0 on the previous head df5334bb, " +
+	"which differs only by a main merge. The factory re-runs it."
+
+// guardedGate is a not-run fixture whose criterion 1 is guardedProof and 2 a swift test: proof, with the coder's guard
+// checked and the gate's proofs rerun on the head by a shell that exits rc.
+func guardedGate(t *testing.T, rc int) (*Runner, *SQLite, *Run, *GateRecord) {
+	t.Helper()
+	// the coder may not run it, and this change does not let it
+	t.Setenv("FACTORY_ROLE", "task")
+	if err := guard.Check(guardedProof, t.TempDir(), "coder", false); err == nil {
+		t.Fatalf("the session guard lets the coder run %q", guardedProof)
+	}
+	r, s, run := notRunFixture(t, "## Summary\nAll criteria ran.\n")
+	if _, err := s.db.Exec(`UPDATE tasks SET acceptance=? WHERE id='T-0001'`,
+		"1. cmd: "+guardedProof+" => exit 0\n2. cmd: swift test --filter X => exit 0"); err != nil {
+		t.Fatal(err)
+	}
+	// the gate's shell: it records each proof it is given and answers rc
+	var ran []string
+	r.Tools.Sh = func(_ string, _ time.Duration, _ []string, argv ...string) (int, string) {
+		ran = append(ran, argv[len(argv)-1])
+		return rc, fmt.Sprintf("exit %d\n", rc)
+	}
+	task, err := s.Task("T-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crit := Criteria(task.Acceptance)
+	if len(crit) != 2 || crit[0].Proof != guardedProof {
+		t.Fatalf("criteria %+v", crit)
+	}
+	rec := &GateRecord{Head: strings.Repeat("a", 40), Checks: map[string]string{}, Reruns: r.RerunProofs(run, crit, t.TempDir())}
+	if len(ran) != 2 || ran[0] != guardedProof {
+		t.Fatalf("the gate ran %q, want the guarded proof first", ran)
+	}
+	return r, s, run, rec
+}
+
+// A proof the session guard denies to the coder is run by the gate on the head, and the coder's not-run note about it
+// holds nothing once that run passed (T-2479, an iOS project task, ask #165).
+func TestGuardDeniedProofRunByGate(t *testing.T) {
+	r, _, run, rec := guardedGate(t, 0)
+	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || !*x.OK {
+		t.Fatalf("the gate did not run the guarded proof green: %+v", x)
+	}
+	if r.holdNotRun(run, rec, "s-1", guardedNote) {
+		t.Fatalf("held on a guarded proof the gate ran green: %q", run.MergeHold)
+	}
+	if len(rec.Problems) != 0 || run.State == Held {
+		t.Errorf("problems %v, state %s", rec.Problems, run.State)
+	}
+	// a green test: proof quoted beside it is no other test
+	if r.holdNotRun(run, rec, "s-1", "Criteria 1 and 2 (`"+guardedProof+"`, `swift test --filter X`): not run here, the guard denies them.") {
+		t.Fatalf("held on two proofs the gate ran green: %q", run.MergeHold)
+	}
+	// a command in backticks that is no criterion proof and no required check is still not settled
+	if !r.holdNotRun(run, rec, "s-1", "Criterion 1: not run here, nor `make e2e`; the guard denies them.") {
+		t.Fatal("an unrelated command was settled by the guarded proof's rerun")
+	}
+}
+
+// A guard-denied proof that fails when the gate runs it still holds the run.
+func TestGuardDeniedProofFailingStillBlocks(t *testing.T) {
+	r, s, run, rec := guardedGate(t, 1)
+	if x := rec.Reruns[0]; x.ID != 1 || x.OK == nil || *x.OK {
+		t.Fatalf("the gate's run of the failing guarded proof: %+v", x)
+	}
+	if !r.holdNotRun(run, rec, "s-1", guardedNote) {
+		t.Fatal("a guarded proof the gate saw fail did not hold the run")
+	}
+	got, _ := s.Run("T-0001")
+	if got.State != Held || !strings.HasPrefix(got.MergeHold, "required check not run: criterion 1") {
+		t.Fatalf("run %s hold %q", got.State, got.MergeHold)
 	}
 }
