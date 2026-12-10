@@ -140,9 +140,35 @@ commit with `--ref`, and your fork with `--repo`.
    absent disposable account, home and mailbox. Existing accounts are refused.
 2. The tool creates its account and private results file, stages its native
    executable, and installs dependencies through the native installer.
-3. Complete isolated Claude login (`/login`, then `/exit`) and GitHub login.
+3. Complete the isolated Claude login, then the GitHub login. The tool prints
+   this list before the first login and each step label as it begins. Prompt,
+   then answer:
+   1. Claude theme: Choose the text style that looks best with your terminal →
+      any theme, then Enter
+   2. Claude login: Select login method → choose your account type, open the
+      link and paste the code back (if Claude starts without asking, type
+      /login)
+   3. Claude security notes: Security notes → press Enter to continue
+   4. Claude folder trust: Do you trust the files in this folder? → yes, trust
+      this folder (the disposable account's home)
+   5. Leave Claude: /exit → type /exit after login succeeds
+   6. GitHub host: Where do you use GitHub? → GitHub.com
+   7. GitHub protocol: What is your preferred protocol for Git operations on
+      this host? → HTTPS
+   8. GitHub Git credentials: Authenticate Git with your GitHub credentials? →
+      yes
+   9. GitHub authentication: How would you like to authenticate GitHub CLI? →
+      Login with a web browser
+   10. GitHub device code: First copy your one-time code → open
+       https://github.com/login/device and enter the one-time device code
+   11. GitHub browser: Press Enter to open → press Enter; if no browser opens,
+       open https://github.com/login/device on any device yourself
+   12. Login deadline: each login must finish within --login-timeout (default
+       900 seconds) → on timeout the trial stops, reports FAIL and cleans up the
+       disposable account
+
    Interactive login output is not recorded. `--gh-token-file PATH` supplies the
-   GitHub token on stdin; `-` requests hidden terminal input.
+   GitHub token on stdin and skips steps 6-11; `-` requests hidden terminal input.
 4. The installer clones/builds the requested ref. Startup checks require live
    owned processes, a planner terminal, daemon health, `/`, `/flow` and native
    `/api/obs/now` data. Installed planner-hook probes check allowed and denied input.

@@ -16,7 +16,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [hivemill-machines.md](hivemill-machines.md), [machines.md](machines.md), [machine-sync.md](machine-sync.md), [mac-mini-deploy.md](mac-mini-deploy.md): more than one machine.
 - [judge-ci-gate.md](judge-ci-gate.md) and [local-gate.md](local-gate.md): CI results, local gates, the main gate and the ssh gate.
 - [daily-usage-cap.md](daily-usage-cap.md), [standby.md](standby.md), [state-load.md](state-load.md): limits, standby and state.
-- [run-repair.md](run-repair.md), [clean-remote-branch.md](clean-remote-branch.md): recovery and cleanup.
+- [run-repair.md](run-repair.md), [clean-remote-branch.md](clean-remote-branch.md): recovery, cleanup and the `hivemill branches audit` report.
 - [public-text-guard.md](public-text-guard.md), [scrub-scan.md](scrub-scan.md): keeping private text out of public repositories.
 
 ## Contribute
@@ -62,6 +62,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [pipelines/web-sample-run.md](pipelines/web-sample-run.md): a sample pipeline run.
 - [analysis/flow-2026-12-07.md](analysis/flow-2026-12-07.md): partial historical flow study; model-priced estimates and measurement gaps.
 - [analysis/flow-2026-12-08.md](analysis/flow-2026-12-08.md): day 2 flow study of the last 24h, compared with day 1; model-priced estimates.
+- [analysis/g091-prompts.md](analysis/g091-prompts.md): G-091 prompt and spec review: what the task, judge and planner texts do to cause extra rounds, rereads and long sessions.
 - [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
 - [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
 - [research/transitions-dev.md](research/transitions-dev.md): whether to adopt transitions.dev for UI transitions, with verdicts for the owner.
