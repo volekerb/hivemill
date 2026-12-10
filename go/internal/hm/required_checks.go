@@ -305,9 +305,16 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 		records = run.LastGate.Required
 	}
 	problems := requiredProblems(checks, records, head)
-	if len(problems) > 0 && r.runForBaseOnlyHead(run, checks, head) {
-		records = run.LastGate.Required
-		problems = requiredProblems(checks, records, head)
+	if len(problems) > 0 {
+		ran, wait := r.runForBaseOnlyHead(run, checks, head)
+		if wait != "" {
+			run.MergeHold = wait
+			return true
+		}
+		if ran {
+			records = run.LastGate.Required
+			problems = requiredProblems(checks, records, head)
+		}
 	}
 	if len(problems) == 0 {
 		return false
@@ -335,27 +342,50 @@ func (r *Runner) blockMissingRequiredChecks(run *Run, head string) bool {
 // of the base branch with the same own diff (mainMergeOnly). The runner runs every required check on head in the run's
 // clone and adds the records to the run's gate record; the caller then merges under the approval or holds with the
 // failing check named. A head whose own diff changed, or one nothing shows to be a base-only merge, is left alone: the
-// old rule (no merge under the old approval) stays. It reports whether it ran the checks.
-func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) bool {
+// old rule (no merge under the old approval) stays. It reports whether it ran the checks; a wait is the hold of a
+// compare that failed in passing (git), which is tried once more on the next pass before the old rule applies.
+func (r *Runner) runForBaseOnlyHead(run *Run, checks []string, head string) (ran bool, wait string) {
 	approved := run.TierApproved
 	if ha := run.HeldApproval; ha != nil {
 		approved = ha.Head
 	}
 	if approved == "" || approved == head || run.LastGate == nil || run.Worktree == "" {
-		return false
+		return false, ""
 	}
-	if ok, err := r.mainMergeOnly(run, approved, head); err != nil || !ok {
-		return false
+	const compareWait = "cannot compare the head with the approved one for its required checks: "
+	prev := run.MergeHold
+	ok, err := r.mainMergeOnly(run, approved, head)
+	if err != nil {
+		r.printf("%s: %s%v\n", run.Task, compareWait, err)
+		if !strings.HasPrefix(prev, compareWait) {
+			return false, compareWait + err.Error()
+		}
+		return false, ""
 	}
+	if !ok {
+		return false, ""
+	}
+	// the checks run on the head: a clone that is not at it keeps the old rule instead of recording a wait nothing resolves
 	at := r.at(run)
+	if rc, got, _ := at.git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || strings.TrimSpace(got) != head {
+		return false, ""
+	}
 	rc, dirty, _ := at.git(run.Worktree, "status", "--porcelain", "--untracked-files=no")
+	if rc != 0 {
+		return false, ""
+	}
 	logdir := filepath.Join(r.Env.StateDir(), "runs", run.Task)
 	_ = os.MkdirAll(logdir, 0o700)
 	deadline := time.Now().Add(time.Duration(len(checks)) * proofTimeout)
-	ran := r.runRequiredChecks(at, run, checks, head, logdir, deadline, rc == 0 && dirty == "", run.LastGate.Required)
-	run.LastGate.Required = append(run.LastGate.Required, ran...)
-	_ = r.Log.Emit("required.ran_on_refresh", run, Event{Data: map[string]any{"head": head, "approved_head": approved, "checks": len(checks)}})
-	return true
+	var results []map[string]any
+	for _, x := range r.runRequiredChecks(at, run, checks, head, logdir, deadline, dirty == "", run.LastGate.Required) {
+		if x.OK != nil { // an unfinished check is no record
+			run.LastGate.Required = append(run.LastGate.Required, x)
+		}
+		results = append(results, map[string]any{"cmd": x.Cmd, "ok": x.OK != nil && *x.OK, "rc": x.RC})
+	}
+	_ = r.Log.Emit("required.ran_on_refresh", run, Event{Data: map[string]any{"head": head, "approved_head": approved, "checks": results}})
+	return true, ""
 }
 
 // requiredSection is the judge packet's list of the required checks and the factory's run of each on the head.
