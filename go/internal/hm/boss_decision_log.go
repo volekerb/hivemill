@@ -67,8 +67,8 @@ func (r *Runner) BossDecisions(since time.Time) ([]BossDecision, error) {
 	return out, nil
 }
 
-// eventsSince reads the parseable events of the log at path from its end back to the first line written before since
-// (lines are appended in time order): a window that doubles from 1 MiB until it starts before since or holds the file.
+// eventsSince reads the parseable events of the log at path from its end back to a line stamped an hour before since:
+// a window that doubles from 1 MiB until it starts there or holds the file.
 func eventsSince(path string, since time.Time) ([]Event, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -101,7 +101,8 @@ func eventsSince(path string, since time.Time) ([]Event, error) {
 		var first Event
 		line, _, _ := bytes.Cut(buf, []byte{'\n'})
 		if json.Unmarshal(line, &first) == nil {
-			if at, err := time.Parse(time.RFC3339, first.TS); err == nil && at.Before(since) {
+			// an hour of margin: writers stamp a line before they take the log's lock, so lines are only nearly in order
+			if at, err := time.Parse(time.RFC3339, first.TS); err == nil && at.Before(since.Add(-time.Hour)) {
 				break
 			}
 		}
