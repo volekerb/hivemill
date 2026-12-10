@@ -71,6 +71,8 @@ var (
 		`\brequired\s+checks?\b|\bacceptance\s+(?:checks?|tests?)\b`)
 	// passRe shows a check passing: inside <details> evidence a "skipped" in the same clause is not an admission.
 	passRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bexit(?:ed)?\s+(?:code\s+)?0\b|✅`)
+	// okRe is a pass the criterion's own text states before a skipped word.
+	okRe = regexp.MustCompile(`(?i)\bpass(?:ed|es)?\b|\bok\b|\bexit(?:ed)?\s+(?:code\s+)?0\b`)
 	// negatedRe ends a prefix that negates a pass word ("could not pass", "never green").
 	negatedRe = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno)\s+(?:\w+\s+)?$`)
 	fenceRe   = regexp.MustCompile("^\\s*(?:```|~~~)")
@@ -171,11 +173,25 @@ func admitsNotRun(prose string, inDetails bool) bool {
 		case m[4] >= 0 && (subCountRe.MatchString(prose[:m[0]]) || subCountAfterRe.MatchString(prose[m[1]:])) &&
 			passes(expectRe.ReplaceAllString(prose, " ")):
 			continue // "criterion 3: 12 passed, 1 skipped"
+		case m[4] >= 0 && passedBefore(prose[:m[0]]):
+			continue // "2. TestX: pass (red CI commit skipped; ...)": the skip describes the tested behaviour
 		case m[4] >= 0 && inDetails && !otherCritRe.MatchString(prose[m[1]:]) &&
 			passes(expectRe.ReplaceAllString(prose[m[1]:], " ")):
 			continue // passing evidence after the skip: "3. cmd: ... => 0: skipped the cache warm-up, passed"
 		}
 		return true
+	}
+	return false
+}
+
+// passedBefore: the clause states a pass (pass, passed, ok, exit 0) before the matched word, with no other criterion
+// named after it ("criterion 3 passed, criterion 4 skipped" still admits).
+func passedBefore(before string) bool {
+	before = expectRe.ReplaceAllString(before, " ")
+	for _, m := range okRe.FindAllStringIndex(before, -1) {
+		if !negatedRe.MatchString(before[:m[0]]) && !zeroRe.MatchString(before[:m[0]]) && !otherCritRe.MatchString(before[m[1]:]) {
+			return true
+		}
 	}
 	return false
 }
