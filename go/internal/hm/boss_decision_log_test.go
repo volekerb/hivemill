@@ -2,6 +2,7 @@ package hm
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,8 +62,8 @@ func TestDigestListsBossDecisions(t *testing.T) {
 	}
 	md := d.Markdown(time.Now())
 	for _, want := range []string{"## Boss decisions (2)",
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner stops its run (`hivemill run stop T-0101`), then cancels the task, closing its PR (`hivemill task cancel T-0101`), or reserves it",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse (a task budget only rises): the owner stops its run (`hivemill run stop T-0102`), then cancels the task, closing its PR (`hivemill task cancel T-0102`), or reserves it (`hivemill task update T-0102 --reserve 'WHY'`)"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse before it merges: `hivemill run stop T-0101`, then `hivemill task cancel T-0101` (closes its PR) or `hivemill task update T-0101 --reserve 'WHY'`",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse before it merges (a budget only rises): `hivemill run stop T-0102`, then `hivemill task cancel T-0102` (closes its PR) or `hivemill task update T-0102 --reserve 'WHY'`"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("digest lacks %q:\n%s", want, md)
 		}
@@ -81,8 +82,8 @@ func TestBriefListsBossDecisions(t *testing.T) {
 	writeBossDecisions(t, r, now.Add(-2*time.Hour))
 	got := strings.Join(r.Brief(now), "\n")
 	for _, want := range []string{
-		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse: the owner stops its run",
-		"boss budget T-0102 $12.50: zz-test big refactor; to reverse (a task budget only rises): the owner stops its run"} {
+		"boss gate retry T-0101 at abcdef1: zz-test runner flake; to reverse before it merges: `hivemill run stop T-0101`",
+		"boss budget T-0102 $12.50: zz-test big refactor; to reverse before it merges (a budget only rises): `hivemill run stop T-0102`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief lacks %q:\n%s", want, got)
 		}
@@ -144,5 +145,21 @@ func TestBossDecisionsReadTheLogTail(t *testing.T) {
 	}
 	if all, _ := r.BossDecisions(time.Time{}); len(all) != 3 || all[0].Task != "T-0190" {
 		t.Fatalf("decisions since the start: %+v", all)
+	}
+}
+
+func TestBossDecisionsWindowOlderNeedsManyOldLines(t *testing.T) {
+	now := time.Now()
+	line := func(at time.Time) string {
+		return fmt.Sprintf(`{"ts":%q,"event":"task.dispatched","task":"T-0300"}`, at.UTC().Format(time.RFC3339)) + "\n"
+	}
+	cutoff := now.Add(-25 * time.Hour)
+	skewed := line(now.Add(-72*time.Hour)) + line(now.Add(-time.Hour)) + line(now.Add(-time.Hour))
+	if windowOlder([]byte(skewed), cutoff) {
+		t.Fatal("one old line among recent ones ended the scan")
+	}
+	old := strings.Repeat(line(now.Add(-72*time.Hour)), 40) + line(now.Add(-time.Hour))
+	if !windowOlder([]byte(old), cutoff) {
+		t.Fatal("32 old lines did not end the scan")
 	}
 }

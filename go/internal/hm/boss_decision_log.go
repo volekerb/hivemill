@@ -37,7 +37,7 @@ func bossDecisionOf(e Event) (BossDecision, bool) {
 		return BossDecision{}, false
 	}
 	reason, _ := e.Data["reason"].(string)
-	d := BossDecision{Task: e.TaskID, Reason: oneLine(reason, 200), At: at}
+	d := BossDecision{Task: e.TaskID, Reason: oneLine(reason, 120), At: at}
 	switch e.Event {
 	case "ci_gate.boss_retry":
 		d.Kind = bossKindGateRetry
@@ -98,13 +98,8 @@ func eventsSince(path string, since time.Time) ([]Event, error) {
 		} else {
 			continue
 		}
-		var first Event
-		line, _, _ := bytes.Cut(buf, []byte{'\n'})
-		if json.Unmarshal(line, &first) == nil {
-			// an hour of margin: writers stamp a line before they take the log's lock, so lines are only nearly in order
-			if at, err := time.Parse(time.RFC3339, first.TS); err == nil && at.Before(since.Add(-time.Hour)) {
-				break
-			}
+		if windowOlder(buf, since.Add(-time.Hour)) {
+			break
 		}
 	}
 	var out []Event
@@ -117,11 +112,31 @@ func eventsSince(path string, since time.Time) ([]Event, error) {
 	return out, nil
 }
 
-// bossReverse is how the owner undoes a boss decision on task: a stopped run alone restarts on the next pass, and a
-// cancel or a reservation is refused while a run works, so the run is stopped, then the task cancelled or reserved.
+// windowOlder says whether the window buf starts far enough back: its first lines, up to 32, are all stamped before
+// cutoff. One line is not enough: writers stamp a line before they take the log's lock, and machines' clocks differ.
+func windowOlder(buf []byte, cutoff time.Time) bool {
+	seen := 0
+	for n := 0; n < 32 && len(buf) > 0; n++ {
+		var line []byte
+		line, buf, _ = bytes.Cut(buf, []byte{'\n'})
+		var e Event
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, e.TS)
+		if err != nil || !at.Before(cutoff) {
+			return false
+		}
+		seen++
+	}
+	return seen > 0
+}
+
+// bossReverse is how the owner undoes a boss decision on task before it merges: a stopped run alone restarts on the
+// next pass, and a cancel or a reservation is refused while a run works, so the run is stopped first.
 func bossReverse(task string) string {
-	return fmt.Sprintf("the owner stops its run (`hivemill run stop %[1]s`), then cancels the task, closing its PR "+
-		"(`hivemill task cancel %[1]s`), or reserves it (`hivemill task update %[1]s --reserve 'WHY'`)", task)
+	return fmt.Sprintf("`hivemill run stop %[1]s`, then `hivemill task cancel %[1]s` (closes its PR) or "+
+		"`hivemill task update %[1]s --reserve 'WHY'`", task)
 }
 
 // Line is the decision in one line, with how the owner reverses it.
@@ -129,9 +144,9 @@ func (d BossDecision) Line() string {
 	at := d.At.Format("2006-01-02 15:04") // the event's own clock, as the other digest lines show it
 	switch d.Kind {
 	case bossKindGateRetry:
-		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse: %s", at, d.Task, d.Head, d.Reason, bossReverse(d.Task))
+		return fmt.Sprintf("%s boss gate retry %s at %.7s: %s; to reverse before it merges: %s", at, d.Task, d.Head, d.Reason, bossReverse(d.Task))
 	default:
-		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse (a task budget only rises): %s", at, d.Task, d.USD, d.Reason,
+		return fmt.Sprintf("%s boss budget %s $%.2f: %s; to reverse before it merges (a budget only rises): %s", at, d.Task, d.USD, d.Reason,
 			bossReverse(d.Task))
 	}
 }
