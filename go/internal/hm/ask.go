@@ -394,7 +394,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk", "hivemill-tmp":
+		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp":
 			next := "hivemill ask list"
 			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
@@ -412,7 +412,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-tmp"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {

@@ -683,3 +683,33 @@ func TestHealthCleanStaleAlert(t *testing.T) {
 		}
 	}
 }
+
+func TestRaiseOwnerAlertsCleanStale(t *testing.T) {
+	t.Parallel()
+	r, s := testRunner(t, "")
+	if _, err := s.db.Exec(`CREATE TABLE owner_alert_feed (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, kind TEXT NOT NULL,
+		ref TEXT, since TEXT NOT NULL, link TEXT, first_seen TEXT NOT NULL, closed TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCfg("clean_every_min", "60"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCfg("session_machines", "zz-old"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	open := func() (n int) {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM owner_alert_feed WHERE kind='hivemill-clean' AND closed IS NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	r.recordCleanRun("zz-old", now.Add(-4*time.Hour), errors.New("hc: down"))
+	if sent, err := r.RaiseOwnerAlerts(now, r.OwnerChecks(now)); err != nil || !slices.Contains(sent, "hivemill-clean") || open() != 1 {
+		t.Fatalf("sent %v (%v), open rows %d", sent, err, open())
+	}
+	r.recordCleanRun("zz-old", now, nil) // the clean succeeded again
+	if _, err := r.RaiseOwnerAlerts(now, r.OwnerChecks(now)); err != nil || open() != 0 {
+		t.Errorf("row not closed: %v, open rows %d", err, open())
+	}
+}
