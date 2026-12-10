@@ -483,6 +483,7 @@ var bossReservedCfg = map[string]bool{
 	"t3_auto_merge": true, "auto_revert": true, "alert_cmd": true, "model": true, "risk_model": true, "planner_model": true,
 	"risk_model_tier": true, "boss_model": true, "boss_effort": true, "boss_quote_ttl_s": true, "boss_budget_max_usd": true,
 	"boss_wake": true, "build_slot_wrapper": true,
+	"budget_auto_week_usd": true, "budget_auto_extend_pct": true, "budget_auto_ceiling_usd": true, // the automatic extension (budget_extend.go)
 }
 
 // BossConfigReserved reports whether setting key needs the owner's words when the boss sets it: the usage halt, the
