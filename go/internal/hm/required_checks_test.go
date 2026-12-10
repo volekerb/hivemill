@@ -510,3 +510,13 @@ func TestBuildSlotWrapperConfigKeyIsSettable(t *testing.T) {
 		t.Fatal("build_slot_wrapper is not a known config key")
 	}
 }
+
+// build_slot_wrapper names a command every required check runs through, so only the owner sets it.
+func TestBuildSlotWrapperIsOwnerReserved(t *testing.T) {
+	if !BossConfigReserved("build_slot_wrapper") {
+		t.Fatal("the boss without owner words must be refused build_slot_wrapper")
+	}
+	if !consoleReserved("build_slot_wrapper") || !consoleSecret("build_slot_wrapper") {
+		t.Fatal("the console must refuse build_slot_wrapper and never show its value")
+	}
+}
