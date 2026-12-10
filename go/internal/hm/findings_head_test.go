@@ -268,7 +268,7 @@ func TestTaskPromptMergesBeforeReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, s := range map[string]string{"assets/task.md": string(asset), "roles/hivemill/task.md": string(role)} {
-		merge := strings.Index(s, "\n4. Commit with your noreply identity. Run `git fetch origin && git merge origin/main`")
+		merge := strings.Index(s, "\n4. Commit with your noreply identity. Run `git fetch origin`, then `git merge origin/main`")
 		review := strings.Index(s, "\n5. Run `/code-review`")
 		if merge < 0 || review < merge || strings.Count(s, "git merge origin/main") != 1 {
 			t.Errorf("%s: merge of main is not step 4, before /code-review", name)
