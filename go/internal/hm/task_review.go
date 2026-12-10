@@ -111,25 +111,16 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 	if rc, out, _ := r.Tools.Git(run.Worktree, "rev-parse", "HEAD"); rc != 0 || !strings.EqualFold(strings.TrimSpace(out), head) {
 		return "", fmt.Errorf("%w: %s: the PR moved while it was fetched: its head is no longer %s", ErrRefused, id, head)
 	}
-	artifacts := filepath.Join(run.Worktree, ".hivemill")
-	if _, err := os.Lstat(artifacts); err == nil {
-		parent := filepath.Join(r.Env.StateDir(), "runs", id)
-		if err := os.MkdirAll(parent, 0o700); err != nil {
-			return "", err
-		}
-		archive, err := os.MkdirTemp(parent, "review-artifacts-")
-		if err != nil {
-			return "", err
-		}
-		if err := os.Rename(artifacts, filepath.Join(archive, ".hivemill")); err != nil {
-			return "", err
-		}
-	} else if !os.IsNotExist(err) {
+	restore, err := r.archiveReviewArtifacts(run.Worktree, id)
+	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(artifacts, 0o755); err != nil {
-		return "", err
-	}
+	refused := true
+	defer func() {
+		if refused {
+			restore()
+		}
+	}()
 	run.Risky, run.RiskWhy = r.CoderRisk(t, nil)
 	if run.Model, run.Effort, err = r.ModelFor(run.Risky); err != nil {
 		return "", err
@@ -143,6 +134,7 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 		return "", fmt.Errorf("%w: %s: the gate finds %d problems on %s: %s", ErrRefused, id, len(rec.Problems), head,
 			strings.Join(rec.Problems, "; "))
 	}
+	refused = false
 	run.LastGate, run.Head, run.Tier = rec, rec.Head, rec.Tier
 	run.State, run.Gated = Gated, nowISO()
 	if err := r.Store.PutRun(run); err != nil {
@@ -153,4 +145,84 @@ func (r *Runner) TaskReview(id, head string) (string, error) {
 		"at": time.Now().UTC().Format(time.RFC3339)}})
 	return fmt.Sprintf("%s: review of %s started: gate %d problems; CI and the judge run on the next pass (no worker session, retries unchanged)\n",
 		id, run.Head, len(rec.Problems)), nil
+}
+
+// archiveReviewArtifacts moves the untracked and ignored entries of the worktree's .hivemill directory into the state
+// dir, so the gate sees a fresh one. Tracked files stay in place: moving them would show as a deletion. The returned
+// func puts the worktree back as it was found: archived entries return, files the gate wrote are dropped and tracked
+// files are restored from HEAD.
+func (r *Runner) archiveReviewArtifacts(worktree, id string) (func(), error) {
+	root := filepath.Join(worktree, ".hivemill")
+	noop := func() {}
+	if _, err := os.Lstat(root); err != nil {
+		if !os.IsNotExist(err) {
+			return noop, err
+		}
+		return noop, os.MkdirAll(root, 0o755)
+	}
+	tracked := map[string]bool{}
+	rc, out, _ := r.Tools.Git(worktree, "ls-files", "-z", "--", ".hivemill")
+	if rc == 0 {
+		for _, f := range strings.Split(out, "\x00") {
+			if f != "" {
+				tracked[filepath.FromSlash(f)] = true
+			}
+		}
+	}
+	parent := filepath.Join(r.Env.StateDir(), "runs", id)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return noop, err
+	}
+	archive, err := os.MkdirTemp(parent, "review-artifacts-")
+	if err != nil {
+		return noop, err
+	}
+	dest := filepath.Join(archive, ".hivemill")
+	// untracked lists the entries to move: everything outside the tracked paths and their parent directories.
+	untracked := func() []string {
+		var out []string
+		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || path == root {
+				return nil
+			}
+			rel, _ := filepath.Rel(worktree, path)
+			if tracked[rel] {
+				return nil
+			}
+			if d.IsDir() {
+				for t := range tracked {
+					if strings.HasPrefix(t, rel+string(filepath.Separator)) {
+						return nil // holds a tracked file: descend
+					}
+				}
+			}
+			out = append(out, rel)
+			return filepath.SkipDir
+		})
+		return out
+	}
+	move := func(from, to string) error {
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		return os.Rename(from, to)
+	}
+	moved := untracked()
+	for _, rel := range moved {
+		if err := move(filepath.Join(worktree, rel), filepath.Join(dest, strings.TrimPrefix(rel, ".hivemill"+string(filepath.Separator)))); err != nil {
+			return noop, err
+		}
+	}
+	restore := func() {
+		for _, rel := range untracked() {
+			_ = os.RemoveAll(filepath.Join(worktree, rel))
+		}
+		if len(tracked) > 0 {
+			r.Tools.Git(worktree, "checkout", "-q", "HEAD", "--", ".hivemill")
+		}
+		for _, rel := range moved {
+			_ = move(filepath.Join(dest, strings.TrimPrefix(rel, ".hivemill"+string(filepath.Separator))), filepath.Join(worktree, rel))
+		}
+	}
+	return restore, os.MkdirAll(root, 0o755)
 }
