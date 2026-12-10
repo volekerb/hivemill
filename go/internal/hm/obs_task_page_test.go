@@ -117,7 +117,7 @@ func TestTaskPageLayout(t *testing.T) {
 		ev(at(119), "session.started", "T-5", "G-1", "www", "s-task-5", "task", nil),
 		ev(at(50), "task.dispatched", "T-5", "G-1", "www", "", "", nil),
 		ev(at(10), "gate.blocked", "T-5", "G-1", "www", "s-task-5", "task", map[string]any{"problems": []any{long}}))
-	body := pageBody(t, r, "/task?k=box-a%2FT-5")
+	body := pageBody(t, r, "/task?k=box-a%2FT-5&view=history")
 	for _, want := range []string{
 		`<section class="task investigation-head" aria-label="Task">`, `<h2>T-5 · Queue drains in order</h2>`,
 		`<dl class="facts-grid">`,
@@ -184,7 +184,7 @@ func TestTaskPageLayout(t *testing.T) {
 		t.Error("the project page lacks its goals card")
 	}
 	// a task with a PR has it as the one button; a held task says why
-	held := pageBody(t, r, "/task?k=box-a%2FT-4")
+	held := pageBody(t, r, "/task?k=box-a%2FT-4&view=history")
 	for _, want := range []string{`<a class="btn" href="https://github.com/zz-test/www/pull/7" rel="noreferrer">Open PR 7</a>`,
 		`<b class="warn">Held for you for 32m.</b> <span class="more">Tier T3 is above T2; the owner merges.</span>`,
 		`<span class="muted">No title recorded</span>`} {
@@ -206,7 +206,7 @@ func TestTaskPageOfAnotherMachinesTask(t *testing.T) {
 		evs = append(evs, e)
 	}
 	writeEvents(t, filepath.Join(r.Env.ObsDir(), "box-b", "events.jsonl"), evs...)
-	body := pageBody(t, r, "/task?k=box-b%2FT-7")
+	body := pageBody(t, r, "/task?k=box-b%2FT-7&view=history")
 	for _, want := range []string{
 		`<h2>T-7 · <span class="muted">No title on this machine</span></h2>`,
 		`This task is from the log of box-b. Its title and the texts of its prompts stay on that machine.`,
@@ -222,7 +222,7 @@ func TestTaskPageOfAnotherMachinesTask(t *testing.T) {
 	}
 	// a task with no step of the trace still has a page
 	writeEvents(t, r.Log.Path, ev(at, "run.note", "T-8", "G-1", "www", "", "", nil))
-	empty := pageBody(t, r, "/task?k=box-a%2FT-8")
+	empty := pageBody(t, r, "/task?k=box-a%2FT-8&view=history")
 	if !strings.Contains(empty, "<b>No step is recorded yet.</b>") || strings.Contains(empty, `id="phases"`) || !strings.Contains(empty, "No session has started for this task.") {
 		t.Errorf("a task with no step says so:\n%s", fmt.Sprint(len(empty)))
 	}

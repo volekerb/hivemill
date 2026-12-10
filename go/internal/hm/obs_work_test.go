@@ -72,7 +72,7 @@ func TestTasksPageGroupsByStateAndLinksTheTrace(t *testing.T) {
 		`href="/task?k=box-a%2FT-4"`, "tier T3 is above T2; the owner merges", "a question waits for you", "<code>T-9</code>",
 		`aria-sort="ascending"><a href="/tasks?dir=desc&amp;sort=id">ID`, `role="region" aria-label="tasks"`,
 		`<label for="tk-q">Search</label>`, `<label for="tk-goal">Goal</label>`,
-		`href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a> · <a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`,
+		`href="/task?k=box-a%2FT-4&amp;view=history#steps">Prompts &amp; actions</a> · <a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`,
 		`<a href="/tasks?view=investigate">Investigate</a>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/tasks lacks %q:\n%s", want, body)
@@ -94,7 +94,7 @@ func TestTasksInvestigateModeLinksEveryRow(t *testing.T) {
 	}
 	checkShell(t, body, "Investigate")
 	for _, want := range []string{`<h1>Investigate</h1>`, "Pick a task to investigate its run",
-		`<a href="/task?k=box-a%2FT-4&amp;view=investigate">T-4</a>`, `href="/task?k=box-a%2FT-4#steps">Prompts &amp; actions</a>`,
+		`<a href="/task?k=box-a%2FT-4&amp;view=investigate">T-4</a>`, `href="/task?k=box-a%2FT-4&amp;view=history#steps">Prompts &amp; actions</a>`,
 		`href="/tasks?sort=id&amp;status=failed&amp;view=investigate"`, `<input type="hidden" name="view" value="investigate">`,
 		`aria-sort="ascending"><a href="/tasks?dir=desc&amp;sort=id&amp;view=investigate">ID`, "<code>T-9</code>"} {
 		if !strings.Contains(body, want) {
@@ -236,6 +236,31 @@ func TestGoalPageAnswersStateBlockersAndTasks(t *testing.T) {
 		`<a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a>`, `<a href="/tasks?view=investigate">Investigate</a>`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/goal lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+// G-092: the Tasks table area and the goal page's bare sections are cards, and a run that blocks a goal links to its
+// Investigate view.
+func TestWorkPagesUseCardsAndBlockersLinkInvestigate(t *testing.T) {
+	t.Parallel()
+	r, now := workRunner(t)
+	_, body, _ := workGet(t, r, "/tasks", now)
+	if !strings.Contains(body, `<section class="card" id="task-list" aria-labelledby="task-list-h"><h2 id="task-list-h">Tasks <span class="n">`) {
+		t.Error("/tasks: the table area is a card with a head")
+	}
+	_, body, _ = workGet(t, r, "/tasks?view=investigate", now)
+	if !strings.Contains(body, `<h2 id="task-list-h">Runs to investigate <span class="n">`) {
+		t.Error("/tasks?view=investigate: the card head names the mode")
+	}
+	_, body, _ = workGet(t, r, "/goal?g=G-1", now)
+	for _, want := range []string{
+		`<section class="card" aria-labelledby="goal-intent"><h2 id="goal-intent">Intent</h2>`,
+		`<section class="card" aria-labelledby="goal-place"><h2 id="goal-place">Machines and teams</h2>`,
+		`tier T3 is above T2; the owner merges<span class="trace-link"><a href="/task?k=box-a%2FT-4&amp;view=investigate">Investigate</a></span></td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/goal lacks %q", want)
 		}
 	}
 }
