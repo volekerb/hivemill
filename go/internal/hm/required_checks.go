@@ -43,8 +43,19 @@ var (
 
 // requiredSh runs a check under timeout(1) where it exists, so a check cut at its limit ends on a clone-mode worker
 // too, not only its ssh client. A check's own exit 255 becomes 254, so it is never taken for a lost ssh connection.
-const requiredSh = `if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" bash -o pipefail -c "$2"; else bash -o pipefail -c "$2"; fi
+// $3 is the build-slot wrapper (config build_slot_wrapper, empty when none): the check runs as its argument, so the
+// wrapper's exit is the check's own exit. Keep it a bare command name found on every machine's PATH; it is word-split. The timeout stays outside, so the cap covers the wait for a slot too.
+const requiredSh = `if [ -n "$3" ] && ! command -v "$3" >/dev/null 2>&1; then echo "build_slot_wrapper $3 not found on this machine" >&2; exit 127; fi
+if command -v timeout >/dev/null 2>&1; then timeout -k 10 "$1" $3 bash -o pipefail -c "$2"; else $3 bash -o pipefail -c "$2"; fi
 rc=$?; if [ "$rc" -eq 255 ]; then echo "the check exited 255 (reported as 254)" >&2; exit 254; fi; exit "$rc"`
+
+// buildSlotWrapper is the configured build-slot wrapper command ("heavy" on a worker), or "" when none is set.
+func (r *Runner) buildSlotWrapper() string {
+	if r.Store == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.Store.Cfg("build_slot_wrapper"))
+}
 
 // parseRequiredChecks reads one command per line; blank lines and lines starting with # are skipped.
 func parseRequiredChecks(text string) []string {
@@ -167,7 +178,7 @@ func (r *Runner) runRequiredChecks(at place, run *Run, checks []string, head, lo
 		secs := fmt.Sprintf("%d", max(1, int(limit.Seconds()))) // timeout 0 would mean no limit
 		// The native worker helper owns the process deadline on clone machines too,
 		// including macOS workers without GNU timeout. The local executor uses the same limit.
-		rc, text := r.boundedProofAt(at, run, run.Worktree, limit, "bash", "-c", requiredSh, "required", secs, cmd)
+		rc, text := r.boundedProofAt(at, run, run.Worktree, limit, "bash", "-c", requiredSh, "required", secs, cmd, r.buildSlotWrapper())
 		x := RequiredRun{Cmd: cmd, Head: head, RC: rc, Note: fmt.Sprintf("exit %d", rc)}
 		x.Log = filepath.Join(logdir, fmt.Sprintf("required-%d.log", i+1))
 		_ = os.WriteFile(x.Log, []byte(text), 0o600)

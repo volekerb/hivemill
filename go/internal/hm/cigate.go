@@ -36,11 +36,65 @@ func (c *LocalCI) blocked(head string) bool {
 	return c != nil && c.Head == head && (c.TimedOut || c.Blocked != "")
 }
 
+// baselineFails starts LocalCI.Blocked for a head whose failing tests fail on main too (gate_cmd exit 76).
+const baselineFails = "main baseline fails the same tests"
+
+// baselineWayOut is how a baseline hold ends: main is fixed elsewhere, and the gate of this same head runs again.
+const baselineWayOut = "main fails the same tests: fix main in its own task, then gate retry once (the gate fetches the new main)"
+
+// failedTestRe finds a failing test's name in go test output; only a test name's own characters are taken.
+var failedTestRe = regexp.MustCompile(`--- FAIL: ((?:Test|Example|Fuzz)[\w/.+=-]*)`)
+
+// baselineMark starts the main run in the gate log (ci-go-baseline): failures before it are the head's.
+const baselineMark = "gate: checking failing packages on main"
+
+func failedTests(log string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, m := range failedTestRe.FindAllStringSubmatch(log, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			names = append(names, m[1])
+		}
+	}
+	return names
+}
+
+// baselineBlocked is the Blocked text of a baseline failure: it names the tests that fail on the head and on main alike
+// (at most 10), read from the scrubbed gate log.
+func baselineBlocked(log string) string {
+	names := failedTests(log)
+	if head, main, ok := strings.Cut(log, baselineMark); ok {
+		onMain := map[string]bool{}
+		for _, n := range failedTests(main) {
+			onMain[n] = true
+		}
+		names = nil
+		for _, n := range failedTests(head) {
+			if onMain[n] {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return baselineFails
+	}
+	if len(names) > 10 {
+		names = append(names[:10], fmt.Sprintf("and %d more", len(names)-10))
+	}
+	return baselineFails + ": " + strings.Join(names, ", ")
+}
+
+func (c *LocalCI) baseline() bool { return c != nil && strings.HasPrefix(c.Blocked, baselineFails) }
+
 // holdGateTimeout parks a run whose head timed out twice: one owner question with the end of the log, and no resume.
 func (r *Runner) holdGateTimeout(run *Run) {
 	why := fmt.Sprintf("the local gate timed out twice on head %.12s", run.LocalCI.Head)
 	if run.LocalCI.Blocked != "" {
 		why = fmt.Sprintf("%s on head %.12s", run.LocalCI.Blocked, run.LocalCI.Head)
+	}
+	if run.LocalCI.baseline() {
+		why += "; " + baselineWayOut
 	}
 	if run.Eval {
 		r.fail(run, why)
