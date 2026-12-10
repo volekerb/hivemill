@@ -3,6 +3,7 @@ package guard
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -15,9 +16,11 @@ var taskHivemillForms = []struct {
 	sub     []string
 	noArgs  bool
 	needArg bool
-	offFlag string // a flag of this name (any dash count, with or without =value) writes or alerts: refused
+	exact   []string // when set, the words after sub must be exactly these
+	offFlag string   // a flag of this name (any dash count, with or without =value) writes or alerts: refused
 }{
 	{sub: []string{"pr", "create"}},
+	{sub: []string{"pr", "body"}, exact: []string{"--body", "-"}}, // T-2436: replaces the body of the session's own open PR; names no PR and no other field
 	{sub: []string{"pr", "ready"}, noArgs: true},
 	{sub: []string{"report"}},
 	{sub: []string{"waste"}, offFlag: "alert"},
@@ -47,6 +50,9 @@ func taskHivemillAllowed(rest []string) bool {
 			continue
 		}
 		extra := rest[len(f.sub):]
+		if f.exact != nil && !slices.Equal(extra, f.exact) {
+			return false
+		}
 		if (f.noArgs && len(extra) > 0) || (f.needArg && len(extra) == 0) {
 			return false
 		}
@@ -120,7 +126,7 @@ func (a *Analyzer) taskHivemill(word, name string, rest, assigns []string, inLoo
 		a.noCoordinator(assigns) {
 		return nil
 	}
-	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, " +
+	return blockf(strings.Join(append([]string{word}, rest...), " ") + ": a hivemill session may run only `hivemill pr create`, `hivemill pr body`, " +
 		"`hivemill pr ready` and the read-only report, waste, digest, spend, run status, task show, goal show, " +
 		"goal tokens and branches audit (no digest --send, no waste --alert, no glob in their flags), as the plain word hivemill; " +
 		"test a hivemill change with go test; ask your lead for anything else")

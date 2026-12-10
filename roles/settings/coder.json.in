@@ -101,6 +101,7 @@
     "allow": [
       "Bash(hivemill:*)",
       "Bash(hivemill pr create *)",
+      "Bash(hivemill pr body *)",
       "Bash(hivemill pr ready)",
       "Bash(gh pr view:*)",
       "Bash(gh pr diff:*)",

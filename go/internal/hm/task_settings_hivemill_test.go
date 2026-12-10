@@ -27,7 +27,7 @@ func TestTaskSettingsHivemillAllowsOnlyReadOnlyForms(t *testing.T) {
 		}
 	}
 	want := []string{
-		"Bash(hivemill pr create *)", "Bash(hivemill pr ready)",
+		"Bash(hivemill pr create *)", "Bash(hivemill pr body *)", "Bash(hivemill pr ready)",
 		"Bash(hivemill report)", "Bash(hivemill report *)",
 		"Bash(hivemill waste)", "Bash(hivemill waste *)",
 		"Bash(hivemill digest)", "Bash(hivemill digest *)",
