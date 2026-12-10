@@ -193,7 +193,7 @@ func zzTrimCache(t *testing.T, r *Runner) (string, []string) {
 		zzCacheEntry(t, dir, "c3-d", 3<<30, 30*time.Hour), zzCacheEntry(t, dir, "d4-d", 5<<30, time.Hour)}
 }
 
-func (f *cleanFix) cleanAt(t *testing.T, dry bool, now time.Time) *CleanReport {
+func (f *cleanFix) cleanDryAt(t *testing.T, dry bool, now time.Time) *CleanReport {
 	t.Helper()
 	rep, err := f.r.Clean(context.Background(), dry, now)
 	if err != nil || len(rep.Errors) > 0 {
@@ -214,7 +214,7 @@ func goCacheRemoved(rep *CleanReport, dir string) (n int64) {
 func TestCleanGoCacheAgeTrim(t *testing.T) {
 	f := newCleanFix(t)
 	dir, ents := zzTrimCache(t, f.r)
-	rep := f.cleanAt(t, false, zzCacheNow)
+	rep := f.cleanDryAt(t, false, zzCacheNow)
 	if exists(ents[0]) || exists(ents[1]) {
 		t.Errorf("the two oldest entries stay: %v", ents[:2])
 	}
@@ -233,7 +233,7 @@ func TestCleanGoCacheAgeTrim(t *testing.T) {
 		t.Errorf("a cache under the cap has a keep line: %+v", rep.Kept)
 	}
 	// under the cap now: nothing more goes, though c3 is old
-	if rep := f.cleanAt(t, false, zzCacheNow); goCacheRemoved(rep, dir) != 0 || !exists(ents[2]) {
+	if rep := f.cleanDryAt(t, false, zzCacheNow); goCacheRemoved(rep, dir) != 0 || !exists(ents[2]) {
 		t.Errorf("a cache under the cap was trimmed: %+v", rep.Removed)
 	}
 }
@@ -255,7 +255,7 @@ func TestCleanGoCacheTrimWhileGateRuns(t *testing.T) {
 	}
 	release := f.r.holdGate(&Run{Task: "T-0001"}) // a manual gate or a proof rerun holds no task lock
 	defer release()
-	rep := f.cleanAt(t, false, zzCacheNow)
+	rep := f.cleanDryAt(t, false, zzCacheNow)
 	if len(cleaned) != 0 {
 		t.Fatalf("go clean -cache ran for %v", cleaned)
 	}
@@ -284,7 +284,7 @@ func TestCleanGoCacheTrimDryRun(t *testing.T) {
 	f := newCleanFix(t)
 	dir, ents := zzTrimCache(t, f.r)
 	before := dirSize(dir)
-	rep := f.cleanAt(t, true, zzCacheNow)
+	rep := f.cleanDryAt(t, true, zzCacheNow)
 	if got := goCacheRemoved(rep, dir); got != 6<<30 {
 		t.Errorf("dry run reports %d bytes, want %d", got, int64(6<<30))
 	}
@@ -905,7 +905,7 @@ func TestCleanGoCacheTrimKeepsAnUnremovableEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
-	rep := f.cleanAt(t, false, zzCacheNow) // fails on any entry of rep.Errors
+	rep := f.cleanDryAt(t, false, zzCacheNow) // fails on any entry of rep.Errors
 	if !exists(ents[0]) || exists(ents[1]) || exists(ents[2]) {
 		t.Errorf("want only the unremovable oldest entry left of the old ones: %v", ents[:3])
 	}
