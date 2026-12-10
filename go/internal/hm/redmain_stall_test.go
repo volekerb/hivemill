@@ -70,18 +70,11 @@ func TestMainCIGreenMainMovedIsNotRequeued(t *testing.T) {
 	}
 }
 
-// Exit 75 (the gate could not test) is run once more at the same head before main is called red.
+// Exit 75 (the gate could not test) runs once more at the same head before main is called red.
 func TestMainCIInfraExitRechecksOnce(t *testing.T) {
 	f := newLocalCIFake(t, "none", "make test")
 	f.gateRC = 75
 	f.mergeRun("8", headC)
-	f.r.sweepLocalCI()
-	if _, red := f.s.RedMain("zz-test/www"); red {
-		t.Fatal("red after the first exit 75")
-	}
-	if ev := mainEvents(t, f.r, "main_ci.recheck"); len(ev) != 1 {
-		t.Fatalf("recheck events %+v", ev)
-	}
 	f.r.sweepLocalCI()
 	f.r.sweepLocalCI()
 	if c := strings.Count(strings.Join(f.gateAt, ","), headC); c != 2 {
@@ -89,5 +82,29 @@ func TestMainCIInfraExitRechecksOnce(t *testing.T) {
 	}
 	if _, red := f.s.RedMain("zz-test/www"); !red {
 		t.Fatal("a second exit 75 is a result: main is red")
+	}
+	// a pass that fails right away (exit 2) is a result at once
+	g := newLocalCIFake(t, "none", "make test")
+	g.gateRC = 2
+	g.mergeRun("8", headC)
+	g.r.sweepLocalCI()
+	if c := strings.Count(strings.Join(g.gateAt, ","), headC); c != 1 {
+		t.Fatalf("an ordinary failure ran %d times", c)
+	}
+}
+
+// A PR gate that exits 75 runs once more at the same head before the run is held for the owner.
+func TestPRGateInfraExitRequeuesOnce(t *testing.T) {
+	j := &ciJob{Task: "T-0001", Head: headA}
+	r, _ := testRunner(t, "")
+	j.Dir = t.TempDir()
+	if !r.requeueTimedOut(j, 75) || j.InfraRetries != 1 || !j.Started.IsZero() || j.Reason != ciInfraRequeued {
+		t.Fatalf("first exit 75 not re-queued: %+v", j)
+	}
+	if r.requeueTimedOut(j, 75) {
+		t.Fatal("a second exit 75 is a result")
+	}
+	if r.requeueTimedOut(&ciJob{Task: "T-0002", Head: headA, Dir: t.TempDir()}, 1) {
+		t.Fatal("an ordinary failure was re-queued")
 	}
 }

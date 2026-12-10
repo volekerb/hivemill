@@ -252,19 +252,6 @@ func (r *Runner) adoptMainCI(m *mainCI, j *ciJob) {
 		}
 		return
 	}
-	if rc == 75 && m.Rechecks[j.Head] == "" {
-		// exit 75 says the gate could not test (a package timeout under load, a failed fetch): on 2026-12-08 one such
-		// result froze merges for 25 h. Run it once more before main is called red; a second 75 is a result.
-		if m.Rechecks == nil {
-			m.Rechecks = map[string]string{}
-		}
-		m.Rechecks[j.Head] = "automatic: the gate exited 75 (it could not test)"
-		r.keepFailingOutput(j)
-		r.dropCIJob(j)
-		m.Want = true
-		_ = r.Log.Emit("main_ci.recheck", nil, Event{Project: m.Project, Data: map[string]any{"head": j.Head, "exit": rc, "by": "runner", "reason": m.Rechecks[j.Head]}})
-		return
-	}
 	if rc == 0 {
 		err = r.mainGreen(m, j.Head)
 		if err == nil {
