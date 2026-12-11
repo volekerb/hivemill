@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -278,7 +279,9 @@ type GoalCost struct {
 	Tasks  []GoalTaskCost // tasks with at least one recorded session, by id
 }
 
-// GoalSessionCost reads each task's recorded sessions and prices them from local transcripts.
+// GoalSessionCost prices each task's recorded sessions from local transcripts in one scan. A session no transcript
+// here prices (absent, empty, or only unpriced requests) falls back to the USD its session.ended event logged, as the
+// scoreboard does; a session with neither is not priced.
 func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	var out GoalCost
 	s, err := r.sq()
@@ -289,6 +292,8 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	if err != nil {
 		return out, err
 	}
+	owner := map[string]int{} // session id -> index in out.Tasks
+	var ids []string
 	for _, t := range tasks {
 		sess, err := s.Sessions(t.ID)
 		if err != nil {
@@ -297,18 +302,46 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 		if len(sess) == 0 {
 			continue
 		}
-		ids := make([]string, 0, len(sess))
 		for _, x := range sess {
+			owner[x.SID] = len(out.Tasks)
 			ids = append(ids, x.SID)
 		}
-		tc := GoalTaskCost{Task: t.ID, Total: len(ids)}
-		for _, v := range SessionCosts(r.Env.UserHome, ids) {
-			tc.USD += v
-			tc.Priced++
+		out.Tasks = append(out.Tasks, GoalTaskCost{Task: t.ID, Total: len(sess)})
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	usd := map[string]float64{}
+	for sid, b := range spend.SessionCosts(filepath.Join(r.Env.UserHome, ".claude", "projects"), ids) {
+		if b.Requests > b.Unpriced && b.Cost > 0 {
+			usd[sid] = b.Cost
 		}
-		out.USD += tc.USD
-		out.Priced += tc.Priced
-		out.Tasks = append(out.Tasks, tc)
+	}
+	evs, err := r.Log.Read()
+	if err != nil {
+		return out, err
+	}
+	logged := map[string]float64{}
+	for _, e := range evs {
+		if _, ok := owner[e.Session]; !ok || e.Event != "session.ended" {
+			continue
+		}
+		if u, ok := usageOf(e); ok { // cumulative: the last line wins
+			logged[e.Session] = u.USD
+		}
+	}
+	for sid, v := range logged {
+		if _, ok := usd[sid]; !ok && v > 0 {
+			usd[sid] = v
+		}
+	}
+	for sid, v := range usd {
+		v = math.Round(v*10000) / 10000 // as SessionCosts rounds
+		tc := &out.Tasks[owner[sid]]
+		tc.USD += v
+		tc.Priced++
+		out.USD += v
+		out.Priced++
 	}
 	return out, nil
 }

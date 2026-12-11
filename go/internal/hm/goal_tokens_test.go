@@ -255,22 +255,43 @@ func TestGoalTokensSumsTaskSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// "lost" has only an empty transcript: it is not priced, so the goal has no tally while no other session is priced.
+	empty := filepath.Join(r.Env.UserHome, ".claude", "projects", "project", "lost.jsonl")
+	if err := os.MkdirAll(filepath.Dir(empty), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = r.GoalSessionCost("G-001"); err != nil || got.Priced != 0 || got.USD != 0 || len(got.Tasks) != 2 {
+		t.Fatalf("an empty transcript is not priced: %+v %v", got, err)
+	}
 	for _, sid := range []string{"coder", "judge", "gate", "other"} {
 		tallyTranscript(t, r, sid, 100)
+	}
+	// "remote" ran elsewhere: only its session.ended event (cumulative, last line wins) is here.
+	if err := s.AddSession(Session{SID: "remote", Task: "T-0002", Role: "judge", Started: time.Now().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, usd := range []float64{0.5, 1.25} {
+		if err := r.Log.Emit("session.ended", &Run{Task: "T-0002", Goal: "G-001"}, Event{Session: "remote", CostUSD: &usd}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, err = r.GoalSessionCost("G-001")
 	if err != nil {
 		t.Fatal(err)
 	}
 	one := SessionCosts(r.Env.UserHome, []string{"coder"})["coder"]
-	if one <= 0 || got.Priced != 3 || len(got.Tasks) != 2 {
+	if one <= 0 || got.Priced != 4 || len(got.Tasks) != 2 {
 		t.Fatalf("bad sum: %+v", got)
 	}
 	a, b := got.Tasks[0], got.Tasks[1]
-	if a.Task != "T-0001" || a.Priced != 2 || a.Total != 2 || b.Task != "T-0002" || b.Priced != 1 || b.Total != 2 {
+	if a.Task != "T-0001" || a.Priced != 2 || a.Total != 2 || b.Task != "T-0002" || b.Priced != 2 || b.Total != 3 {
 		t.Fatalf("bad per-task lines: %+v", got.Tasks)
 	}
-	if d := got.USD - 3*one; d > 1e-9 || d < -1e-9 || a.USD+b.USD != got.USD {
-		t.Fatalf("total %v, want %v", got.USD, 3*one)
+	near := func(x, y float64) bool { return x-y < 1e-9 && y-x < 1e-9 }
+	if !near(got.USD, 3*one+1.25) || !near(b.USD, one+1.25) || !near(a.USD+b.USD, got.USD) {
+		t.Fatalf("total %v, want %v", got.USD, 3*one+1.25)
 	}
 }
