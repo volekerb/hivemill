@@ -35,6 +35,7 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		{"T-0121", Failed, "pr.merged,task.dispatched", "FAIL: failed"},       // a later attempt failed
 		{"T-0122", Failed, "task.failed,task.dispatched", "FAIL: failed"},     // not the older attempt's reason
 		{"T-0123", Failed, "task.failed,eval.done", "eval: failed: no judge"}, // a failed eval stays an eval row
+		{"T-0124", Failed, "eval.done,task.dispatched", "FAIL: gate blocked"}, // an eval, then a normal run that failed
 	}
 	for _, c := range cases {
 		run := &Run{Task: c.task, Goal: "G-001", Project: "www", State: c.state}
@@ -49,12 +50,14 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		case "T-0119":
 			run.Merged = "2099-01-01T00:00:00Z"
 		case "T-0123":
-			run.Outcome = "eval: failed: no judge"
+			run.Eval, run.Outcome = true, "eval: failed: no judge"
+		case "T-0124":
+			run.Outcome, run.FailReason = "failed", "gate blocked"
 		}
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Log.Emit("task.dispatched", run, Event{Data: map[string]any{"eval": c.task == "T-0123"}}); err != nil {
+		if err := r.Log.Emit("task.dispatched", run, Event{Data: map[string]any{"eval": c.task == "T-0123" || c.task == "T-0124"}}); err != nil {
 			t.Fatal(err)
 		}
 		for _, ev := range strings.Split(c.event, ",") {

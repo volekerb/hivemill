@@ -74,7 +74,11 @@ func (r *Runner) ReportRows() ([]Row, error) {
 		if e.TaskID == "" || noTaskRow(e.Event) {
 			continue
 		}
-		get(e.TaskID).apply(e)
+		x := get(e.TaskID)
+		if e.Event == "task.dispatched" { // a new attempt: an older attempt's outcome is not this one's (report only)
+			x.release, x.Outcome = false, "open"
+		}
+		x.apply(e)
 	}
 	var ids []string
 	out := make([]Row, 0, len(rows))
@@ -124,7 +128,6 @@ func (r *Runner) ReportRows() ([]Row, error) {
 func (x *Row) apply(e Event) {
 	switch e.Event {
 	case "task.dispatched":
-		x.release, x.Outcome = false, "open" // a new attempt: an older attempt's outcome is not this one's
 		if e.Data["eval"] == true {
 			x.Eval = true
 		}
@@ -208,7 +211,7 @@ func (x *Row) stateFrom(run *Run) {
 		x.merged = or(run.Merged, x.merged)
 	case run.State == Reverted:
 		x.Outcome = "reverted"
-	case x.Eval && run.Outcome != "" && !Active(run.State):
+	case run.Eval && run.Outcome != "" && !Active(run.State):
 		x.Outcome = run.Outcome // an eval run that failed still reads as an eval outcome
 	case x.Outcome == "merged" && !Active(run.State) && run.State != Held:
 		// the PR merged; a run that ended failed or cancelled after it is not failed spend
