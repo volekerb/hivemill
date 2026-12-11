@@ -194,8 +194,10 @@ var gateShellWords = []string{"!", "{", "}", "[", "[[", "]]", ".", ":", "alias",
 // left out: they are not looked up on PATH. A gate that defines a function or has a case statement is not read at
 // all, as its words are not all commands.
 func gateTools(cmd string) []string {
-	if strings.Contains(cmd, "\n") || strings.Contains(cmd, "<<") {
-		return nil // the lexer reads a newline as a space and a heredoc body as shell: too easy to misread
+	if strings.ContainsAny(cmd, "$`[](){}#\n") || strings.Contains(cmd, "<<") {
+		// only a plain command list is read: expansions, tests, subshells, groups, comments, newlines and heredocs
+		// are too easy to misread, and a misread holds the whole project on a tool that does not exist
+		return nil
 	}
 	toks, err := shlex.Script(cmd)
 	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") || slices.Contains(toks, "[[") {
