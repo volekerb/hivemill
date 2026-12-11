@@ -124,6 +124,7 @@ func (r *Runner) ReportRows() ([]Row, error) {
 func (x *Row) apply(e Event) {
 	switch e.Event {
 	case "task.dispatched":
+		x.release = false // a new attempt: its outcome is the run's again
 		if e.Data["eval"] == true {
 			x.Eval = true
 		}
@@ -195,25 +196,18 @@ func (x *Row) apply(e Event) {
 }
 
 // stateFrom takes the row's state from the run, the record `run status` prints, so the two agree: the event log keeps
-// an old run.held or task.failed after the run moved on (an approved hold merging, a failed run whose PR merged).
-// Only a run outcome is replaced (open, held, FAIL, cancelled, reverted); merged, release and eval outcomes stay the log's.
+// an old run.held, task.failed or eval.done after the run moved on (an approved hold merging, a retried run). Two log
+// outcomes stay: a release's own (release.* since the last dispatch), and merged when the run ended without merging.
 func (x *Row) stateFrom(run *Run) {
 	if x.release {
 		return
 	}
-	switch x.Outcome {
-	case "open", "held: owner", "cancelled", "reverted":
-	default:
-		if !strings.HasPrefix(x.Outcome, "FAIL") {
-			return
-		}
-	}
 	switch {
 	case run.State == Merged:
 		x.Outcome = "merged"
-		if x.merged == "" {
-			x.merged = run.Merged
-		}
+		x.merged = or(run.Merged, x.merged)
+	case x.Outcome == "merged" && !Active(run.State) && run.State != Held:
+		// the PR merged; a run that ended failed or cancelled after it is not failed spend
 	case run.State == Held || (run.State == Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && OwnerMerges(run.FailReason)):
 		x.Outcome = "held: owner" // run status's rule: a run an older binary failed for the owner is held
 	case Active(run.State):
@@ -223,7 +217,9 @@ func (x *Row) stateFrom(run *Run) {
 			x.Outcome = "FAIL: " + truncate(or(run.FailReason, "failed"), 60)
 		}
 	case run.State == Evaluated:
-		x.Outcome = or(run.Outcome, "eval: done")
+		if run.Outcome != "" || !strings.HasPrefix(x.Outcome, "eval: ") {
+			x.Outcome = or(run.Outcome, "eval: done")
+		}
 	case run.State == Cancelled:
 		x.Outcome = "cancelled"
 	case run.State == Reverted:

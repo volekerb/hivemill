@@ -28,6 +28,9 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		{"T-0114", Cancelled, "release.failed", "FAIL: release"}, // a release outcome stays the log's
 		{"T-0115", Merged, "release.started", "open"},
 		{"T-0116", Evaluated, "run.held", "eval: pass"},
+		{"T-0117", Working, "eval.done", "open"},                       // an eval task dispatched again
+		{"T-0118", Merged, "release.failed,task.dispatched", "merged"}, // a release, then a normal run
+		{"T-0119", Merged, "pr.merged,task.failed", "merged"},          // merged again: the run's time counts
 	}
 	for _, c := range cases {
 		run := &Run{Task: c.task, Goal: "G-001", Project: "www", State: c.state}
@@ -39,6 +42,8 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 			run.FailReason = "repaired"
 		case "T-0116":
 			run.Outcome = "eval: pass"
+		case "T-0119":
+			run.Merged = "2099-01-01T00:00:00Z"
 		}
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
@@ -46,8 +51,10 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		if err := r.Log.Emit("task.dispatched", run, Event{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Log.Emit(c.event, run, Event{Data: map[string]any{"reason": "x", "why": "release"}}); err != nil {
-			t.Fatal(err)
+		for _, ev := range strings.Split(c.event, ",") {
+			if err := r.Log.Emit(ev, run, Event{Data: map[string]any{"reason": "x", "why": "release", "outcome": "judge PASS"}}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	rows, err := r.ReportRows()
@@ -73,7 +80,10 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 	if x := got["T-0102"]; x.HoursToMerge == nil {
 		t.Errorf("a merged run with no pr.merged event has no hours to merge: %+v", x)
 	}
-	if n := Summarise(rows).Merged; n != 3 {
-		t.Errorf("merged count %d, want 3", n)
+	if h := got["T-0119"].HoursToMerge; h == nil || *h < 1000 {
+		t.Errorf("hours to merge do not come from the run's merge time: %v", h)
+	}
+	if n := Summarise(rows).Merged; n != 5 {
+		t.Errorf("merged count %d, want 5", n)
 	}
 }
