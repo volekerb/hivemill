@@ -536,6 +536,9 @@ func (r *Runner) productiveRow(heard map[string]time.Time, now time.Time, quiet 
 			return true
 		}
 		k := w.Kind + ":" + w.Ref
+		if state[k] == "" {
+			return false // the level no longer holds: its row is closing as cleared
+		}
 		if w.Delivered == "" {
 			at, ok := heard[levelKey(state[k])]
 			return !ok || now.Sub(at) >= quiet
