@@ -19,11 +19,19 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		{"T-0105", Held, "run.held", "held: owner"},
 		{"T-0106", Failed, "task.failed", "FAIL: x"},
 		{"T-0107", Held, "task.failed", "held: owner"},
+		{"T-0108", Failed, "run.held", "FAIL: repaired"}, // failed without a task.failed event
+		{"T-0109", Cancelled, "run.held", "cancelled"},   // reaped without a task.cancelled event
+		{"T-0110", Working, "task.cancelled", "open"},    // a cancelled run retried
+		{"T-0111", Merging, "pr.reverted", "open"},       // a reverted task dispatched again
+		{"T-0112", Failed, "pr.merged", "merged"},        // a merged outcome stays the log's
 	}
 	for _, c := range cases {
 		run := &Run{Task: c.task, Goal: "G-001", Project: "www", State: c.state}
 		if c.state == Merged {
 			run.Merged = "2026-12-10T12:00:00Z"
+		}
+		if c.task == "T-0108" {
+			run.FailReason = "repaired"
 		}
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
@@ -58,7 +66,7 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 	if x := got["T-0102"]; x.HoursToMerge == nil {
 		t.Errorf("a merged run with no pr.merged event has no hours to merge: %+v", x)
 	}
-	if n := Summarise(rows).Merged; n != 2 {
-		t.Errorf("merged count %d, want 2", n)
+	if n := Summarise(rows).Merged; n != 3 {
+		t.Errorf("merged count %d, want 3", n)
 	}
 }

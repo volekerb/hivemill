@@ -195,10 +195,14 @@ func (x *Row) apply(e Event) {
 
 // stateFrom takes the row's state from the run, the record `run status` prints, so the two agree: the event log keeps
 // an old run.held or task.failed after the run moved on (an approved hold merging, a failed run whose PR merged).
-// Only a held or failed outcome is replaced; release and eval outcomes stay the log's.
+// Only a run outcome is replaced (open, held, FAIL, cancelled, reverted); merged, release and eval outcomes stay the log's.
 func (x *Row) stateFrom(run *Run) {
-	if x.Outcome != "open" && x.Outcome != "held: owner" && !strings.HasPrefix(x.Outcome, "FAIL") {
-		return
+	switch x.Outcome {
+	case "open", "held: owner", "cancelled", "reverted":
+	default:
+		if !strings.HasPrefix(x.Outcome, "FAIL") {
+			return
+		}
 	}
 	switch {
 	case run.State == Merged:
@@ -206,10 +210,18 @@ func (x *Row) stateFrom(run *Run) {
 		if x.merged == "" {
 			x.merged = run.Merged
 		}
-	case run.State == Held:
-		x.Outcome = "held: owner"
+	case run.State == Held || (run.State == Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && OwnerMerges(run.FailReason)):
+		x.Outcome = "held: owner" // run status's rule: a run an older binary failed for the owner is held
 	case Active(run.State):
 		x.Outcome = "open"
+	case run.State == Failed:
+		if !strings.HasPrefix(x.Outcome, "FAIL") {
+			x.Outcome = "FAIL: " + truncate(or(run.FailReason, "failed"), 60)
+		}
+	case run.State == Cancelled:
+		x.Outcome = "cancelled"
+	case run.State == Reverted:
+		x.Outcome = "reverted"
 	}
 }
 
