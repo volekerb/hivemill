@@ -51,7 +51,9 @@ func (r *Runner) projectPreflight(project string, now time.Time) []string {
 	}
 	gates := r.preflightGates(project)
 	// the tool check reads this process's PATH: a probe from another PATH is a different result
-	key := strings.Join(append(gates, r.gatePath()), "\n")
+	// one row per project whichever process probes: a key on the caller's PATH would make the runner, health and obs
+	// probe again on every call and overwrite each other
+	key := strings.Join(gates, "\n")
 	var c preflightResult
 	if json.Unmarshal([]byte(r.Store.Meta(preflightMeta(project))), &c) == nil && c.Gate == key {
 		ttl := preflightTTL
@@ -192,12 +194,12 @@ var gateShellWords = []string{"!", "{", "}", "[", "[[", "]]", ".", ":", "alias",
 // all, as its words are not all commands.
 func gateTools(cmd string) []string {
 	toks, err := shlex.Script(cmd)
-	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") {
+	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") || slices.Contains(toks, "[[") {
 		return nil
 	}
 	for _, t := range toks {
 		// a gate that changes PATH or sources a file finds tools the runner's PATH does not
-		if t == "source" || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") || strings.HasPrefix(t, "PATH+=") ||
+		if t == "source" || strings.HasPrefix(t, "#") || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") || strings.HasPrefix(t, "PATH+=") ||
 			strings.Contains(t, "=(") || t == "((" {
 			return nil
 		}

@@ -1159,7 +1159,8 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 	}
 	// Releases consume neither coding sessions nor the coding-work queue target.
 	ready = slices.DeleteFunc(ready, func(t Task) bool { return t.Kind == KindRelease })
-	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Task.Kind == KindRelease })
+	// a task held by its project's preflight waits on the owner (health names the item), not on more planning
+	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Task.Kind == KindRelease || b.Kind == BlockedPreflight })
 	if why := r.noneStartable(ready, blocked); why != "" {
 		out = append(out, why)
 	}

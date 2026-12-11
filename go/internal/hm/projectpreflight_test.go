@@ -178,6 +178,8 @@ func TestProjectPreflightGateTools(t *testing.T) {
 		"(( n++ )) && make":                                 "",
 		"x=(a b); echo $x":                                  "",
 		"PATH+=:/opt/x; mytool":                             "",
+		"[[ -f go.mod && -d go ]] && go test ./...":         "",
+		"# full suite\nmake test":                           "",
 		"export PATH=$PWD/bin:$PATH; mytool":                "",
 	} {
 		if got := strings.Join(gateTools(cmd), " "); got != want {
