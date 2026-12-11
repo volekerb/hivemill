@@ -205,9 +205,6 @@ const plannerMaxAttempts = 3
 // reports whether it restarted the planner.
 func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool {
 	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, false, nil)
-	// a held level the planner was told, unchanged, is never typed again alone, so it is no work the planner sits on; every
-	// row not yet delivered still is
-	news := r.productiveRow(nil, now, 0)
 	var stuck []PlannerWork
 	var why string
 	for _, w := range due {
@@ -217,7 +214,7 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 	}
 	if len(stuck) > 0 {
 		why = fmt.Sprintf("work #%d %s %s still open after %d deliveries", stuck[0].ID, stuck[0].Kind, stuck[0].Ref, stuck[0].Attempts)
-	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && slices.ContainsFunc(due, news) {
+	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && len(due) > 0 {
 		max := time.Duration(cfgInt(r.Store, "planner_busy_max_s")) * time.Second
 		if busy := now.Sub(time.Unix(ts, 0)); max > 0 && busy > max {
 			stuck, why = due, fmt.Sprintf("busy for %s with work due", busy.Round(time.Second))
