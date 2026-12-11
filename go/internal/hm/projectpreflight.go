@@ -49,7 +49,8 @@ func (r *Runner) projectPreflight(project string, now time.Time) []string {
 		return nil
 	}
 	gates := r.preflightGates(project)
-	key := strings.Join(gates, "\n")
+	// the tool check reads this process's PATH: a probe from another PATH is a different result
+	key := strings.Join(append(gates, envValue(cleanEnv(), "PATH")), "\n")
 	var c preflightResult
 	if json.Unmarshal([]byte(r.Store.Meta(preflightMeta(project))), &c) == nil && c.Gate == key {
 		ttl := preflightTTL
@@ -114,6 +115,18 @@ func (r *Runner) preflightTokenScope(p Project) string {
 	if r.Tools.Git == nil || r.Tools.GH == nil || p.RepoPath == "" || p.GHRepo == "" || strings.Contains(p.GHRepo, ".") {
 		return ""
 	}
+	s, err := r.sq()
+	if err != nil {
+		return ""
+	}
+	// task sessions push with a separate worker token, not the gh login probed here
+	var roles string
+	_ = s.db.QueryRow(`SELECT value FROM config WHERE key='worker_gh_roles'`).Scan(&roles)
+	for _, role := range strings.Split(roles, ",") {
+		if role = strings.TrimSpace(role); role == "coder" || role == "task" {
+			return ""
+		}
+	}
 	base := or(p.Base, "main")
 	rc, listed, _ := r.Tools.Git(p.RepoPath, "ls-tree", "--name-only", "origin/"+base, "--", ".github/workflows")
 	if rc != 0 || strings.TrimSpace(listed) == "" {
@@ -171,6 +184,12 @@ func gateTools(cmd string) []string {
 	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") {
 		return nil
 	}
+	for _, t := range toks {
+		// a gate that changes PATH or sources a file finds tools the runner's PATH does not
+		if t == "source" || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") {
+			return nil
+		}
+	}
 	for i := 0; i+1 < len(toks); i++ {
 		if toks[i] == "(" && toks[i+1] == ")" || strings.HasSuffix(toks[i], "()") {
 			return nil // name() { ...; }
@@ -217,8 +236,8 @@ func gateTools(cmd string) []string {
 // onPath reports whether an executable file named tool is in one of path's directories.
 func onPath(tool, path string) bool {
 	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
-			dir = "."
+		if !filepath.IsAbs(dir) {
+			continue // resolves against the gate's worktree, not this process's directory
 		}
 		if fi, err := os.Stat(filepath.Join(dir, tool)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
 			return true

@@ -113,7 +113,7 @@ func TestBlockerAlertText(t *testing.T) {
 	}
 	got := strings.Split(r.blockerText(now, now.Add(-45*time.Minute), blocked), "\n")
 	want := []string{
-		"no task can start for 45m: 4 todo (4 blocked by deps, 0 by lint, 0 have a run)",
+		"no task can start for 45m: 4 todo (4 blocked by deps, 0 by lint, 0 by preflight, 0 have a run)",
 		"T-0001: 2 todo waiting; judging for 12m " + url,
 		"T-0004: 1 todo waiting; local CI running for 50m",
 		"hivemill run stop T-0004",

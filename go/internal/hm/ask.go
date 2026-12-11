@@ -389,8 +389,8 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 			cause := "0 startable tasks in the dispatched projects"
 			if len(blocked) > 0 {
 				n := blockedCounts(blocked)
-				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run%s; `hivemill task list --blocked`)",
-					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun], reservedNote(n))
+				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d by preflight, %d have a run%s; `hivemill task list --blocked`)",
+					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedPreflight], n[BlockedRun], reservedNote(n))
 			}
 			causes = append(causes, cause)
 		}

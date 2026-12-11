@@ -92,6 +92,13 @@ func TestProjectPreflightNamesMissingTokenScope(t *testing.T) {
 		t.Fatalf("with a session machine: %q", got)
 	}
 	_ = s.SetCfg("session_machines", "")
+	if _, err := s.db.Exec(`INSERT INTO config(key,value) VALUES('worker_gh_roles','coder')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); len(got) != 0 {
+		t.Fatalf("with a worker push token: %q", got)
+	}
+	_, _ = s.db.Exec(`DELETE FROM config WHERE key='worker_gh_roles'`)
 	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "ghe.example/zz/www"}); len(got) != 0 {
 		t.Fatalf("off github.com: %q", got)
 	}
@@ -166,6 +173,8 @@ func TestProjectPreflightGateTools(t *testing.T) {
 		"2>/dev/null cargo build":                           "cargo",
 		"check() { make test; }; check":                     "",
 		"case $X in a|b) go test;; esac":                    "",
+		". .venv/bin/activate && pytest":                    "",
+		"export PATH=$PWD/bin:$PATH; mytool":                "",
 	} {
 		if got := strings.Join(gateTools(cmd), " "); got != want {
 			t.Errorf("gateTools(%q) = %q, want %q", cmd, got, want)
