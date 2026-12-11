@@ -278,7 +278,7 @@ func TestGoalTokensSumsTaskSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// "evonly" is in the event log only (no hm_sessions row); "coder" logged more than its local transcript prices.
+	// "evonly" is in the event log only (no hm_sessions row); "coder" logged 5 but its transcript wins, as on the scoreboard.
 	for _, x := range []struct {
 		sid string
 		usd float64
@@ -301,7 +301,7 @@ func TestGoalTokensSumsTaskSessions(t *testing.T) {
 		t.Fatalf("bad per-task lines: %+v", got.Tasks)
 	}
 	near := func(x, y float64) bool { return x-y < 1e-9 && y-x < 1e-9 }
-	if !near(a.USD, 5+one+0.75) || !near(b.USD, one+1.25) || !near(a.USD+b.USD, got.USD) {
+	if !near(a.USD, 2*one+0.75) || !near(b.USD, one+1.25) || !near(a.USD+b.USD, got.USD) {
 		t.Fatalf("total %+v", got)
 	}
 }

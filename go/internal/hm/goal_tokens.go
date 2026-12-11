@@ -280,9 +280,9 @@ type GoalCost struct {
 }
 
 // GoalSessionCost prices the sessions of every task of a goal: those in hm_sessions and those only the event log
-// names (session.started / session.ended), as the scoreboard does. A session's $ is the larger of its local
-// transcript's priced requests (one scan for the whole goal) and the cumulative USD its session.ended logged, so a
-// remote session, or a partial or partly priced local copy, is not undercounted. A session with neither is not priced.
+// names (session.started / session.ended), as the scoreboard does. A session's $ is its local transcript's
+// priced requests (one scan for the whole goal) or, when no transcript here prices it, the cumulative USD its
+// session.ended logged (a remote session), the same rule as the scoreboard. A session with neither is not priced.
 func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	var out GoalCost
 	s, err := r.sq()
@@ -309,7 +309,7 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	if err != nil {
 		return out, err
 	}
-	logged := map[string]float64{}
+	logged := map[string]float64{} // every session's last logged USD; filtered by of below, so event order does not matter
 	for _, e := range evs {
 		if e.Session == "" || (e.Event != "session.started" && e.Event != "session.ended") {
 			continue
@@ -317,7 +317,7 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 		if _, ok := of[e.Session]; !ok && ofTask[e.TaskID] {
 			of[e.Session] = e.TaskID
 		}
-		if _, ok := of[e.Session]; !ok || e.Event != "session.ended" {
+		if e.Event != "session.ended" {
 			continue
 		}
 		if u, ok := usageOf(e); ok { // cumulative: the last line wins
@@ -337,8 +337,8 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 			usd[sid] = b.Cost
 		}
 	}
-	for sid, v := range logged {
-		if v > usd[sid] {
+	for sid, v := range logged { // the scoreboard's rule: the logged USD only when no transcript here prices it
+		if _, ok := of[sid]; ok && usd[sid] == 0 && v > 0 {
 			usd[sid] = v
 		}
 	}
