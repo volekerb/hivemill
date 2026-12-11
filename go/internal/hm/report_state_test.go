@@ -24,14 +24,21 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		{"T-0110", Working, "task.cancelled", "open"},    // a cancelled run retried
 		{"T-0111", Merging, "pr.reverted", "open"},       // a reverted task dispatched again
 		{"T-0112", Failed, "pr.merged", "merged"},        // a merged outcome stays the log's
+		{"T-0113", Failed, "task.failed", "FAIL: repaired"},
+		{"T-0114", Cancelled, "release.failed", "FAIL: release"}, // a release outcome stays the log's
+		{"T-0115", Merged, "release.started", "open"},
+		{"T-0116", Evaluated, "run.held", "eval: pass"},
 	}
 	for _, c := range cases {
 		run := &Run{Task: c.task, Goal: "G-001", Project: "www", State: c.state}
 		if c.state == Merged {
 			run.Merged = "2026-12-10T12:00:00Z"
 		}
-		if c.task == "T-0108" {
+		switch c.task {
+		case "T-0108", "T-0113": // T-0113: the log's reason is an older failure's
 			run.FailReason = "repaired"
+		case "T-0116":
+			run.Outcome = "eval: pass"
 		}
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
@@ -39,7 +46,7 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		if err := r.Log.Emit("task.dispatched", run, Event{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Log.Emit(c.event, run, Event{Data: map[string]any{"reason": "x"}}); err != nil {
+		if err := r.Log.Emit(c.event, run, Event{Data: map[string]any{"reason": "x", "why": "release"}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -51,6 +51,7 @@ type Row struct {
 	logged         map[string]SessUsage // session.ended usage per session, for transcripts that are not here
 	dispatched     string
 	merged         string
+	release        bool // a release.* event set the outcome: it stays the log's
 }
 
 // Baseline is the old pipeline, measured 2026-11-24 (factory review).
@@ -179,13 +180,13 @@ func (x *Row) apply(e Event) {
 	case "task.cancelled":
 		x.Outcome = "cancelled"
 	case "release.started":
-		x.Outcome = "open"
+		x.release, x.Outcome = true, "open"
 	case "release.closed":
-		x.Outcome = "closed manually"
+		x.release, x.Outcome = true, "closed manually"
 	case "release.done":
-		x.Outcome = "released"
+		x.release, x.Outcome = true, "released"
 	case "release.failed":
-		x.Outcome = "FAIL: " + truncate(fmt.Sprint(e.Data["why"]), 60)
+		x.release, x.Outcome = true, "FAIL: "+truncate(fmt.Sprint(e.Data["why"]), 60)
 	case "eval.done":
 		x.Outcome = "eval: " + fmt.Sprint(e.Data["outcome"])
 	case "goal.checked":
@@ -197,6 +198,9 @@ func (x *Row) apply(e Event) {
 // an old run.held or task.failed after the run moved on (an approved hold merging, a failed run whose PR merged).
 // Only a run outcome is replaced (open, held, FAIL, cancelled, reverted); merged, release and eval outcomes stay the log's.
 func (x *Row) stateFrom(run *Run) {
+	if x.release {
+		return
+	}
 	switch x.Outcome {
 	case "open", "held: owner", "cancelled", "reverted":
 	default:
@@ -215,9 +219,11 @@ func (x *Row) stateFrom(run *Run) {
 	case Active(run.State):
 		x.Outcome = "open"
 	case run.State == Failed:
-		if !strings.HasPrefix(x.Outcome, "FAIL") {
+		if run.FailReason != "" || !strings.HasPrefix(x.Outcome, "FAIL") {
 			x.Outcome = "FAIL: " + truncate(or(run.FailReason, "failed"), 60)
 		}
+	case run.State == Evaluated:
+		x.Outcome = or(run.Outcome, "eval: done")
 	case run.State == Cancelled:
 		x.Outcome = "cancelled"
 	case run.State == Reverted:
