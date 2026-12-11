@@ -294,6 +294,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 	if a := r.buildBehindCheck(now); a != nil {
 		out = append(out, *a)
 	}
+	if a := r.preflightCheck(now); a != nil {
+		out = append(out, *a)
+	}
 	open, _ := s.Asks("open")
 	open = ownerAsks(open) // a question to the boss or the planner reaches the owner in the digest, not here
 	maxAge := time.Duration(cfgInt(r.Store, "ask_alert_h")) * time.Hour
