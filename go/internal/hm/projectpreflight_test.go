@@ -174,6 +174,10 @@ func TestProjectPreflightGateTools(t *testing.T) {
 		"check() { make test; }; check":                     "",
 		"case $X in a|b) go test;; esac":                    "",
 		". .venv/bin/activate && pytest":                    "",
+		"diff <(sort a) <(sort b)":                          "diff sort",
+		"(( n++ )) && make":                                 "",
+		"x=(a b); echo $x":                                  "",
+		"PATH+=:/opt/x; mytool":                             "",
 		"export PATH=$PWD/bin:$PATH; mytool":                "",
 	} {
 		if got := strings.Join(gateTools(cmd), " "); got != want {

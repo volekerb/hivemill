@@ -1189,7 +1189,8 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 				return nil, err
 			}
 			startable = slices.DeleteFunc(startable, func(t Task) bool { return t.Kind == KindRelease })
-			if len(startable) < want {
+			// a project failing preflight holds its queue until health's named item is fixed: more tasks would wait too
+			if len(startable) < want && len(r.projectPreflight(g.Project, time.Now())) == 0 {
 				out = append(out, fmt.Sprintf("queue_low:%s=%d/%d", g.Project, len(startable), want))
 			}
 			if !dispatched[g.Project] {

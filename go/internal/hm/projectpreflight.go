@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"factory/go/internal/shlex"
 )
@@ -50,7 +51,7 @@ func (r *Runner) projectPreflight(project string, now time.Time) []string {
 	}
 	gates := r.preflightGates(project)
 	// the tool check reads this process's PATH: a probe from another PATH is a different result
-	key := strings.Join(append(gates, envValue(cleanEnv(), "PATH")), "\n")
+	key := strings.Join(append(gates, r.gatePath()), "\n")
 	var c preflightResult
 	if json.Unmarshal([]byte(r.Store.Meta(preflightMeta(project))), &c) == nil && c.Gate == key {
 		ttl := preflightTTL
@@ -69,10 +70,20 @@ func (r *Runner) projectPreflight(project string, now time.Time) []string {
 }
 
 // preflightGates are the gate commands of a project: gate_cmd, and pr_gate_cmd when it differs.
+// gatePath is where the gate finds its tools: the runner's clean PATH, then the session PATH (~/.local/bin first)
+// a Stop-hook gate runs with.
+func (r *Runner) gatePath() string {
+	return envValue(cleanEnv(), "PATH") + string(os.PathListSeparator) + sessionPath(r.Env.UserHome)
+}
+
 func (r *Runner) preflightGates(project string) []string {
 	var out []string
 	if cmd, _, err := r.readProjectGate(project); err == nil && strings.TrimSpace(cmd) != "" {
 		out = append(out, cmd)
+	}
+	// the PR gate runs only for a project without CI checks (gate.go)
+	if none, _ := r.ciMode(project); !none {
+		return out
 	}
 	if cmd, _, err := r.readPRGate(project); err == nil && strings.TrimSpace(cmd) != "" && !slices.Contains(out, cmd) {
 		out = append(out, cmd)
@@ -92,7 +103,7 @@ func (r *Runner) ProjectPreflight(p Project) []string {
 	if why := r.preflightTokenScope(p); why != "" {
 		out = append(out, why)
 	}
-	path := envValue(cleanEnv(), "PATH")
+	path := r.gatePath()
 	var seen []string
 	for _, gate := range r.preflightGates(p.ID) {
 		for _, tool := range gateTools(gate) {
@@ -186,11 +197,15 @@ func gateTools(cmd string) []string {
 	}
 	for _, t := range toks {
 		// a gate that changes PATH or sources a file finds tools the runner's PATH does not
-		if t == "source" || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") {
+		if t == "source" || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") || strings.HasPrefix(t, "PATH+=") ||
+			strings.Contains(t, "=(") || t == "((" {
 			return nil
 		}
 	}
 	for i := 0; i+1 < len(toks); i++ {
+		if strings.HasSuffix(toks[i], "=") && toks[i+1] == "(" {
+			return nil // name=( array )
+		}
 		if toks[i] == "(" && toks[i+1] == ")" || strings.HasSuffix(toks[i], "()") {
 			return nil // name() { ...; }
 		}
@@ -199,7 +214,8 @@ func gateTools(cmd string) []string {
 	start, redirect := true, false
 	for _, t := range toks {
 		switch {
-		case t == "&&" || t == "||" || t == ";" || t == "|" || t == "&" || t == "|&" || t == "(" || t == ")" || t == ";;":
+		case t == "&&" || t == "||" || t == ";" || t == "|" || t == "&" || t == "|&" || t == "(" || t == ")" || t == ";;" ||
+			t == "<(" || t == ">(" || t == "$(":
 			start, redirect = true, false
 			continue
 		case strings.Trim(t, "<>&") == "" || strings.HasSuffix(t, ">") || strings.HasSuffix(t, "<"):
@@ -212,6 +228,9 @@ func gateTools(cmd string) []string {
 			continue
 		case strings.Trim(t, "0123456789") == "":
 			continue // the descriptor of a redirection (2>file)
+		}
+		if !strings.ContainsFunc(t, func(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }) {
+			continue // punctuation the lexer keeps whole, such as (( or <(
 		}
 		if name, _, ok := strings.Cut(t, "="); ok && name != "" && !strings.ContainsAny(name, "/$") {
 			continue // VAR=value before the command
