@@ -129,7 +129,8 @@ func (r *Runner) reportTmpSessions(ctx context.Context, rep *CleanReport) {
 			if i >= tmpSizeSessions {
 				break
 			}
-			s := TmpSession{Machine: r.Machine(), Path: e.path, Bytes: e.size.Bytes, Newest: e.size.Newest}
+			// no machine here: a session machine has no factory DB to name itself; Clean and the merge name it
+			s := TmpSession{Path: e.path, Bytes: e.size.Bytes, Newest: e.size.Newest}
 			for j, c := range tmpEntries(ctx, rep, e.path, true) {
 				if j >= tmpSizeChildren {
 					break
