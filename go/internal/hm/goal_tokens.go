@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -261,4 +262,104 @@ func (s *SQLite) GoalTokenOrg(id string) (string, error) {
 		return "", fmt.Errorf("no goal %s", id)
 	}
 	return org, nil
+}
+
+// GoalTaskCost is one task's priced sessions (task, gate and judge roles alike), at model prices.
+type GoalTaskCost struct {
+	Task   string
+	USD    float64
+	Priced int // sessions with a transcript that could be priced
+	Total  int // sessions recorded for the task
+}
+
+// GoalCost sums the priced sessions of every task of a goal. Priced is 0 when no session of the goal was priced.
+type GoalCost struct {
+	USD    float64
+	Priced int
+	Tasks  []GoalTaskCost // tasks with at least one recorded session, by id
+}
+
+// GoalSessionCost prices the sessions of every task of a goal: those in hm_sessions and those only the event log
+// names (session.started / session.ended), as the scoreboard does. A session's $ is its local transcript's
+// priced requests (one scan for the whole goal) or, when no transcript here prices it, the cumulative USD its
+// session.ended logged (a remote session), the same rule as the scoreboard. A session with neither is not priced.
+func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
+	var out GoalCost
+	s, err := r.sq()
+	if err != nil {
+		return out, err
+	}
+	tasks, err := s.Tasks(goal, "")
+	if err != nil {
+		return out, err
+	}
+	of := map[string]string{} // session id -> task
+	ofTask := map[string]bool{}
+	for _, t := range tasks {
+		ofTask[t.ID] = true
+		sess, err := s.Sessions(t.ID)
+		if err != nil {
+			return out, err
+		}
+		for _, x := range sess {
+			of[x.SID] = t.ID
+		}
+	}
+	evs, err := r.Log.Read()
+	if err != nil {
+		return out, err
+	}
+	logged := map[string]float64{} // every session's last logged USD; filtered by of below, so event order does not matter
+	for _, e := range evs {
+		if e.Session == "" || (e.Event != "session.started" && e.Event != "session.ended") {
+			continue
+		}
+		if _, ok := of[e.Session]; !ok && ofTask[e.TaskID] {
+			of[e.Session] = e.TaskID
+		}
+		if e.Event != "session.ended" {
+			continue
+		}
+		if u, ok := usageOf(e); ok { // cumulative: the last line wins
+			logged[e.Session] = u.USD
+		}
+	}
+	if len(of) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(of))
+	for sid := range of {
+		ids = append(ids, sid)
+	}
+	usd := map[string]float64{}
+	for sid, b := range spend.SessionCosts(filepath.Join(r.Env.UserHome, ".claude", "projects"), ids) {
+		if b.Requests > b.Unpriced && b.Cost > 0 {
+			usd[sid] = b.Cost
+		}
+	}
+	for sid, v := range logged { // the scoreboard's rule: the logged USD only when no transcript here prices it
+		if _, ok := of[sid]; ok && usd[sid] == 0 && v > 0 {
+			usd[sid] = v
+		}
+	}
+	count := map[string]int{}
+	for _, task := range of {
+		count[task]++
+	}
+	at := map[string]int{} // task -> index in out.Tasks, in task id order
+	for _, t := range tasks {
+		if n := count[t.ID]; n > 0 {
+			at[t.ID] = len(out.Tasks)
+			out.Tasks = append(out.Tasks, GoalTaskCost{Task: t.ID, Total: n})
+		}
+	}
+	for sid, v := range usd {
+		v = math.Round(v*10000) / 10000 // as SessionCosts rounds
+		tc := &out.Tasks[at[of[sid]]]
+		tc.USD += v
+		tc.Priced++
+		out.USD += v
+		out.Priced++
+	}
+	return out, nil
 }
