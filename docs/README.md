@@ -69,6 +69,7 @@ Pages about `hivemill`, the runner: a Go binary that runs one Claude Code sessio
 - [analysis/backlog-audit-2026-12-08-part3.md](analysis/backlog-audit-2026-12-08-part3.md): backlog audit part 3 (goals G-059 to G-062): one verdict per open task, with evidence and run order.
 - [analysis/g091-prompts.md](analysis/g091-prompts.md): G-091 prompt and spec review: what the task, judge and planner texts do to cause extra rounds, rereads and long sessions.
 - [analysis/retries-and-budgets-2026-12.md](analysis/retries-and-budgets-2026-12.md): G-091 synthesis: patterns, root causes ranked by cost, proposed fixes and owner decisions for retries and budget overruns.
+- [analysis/flow-synthesis-2026-12.md](analysis/flow-synthesis-2026-12.md): G-078 synthesis of the three flow studies: gaps ranked by dollars and hours lost per week, fixes already on main, proposals and study cost.
 - [analysis/g091-budgets.md](analysis/g091-budgets.md): budget and spend data for the last 14 days: over-budget tasks, where the money went, and what predicts an overrun.
 - [analysis/backlog-audit-2026-12-08-g005.md](analysis/backlog-audit-2026-12-08-g005.md): keep, obsolete, done or owner verdict for each open G-005 task.
 - [analysis/branches-2026-12.md](analysis/branches-2026-12.md): branch cleanup report: counts before, the prune plan, and the owner list, built from read-only git.
