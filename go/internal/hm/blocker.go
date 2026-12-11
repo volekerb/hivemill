@@ -28,6 +28,8 @@ func (r *Runner) blockerAlert(now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// a preflight hold has its own owner alert (hivemill-preflight) naming the missing item
+	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Kind == BlockedPreflight })
 	if r.noneStartable(ready, blocked) == "" {
 		// drain or a full cap restarts the delay but starts nothing: only a startable task, or no todo task, closes
 		if len(ready) > 0 || len(blocked) == 0 {

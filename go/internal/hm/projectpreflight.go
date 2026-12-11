@@ -205,7 +205,7 @@ func gateTools(cmd string) []string {
 	}
 	for _, t := range toks {
 		// a gate that changes PATH or sources a file finds tools the runner's PATH does not
-		if t == "source" || strings.HasPrefix(t, "#") || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") || strings.HasPrefix(t, "PATH+=") ||
+		if t == "exec" || t == "source" || strings.HasPrefix(t, "#") || t == "." || t == "export" || t == "eval" || strings.HasPrefix(t, "PATH=") || strings.HasPrefix(t, "PATH+=") ||
 			strings.Contains(t, "=(") || t == "((" {
 			return nil
 		}
@@ -267,7 +267,7 @@ func gateTools(cmd string) []string {
 func onPath(tool, path string) bool {
 	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {
-			continue // resolves against the gate's worktree, not this process's directory
+			return true // resolves against the gate's worktree, not this process's directory: cannot tell
 		}
 		if fi, err := os.Stat(filepath.Join(dir, tool)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
 			return true

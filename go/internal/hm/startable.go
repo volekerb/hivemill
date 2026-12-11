@@ -28,7 +28,7 @@ type BlockedTask struct {
 
 // Queue splits the todo coder tasks of the active goals of these projects into those a pass would start (deps done, spec
 // set, spec gate passing, never run, or retried: a task with a run is started again only after `hivemill task retry`,
-// on its own branch and PR) and those it skips, each with the first reason that holds: a run, then lint, then deps.
+// on its own branch and PR) and those it skips, each with the first reason that holds: reserved, a run, then lint, deps, then the project preflight.
 func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, err error) {
 	ts, err := r.Store.ReadyTasks(projects)
 	if err != nil || len(ts) == 0 {
