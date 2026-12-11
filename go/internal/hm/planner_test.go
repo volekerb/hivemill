@@ -811,7 +811,7 @@ func TestPlannerWorkRedelivers(t *testing.T) {
 	r, s, f := plannerRunner(t, "runner")
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetCfg("planner_ack_s", Defaults["planner_ack_s"]) // 900, which the clock steps below straddle
-	_ = s.SetCfg("projects", "www")                           // no not_dispatched level: queue_low is the only level row
+	_ = s.SetCfg("projects", "www")                          // no not_dispatched level: queue_low is the only level row
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
 	t0 := time.Now().Truncate(time.Second)
 	attempts := func() (out []int) {

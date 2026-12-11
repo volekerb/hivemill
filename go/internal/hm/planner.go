@@ -205,6 +205,8 @@ const plannerMaxAttempts = 3
 // reports whether it restarted the planner.
 func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool {
 	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, false, nil)
+	// rows a wake would carry: a held, unchanged level is never typed again alone, so it is no work the planner sits on
+	news := r.productiveRow(parseHeard(r.Store.Meta("planner_heard")), now, time.Duration(cfgInt(r.Store, "planner_level_quiet_s"))*time.Second)
 	var stuck []PlannerWork
 	var why string
 	for _, w := range due {
@@ -214,7 +216,7 @@ func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool
 	}
 	if len(stuck) > 0 {
 		why = fmt.Sprintf("work #%d %s %s still open after %d deliveries", stuck[0].ID, stuck[0].Kind, stuck[0].Ref, stuck[0].Attempts)
-	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && len(due) > 0 {
+	} else if ts, err := strconv.ParseInt(r.Store.Meta("planner_busy_since"), 10, 64); err == nil && slices.ContainsFunc(due, news) {
 		max := time.Duration(cfgInt(r.Store, "planner_busy_max_s")) * time.Second
 		if busy := now.Sub(time.Unix(ts, 0)); max > 0 && busy > max {
 			stuck, why = due, fmt.Sprintf("busy for %s with work due", busy.Round(time.Second))
@@ -445,7 +447,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
 	heard := r.flappedHeard(levels, newLevels)
 	quietLast(due, live, parseHeard(heard), now, quiet)
-	news := r.productiveRow()
+	news := r.productiveRow(parseHeard(heard), now, quiet)
 	sort.SliceStable(due, func(i, j int) bool { return news(due[i]) && !news(due[j]) }) // the cut cannot drop the news
 	batch, items := wakeBatch(due)
 	var dueEvents, dueLevels []string
@@ -527,14 +529,19 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 
 // productiveRow reports whether a due row is news for the planner: an event or manual row (a failure, a hold, an ask, a
 // goal check, a manual wake), a level row never delivered (a new item), or a level whose state changed since it was told.
-// A level row told before with the same state is not: it held, and waking the planner for it again is an idle wake.
-func (r *Runner) productiveRow() func(PlannerWork) bool {
+// A level row told before with the same state is not: it held, and waking the planner for it again is an idle wake. Nor
+// is a new row of a level heard within quiet (it flapped away and back, as in DecideWake).
+func (r *Runner) productiveRow(heard map[string]time.Time, now time.Time, quiet time.Duration) func(PlannerWork) bool {
 	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
 	return func(w PlannerWork) bool {
-		if !plannerLevelKinds[w.Kind] || w.Delivered == "" {
+		if !plannerLevelKinds[w.Kind] {
 			return true
 		}
 		k := w.Kind + ":" + w.Ref
+		if w.Delivered == "" {
+			at, ok := heard[levelKey(state[k])]
+			return !ok || now.Sub(at) >= quiet
+		}
 		return levelKey(state[k]) != levelKey(told[k]) // none_startable's live counts are no news (levelKey)
 	}
 }
