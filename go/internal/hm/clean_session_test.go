@@ -15,7 +15,10 @@ import (
 func TestCleanSessionMachineNoPanic(t *testing.T) {
 	t.Parallel()
 	userHome := t.TempDir()
-	tmp := t.TempDir()
+	tmp, err := filepath.EvalSymlinks(t.TempDir()) // the temp roots are resolved (macOS: /var is /private/var)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := tmpSess(t, tmp, "sess-old", 1, 2*time.Hour)
 	fresh := tmpSess(t, tmp, "sess-fresh", 1, 0)
 	for _, spec := range []MachineSpec{
