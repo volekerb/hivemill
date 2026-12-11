@@ -805,11 +805,13 @@ func TestPlannerWorkStartableLevelsClear(t *testing.T) {
 	}
 }
 
-// An item the planner was told and did not close is typed again once planner_ack_s has passed.
+// An item the planner was told and did not close is typed again once planner_ack_s has passed. A level row alone is not:
+// an unchanged level is no productive event (TestPlannerWakeSkippedWithoutProductiveEvent).
 func TestPlannerWorkRedelivers(t *testing.T) {
 	r, s, f := plannerRunner(t, "runner")
 	_ = s.SetMeta("planner", "on")
 	_ = s.SetCfg("planner_ack_s", Defaults["planner_ack_s"]) // 900, which the clock steps below straddle
+	_ = s.SetCfg("projects", "www")                           // no not_dispatched level: queue_low is the only level row
 	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
 	t0 := time.Now().Truncate(time.Second)
 	attempts := func() (out []int) {
@@ -822,24 +824,29 @@ func TestPlannerWorkRedelivers(t *testing.T) {
 		}
 		return out
 	}
+	if err := s.EnqueuePlannerWork("task.failed", "T-1"); err != nil {
+		t.Fatal(err)
+	}
 	r.PlannerPass(t0)
 	got := f.sent()
-	if len(got) != 1 || !strings.HasPrefix(got[0], "hivemill-wake v1 ") || !strings.Contains(got[0], " reasons=not_dispatched:www queue_low:www=0/3") ||
-		!strings.Contains(got[0], " items=1:not_dispatched:www,2:queue_low:www") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "hivemill-wake v1 ") || !strings.Contains(got[0], " items=1:task.failed:T-1,2:queue_low:www") {
 		t.Fatalf("first wake: %q", got)
 	}
 	r.PlannerPass(t0.Add(899 * time.Second))
 	if n := len(f.sent()); n != 1 || fmt.Sprint(attempts()) != "[1 1]" {
 		t.Fatalf("redelivered after 899 s: %d wakes, attempts %v", n, attempts())
 	}
+	r.PlannerPass(t0.Add(901 * time.Second))
+	got = f.sent()
+	if len(got) != 2 || !strings.Contains(got[1], "1:task.failed:T-1") || fmt.Sprint(attempts()) != "[2 2]" {
+		t.Fatalf("not redelivered after 901 s: %q, attempts %v", got, attempts())
+	}
 	if err := r.PlannerDone([]int64{1}, ""); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.SetCfg("projects", "www") // not_dispatched stays gone, so only queue_low is left to redeliver
-	r.PlannerPass(t0.Add(901 * time.Second))
-	got = f.sent()
-	if len(got) != 2 || !strings.HasSuffix(got[1], " items=2:queue_low:www") || fmt.Sprint(attempts()) != "[2]" {
-		t.Fatalf("not redelivered after 901 s: %q, attempts %v", got, attempts())
+	r.PlannerPass(t0.Add(1802 * time.Second)) // queue_low is due again, unchanged and alone
+	if n := len(f.sent()); n != 2 || fmt.Sprint(attempts()) != "[2]" {
+		t.Fatalf("an unchanged level alone was typed again: %d wakes, attempts %v", n, attempts())
 	}
 }
 
@@ -1284,5 +1291,63 @@ func TestPlannerHookAllowsAskListNumbers(t *testing.T) {
 		if why := PlannerHook(strings.NewReader(in), "/home/user"); why != "" {
 			t.Errorf("%q refused: %s", cmd, why)
 		}
+	}
+}
+
+// A wake whose only reasons are levels the planner already heard, unchanged, is skipped and recorded as skipped; an event,
+// a new level and a manual wake still wake the planner.
+func TestPlannerWakeSkippedWithoutProductiveEvent(t *testing.T) {
+	r, s, f := plannerRunner(t, "runner")
+	_ = s.SetMeta("planner", "on")
+	_ = s.SetMeta("planner_cursor", "0")
+	_ = s.SetCfg("planner_ack_s", "900")
+	f.terms = []Terminal{{Name: PlannerName, State: "live", Agent: "claude-code", Status: "idle"}}
+	t0 := time.Now().Truncate(time.Second)
+
+	r.PlannerPass(t0) // the first short queue is news
+	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "queue_low:www=0/3") {
+		t.Fatalf("first wake: %q", got)
+	}
+	// past the ack time, the quiet period and the gap, with the same levels and nothing new: no session
+	later := t0.Add(2 * time.Hour)
+	r.PlannerPass(later)
+	if got := f.sent(); len(got) != 1 {
+		t.Fatalf("an unchanged level woke the planner again: %q", got)
+	}
+	if !strings.Contains(r.Store.Meta("planner_pending"), "no productive event") {
+		t.Fatalf("planner_pending = %q", r.Store.Meta("planner_pending"))
+	}
+	b, _ := os.ReadFile(r.Log.Path)
+	if !strings.Contains(string(b), `"planner.wake_skipped"`) || !strings.Contains(string(b), "no productive event since the last wake") {
+		t.Fatalf("skip not recorded:\n%s", b)
+	}
+
+	// a failure is productive: it wakes, and the held levels may ride along
+	_ = r.Log.Emit("task.failed", &Run{Task: "T-0001", Goal: "G-001", Project: "www"}, Event{Data: map[string]any{"reason": "x"}})
+	r.PlannerPass(later.Add(time.Minute))
+	if got := f.sent(); len(got) != 2 || !strings.Contains(got[1], "task.failed:T-0001") {
+		t.Fatalf("an event did not wake the planner: %q", got)
+	}
+
+	// a manual wake always goes out, even with nothing new
+	if err := r.PlannerWake(later.Add(2*time.Minute), ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.sent()); n != 3 {
+		t.Fatalf("a manual wake was skipped (%d wakes)", n)
+	}
+
+	// the planner closes its rows, as a real one does after a wake
+	work, _ := s.OpenPlannerWork()
+	for _, w := range work {
+		if err := r.PlannerDone([]int64{w.ID}, "handled"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a new todo task changes the queue level: that is news
+	addReady(t, s, 1)
+	r.PlannerPass(later.Add(2 * time.Hour))
+	if got := f.sent(); len(got) != 4 || !strings.Contains(got[3], "queue_low:www=1/3") {
+		t.Fatalf("a changed level did not wake the planner: %q", got)
 	}
 }
