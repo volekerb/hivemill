@@ -125,7 +125,8 @@ func (r *Runner) ProjectPreflight(p Project) []string {
 // files: GitHub refuses a push that changes one. It reads the scopes header of the token gh pushes with.
 func (r *Runner) preflightTokenScope(p Project) string {
 	// a project without a github.com repo pushes with some other credential
-	if r.Tools.Git == nil || r.Tools.GH == nil || p.RepoPath == "" || p.GHRepo == "" || strings.Contains(p.GHRepo, ".") {
+	if r.Tools.Git == nil || r.Tools.GH == nil || p.RepoPath == "" || strings.Count(p.GHRepo, "/") != 1 ||
+		strings.Contains(strings.Split(p.GHRepo, "/")[0], ".") {
 		return ""
 	}
 	s, err := r.sq()
@@ -193,6 +194,9 @@ var gateShellWords = []string{"!", "{", "}", "[", "[[", "]]", ".", ":", "alias",
 // left out: they are not looked up on PATH. A gate that defines a function or has a case statement is not read at
 // all, as its words are not all commands.
 func gateTools(cmd string) []string {
+	if strings.Contains(cmd, "\n") || strings.Contains(cmd, "<<") {
+		return nil // the lexer reads a newline as a space and a heredoc body as shell: too easy to misread
+	}
 	toks, err := shlex.Script(cmd)
 	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") || slices.Contains(toks, "[[") {
 		return nil
@@ -233,6 +237,9 @@ func gateTools(cmd string) []string {
 		}
 		if !strings.ContainsFunc(t, func(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }) {
 			continue // punctuation the lexer keeps whole, such as (( or <(
+		}
+		if strings.HasPrefix(t, "-") {
+			continue // an option of a prefix keyword (time -p)
 		}
 		if name, _, ok := strings.Cut(t, "="); ok && name != "" && !strings.ContainsAny(name, "/$") {
 			continue // VAR=value before the command
