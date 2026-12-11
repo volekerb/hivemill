@@ -70,8 +70,7 @@ var (
 	goNoPackagesRe = regexp.MustCompile(`matched no packages|no packages to (?:test|build|vet)|` +
 		`no required module provides package|is not in std|directory not found`)
 	// the package manager's own report that the checkout has no installed dependencies (pnpm, npm, yarn)
-	missingDepsRe = regexp.MustCompile(`(?m)(?:package\.json exists, but node_modules missing|node_modules missing|` +
-		`ERR_PNPM_NO_IMPORTER_MANIFEST|Cannot find module '[^']*' .*node_modules|node_modules: No such file or directory)`)
+	missingDepsRe = regexp.MustCompile(`(?m)package\.json exists, but node_modules missing`)
 	// a program word with no slash that the shell cannot find: a real missing program
 	bareNotFoundRe = regexp.MustCompile(`(?m)(?:^|[: ])[^\s:/]+: command not found`)
 	pathTokenRe    = regexp.MustCompile(`(\./[\w./-]+|[\w.-]+(?:/[\w.-]+)+)`)
@@ -87,8 +86,9 @@ func ProofWrongReason(rc int, out string, specFiles map[string]bool) string {
 	if rc == 0 || rc == 124 {
 		return ""
 	}
-	// the dry run's checkout has no installed dependencies: a failure that says so is the checkout's, not the spec's
-	if missingDepsRe.MatchString(out) {
+	// the dry run's checkout has no installed dependencies: a program the package manager reports not found is then
+	// the checkout's, not the spec's. A syntax error or a Go outside-module reason is still the spec's.
+	if missingDepsRe.MatchString(out) && !proofShellErrRe.MatchString(out) && !goOutsideRe.MatchString(out) {
 		return ""
 	}
 	tail := truncate(strings.TrimSpace(proofTailLines(out, 3)), 160)

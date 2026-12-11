@@ -109,6 +109,10 @@ func TestProofDryRunTypoStillRefused(t *testing.T) {
 			t.Error("a typo in the program name must stay refused")
 		}
 	}
+	warn := " WARN  Local package.json exists, but node_modules missing, did you mean to install?\n"
+	if ProofWrongReason(2, warn+"bash: -c: line 1: syntax error near unexpected token `)'\n", nil) == "" {
+		t.Error("a syntax error stays refused beside the missing node_modules warning")
+	}
 	acc := "1. a - cmd:pnpm zz-typo => exit 0"
 	probs := ProofDryRunProblems("", acc, time.Minute, func(Criterion) (int, string) { return 127, out })
 	if len(probs) != 1 {
