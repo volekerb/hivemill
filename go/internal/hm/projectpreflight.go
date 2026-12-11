@@ -17,8 +17,12 @@ import (
 // workflow scope when the base branch has .github/workflows, and every program the gate command calls must be on the
 // gate's PATH. A project with a problem is not dispatched (Queue, BlockedPreflight), and `hivemill health` names it.
 
-// preflightTTL is how long a preflight result holds before the next pass probes the project again.
-const preflightTTL = time.Hour
+// preflightTTL is how long a passing preflight result holds before the next pass probes the project again; a failing
+// one holds preflightFailTTL, so the owner's fix unblocks dispatch within minutes.
+const (
+	preflightTTL     = time.Hour
+	preflightFailTTL = 5 * time.Minute
+)
 
 // preflightMeta is the meta key of a project's cached preflight result.
 func preflightMeta(project string) string { return "preflight:" + project }
@@ -48,7 +52,11 @@ func (r *Runner) projectPreflight(project string, now time.Time) []string {
 	key := strings.Join(gates, "\n")
 	var c preflightResult
 	if json.Unmarshal([]byte(r.Store.Meta(preflightMeta(project))), &c) == nil && c.Gate == key {
-		if at, err := time.Parse(time.RFC3339, c.At); err == nil && now.Sub(at) >= 0 && now.Sub(at) < preflightTTL {
+		ttl := preflightTTL
+		if len(c.Problems) > 0 {
+			ttl = preflightFailTTL
+		}
+		if at, err := time.Parse(time.RFC3339, c.At); err == nil && now.Sub(at) >= 0 && now.Sub(at) < ttl {
 			return c.Problems
 		}
 	}
@@ -73,8 +81,12 @@ func (r *Runner) preflightGates(project string) []string {
 
 // ProjectPreflight probes a project's environment and returns each missing item, worded for the owner (none = ready).
 // A probe that cannot tell (no origin ref, gh failing, a token without a scopes header) reports nothing, so a passing
-// project is never held on a guess.
+// project is never held on a guess. With session machines other than this one configured, a task's gate and push run
+// there, so this runner's PATH and gh login prove nothing: the preflight checks nothing then.
 func (r *Runner) ProjectPreflight(p Project) []string {
+	if len(r.otherMachines()) > 0 {
+		return nil
+	}
 	var out []string
 	if why := r.preflightTokenScope(p); why != "" {
 		out = append(out, why)
@@ -98,7 +110,8 @@ func (r *Runner) ProjectPreflight(p Project) []string {
 // preflightTokenScope names a push token without the workflow scope when the project's base branch has workflow
 // files: GitHub refuses a push that changes one. It reads the scopes header of the token gh pushes with.
 func (r *Runner) preflightTokenScope(p Project) string {
-	if r.Tools.Git == nil || r.Tools.GH == nil || p.RepoPath == "" {
+	// a project without a github.com repo pushes with some other credential
+	if r.Tools.Git == nil || r.Tools.GH == nil || p.RepoPath == "" || p.GHRepo == "" || strings.Contains(p.GHRepo, ".") {
 		return ""
 	}
 	base := or(p.Base, "main")
@@ -140,18 +153,28 @@ func oauthScopes(reply string) (scopes []string, ok bool) {
 }
 
 // gateShellWords are bash keywords and builtins a gate command may start a command with; none needs PATH.
-var gateShellWords = []string{"!", "{", "}", "[", "[[", "]]", ".", ":", "alias", "case", "cd", "command", "do", "done",
-	"echo", "elif", "else", "esac", "eval", "exec", "exit", "export", "false", "fi", "for", "function", "if", "in",
-	"local", "printf", "pushd", "popd", "read", "return", "set", "shift", "source", "test", "then", "time", "trap",
-	"true", "type", "ulimit", "umask", "unset", "until", "wait", "while"}
+// The list is bash's `compgen -k` and `compgen -b`.
+var gateShellWords = []string{"!", "{", "}", "[", "[[", "]]", ".", ":", "alias", "bg", "bind", "break", "builtin",
+	"caller", "case", "cd", "command", "compgen", "complete", "compopt", "continue", "coproc", "declare", "dirs",
+	"disown", "do", "done", "echo", "elif", "else", "enable", "esac", "eval", "exec", "exit", "export", "false", "fc",
+	"fg", "fi", "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let", "local",
+	"logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray", "readonly", "return", "select", "set",
+	"shift", "shopt", "source", "suspend", "test", "then", "time", "times", "trap", "true", "type", "typeset", "ulimit",
+	"umask", "unalias", "unset", "until", "wait", "while"}
 
 // gateTools are the programs a gate command runs by name: the first word of each simple command, past variable
 // assignments, redirections and shell keywords. Paths, words with an expansion and anything the lexer cannot read are
-// left out: they are not looked up on PATH.
+// left out: they are not looked up on PATH. A gate that defines a function or has a case statement is not read at
+// all, as its words are not all commands.
 func gateTools(cmd string) []string {
 	toks, err := shlex.Script(cmd)
-	if err != nil {
+	if err != nil || slices.Contains(toks, "case") || slices.Contains(toks, "function") {
 		return nil
+	}
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i] == "(" && toks[i+1] == ")" || strings.HasSuffix(toks[i], "()") {
+			return nil // name() { ...; }
+		}
 	}
 	var out []string
 	start, redirect := true, false
@@ -168,6 +191,8 @@ func gateTools(cmd string) []string {
 			continue
 		case !start:
 			continue
+		case strings.Trim(t, "0123456789") == "":
+			continue // the descriptor of a redirection (2>file)
 		}
 		if name, _, ok := strings.Cut(t, "="); ok && name != "" && !strings.ContainsAny(name, "/$") {
 			continue // VAR=value before the command

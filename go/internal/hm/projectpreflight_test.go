@@ -86,23 +86,36 @@ func TestProjectPreflightNamesMissingTokenScope(t *testing.T) {
 		t.Fatalf("the cached result was probed again: %d probes", probes)
 	}
 
-	// the owner adds the scope: the next probe (past the cache) passes and the task is dispatched
+	// a session machine runs the push elsewhere, and a repo off github.com pushes with another credential
+	_ = s.SetCfg("session_machines", "zz-worker1")
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); len(got) != 0 {
+		t.Fatalf("with a session machine: %q", got)
+	}
+	_ = s.SetCfg("session_machines", "")
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "ghe.example/zz/www"}); len(got) != 0 {
+		t.Fatalf("off github.com: %q", got)
+	}
+
+	// the owner adds the scope: the next probe (past the short cache of a failure) passes and the task is dispatched
 	scopes = "repo, workflow"
-	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent"}); len(got) != 0 {
+	if got := r.projectPreflight("www", time.Now().Add(time.Minute)); len(got) == 0 {
+		t.Fatal("a failure was probed again within its cache")
+	}
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); len(got) != 0 {
 		t.Fatalf("a token with the workflow scope: %q", got)
 	}
-	if got := r.projectPreflight("www", time.Now().Add(preflightTTL+time.Minute)); len(got) != 0 {
+	if got := r.projectPreflight("www", time.Now().Add(preflightFailTTL+time.Minute)); len(got) != 0 {
 		t.Fatalf("after the cache: %q", got)
 	}
 
 	// a reply without a scopes header (fine-grained token) or a repo without workflows is never held on a guess
 	r.Tools.GH = func(string, ...string) (int, string, string) { return 0, "HTTP/2.0 200 OK\r\n\r\n{}", "" }
-	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent"}); len(got) != 0 {
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); len(got) != 0 {
 		t.Fatalf("no scopes header: %q", got)
 	}
 	r.Tools.Git = git
 	scopes = "repo"
-	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent"}); len(got) != 0 {
+	if got := r.ProjectPreflight(Project{ID: "www", RepoPath: "/nonexistent", GHRepo: "zz-test/www"}); len(got) != 0 {
 		t.Fatalf("no workflow files: %q", got)
 	}
 }
@@ -149,6 +162,10 @@ func TestProjectPreflightGateTools(t *testing.T) {
 		"$HOME/bin/gate && ./run.sh && /usr/bin/env go vet": "",
 		"(uv run pytest) | tee out":                         "uv tee",
 		`bash -c "unterminated`:                             "",
+		"shopt -s globstar; declare -x A=1; npm test":       "npm",
+		"2>/dev/null cargo build":                           "cargo",
+		"check() { make test; }; check":                     "",
+		"case $X in a|b) go test;; esac":                    "",
 	} {
 		if got := strings.Join(gateTools(cmd), " "); got != want {
 			t.Errorf("gateTools(%q) = %q, want %q", cmd, got, want)
