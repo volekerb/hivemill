@@ -221,7 +221,7 @@ func TestIdleAlertCountsReservedSeparately(t *testing.T) {
 	if len(c) != 1 || c[0].Kind != "hivemill-idle" {
 		t.Fatalf("checks: %+v", c)
 	}
-	if !strings.Contains(c[0].Text, "5 todo: 3 blocked by deps, 0 by lint, 1 have a run, 1 reserved for an outside owner") {
+	if !strings.Contains(c[0].Text, "5 todo: 3 blocked by deps, 0 by lint, 0 by preflight, 1 have a run, 1 reserved for an outside owner") {
 		t.Fatalf("idle alert: %s", c[0].Text)
 	}
 	lv, _ := r.PlannerLevels()

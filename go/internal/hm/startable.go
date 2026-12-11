@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Why a pass skips a todo task.
@@ -15,6 +16,8 @@ const (
 	BlockedReserved = "reserved"
 	BlockedLint     = "lint"
 	BlockedDeps     = "deps"
+	// BlockedPreflight is a task of a project whose environment lacks what its sessions or gate need (projectpreflight.go).
+	BlockedPreflight = "preflight"
 )
 
 // BlockedTask is a todo task a pass skips: Kind is one of the Blocked constants, Reason is what the owner reads.
@@ -25,7 +28,7 @@ type BlockedTask struct {
 
 // Queue splits the todo coder tasks of the active goals of these projects into those a pass would start (deps done, spec
 // set, spec gate passing, never run, or retried: a task with a run is started again only after `hivemill task retry`,
-// on its own branch and PR) and those it skips, each with the first reason that holds: a run, then lint, then deps.
+// on its own branch and PR) and those it skips, each with the first reason that holds: reserved, a run, then lint, deps, then the project preflight.
 func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, err error) {
 	ts, err := r.Store.ReadyTasks(projects)
 	if err != nil || len(ts) == 0 {
@@ -35,6 +38,8 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 	if err != nil {
 		return nil, nil, err
 	}
+	preflight := map[string][]string{}
+	now := time.Now()
 	for _, t := range ts {
 		skip := func(kind, reason string) { blocked = append(blocked, BlockedTask{t, kind, reason}) }
 		if why := r.reservedWork(t.ID); why != "" {
@@ -83,6 +88,17 @@ func (r *Runner) Queue(projects []string) (ready []Task, blocked []BlockedTask, 
 		if len(open) > 0 {
 			skip(BlockedDeps, "deps: "+strings.Join(open, ", "))
 			continue
+		}
+		if !release {
+			problems, ok := preflight[t.Project]
+			if !ok {
+				problems = r.projectPreflight(t.Project, now)
+				preflight[t.Project] = problems
+			}
+			if len(problems) > 0 {
+				skip(BlockedPreflight, "preflight: "+strings.Join(problems, "; "))
+				continue
+			}
 		}
 		ready = append(ready, t)
 	}
@@ -162,6 +178,9 @@ func (r *Runner) noneStartable(ready []Task, blocked []BlockedTask) string {
 	why := fmt.Sprintf("none_startable:todo=%d,blocked_by_deps=%d,blocked_by_lint=%d", len(blocked), n[BlockedDeps], n[BlockedLint])
 	if n[BlockedRun] > 0 {
 		why += fmt.Sprintf(",have_a_run=%d", n[BlockedRun])
+	}
+	if n[BlockedPreflight] > 0 {
+		why += fmt.Sprintf(",blocked_by_preflight=%d", n[BlockedPreflight])
 	}
 	if n[BlockedReserved] > 0 {
 		why += fmt.Sprintf(",reserved=%d", n[BlockedReserved])

@@ -150,7 +150,7 @@ func TestIdleAlertUsesStartable(t *testing.T) {
 	for _, id := range []string{"T-0001", "T-0005"} {
 		_ = s.UpdateTask(id, map[string]any{"depends_on": `["T-0099"]`})
 	}
-	if text := idle(); !strings.Contains(text, "0 startable tasks") || !strings.Contains(text, "5 todo: 3 blocked by deps, 1 by lint, 1 have a run") {
+	if text := idle(); !strings.Contains(text, "0 startable tasks") || !strings.Contains(text, "5 todo: 3 blocked by deps, 1 by lint, 0 by preflight, 1 have a run") {
 		t.Fatalf("idle alert: %s", text)
 	}
 	lv, _ := r.PlannerLevels()

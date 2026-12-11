@@ -28,6 +28,8 @@ func (r *Runner) blockerAlert(now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// a preflight hold has its own owner alert (hivemill-preflight) naming the missing item
+	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Kind == BlockedPreflight })
 	if r.noneStartable(ready, blocked) == "" {
 		// drain or a full cap restarts the delay but starts nothing: only a startable task, or no todo task, closes
 		if len(ready) > 0 || len(blocked) == 0 {
@@ -85,8 +87,8 @@ func (r *Runner) blockerText(now, since time.Time, blocked []BlockedTask) string
 	}
 	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(waiting[b], waiting[a]), cmp.Compare(a, b)) })
 	n := blockedCounts(blocked)
-	lines := []string{fmt.Sprintf("no task can start for %s: %d todo (%d blocked by deps, %d by lint, %d have a run%s)",
-		waitText(now.Sub(since)), len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun], reservedNote(n))}
+	lines := []string{fmt.Sprintf("no task can start for %s: %d todo (%d blocked by deps, %d by lint, %d by preflight, %d have a run%s)",
+		waitText(now.Sub(since)), len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedPreflight], n[BlockedRun], reservedNote(n))}
 	for _, id := range ids[:min(len(ids), blockerLines)] {
 		state, stop := r.blockerState(id, now)
 		lines = append(lines, fmt.Sprintf("%s: %d todo waiting; %s", id, waiting[id], state))

@@ -264,7 +264,7 @@ func AskLine(a Ask, now time.Time) string {
 
 // OwnerAlert is one condition `hivemill health --alert` reports to the owner.
 type OwnerAlert struct {
-	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp
+	Kind string // hivemill-idle | hivemill-asks | hivemill-disk | hivemill-clean | hivemill-tmp | hivemill-preflight
 	Ref  string // the feed row's text: the same ref while the condition is the same
 	Text string // what `hivemill health` prints
 }
@@ -292,6 +292,9 @@ func (r *Runner) OwnerChecks(now time.Time) []OwnerAlert {
 		out = append(out, *a)
 	}
 	if a := r.buildBehindCheck(now); a != nil {
+		out = append(out, *a)
+	}
+	if a := r.preflightCheck(now); a != nil {
 		out = append(out, *a)
 	}
 	open, _ := s.Asks("open")
@@ -386,8 +389,8 @@ func (r *Runner) idleCheck(s *SQLite, now time.Time) *OwnerAlert {
 			cause := "0 startable tasks in the dispatched projects"
 			if len(blocked) > 0 {
 				n := blockedCounts(blocked)
-				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d have a run%s; `hivemill task list --blocked`)",
-					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedRun], reservedNote(n))
+				cause += fmt.Sprintf(" (%d todo: %d blocked by deps, %d by lint, %d by preflight, %d have a run%s; `hivemill task list --blocked`)",
+					len(blocked), n[BlockedDeps], n[BlockedLint], n[BlockedPreflight], n[BlockedRun], reservedNote(n))
 			}
 			causes = append(causes, cause)
 		}
@@ -428,10 +431,13 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			}
 			_ = r.Store.SetMeta("idle_alerted", now.Format(time.RFC3339))
 			sent = append(sent, a.Kind)
-		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind":
+		case "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind", "hivemill-preflight":
 			next := "hivemill ask list"
 			if a.Kind != "hivemill-asks" {
 				next = "hivemill clean --dry-run"
+			}
+			if a.Kind == "hivemill-preflight" {
+				next = "hivemill health"
 			}
 			if a.Kind == "build_behind" {
 				next = "hivemill health"
@@ -452,7 +458,7 @@ func (r *Runner) RaiseOwnerAlerts(now time.Time, checks []OwnerAlert) ([]string,
 			r.ownerAlert(a.Kind, a.Text)
 		}
 	}
-	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind"} {
+	for _, k := range []string{"hivemill-idle", "hivemill-asks", "hivemill-disk", "hivemill-clean", "hivemill-tmp", "build_behind", "hivemill-preflight"} {
 		if !have[k] {
 			_ = s.CloseAlertKind(k)
 			if k == "hivemill-idle" {

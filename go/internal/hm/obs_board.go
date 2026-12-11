@@ -267,10 +267,13 @@ func (s *obsServer) buildBoard(o *Obs, project string) *Board {
 				continue
 			}
 			cause := "Waiting for a dependency"
-			if x.Kind == BlockedLint {
+			switch x.Kind {
+			case BlockedLint:
 				cause = "Spec does not pass the lint"
+			case BlockedPreflight:
+				cause = "Project preflight failing"
 			}
-			add("queued", cause, x.Kind == BlockedLint, BoardCard{Task: x.Task.ID, Title: x.Task.Title, Project: x.Task.Project, Note: truncate(x.Reason, 80)})
+			add("queued", cause, x.Kind == BlockedLint || x.Kind == BlockedPreflight, BoardCard{Task: x.Task.ID, Title: x.Task.Title, Project: x.Task.Project, Note: truncate(x.Reason, 80)})
 		}
 	}
 	for _, def := range [][2]string{{"queued", "Queued"}, {"working", "Working"}, {"ci", "In CI"}, {"merge", "To merge"}, {"held", "Held for you"}, {"done", "Done today"}} {

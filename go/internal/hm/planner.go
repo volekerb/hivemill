@@ -1188,7 +1188,8 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 	}
 	// Releases consume neither coding sessions nor the coding-work queue target.
 	ready = slices.DeleteFunc(ready, func(t Task) bool { return t.Kind == KindRelease })
-	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Task.Kind == KindRelease })
+	// a task held by its project's preflight waits on the owner (health names the item), not on more planning
+	blocked = slices.DeleteFunc(blocked, func(b BlockedTask) bool { return b.Task.Kind == KindRelease || b.Kind == BlockedPreflight })
 	if why := r.noneStartable(ready, blocked); why != "" {
 		out = append(out, why)
 	}
@@ -1218,7 +1219,8 @@ func (r *Runner) PlannerLevels() ([]string, error) {
 				return nil, err
 			}
 			startable = slices.DeleteFunc(startable, func(t Task) bool { return t.Kind == KindRelease })
-			if len(startable) < want {
+			// a project failing preflight holds its queue until health's named item is fixed: more tasks would wait too
+			if len(startable) < want && len(r.projectPreflight(g.Project, time.Now())) == 0 {
 				out = append(out, fmt.Sprintf("queue_low:%s=%d/%d", g.Project, len(startable), want))
 			}
 			if !dispatched[g.Project] {
