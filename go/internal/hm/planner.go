@@ -445,6 +445,8 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
 	heard := r.flappedHeard(levels, newLevels)
 	quietLast(due, live, parseHeard(heard), now, quiet)
+	news := r.productiveRow()
+	sort.SliceStable(due, func(i, j int) bool { return news(due[i]) && !news(due[j]) }) // the cut cannot drop the news
 	batch, items := wakeBatch(due)
 	var dueEvents, dueLevels []string
 	for _, w := range batch {
@@ -469,7 +471,7 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		fp = live["none_startable:"]
 	}
 	_ = r.Store.SetMeta("planner_fp", fp)
-	if d.Wake && !force && !r.productiveWork(due) {
+	if d.Wake && !force && !slices.ContainsFunc(batch, news) {
 		// only levels the planner already heard, unchanged: a session for them finds nothing to do
 		d.Wake, d.Why = false, "no productive event since the last wake"
 		r.noteSkip(now, d.Why)
@@ -523,21 +525,18 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	return true
 }
 
-// productiveWork reports whether a due row is news for the planner: an event or manual row (a failure, a hold, an ask, a
+// productiveRow reports whether a due row is news for the planner: an event or manual row (a failure, a hold, an ask, a
 // goal check, a manual wake), a level row never delivered (a new item), or a level whose state changed since it was told.
 // A level row told before with the same state is not: it held, and waking the planner for it again is an idle wake.
-func (r *Runner) productiveWork(due []PlannerWork) bool {
+func (r *Runner) productiveRow() func(PlannerWork) bool {
 	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
-	for _, w := range due {
+	return func(w PlannerWork) bool {
 		if !plannerLevelKinds[w.Kind] || w.Delivered == "" {
 			return true
 		}
 		k := w.Kind + ":" + w.Ref
-		if levelKey(state[k]) != levelKey(told[k]) { // none_startable's live counts are no news (levelKey)
-			return true
-		}
+		return levelKey(state[k]) != levelKey(told[k]) // none_startable's live counts are no news (levelKey)
 	}
-	return false
 }
 
 // specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
