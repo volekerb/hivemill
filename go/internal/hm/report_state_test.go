@@ -28,9 +28,13 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 		{"T-0114", Cancelled, "release.failed", "FAIL: release"}, // a release outcome stays the log's
 		{"T-0115", Merged, "release.started", "open"},
 		{"T-0116", Evaluated, "run.held", "eval: pass"},
-		{"T-0117", Working, "eval.done", "open"},                       // an eval task dispatched again
-		{"T-0118", Merged, "release.failed,task.dispatched", "merged"}, // a release, then a normal run
-		{"T-0119", Merged, "pr.merged,task.failed", "merged"},          // merged again: the run's time counts
+		{"T-0117", Working, "eval.done", "open"},                              // an eval task dispatched again
+		{"T-0118", Merged, "release.failed,task.dispatched", "merged"},        // a release, then a normal run
+		{"T-0119", Merged, "pr.merged,task.failed", "merged"},                 // merged again: the run's time counts
+		{"T-0120", Reverted, "pr.merged", "reverted"},                         // the pr.reverted line is missing
+		{"T-0121", Failed, "pr.merged,task.dispatched", "FAIL: failed"},       // a later attempt failed
+		{"T-0122", Failed, "task.failed,task.dispatched", "FAIL: failed"},     // not the older attempt's reason
+		{"T-0123", Failed, "task.failed,eval.done", "eval: failed: no judge"}, // a failed eval stays an eval row
 	}
 	for _, c := range cases {
 		run := &Run{Task: c.task, Goal: "G-001", Project: "www", State: c.state}
@@ -44,11 +48,13 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 			run.Outcome = "eval: pass"
 		case "T-0119":
 			run.Merged = "2099-01-01T00:00:00Z"
+		case "T-0123":
+			run.Outcome = "eval: failed: no judge"
 		}
 		if err := s.PutRun(run); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Log.Emit("task.dispatched", run, Event{}); err != nil {
+		if err := r.Log.Emit("task.dispatched", run, Event{Data: map[string]any{"eval": c.task == "T-0123"}}); err != nil {
 			t.Fatal(err)
 		}
 		for _, ev := range strings.Split(c.event, ",") {

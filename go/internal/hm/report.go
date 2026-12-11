@@ -124,7 +124,7 @@ func (r *Runner) ReportRows() ([]Row, error) {
 func (x *Row) apply(e Event) {
 	switch e.Event {
 	case "task.dispatched":
-		x.release = false // a new attempt: its outcome is the run's again
+		x.release, x.Outcome = false, "open" // a new attempt: an older attempt's outcome is not this one's
 		if e.Data["eval"] == true {
 			x.Eval = true
 		}
@@ -197,7 +197,7 @@ func (x *Row) apply(e Event) {
 
 // stateFrom takes the row's state from the run, the record `run status` prints, so the two agree: the event log keeps
 // an old run.held, task.failed or eval.done after the run moved on (an approved hold merging, a retried run). Two log
-// outcomes stay: a release's own (release.* since the last dispatch), and merged when the run ended without merging.
+// outcomes stay: a release's own (release.* since the last dispatch), and merged when this attempt's run ended after it.
 func (x *Row) stateFrom(run *Run) {
 	if x.release {
 		return
@@ -206,6 +206,10 @@ func (x *Row) stateFrom(run *Run) {
 	case run.State == Merged:
 		x.Outcome = "merged"
 		x.merged = or(run.Merged, x.merged)
+	case run.State == Reverted:
+		x.Outcome = "reverted"
+	case x.Eval && run.Outcome != "" && !Active(run.State):
+		x.Outcome = run.Outcome // an eval run that failed still reads as an eval outcome
 	case x.Outcome == "merged" && !Active(run.State) && run.State != Held:
 		// the PR merged; a run that ended failed or cancelled after it is not failed spend
 	case run.State == Held || (run.State == Failed && strings.HasPrefix(run.FailReason, "merge blocked: ") && OwnerMerges(run.FailReason)):
@@ -222,8 +226,6 @@ func (x *Row) stateFrom(run *Run) {
 		}
 	case run.State == Cancelled:
 		x.Outcome = "cancelled"
-	case run.State == Reverted:
-		x.Outcome = "reverted"
 	}
 }
 
