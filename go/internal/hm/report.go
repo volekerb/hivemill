@@ -76,7 +76,7 @@ func (r *Runner) ReportRows() ([]Row, error) {
 		}
 		x := get(e.TaskID)
 		if e.Event == "task.dispatched" { // a new attempt: an older attempt's outcome is not this one's (report only)
-			x.release, x.Outcome = false, "open"
+			x.release, x.Outcome, x.Eval = false, "open", false
 		}
 		x.apply(e)
 	}

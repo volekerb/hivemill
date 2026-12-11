@@ -92,6 +92,9 @@ func TestReportAndRunStatusAgreeOnHeldRuns(t *testing.T) {
 	if h := got["T-0119"].HoursToMerge; h == nil || *h < 1000 {
 		t.Errorf("hours to merge do not come from the run's merge time: %v", h)
 	}
+	if got["T-0124"].Eval || !got["T-0123"].Eval {
+		t.Errorf("the eval flag is not the latest dispatch's: T-0123 %v, T-0124 %v", got["T-0123"].Eval, got["T-0124"].Eval)
+	}
 	if n := Summarise(rows).Merged; n != 5 {
 		t.Errorf("merged count %d, want 5", n)
 	}
