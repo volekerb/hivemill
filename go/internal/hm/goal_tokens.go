@@ -262,3 +262,53 @@ func (s *SQLite) GoalTokenOrg(id string) (string, error) {
 	}
 	return org, nil
 }
+
+// GoalTaskCost is one task's priced sessions (task, gate and judge roles alike), at model prices.
+type GoalTaskCost struct {
+	Task   string
+	USD    float64
+	Priced int // sessions with a transcript that could be priced
+	Total  int // sessions recorded for the task
+}
+
+// GoalCost sums the priced sessions of every task of a goal. Priced is 0 when no session of the goal was priced.
+type GoalCost struct {
+	USD    float64
+	Priced int
+	Tasks  []GoalTaskCost // tasks with at least one recorded session, by id
+}
+
+// GoalSessionCost reads each task's recorded sessions and prices them from local transcripts.
+func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
+	var out GoalCost
+	s, err := r.sq()
+	if err != nil {
+		return out, err
+	}
+	tasks, err := s.Tasks(goal, "")
+	if err != nil {
+		return out, err
+	}
+	for _, t := range tasks {
+		sess, err := s.Sessions(t.ID)
+		if err != nil {
+			return out, err
+		}
+		if len(sess) == 0 {
+			continue
+		}
+		ids := make([]string, 0, len(sess))
+		for _, x := range sess {
+			ids = append(ids, x.SID)
+		}
+		tc := GoalTaskCost{Task: t.ID, Total: len(ids)}
+		for _, v := range SessionCosts(r.Env.UserHome, ids) {
+			tc.USD += v
+			tc.Priced++
+		}
+		out.USD += tc.USD
+		out.Priced += tc.Priced
+		out.Tasks = append(out.Tasks, tc)
+	}
+	return out, nil
+}

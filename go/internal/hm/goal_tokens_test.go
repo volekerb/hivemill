@@ -240,3 +240,37 @@ func TestGoalTokensDrainsLargeTranscript(t *testing.T) {
 		t.Fatalf("partial transcript tally: %+v", got)
 	}
 }
+
+func TestGoalTokensSumsTaskSessions(t *testing.T) {
+	r, s := testRunner(t, "")
+	got, err := r.GoalSessionCost("G-001")
+	if err != nil || got.Priced != 0 || got.USD != 0 {
+		t.Fatalf("no session yet: %+v %v", got, err)
+	}
+	tallyExec(t, s, "INSERT INTO tasks(id,goal_id,title,spec,acceptance,status) VALUES('T-0002','G-001','zz-test task','spec','1. x - cmd:true => 0','todo')")
+	for _, x := range []Session{{SID: "coder", Task: "T-0001", Role: "task"}, {SID: "judge", Task: "T-0001", Role: "judge"},
+		{SID: "gate", Task: "T-0002", Role: "task"}, {SID: "lost", Task: "T-0002", Role: "task"}, {SID: "other", Task: "T-9999", Role: "task"}} {
+		x.Started = time.Now().Format(time.RFC3339)
+		if err := s.AddSession(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sid := range []string{"coder", "judge", "gate", "other"} {
+		tallyTranscript(t, r, sid, 100)
+	}
+	got, err = r.GoalSessionCost("G-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := SessionCosts(r.Env.UserHome, []string{"coder"})["coder"]
+	if one <= 0 || got.Priced != 3 || len(got.Tasks) != 2 {
+		t.Fatalf("bad sum: %+v", got)
+	}
+	a, b := got.Tasks[0], got.Tasks[1]
+	if a.Task != "T-0001" || a.Priced != 2 || a.Total != 2 || b.Task != "T-0002" || b.Priced != 1 || b.Total != 2 {
+		t.Fatalf("bad per-task lines: %+v", got.Tasks)
+	}
+	if d := got.USD - 3*one; d > 1e-9 || d < -1e-9 || a.USD+b.USD != got.USD {
+		t.Fatalf("total %v, want %v", got.USD, 3*one)
+	}
+}
