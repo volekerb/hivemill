@@ -445,6 +445,8 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	quiet := time.Duration(cfgInt(r.Store, "planner_level_quiet_s")) * time.Second
 	heard := r.flappedHeard(levels, newLevels)
 	quietLast(due, live, parseHeard(heard), now, quiet)
+	news := r.productiveRow(parseHeard(heard), now, quiet)
+	sort.SliceStable(due, func(i, j int) bool { return news(due[i]) && !news(due[j]) }) // the cut cannot drop the news
 	batch, items := wakeBatch(due)
 	var dueEvents, dueLevels []string
 	for _, w := range batch {
@@ -469,6 +471,11 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 		fp = live["none_startable:"]
 	}
 	_ = r.Store.SetMeta("planner_fp", fp)
+	if d.Wake && !force && !slices.ContainsFunc(batch, news) {
+		// only levels the planner already heard, unchanged: a session for them finds nothing to do
+		d.Wake, d.Why = false, "no productive event since the last wake"
+		r.noteSkip(now, d.Why)
+	}
 	if !d.Wake {
 		if d.Advance {
 			_ = r.Store.SetMeta("planner_heard", markHeard(r.Store.Meta("planner_heard"), nil, now, quiet)) // expire old keys
@@ -516,6 +523,28 @@ func (r *Runner) plannerWake(now time.Time, idle, force bool, manual string) boo
 	_ = r.Store.SetMeta("planner_pending", "")
 	_ = r.Log.Emit("planner.woken", nil, Event{Role: "planner", Data: map[string]any{"reasons": d.Reasons, "items": ids}})
 	return true
+}
+
+// productiveRow reports whether a due row is news for the planner: an event or manual row (a failure, a hold, an ask, a
+// goal check, a manual wake), a level row never delivered (a new item), or a level whose state changed since it was told.
+// A level row told before with the same state is not: it held, and waking the planner for it again is an idle wake. Nor
+// is a new row of a level heard within quiet (it flapped away and back, as in DecideWake).
+func (r *Runner) productiveRow(heard map[string]time.Time, now time.Time, quiet time.Duration) func(PlannerWork) bool {
+	told, state := r.metaMap("planner_told"), r.metaMap("planner_state")
+	return func(w PlannerWork) bool {
+		if !plannerLevelKinds[w.Kind] {
+			return true
+		}
+		k := w.Kind + ":" + w.Ref
+		if state[k] == "" {
+			return false // the level no longer holds: its row is closing as cleared
+		}
+		if w.Delivered == "" {
+			at, ok := heard[levelKey(state[k])]
+			return !ok || now.Sub(at) >= quiet
+		}
+		return levelKey(state[k]) != levelKey(told[k]) // none_startable's live counts are no news (levelKey)
+	}
 }
 
 // specDefectRefs are the tasks of the task.failed items whose run failed on a spec defect.
