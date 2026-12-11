@@ -87,6 +87,7 @@ func (r *Runner) ReportRows() ([]Row, error) {
 		}
 		if run, _ := r.Store.Run(t); run != nil {
 			x.RerunFailures = run.RerunFailures
+			x.stateFrom(run)
 			if x.Criteria == 0 {
 				x.Criteria = run.Criteria
 			}
@@ -189,6 +190,26 @@ func (x *Row) apply(e Event) {
 		x.Outcome = "eval: " + fmt.Sprint(e.Data["outcome"])
 	case "goal.checked":
 		x.GoalCheck = fmt.Sprint(e.Data["result"])
+	}
+}
+
+// stateFrom takes the row's state from the run, the record `run status` prints, so the two agree: the event log keeps
+// an old run.held or task.failed after the run moved on (an approved hold merging, a failed run whose PR merged).
+// Only a held or failed outcome is replaced; release and eval outcomes stay the log's.
+func (x *Row) stateFrom(run *Run) {
+	if x.Outcome != "open" && x.Outcome != "held: owner" && !strings.HasPrefix(x.Outcome, "FAIL") {
+		return
+	}
+	switch {
+	case run.State == Merged:
+		x.Outcome = "merged"
+		if x.merged == "" {
+			x.merged = run.Merged
+		}
+	case run.State == Held:
+		x.Outcome = "held: owner"
+	case Active(run.State):
+		x.Outcome = "open"
 	}
 }
 
