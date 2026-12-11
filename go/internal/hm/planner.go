@@ -205,8 +205,9 @@ const plannerMaxAttempts = 3
 // reports whether it restarted the planner.
 func (r *Runner) plannerStuck(s *SQLite, now time.Time, work []PlannerWork) bool {
 	due := dueWork(work, now, time.Duration(cfgInt(r.Store, "planner_ack_s"))*time.Second, false, nil)
-	// rows a wake would carry: a held, unchanged level is never typed again alone, so it is no work the planner sits on
-	news := r.productiveRow(parseHeard(r.Store.Meta("planner_heard")), now, time.Duration(cfgInt(r.Store, "planner_level_quiet_s"))*time.Second)
+	// a held level the planner was told, unchanged, is never typed again alone, so it is no work the planner sits on; every
+	// row not yet delivered still is
+	news := r.productiveRow(nil, now, 0)
 	var stuck []PlannerWork
 	var why string
 	for _, w := range due {
