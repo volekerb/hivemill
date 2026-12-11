@@ -69,6 +69,9 @@ var (
 		`directory prefix \S+ outside|outside main module`)
 	goNoPackagesRe = regexp.MustCompile(`matched no packages|no packages to (?:test|build|vet)|` +
 		`no required module provides package|is not in std|directory not found`)
+	// the package manager's own report that the checkout has no installed dependencies (pnpm, npm, yarn)
+	missingDepsRe = regexp.MustCompile(`(?m)(?:package\.json exists, but node_modules missing|node_modules missing|` +
+		`ERR_PNPM_NO_IMPORTER_MANIFEST|Cannot find module '[^']*' .*node_modules|node_modules: No such file or directory)`)
 	// a program word with no slash that the shell cannot find: a real missing program
 	bareNotFoundRe = regexp.MustCompile(`(?m)(?:^|[: ])[^\s:/]+: command not found`)
 	pathTokenRe    = regexp.MustCompile(`(\./[\w./-]+|[\w.-]+(?:/[\w.-]+)+)`)
@@ -82,6 +85,10 @@ var (
 // with no slash that is not found, and the Go outside-module reasons are refused. A proof that fails, or passes, for any other reason is fine.
 func ProofWrongReason(rc int, out string, specFiles map[string]bool) string {
 	if rc == 0 || rc == 124 {
+		return ""
+	}
+	// the dry run's checkout has no installed dependencies: a failure that says so is the checkout's, not the spec's
+	if missingDepsRe.MatchString(out) {
 		return ""
 	}
 	tail := truncate(strings.TrimSpace(proofTailLines(out, 3)), 160)
