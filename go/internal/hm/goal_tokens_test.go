@@ -278,20 +278,30 @@ func TestGoalTokensSumsTaskSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// "evonly" is in the event log only (no hm_sessions row); "coder" logged more than its local transcript prices.
+	for _, x := range []struct {
+		sid string
+		usd float64
+	}{{"evonly", 0.75}, {"coder", 5}} {
+		usd := x.usd
+		if err := r.Log.Emit("session.ended", &Run{Task: "T-0001", Goal: "G-001"}, Event{Session: x.sid, CostUSD: &usd}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err = r.GoalSessionCost("G-001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	one := SessionCosts(r.Env.UserHome, []string{"coder"})["coder"]
-	if one <= 0 || got.Priced != 4 || len(got.Tasks) != 2 {
+	one := SessionCosts(r.Env.UserHome, []string{"judge"})["judge"]
+	if one <= 0 || one >= 5 || got.Priced != 5 || len(got.Tasks) != 2 {
 		t.Fatalf("bad sum: %+v", got)
 	}
 	a, b := got.Tasks[0], got.Tasks[1]
-	if a.Task != "T-0001" || a.Priced != 2 || a.Total != 2 || b.Task != "T-0002" || b.Priced != 2 || b.Total != 3 {
+	if a.Task != "T-0001" || a.Priced != 3 || a.Total != 3 || b.Task != "T-0002" || b.Priced != 2 || b.Total != 3 {
 		t.Fatalf("bad per-task lines: %+v", got.Tasks)
 	}
 	near := func(x, y float64) bool { return x-y < 1e-9 && y-x < 1e-9 }
-	if !near(got.USD, 3*one+1.25) || !near(b.USD, one+1.25) || !near(a.USD+b.USD, got.USD) {
-		t.Fatalf("total %v, want %v", got.USD, 3*one+1.25)
+	if !near(a.USD, 5+one+0.75) || !near(b.USD, one+1.25) || !near(a.USD+b.USD, got.USD) {
+		t.Fatalf("total %+v", got)
 	}
 }

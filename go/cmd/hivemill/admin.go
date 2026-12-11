@@ -382,13 +382,13 @@ func cmdGoal(r *hm.Runner, args []string, stdin io.Reader, stdout, stderr io.Wri
 			fmt.Fprintln(stdout, id+" uses agent-hours, not a Claude token tally")
 			return 0
 		}
-		cost, err := r.GoalSessionCost(id)
-		if err != nil {
-			return fail(stderr, err)
-		}
 		snap, err := s.CachedGoalTokens()
 		if err != nil {
 			return fail(stderr, err)
+		}
+		cost, err := r.GoalSessionCost(id)
+		if err != nil { // the cached token tally below still prints
+			fmt.Fprintf(stderr, "%s cost: cannot sum the sessions: %v\n", id, err)
 		}
 		if cost.Priced > 0 {
 			fmt.Fprintf(stdout, "%s cost: $%.2f from %d priced sessions (task, gate and judge; model prices, not an invoice)\n", id, cost.USD, cost.Priced)

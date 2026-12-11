@@ -279,9 +279,10 @@ type GoalCost struct {
 	Tasks  []GoalTaskCost // tasks with at least one recorded session, by id
 }
 
-// GoalSessionCost prices each task's recorded sessions from local transcripts in one scan. A session no transcript
-// here prices (absent, empty, or only unpriced requests) falls back to the USD its session.ended event logged, as the
-// scoreboard does; a session with neither is not priced.
+// GoalSessionCost prices the sessions of every task of a goal: those in hm_sessions and those only the event log
+// names (session.started / session.ended), as the scoreboard does. A session's $ is the larger of its local
+// transcript's priced requests (one scan for the whole goal) and the cumulative USD its session.ended logged, so a
+// remote session, or a partial or partly priced local copy, is not undercounted. A session with neither is not priced.
 func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	var out GoalCost
 	s, err := r.sq()
@@ -292,29 +293,16 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	if err != nil {
 		return out, err
 	}
-	owner := map[string]int{} // session id -> index in out.Tasks
-	var ids []string
+	of := map[string]string{} // session id -> task
+	ofTask := map[string]bool{}
 	for _, t := range tasks {
+		ofTask[t.ID] = true
 		sess, err := s.Sessions(t.ID)
 		if err != nil {
 			return out, err
 		}
-		if len(sess) == 0 {
-			continue
-		}
 		for _, x := range sess {
-			owner[x.SID] = len(out.Tasks)
-			ids = append(ids, x.SID)
-		}
-		out.Tasks = append(out.Tasks, GoalTaskCost{Task: t.ID, Total: len(sess)})
-	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	usd := map[string]float64{}
-	for sid, b := range spend.SessionCosts(filepath.Join(r.Env.UserHome, ".claude", "projects"), ids) {
-		if b.Requests > b.Unpriced && b.Cost > 0 {
-			usd[sid] = b.Cost
+			of[x.SID] = t.ID
 		}
 	}
 	evs, err := r.Log.Read()
@@ -323,21 +311,51 @@ func (r *Runner) GoalSessionCost(goal string) (GoalCost, error) {
 	}
 	logged := map[string]float64{}
 	for _, e := range evs {
-		if _, ok := owner[e.Session]; !ok || e.Event != "session.ended" {
+		if e.Session == "" || (e.Event != "session.started" && e.Event != "session.ended") {
+			continue
+		}
+		if _, ok := of[e.Session]; !ok && ofTask[e.TaskID] {
+			of[e.Session] = e.TaskID
+		}
+		if _, ok := of[e.Session]; !ok || e.Event != "session.ended" {
 			continue
 		}
 		if u, ok := usageOf(e); ok { // cumulative: the last line wins
 			logged[e.Session] = u.USD
 		}
 	}
+	if len(of) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(of))
+	for sid := range of {
+		ids = append(ids, sid)
+	}
+	usd := map[string]float64{}
+	for sid, b := range spend.SessionCosts(filepath.Join(r.Env.UserHome, ".claude", "projects"), ids) {
+		if b.Requests > b.Unpriced && b.Cost > 0 {
+			usd[sid] = b.Cost
+		}
+	}
 	for sid, v := range logged {
-		if _, ok := usd[sid]; !ok && v > 0 {
+		if v > usd[sid] {
 			usd[sid] = v
+		}
+	}
+	count := map[string]int{}
+	for _, task := range of {
+		count[task]++
+	}
+	at := map[string]int{} // task -> index in out.Tasks, in task id order
+	for _, t := range tasks {
+		if n := count[t.ID]; n > 0 {
+			at[t.ID] = len(out.Tasks)
+			out.Tasks = append(out.Tasks, GoalTaskCost{Task: t.ID, Total: n})
 		}
 	}
 	for sid, v := range usd {
 		v = math.Round(v*10000) / 10000 // as SessionCosts rounds
-		tc := &out.Tasks[owner[sid]]
+		tc := &out.Tasks[at[of[sid]]]
 		tc.USD += v
 		tc.Priced++
 		out.USD += v
