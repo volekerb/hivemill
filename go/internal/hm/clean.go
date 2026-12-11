@@ -247,6 +247,9 @@ func (r *Runner) Clean(ctx context.Context, dryRun bool, now time.Time) (*CleanR
 	for i := range rep.Tmp {
 		rep.Tmp[i].Machine = r.Machine()
 	}
+	for i := range rep.TmpSessions {
+		rep.TmpSessions[i].Machine = r.Machine()
+	}
 	if err := r.cleanOldTranscripts(ctx, rep, now); err != nil {
 		rep.Errors = append(rep.Errors, "transcripts: "+err.Error())
 	}
