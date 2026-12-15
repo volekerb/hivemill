@@ -1960,6 +1960,7 @@ var wgetrcOpts = map[string]string{"outputdocument": "--output-document", "logfi
 var (
 	reCurlWriteOut = regexp.MustCompile(`%output\{(?:>>)?([^}]*)\}`)
 	reCurlGlobRef  = regexp.MustCompile(`#[0-9]+`)
+	reEchoFlags    = regexp.MustCompile(`^(?:-[neE]+ +)+`)
 )
 
 // downloadTargets lists the paths a curl or wget command writes, as far as its words tell. ok is false when an output
@@ -1967,9 +1968,17 @@ var (
 func (a *Analyzer) downloadTargets(name string, args []string, stdin stdinChannel) (targets []string, ok bool) {
 	tool := downloadTools[name]
 	opts, words := tool.parse(args)
-	input := append(append([]string{}, stdin.hs...), strings.ReplaceAll(stdin.pipe, `\n`, "\n")) // echo -e and printf
+	pipe := reEchoFlags.ReplaceAllString(stdin.pipe, "")
+	input := append(append([]string{}, stdin.hs...), strings.ReplaceAll(pipe, `\n`, "\n")) // echo -e and printf
 	isStdin := func(v string) bool { return v == "-" || rePTStdinPath.MatchString(ptNormpath(v)) }
 	expand := func(w string) string { return a.cfgExpand(substVars(w, a.vars)) }
+	urls := words[:0:0]
+	for _, w := range words { // a local path is no URL: `wget` may be a word another command searches for
+		if x := expand(w); !strings.HasPrefix(x, "/") || strings.HasPrefix(x, "//") {
+			urls = append(urls, w)
+		}
+	}
+	words = urls
 	add := func(vals ...string) {
 		for _, v := range vals {
 			if v != "" && v != "-" {
@@ -2189,12 +2198,13 @@ func rawWords(s string) []string {
 // hasSubst reports a command substitution in raw shell text.
 func hasSubst(s string) bool { return strings.Contains(s, "$(") || strings.Contains(s, "`") }
 
-// splitVars replaces each argument that is a known variable holding options by the words the shell makes of it.
+// splitVars replaces each argument that is a known variable holding options by the words the shell makes of it. A
+// variable the command text only has in double quotes stays one word.
 func (a *Analyzer) splitVars(args []string) []string {
 	var out []string
 	for _, w := range args {
 		v := w
-		if strings.HasPrefix(w, "$") {
+		if strings.HasPrefix(w, "$") && strings.Count(a.text, w) != strings.Count(a.text, `"`+w+`"`) {
 			v = substVars(w, a.vars)
 		}
 		if v != w && strings.Contains(" "+v, " -") {
@@ -2297,7 +2307,8 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 		return blockf("`" + name + "` with an output name from its variables or from stdin settings, which cannot be checked against " +
 			"the protected config/init files; write the name out as an option")
 	}
-	for _, words := range rawDownloadWords(a.text, name) {
+	// `\$(` in a double-quoted script is a substitution of the inner shell
+	for _, words := range rawDownloadWords(strings.ReplaceAll(a.text, `\$(`, "$("), name) {
 		if !anyOf(words, hasSubst) {
 			continue
 		}
