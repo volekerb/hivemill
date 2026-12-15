@@ -1914,7 +1914,7 @@ func curlConfigArgs(text string) []string {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' {
+		if line == "" || strings.IndexByte("#=:", line[0]) >= 0 {
 			continue
 		}
 		i := strings.IndexAny(line, " \t=:")
@@ -2124,6 +2124,9 @@ func rawDownloadWords(text, name string) [][]string {
 		}
 		start := i + k
 		i = start + len(name)
+		if i < len(text) && start > 0 && (text[i] == '"' || text[i] == '\'') && text[start-1] == text[i] {
+			i++ // the name itself is quoted
+		}
 		if i < len(text) && isSpaceAt(text, i) && (start == 0 || strings.IndexByte(" \t\n;|&(/`'\"", text[start-1]) >= 0) {
 			out = append(out, rawWords(text[i:]))
 		}
@@ -2198,17 +2201,21 @@ func rawWords(s string) []string {
 // hasSubst reports a command substitution in raw shell text.
 func hasSubst(s string) bool { return strings.Contains(s, "$(") || strings.Contains(s, "`") }
 
-// splitVars replaces each argument that is a known variable holding options by the words the shell makes of it. A
-// variable the command text only has in double quotes stays one word.
+// splitVars replaces each argument that is a known variable holding options by the words the shell makes of it: one
+// word when the command text only has the variable in double quotes.
 func (a *Analyzer) splitVars(args []string) []string {
 	var out []string
 	for _, w := range args {
 		v := w
-		if strings.HasPrefix(w, "$") && strings.Count(a.text, w) != strings.Count(a.text, `"`+w+`"`) {
+		if strings.HasPrefix(w, "$") {
 			v = substVars(w, a.vars)
 		}
 		if v != w && strings.Contains(" "+v, " -") {
-			out = append(out, strings.Fields(v)...)
+			if strings.Count(a.text, w) == strings.Count(a.text, `"`+w+`"`) {
+				out = append(out, v)
+			} else {
+				out = append(out, strings.Fields(v)...)
+			}
 		} else {
 			out = append(out, w)
 		}
@@ -2307,8 +2314,8 @@ func (a *Analyzer) persistDownload(name string, args []string, stdin stdinChanne
 		return blockf("`" + name + "` with an output name from its variables or from stdin settings, which cannot be checked against " +
 			"the protected config/init files; write the name out as an option")
 	}
-	// `\$(` in a double-quoted script is a substitution of the inner shell
-	for _, words := range rawDownloadWords(strings.ReplaceAll(a.text, `\$(`, "$("), name) {
+	// an escaped substitution in a double-quoted script is one of the inner shell
+	for _, words := range rawDownloadWords(strings.NewReplacer(`\$(`, "$(", "\\`", "`").Replace(a.text), name) {
 		if !anyOf(words, hasSubst) {
 			continue
 		}
