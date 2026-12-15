@@ -111,11 +111,81 @@ func TestWholePushAcceptsUvPrefix(t *testing.T) {
 	}
 }
 
+// The name is from the Python guard, which did not forward heredoc bodies. Since T-1052 they are forwarded and scanned.
 func TestUvRunWrapperHeredocNotForwarded(t *testing.T) {
-	body := "import subprocess; subprocess.run([\"git\",\"push\"])"
-	c := "uv run python3 <<'EOF'\n" + body + "\nEOF"
+	c := "uv run python3 <<'EOF'\n" + uvPyPush + "\nEOF"
+	if msg, blocked := uvBlockMsg(t, c, "qa"); !blocked || !strings.Contains(msg, "stdin code") {
+		t.Errorf("qa heredoc %q: got %q blocked=%v, want the stdin code refusal", c, msg, blocked)
+	}
+	c = "uv run python3 <<'EOF'\nprint('hello')\nEOF"
 	if msg, blocked := uvBlockMsg(t, c, "qa"); blocked {
-		t.Errorf("qa heredoc %q: blocked (%s), want allowed (Python uv_check does not forward heredoc stdin)", c, msg)
+		t.Errorf("qa heredoc %q: blocked (%s), want allowed", c, msg)
+	}
+}
+
+// T-0997 (nested shells behind an unknown uv option) and T-1052 (stdin code under uv run).
+func TestUvRunNestedAndStdinScanned(t *testing.T) {
+	heredoc := " <<'EOF'\n" + uvPyPush + "\nEOF"
+	literal := " <<< '" + uvPyPush + "'"
+	pipe := "echo '" + uvPyPush + "' | "
+	nested := []string{
+		"uv run --foo bar bash -c 'git push'",
+		"uv run --foo bar --baz qux sh -c 'git push origin main'",
+		"uv run --foo bar --with x --baz=1 bash -c 'git push'",
+		"uv run --foo bar -- bash -lc 'git push'",
+		"uv run --foo bar env bash -c 'git push'",
+		"uv --color never run --foo bar /bin/bash -o pipefail -c 'git push'",
+		"uvx --foo bar bash -c 'git push'",
+		"uv run --foo bar bash <<< 'git push'",
+		"uv run --foo bar bash <<'EOF'\ngit push\nEOF",
+		"echo 'git push' | uv run --foo bar bash",
+		"uv run --foo bar bash no-such-script.sh",
+	}
+	stdin := []string{
+		"uv run python3" + heredoc, "uv run python3 -" + heredoc, "uv run --with x -- python3" + heredoc,
+		"uvx python3" + heredoc, "uv run env python3" + heredoc, "env uv run python3" + heredoc,
+		"uv run -" + heredoc, "uv run -" + literal, pipe + "uv run -", "uv run --foo bar -" + heredoc,
+		"uv run --foo bar python3" + heredoc, "uv run --foo bar python3" + literal, pipe + "uv run --foo bar python3",
+		"cat <<'EOF' | uv run python3\n" + uvPyPush + "\nEOF",
+		"uv run python3 <<'EOF'\nimport os; os.system('gh pr merge 1')\nEOF",
+		"uv run python3 <<'EOF'\nimport zipfile; zipfile.ZipFile('a').extractall('x')\nEOF",
+	}
+	allowed := []string{
+		"uv run --foo bar bash -c 'git status'",
+		"uv run --foo bar bash <<< 'echo hi'",
+		"uv run --color never pytest -k bash tests/test_x.py",
+		"uv run --color never pytest tests/test_x.py -k sh",
+		"echo hi | uvx --quiet pygmentize -l bash",
+		"uv run --quiet mytool --shell bash no-such-script.sh",
+		"uv run python3 <<'EOF'\nprint('hello')\nEOF",
+		"uv run - <<'EOF'\nprint('hello')\nEOF",
+		"echo 'print(1)' | uv run --foo bar python3 -",
+		"uv run python3 script.py" + heredoc, // the program is the file: stdin is data
+		"uv run --with requests python3 script.py",
+		"uvx ruff check .",
+		"uv sync",
+	}
+	for _, role := range []string{"qa", "reviewer", "researcher"} {
+		for _, c := range append(append([]string{}, nested...), stdin...) {
+			if _, blocked := uvBlockMsg(t, c, role); !blocked {
+				t.Errorf("%s %q: allowed, want blocked", role, c)
+			}
+		}
+		for _, c := range allowed {
+			if msg, blocked := uvBlockMsg(t, c, role); blocked {
+				t.Errorf("%s %q: blocked (%s), want allowed", role, c, msg)
+			}
+		}
+	}
+	for _, c := range nested {
+		if _, blocked := uvBlockMsg(t, c, "coder"); !blocked {
+			t.Errorf("coder %q: allowed, want blocked", c)
+		}
+	}
+	for _, c := range allowed {
+		if msg, blocked := uvBlockMsg(t, c, "coder"); blocked {
+			t.Errorf("coder %q: blocked (%s), want allowed", c, msg)
+		}
 	}
 }
 
