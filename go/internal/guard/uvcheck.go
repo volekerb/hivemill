@@ -12,7 +12,22 @@ var uvValued = set("--with", "--with-requirements", "-p", "--python", "--project
 var uvFlags = set("-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "--no-config", "--no-progress", "--offline",
 	"--isolated", "--active", "--exact", "--no-project", "--no-sync", "--locked", "--frozen", "--all-extras",
 	"--all-groups", "--dev", "--no-dev", "--only-dev", "--no-env-file", "--no-index", "-U", "--upgrade", "--refresh",
-	"--reinstall", "-m", "--module", "-s", "--script")
+	"--reinstall", "-m", "--module", "-s", "--script", "--gui-script", "--no-editable", "--no-default-groups",
+	"--managed-python", "--no-managed-python", "--no-python-downloads", "--native-tls", "--no-build", "--no-binary",
+	"--no-build-isolation", "--no-sources", "--no-install-project", "--no-install-workspace", "--no-install-local",
+	"--compile-bytecode", "--all-packages", "--inexact", "--preview", "--no-preview")
+
+// uvNoValue reports whether the option x leaves the next word alone: a known flag, a cluster of the short flags
+// -v, -q and -n, or an option with its value attached (--x=y, -p3.12).
+func uvNoValue(x string) bool {
+	if in(uvFlags, x) || strings.Contains(x, "=") {
+		return true
+	}
+	if strings.HasPrefix(x, "--") || len(x) < 3 {
+		return false
+	}
+	return x[1] == 'p' || x[1] == 'w' || strings.Trim(x[1:], "vqn") == ""
+}
 
 // uvInner is a port of worker-guard.py:uv_inner (T-0880): the words after `uv [opts] run` / `uv [opts] tool run`
 // / `uvx`, or none when uv runs nothing.
@@ -35,7 +50,7 @@ func uvSkipOpts(words []string, i int) (next int, unsure, dash bool) {
 	for i < len(words) {
 		x := words[i]
 		if x == "--" {
-			return i + 1, false, dash
+			return i + 1, false, dash || (i+1 < len(words) && words[i+1] == "-")
 		}
 		if !strings.HasPrefix(x, "-") {
 			break
@@ -45,23 +60,25 @@ func uvSkipOpts(words []string, i int) (next int, unsure, dash bool) {
 			continue
 		}
 		dash = dash || x == "-"
-		unsure = x != "-" && !in(uvFlags, x) && !strings.Contains(x, "=")
+		unsure = x != "-" && !uvNoValue(x)
 		i++
 	}
 	return i, unsure, dash
 }
 
-// shellInline reports whether the arguments of a shell give it inline code (-c), read as Analyzer.shell reads them.
+// shellInline reports whether the arguments of a shell give it inline code (-c). An option cluster that ends in o or O
+// (-euo pipefail) takes the next word.
 func shellInline(rest []string) bool {
 	for i := 0; i < len(rest); i++ {
 		x := rest[i]
-		if x == "--" || !strings.HasPrefix(x, "-") || len(x) == 1 {
+		if x == "--" || len(x) < 2 || (x[0] != '-' && x[0] != '+') {
 			return false
 		}
-		if !strings.HasPrefix(x, "--") && strings.Contains(x[1:], "c") {
+		long := strings.HasPrefix(x, "--")
+		if x[0] == '-' && !long && strings.Contains(x, "c") {
 			return true
 		}
-		if x == "-o" || x == "-O" || x == "--rcfile" || x == "--init-file" {
+		if x == "--rcfile" || x == "--init-file" || (!long && strings.ContainsAny(x[len(x)-1:], "oO")) {
 			i++
 		}
 	}
@@ -111,9 +128,10 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 			return blockf(name + " running git push behind an unknown uv option; push only your own task branch " +
 				"with a plain `git push origin HEAD:factory/<task>`")
 		}
-		// a shell at a possible command position is checked in full; further on only its inline code is, since a word
-		// there may be an argument that merely names a shell
-		if unsure && k > i && in(Shells, base) && (starts[k] || shellInline(cand[1:])) {
+		// a shell or a wrapper (env, timeout) at a possible command position is checked in full; further on only a shell
+		// with inline code is, since a word there may be an argument that merely names a shell
+		if (starts[k] && (in(Shells, base) || in(Wrappers, base))) ||
+			(unsure && k > i && in(Shells, base) && shellInline(cand[1:])) {
 			if err := a.cmd(cand, depth+1, piped, inLoose, hstrs, assigns, &ch); err != nil {
 				return err
 			}
@@ -127,7 +145,7 @@ func (a *Analyzer) uvCheck(name string, rest []string, depth int, piped, inLoose
 				if err := a.interpInlinePush(base, cand[1:]); err != nil {
 					return err
 				}
-				if unsure && stdinProgram(base, cand[1:]) {
+				if starts[k] && stdinProgram(base, cand[1:]) {
 					if err := a.uvStdinScan(base, ch); err != nil {
 						return err
 					}
