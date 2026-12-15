@@ -32,7 +32,7 @@ type Run struct {
 	LastGuardBlock                                            string        `json:",omitempty"` // identity of the last handled guard denial
 	GuardBlocks                                               int           `json:",omitempty"` // distinct denials, separate from judge rounds
 	TierApproved                                              string        `json:",omitempty"` // head whose tier hold the owner approved
-	TierApproval                                              *HeldApproval `json:",omitempty"` // the approval behind TierApproved
+	LastApproval                                              *HeldApproval `json:",omitempty"` // the newest approval of a judge HOLD or a tier hold (TierApproved)
 	HeldAnswer                                                int64         `json:",omitempty"` // last durably claimed corrective answer
 	HeldApproval                                              *HeldApproval `json:",omitempty"` // the owner's approval of a T3 hard-limit hold
 	OwnerMerge                                                string        `json:",omitempty"` // the owner's words of `hivemill merge T --owner-words`, or bossMergePrefix and the boss's reason of a boss merge

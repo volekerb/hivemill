@@ -372,7 +372,7 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 	if verdict == "pass" && !tierHoldReason(run.MergeHold) && !strings.HasPrefix(run.MergeHold, "T3 hard limits") {
 		// the judge passed it and something passing held it: no question to answer
 		run.TierApproved = head // the command approves the merge: the tier does not ask a second time
-		run.TierApproval = &HeldApproval{Head: head, Hold: hold, At: nowISO()}
+		run.LastApproval = &HeldApproval{Head: head, Hold: hold, At: nowISO()}
 		run.State, run.Outcome, run.MergeHold, run.Head = Merging, "", "", head
 		_ = r.Store.TaskStatus(run.Task, "in_review", "")
 		_ = r.Store.Event(r.actor(), "task", run.Task, "run-approved", "the hold was approved by the "+who+": "+hold)
@@ -380,12 +380,12 @@ func (r *Runner) approveByCommand(run *Run, head, verdict, ref, answer, by, via,
 		return r.Store.PutRun(run)
 	}
 	if verdict == "fail" {
-		prev, prevApproval := run.TierApproved, run.TierApproval
+		prev, prevApproval := run.TierApproved, run.LastApproval
 		run.TierApproved = head // the owner merges over the judge: the tier does not ask a second time
-		run.TierApproval = &HeldApproval{Head: head, Hold: hold, At: nowISO()}
+		run.LastApproval = &HeldApproval{Head: head, Hold: hold, At: nowISO()}
 		defer func() { // an approval that did not go through leaves no tier approval behind
 			if err != nil {
-				run.TierApproved, run.TierApproval = prev, prevApproval
+				run.TierApproved, run.LastApproval = prev, prevApproval
 				err = errors.Join(err, r.Store.PutRun(run))
 			}
 		}()
